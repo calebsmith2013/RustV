@@ -182,8 +182,7 @@ struct DatasetBinaryText(text content,text language);
 
 fn dataset_binary_summary(BinaryCandidate candidate, bytes data) -> option<DatasetBinaryText> {
     if bytes.len(data)>67108864 {return none();}
-    if bytes.starts_with(data,encoding.bytes("version https://git-lfs.github.com/spec/v1\n"))
-        && bytes.contains_window(data,11,encoding.bytes("oid sha256:")) {return none();}
+    if is_git_lfs_pointer(data) {return none();}
     if let some(decoded)=decode_training_text(data) {
         let language=if candidate.language=="" {text_join([decoded.encoding_name," text"],"")} else {candidate.language};
         return some(DatasetBinaryText(decoded.content,language));

@@ -835,7 +835,7 @@ mod scoped_fs;
 mod watch;
 mod file_stamp;
 pub mod fs {
-    pub use super::file_stamp::{FileStamp, rv_entry_exists, rv_file_stamp};
+    pub use super::file_stamp::{DirectoryEntry, FileStamp, rv_entries, rv_entry_exists, rv_file_stamp};
     pub use super::watch::{Watcher, rv_watcher, rv_watch_paths, rv_watch_change};
     pub use super::scoped_fs::*;
     use super::*;

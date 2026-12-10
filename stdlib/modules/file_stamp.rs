@@ -44,3 +44,41 @@ pub fn rv_entry_exists(path: PathBuf) -> TaskFuture<Result<bool, String>> {
         Err(e) => Err(format!("cannot inspect {}: {e}", path.display())),
     }))
 }
+
+#[derive(Clone)]
+pub struct DirectoryEntry {
+    pub p_path: PathBuf,
+    pub p_kind: String,
+}
+
+pub fn rv_entries(
+    directory: PathBuf,
+) -> TaskFuture<Result<rustv_std::RvList<DirectoryEntry>, String>> {
+    Box::pin(worker(move || {
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(&directory)
+            .map_err(|e| format!("cannot read {}: {e}", directory.display()))?
+        {
+            let entry = entry.map_err(|e| format!("cannot read {}: {e}", directory.display()))?;
+            let path = entry.path();
+            let ty = entry
+                .file_type()
+                .map_err(|e| format!("cannot inspect {}: {e}", path.display()))?;
+            let kind = if ty.is_symlink() {
+                "link"
+            } else if ty.is_dir() {
+                "directory"
+            } else if ty.is_file() {
+                "file"
+            } else {
+                "other"
+            };
+            entries.push(DirectoryEntry {
+                p_path: path,
+                p_kind: kind.into(),
+            });
+        }
+        entries.sort_unstable_by(|a, b| a.p_path.cmp(&b.p_path));
+        Ok(rustv_std::RvList::new(entries))
+    }))
+}

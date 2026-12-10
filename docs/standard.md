@@ -99,6 +99,8 @@ Gitbox validates digest text, recognizes file signatures in arbitrary bytes and 
 
 `encoding.decode_utf16(data, little_endian, limit)` returns optional text. The limit counts decoded UTF-8 bytes. An odd input length, an unpaired surrogate or output exceeding the limit yields `none()`. Byte-order marks are preserved. `text.has_control_except(value, allowed)` detects Unicode control characters outside the supplied set.
 
+`fs.entries(directory)` lists direct children in native path order. Each entry has a native `path` and a `kind` of `file`, `directory`, `link`, or `other`. It classifies symbolic links without following them.
+
 `fs.file_stamp(path)` returns a comparable regular-file metadata snapshot with a `size` field. On Unix it includes the device, inode, and nanosecond modification and change times. It rejects a symbolic link in the final component. `fs.entry_exists(path)` counts a dangling final symlink as present and propagates inspection errors.
 
 Construct bytes with `b"message\n"`, `hex"00ff"` or `encoding.bytes(text)`. A byte returned as `int` has a value from 0 through 255.
