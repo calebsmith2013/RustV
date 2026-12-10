@@ -1,4 +1,5 @@
 use std text;
+use std encoding;
 
 fn main() -> int {
     let mut value = "a雪🙂é";
@@ -28,5 +29,11 @@ fn main() -> int {
     if data[1] != 255 || data[1..=2] != hex"ff80" || data[4..] != hex"" { return 13; }
     let mut marks = [4, 1];
     if original[option_unwrap_or(list_pop(marks), 99)..option_unwrap_or(list_pop(marks), 99)] != "雪" { return 14; }
+    if encoding.decode_utf16(hex"fffe3dd842de",true,7)!=some("﻿🙂") {return 15;}
+    if encoding.decode_utf16(hex"d83dde42",false,4)!=some("🙂") {return 16;}
+    if encoding.decode_utf16(hex"d83dde42",false,3)!=none() {return 17;}
+    if encoding.decode_utf16(hex"d800",false,10)!=none() || encoding.decode_utf16(hex"00",true,10)!=none() {return 18;}
+    if encoding.decode_utf16(hex"",true,0)!=some("") {return 19;}
+    if text.has_control_except("a\n","\t\n") || !text.has_control_except("a\r","\n") {return 20;}
     return 0;
 }

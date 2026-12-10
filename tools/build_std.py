@@ -44,6 +44,7 @@ env = {
     "RUSTV_GLOB_RS": str(build / "glob.rs"),
     "RUSTV_TIME_RS": str(build / "time.rs"),
     "RUSTV_GITBOX_RESEARCH_RS": str(build / "gitbox_research.rs"),
+    "RUSTV_GITBOX_TRAINING_TEXT_RS": str(build / "gitbox_training_text.rs"),
     "RUSTV_LIBGIT2_WORKTREE_MODES": "1",
 }
 # The SDK's selector is implemented by its vendored libgit2.

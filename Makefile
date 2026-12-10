@@ -61,7 +61,10 @@ build/csv.rs build/glob.rs build/time.rs: build/%.rs: core/%.rv build/rustv0
 build/gitbox_research.rs: ports/gitbox/storage/research.rv build/rustv0
 	build/rustv0 emit-module $< -o $@
 
-$(addprefix build/,$(LIBRARIES)) build/packages/libgitbox_storage.rlib build/sdk-deps.list &: $(SDK_INPUTS) build/csv.rs build/glob.rs build/time.rs build/gitbox_research.rs
+build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0
+	build/rustv0 emit-module $< -o $@
+
+$(addprefix build/,$(LIBRARIES)) build/packages/libgitbox_storage.rlib build/sdk-deps.list &: $(SDK_INPUTS) build/csv.rs build/glob.rs build/time.rs build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/build_std.py
 
 build/lantern.rs: $(wildcard core/lantern*.rv) core/texture_pixel.rv build/rustv0
@@ -104,6 +107,10 @@ check-bootstrap: compiler build/rustv2
 	done
 	build/rustv2 emit-module ports/gitbox/storage/research.rv -o build/gitbox_research-stage2.rs
 	cmp build/gitbox_research.rs build/gitbox_research-stage2.rs
+	build/rustv2 emit-module ports/gitbox/training_text.rv -o build/gitbox_training_text-stage2.rs
+	cmp build/gitbox_training_text.rs build/gitbox_training_text-stage2.rs
+	build/rustv2 build ports/gitbox/training_text.rv tests/gitbox_training_text.rv -o build/test-gitbox-training-text
+	build/test-gitbox-training-text
 	python3 tests/type_parser.py
 	python3 tests/binary_expressions.py
 	build/rustv1 build ports/geometry.rv -o build/geometry
@@ -173,7 +180,7 @@ build/gitbox-gtk: $(wildcard ports/gitbox/gui/*.rv) ports/gitbox/desktop_shared.
 build/gitbox: $(GITBOX_SOURCES) build/rustv1 build/sdk.version
 	build/rustv1 build $(GITBOX_SOURCES) -o $@
 
-GITBOX_EXPORT_SOURCES := $(addprefix ports/gitbox/,archive.rv archive_policy.rv dataset.rv document_failure.rv imported_export.rv research.rv)
+GITBOX_EXPORT_SOURCES := $(addprefix ports/gitbox/,archive.rv archive_policy.rv dataset.rv document_failure.rv imported_export.rv research.rv training_text.rv)
 build/gitbox-research-export: ports/gitbox/examples/research_export.rv $(GITBOX_EXPORT_SOURCES) build/rustv1 build/sdk.version
 	build/rustv1 build $< $(GITBOX_EXPORT_SOURCES) -o $@
 

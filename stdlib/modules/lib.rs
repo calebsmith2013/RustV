@@ -511,6 +511,25 @@ pub mod encoding {
     pub async fn rv_text(bytes: Arc<[u8]>) -> Result<String, String> {
         String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())
     }
+    /// Decode complete code units in the specified byte order. A BOM is data.
+    pub async fn rv_decode_utf16(data: Arc<[u8]>, little: bool, limit: u64) -> Option<String> {
+        let (pairs, remainder) = data.as_chunks::<2>();
+        if !remainder.is_empty() {
+            return None;
+        }
+        let units = pairs.iter().map(|&pair| {
+            if little { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) }
+        });
+        let mut text = String::new();
+        for scalar in char::decode_utf16(units) {
+            let ch = scalar.ok()?;
+            if ch.len_utf8() as u64 > limit - text.len() as u64 {
+                return None;
+            }
+            text.push(ch);
+        }
+        Some(text)
+    }
     pub async fn rv_unhex(value: String) -> Result<Arc<[u8]>, String> {
         if !value.len().is_multiple_of(2) {
             return Err("hex value had odd length".into());
@@ -814,7 +833,9 @@ pub mod bytes;
 
 mod scoped_fs;
 mod watch;
+mod file_stamp;
 pub mod fs {
+    pub use super::file_stamp::{FileStamp, rv_entry_exists, rv_file_stamp};
     pub use super::watch::{Watcher, rv_watcher, rv_watch_paths, rv_watch_change};
     pub use super::scoped_fs::*;
     use super::*;

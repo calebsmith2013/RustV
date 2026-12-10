@@ -333,9 +333,8 @@ fn run() -> Result<()> {
         if libraries.lantern
             || libraries.external
             || !libraries.packages.is_empty()
-            || !libraries.standard.is_empty()
         {
-            return Err("standalone compiler modules cannot import libraries".into());
+            return Err("emitted modules support standard imports only".into());
         }
         // Cargo tracks generated modules by mtime. Rebuilding the seed with an
         // unchanged translation should leave its SDK consumers fresh.

@@ -77,6 +77,8 @@ V 0.5.3 built the equivalent hello-world executable in 119 ms on this host durin
 
 For the external URL example, one run with cached crate downloads took 15.06 s with an empty Cargo target directory, 92 ms with no edit, 200 ms after an application edit, and 7.75 s after enabling the dependency's serde feature. These figures are local measurements. The lockfile, dependency features, linker, host load and Cargo cache all affect results.
 
+`emit-module` can translate RustV modules with standard-library imports for inclusion in a Rust crate. The host crate supplies the corresponding RustV libraries and prelude. The Gitbox SDK builds its text-decoding policy this way and compares the generated module across bootstrap stages.
+
 ## Multi-file applications and the Linux SDK
 
 Pass all source paths in one invocation. Each file declares its own imports. Functions and records share an application namespace. The compiler emits each input file as a Rust module with explicit exports so the backend can partition code generation at file boundaries. Filenames determine module order, with the supplied path breaking ties. Reordering the same inputs preserves the module numbers that enter the executable. When the matched Rust backend supports parallel frontend queries, multi-file builds use up to eight available workers. Single-file builds retain the backend default. A direct Rust import selects Cargo for the whole application and the driver locates the manifest from the first source path on the command line.

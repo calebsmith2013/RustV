@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
+
+fn main() -> int {
+    let little=hex"41004200430044004500460047004800";
+    let big=hex"00410042004300440045004600470048";
+    if training_utf16_endian(little)!=some(true) || training_utf16_endian(big)!=some(false) {return 1;}
+    if training_utf16_endian(hex"fffe41")!=none() || training_utf16_endian(b"plain ascii text")!=none() {return 2;}
+    let words=hex"fffefffe4100420043004400450046004700480049004a004b004c004d004e004f0050005100520053005400550056005700580059005a00300031003200330034003500";
+    if let some(decoded)=decode_training_text(words) {
+        if decoded.content!="ABCDEFGHIJKLMNOPQRSTUVWXYZ012345" || decoded.encoding_name!="UTF-16LE" {return 3;}
+    } else {return 4;}
+    if let some(short)=decode_training_text(little) {return 5;}
+    if binary_format_hint("Dir/Subfile.BLF",b"LOGG")!="Vector Binary Logging Format (BLF)" {return 6;}
+    if binary_format_hint("sample",hex"cafebabe")!="Java class" {return 7;}
+    if binary_format_hint("empty",hex"")!="zero-filled binary artifact" {return 8;}
+    return 0;
+}

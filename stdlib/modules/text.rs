@@ -56,6 +56,9 @@ pub async fn rv_last_segment(value: String, separator: String) -> String {
 pub async fn rv_has_control(value: String) -> bool {
     value.chars().any(char::is_control)
 }
+pub async fn rv_has_control_except(value: String, allowed: String) -> bool {
+    value.chars().any(|ch| ch.is_control() && !allowed.contains(ch))
+}
 pub async fn rv_trim_end(value: String) -> String {
     value.trim_end().to_owned()
 }
