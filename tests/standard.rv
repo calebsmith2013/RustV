@@ -1,0 +1,115 @@
+use std encoding;
+use std json;
+use std csv;
+use std glob;
+use std wav;
+use std audio;
+use std xml;
+use std task;
+use std error;
+use std http;
+use std time;
+use std random;
+use std log;
+use std syntax;
+use std math;
+
+json struct Item(text name, list<int> counts);
+fn decode(text input) -> result<Item> { return json.decode(input); }
+fn double(int number) -> int { return number * 2; }
+fn wait_for_message(task.Receiver receiver) -> int {
+    let signal=task.receive(receiver);
+    return 7;
+}
+fn next_number(task.Group<int> group) -> result<int> {
+    match task.next(group)? {some(number) {return ok(number);} none() {return err("empty group");}}
+}
+fn fail() -> result<int,error.Error> { return err(error.context(error.new("bad input"), "catalog")); }
+
+fn exercise(text endpoint) -> result<unit> {
+    let precise: f64=16777217.0f64;
+    if precise-math.widen(math.narrow(precise))!=1.0f64 || math.real(16777217)!=precise {return err("f64 conversion precision");}
+    if math.sqrt64(9.0f64)!=3.0f64 || math.ln64(1.0f64)!=0.0f64 || math.bits64(1.0f64)!=4607182418800017408 {return err("f64 math");}
+    if math.bits(math.from_int(1))!=1065353216 {return err("f32 bits");}
+    if let some(value)=json.real(json.parse("1.25")?) {if value!=1.25f64 {return err("JSON f64");}} else {return err("missing JSON number");}
+    let values: task.Cache<int> = task.cache(2);
+    task.cache_put(values,"first",1);task.cache_put(values,"second",2);
+    if task.cache_get(values,"first")!=some(1) {return err("task cache lookup");}
+    task.cache_put(values,"third",3);
+    let keys=task.cache_keys(values);
+    if list_len(keys)!=2 || keys[0]!="first" || keys[1]!="third" || task.cache_peek(values,"second")!=none() {return err("task cache eviction order");}
+    let ast=syntax.parse("rust","pub fn 枝() { leaf(); }")?;
+    let declarations=syntax.nodes(ast,["function_item"],10);
+    if list_len(declarations)!=1 || declarations[0].start_line!=1 {return err("syntax function range");}
+    let identifiers=syntax.within(declarations[0],["identifier"],10);
+    if list_len(identifiers)!=2 || syntax.text(identifiers[1],20)!="leaf" {return err("syntax descendant order");}
+    match syntax.field(declarations[0],"name") {
+        some(name) {if syntax.text(name,2)!="" || syntax.text(name,3)!="枝" {return err("syntax UTF-8 text bounds");}}
+        none() {return err("syntax name field");}
+    }
+    for language in ["typescript","tsx","python","javascript","go","java","c","cpp"] {
+        let available=syntax.parse(language,"")?;
+    }
+    if let ok(unexpected)=syntax.parse("unknown-language","") {return err("syntax unsupported language");}
+    let output = task.parallel_map([3, 2, 1], double);
+    if output[2] != 2 { return err("parallel order"); }
+    let channel = task.channel(1)?;
+    let group = task.group();
+    task.submit(group, channel.receiver, wait_for_message);
+    task.submit(group, 3, double);
+    if next_number(group)? != 6 {return err("task group completion order");}
+    if task.next_timeout(group, 1)? != none() {return err("task group timeout");}
+    let release = task.send(channel.sender, "release")?;
+    if task.next_timeout(group, 5000)? != some(some(7)) || task.next_timeout(group, 0)? != some(none()) {return err("timed group drain");}
+    if task.next(group)? != none() {return err("task group drain");}
+    spawn task.send(channel.sender, "ok");
+    match task.receive(channel.receiver) {
+        some(message) { if message != "ok" { return err("channel"); } }
+        none() { return err("closed"); }
+    }
+    let body = http.get_text(endpoint)?;
+    let binary = http.get_public_bytes(text_join([endpoint,"redirect"],""),"application/octet-stream",3,5000)?;
+    if encoding.base64(binary)!="/wBh" {return err("binary redirect");}
+    let last_redirect = http.get_public_bytes(text_join([endpoint,"hops/50"],""),"application/octet-stream",3,5000)?;
+    if encoding.base64(last_redirect)!="/wBh" {return err("50 redirects");}
+    if let ok(data)=http.get_public_bytes(text_join([endpoint,"hops/51"],""),"application/octet-stream",3,5000) {return err("redirect count limit");}
+    if let ok(data)=http.get_public_bytes(text_join([endpoint,"credential"],""),"application/octet-stream",3,5000) {return err("credential-bearing redirect");}
+    if let ok(data)=http.get_public_bytes(text_join([endpoint,"binary"],""),"application/octet-stream",2,5000) {return err("body limit");}
+    if let ok(data)=http.get_public_bytes(text_join([endpoint,"delayed/0"],""),"application/octet-stream",3,200) {return err("redirect deadline");}
+    let record = decode(body)?;
+    if json.encode_record(record)? != "{\"name\":\"sample\",\"counts\":[2,3]}" { return err("record"); }
+    if json.encode_pretty(record)? != "{\n  \"counts\": [\n    2,\n    3\n  ],\n  \"name\": \"sample\"\n}" { return err("pretty JSON"); }
+    let bytes = encoding.decode64("YWJj")?;
+    if encoding.sha256(bytes) != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" { return err("sha256"); }
+    let rows = csv.parse("\"a,b\",c\r\n")?;
+    if csv.row(rows[0]) != "\"a,b\",c" { return err("csv round trip"); }
+    let reader = csv.open(path("rows.csv"))?;
+    match csv.next(reader)? { some(row) { if row[1] != "c" { return err("csv next"); } } none(){return err("csv eof");} }
+    let stream = xml.open(path("sample.xml"))?;
+    match xml.next(stream)? { some(e) { if e.kind != "start" { return err("xml"); } } none(){return err("xml eof");} }
+    let pcm = wav.encode_pcm16(44100, 1, [0.0, -0.5, 0.5])?;
+    write_bytes("clip.wav", pcm);
+    let played = audio.play_wav(path("clip.wav"))?;
+    let samples = wav.read_pcm16(path("clip.wav"))?;
+    let info = wav.info(path("clip.wav"))?;
+    if info.frames != 3 || samples[1] != -0.5 { return err("wav"); }
+    let paths = glob.open("*.wav")?;
+    match glob.next(paths)? { some(p) { if path_text(p)? != "clip.wav" { return err("glob"); } } none(){return err("glob eof");} }
+    let clips = glob.paths("*.wav")?;
+    if list_len(clips) != 1 || path_text(clips[0])? != "clip.wav" { return err("collect glob"); }
+    if list_len(glob.paths("*.absent")?) != 0 { return err("empty glob"); }
+    match fail() { err(e) { if error.report(e) != "catalog: bad input" { return err("error cause"); } } ok(n) {return err("error lost");} }
+    let now = time.unix_ms()?;
+    let nonce = random.int();
+    log.info("checked");
+    return ok(print("ok"));
+}
+
+fn main() -> int {
+    match path_text(args()[0]) {
+        ok(endpoint) {
+            match exercise(endpoint) { ok(done) {return 0;} err(e) { stderr(e); return 1; } }
+        }
+        err(e) {stderr(e); return 1;}
+    }
+}

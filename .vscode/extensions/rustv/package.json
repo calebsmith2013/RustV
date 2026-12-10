@@ -1,0 +1,27 @@
+{
+  "name": "rustv",
+  "displayName": "RustV Syntax",
+  "description": "Syntax highlighting for RustV source files.",
+  "publisher": "rustv",
+  "version": "0.1.0",
+  "license": "GPL-3.0-only",
+  "engines": { "vscode": "^1.89.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "rustv",
+        "aliases": ["RustV"],
+        "extensions": [".rv"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "rustv",
+        "scopeName": "source.rustv",
+        "path": "./syntaxes/rustv.tmLanguage.json"
+      }
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+//! Scalar numeric operations for algorithms using IEEE binary32 and binary64.
+pub async fn rv_from_int(value: u64) -> f32 { value as f32 }
+pub async fn rv_real(value: u64) -> f64 { value as f64 }
+pub async fn rv_widen(value: f32) -> f64 { f64::from(value) }
+pub async fn rv_narrow(value: f64) -> f32 { value as f32 }
+pub async fn rv_bits(value: f32) -> u64 { u64::from(value.to_bits()) }
+pub async fn rv_bits64(value: f64) -> u64 { value.to_bits() }
+pub async fn rv_ln64(value: f64) -> f64 { value.ln() }
+pub async fn rv_sqrt64(value: f64) -> f64 { value.sqrt() }
+pub async fn rv_round64(value: f64) -> f64 { value.round() }

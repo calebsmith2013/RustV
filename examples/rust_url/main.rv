@@ -1,0 +1,21 @@
+use rust url;
+
+fn parse_address(text input) -> result<url.Url> {
+    return rust_result(url.Url.parse(borrow(input)));
+}
+
+fn host(text input) -> result<text> {
+    let address = parse_address(input)?;
+    if let some(name) = address.host_str() { return ok(owned(name)); }
+    return err("URL has no host");
+}
+fn main() -> int {
+    match host("https://example.org/music") {
+        ok(name) { print(name); }
+        err(message) { stderr(message); return 1; }
+    }
+    match host("invalid") {
+        ok(name) { return 1; }
+        err(message) { return 0; }
+    }
+}

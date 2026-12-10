@@ -1,0 +1,34 @@
+// Find the type and name of each field in a record declaration.
+// Each entry is the offset of a field name in the declaration's token list.
+fn record_layout(list<text> tokens) -> option<list<int>> {
+    let count = list_len(tokens);
+    if count < 5 { return none(); }
+    if tokens[0] != "struct" || tokens[2] != "(" { return none(); }
+    let mut pos = 3;
+    let mut fields = list<int>();
+    while pos < count && tokens[pos] != ")" {
+        let start = pos;
+        let mut depth = 0;
+        while pos < count {
+            let t = tokens[pos];
+            if depth == 0 && (t == "," || t == ")") { break; }
+            if t == "<" { depth = depth + 1; }
+            if t == ">" {
+                if depth == 0 { return none(); }
+                depth = depth - 1;
+            }
+            pos = pos + 1;
+        }
+        if depth != 0 || pos < start + 2 || pos == count { return none(); }
+        push(fields, pos - 1);
+        if tokens[pos] == "," { pos = pos + 1; }
+    }
+    if pos + 2 != count || tokens[pos] != ")" || tokens[pos + 1] != ";" { return none(); }
+    return some(fields);
+}
+
+fn render_record(text name, text attributes, list<text> fields, list<text> parameters, list<text> names) -> text {
+    return text_join([attributes, "#[derive(Clone)] pub struct rv_", name, " { ",
+        text_join(fields, ","), " }\n pub async fn rv_", name, "(", text_join(parameters, ","),
+        ") -> rv_", name, " { rv_", name, " { ", text_join(names, ","), " } }\n"], "");
+}

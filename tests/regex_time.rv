@@ -1,0 +1,66 @@
+use std regex;
+use std time;
+
+fn check(regex.Pattern pattern) -> result<unit> {
+    if !regex.is_match(pattern, "écoute") || regex.is_match(pattern, "123") {
+        return err("Unicode match");
+    }
+    if regex.find(pattern, "42 écoute") != some("écoute") || regex.find(pattern, "") != none() {
+        return err("first match");
+    }
+    let matches = regex.find_all(regex.compile("[!?]+")?, "été!? oui!");
+    if list_len(matches) != 2 || matches[0].start != 5 || matches[0].end != 7 ||
+       matches[0].text != "!?" || matches[1].start != 11 { return err("UTF-8 match spans"); }
+    let empty = regex.find_all(regex.compile("")?, "é");
+    if list_len(empty) != 2 || empty[1].start != 2 { return err("zero-length match"); }
+    match regex.captures(regex.compile("(a*)")?, "x") {
+        some(groups) { if groups[1] != some("") { return err("empty capture"); } }
+        none() { return err("missing empty capture"); }
+    }
+    match regex.captures(pattern, "écoute") {
+        none() { return err("missing captures"); }
+        some(groups) {
+            if list_len(groups) != 3 || groups[0] != some("écoute") ||
+               groups[1] != some("écoute") || groups[2] != none() {
+                return err("optional capture");
+            }
+        }
+    }
+    match regex.compile("(") {
+        ok(value) { return err("accepted invalid regex"); }
+        err(message) {}
+    }
+    if time.format_rfc3339(0)? != "1970-01-01T00:00:00.000Z" ||
+       time.parse_rfc3339("1970-01-01T01:00:00.123456+01:00")? != 123 {
+        return err("epoch or offset conversion");
+    }
+    for invalid in ["bad", "1969-12-31T23:59:59.999Z", "2016-12-31T23:59:60Z"] {
+        match time.parse_rfc3339(invalid) {
+            ok(value) { return err("accepted invalid Unix time"); }
+            err(message) {}
+        }
+    }
+    match time.format_rfc3339(253402300800000) {
+        ok(value) { return err("formatted year 10000"); }
+        err(message) {}
+    }
+    let end = time.parse_rfc3339("9999-12-31T23:59:59.999Z")?;
+    if end != 253402300799999 || time.format_rfc3339(end)? != "9999-12-31T23:59:59.999Z" {
+        return err("last UTC millisecond");
+    }
+    let now = time.now_rfc3339()?;
+    if time.format_rfc3339(time.parse_rfc3339(now)?)? != now { return err("clock round trip"); }
+    return ok(print("ok"));
+}
+
+fn run() -> result<unit> {
+    let pattern = regex.compile("([[:alpha:]é]+)([0-9]+)?")?;
+    return check(pattern);
+}
+
+fn main() -> int {
+    match run() {
+        ok(done) { return 0; }
+        err(message) { stderr(message); return 1; }
+    }
+}

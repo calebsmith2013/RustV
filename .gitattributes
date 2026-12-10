@@ -1,0 +1,2 @@
+# Preserve the upstream context and exact bytes of vendored source patches.
+tools/patches/*.patch -text -whitespace

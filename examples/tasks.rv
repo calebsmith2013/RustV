@@ -1,0 +1,9 @@
+fn report(text message) {
+    sleep(30);
+    print(message);
+}
+
+fn main() {
+    spawn report("child finished");
+    print("parent running");
+}

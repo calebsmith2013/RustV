@@ -1,0 +1,102 @@
+// Positions are absolute token indices. On error, next points just past the
+// offending token, or to EOF. The driver uses that cursor for source locations.
+struct ParsedType(text code, int next, text error);
+
+fn type_token(list<text> tokens, int pos) -> text {
+    return if let some(token) = list_get(tokens, pos) { token } else { "" };
+}
+
+fn type_name_at(list<text> tokens, int pos) -> ParsedType {
+    let word = type_token(tokens, pos);
+    if word == "" { return ParsedType("", pos, "unexpected end of file"); }
+    if !identifier_token(word) {
+        return ParsedType("", pos + 1, text_join(["expected identifier, got ", word], ""));
+    }
+    return ParsedType(word, pos + 1, "");
+}
+
+fn expected_type_token(list<text> tokens, int pos, text expected) -> ParsedType {
+    let word = type_token(tokens, pos);
+    if word == "" { return ParsedType("", pos, "unexpected end of file"); }
+    return ParsedType("", pos + 1, text_join(["expected ", expected, ", got ", word], ""));
+}
+
+fn builtin_type(text name) -> text {
+    if name == "unit" { return "()"; }
+    if name == "text" { return "String"; }
+    if name == "path" { return "std::path::PathBuf"; }
+    if name == "Mount" { return "RvMount"; }
+    if name == "Space" { return "RvSpace"; }
+    if name == "image" { return "Image"; }
+    if name == "model" { return "glb::Handle"; }
+    if name == "bytes" { return "std::sync::Arc<[u8]>"; }
+    if name == "int" { return "u64"; }
+    if name == "f32" || name == "f64" || name == "bool" { return name; }
+    return "";
+}
+
+fn type_imported(list<text> imports, text name) -> bool {
+    for item in imports { if item == name { return true; } }
+    return false;
+}
+
+fn parse_type(list<text> tokens, int start, list<text> standard, list<text> external) -> ParsedType {
+    let first = type_name_at(tokens, start);
+    if first.error != "" { return first; }
+    let name = first.code;
+    let mut pos = first.next;
+    let following = type_token(tokens, pos);
+    if following == "<" && (name == "list" || name == "map" || name == "option" || name == "result") {
+        let value = parse_type(tokens, pos + 1, standard, external);
+        if value.error != "" { return value; }
+        pos = value.next;
+        let mut second = "String";
+        if name == "map" || (name == "result" && type_token(tokens, pos) == ",") {
+            if type_token(tokens, pos) != "," { return expected_type_token(tokens, pos, ","); }
+            let other = parse_type(tokens, pos + 1, standard, external);
+            if other.error != "" { return other; }
+            second = other.code;
+            pos = other.next;
+        }
+        if type_token(tokens, pos) != ">" { return expected_type_token(tokens, pos, ">"); }
+        let mut code = "";
+        if name == "map" { code = text_join(["RvMap<", value.code, ",", second, ">"], ""); }
+        else if name == "result" { code = text_join(["std::result::Result<", value.code, ",", second, ">"], ""); }
+        else {
+            let base = if name == "list" { "RvList" } else { "Option" };
+            code = text_join([base, "<", value.code, ">"], "");
+        }
+        return ParsedType(code, pos + 1, "");
+    }
+    if following == "." && name != "unit" && type_imported(standard, name) {
+        let item = type_name_at(tokens, pos + 1);
+        if item.error != "" { return item; }
+        if name == "task" && (item.code == "Group" || item.code == "Cache" || item.code == "Slot" || item.code == "ReadSlot") {
+            if type_token(tokens, item.next) != "<" { return expected_type_token(tokens, item.next, "<"); }
+            let output = parse_type(tokens, item.next + 1, standard, external);
+            if output.error != "" { return output; }
+            if type_token(tokens, output.next) != ">" { return expected_type_token(tokens, output.next, ">"); }
+            return ParsedType(text_join(["rustv_modules::task::", item.code, "<", output.code, ">"], ""), output.next + 1, "");
+        }
+        if name == "parquet" {return ParsedType(text_join(["rustv_parquet::", item.code], ""), item.next, "");}
+        return ParsedType(text_join(["rustv_modules::", name, "::", item.code], ""), item.next, "");
+    }
+    let builtin = builtin_type(name);
+    if builtin != "" { return ParsedType(builtin, pos, ""); }
+    if following == "." && type_imported(external, name) {
+        let mut parts = ["", name];
+        while type_token(tokens, pos) == "." {
+            let item = type_name_at(tokens, pos + 1);
+            if item.error != "" { return item; }
+            push(parts, item.code);
+            pos = item.next;
+        }
+        return ParsedType(text_join(parts, "::"), pos, "");
+    }
+    if following == "." && name == "lantern" {
+        let item = type_name_at(tokens, pos + 1);
+        if item.error != "" { return item; }
+        return ParsedType(text_join(["lantern::rv_", item.code], ""), item.next, "");
+    }
+    return ParsedType(text_join(["rv_", name], ""), pos, "");
+}

@@ -1,0 +1,9 @@
+// The host iterator preserves platform-native paths and traversal errors.
+fn paths(text pattern) -> result<list<path>> {
+    let entries = open(pattern)?;
+    let mut found = list<path>();
+    while let some(entry) = next(entries)? {
+        push(found, entry);
+    }
+    return ok(found);
+}

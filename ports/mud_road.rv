@@ -1,0 +1,20 @@
+use lantern;
+
+fn main() {
+    let texture = lantern.texture_load_ppm("assets/generated/mud_road.ppm");
+    let width = image_width(texture);
+    let height = image_height(texture);
+    let mut checksum = 0;
+    let mut y = 0;
+    while y < height {
+        let mut x = 0;
+        while x < width {
+            checksum = checksum + lantern.texture_pixel(texture, x, y);
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    print(int_text(width));
+    print(int_text(height));
+    print(int_text(checksum));
+}

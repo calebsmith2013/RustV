@@ -1,0 +1,5 @@
+// First-party Lantern texture API.
+fn texture_load_png(text path) -> image {
+    let texture = load_png(path);
+    return texture;
+}

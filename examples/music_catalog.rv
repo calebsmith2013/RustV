@@ -1,0 +1,21 @@
+// Turn a JSON track record into one CSV row, resolving a relative media URL.
+use std json;
+use std url;
+use std csv;
+
+json struct Track(text title, text file);
+
+fn track(text input) -> result<Track> { return json.decode(input); }
+fn catalog(text input) -> result<text> {
+    let item = track(input)?;
+    let base = url.parse("https://example.org/music/")?;
+    let media = url.resolve(base, item.file)?;
+    return ok(csv.row([item.title, url.text(media)]));
+}
+
+fn main() -> int {
+    match catalog("{\"title\":\"Cello, live\",\"file\":\"cello.wav\"}") {
+        ok(row) { print(row); return 0; }
+        err(reason) { stderr(reason); return 1; }
+    }
+}

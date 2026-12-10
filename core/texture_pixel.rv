@@ -1,0 +1,4 @@
+fn texture_pixel(image texture, int x, int y) -> int {
+    let rgba = image_pixel(texture, x, y);
+    return rgba;
+}

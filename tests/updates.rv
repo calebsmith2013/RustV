@@ -1,0 +1,75 @@
+fn expect(option<int> value, int expected) -> bool {
+    match value {
+        none() { return false; }
+        some(n) { return n == expected; }
+    }
+}
+
+fn absent(option<int> value) -> bool {
+    match value {
+        none() { return true; }
+        some(n) { return false; }
+    }
+}
+
+struct Position(int x, int y);
+struct Actor(Position position, text name);
+
+struct Inventory(list<int> slots, map<text,int> counts);
+struct Scene(Inventory inventory);
+
+fn main() -> int {
+    let mut a = [2, 4];
+    let before = a;
+    if !expect(list_replace(a, 0, a[1]), 2) { return 1; }
+    if !absent(list_replace(a, 18446744073709551615, 9)) { return 2; }
+    if before[0] != 2 || a[0] != 4 || list_len(a) != 2 { return 3; }
+    let mut m = map<text,int>();
+    put(m, "first", 0);
+    let snapshot = m;
+    if !expect(map_take(m, "first"), 0) { return 4; }
+    if !absent(map_take(m, "first")) || !absent(map_get(m, "first")) { return 5; }
+    if !expect(map_get(snapshot, "first"), 0) { return 6; }
+    let mut lantern = Actor(Position(2, 4), "before");
+    let saved = lantern;
+    lantern.position.x = lantern.position.y + 1;
+    lantern.name = "after";
+    if lantern.position.x != 5 || lantern.position.y != 4 || lantern.name != "after" { return 7; }
+    if saved.position.x != 2 || saved.name != "before" { return 8; }
+    let mut scene = Scene(Inventory([3], map<text,int>()));
+    put(scene.inventory.counts, "ore", 7);
+    let previous = scene;
+    push(scene.inventory.slots, scene.inventory.slots[0] + 1);
+    if !expect(list_replace(scene.inventory.slots, 0, scene.inventory.slots[1]), 3) { return 9; }
+    if !expect(map_take(scene.inventory.counts, "ore"), 7) { return 10; }
+    if scene.inventory.slots[0] != 4 || !absent(map_get(scene.inventory.counts, "ore")) { return 11; }
+    if list_len(previous.inventory.slots) != 1 || previous.inventory.slots[0] != 3 { return 12; }
+    if !expect(map_get(previous.inventory.counts, "ore"), 7) { return 13; }
+    let mut n = 11;
+    n+=2 * 3;
+    n -= 2;
+    n *= n % 4;
+    n /= 5;
+    n %= 4;
+    if n != 1 || 2 + 10 % 4 * 3 != 8 || 15 % 8 % 3 != 1 { return 14; }
+    lantern.position.x += lantern.position.y;
+    if lantern.position.x != 9 || saved.position.x != 2 { return 15; }
+    let mut fraction = 5.5;
+    fraction %= 2.0;
+    if fraction != 1.5 { return 16; }
+    if 0o666 != 438 || 0b1010 * 2 != 20 || 0xFFfF != 65535 { return 17; }
+    if 0xffffffffffffffff != 18446744073709551615 { return 18; }
+    if [2, 4] != before || before == a || [4, 2] == before { return 19; }
+    let mut first = map<text,list<int>>();
+    let mut second = map<text,list<int>>();
+    put(first, "old", before);
+    put(first, "new", a);
+    put(second, "new", [4, 4]);
+    put(second, "old", [2, 4]);
+    if first != second || [first] != [second] { return 20; }
+    put(second, "old", a);
+    if first == second { return 21; }
+    let nonfinite = [0.0 / 0.0];
+    if nonfinite == nonfinite { return 22; }
+    return 0;
+}

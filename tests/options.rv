@@ -1,0 +1,68 @@
+struct Item(text label, option<int> priority);
+
+fn priority(list<Item> items, int i) -> option<int> {
+    let item = list_get(items, i)?;
+    return item.priority;
+}
+
+fn checked(bool valid) -> result<int> {
+    return if valid { ok(9) } else { err("absent") };
+}
+
+fn conditional_patterns() -> bool {
+    let mut pending = map<text,int>();
+    put(pending, "entry", 15);
+    let value = "entry";
+    let taken = if let some(value) = map_take(pending, value) { value } else { 0 };
+    if taken != 15 || value != "entry" { return false; }
+    if let some(unexpected) = map_take(pending, value) { return false; }
+    else if let err(reason) = checked(false) {
+        if reason != "absent" { return false; }
+    } else { return false; }
+
+    let missing = if let none() = map_get(pending, value) { true } else { false };
+    let fallback = if let some(value) = map_get(pending, value) { int_text(value) } else { value };
+    if !missing || fallback != "entry" { return false; }
+    let mut i = 0;
+    let mut sum = 0;
+    while let some(item) = list_get([3, 5, 7], i) {
+        i += 1;
+        if i > 3 { return false; }
+        if i == 2 { continue; }
+        sum += item;
+    }
+    if let ok(number) = checked(true) { return number == 9 && sum == 10 && i == 3; }
+    return false;
+}
+
+fn main() -> int {
+    if !conditional_patterns() { return 1; }
+    let mut counts = totals();
+    let snapshot = counts;
+    put(counts, "a", 5);
+    for key in map_keys(snapshot) {
+        match map_get(snapshot, key) {
+            some(n) { print(text_join([key, int_text(n)], "=")); }
+            none() { print("unexpected missing key"); }
+        }
+    }
+    let items = [Item("first", some(0)), Item("second", none())];
+    for index in [0, 1, 2, 18446744073709551615] {
+        match priority(items, index) {
+            none() { print("absent"); }
+            some(n) { print(int_text(n)); }
+        }
+    }
+    return 0;
+}
+
+fn totals() -> map<text, int> {
+    let mut counts = map<text, int>();
+    for word in ["z", "a", "a"] {
+        match map_get(counts, word) {
+            some(n) { put(counts, word, n + 1); }
+            none() { put(counts, word, 1); }
+        }
+    }
+    return counts;
+}

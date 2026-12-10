@@ -1,0 +1,23 @@
+use std time;
+
+fn observe() {
+    let start = time.monotonic_ms();
+    sleep(100);
+    print(int_text(time.monotonic_ms() - start));
+}
+fn paused() { sleep(500); }
+fn busy() {
+    let mut i = 0;
+    while i < 100000 { i = i + 1; }
+    print("busy done");
+}
+fn main() {
+    let mut i = 0;
+    while i < 2000 {
+        spawn paused();
+        i = i + 1;
+    }
+    spawn observe();
+    spawn busy();
+    print("started");
+}

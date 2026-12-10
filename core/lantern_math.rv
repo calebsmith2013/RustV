@@ -1,0 +1,50 @@
+fn vec2_dot(f32 ax, f32 ay, f32 bx, f32 by) -> f32 {
+    return ax * bx + ay * by;
+}
+
+struct Vec2(f32 x, f32 y);
+
+fn dot(Vec2 a, Vec2 b) -> f32 {
+    return vec2_dot(a.x, a.y, b.x, b.y);
+}
+
+fn add(Vec2 a, Vec2 b) -> Vec2 {
+    return Vec2(a.x + b.x, a.y + b.y);
+}
+
+fn sub(Vec2 a, Vec2 b) -> Vec2 {
+    return Vec2(a.x - b.x, a.y - b.y);
+}
+
+fn scale(Vec2 a, f32 factor) -> Vec2 {
+    return Vec2(a.x * factor, a.y * factor);
+}
+
+fn length(Vec2 a) -> f32 {
+    return sqrt(dot(a, a));
+}
+
+struct Vec3(f32 x, f32 y, f32 z);
+struct Plane(Vec3 normal, f32 d);
+
+fn dot3(Vec3 a, Vec3 b) -> f32 {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+fn cross(Vec3 a, Vec3 b) -> Vec3 {
+    return Vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+}
+
+fn plane_new(f32 a, f32 b, f32 c, f32 d) -> Plane {
+    let normal = Vec3(a, b, c);
+    let len = sqrt(dot3(normal, normal));
+    return if len > 0.0001 {
+        Plane(Vec3(a / len, b / len, c / len), d / len)
+    } else {
+        Plane(normal, d)
+    };
+}
+
+fn plane_distance(Plane plane, Vec3 point) -> f32 {
+    return dot3(plane.normal, point) + plane.d;
+}

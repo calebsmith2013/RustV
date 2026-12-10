@@ -1,0 +1,14 @@
+[package]
+name = "rustv-url-example"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "rustv_app"
+path = ".rustv/main.rs"
+
+[dependencies]
+url = "2"
+
+[profile.dev]
+debug = 0

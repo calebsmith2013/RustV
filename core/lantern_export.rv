@@ -1,0 +1,7 @@
+fn texture_encode_png(image texture) -> bytes {
+    return encode_png(texture);
+}
+
+fn texture_save_png(image texture, text path) {
+    write_bytes(path, texture_encode_png(texture));
+}

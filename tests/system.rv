@@ -1,0 +1,29 @@
+struct Item(int priority, text name);
+fn priority(Item row) -> int { return row.priority; }
+
+fn inspect() -> result<int> {
+    let rows = [Item(2, "last"), Item(1, "first"), Item(1, "second")];
+    let ordered = sorted_by(rows, priority);
+    if ordered[0].name != "first" || ordered[1].name != "second" || rows[0].name != "last" {
+        return err("unstable ordering");
+    }
+    let all = mounts()?;
+    let mut roots = 0;
+    for m in all {
+        if m.target == path("/") { roots = roots + 1; }
+    }
+    if roots == 0 { return err("no root mount"); }
+    let stats = space(path("/"))?;
+    print(int_text(stats.unit));
+    print(int_text(stats.blocks));
+    print(json_string("a\n\"b\\c"));
+    print(csv_row(["x,y", "a\"b", "line\r\nend"]));
+    return ok(0);
+}
+
+fn main() -> int {
+    match inspect() {
+        ok(status) { return status; }
+        err(message) { stderr(message); return 1; }
+    }
+}

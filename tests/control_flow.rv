@@ -1,0 +1,40 @@
+fn probe() -> bool {
+    print("probe");
+    return true;
+}
+
+fn child() {
+    sleep(10);
+    print("joined");
+}
+
+fn early(bool guard) -> int {
+    spawn child();
+    while guard {
+        return 7;
+    }
+    return 0;
+}
+
+fn main() {
+    let mut i = 0;
+    let mut sum = 0;
+    while true {
+        i = i + 1;
+        if i == 2 {
+            continue;
+        } else if i > 4 {
+            break;
+        }
+        sum = sum + i;
+    }
+    if false && probe() || !true {
+        print("unexpected");
+    } else if true || probe() {
+        print(int_text(sum));
+    }
+    if true && probe() && sum != 0 {
+        print("done");
+    }
+    print(int_text(early(true)));
+}

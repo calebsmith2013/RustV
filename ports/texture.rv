@@ -1,0 +1,14 @@
+// Run from the MrWane project root.
+use lantern;
+fn main() {
+    let image = lantern.texture_load_png("assets/source/rural_road_albedo.png");
+    let width = image_width(image);
+    let height = image_height(image);
+    let corner = lantern.texture_pixel(image, 0, 0);
+    let w = int_text(width);
+    let h = int_text(height);
+    let rgba = int_text(corner);
+    print(w);
+    print(h);
+    print(rgba);
+}

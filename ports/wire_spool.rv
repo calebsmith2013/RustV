@@ -1,0 +1,20 @@
+use lantern;
+fn main() {
+    let asset = lantern.model_load_glb("assets/source/new_3d_models/WIRE_SPOOL.glb");
+    let count = position_count(asset, 0, 0);
+    let p = lantern.model_position(asset, 0, 0, count - 1);
+    print(int_text(count));
+    let albedo = lantern.model_base_texture(asset, 0, 0);
+    print(int_text(image_width(albedo)));
+    print(int_text(image_height(albedo)));
+    print(int_text(image_pixel(albedo, 0, 0)));
+    let uv = lantern.model_uv(asset, 0, 0, 0, 0);
+    let color = lantern.model_color(asset, 0, 0, 0);
+    print(f32_text(uv.x));
+    print(f32_text(color.a));
+    let face = lantern.model_triangle(asset, 0, 0, 0);
+    print(f32_text(face.a.x));
+    print(f32_text(p.x));
+    print(f32_text(p.y));
+    print(f32_text(p.z));
+}

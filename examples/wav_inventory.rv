@@ -1,0 +1,21 @@
+use std csv;
+use std glob;
+use std wav;
+
+fn inventory(text pattern) -> result<int> {
+    for file in glob.paths(pattern)? {
+        let info = wav.info(file)?;
+        print(csv.row([path_text(file)?, int_text(info.channels), int_text(info.rate), int_text(info.frames)]));
+    }
+    return ok(0);
+}
+fn main() -> int {
+    let arguments = args();
+    if list_len(arguments) != 1 { stderr("usage: wav_inventory 'path/*.wav'"); return 2; }
+    match path_text(arguments[0]) {
+        ok(pattern) {
+            match inventory(pattern) { ok(code) { return code; } err(message) { stderr(message); return 1; } }
+        }
+        err(message) { stderr(message); return 1; }
+    }
+}

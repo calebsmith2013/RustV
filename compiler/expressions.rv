@@ -1,0 +1,23 @@
+// Left-associative binary expressions. Operands have already been lowered.
+fn precedence(text op) -> int {
+    if op == "||" { return 1; }
+    if op == "&&" { return 2; }
+    if op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=" { return 3; }
+    if op == "+" || op == "-" { return 4; }
+    if op == "*" || op == "/" || op == "%" { return 5; }
+    return 0;
+}
+struct Expression(text code, int next);
+fn binary_expression(list<text> values, list<text> operators, int start, int minimum) -> Expression {
+    let mut lhs = values[start];
+    let mut i = start;
+    while i < list_len(operators) {
+        let op = operators[i];
+        let level = precedence(op);
+        if level < minimum { break; }
+        let rhs = binary_expression(values, operators, i + 1, level + 1);
+        lhs = text_join(["(", lhs, " ", op, " ", rhs.code, ")"], "");
+        i = rhs.next;
+    }
+    return Expression(lhs, i);
+}

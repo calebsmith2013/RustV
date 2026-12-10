@@ -1,0 +1,33 @@
+--- a/libgit2/src/libgit2/transports/ssh_libssh2.c
++++ b/libgit2/src/libgit2/transports/ssh_libssh2.c
+@@ -445,15 +445,23 @@
+ 		goto out;
+ 	}
+ 
+-	if ((error = git_sysdir_expand_homedir_file(&sshdir, SSH_DIR)) < 0) {
+-		if (error == GIT_ENOTFOUND)
+-			error = 0;
+-
++	/* Select an explicit trust file without changing libssh2's host-key verifier. */
++	error = git__getenv(&path, "RUSTV_SSH_KNOWN_HOSTS");
++	if (error == GIT_ENOTFOUND) {
++		if ((error = git_sysdir_expand_homedir_file(&sshdir, SSH_DIR)) < 0) {
++			if (error == GIT_ENOTFOUND)
++				error = 0;
++
++			goto out;
++		}
++
++		if ((error = git_str_joinpath(&path, git_str_cstr(&sshdir), KNOWN_HOSTS_FILE)) < 0)
++			goto out;
++	} else if (error < 0 || !path.size) {
++		git_error_set(GIT_ERROR_SSH, "invalid selected known_hosts path");
++		error = -1;
+ 		goto out;
+ 	}
+-
+-	if ((error = git_str_joinpath(&path, git_str_cstr(&sshdir), KNOWN_HOSTS_FILE)) < 0)
+-		goto out;
+ 
+ 	/*
+ 	 * Try to read the file and consider not finding it as not trusting the

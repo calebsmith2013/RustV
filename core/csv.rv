@@ -1,0 +1,14 @@
+// RFC 4180 quoting for one record. Newline policy belongs to the writer.
+fn row(list<text> cells) -> text {
+    if list_len(cells) == 1 && cells[0] == "" { return "\"\""; }
+    let mut encoded = list<text>();
+    for cell in cells {
+        if text_contains(cell, ",") || text_contains(cell, "\"") ||
+           text_contains(cell, "\r") || text_contains(cell, "\n") {
+            push(encoded, text_join(["\"", text_replace(cell, "\"", "\"\""), "\""], ""));
+        } else {
+            push(encoded, cell);
+        }
+    }
+    return text_join(encoded, ",");
+}

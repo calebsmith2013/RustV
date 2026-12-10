@@ -1,0 +1,19 @@
+// Check a directory against a caller-supplied minimum number of available blocks.
+fn check(path target, path minimum) -> result<text> {
+    let limit = parse_int(path_text(minimum)?)?;
+    let info = space_with_timeout(target, 1000)?;
+    let status = if info.available < limit { "below minimum" } else { "enough space" };
+    return ok(csv_row([path_text(target)?, status, int_text(info.available), int_text(info.unit)]));
+}
+
+fn main() -> int {
+    let arguments = args();
+    if list_len(arguments) != 2 {
+        stderr("usage: space_budget DIRECTORY MIN_AVAILABLE_BLOCKS");
+        return 2;
+    }
+    match check(arguments[0], arguments[1]) {
+        ok(row) { print(row); return 0; }
+        err(message) { stderr(message); return 1; }
+    }
+}

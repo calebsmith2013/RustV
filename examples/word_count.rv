@@ -1,0 +1,32 @@
+// Count whitespace-separated words. Keep spelling and case intact.
+fn counts(text input) -> map<text, int> {
+    let mut words = map<text, int>();
+    for word in text_words(input) {
+        match map_get(words, word) {
+            some(n) { put(words, word, n + 1); }
+            none() { put(words, word, 1); }
+        }
+    }
+    return words;
+}
+
+fn main() -> int {
+    let arguments = args();
+    if list_len(arguments) != 1 {
+        stderr("usage: word_count \"words to count\"");
+        return 2;
+    }
+    match path_text(arguments[0]) {
+        err(message) { stderr(message); return 1; }
+        ok(input) {
+            let words = counts(input);
+            for word in map_keys(words) {
+                match map_get(words, word) {
+                    some(n) { print(csv_row([word, int_text(n)])); }
+                    none() { return 1; }
+                }
+            }
+            return 0;
+        }
+    }
+}

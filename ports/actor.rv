@@ -1,0 +1,9 @@
+// MrWane src/game/actor.rs
+fn smooth01(f32 value) -> f32 {
+    let t = clamp(value, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+fn main() {
+    print(f32_text(smooth01(0.25)));
+}

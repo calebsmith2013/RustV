@@ -1,0 +1,21 @@
+use lantern;
+
+// MrWane src/game/validation.rs, point_segment_distance.
+fn point_segment_distance(lantern.Vec2 point, lantern.Vec2 start, lantern.Vec2 end) -> f32 {
+    let delta = lantern.sub(end, start);
+    let length_squared = lantern.dot(delta, delta);
+    let t = if length_squared > 0.0001 {
+        clamp(lantern.dot(lantern.sub(point, start), delta) / length_squared, 0.0, 1.0)
+    } else {
+        0.0
+    };
+    let closest = lantern.add(start, lantern.scale(delta, t));
+    return lantern.length(lantern.sub(point, closest));
+}
+
+fn main() {
+    let point = lantern.Vec2(3.0, 4.0);
+    let start = lantern.Vec2(0.0, 0.0);
+    print(f32_text(point_segment_distance(point, start, lantern.Vec2(6.0, 0.0))));
+    print(f32_text(point_segment_distance(point, start, start)));
+}

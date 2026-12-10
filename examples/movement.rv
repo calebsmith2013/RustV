@@ -1,0 +1,16 @@
+use lantern;
+
+struct Actor(lantern.Vec2 position, lantern.Vec2 velocity);
+
+fn advance(Actor actor, f32 seconds) -> Actor {
+    let mut next = actor;
+    next.position = lantern.add(actor.position, lantern.scale(actor.velocity, seconds));
+    return next;
+}
+
+fn main() {
+    let actor = Actor(lantern.Vec2(0.0, 1.0), lantern.Vec2(6.0, 2.0));
+    let next = advance(actor, 0.5);
+    print(f32_text(next.position.x));
+    print(f32_text(next.position.y));
+}

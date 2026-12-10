@@ -1,0 +1,20 @@
+struct Token(text spelling, int offset);
+
+fn snapshot(list<Token> tokens) {
+    sleep(5);
+    print(int_text(list_len(tokens)));
+}
+
+fn main() {
+    let mut tokens = list<Token>();
+    push(tokens, Token("first", 0));
+    spawn snapshot(tokens);
+    push(tokens, Token("next", 5));
+    let nested = [tokens, [Token("last", 9)]];
+    for token in tokens {
+        push(tokens, token);
+    }
+    if list_len(tokens) != 4 || nested[0][1].offset != 5 || nested[1][0].spelling != "last" {
+        print("incorrect list value");
+    }
+}

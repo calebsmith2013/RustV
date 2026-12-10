@@ -1,0 +1,3 @@
+fn now_rfc3339() -> result<text> {
+    return format_rfc3339(unix_ms()?);
+}

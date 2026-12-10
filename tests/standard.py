@@ -1,0 +1,79 @@
+"""Exercise standard APIs through a loopback HTTP endpoint and both compiler stages."""
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import os
+import subprocess
+import tempfile
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Catalog(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith("/delayed/"):
+            time.sleep(0.12)
+        target = None
+        if self.path.startswith("/hops/"):
+            remaining = int(self.path.rsplit("/", 1)[1])
+            target = f"/hops/{remaining - 1}" if remaining > 1 else "/binary"
+        elif self.path == "/credential":
+            target = f"http://user:password@127.0.0.1:{self.server.server_port}/binary"
+        elif self.path in {"/redirect", "/delayed/0", "/delayed/1"}:
+            target = "/delayed/1" if self.path == "/delayed/0" else "/binary"
+        if target is not None:
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"\xff\x00a" if self.path == "/binary" else b'{"name":"sample","counts":[2,3]}')
+
+    def log_message(self, *args):
+        pass
+
+
+with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(
+    ("127.0.0.1", 0), Catalog
+) as server:
+    work = Path(directory)
+    (work / "rows.csv").write_bytes(b'"a,b",c\r\n')
+    (work / "sample.xml").write_text("<sample><title/></sample>")
+    alsa = work / "alsa.conf"
+    alsa.write_text("pcm.!default { type null }\n")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        for stage in ("rustv0", "rustv1"):
+            binary = work / stage
+            subprocess.run(
+                [
+                    ROOT / "build" / stage,
+                    "build",
+                    ROOT / "tests/standard.rv",
+                    "-o",
+                    binary,
+                ],
+                check=True,
+            )
+            run = subprocess.run(
+                [binary, f"http://127.0.0.1:{server.server_port}/"],
+                cwd=work,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                env={**os.environ, "ALSA_CONFIG_PATH": str(alsa)},
+            )
+            assert run.returncode == 0 and run.stdout == "ok\n", run
+            assert "[task=" in run.stderr, run
+            subprocess.run(
+                [ROOT / "build" / stage, "build", ROOT / "tests/regex_time.rv", "-o", binary],
+                check=True,
+            )
+            assert subprocess.check_output([binary], text=True) == "ok\n"
+    finally:
+        server.shutdown()
+        thread.join()

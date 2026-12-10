@@ -1,0 +1,207 @@
+mod json {
+    use std::collections::BTreeMap;
+
+    pub enum Value {
+        Object(BTreeMap<String, Value>),
+        Array(Vec<Value>),
+        Text(String),
+        Number(String),
+        Bool(bool),
+        Null,
+    }
+    impl Value {
+        pub fn field(&self, key: &str) -> Result<&Value, String> {
+            self.optional(key)?.ok_or_else(|| format!("missing {key}"))
+        }
+        pub fn optional(&self, key: &str) -> Result<Option<&Value>, String> {
+            match self {
+                Value::Object(obj) => Ok(obj.get(key)),
+                _ => Err("expected JSON object".into()),
+            }
+        }
+        pub fn list(&self) -> Result<&[Value], String> {
+            match self {
+                Value::Array(v) => Ok(v),
+                _ => Err("expected JSON array".into()),
+            }
+        }
+        pub fn text(&self) -> Result<&str, String> {
+            match self {
+                Value::Text(v) => Ok(v),
+                _ => Err("expected JSON string".into()),
+            }
+        }
+        pub fn uint(&self) -> Result<usize, String> {
+            match self {
+                Value::Number(v) => v.parse().map_err(|_| "expected unsigned integer".into()),
+                _ => Err("expected JSON number".into()),
+            }
+        }
+    }
+
+    struct Parser<'a> {
+        rest: &'a str,
+    }
+    impl Parser<'_> {
+        fn take(&mut self, prefix: &str) -> bool {
+            if let Some(tail) = self.rest.strip_prefix(prefix) {
+                self.rest = tail;
+                true
+            } else {
+                false
+            }
+        }
+        fn space(&mut self) {
+            self.rest = self.rest.trim_start_matches([' ', '\t', '\r', '\n']);
+        }
+        fn hex(&mut self) -> Result<u16, String> {
+            let raw = self
+                .rest
+                .get(..4)
+                .filter(|s| s.bytes().all(|c| c.is_ascii_hexdigit()))
+                .ok_or("invalid unicode escape")?;
+            self.rest = &self.rest[4..];
+            Ok(u16::from_str_radix(raw, 16).unwrap())
+        }
+        fn string(&mut self) -> Result<String, String> {
+            if !self.take("\"") {
+                return Err("expected JSON string".into());
+            }
+            let mut out = String::new();
+            loop {
+                let ch = self.rest.chars().next().ok_or("unterminated string")?;
+                self.rest = &self.rest[ch.len_utf8()..];
+                match ch {
+                    '"' => return Ok(out),
+                    '\\' => {
+                        let c = *self.rest.as_bytes().first().ok_or("truncated escape")?;
+                        if !c.is_ascii() {
+                            return Err("invalid escape".into());
+                        }
+                        self.rest = &self.rest[1..];
+                        out.push(match c {
+                            b'"' | b'\\' | b'/' => char::from(c),
+                            b'b' => '\x08',
+                            b'f' => '\x0c',
+                            b'n' => '\n',
+                            b'r' => '\r',
+                            b't' => '\t',
+                            b'u' => {
+                                let a = self.hex()?;
+                                let code = if (0xd800..=0xdbff).contains(&a) {
+                                    if !self.take("\\u") {
+                                        return Err("missing low surrogate".into());
+                                    }
+                                    let b = self.hex()?;
+                                    if !(0xdc00..=0xdfff).contains(&b) {
+                                        return Err("invalid surrogate".into());
+                                    }
+                                    0x10000 + (u32::from(a - 0xd800) << 10) + u32::from(b - 0xdc00)
+                                } else {
+                                    u32::from(a)
+                                };
+                                char::from_u32(code).ok_or("invalid scalar")?
+                            }
+                            _ => return Err("invalid escape".into()),
+                        });
+                    }
+                    c if c < ' ' => return Err("control character in string".into()),
+                    c => out.push(c),
+                }
+            }
+        }
+        fn digits(&mut self) -> Result<(), String> {
+            let len = self.rest.bytes().take_while(u8::is_ascii_digit).count();
+            if len == 0 {
+                return Err("missing digit".into());
+            }
+            self.rest = &self.rest[len..];
+            Ok(())
+        }
+        fn value(&mut self, depth: usize) -> Result<Value, String> {
+            if depth > 128 {
+                return Err("JSON nesting limit exceeded".into());
+            }
+            self.space();
+            if self.take("{") {
+                let mut obj = BTreeMap::new();
+                self.space();
+                if !self.take("}") {
+                    loop {
+                        let key = self.string()?;
+                        self.space();
+                        if !self.take(":") {
+                            return Err("expected colon".into());
+                        }
+                        let val = self.value(depth + 1)?;
+                        if obj.insert(key, val).is_some() {
+                            return Err("duplicate object key".into());
+                        }
+                        self.space();
+                        if self.take("}") {
+                            break;
+                        }
+                        if !self.take(",") {
+                            return Err("expected comma".into());
+                        }
+                        self.space();
+                    }
+                }
+                Ok(Value::Object(obj))
+            } else if self.take("[") {
+                let mut arr = Vec::new();
+                self.space();
+                if !self.take("]") {
+                    loop {
+                        arr.push(self.value(depth + 1)?);
+                        self.space();
+                        if self.take("]") {
+                            break;
+                        }
+                        if !self.take(",") {
+                            return Err("expected comma".into());
+                        }
+                    }
+                }
+                Ok(Value::Array(arr))
+            } else if self.rest.starts_with('"') {
+                Ok(Value::Text(self.string()?))
+            } else if self.take("true") {
+                Ok(Value::Bool(true))
+            } else if self.take("false") {
+                Ok(Value::Bool(false))
+            } else if self.take("null") {
+                Ok(Value::Null)
+            } else {
+                let original = self.rest;
+                self.take("-");
+                if !self.take("0") {
+                    self.digits()?;
+                }
+                if self.take(".") {
+                    self.digits()?;
+                }
+                if self.take("e") || self.take("E") {
+                    if !self.take("-") {
+                        self.take("+");
+                    }
+                    self.digits()?;
+                }
+                Ok(Value::Number(
+                    original[..original.len() - self.rest.len()].to_owned(),
+                ))
+            }
+        }
+    }
+    pub fn parse(data: &[u8]) -> Result<Value, String> {
+        let mut p = Parser {
+            rest: std::str::from_utf8(data).map_err(|_| "invalid JSON UTF-8")?,
+        };
+        let v = p.value(0)?;
+        p.space();
+        if !p.rest.is_empty() {
+            return Err("trailing JSON".into());
+        }
+        Ok(v)
+    }
+}

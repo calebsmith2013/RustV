@@ -1,0 +1,24 @@
+--- a/libgit2/src/libgit2/checkout.c
++++ b/libgit2/src/libgit2/checkout.c
+@@ -1517,6 +1517,10 @@
+ 	GIT_UNUSED(s);
+ }
+ 
++/* RustV SDK, 2026-12-09: opt in to Git's umask/default-ACL worktree
++ * policy without changing libgit2's default or explicit Unix modes. */
++#define RUSTV_WORKTREE_CREATE_MODE (1u << 16)
++
+ static int blob_content_to_file(
+ 	checkout_data *data,
+ 	struct stat *st,
+@@ -1542,7 +1546,9 @@
+ 
+ 	if (flags <= 0)
+ 		flags = O_CREAT | O_TRUNC | O_WRONLY;
+-	if (!(mode = file_mode))
++	if (data->opts.file_mode == RUSTV_WORKTREE_CREATE_MODE)
++		mode = GIT_PERMS_FOR_WRITE(entry_filemode);
++	else if (!(mode = file_mode))
+ 		mode = GIT_FILEMODE_BLOB;
+ 
+ 	if ((fd = p_open(path, flags, mode)) < 0) {

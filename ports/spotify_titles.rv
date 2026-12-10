@@ -1,0 +1,49 @@
+// Extract the title column of a Spotify playlist export using ohm-core's header aliases.
+use std csv;
+use std text;
+
+fn titles(path source) -> result<int> {
+    let reader = csv.open_flexible(source)?;
+    let mut column = none();
+    match csv.next(reader)? {
+        some(headers) {
+            let mut i = 0;
+            for header in headers {
+                let label = text.lower(text.alphanumeric(header));
+                if label == "trackname" || label == "title" || label == "name" {
+                    column = some(i);
+                    break;
+                }
+                i = i + 1;
+            }
+        }
+        none() { return err("empty playlist"); }
+    }
+    match column {
+        some(index) {
+            while true {
+                match csv.next(reader)? {
+                    some(row) {
+                        match list_get(row, index) {
+                            some(field) {
+                                let name = text.trim(field);
+                                if name != "" { print(csv.row([name])); }
+                            }
+                            none() {}
+                        }
+                    }
+                    none() { break; }
+                }
+            }
+        }
+        none() { return err("missing Track Name/title column"); }
+    }
+    return ok(0);
+}
+fn main() -> int {
+    if list_len(args()) != 1 { stderr("usage: spotify_titles playlist.csv"); return 2; }
+    match titles(args()[0]) {
+        ok(code) { return code; }
+        err(reason) { stderr(reason); return 1; }
+    }
+}

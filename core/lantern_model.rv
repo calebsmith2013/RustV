@@ -1,0 +1,38 @@
+fn model_load_glb(text path) -> model {
+    return load_glb(path);
+}
+
+fn model_position(model asset, int mesh, int primitive, int vertex) -> Vec3 {
+    return Vec3(position_axis(asset, mesh, primitive, vertex, 0),
+                position_axis(asset, mesh, primitive, vertex, 1),
+                position_axis(asset, mesh, primitive, vertex, 2));
+}
+
+struct Triangle(Vec3 a, Vec3 b, Vec3 c);
+
+fn model_triangle(model asset, int mesh, int primitive, int triangle) -> Triangle {
+    let first = triangle * 3;
+    return Triangle(
+        model_position(asset, mesh, primitive, vertex_index(asset, mesh, primitive, first)),
+        model_position(asset, mesh, primitive, vertex_index(asset, mesh, primitive, first + 1)),
+        model_position(asset, mesh, primitive, vertex_index(asset, mesh, primitive, first + 2)));
+}
+
+fn model_uv(model asset, int mesh, int primitive, int vertex, int set) -> Vec2 {
+    // Only sets zero and one are UVs.
+    return Vec2(uv_axis(asset, mesh, primitive, vertex, set, 0),
+                uv_axis(asset, mesh, primitive, vertex, set, 1));
+}
+
+struct VertexColor(f32 r, f32 g, f32 b, f32 a);
+
+fn model_color(model asset, int mesh, int primitive, int vertex) -> VertexColor {
+    return VertexColor(vertex_channel(asset, mesh, primitive, vertex, 2, 0),
+                       vertex_channel(asset, mesh, primitive, vertex, 2, 1),
+                       vertex_channel(asset, mesh, primitive, vertex, 2, 2),
+                       vertex_channel(asset, mesh, primitive, vertex, 2, 3));
+}
+
+fn model_base_texture(model asset, int mesh, int primitive) -> image {
+    return base_image(asset, mesh, primitive);
+}
