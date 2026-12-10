@@ -254,11 +254,8 @@ json struct SnapshotIdentity(text schema_version, text source, text provider, te
 fn is_hex(text input, int length) -> bool {
     let raw = encoding.bytes(input);
     if bytes.len(raw) != length {return false;}
-    let mut i = 0;
-    while i < length {
-        let n = byte_at(raw,i);
+    for n in raw {
         if !(n >= 48 && n <= 57 || n >= 65 && n <= 70 || n >= 97 && n <= 102) {return false;}
-        i = i + 1;
     }
     return true;
 }

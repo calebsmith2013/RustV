@@ -15,7 +15,7 @@ The compatibility boundary is the RustV spelling, value types, error behavior an
 | `task` | `channel(capacity)` creates a bounded text channel with sender and receiver handles. `send` waits for capacity, and `receive` returns an option. `parallel_map(list, function)` schedules bounded concurrent calls and preserves input order. |
 | `time`, `random` | `time.sleep(ms)` suspends a task. `time.monotonic_ms()` measures process-local elapsed time. `time.unix_ms()` returns a fallible wall-clock timestamp. `random.int()` produces a random unsigned 64-bit value. |
 | `log`, `error` | `debug`, `info`, `warn` and `error` write leveled messages to stderr with task identity. `error.new`, `context`, `cause`, `message` and `report` build and inspect error chains. Use `result<T,error.Error>` for typed errors. |
-| `text` | `trim` removes surrounding whitespace, `lower` applies Unicode lowercasing and `alphanumeric` keeps Unicode letters and numbers. Gitbox’s filename and digest checks use the ASCII and splitting operations below. |
+| `text` | `trim` removes surrounding whitespace, `lower` applies Unicode lowercasing and `alphanumeric` keeps Unicode letters and numbers. `char_count(value)` counts Unicode scalar values. For example, `"雪"` has one scalar and three UTF-8 bytes. `repeat(value, count)` concatenates the complete value `count` times. Empty input or zero repetitions yield empty text. A result exceeding platform string capacity panics. |
 | `regex` | `compile(pattern)` returns `result<regex.Pattern>`. Reuse the compiled pattern with `is_match(pattern, text)`, `find(pattern, text)` or `captures(pattern, text)`. Matching searches anywhere unless the pattern has anchors. `find` returns the first matching substring as optional text. `captures` returns an optional list of optional strings for the first match. Index zero holds the whole match. An unmatched group yields `none()` and a group that matched zero characters yields `some("")`. |
 | `encoding` | `bytes(text)` encodes UTF-8. `text(bytes)` decodes it fallibly. `base64`, `decode64` and `sha256` operate on bytes. Hashes are lowercase hexadecimal. `unhex(text)` decodes hexadecimal input. `open_aes256_gcm(key, nonce, sealed, associated_data)` authenticates and decrypts a message with a 32-byte key, a 12-byte nonce and a 16-byte tag appended to the ciphertext. |
 | `bytes` | Immutable byte buffers support length, indexed and ranged reads, UTF-8 validation and searches by literal or byte set. |
@@ -31,6 +31,41 @@ Stream and channel handles share state across copies. Concurrent reads consume f
 `json.encode_pretty(value)` returns a fallible UTF-8 JSON string with sorted object keys, two-space indentation and no trailing newline. Gitbox uses this representation for checksum manifests.
 
 `task.cache(capacity)` creates a shared, bounded `task.Cache<T>` keyed by text. `task.cache_put` inserts or replaces a value. `task.cache_get` returns an optional value and marks a hit as recently used. `task.cache_peek` reads without changing eviction order, and `task.cache_keys` snapshots keys from least to most recently used. Zero capacity retains no entries.
+
+`text.find(value, needle)` and `text.rfind(value, needle)` return the first or last UTF-8 byte offset as an `option<int>`. An empty needle matches at zero and at the byte length, respectively. `text.first_segment(value, separator)` returns the prefix before the first separator, or the entire input if the separator is absent. An empty separator yields an empty prefix.
+
+`text.get_range(value, start, end, inclusive)` returns `option<text>` using the same byte bounds as a native text slice. Pass `none()` for an open exclusive end. Out-of-range bounds, inclusive-end overflow, and endpoints inside a UTF-8 scalar yield `none()`.
+
+| Text traversal | Items yielded in order |
+| --- | --- |
+| `text.iter_lines(value) -> text.Lines` | Lines separated by LF or CRLF. A lone CR stays in the line. Empty input yields zero lines and a final newline adds no extra line. |
+| `text.iter_words(value) -> text.Words` | Nonempty runs between Unicode whitespace characters. |
+| `text.iter_split(value, separator) -> text.Split` | Fields between exact, non-overlapping separator matches, including leading, trailing, and adjacent empty fields. An empty separator yields a leading empty field, each Unicode scalar, and a trailing empty field. |
+
+Each view keeps a snapshot of its input. A loop creates each item when it reaches it, and a second loop starts from the beginning. Use `for index, word in text.iter_words(value)` for zero-based item numbers. Use `text.lines(value)`, `text_words(value)`, or `text_split(value, separator)` when you need a list for indexing.
+
+The built-ins `text_append(out, suffix)` and `text_clear(out)` update a mutable text binding or field and return `unit`. Clearing retains the buffer capacity for subsequent appends.
+
+## Built-in collections
+
+These operations are available in every native source file.
+
+| Operation | Result |
+| --- | --- |
+| `list_last(items)` | Optional final element. The list keeps its contents. |
+| `list_pop(items)` | Removes and returns the final element of a mutable list. Both `list_last` and `list_pop` yield `none()` on empty input. |
+| `list_contains(items, value)` | Scans for an equal element and stops at the first match. |
+| `list_sort(items)` | Stably sorts a mutable list in ascending order and returns `unit`. Elements must have a total order. |
+| `list_is_sorted(items)` | Checks that elements are in nondecreasing order. Empty and one-element lists return true. Requires the same element order as `list_sort`. |
+| `sorted_by(items, key)`, `sorted_by(items, key, limit)` | Returns a new list ordered by ascending key, keeping input order for ties. The optional unsigned limit caps the output length. Both forms call the named key function once per element in input order, including when the limit is zero. A limit smaller than the input length uses auxiliary space proportional to the limit. |
+| `list_extend(items, more)` | Appends all elements of `more` to a mutable list of the same element type, preserving order. Returns `unit`. |
+| `list_truncate(items, limit)` | Shortens a mutable list to at most `limit` elements. Zero clears the list. Returns `unit`. |
+| `list_get_range(items, start, end, inclusive)` | Returns `option<list<T>>`. Pass `some(index)` for an explicit end or `none()` for the list length with an exclusive end. An inclusive end selects through that index. After conversion to exclusive bounds, a valid range satisfies `start <= end <= length`. Invalid bounds and inclusive-end overflow yield `none()`. A whole-list result shares storage. |
+| `map_len(table)` | Number of distinct keys, available in constant time. |
+| `map_contains(table, key)` | Checks key presence in the ordered map without copying the stored value. A key mapped to `none()` is present. |
+| `map_values(table)` | Collects the values in ascending key order, retaining duplicate values. |
+
+Collection copies preserve their values across updates. [Language guide](language.md#typed-lists)
 
 ## Source syntax trees
 
@@ -70,6 +105,11 @@ Construct bytes with `b"message\n"`, `hex"00ff"` or `encoding.bytes(text)`. A by
 | `bytes.get_range(data, start, end, inclusive)`, `bytes.index_range(data, start, end, inclusive)` | A half-open range uses an exclusive end, with `none()` meaning the end of the buffer. An inclusive range requires `some(last_index)`. Invalid bounds yield `none()` from `get_range` and a panic from `index_range`. A whole-buffer selection shares storage. Other selections copy the chosen bytes. |
 | `bytes.valid_utf8(data)`, `bytes.plain_utf8(data)` | Both check the entire buffer for valid UTF-8. `plain_utf8` also rejects bytes 0–8, 14–31 and 127. |
 | `bytes.starts_with(data, prefix)`, `bytes.ends_with(data, suffix)` | Tests the exact byte prefix or suffix, including arbitrary non-UTF-8 bytes. |
+| `bytes.contains(data, octet)` | Checks for one byte. Empty input and integer values above 255 return false. |
+| `bytes.chunks(data, width)`, `bytes.chunks_exact(data, width)` | Return a repeatable `bytes.Chunks` view over consecutive blocks. `chunks` includes the final short block, and `chunks_exact` omits it. Width zero panics, even for empty input. |
+| `bytes.windows(data, width)` | Returns a repeatable `bytes.Windows` view. Each window starts one byte after the previous one and contains exactly `width` bytes. Width zero panics. |
+| `bytes.iter_first_lines(data, count)`, `bytes.first_lines(data, count)` | Read up to `count` lines with their original terminators. The iterator returns a `bytes.Lines` view and `first_lines` produces a list. Empty input yields zero lines. |
+| `bytes.iter_line_range(data, first, last)`, `bytes.line_range(data, first, last)` | Read lines numbered `first` through `last` inclusive, starting at 1. Strip LF and CRLF and preserve a final standalone CR. A zero start or reversed range yields no lines. The iterator returns a `bytes.Lines` view and `line_range` produces a list. |
 | `bytes.contains_window(data, width, needle)` | Tests consecutive, overlapping windows for equality with `needle`. A positive width different from the needle length yields false. Width zero panics. |
 | `bytes.contains_any(data, set)`, `bytes.all_in_set(data, set)` | Tests whether any or every input byte belongs to the supplied byte set. For empty input, `contains_any` returns false and `all_in_set` returns true. |
 | `bytes.option_in_set(value, set)` | Tests an `option<int>` for membership in a byte set. A missing or out-of-byte-range value returns false. |

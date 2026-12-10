@@ -55,7 +55,9 @@ fn tokens(source: &str, starts: &mut Vec<usize>) -> Result<Vec<String>> {
             while let Some((_, ch)) = chars.next_if(|(_, ch)| ch.is_ascii_digit()) {
                 token.push(ch);
             }
-            if chars.next_if(|&(_, ch)| ch == '.').is_some() {
+            if !source[start + token.len()..].starts_with("..")
+                && chars.next_if(|&(_, ch)| ch == '.').is_some()
+            {
                 token.push('.');
                 let first = chars
                     .next_if(|(_, ch)| ch.is_ascii_digit())
@@ -82,7 +84,12 @@ fn tokens(source: &str, starts: &mut Vec<usize>) -> Result<Vec<String>> {
         } else if !"()[]{},;:.=+-*/%<>!&|?".contains(c) {
             return Err(format!("unexpected character {c:?}"));
         }
-        if matches!(c, '&' | '|') {
+        if c == '.' && chars.next_if(|&(_, ch)| ch == '.').is_some() {
+            token.push('.');
+            if chars.next_if(|&(_, ch)| ch == '=').is_some() {
+                token.push('=');
+            }
+        } else if matches!(c, '&' | '|') {
             if chars.next_if(|&(_, ch)| ch == c).is_none() {
                 return Err(format!("expected {c}{c}"));
             }

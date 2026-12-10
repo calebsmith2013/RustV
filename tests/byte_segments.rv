@@ -1,0 +1,51 @@
+use std bytes;
+
+fn main() -> int {
+    let mut data = hex"00ff800102";
+    let chunks: bytes.Chunks = bytes.chunks(data, 2);
+    let windows: bytes.Windows = bytes.windows(data, 3);
+    data = hex"";
+    let mut saved = list<bytes>();
+    for n, block in chunks {
+        if n != list_len(saved) { return 1; }
+        push(saved, block);
+    }
+    if saved != [hex"00ff", hex"8001", hex"02"] { return 2; }
+    for block in chunks { if block != saved[0] { return 3; } break; }
+    list_truncate(saved, 0);
+    for n, block in windows {
+        if n == 1 { continue; }
+        push(saved, block);
+    }
+    if saved != [hex"00ff80", hex"800102"] { return 4; }
+    list_truncate(saved, 0);
+    for block in bytes.chunks_exact(b"abcde", 2) { push(saved, block); }
+    if saved != [b"ab", b"cd"] { return 5; }
+    let max = 18446744073709551615;
+    for block in bytes.chunks_exact(b"x", max) { return 6; }
+    for block in bytes.windows(b"x", max) { return 7; }
+    for block in bytes.chunks(data, 1) { return 8; }
+    for block in bytes.chunks(b"x", max) { push(saved, block); }
+    if list_len(saved) != 3 || saved[2] != b"x" { return 9; }
+
+    let raw = hex"ff0d0a0a610d";
+    let lines: bytes.Lines = bytes.iter_line_range(raw, 2, max);
+    list_truncate(saved, 0);
+    for n, line in lines {
+        if n != list_len(saved) { return 10; }
+        push(saved, line);
+    }
+    if saved != [b"", b"a\r"] { return 11; }
+    if bytes.line_range(raw, 1, max) != [hex"ff", b"", b"a\r"] { return 12; }
+    if bytes.first_lines(raw, 2) != [hex"ff0d0a", b"\n"] { return 13; }
+    for line in bytes.line_range(raw, 0, max) { return 14; }
+    for line in bytes.line_range(raw, max, max) { return 15; }
+    for line in bytes.line_range(raw, 2, 1) { return 16; }
+    for line in bytes.first_lines(raw, 0) { return 17; }
+    for line in bytes.first_lines(b"", max) { return 18; }
+    list_truncate(saved, 0);
+    for n, line in bytes.first_lines(b"a\n\r\n", max) { push(saved, line); }
+    if saved != [b"a\n", b"\r\n"] { return 19; }
+    for octet in bytes.line_range(raw, 1, 1)[0] { if octet != 255 { return 20; } }
+    return 0;
+}

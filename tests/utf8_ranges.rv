@@ -1,0 +1,32 @@
+use std text;
+
+fn main() -> int {
+    let mut value = "a雪🙂é";
+    let original = value;
+    let mut offsets = list<int>();
+    let mut pieces = list<text>();
+    for offset, ch in value {
+        if offset == 0 { text_clear(value); }
+        push(offsets, offset);
+        push(pieces, ch);
+    }
+    if offsets != [0, 1, 4, 8, 9] || pieces != ["a", "雪", "🙂", "e", "́"] { return 1; }
+    let mut joined = "";
+    for ch in original { text_append(joined, ch); }
+    if joined != original || value != "" { return 2; }
+    if original[1..4] != "雪" || original[4..=7] != "🙂" || original[8..] != "é" { return 3; }
+    if original[..1] != "a" || original[..] != original || original[11..] != "" { return 4; }
+    if text.get_range(original, 2, some(2), false) != none() { return 5; }
+    if text.get_range(original, 1, some(1), false) != some("") { return 6; }
+    if text.get_range(original, 0, some(18446744073709551615), true) != none() { return 7; }
+    if text.find("雪a雪", "a") != some(3) || text.rfind("雪a雪", "雪") != some(4) { return 8; }
+    if text.find("", "") != some(0) || text.rfind("雪", "") != some(3) { return 9; }
+    if text.find("a", "雪") != none() || text.rfind("a", "雪") != none() { return 10; }
+    if text.first_segment("雪::a::b", "::") != "雪" || text.first_segment("雪", "::") != "雪" { return 11; }
+    if text.first_segment("雪", "") != "" || text.first_segment("::雪", "::") != "" { return 12; }
+    let data = hex"00ff8001";
+    if data[1] != 255 || data[1..=2] != hex"ff80" || data[4..] != hex"" { return 13; }
+    let mut marks = [4, 1];
+    if original[option_unwrap_or(list_pop(marks), 99)..option_unwrap_or(list_pop(marks), 99)] != "雪" { return 14; }
+    return 0;
+}

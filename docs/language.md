@@ -31,7 +31,12 @@ Use `spawn` for concurrent work. The native runtime schedules children on a shar
 
 Function parameters, loop variables, and match payloads are immutable. To
 modify a local copy, bind it with `let mut`. The RustV front end checks
-these rules for assignment, field writes, and collection updates.
+these rules for assignment, field writes, and updates to collections and text.
+
+Use `text_append(out, suffix)` to append to a mutable `text` local or
+record field. The suffix is evaluated once before the update, so
+`text_append(out, out)` doubles the current text. Use `text_clear(out)`
+to empty the same buffer for reuse. Both operations return `unit`.
 
 Mutable numeric locals and their numeric record fields support `+=`, `-=`,
 `*=`, `/=`, and `%=`. Both operands must have the same numeric type
@@ -50,6 +55,12 @@ tightly than `&&`, which binds more tightly than `||`. A skipped operand
 does not call or schedule its async functions. Run `make check-language`
 to exercise these semantics with both compilers.
 
+`for i in start..end { ... }` visits unsigned integers in increasing order
+up to the exclusive end. Use `start..=end` to include the end. Both bounds
+are required and evaluated once, left to right. A descending range is empty.
+The loop uses constant space, including when the inclusive end is the
+largest `int`.
+
 ## Typed lists
 
 Both native compiler stages accept `list<T>` in function signatures and record
@@ -58,10 +69,73 @@ such as `list<Token>()`. Use `items[i]`, `list_len(items)`, and
 `for item in items { ... }` to read them. Indexing requires an unsigned
 integer and checks the bounds at runtime.
 
+Use `for index, item in items { ... }` when you need the zero-based index
+alongside each value. The loop evaluates its source once and visits the
+original snapshot even if the body updates the list. Both bindings are
+immutable. Byte buffers support the same one- and two-binding loops.
+For example, `for offset, octet in b"雪" { ... }` visits three UTF-8 bytes
+at offsets 0, 1 and 2. Both forms iterate directly over the buffer.
+
+On `text`, `for ch in value` yields one Unicode scalar as a `text` value.
+The two-binding form supplies its UTF-8 byte offset. For example,
+`for offset, ch in "雪a"` visits `(0, "雪")` and `(3, "a")`.
+Use these offsets in text slices such as `value[..offset]`. Both ends of
+a half-open text slice must lie on scalar boundaries. An inclusive end
+names the last included byte. An invalid range panics, and
+`text.get_range(value, start, end, inclusive)` provides a checked read.
+Byte buffers also accept `data[i]` and `data[start..end]`, with each
+position measured in bytes.
+
+With `use std bytes;`, `for n, block in bytes.chunks(data, 4)` visits
+consecutive four-byte blocks, including a short final block. The index
+`n` counts blocks from zero. Byte segment views share their input and
+copy each segment when visited, so a segment can be saved after the loop.
+Direct loops over `bytes.first_lines` and `bytes.line_range` read one line
+at a time. A call assigned to a local still produces a list.
+
+Standard text views also support one- and two-binding loops. For example,
+`for n, line in text.iter_lines(source)` supplies a zero-based line number
+and the line text. A direct loop over `text.lines(source)` also reads one
+line at a time. Assigning `text.lines(source)` to a local produces a list.
+
+`items[1..3]` selects elements at indices 1 and 2. An omitted start means
+zero, and an omitted exclusive end means the list length. For example,
+`items[2..]` selects the tail, `items[..=2]` selects the first three
+elements, and `items[..]` takes a snapshot of the whole list. Updates to
+either list preserve the other. An invalid slice panics. For a fallible
+read, `list_get_range(items, 1, some(3), false)` returns an option.
+
 Use `let mut items = list<Token>();` and `push(items, token);` to append.
 List copies share storage until mutation. Passing a list to a spawned function
 or iterating through it captures its current value. The compiler's RustV
 scanner uses these operations to collect and return token spans.
+
+`list_last(items)` reads the final element and `list_pop(items)` removes
+and returns it. Both return `some(value)` for a nonempty list and
+`none()` for an empty list. Use `list_contains(items, value)` to test
+membership in a list of elements that support equality.
+
+`list_extend(items, more)` appends a snapshot of another list in order.
+For example, extending `[1, 2]` with itself produces `[1, 2, 1, 2]`.
+`list_truncate(items, limit)` keeps the first `limit` elements. A zero
+limit clears the list, and a limit greater than its length keeps every element.
+Both operations return `unit`.
+
+Use `list_sort(items)` to put a mutable list in ascending order and
+`list_is_sorted(items)` to check its order. For records, pass a named
+key function to `sorted_by`. For example, `sorted_by(rows, priority, 10)`
+returns the ten rows with the smallest priority keys, or all rows if there
+are fewer than ten. Rows with equal priority keep their input order,
+including ties at the cutoff. Omit the limit to return every row.
+
+```rust
+let mut pending = ["first", "second"];
+while let some(item) = list_pop(pending) {
+    print(item);
+}
+```
+
+This loop prints `second` and then `first`.
 
 ## Options and maps
 
@@ -86,15 +160,23 @@ while let some(entry) = glob.next(entries)? {
 
 Create a dictionary with `let mut counts = map<text, int>();`.
 `put(counts, key, value);` inserts or replaces a value. `map_get` returns
-an option and `map_keys` returns the keys in ascending order. Keys must
+an option and `map_keys` returns the keys in ascending order. Use
+`map_len(counts)` for the number of distinct keys and
+`map_contains(counts, key)` to test whether a key is present. Keys must
 support a total order, such as text or unsigned integers. Copies share
 storage until an update, preserving existing snapshots.
+
+Use `for key, value in counts { ... }` to traverse entries in ascending
+key order. The loop evaluates the map expression once. Both bindings are
+immutable and local to the loop body. Updating the source map inside the
+body preserves the entries the loop will visit. When only a list of values
+is needed, `map_values(counts)` returns one in the same key order.
 
 `list_replace(items, index, value)` returns the previous element as
 `some(old)`. An index outside the list returns `none()` and preserves
 its length and contents. `map_take(table, key)` removes the named entry
 and returns its previous value, or `none()` if the key is absent.
-All four updates (`push`, `put`, `list_replace`, and `map_take`) accept a
+All collection updates accept a
 mutable local or a field nested inside one. For example,
 `push(scene.inventory.slots, item);` appends to the scene’s inventory.
 Arguments are evaluated before the update, so a replacement can read the

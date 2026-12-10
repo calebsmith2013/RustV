@@ -35,11 +35,6 @@ fn builtin_type(text name) -> text {
     return "";
 }
 
-fn type_imported(list<text> imports, text name) -> bool {
-    for item in imports { if item == name { return true; } }
-    return false;
-}
-
 fn parse_type(list<text> tokens, int start, list<text> standard, list<text> external) -> ParsedType {
     let first = type_name_at(tokens, start);
     if first.error != "" { return first; }
@@ -68,7 +63,7 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         }
         return ParsedType(code, pos + 1, "");
     }
-    if following == "." && name != "unit" && type_imported(standard, name) {
+    if following == "." && name != "unit" && list_contains(standard, name) {
         let item = type_name_at(tokens, pos + 1);
         if item.error != "" { return item; }
         if name == "task" && (item.code == "Group" || item.code == "Cache" || item.code == "Slot" || item.code == "ReadSlot") {
@@ -83,7 +78,7 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
     }
     let builtin = builtin_type(name);
     if builtin != "" { return ParsedType(builtin, pos, ""); }
-    if following == "." && type_imported(external, name) {
+    if following == "." && list_contains(external, name) {
         let mut parts = ["", name];
         while type_token(tokens, pos) == "." {
             let item = type_name_at(tokens, pos + 1);

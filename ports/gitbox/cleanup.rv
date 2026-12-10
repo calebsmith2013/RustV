@@ -354,7 +354,7 @@ fn resume_batch(Forge forge,SyncOptions options,ShardState state,Discovery disco
             }
         }
         if !forge.output_json {
-            let verified=list_len(map_keys(hits));
+            let verified=map_len(hits);
             print(text_join(["resume remote HEAD probes complete for ",range,": ",int_text(verified)," exact match(es), ",
                 int_text(count-verified)," candidate(s) will sync normally"],""));
         }

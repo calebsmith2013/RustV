@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::{RvByteIndex, RvSlice};
 use std::sync::Arc;
+
+#[path = "byte_segments.rs"]
+mod segments;
+pub use segments::{
+    rv_chunks, rv_chunks_exact, rv_first_lines, rv_iter_first_lines, rv_iter_line_range,
+    rv_line_range, rv_windows, Chunks, Lines, Windows,
+};
 
 pub async fn rv_len(value: Arc<[u8]>) -> u64 {
     value.len() as u64
@@ -21,7 +29,11 @@ pub async fn rv_get(value: Arc<[u8]>, index: u64) -> Option<u64> {
 }
 
 pub async fn rv_index(value: Arc<[u8]>, index: u64) -> u64 {
-    u64::from(value[usize::try_from(index).expect("byte index exceeds platform size")])
+    value.element(index)
+}
+
+pub async fn rv_contains(value: Arc<[u8]>, byte: u64) -> bool {
+    u8::try_from(byte).is_ok_and(|byte| value.contains(&byte))
 }
 
 pub async fn rv_starts_with(value: Arc<[u8]>, prefix: Arc<[u8]>) -> bool {
@@ -64,27 +76,13 @@ pub async fn rv_option_in_set(value: Option<u64>, set: Arc<[u8]>) -> bool {
         .is_some_and(|byte| set.contains(&byte))
 }
 
-fn subrange(data: Arc<[u8]>, start: u64, end: Option<u64>, inclusive: bool) -> Option<Arc<[u8]>> {
-    let first = usize::try_from(start).ok()?;
-    let last = match (end, inclusive) {
-        (Some(index), true) => usize::try_from(index).ok()?.checked_add(1)?,
-        (Some(index), false) => usize::try_from(index).ok()?,
-        (None, false) => data.len(),
-        (None, true) => return None,
-    };
-    if first == 0 && last == data.len() {
-        return Some(data);
-    }
-    data.get(first..last).map(Arc::from)
-}
-
 pub async fn rv_get_range(
     data: Arc<[u8]>,
     start: u64,
     end: Option<u64>,
     inclusive: bool,
 ) -> Option<Arc<[u8]>> {
-    subrange(data, start, end, inclusive)
+    data.get_range(start, end, inclusive)
 }
 
 pub async fn rv_index_range(
@@ -93,30 +91,7 @@ pub async fn rv_index_range(
     end: Option<u64>,
     inclusive: bool,
 ) -> Arc<[u8]> {
-    subrange(data, start, end, inclusive).expect("byte range out of bounds")
-}
-
-/// One-based inclusive line range with the same LF/CRLF rules as BufRead::lines.
-pub async fn rv_line_range(data: Arc<[u8]>, first: u64, last: u64) -> rustv_std::RvList<Arc<[u8]>> {
-    let mut selected = Vec::new();
-    if first > 0 && first <= last {
-        for (i, raw) in data.split_inclusive(|b| *b == b'\n').enumerate() {
-            let number = i as u64 + 1;
-            if number > last { break; }
-            if number >= first {
-                let line = raw.strip_suffix(b"\n").map(|s| s.strip_suffix(b"\r").unwrap_or(s)).unwrap_or(raw);
-                selected.push(Arc::from(line));
-            }
-        }
-    }
-    rustv_std::RvList::new(selected)
-}
-
-/// The first lines of a byte stream, preserving each original line terminator.
-pub async fn rv_first_lines(data: Arc<[u8]>, count: u64) -> rustv_std::RvList<Arc<[u8]>> {
-    let lines = data.split_inclusive(|byte| *byte == b'\n')
-        .take(usize::try_from(count).unwrap_or(usize::MAX)).map(Arc::from).collect();
-    rustv_std::RvList::new(lines)
+    data.slice(start, end, inclusive)
 }
 
 /// Convert octets into a contiguous byte slice, rejecting out-of-range values.

@@ -7,14 +7,12 @@ fn titles(path source) -> result<int> {
     let mut column = none();
     match csv.next(reader)? {
         some(headers) {
-            let mut i = 0;
-            for header in headers {
+            for i, header in headers {
                 let label = text.lower(text.alphanumeric(header));
                 if label == "trackname" || label == "title" || label == "name" {
                     column = some(i);
                     break;
                 }
-                i = i + 1;
             }
         }
         none() { return err("empty playlist"); }

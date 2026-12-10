@@ -45,7 +45,7 @@ fn ctor(e: &Expr, constants: &constants::Constants) -> Option<&'static str> {
     }
 }
 
-fn simple_pat(p: &Pat) -> Result<&syn::PatIdent> {
+pub(super) fn simple_pat(p: &Pat) -> Result<&syn::PatIdent> {
     match p {
         Pat::Ident(i) if i.attrs.is_empty() && i.by_ref.is_none() && i.subpat.is_none() => Ok(i),
         _ => fail(p, "expected a simple binding"),
@@ -173,7 +173,7 @@ impl Body<'_> {
         }
     }
 
-    fn bind(&mut self, id: &Ident, ty: Ty, mutable: bool) -> Result<String> {
+    pub(super) fn bind(&mut self, id: &Ident, ty: Ty, mutable: bool) -> Result<String> {
         let n = self.constants.binding(id)?;
         let code = if self.vars.contains_key(&n) {
             self.fresh()
@@ -408,6 +408,9 @@ impl Body<'_> {
                 Ok(s)
             }
             Expr::Match(m) if m.attrs.is_empty() => self.match_stmt(m, indent, tail),
+            Expr::ForLoop(f) if f.attrs.is_empty() && f.label.is_none() && tail.is_none() => {
+                iteration::for_loop(self, f, indent)
+            }
             Expr::While(w) if w.attrs.is_empty() && w.label.is_none() && tail.is_none() => {
                 let (cond, mut scope) = self.condition(&w.cond)?;
                 scope.in_loop = true;
@@ -461,6 +464,10 @@ impl Body<'_> {
             .vars
             .get(&name(id)?)
             .ok_or_else(|| Error::new(id.span(), "unbound assignment target"))?;
+        if local.mutable && op == "+=" && local.ty == Ty::String {
+            let part = strings::suffix(self, right)?;
+            return Ok(format!("{indent}text_append({}, {part});\n", local.code));
+        }
         if !local.mutable || op != "=" && !matches!(local.ty, Ty::Int | Ty::Usize) {
             return fail(id, "unsupported assignment target");
         }

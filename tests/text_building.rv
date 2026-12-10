@@ -1,0 +1,20 @@
+use std text;
+
+struct Buffer(text value);
+struct State(Buffer buffer);
+
+fn main() -> int {
+    let mut state = State(Buffer("雪"));
+    let before = state;
+    text_append(state.buffer.value, state.buffer.value);
+    let mut suffixes = ["!"];
+    let appended: unit = text_append(state.buffer.value, option_unwrap_or(list_pop(suffixes), "?"));
+    if state.buffer.value != "雪雪!" || list_len(suffixes) != 0 { return 1; }
+    text_clear(state.buffer.value);
+    text_append(state.buffer.value, "é🙂");
+    if before.buffer.value != "雪" || state.buffer.value != "é🙂" { return 2; }
+    if text.char_count(state.buffer.value) != 3 || text.byte_len(state.buffer.value) != 7 { return 3; }
+    if text.repeat("雪!", 2) != "雪!雪!" || text.repeat("x", 0) != "" { return 4; }
+    if text.repeat("", 18446744073709551615) != "" || text.char_count("") != 0 { return 5; }
+    return 0;
+}

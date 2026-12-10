@@ -51,9 +51,117 @@ fn ends(message: Message) -> bool {
     match message { Message::Body(text) => text.ends_with("!") }
 }
 fn numbers() -> Vec<u64> { vec![1u64, 2u64] }
+fn drain(mut numbers: Vec<usize>) -> usize {
+    numbers.push(numbers.len());
+    let mut total: usize = 0;
+    while let Some(n) = numbers.pop() { total += n; }
+    if numbers.pop().is_some() { return 99; }
+    total
+}
+fn stack() -> usize {
+    let mut empty: Vec<usize> = Vec::new();
+    empty.push(7);
+    let mut more = Vec::<usize>::new();
+    more.push(drain(empty));
+    if more.contains(&8) && !more.contains(&0) { return drain(more); }
+    0
+}
+fn bulk() -> usize {
+    let mut xs: Vec<usize> = Vec::new();
+    let extra: Vec<usize> = vec![3, 7, 5];
+    xs.extend(extra);
+    xs.extend(Vec::<usize>::new());
+    xs.truncate(xs.len() + 1);
+    xs.truncate(2);
+    let result = xs.pop().unwrap_or(0);
+    xs.clear();
+    xs.extend(vec![result, xs.len()]);
+    drain(xs)
+}
+fn selections() -> usize {
+    let values = vec![2usize, 3usize, 5usize, 7usize];
+    let prefix = values[..=1].to_vec();
+    let all = values[..].to_vec();
+    let middle = all[1..3].to_vec();
+    let tail = middle[1..].to_vec();
+    let mut sum = tail[0];
+    let i = 99usize;
+    for i in 0..values.len() {
+        if i == 1 { continue; }
+        sum += values[i];
+    }
+    for _ in 2..=3 { sum += prefix[1]; }
+    for j in usize::MAX..=usize::MAX { if j == usize::MAX { sum += 1; } }
+    sum + i
+}
+fn ordered(mut numbers: Vec<usize>) -> bool {
+    let mut labels: Vec<String> = vec!["雪".to_owned(), "a".to_owned(), "a".to_owned()];
+    if labels.is_sorted() || numbers.is_sorted() { return false; }
+    labels.sort();
+    numbers.sort();
+    labels.is_sorted() && labels[0] == "a".to_owned() && numbers[0] == 2 && numbers.is_sorted()
+}
+struct Mark { offset: usize }
+fn visits(bytes: &[u8], names: Vec<String>) -> bool {
+    let index = 100usize;
+    let mut seen = 0usize;
+    for (index, &byte) in bytes.iter().enumerate() {
+        if byte == 255u8 { seen += index; }
+    }
+    for byte in bytes { if *byte == 0u8 && bytes.contains(byte) { seen += 1; } }
+    for byte in bytes.iter().copied() { if byte == 128u8 { seen += 2; } }
+    for (i, name) in names.into_iter().enumerate() {
+        if i == 1 { continue; }
+        if name.ends_with("z") { seen += i; }
+    }
+    for (_, n) in vec![2usize, 3usize].iter().copied().enumerate() { seen += n; }
+    let extra = vec![4usize, 6usize];
+    for &n in &extra { seen += n; }
+    for (i, &n) in extra.iter().enumerate() { seen += i + n; }
+    for n in vec![4usize, 5usize] { seen += n; break; }
+    for _ in Vec::<u64>::new().into_iter().enumerate() { return false; }
+    let marks = vec![Mark { offset: 9usize }];
+    for (i, mark) in marks.iter().enumerate() { seen += i + mark.offset; }
+    index == 100 && seen == 45 && bytes.contains(&255) && !bytes.contains(&17u8)
+}
 fn selected(byte: u8) -> bool { matches!(byte, b'x' | b'y') }
 fn summary(n: usize) -> String { format!("{} items", n) }
+fn build_text(piece: &str, times: usize) -> String {
+    let mut out = String::new();
+    out.push_str("discard");
+    out.clear();
+    let saved = piece.repeat(times);
+    out.push_str(&saved);
+    out.push('🙂');
+    out += piece;
+    if out.chars().count() != 7 || out.len() != 13 { return "wrong".to_owned(); }
+    out
+}
+fn utf8(value: &str, needle: char) -> bool {
+    let first = value.find(needle).unwrap_or(99);
+    let last = value.rfind("雪").unwrap_or(99);
+    let mut copied = String::new();
+    for ch in value.chars() { copied.push(ch); }
+    for (index, ch) in value.chars().enumerate() {
+        if ch != '🙂' { continue; }
+        if index != 2 { return false; }
+    }
+    for (offset, ch) in value.char_indices() {
+        if value.get(offset..=offset) == Some("a") && ch != 'a' { return false; }
+        if ch == needle && offset != first && offset != last { return false; }
+    }
+    copied == value && &value[..first] == "a" && &value[last..] == "雪" &&
+        first == 1 && last == 8 && value.get(2..3).is_none() && value.get(1..=3) == Some("雪") &&
+        value.get(0..=usize::MAX).is_none()
+}
 fn main() {
+    println!("{}", utf8("a雪🙂雪", '雪'));
+    println!("{}", build_text("é", 2));
+    println!("{}", visits(&[0, 255, 128], vec!["x".to_owned(), "z".to_owned(), "z".to_owned()]));
+    println!("{}", ordered(vec![7usize, 2usize, 7usize]));
+    println!("{}", selections());
+    println!("{}", bulk());
+    println!("{}", stack());
     println!("{}", qualified(true));
     println!("{}", qualified(false));
     println!("{}", line(false, 3));
@@ -73,16 +181,122 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['rustc', '--edition=2021', src, '-o', work / 'reference'], check=True)
     rv.write_bytes(subprocess.check_output([importer, src]))
     subprocess.run([compiler, 'build', rv, '-o', work / 'candidate'], check=True)
-    expected = b'7\n0\nbad input\nlarge\nsmall\nevaluated argument\ntrue\nevaluated argument\ntrue\ntrue\ntrue\n2 items\n'
+    expected = 'true\néé🙂é\n'.encode() + b'true\ntrue\n125\n9\n9\n7\n0\nbad input\nlarge\nsmall\nevaluated argument\ntrue\nevaluated argument\ntrue\ntrue\ntrue\n2 items\n'
     assert subprocess.check_output([work / 'reference']) == subprocess.check_output([work / 'candidate']) == expected
+    subprocess.run([compiler, 'build', src, '-o', work / 'direct'], check=True)
+    assert subprocess.check_output([work / 'direct']) == expected
+    # Compare all half-open and inclusive endpoints across 1-, 2-, 3- and
+    # 4-byte scalars, including empty ranges inside a scalar and past EOF.
+    src.write_text("""
+fn table(s: &str) {
+    for start in 0..=s.len() + 1 {
+        for end in 0..=s.len() + 1 {
+            println!("{}", s.get(start..end).unwrap_or("invalid"));
+            println!("{}", s.get(start..=end).unwrap_or("invalid"));
+        }
+    }
+}
+fn main() { table("aé雪🙂"); }
+""")
+    subprocess.run(['rustc', '--edition=2021', src, '-o', work / 'reference'], check=True)
+    subprocess.run([compiler, 'build', src, '-o', work / 'direct'], check=True)
+    assert subprocess.check_output([work / 'direct']) == subprocess.check_output([work / 'reference'])
+    src.write_text(r'''
+fn first_block(data: &[u8], width: usize) -> Option<&[u8]> {
+    for part in data.chunks_exact(width) { return Some(part); }
+    None
+}
+fn blocks(data: &[u8], width: usize) {
+    if let Some(first) = first_block(data, width) { println!("{}", first.len()); }
+    for (i, part) in data.chunks(width).enumerate() {
+        println!("{}", i);
+        println!("{}", part.len());
+        println!("{}", part[0]);
+    }
+    for part in data.chunks_exact(width) { println!("{}", part[width - 1]); }
+    for (i, part) in data.windows(width).enumerate() {
+        if i == 1 { continue; }
+        println!("{}", part[0]);
+        if i == 2 { break; }
+    }
+}
+fn first_line(value: &str) -> Option<&str> {
+    for line in value.lines() { return Some(line); }
+    None
+}
+fn parts(value: &str, delimiter: &str) {
+    for (i, word) in value.split_whitespace().enumerate() {
+        if i == 1 { continue; }
+        println!("{}", i);
+        println!("{}", word);
+    }
+    for (i, line) in value.lines().enumerate() {
+        println!("{}", i);
+        println!("{}", line);
+    }
+    for part in value.split(delimiter) { println!("{}", part); }
+    for (_, part) in value.split('雪').enumerate() { println!("{}", part); }
+    println!("{}", first_line(value).unwrap_or("missing"));
+}
+fn main() {
+    blocks(&[0, 255, 128, 17, 33], 2);
+    blocks(b"abcd", 1);
+    blocks(b"x", usize::MAX);
+    blocks(b"", 3);
+    parts("", "");
+    parts("雪a雪雪\r\n\n", "雪");
+    parts("one　two\t🙂 words\r", "");
+    parts("::a::::", "::");
+    for word in "a b".to_owned().split_whitespace() { println!("{}", word); break; }
+}
+''')
+    subprocess.run(['rustc', '--edition=2021', src, '-o', work / 'reference'], check=True)
+    subprocess.run([compiler, 'build', src, '-o', work / 'direct'], check=True)
+    assert subprocess.check_output([work / 'direct']) == subprocess.check_output([work / 'reference'])
     # Overlapping method names used to lower the entire receiver once per
     # candidate handler. Keep a deep valid chain fast enough for interactive use.
     src.write_text('fn lower(s: &str) -> String { s' + '.to_ascii_lowercase()' * 64 + ' }')
     assert subprocess.check_output([importer, src], timeout=5).count(b'text.ascii_lower(') == 64
     for invalid in (
+        'fn wrong(fallback: &[u8], s: String) -> &[u8] { for x in s.as_bytes().chunks(2) { return x; } fallback }',
+        'fn wrong(s: &str) { for x in s.chunks(2) {} }',
+        'fn wrong(s: &[u8], width: u64) { for x in s.windows(width) {} }',
+        'fn wrong(s: &[u8]) { for x in s.chunks_exact(2) { let n: u8 = x; } }',
+        'fn wrong(s: &str) { for x in s.split(2usize) {} }',
+        'fn wrong(n: usize) { for x in n.lines() {} }',
+        'fn wrong(s: &str) { for x in s.lines() { let n: char = x; } }',
+        'fn wrong(backup: &str, s: String) -> &str { for x in s.lines() { return x; } backup }',
+        'fn wrong(s: &str) { let n = s[1]; }',
+        'fn wrong(s: &str, i: u64) -> Option<&str> { s.get(i..) }',
+        'fn wrong(s: &str) -> Option<usize> { s.find(false) }',
+        'fn wrong(s: &str) { for (i, ch) in s.char_indices() { let x: usize = ch; } }',
+        'fn wrong(out: String) { out.push_str("a"); }',
+        'fn wrong(mut out: &str) { out.clear(); }',
+        'fn wrong(mut out: String) { out.push("雪"); }',
+        'fn wrong(mut out: String, suffix: String) { out += suffix; }',
+        'fn wrong(mut out: String, suffix: String) { out.push_str(suffix); }',
+        'fn wrong(s: &str, n: u64) -> String { s.repeat(n) }',
         "fn wrong(x: Option<u64>) -> Result<u64, String> { Ok(x?) }",
         "fn wrong(x: Result<u64, bool>) -> Result<u64, String> { Ok(x?) }",
         "fn wrong(x: bool) -> Option<u64> { Some(x) }",
+        "fn wrong(xs: Vec<u64>) -> Option<u64> { xs.pop() }",
+        "fn wrong(mut xs: Vec<u64>) { xs.push(false); }",
+        "fn wrong(xs: Vec<u64>) -> bool { xs.contains(&false) }",
+        "fn wrong(mut xs: Vec<u64>) { xs.extend(vec![false]); }",
+        "fn wrong(mut xs: Vec<u64>, n: u64) { xs.truncate(n); }",
+        "fn wrong(xs: Vec<u64>) { xs.clear(); }",
+        "fn wrong(xs: Vec<u64>) { xs.sort(); }",
+        "fn wrong(mut xs: Vec<u64>) { xs.sort(1); }",
+        "struct Row { key: u64 } fn wrong(xs: Vec<Row>) -> bool { xs.is_sorted() }",
+        "fn wrong(xs: Vec<u64>, n: u64) -> Vec<u64> { xs[..n].to_vec() }",
+        "fn wrong(n: usize, end: u64) { for i in n..end {} }",
+        "fn wrong(n: usize) { for i in n.. {} }",
+        "fn wrong(xs: Vec<usize>) { for (i, x) in xs.enumerate() {} }",
+        "fn wrong(xs: Vec<String>) { for x in xs.iter().copied() {} }",
+        "fn wrong(xs: Vec<usize>) { for (i, i) in xs.into_iter().enumerate() {} }",
+        "fn wrong(xs: Vec<usize>) { for x in xs.iter_mut() {} }",
+        "fn wrong(xs: &[u8]) -> bool { xs.contains(&256) }",
+        "fn wrong(xs: &[u8]) -> bool { xs.contains(17u8) }",
         "fn wrong(x: u64) -> Result<(), String> { x += 1; Ok(()) }",
         "fn wrong(x: Option<u64>) -> bool { match x { Some(n) => n > 2 } }",
         "fn wrong(a: &str, b: &str) -> Option<&str> { Some(a) }",

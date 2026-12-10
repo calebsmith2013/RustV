@@ -391,7 +391,7 @@ fn sync_source(Forge forge, SyncOptions options, SyncSummary previous) -> result
             }
         }
     }
-    if options.prune && list_len(map_keys(remote_names))>0 && previous.failed==summary.failed {
+    if options.prune && map_len(remote_names)>0 && previous.failed==summary.failed {
         let candidates=prune_local(forge,options,remote_names)?;
         summary.skipped=summary.skipped+candidates;
     }

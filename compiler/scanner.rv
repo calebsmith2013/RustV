@@ -51,6 +51,7 @@ fn number_span(bytes source, int start) -> Span {
     }
     let end = digits_end(source, start);
     if byte_at(source,end)!=46 {return Span(2,end);}
+    if byte_at(source,end+1)==46 {return Span(2,end);}
     if !digit(byte_at(source,end+1)) {return Span(3,end);}
     let frac=digits_end(source,end+1);
     if byte_at(source,frac)==102 && byte_at(source,frac+1)==54 && byte_at(source,frac+2)==52 {
@@ -81,6 +82,9 @@ fn scan(bytes source, int start) -> Span {
     if digit(c) { return number_span(source, start); }
     if c == 34 { return string_span(source, start); }
     if c == 47 && next == 47 { return comment_span(source, start); }
+    if c == 46 && next == 46 {
+        return Span(2, if byte_at(source, start + 2) == 61 { start + 3 } else { start + 2 });
+    }
     return Span(2, operator_end(c, next, start));
 }
 

@@ -1,0 +1,41 @@
+struct Row(int priority, text label);
+struct Batch(list<text> names);
+
+fn rank(Row row) -> int {
+    return row.priority;
+}
+
+fn labels(list<Row> rows) -> list<text> {
+    let mut out = list<text>();
+    for row in rows { push(out, row.label); }
+    return out;
+}
+
+fn observed(int value) -> int {
+    print(int_text(value));
+    return value;
+}
+
+fn main() -> int {
+    let rows = [Row(2, "a"), Row(1, "b"), Row(1, "c"), Row(3, "d"), Row(1, "e")];
+    let ordered = sorted_by(rows, rank);
+    if labels(ordered) != ["b", "c", "e", "a", "d"] { return 1; }
+    for k in 0..=list_len(rows) {
+        if labels(sorted_by(rows, rank, k)) != labels(ordered[..k]) { return 2; }
+    }
+    if labels(sorted_by(rows, rank, 18446744073709551615)) != labels(ordered) { return 3; }
+    if list_len(sorted_by(list<Row>(), rank, 3)) != 0 { return 4; }
+    if sorted_by([3, 1, 2], observed, 0) != list<int>() { return 5; }
+    if sorted_by([3, 1, 2], observed, 1) != [1] { return 6; }
+
+    let mut batch = Batch(["雪", "a", "aa", "a"]);
+    let saved = batch;
+    if list_is_sorted(batch.names) { return 7; }
+    list_sort(batch.names);
+    if batch.names != ["a", "a", "aa", "雪"] || !list_is_sorted(batch.names) { return 8; }
+    if saved.names[0] != "雪" { return 9; }
+    let mut empty = list<int>();
+    list_sort(empty);
+    if !list_is_sorted(empty) || !list_is_sorted([false]) { return 10; }
+    return 0;
+}

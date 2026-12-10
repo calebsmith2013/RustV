@@ -1,4 +1,4 @@
-COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/parser.rs bootstrap/runtime.rs bootstrap/seed_executor.rs VERSION
+COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/parser.rs bootstrap/runtime.rs bootstrap/collections.rs bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
 COMPONENTS := scanner records expressions types
 STAGE1 := $(addprefix build/,$(addsuffix .rs,$(COMPONENTS)))
 STAGE2 := $(addprefix build/,$(addsuffix -stage2.rs,$(COMPONENTS)))
@@ -105,6 +105,7 @@ check-bootstrap: compiler build/rustv2
 	build/rustv2 emit-module ports/gitbox/storage/research.rv -o build/gitbox_research-stage2.rs
 	cmp build/gitbox_research.rs build/gitbox_research-stage2.rs
 	python3 tests/type_parser.py
+	python3 tests/binary_expressions.py
 	build/rustv1 build ports/geometry.rv -o build/geometry
 	build/geometry
 	build/rustv2 build examples/word_count.rv -o build/stage2-word-count

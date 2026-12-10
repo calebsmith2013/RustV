@@ -1,0 +1,26 @@
+use std bytes;
+
+fn main() -> int {
+    let mut words = ["a", "b", "c", "d"];
+    let mut output = list<text>();
+    for i, word in words {
+        if i == 0 { list_truncate(words, 0); }
+        if i == 1 { continue; }
+        push(output, text_join([int_text(i), word], ""));
+        if i == 2 { break; }
+    }
+    if output != ["0a", "2c"] || list_len(words) != 0 { return 1; }
+    for index, value in words { return 2; }
+    let mut values = list<int>();
+    let mut buffers = [hex"00ff80"];
+    for i, byte in option_unwrap_or(list_pop(buffers), hex"") {
+        push(values, i * 256 + byte);
+    }
+    if values != [0, 511, 640] || list_len(buffers) != 0 { return 3; }
+    for octet in b"雪" { push(values, octet); }
+    if values[3..] != [233, 155, 170] { return 4; }
+    for i, byte in hex"" { return 5; }
+    if !bytes.contains(hex"00ff", 0) || !bytes.contains(hex"00ff", 255) { return 6; }
+    if bytes.contains(hex"", 0) || bytes.contains(hex"00", 256) { return 7; }
+    return 0;
+}

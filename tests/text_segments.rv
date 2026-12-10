@@ -1,0 +1,41 @@
+use std text;
+
+fn collect(text.Split parts) -> list<text> {
+    let mut fields = list<text>();
+    for part in parts { push(fields, part); }
+    return fields;
+}
+
+fn main() -> int {
+    let mut source = "雪\r\n\n🙂\r";
+    let lines: text.Lines = text.iter_lines(source);
+    text_clear(source);
+    let mut output = list<text>();
+    for n, line in lines {
+        if n == 1 { continue; }
+        push(output, line);
+    }
+    if output != ["雪", "🙂\r"] { return 1; }
+    for first in lines { if first != "雪" { return 2; } break; }
+    let words: text.Words = text.iter_words("  雪　a\tb ");
+    let mut combined = "";
+    for i, word in words { text_append(combined, int_text(i)); text_append(combined, word); }
+    if combined != "0雪1a2b" { return 3; }
+    let mut separator = "::";
+    let parts = text.iter_split("::a::::雪::", separator);
+    text_clear(separator);
+    if collect(parts) != ["", "a", "", "雪", ""] { return 4; }
+    if collect(text.iter_split("a🙂", "")) != ["", "a", "🙂", ""] { return 5; }
+    if collect(text.iter_split("", "")) != ["", ""] { return 6; }
+    if collect(text.iter_split("", ",")) != [""] { return 7; }
+    for value in text.iter_lines("") { return 8; }
+    for value in text.iter_words("　\t") { return 9; }
+    let mut numbered = list<text>();
+    for i, line in text.lines("雪\r\n\n") { push(numbered, int_text(i)); push(numbered, line); }
+    if numbered != ["0", "雪", "1", ""] { return 10; }
+    if list_len(text.lines("\n")) != 1 { return 11; }
+    let mut first_line = "";
+    for ch in text.lines("a雪\nb")[0] { text_append(first_line, ch); }
+    if first_line != "a雪" { return 12; }
+    return 0;
+}

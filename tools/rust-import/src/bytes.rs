@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{fail, Body, Result, Ty, Value};
+use super::{fail, ranges, Body, Result, Ty, Value};
 use std::fmt::Write;
 use syn::{BinOp, Expr, ExprMethodCall, Lit, Pat, PathArguments, Stmt, Type, UnOp};
 
@@ -141,31 +141,6 @@ fn predicate(e: &Expr, parameter: &syn::Ident, byte: u8) -> Option<bool> {
         }
         _ => None,
     }
-}
-
-fn range(b: &Body, data: &Value, r: &syn::ExprRange, checked: bool) -> Result<Value> {
-    if !r.attrs.is_empty() {
-        return fail(r, "unsupported attribute on byte range");
-    }
-    let first = match &r.start {
-        Some(index) => b.expected(index, &Ty::Usize)?.code,
-        None => "0".to_string(),
-    };
-    let end = match &r.end {
-        Some(index) => format!("some({})", b.expected(index, &Ty::Usize)?.code),
-        None => "none()".into(),
-    };
-    let closed = matches!(r.limits, syn::RangeLimits::Closed(_));
-    let (name, ty) = if checked {
-        ("get_range", Ty::Option(Box::new(Ty::Bytes)))
-    } else {
-        ("index_range", Ty::Bytes)
-    };
-    b.module("bytes");
-    Ok(value(
-        format!("bytes.{name}({}, {first}, {end}, {closed})", data.code),
-        ty,
-    ))
 }
 
 fn method(b: &Body, m: &ExprMethodCall) -> Option<Result<Value>> {
@@ -338,7 +313,7 @@ fn method(b: &Body, m: &ExprMethodCall) -> Option<Result<Value>> {
     }
     if !matches!(
         name.as_str(),
-        "get" | "len" | "is_empty" | "starts_with" | "ends_with" | "as_bytes"
+        "get" | "len" | "is_empty" | "contains" | "starts_with" | "ends_with" | "as_bytes"
     ) {
         return None;
     }
@@ -348,7 +323,8 @@ fn method(b: &Body, m: &ExprMethodCall) -> Option<Result<Value>> {
         && matches!(v.ty, Ty::StaticText | Ty::Text | Ty::String)
     {
         b.module("encoding");
-        return Some(Ok(value(format!("encoding.bytes({})", v.code), Ty::Bytes)));
+        let ty = super::borrowed(b, &v, m, Ty::Bytes);
+        return Some(ty.map(|ty| value(format!("encoding.bytes({})", v.code), ty)));
     }
     if v.ty != Ty::Bytes {
         return None;
@@ -356,11 +332,20 @@ fn method(b: &Body, m: &ExprMethodCall) -> Option<Result<Value>> {
     b.module("bytes");
     if name == "get" && m.args.len() == 1 {
         if let Expr::Range(r) = &m.args[0] {
-            return Some(range(b, &v, r, true));
+            return Some(ranges::slice_value(b, &v, r, true));
         }
     }
     let code = v.code;
     Some(match (name.as_str(), m.args.len()) {
+        ("contains", 1) => {
+            let byte = match &m.args[0] {
+                Expr::Reference(r) if r.attrs.is_empty() && r.mutability.is_none() => {
+                    b.expected(&r.expr, &Ty::Byte)
+                }
+                arg => b.expected(arg, &Ty::ByteRef),
+            };
+            byte.map(|item| value(format!("bytes.contains({code}, {})", item.code), Ty::Bool))
+        }
         ("get", 1) => b.expected(&m.args[0], &Ty::Usize).map(|i| {
             value(
                 format!("bytes.get({code}, {})", i.code),
@@ -399,16 +384,6 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
             Some(Ok(value(usize::MAX.to_string(), Ty::Usize)))
         }
         Expr::Reference(r) if r.attrs.is_empty() && r.mutability.is_none() => {
-            if let Expr::Index(i) = &*r.expr {
-                if i.attrs.is_empty() {
-                    if let Expr::Range(bounds) = &*i.index {
-                        let data = b.expr(&i.expr).ok()?;
-                        if data.ty == Ty::Bytes {
-                            return Some(range(b, &data, bounds, false));
-                        }
-                    }
-                }
-            }
             if let Expr::Array(a) = &*r.expr {
                 if !a.attrs.is_empty() {
                     return None;
@@ -426,17 +401,6 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
         Expr::Unary(u) if u.attrs.is_empty() && matches!(u.op, UnOp::Deref(_)) => {
             let v = b.expr(&u.expr).ok()?;
             (v.ty == Ty::ByteRef).then_some(Ok(value(v.code, Ty::Byte)))
-        }
-        Expr::Index(i) if i.attrs.is_empty() => {
-            let v = b.expr(&i.expr).ok()?;
-            if v.ty != Ty::Bytes {
-                return None;
-            }
-            b.module("bytes");
-            Some(
-                b.expected(&i.index, &Ty::Usize)
-                    .map(|n| value(format!("bytes.index({}, {})", v.code, n.code), Ty::Byte)),
-            )
         }
         Expr::Macro(m) if m.attrs.is_empty() && m.mac.path.is_ident("matches") => {
             use syn::parse::Parser;

@@ -1,17 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use syn::{ExprMethodCall, ItemUse, UseTree};
-
-fn path_name(p: &syn::Path) -> String {
-    if p.segments.iter().any(|s| !s.arguments.is_empty()) {
-        return String::new();
-    }
-    p.segments
-        .iter()
-        .map(|s| s.ident.to_string())
-        .collect::<Vec<_>>()
-        .join("::")
-}
+use syn::{ItemUse, UseTree};
 
 pub(super) fn supported_use(item: &ItemUse) -> bool {
     fn supported(tree: &UseTree, prefix: &str) -> bool {
@@ -59,14 +48,6 @@ fn option(ty: Ty) -> Ty {
     Ty::Option(Box::new(ty))
 }
 
-fn sdk(b: &Body, module: &str, function: &str, args: &[&str], ty: Ty) -> Value {
-    b.module(module);
-    Value {
-        code: format!("{module}.{function}({})", args.join(", ")),
-        ty,
-    }
-}
-
 fn path_arg(value: Value, at: &Expr) -> Result<String> {
     if text(&value.ty) {
         return Ok(format!("path({})", value.code));
@@ -75,51 +56,6 @@ fn path_arg(value: Value, at: &Expr) -> Result<String> {
         return Ok(value.code);
     }
     fail(at, "expected a native path or text")
-}
-
-// A borrowed result from an owned temporary would dangle in the Rust source.
-// Reject that form even though RustV would keep the copied storage alive.
-fn borrowed(b: &Body, receiver: &Value, at: &Expr, result: Ty) -> Result<Ty> {
-    if b.signature.result.has_borrowed_result()
-        && matches!(receiver.ty, Ty::String | Ty::PathBuf | Ty::OsString)
-    {
-        return fail(
-            at,
-            "borrow from owned storage in a function returning a reference",
-        );
-    }
-    Ok(result)
-}
-
-fn method<'a>(e: &'a Expr, name: &str, args: usize) -> Option<&'a ExprMethodCall> {
-    match e {
-        Expr::MethodCall(m)
-            if m.method == name
-                && m.args.len() == args
-                && m.attrs.is_empty()
-                && m.turbofish.is_none() =>
-        {
-            Some(m)
-        }
-        _ => None,
-    }
-}
-
-fn pattern(b: &Body, expr: &Expr) -> Result<String> {
-    if let Expr::Lit(l) = expr {
-        if let Lit::Char(c) = &l.lit {
-            if !l.attrs.is_empty() || !c.suffix().is_empty() {
-                return fail(c, "unsupported character literal");
-            }
-            return string(&syn::LitStr::new(&c.value().to_string(), c.span()));
-        }
-    }
-    let v = b.expr(expr)?;
-    if matches!(v.ty, Ty::Text | Ty::StaticText) {
-        Ok(v.code)
-    } else {
-        fail(expr, "expected a string or character separator")
-    }
 }
 
 fn formatted(b: &Body, m: &syn::ExprMacro) -> Result<Value> {
@@ -255,7 +191,7 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                     b,
                     "text",
                     "last_segment",
-                    &[&input.code, &pattern(b, &split.args[0])?],
+                    &[&input.code, &strings::pattern(b, &split.args[0])?],
                     borrowed(b, &input, e, Ty::Text)?,
                 ))
             })());
@@ -309,7 +245,6 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
             | "as_path"
             | "as_os_str"
             | "to_os_string"
-            | "as_str"
             | "parent"
             | "file_name"
             | "file_stem"
@@ -317,16 +252,7 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
             | "with_file_name"
             | "join"
             | "is_empty"
-            | "len"
-            | "to_ascii_lowercase"
-            | "starts_with"
-            | "ends_with"
-            | "strip_prefix"
-            | "strip_suffix"
             | "is_some_and"
-            | "rsplit_once"
-            | "contains"
-            | "to_owned"
             | "to_string"
             | "unwrap_or_default"
             | "ok_or_else"
@@ -504,78 +430,7 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
             ty: Ty::String,
         }));
     }
-    if !text(&v.ty) {
-        return None;
-    }
-    Some((|| {
-        Ok(match (op.as_str(), n) {
-            ("as_str", 0) if v.ty == Ty::String => Value {
-                ty: borrowed(b, &v, e, Ty::Text)?,
-                code: v.code,
-            },
-            ("to_owned" | "to_string", 0) => Value {
-                code: v.code,
-                ty: Ty::String,
-            },
-            ("is_empty", 0) => Value {
-                code: format!("({} == \"\")", v.code),
-                ty: Ty::Bool,
-            },
-            ("len", 0) => sdk(b, "text", "byte_len", &[&v.code], Ty::Usize),
-            ("to_ascii_lowercase", 0) => sdk(b, "text", "ascii_lower", &[&v.code], Ty::String),
-            ("rsplit_once", 1) => {
-                borrowed(b, &v, e, Ty::Text)?;
-                sdk(
-                    b,
-                    "text",
-                    "rsplit_once",
-                    &[&v.code, &pattern(b, &m.args[0])?],
-                    option(Ty::TextPair),
-                )
-            }
-            ("strip_prefix" | "strip_suffix", 1) => {
-                let result = option(borrowed(b, &v, e, Ty::Text)?);
-                sdk(b, "text", &op, &[&v.code, &pattern(b, &m.args[0])?], result)
-            }
-            ("starts_with" | "ends_with", 1) => sdk(
-                b,
-                "text",
-                &op,
-                &[&v.code, &pattern(b, &m.args[0])?],
-                Ty::Bool,
-            ),
-            ("contains", 1) => {
-                if let Expr::Array(a) = &m.args[0] {
-                    let mut points = Vec::new();
-                    for el in &a.elems {
-                        let Expr::Lit(l) = el else {
-                            return fail(el, "expected a character literal");
-                        };
-                        let Lit::Char(c) = &l.lit else {
-                            return fail(el, "expected a character literal");
-                        };
-                        if !l.attrs.is_empty() || !c.suffix().is_empty() {
-                            return fail(el, "unsupported character literal");
-                        }
-                        points.push((c.value() as u32).to_string());
-                    }
-                    sdk(
-                        b,
-                        "text",
-                        "contains_any",
-                        &[&v.code, &format!("[{}]", points.join(", "))],
-                        Ty::Bool,
-                    )
-                } else {
-                    Value {
-                        code: format!("text_contains({}, {})", v.code, pattern(b, &m.args[0])?),
-                        ty: Ty::Bool,
-                    }
-                }
-            }
-            _ => return fail(m, "unsupported string method"),
-        })
-    })())
+    None
 }
 
 /// An unsuffixed parse needs its enclosing type. In particular, failure and

@@ -23,11 +23,62 @@ fn fail<T>(at: impl Spanned, message: &str) -> Result<T> {
 mod bytes;
 mod constants;
 mod control;
+mod iteration;
 mod paths;
+mod ranges;
 mod records;
+mod strings;
 mod types;
+mod vectors;
 use std::cell::{Cell, RefCell};
 use types::{rust_type, Ty};
+
+fn method<'a>(e: &'a Expr, name: &str, args: usize) -> Option<&'a syn::ExprMethodCall> {
+    match e {
+        Expr::MethodCall(m)
+            if m.method == name
+                && m.args.len() == args
+                && m.attrs.is_empty()
+                && m.turbofish.is_none() =>
+        {
+            Some(m)
+        }
+        _ => None,
+    }
+}
+
+fn path_name(p: &syn::Path) -> String {
+    if p.segments.iter().any(|s| !s.arguments.is_empty()) {
+        return String::new();
+    }
+    p.segments
+        .iter()
+        .map(|s| s.ident.to_string())
+        .collect::<Vec<_>>()
+        .join("::")
+}
+
+fn sdk(b: &Body, module: &str, function: &str, args: &[&str], ty: Ty) -> Value {
+    b.module(module);
+    Value {
+        code: format!("{module}.{function}({})", args.join(", ")),
+        ty,
+    }
+}
+
+// A borrowed result from an owned temporary would dangle in the Rust source.
+// Reject that form even though RustV would keep the copied storage alive.
+fn borrowed(b: &Body, receiver: &Value, at: impl Spanned, result: Ty) -> Result<Ty> {
+    if b.signature.result.has_borrowed_result()
+        && matches!(receiver.ty, Ty::String | Ty::PathBuf | Ty::OsString)
+    {
+        return fail(
+            at,
+            "borrow from owned storage in a function returning a reference",
+        );
+    }
+    Ok(result)
+}
 
 fn name(id: &Ident) -> Result<String> {
     let s = id.to_string();
@@ -48,6 +99,12 @@ fn name(id: &Ident) -> Result<String> {
         "int_text",
         "list",
         "list_len",
+        "list_pop",
+        "list_sort",
+        "list_is_sorted",
+        "list_contains",
+        "list_extend",
+        "list_truncate",
         "list_replace",
         "map",
         "map_take",
@@ -64,6 +121,8 @@ fn name(id: &Ident) -> Result<String> {
         "spawn",
         "sqrt",
         "text_contains",
+        "text_append",
+        "text_clear",
     ];
     if s.starts_with("rustvimport_") || RESERVED.contains(&s.as_str()) {
         return fail(id, "identifier conflicts with a RustV operation");
@@ -280,10 +339,26 @@ impl Body<'_> {
         result
     }
     fn inner_expr(&self, e: &Expr) -> Result<Value> {
+        if let Expr::Index(i) = e {
+            if i.attrs.is_empty() {
+                return ranges::index(self, i);
+            }
+        }
+        if let Expr::Reference(r) = e {
+            if let Some(result) = ranges::borrowed_slice(self, r) {
+                return result;
+            }
+        }
         if let Some(result) = bytes::expr(self, e) {
             return result;
         }
         if let Some(result) = paths::expr(self, e) {
+            return result;
+        }
+        if let Some(result) = strings::expr(self, e) {
+            return result;
+        }
+        if let Some(result) = vectors::expr(self, e) {
             return result;
         }
         if let Some(result) = records::expr(self, e) {
@@ -296,6 +371,9 @@ impl Body<'_> {
             Expr::Paren(p) if p.attrs.is_empty() => return self.expr(&p.expr),
             Expr::Lit(l) if l.attrs.is_empty() => match &l.lit {
                 Lit::Str(s) => (string(s)?, Ty::StaticText),
+                Lit::Char(c) if c.suffix().is_empty() => (
+                    string(&syn::LitStr::new(&c.value().to_string(), c.span()))?, Ty::Char,
+                ),
                 Lit::Bool(b) => (b.value.to_string(), Ty::Bool),
                 Lit::Int(i) if i.suffix() == "u64" || i.suffix().is_empty() => {
                     let value = i.base10_parse::<u64>()?;
@@ -467,7 +545,7 @@ impl Body<'_> {
                     Ty::Int | Ty::IntLiteral | Ty::Usize | Ty::Byte => {
                         format!("int_text({})", v.code)
                     }
-                    Ty::Text | Ty::StaticText | Ty::String => v.code,
+                    Ty::Text | Ty::StaticText | Ty::String | Ty::Char => v.code,
                     _ => return fail(&args[1], "unsupported println argument type"),
                 }
             }

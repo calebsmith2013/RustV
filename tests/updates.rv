@@ -71,5 +71,42 @@ fn main() -> int {
     if first == second { return 21; }
     let nonfinite = [0.0 / 0.0];
     if nonfinite == nonfinite { return 22; }
+    if map_len(first) != 2 || !map_contains(first, "old") || map_contains(first, "missing") { return 23; }
+    if map_len(m) != 0 || map_contains(m, "first") || map_len(snapshot) != 1 { return 24; }
+    if !list_contains(before, 2) || list_contains(a, 2) || list_contains(nonfinite, nonfinite[0]) { return 25; }
+    let slots = scene.inventory.slots;
+    if !expect(list_last(slots), 4) || !expect(list_pop(scene.inventory.slots), 4) { return 26; }
+    list_pop(scene.inventory.slots);
+    if !absent(list_pop(scene.inventory.slots)) || !absent(list_last(scene.inventory.slots)) { return 27; }
+    if list_len(slots) != 2 || list_contains(scene.inventory.slots, 4) { return 28; }
+    list_extend(scene.inventory.slots, slots);
+    list_extend(scene.inventory.slots, scene.inventory.slots);
+    list_extend(scene.inventory.slots, list<int>());
+    if scene.inventory.slots != [4,4,4,4] || slots != [4,4] { return 29; }
+    let four = scene.inventory.slots;
+    list_truncate(scene.inventory.slots, 18446744073709551615);
+    list_truncate(scene.inventory.slots, list_len(slots) - 1);
+    if scene.inventory.slots != [4] || list_len(four) != 4 { return 30; }
+    list_truncate(scene.inventory.slots, 0);
+    if list_len(scene.inventory.slots) != 0 { return 31; }
+    let mut table = map<text,Position>();
+    put(table, "b", Position(2, 0));
+    put(table, "a", Position(1, 0));
+    let ordered = map_values(table);
+    let mut keys = list<text>();
+    for key, pos in table {
+        push(keys, key);
+        if pos.x != list_len(keys) { return 32; }
+        put(table, "b", Position(9, 0));
+        put(table, "c", pos);
+    }
+    if keys != ["a", "b"] || list_len(ordered) != 2 || ordered[1].x != 2 { return 33; }
+    for key, pos in map<text,Position>() { return 34; }
+    let mut flags = map<int,option<int>>();
+    put(flags, 3, none());
+    put(flags, 1, none());
+    put(flags, 2, some(8));
+    if map_values(flags) != [none(), some(8), none()] { return 35; }
+    if map_values(map<int,text>()) != list<text>() { return 36; }
     return 0;
 }

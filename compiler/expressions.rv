@@ -10,14 +10,22 @@ fn precedence(text op) -> int {
 struct Expression(text code, int next);
 fn binary_expression(list<text> values, list<text> operators, int start, int minimum) -> Expression {
     let mut lhs = values[start];
+    let mut opens = "";
     let mut i = start;
     while i < list_len(operators) {
         let op = operators[i];
         let level = precedence(op);
         if level < minimum { break; }
         let rhs = binary_expression(values, operators, i + 1, level + 1);
-        lhs = text_join(["(", lhs, " ", op, " ", rhs.code, ")"], "");
+        // Left-associative operators each wrap the entire prefix once.
+        text_append(opens, "(");
+        text_append(lhs, " ");
+        text_append(lhs, op);
+        text_append(lhs, " ");
+        text_append(lhs, rhs.code);
+        text_append(lhs, ")");
         i = rhs.next;
     }
-    return Expression(lhs, i);
+    if i == start { return Expression(lhs, i); }
+    return Expression(text_join([opens, lhs], ""), i);
 }

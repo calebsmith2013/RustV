@@ -384,21 +384,6 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
             if !p.attrs.is_empty() || p.qself.is_some() {
                 return None;
             }
-            if p.path.segments.len() == 2
-                && p.path.segments[0].ident == "Vec"
-                && p.path.segments[1].ident == "new"
-                && p.path.leading_colon.is_none()
-                && p.path
-                    .segments
-                    .iter()
-                    .all(|s| matches!(s.arguments, PathArguments::None))
-                && c.args.is_empty()
-            {
-                return Some(Ok(Value {
-                    code: "[]".into(),
-                    ty: Ty::Vec(Box::new(Ty::Unknown)),
-                }));
-            }
             let (n, Some(v)) = segments(b.registry, &p.path)? else {
                 return None;
             };
@@ -449,53 +434,6 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                     ty: ty.clone(),
                 })
             })())
-        }
-        Expr::Macro(m) if m.attrs.is_empty() && m.mac.path.is_ident("vec") => Some((|| {
-            let args =
-                Punctuated::<Expr, Token![,]>::parse_terminated.parse2(m.mac.tokens.clone())?;
-            let values = args.iter().map(|a| b.expr(a)).collect::<Result<Vec<_>>>()?;
-            let ty = values
-                .iter()
-                .find(|v| !matches!(v.ty, Ty::IntLiteral | Ty::Unknown))
-                .or(values.first())
-                .map_or(Ty::Unknown, |v| v.ty.clone());
-            if !values.iter().all(|v| ty.accepts(&v.ty)) {
-                return fail(m, "mixed vector element types");
-            }
-            Ok(Value {
-                code: format!(
-                    "[{}]",
-                    values
-                        .into_iter()
-                        .map(|v| v.code)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                ty: Ty::Vec(Box::new(ty)),
-            })
-        })()),
-        Expr::MethodCall(m)
-            if m.attrs.is_empty()
-                && m.args.is_empty()
-                && m.turbofish.is_none()
-                && (m.method == "len" || m.method == "is_empty") =>
-        {
-            let value = b.expr(&m.receiver).ok()?;
-            if !matches!(value.ty, Ty::Vec(_)) {
-                return None;
-            }
-            let code = format!("list_len({})", value.code);
-            Some(Ok(if m.method == "len" {
-                Value {
-                    code,
-                    ty: Ty::Usize,
-                }
-            } else {
-                Value {
-                    code: format!("({code} == 0)"),
-                    ty: Ty::Bool,
-                }
-            }))
         }
         _ => None,
     }

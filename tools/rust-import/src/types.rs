@@ -4,6 +4,7 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Ty {
     Bool,
+    Char,
     Int,
     IntLiteral,
     Text,
@@ -34,7 +35,7 @@ impl Ty {
         match self {
             Self::Bool => "bool".into(),
             Self::Int | Self::IntLiteral | Self::Byte | Self::ByteRef | Self::Usize => "int".into(),
-            Self::Text | Self::StaticText | Self::String => "text".into(),
+            Self::Char | Self::Text | Self::StaticText | Self::String => "text".into(),
             Self::Bytes => "bytes".into(),
             Self::Unit => "unit".into(),
             Self::DisplayPath => "text".into(),
@@ -171,6 +172,7 @@ pub(super) fn rust_type(ty: &Type) -> Result<Ty> {
                 let s = id.to_string();
                 return match s.as_str() {
                     "bool" => Ok(Ty::Bool),
+                    "char" => Ok(Ty::Char),
                     "u64" => Ok(Ty::Int),
                     "String" => Ok(Ty::String),
                     _ if s.as_bytes()[0].is_ascii_uppercase() => Ok(Ty::Named(name(id)?)),

@@ -44,6 +44,14 @@ pub(super) struct Parser {
     pub(super) words: Tokens,
 }
 
+fn mutating_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "push" | "put" | "map_take" | "list_replace" | "list_pop" | "list_extend" | "list_truncate" | "list_sort"
+        | "text_append" | "text_clear"
+    )
+}
+
 impl Parser {
     fn take(&mut self) -> Result<String> {
         let word = self
@@ -327,6 +335,10 @@ impl Parser {
     }
 
     fn call(&mut self, target: &str, scope: &Scope) -> Result<String> {
+        Ok(format!("{target}({})", self.call_arguments(target, scope)?))
+    }
+
+    fn call_arguments(&mut self, target: &str, scope: &Scope) -> Result<String> {
         self.expect("(")?;
         let callback_arg = match target {
             "rustv_modules::task::rv_parallel_map" => Some(1),
@@ -348,7 +360,7 @@ impl Parser {
             }
         }
         self.expect(")")?;
-        Ok(format!("{target}({})", args.join(",")))
+        Ok(args.join(","))
     }
 
     fn place(&mut self, scope: &Scope) -> Result<String> {
@@ -373,13 +385,26 @@ impl Parser {
         Ok(place)
     }
 
-    fn update_collection(&mut self, op: &str, scope: &Scope) -> Result<String> {
+    fn mutate_place(&mut self, op: &str, scope: &Scope) -> Result<String> {
         self.expect("(")?;
         let place = self.place(scope)?;
+        let unary = match op {
+            "list_pop" => Some("RvList::pop"),
+            "list_sort" => Some("RvList::sort"),
+            "text_clear" => Some("String::clear"),
+            _ => None,
+        };
+        if let Some(method) = unary {
+            self.expect(")")?;
+            return Ok(format!("{method}(&mut {place})"));
+        }
         self.expect(",")?;
         let first = self.expression(scope, 0)?;
         let update = match op {
+            "text_append" => format!("String::push_str(&mut {place}, &key)"),
             "push" => format!("{place}.append(key)"),
+            "list_extend" => format!("RvList::extend_list(&mut {place},key)"),
+            "list_truncate" => format!("RvList::truncate(&mut {place},key)"),
             "map_take" => format!("{place}.take_key(key)"),
             "put" | "list_replace" => {
                 self.expect(",")?;
@@ -393,7 +418,53 @@ impl Parser {
         Ok(format!("{{let key = {first}; {update}}}"))
     }
 
+    fn at_range(&self) -> bool {
+        self.at("..") || self.at("..=")
+    }
+
+    fn subscript(&mut self, value: &str, scope: &Scope) -> Result<String> {
+        self.expect("[")?;
+        let start = if self.at_range() { "0u64".into() } else { self.expression(scope, 0)? };
+        let indexed = if self.at_range() {
+            let inclusive = self.take()? == "..=";
+            let end = if self.at("]") {
+                if inclusive {
+                    return Err("inclusive slice requires an end index".into());
+                }
+                "None".into()
+            } else {
+                format!("Some({})", self.expression(scope, 0)?)
+            };
+            format!("RvSlice::slice({value},{start},{end},{inclusive})")
+        } else {
+            format!("({value}).element({start})")
+        };
+        self.expect("]")?;
+        Ok(indexed)
+    }
+
+    fn sorted_by(&mut self, scope: &Scope) -> Result<String> {
+        self.expect("(")?;
+        let values = self.expression(scope, 0)?;
+        self.expect(",")?;
+        let name = self.name()?;
+        let key = self.qualified(name)?;
+        let call = if self.at(",") {
+            self.take()?;
+            let limit = self.expression(scope, 0)?;
+            format!("rv_sort_keys_limit({values}, {key}, {limit}).await")
+        } else {
+            format!("rv_sort_keys({values}, {key}).await")
+        };
+        self.expect(")")?;
+        Ok(call)
+    }
+
     fn expression(&mut self, scope: &Scope, minimum: u8) -> Result<String> {
+        self.expression_in(scope, minimum, false)
+    }
+
+    fn expression_in(&mut self, scope: &Scope, minimum: u8, loop_source: bool) -> Result<String> {
         let token = self.take()?;
         let mut lhs = match token.as_str() {
             "borrow" | "owned" | "rust_result" | "await_rust" if self.at("(") => {
@@ -413,16 +484,8 @@ impl Parser {
                 self.expect(")")?;
                 format!("RvMap::<{k},{v}>::new()")
             }
-            "map_take" | "list_replace" if self.at("(") => self.update_collection(&token, scope)?,
-            "sorted_by" if self.at("(") => {
-                self.expect("(")?;
-                let values = self.expression(scope, 0)?;
-                self.expect(",")?;
-                let name = self.name()?;
-                let key = self.qualified(name)?;
-                self.expect(")")?;
-                format!("rv_sort_keys({values}, {key}).await")
-            }
+            op if mutating_builtin(op) && self.at("(") => self.mutate_place(&token, scope)?,
+            "sorted_by" if self.at("(") => self.sorted_by(scope)?,
             "none" if self.at("(") => {
                 self.expect("(")?;
                 self.expect(")")?;
@@ -544,7 +607,20 @@ impl Parser {
                 && token.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') =>
             {
                 let target = self.qualified(token)?;
-                let call = self.call(&target, scope)?;
+                let args = self.call_arguments(&target, scope)?;
+                // Only the complete loop source can use a view. A subscript,
+                // nested call or stored result still needs the ordinary list.
+                let target = if loop_source && self.at("{") {
+                    match target.as_str() {
+                        "rustv_modules::text::rv_lines" => "rustv_modules::text::rv_iter_lines",
+                        "rustv_modules::bytes::rv_first_lines" => "rustv_modules::bytes::rv_iter_first_lines",
+                        "rustv_modules::bytes::rv_line_range" => "rustv_modules::bytes::rv_iter_line_range",
+                        _ => &target,
+                    }
+                } else {
+                    &target
+                };
+                let call = format!("{target}({args})");
                 if target.starts_with("::") {
                     call
                 } else {
@@ -563,10 +639,7 @@ impl Parser {
                     lhs = format!("({lhs}).p_{name}");
                 }
             } else if self.at("[") {
-                self.take()?;
-                let index = self.expression(scope, 0)?;
-                self.expect("]")?;
-                lhs = format!("({lhs}).element({index})");
+                lhs = self.subscript(&lhs, scope)?;
             } else if self.at("?") {
                 self.take()?;
                 lhs = format!("({lhs})?");
@@ -593,21 +666,32 @@ impl Parser {
             }
         }
         #[cfg(not(rv_scanner))]
-        while let Some(op) = self.words.as_slice().first() {
-            let precedence = match op.as_str() {
-                "||" => 1,
-                "&&" => 2,
-                ">" | "<" | "==" | "!=" | "<=" | ">=" => 3,
-                "+" | "-" => 4,
-                "*" | "/" | "%" => 5,
-                _ => break,
-            };
-            if precedence < minimum {
-                break;
+        {
+            let mut opens = 0;
+            while let Some(op) = self.words.as_slice().first() {
+                let precedence = match op.as_str() {
+                    "||" => 1,
+                    "&&" => 2,
+                    ">" | "<" | "==" | "!=" | "<=" | ">=" => 3,
+                    "+" | "-" => 4,
+                    "*" | "/" | "%" => 5,
+                    _ => break,
+                };
+                if precedence < minimum {
+                    break;
+                }
+                let op = self.take()?;
+                let rhs = self.expression(scope, precedence + 1)?;
+                opens += 1;
+                lhs.push(' ');
+                lhs.push_str(&op);
+                lhs.push(' ');
+                lhs.push_str(&rhs);
+                lhs.push(')');
             }
-            let op = self.take()?;
-            let rhs = self.expression(scope, precedence + 1)?;
-            lhs = format!("({lhs} {op} {rhs})");
+            if opens > 0 {
+                lhs.insert_str(0, &"(".repeat(opens));
+            }
         }
         Ok(lhs)
     }
@@ -755,6 +839,46 @@ impl Parser {
         Ok(code)
     }
 
+    fn for_loop(&mut self, scope: &Scope, code: &mut String) -> Result<()> {
+        self.expect("for")?;
+        let first = self.name()?;
+        let second = if self.at(",") {
+            self.take()?;
+            Some(self.name()?)
+        } else {
+            None
+        };
+        self.expect("in")?;
+        let collection = self.expression_in(scope, 0, true)?;
+        let mut inner = scope.clone();
+        inner.in_loop = true;
+        for name in std::iter::once(&first).chain(second.iter()) {
+            if inner.bindings.insert(name.clone(), Binding::Immutable).is_some() {
+                return Err(format!("duplicate binding {name}"));
+            }
+        }
+        if self.at_range() {
+            if second.is_some() {
+                return Err("integer range loop takes one binding".into());
+            }
+            let inclusive = self.take()? == "..=";
+            let end = self.expression(scope, 0)?;
+            let range = if inclusive {
+                format!("std::ops::RangeInclusive::<u64>::new({collection}, {end})")
+            } else {
+                format!("(std::ops::Range::<u64> {{start: {collection}, end: {end}}})")
+            };
+            code.push_str(&format!("for p_{first} in {range} "));
+        } else if let Some(value) = second {
+            code.push_str(&format!(
+                "for (p_{first},p_{value}) in ({collection}).pairs() "
+            ));
+        } else {
+            code.push_str(&format!("for p_{first} in ({collection}).elements() "));
+        }
+        self.block(inner, code)
+    }
+
     fn statement(&mut self, scope: &mut Scope, code: &mut String) -> Result<()> {
         if self.at("match") {
             self.take()?;
@@ -762,26 +886,11 @@ impl Parser {
             return Ok(());
         }
         if self.at("for") {
-            self.take()?;
-            let item = self.name()?;
-            self.expect("in")?;
-            let collection = self.expression(scope, 0)?;
-            let mut scoped = scope.clone();
-            scoped.in_loop = true;
-            if scoped
-                .bindings
-                .insert(item.clone(), Binding::Immutable)
-                .is_some()
-            {
-                return Err(format!("duplicate binding {item}"));
-            }
-            code.push_str(&format!("for p_{item} in ({collection}).elements() "));
-            self.block(scoped, code)?;
-            return Ok(());
+            return self.for_loop(scope, code);
         }
-        if self.at("push") || self.at("put") || self.at("map_take") || self.at("list_replace") {
+        if matches!(self.words.as_slice(), [op, open, ..] if open == "(" && mutating_builtin(op)) {
             let op = self.take()?;
-            let update = self.update_collection(&op, scope)?;
+            let update = self.mutate_place(&op, scope)?;
             self.expect(";")?;
             code.push_str(&format!("let _ = {update};\n"));
             return Ok(());
@@ -889,11 +998,7 @@ impl Parser {
         self.expect("fn")?;
         let name = self.name()?;
         self.exports.push(format!("rv_{name}"));
-        if [
-            "map_take",
-            "list_replace",
-            "put",
-            "push",
+        if mutating_builtin(&name) || [
             "list_len",
             "for",
             "print",
