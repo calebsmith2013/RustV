@@ -172,6 +172,12 @@ immutable and local to the loop body. Updating the source map inside the
 body preserves the entries the loop will visit. When only a list of values
 is needed, `map_values(counts)` returns one in the same key order.
 
+Use `map_iter_keys(counts)` or `map_iter_values(counts)` to visit just
+the keys or values. Both capture the current map and copy each item as
+the loop visits it. A view can be reused or passed to a function as
+`map_key_view<K,V>` or `map_value_view<K,V>`. In a two-binding loop such
+as `for i, key in map_iter_keys(counts)`, `i` counts from zero.
+
 `list_replace(items, index, value)` returns the previous element as
 `some(old)`. An index outside the list returns `none()` and preserves
 its length and contents. `map_take(table, key)` removes the named entry

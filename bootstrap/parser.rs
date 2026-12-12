@@ -148,9 +148,14 @@ impl Parser {
                     format!("std::result::Result<{value},{error}>")
                 }
             }
-            "map" if self.at("<") => {
+            "map" | "map_key_view" | "map_value_view" if self.at("<") => {
                 let (k, v) = self.map_types()?;
-                format!("RvMap<{k},{v}>")
+                let base = match name.as_str() {
+                    "map_key_view" => "RvMapKeys",
+                    "map_value_view" => "RvMapValues",
+                    _ => "RvMap",
+                };
+                format!("{base}<{k},{v}>")
             }
             "unit" => "()".into(),
             _ if self.standard.contains(&name) && self.at(".") => {

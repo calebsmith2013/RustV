@@ -66,6 +66,7 @@ These operations are available in every native source file.
 | `map_contains(table, key)` | Checks key presence in the ordered map without copying the stored value. A key mapped to `none()` is present. |
 | `map_get_before(table, bound)` | Returns the value at the greatest key strictly less than `bound`, or `none()` when the map has no such key. |
 | `map_values(table)` | Collects the values in ascending key order, retaining duplicate values. |
+| `map_iter_keys(table)`, `map_iter_values(table)` | Reusable snapshot views in ascending key order. A loop copies only the visited keys or values. In `for i, value in map_iter_values(table)`, `i` counts from zero. |
 
 Collection copies preserve their values across updates. [Language guide](language.md#typed-lists)
 

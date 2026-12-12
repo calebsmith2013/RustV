@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn keys_of(map_key_view<text,list<int>> view) -> list<text> {
+    let mut names = list<text>();
+    for name in view {push(names, name);}
+    return names;
+}
+
+fn main() -> int {
+    let mut table = map<text,list<int>>();
+    put(table, "z", [1, 2]);
+    put(table, "a", [3]);
+    put(table, "m", [3]);
+    let keys = map_iter_keys(table);
+    let values: map_value_view<text,list<int>> = map_iter_values(table);
+    // A view is a snapshot. Removing the first item must not skip the second.
+    for i, name in keys {
+        if i+map_len(table)!=3 {return 1;}
+        if let none() = map_take(table, name) {return 2;}
+    }
+    if map_len(table)!=0 || keys_of(keys)!=["a", "m", "z"] {return 3;}
+    for missing in map_iter_values(table) {return 4;}
+    put(table, "new", [9]);
+    let mut found = list<list<int>>();
+    for i, row in values {
+        if i!=list_len(found) {return 5;}
+        push(found, row);
+    }
+    if found!=[[3],[3],[1,2]] || map_values(table)!=[[9]] {return 6;}
+    for key in map_iter_keys(table) {if key=="new" {return 0;}}
+    return 7;
+}

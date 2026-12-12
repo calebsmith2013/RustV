@@ -27,6 +27,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     source.write_text(
         """struct Payload(list<option<map<text,result<int,bool>>>> items);
+fn views(map_key_view<text,list<int>> keys, map_value_view<text,int> values) {}
 fn pass(result<list<Payload>> values) -> result<list<Payload>> { return values; }
 """
     )
@@ -36,12 +37,15 @@ fn pass(result<list<Payload>> values) -> result<list<Payload>> { return values; 
         assert run.returncode == 0, run.stderr
         modules.append(output.read_text())
     assert modules[0] == modules[1] == modules[2]
+    assert "RvMapKeys<String,RvList<u64>>" in modules[0]
+    assert "RvMapValues<String,u64>" in modules[0]
     assert "RvList<Option<RvMap<String,std::result::Result<u64,bool>>>>" in modules[0]
     assert "std::result::Result<RvList<rv_Payload>,String>" in modules[0]
 
     # The marker is the first offending token (or the EOF position).
     cases = [
         ("use std task; fn f(task.Group@) {}", "expected <, got )"),
+        ("fn f(map_value_view<int @bool> m) {}", "expected ,, got bool"),
         ("fn f(map<int @bool> m) {}", "expected ,, got bool"),
         ("fn f(list<option<int>@) {}", "expected >, got )"),
         ("fn f(result<text,@> x) {}", "expected identifier, got >"),

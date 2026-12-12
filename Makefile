@@ -1,4 +1,4 @@
-COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/parser.rs bootstrap/runtime.rs bootstrap/collections.rs bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
+COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/parser.rs bootstrap/runtime.rs bootstrap/collections.rs bootstrap/maps.rs bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
 COMPONENTS := scanner records expressions types
 STAGE1 := $(addprefix build/,$(addsuffix .rs,$(COMPONENTS)))
 STAGE2 := $(addprefix build/,$(addsuffix -stage2.rs,$(COMPONENTS)))

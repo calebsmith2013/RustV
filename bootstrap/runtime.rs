@@ -81,6 +81,7 @@ pub async fn rv_write_bytes(path: String, data: Arc<[u8]>) {
 }
 
 include!("collections.rs");
+include!("maps.rs");
 include!("slices.rs");
 include!("sorting.rs");
 

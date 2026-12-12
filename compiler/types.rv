@@ -41,12 +41,13 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
     let name = first.code;
     let mut pos = first.next;
     let following = type_token(tokens, pos);
-    if following == "<" && (name == "list" || name == "map" || name == "option" || name == "result") {
+    let map_type = name == "map" || name == "map_key_view" || name == "map_value_view";
+    if following == "<" && (name == "list" || map_type || name == "option" || name == "result") {
         let value = parse_type(tokens, pos + 1, standard, external);
         if value.error != "" { return value; }
         pos = value.next;
         let mut second = "String";
-        if name == "map" || (name == "result" && type_token(tokens, pos) == ",") {
+        if map_type || (name == "result" && type_token(tokens, pos) == ",") {
             if type_token(tokens, pos) != "," { return expected_type_token(tokens, pos, ","); }
             let other = parse_type(tokens, pos + 1, standard, external);
             if other.error != "" { return other; }
@@ -55,7 +56,10 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         }
         if type_token(tokens, pos) != ">" { return expected_type_token(tokens, pos, ">"); }
         let mut code = "";
-        if name == "map" { code = text_join(["RvMap<", value.code, ",", second, ">"], ""); }
+        if map_type {
+            let base = if name == "map_key_view" { "RvMapKeys" } else { if name == "map_value_view" { "RvMapValues" } else { "RvMap" } };
+            code = text_join([base, "<", value.code, ",", second, ">"], "");
+        }
         else if name == "result" { code = text_join(["std::result::Result<", value.code, ",", second, ">"], ""); }
         else {
             let base = if name == "list" { "RvList" } else { "Option" };
