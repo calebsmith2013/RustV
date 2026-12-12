@@ -103,6 +103,9 @@ fn export_dataset(path source,path destination,DatasetMetadata origin,DatasetOpt
             }
             let generated = artifact_dir || generated_filename(name);
             if compress {
+                // Code-only datasets exclude every supported document type.
+                // Compressed source archives use a narrower extension list.
+                if !convert && kind!="" {continue;}
                 if generated || text.ends_with(name,".lock") {continue;}
                 match map_get(policy.locks,name) {some(lock) {continue;} none() {}}
                 match map_get(policy.extensions,ext) {
