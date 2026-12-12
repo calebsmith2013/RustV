@@ -74,6 +74,11 @@ with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(
                 check=True,
             )
             assert subprocess.check_output([binary], text=True) == "ok\n"
+            subprocess.run(
+                [ROOT / "build" / stage, "build", ROOT / "tests/byte_runs.rv", "-o", binary],
+                check=True,
+            )
+            subprocess.run([binary], check=True, timeout=10)
             if os.name == "posix":
                 root = work / f"stamps-{stage}"
                 root.mkdir()

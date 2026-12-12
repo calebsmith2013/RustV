@@ -2,6 +2,10 @@
 use rustv_std::{RvByteIndex, RvSlice};
 use std::sync::Arc;
 
+#[path = "byte_runs.rs"]
+mod runs;
+pub use runs::{rv_ascii_runs, AsciiRun, AsciiRuns};
+
 #[path = "byte_segments.rs"]
 mod segments;
 pub use segments::{
@@ -30,6 +34,30 @@ pub async fn rv_get(value: Arc<[u8]>, index: u64) -> Option<u64> {
 
 pub async fn rv_index(value: Arc<[u8]>, index: u64) -> u64 {
     value.element(index)
+}
+
+/// The index for each frequency is the unsigned value of the byte.
+pub async fn rv_histogram(value: Arc<[u8]>) -> rustv_std::RvList<u64> {
+    let mut counts = [0; 256];
+    for &byte in value.iter() {
+        counts[usize::from(byte)] += 1;
+    }
+    rustv_std::RvList::new(counts.into())
+}
+
+fn find_from(data: &[u8], start: u64, byte: u64, equal: bool) -> Option<u64> {
+    let offset = usize::try_from(start).ok()?;
+    let byte = u8::try_from(byte).ok()?;
+    let position = data.get(offset..)?.iter().position(|&b| (b == byte) == equal)?;
+    Some(start + position as u64)
+}
+
+pub async fn rv_find_byte(data: Arc<[u8]>, start: u64, byte: u64) -> Option<u64> {
+    find_from(&data, start, byte, true)
+}
+
+pub async fn rv_find_not(data: Arc<[u8]>, start: u64, byte: u64) -> Option<u64> {
+    find_from(&data, start, byte, false)
 }
 
 pub async fn rv_contains(value: Arc<[u8]>, byte: u64) -> bool {

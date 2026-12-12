@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std encoding;
+use std math;
+
+fn exercise() -> result<unit> {
+    let data = hex"0000aa00ff";
+    let counts = bytes.histogram(data);
+    if list_len(counts)!=256 || counts[0]!=3 || counts[255]!=1 || counts[1]!=0 {
+        return err("histogram bins");
+    }
+    if encoding.hex(data)!="0000aa00ff" || encoding.hex_int(0)!="0"
+        || encoding.hex_int(18446744073709551615)!="ffffffffffffffff" {return err("hex encoding");}
+    if encoding.unhex(encoding.hex(data))?!=data {return err("hex round trip");}
+    if bytes.find_byte(data, 1, 0)!=some(1) || bytes.find_byte(data, 2, 0)!=some(3)
+        || bytes.find_not(data, 0, 0)!=some(2) || bytes.find_not(data, 4, 255)!=none()
+        || bytes.find_byte(data, 5, 0)!=none() || bytes.find_not(data, 0, 256)!=none()
+        || bytes.find_byte(data, 18446744073709551615, 0)!=none() {return err("byte search");}
+    if math.log2_64(8.0f64)!=3.0f64 {return err("binary logarithm");}
+
+    let raw = bytes.ascii_runs(b"ab\n!!..\t...\nDemo\t123\nXYZ", "ascii", 3, 2, 4, 1, false)?;
+    if raw.total!=2 || list_len(raw.entries)!=1 || raw.entries[0].text!="Demo"
+        || raw.entries[0].length!=8 || raw.entries[0].offset!=12 {return err("bounded ASCII runs");}
+    let empty = bytes.ascii_runs(b"", "ascii", 0, 0, 0, 10, false)?;
+    let count = bytes.ascii_runs(b"XYZ", "ascii", 3, 3, 0, 0, false)?;
+    if empty.total!=0 || count.total!=1 || list_len(count.entries)!=0 {return err("run count");}
+    if let ok(invalid) = bytes.ascii_runs(data, "bad", 0, 0, 0, 0, false) {return err("invalid encoding");}
+    let little = bytes.ascii_runs(hex"ff410042004300ee", "utf-16le", 3, 3, 8, 10, false)?;
+    let big = bytes.ascii_runs(hex"004100420043ff", "utf-16be", 3, 3, 8, 10, false)?;
+    if little.total!=1 || big.total!=1 || little.entries[0].offset!=1 || big.entries[0].offset!=0
+        || little.entries[0].length!=6 || little.entries[0].text!="ABC" || big.entries[0].text!="ABC" {
+        return err("wide text byte offsets");
+    }
+    let blank = b"   ABC\nDEF";
+    let filtered = bytes.ascii_runs(blank, "ascii", 3, 3, 3, 1, true)?;
+    let unfiltered = bytes.ascii_runs(blank, "ascii", 3, 3, 3, 1, false)?;
+    if filtered.total!=1 || filtered.entries[0].text!="DEF" || unfiltered.total!=2
+        || unfiltered.entries[0].text!="   " {return err("run preview filter before limit");}
+    let mut ends = map<int,text>();
+    if map_get_before(ends, 9)!=none() {return err("empty map");}
+    put(ends, 5, "first");
+    put(ends, 9, "last");
+    if map_get_before(ends, 5)!=none() || map_get_before(ends, 9)!=some("first")
+        || map_get_before(ends, 11)!=some("last") {return err("exclusive map bound");}
+    return ok(());
+}
+
+fn main() -> int {
+    match exercise() {
+        ok(done) {return 0;}
+        err(reason) {stderr(reason);return 1;}
+    }
+}

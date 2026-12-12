@@ -17,8 +17,9 @@ The compatibility boundary is the RustV spelling, value types, error behavior an
 | `log`, `error` | `debug`, `info`, `warn` and `error` write leveled messages to stderr with task identity. `error.new`, `context`, `cause`, `message` and `report` build and inspect error chains. Use `result<T,error.Error>` for typed errors. |
 | `text` | `trim` removes surrounding whitespace, `lower` applies Unicode lowercasing and `alphanumeric` keeps Unicode letters and numbers. `char_count(value)` counts Unicode scalar values. For example, `"雪"` has one scalar and three UTF-8 bytes. `repeat(value, count)` concatenates the complete value `count` times. Empty input or zero repetitions yield empty text. A result exceeding platform string capacity panics. |
 | `regex` | `compile(pattern)` returns `result<regex.Pattern>`. Reuse the compiled pattern with `is_match(pattern, text)`, `find(pattern, text)` or `captures(pattern, text)`. Matching searches anywhere unless the pattern has anchors. `find` returns the first matching substring as optional text. `captures` returns an optional list of optional strings for the first match. Index zero holds the whole match. An unmatched group yields `none()` and a group that matched zero characters yields `some("")`. |
-| `encoding` | `bytes(text)` encodes UTF-8. `text(bytes)` decodes it fallibly. `base64`, `decode64` and `sha256` operate on bytes. Hashes are lowercase hexadecimal. `unhex(text)` decodes hexadecimal input. `open_aes256_gcm(key, nonce, sealed, associated_data)` authenticates and decrypts a message with a 32-byte key, a 12-byte nonce and a 16-byte tag appended to the ciphertext. |
+| `encoding` | `bytes(text)` encodes UTF-8. `text(bytes)` decodes it fallibly. `base64`, `decode64` and `sha256` operate on bytes. Hashes are lowercase hexadecimal. `hex(bytes)` writes two lowercase digits for each byte. `hex_int(value)` writes an unsigned integer in lowercase hexadecimal without padding or a prefix. `unhex(text)` decodes hexadecimal input. `open_aes256_gcm(key, nonce, sealed, associated_data)` authenticates and decrypts a message with a 32-byte key, a 12-byte nonce and a 16-byte tag appended to the ciphertext. |
 | `bytes` | Immutable byte buffers support length, indexed and ranged reads, UTF-8 validation and searches by literal or byte set. |
+| `math` | `real(n)` converts an unsigned integer to `f64`. `log2_64(x)` and `ln64(x)` compute the base-two and natural logarithms of an `f64`. Both return negative infinity for zero and NaN for negative inputs. |
 | `wav` | `info(path)` returns channels, rate, frames and bits. `read_pcm16(path)` returns interleaved normalized floats. `encode_pcm16(rate, channels, samples)` returns WAV bytes, with samples scaled to signed 16-bit PCM. Read and encode are fallible. |
 | `audio` | `play_wav(path)` opens the default audio output and waits for playback. File, decode and device errors return to the caller. |
 
@@ -63,6 +64,7 @@ These operations are available in every native source file.
 | `list_get_range(items, start, end, inclusive)` | Returns `option<list<T>>`. Pass `some(index)` for an explicit end or `none()` for the list length with an exclusive end. An inclusive end selects through that index. After conversion to exclusive bounds, a valid range satisfies `start <= end <= length`. Invalid bounds and inclusive-end overflow yield `none()`. A whole-list result shares storage. |
 | `map_len(table)` | Number of distinct keys, available in constant time. |
 | `map_contains(table, key)` | Checks key presence in the ordered map without copying the stored value. A key mapped to `none()` is present. |
+| `map_get_before(table, bound)` | Returns the value at the greatest key strictly less than `bound`, or `none()` when the map has no such key. |
 | `map_values(table)` | Collects the values in ascending key order, retaining duplicate values. |
 
 Collection copies preserve their values across updates. [Language guide](language.md#typed-lists)
@@ -112,6 +114,9 @@ Construct bytes with `b"message\n"`, `hex"00ff"` or `encoding.bytes(text)`. A by
 | `bytes.valid_utf8(data)`, `bytes.plain_utf8(data)` | Both check the entire buffer for valid UTF-8. `plain_utf8` also rejects bytes 0–8, 14–31 and 127. |
 | `bytes.starts_with(data, prefix)`, `bytes.ends_with(data, suffix)` | Tests the exact byte prefix or suffix, including arbitrary non-UTF-8 bytes. |
 | `bytes.contains(data, octet)` | Checks for one byte. Empty input and integer values above 255 return false. |
+| `bytes.histogram(data)` | Returns 256 unsigned counts, indexed by byte value. The count at index zero includes every NUL byte. |
+| `bytes.find_byte(data, start, byte)`, `bytes.find_not(data, start, byte)` | Returns the first index at or after `start` that matches or differs from `byte`, respectively. Both return `none()` for an invalid octet, a start past the end, or no match. |
+| `bytes.ascii_runs(data, encoding, minimum, min_alnum, preview, limit, require_nonblank_preview)` | Returns a fallible record containing `total` qualifying runs and at most `limit` entries. Each entry has a byte `offset`, a full byte `length` and a `text` preview. |
 | `bytes.chunks(data, width)`, `bytes.chunks_exact(data, width)` | Return a repeatable `bytes.Chunks` view over consecutive blocks. `chunks` includes the final short block, and `chunks_exact` omits it. Width zero panics, even for empty input. |
 | `bytes.windows(data, width)` | Returns a repeatable `bytes.Windows` view. Each window starts one byte after the previous one and contains exactly `width` bytes. Width zero panics. |
 | `bytes.iter_first_lines(data, count)`, `bytes.first_lines(data, count)` | Read up to `count` lines with their original terminators. The iterator returns a `bytes.Lines` view and `first_lines` produces a list. Empty input yields zero lines. |
@@ -119,6 +124,8 @@ Construct bytes with `b"message\n"`, `hex"00ff"` or `encoding.bytes(text)`. A by
 | `bytes.contains_window(data, width, needle)` | Tests consecutive, overlapping windows for equality with `needle`. A positive width different from the needle length yields false. Width zero panics. |
 | `bytes.contains_any(data, set)`, `bytes.all_in_set(data, set)` | Tests whether any or every input byte belongs to the supplied byte set. For empty input, `contains_any` returns false and `all_in_set` returns true. |
 | `bytes.option_in_set(value, set)` | Tests an `option<int>` for membership in a byte set. A missing or out-of-byte-range value returns false. |
+
+`bytes.ascii_runs` scans maximal runs of printable ASCII and tabs. Use `"ascii"`, `"utf-16le"` or `"utf-16be"`. Wide encodings visit even byte offsets first, then odd offsets. The two minimums apply to the full character and alphanumeric counts. A preview includes at most `preview` characters. Set `require_nonblank_preview` to exclude runs with empty or whitespace-only previews before either counting or retaining them. Use `limit` zero to count without storing entries. [Byte examples](../tests/byte_runs.rv)
 
 Gitbox can append a manifest suffix to a non-UTF-8 Unix filename because `fs` exposes the native components as `path` values. These operations work in memory.
 

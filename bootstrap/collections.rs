@@ -228,6 +228,12 @@ pub async fn rv_map_contains<K: Ord, V>(values: RvMap<K, V>, key: K) -> bool {
 pub async fn rv_map_get<K: Ord, V: Clone>(values: RvMap<K, V>, key: K) -> Option<V> {
     values.0.get(&key).cloned()
 }
+
+/// Value at the greatest key strictly below the requested upper bound.
+pub async fn rv_map_get_before<K: Ord, V: Clone>(values: RvMap<K, V>, end: K) -> Option<V> {
+    values.0.range(..end).next_back().map(|(_, value)| value.clone())
+}
+
 pub async fn rv_map_keys<K: Ord + Clone, V>(values: RvMap<K, V>) -> RvList<K> {
     RvList::new(values.0.keys().cloned().collect())
 }

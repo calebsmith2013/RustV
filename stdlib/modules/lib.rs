@@ -533,6 +533,18 @@ pub mod encoding {
         }
         Some(text)
     }
+    pub async fn rv_hex(bytes: Arc<[u8]>) -> String {
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let mut encoded = String::with_capacity(bytes.len().saturating_mul(2));
+        for byte in bytes.iter().copied() {
+            encoded.push(char::from(DIGITS[usize::from(byte >> 4)]));
+            encoded.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+        }
+        encoded
+    }
+    pub async fn rv_hex_int(value: u64) -> String {
+        format!("{value:x}")
+    }
     pub async fn rv_unhex(value: String) -> Result<Arc<[u8]>, String> {
         if !value.len().is_multiple_of(2) {
             return Err("hex value had odd length".into());
