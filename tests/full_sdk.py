@@ -104,6 +104,7 @@ with tempfile.TemporaryDirectory(prefix="rustv-sdk-release-") as temp:
         ("gitbox_resume.py", [binary]),
         ("gitbox_sync.py", [binary, sdk]),
         ("gitbox_ssh_lfs.py", ["--candidate", binary, "--sdk", sdk]),
+        ("gitbox_ssh_lfs.py", ["--candidate", binary, "--sdk", sdk, "--pure-ssh"]),
         ("gitbox_ssh_lfs.py", ["--candidate", binary, "--sdk", sdk, "--pure-ssh", "--identity-file"]),
         ("gitbox_public_transport.py", [binary, "--sdk", sdk]),
     ]:
