@@ -44,6 +44,7 @@ env = {
     "RUSTV_GLOB_RS": str(build / "glob.rs"),
     "RUSTV_TIME_RS": str(build / "time.rs"),
     "RUSTV_GITBOX_RESEARCH_RS": str(build / "gitbox_research.rs"),
+    "RUSTV_GITBOX_CHECKOUTS_RS": str(build / "gitbox_checkouts.rs"),
     "RUSTV_GITBOX_BINARY_RS": str(build / "gitbox_binary.rs"),
     "RUSTV_GITBOX_TRAINING_TEXT_RS": str(build / "gitbox_training_text.rs"),
     "RUSTV_LIBGIT2_WORKTREE_MODES": "1",

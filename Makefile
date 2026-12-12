@@ -58,13 +58,16 @@ endef
 build/csv.rs build/glob.rs build/time.rs: build/%.rs: core/%.rv build/rustv0
 	build/rustv0 emit-module $< -o $@
 
-build/gitbox_research.rs build/gitbox_binary.rs: build/gitbox_%.rs: ports/gitbox/storage/%.rv build/rustv0
+GITBOX_STORAGE_MODULES := research binary checkouts
+GITBOX_STORAGE_RS := $(addprefix build/gitbox_,$(addsuffix .rs,$(GITBOX_STORAGE_MODULES)))
+
+$(GITBOX_STORAGE_RS): build/gitbox_%.rs: ports/gitbox/storage/%.rv build/rustv0
 	build/rustv0 emit-module $< -o $@
 
 build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0
 	build/rustv0 emit-module $< -o $@
 
-$(addprefix build/,$(LIBRARIES)) build/packages/libgitbox_storage.rlib build/sdk-deps.list &: $(SDK_INPUTS) build/csv.rs build/glob.rs build/time.rs build/gitbox_research.rs build/gitbox_training_text.rs build/gitbox_binary.rs
+$(addprefix build/,$(LIBRARIES)) build/packages/libgitbox_storage.rlib build/sdk-deps.list &: $(SDK_INPUTS) build/csv.rs build/glob.rs build/time.rs $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 	python3 tools/build_std.py
 
 build/lantern.rs: $(wildcard core/lantern*.rv) core/texture_pixel.rv build/rustv0
@@ -105,10 +108,10 @@ check-bootstrap: compiler build/rustv2
 		build/rustv2 emit-module compiler/$$component.rv -o build/$$component-stage3.rs || exit 1; \
 		cmp build/$$component-stage2.rs build/$$component-stage3.rs || exit 1; \
 	done
-	build/rustv2 emit-module ports/gitbox/storage/research.rv -o build/gitbox_research-stage2.rs
-	cmp build/gitbox_research.rs build/gitbox_research-stage2.rs
-	build/rustv2 emit-module ports/gitbox/storage/binary.rv -o build/gitbox_binary-stage2.rs
-	cmp build/gitbox_binary.rs build/gitbox_binary-stage2.rs
+	@set -e; for module in $(GITBOX_STORAGE_MODULES); do \
+		build/rustv2 emit-module ports/gitbox/storage/$$module.rv -o build/gitbox_$$module-stage2.rs; \
+		cmp build/gitbox_$$module.rs build/gitbox_$$module-stage2.rs; \
+	done
 	build/rustv2 emit-module ports/gitbox/training_text.rv -o build/gitbox_training_text-stage2.rs
 	cmp build/gitbox_training_text.rs build/gitbox_training_text-stage2.rs
 	build/rustv2 build ports/gitbox/training_text.rv tests/gitbox_training_text.rv -o build/test-gitbox-training-text
@@ -198,6 +201,7 @@ check-gitbox: gitbox build/gitbox-research-export
 	python3 tests/gitbox_dataset.py build/gitbox
 	python3 tests/gitbox_binary.py build/gitbox
 	python3 tests/gitbox_receipts.py build/gitbox
+	python3 tests/gitbox_prune.py build/gitbox
 	python3 tests/gitbox_shard_recovery.py build/gitbox
 	python3 tests/gitbox_head_probe.py build/gitbox
 	python3 tests/gitbox_resume.py build/gitbox
