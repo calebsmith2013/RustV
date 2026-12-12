@@ -180,7 +180,7 @@ build/gitbox-gtk: $(wildcard ports/gitbox/gui/*.rv) ports/gitbox/desktop_shared.
 build/gitbox: $(GITBOX_SOURCES) build/rustv1 build/sdk.version
 	build/rustv1 build $(GITBOX_SOURCES) -o $@
 
-GITBOX_EXPORT_SOURCES := $(addprefix ports/gitbox/,archive.rv archive_policy.rv dataset.rv document_failure.rv imported_export.rv research.rv training_text.rv)
+GITBOX_EXPORT_SOURCES := $(addprefix ports/gitbox/,archive.rv archive_policy.rv dataset.rv document_failure.rv imported_export.rv research.rv training_text.rv filtered_receipt.rv)
 build/gitbox-research-export: ports/gitbox/examples/research_export.rv $(GITBOX_EXPORT_SOURCES) build/rustv1 build/sdk.version
 	build/rustv1 build $< $(GITBOX_EXPORT_SOURCES) -o $@
 
@@ -194,6 +194,7 @@ check-gitbox: gitbox build/gitbox-research-export
 	python3 tests/gitbox_discovery.py build/gitbox
 	python3 tests/gitbox_metadata.py build/gitbox
 	python3 tests/gitbox_dataset.py build/gitbox
+	python3 tests/gitbox_receipts.py build/gitbox
 	python3 tests/gitbox_shard_recovery.py build/gitbox
 	python3 tests/gitbox_head_probe.py build/gitbox
 	python3 tests/gitbox_resume.py build/gitbox

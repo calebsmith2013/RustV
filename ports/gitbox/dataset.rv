@@ -51,7 +51,11 @@ fn write_dataset(path source, path destination, text api, text provider, text so
 fn write_dataset_with_options(path source,path destination,DatasetMetadata origin,DatasetOptions options) -> result<DatasetOutcome> {
     let outcome=export_dataset(source,destination,origin,options)?;
     match outcome.receipt {
-        some(filtered) {let removed=await_rust(gitbox_storage.remove_filtered_output(destination))?;}
+        some(filtered) {
+            let kind=fs.link_kind(destination)?;
+            if kind=="file" {let removed=fs.remove_stamped(destination,fs.file_stamp(destination)?)?;}
+            else if kind!="missing" {return err(text_join(["refusing to replace non-file Parquet output ",fs.display(destination)],""));}
+        }
         none() {}
     }
     return ok(outcome);
