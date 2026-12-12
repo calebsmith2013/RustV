@@ -849,7 +849,9 @@ pub mod bytes;
 mod scoped_fs;
 mod watch;
 mod file_stamp;
+mod staged_text;
 pub mod fs {
+    pub use super::staged_text::{StagedText, rv_stage_text, rv_publish_staged};
     pub use super::file_stamp::{DirectoryEntry, FileStamp, rv_entries, rv_entry_exists, rv_file_stamp, rv_remove_stamped};
     pub use super::watch::{Watcher, rv_watcher, rv_watch_paths, rv_watch_change};
     pub use super::scoped_fs::*;

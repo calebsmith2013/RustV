@@ -9,7 +9,13 @@ fn exercise(path root) -> result<unit> {
     if let ok(stamp) = fs.file_stamp(link) {return err("accepted a dangling symlink");}
     if let ok(stamp) = fs.file_stamp(root) {return err("accepted a directory");}
 
-    let created = fs.replace_text(file, "first")?;
+    if let ok(output) = fs.stage_text(link, "bad", none()) {return err("staged over a link");}
+    let first = fs.stage_text(file, "first", none())?;
+    let second = fs.stage_text(file, "raced", none())?;
+    if fs.entry_exists(file)? {return err("stage published early");}
+    let created = fs.publish_staged(first)?;
+    if let ok(done) = fs.publish_staged(first) {return err("published twice");}
+    if let ok(done) = fs.publish_staged(second) {return err("overwrote a new file");}
     let stamp = fs.file_stamp(file)?;
     if stamp.size != 5 || fs.read_stamped(file, stamp, 5)? != b"first" {return err("exact read");}
     if let ok(value) = fs.read_stamped(file, stamp, 4) {return err("oversized read");}
@@ -17,12 +23,20 @@ fn exercise(path root) -> result<unit> {
     if let ok(value) = fs.remove_stamped(link, stamp) {return err("removed a link");}
 
     // A replacement with the same length must invalidate both operations.
-    let changed = fs.replace_text(file, "other")?;
+    let stale = fs.stage_text(file, "stale", some(stamp))?;
+    let replacement = fs.stage_text(file, "other", some(stamp))?;
+    if fs.read_stamped(file, stamp, 5)?!=b"first" {return err("stage changed destination");}
+    let changed = fs.publish_staged(replacement)?;
+    if let ok(done) = fs.publish_staged(stale) {return err("published over changed file");}
+    if let ok(bad) = fs.stage_text(file, "bad", some(stamp)) {return err("staged over changed file");}
     if let ok(value) = fs.read_stamped(file, stamp, 5) {return err("read a replacement");}
     if let ok(value) = fs.remove_stamped(file, stamp) {return err("removed a replacement");}
     let fresh = fs.file_stamp(file)?;
     if fresh == stamp || fs.read_stamped(file, fresh, 5)? != b"other" {return err("stale identity");}
 
+    if let ok(output) = fs.stage_text(missing, "uncommitted", none()) {
+        if fs.entry_exists(missing)? {return err("unexpected staged file");}
+    } else {return err("could not prepare staging cleanup test");}
     let entries = fs.entries(root)?;
     if list_len(entries)!=2 || entries[0].path!=link || entries[0].kind!="link"
         || entries[1].path!=file || entries[1].kind!="file" {return err("directory order or kind");}

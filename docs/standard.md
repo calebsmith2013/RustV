@@ -105,6 +105,8 @@ Gitbox validates digest text, recognizes file signatures in arbitrary bytes and 
 
 `fs.file_stamp(path)` returns a comparable regular-file metadata snapshot with a `size` field. On Unix it includes the device, inode, and nanosecond modification and change times. It rejects a symbolic link in the final component. `fs.read_stamped(path, stamp, limit)` bounds the read, checks the opened file against the supplied snapshot, and rechecks the directory entry after reading. `fs.remove_stamped(path, stamp)` checks the regular file against the same snapshot immediately before removal and syncs the parent directory on Unix. These checks detect changes between operations. Writers still need coordination to exclude concurrent changes. `fs.entry_exists(path)` counts a dangling final symlink as present and propagates inspection errors.
 
+`fs.stage_text(path, content, expected)` writes UTF-8 text to a private temporary file in the destination directory, syncs it and returns an `fs.StagedText` handle. Pass `none()` to create a file or `some(stamp)` to replace a regular file you have already checked. The destination stays unchanged until `fs.publish_staged(handle)`. Publication refuses to overwrite a new file in create mode. Replacement checks the expected stamp again just before the rename. On Unix both modes use 0600 subject to the umask and sync the parent directory after publication. Copies share one publication attempt. Dropping the last unused handle removes the temporary file. Use a lock if writers can race on the same existing file. [Checked publication examples](../tests/file_stamp.rv)
+
 Construct bytes with `b"message\n"`, `hex"00ff"` or `encoding.bytes(text)`. A byte returned as `int` has a value from 0 through 255.
 
 | Byte operation | Result |
