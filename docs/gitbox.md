@@ -1,17 +1,23 @@
 # Gitbox on RustV
 
-The active compatibility target is Gitbox main at `ff387de951073b07bfa2bad1928157477d58687b`. Earlier export and build-time measurements below identify their original source revision. The CLI, forge policy, file selection, desktop action handling, nested Parquet schema and document-export policy live in `ports/gitbox/*.rv`. The RustV application requires no Cargo manifest. The SDK compiles the research-policy scanner and filtered-event formatter from RustV when it builds the `gitbox_storage` package. Its Rust components handle bounded text normalization, receipt serialization, shard transactions, binary synopsis formatting, checkout quarantine and smart-HTTP advertisement parsing. The RustV CLI owns export policy and decides when those operations run. Those implementations and the port carry Gitbox’s GPL-3.0-only license. RustV builds its Git, HTTP, Arrow/Parquet, tar and Zstandard implementations once when the SDK is assembled. [Upstream source](https://github.com/ktheindifferent/gitbox/tree/ff387de951073b07bfa2bad1928157477d58687b)
+The compatibility target is [Gitbox main at `ff387de`](https://github.com/ktheindifferent/gitbox/tree/ff387de951073b07bfa2bad1928157477d58687b). The [Gitbox pull request](https://github.com/ktheindifferent/gitbox/pull/1) and this tree use the unreleased **RustV 0.0.2-dev** toolchain. Build the matching SDK from source. The 0.0.1 download works with its bundled sources and lacks the new APIs.
 
-## Current main port
+The RustV application in `ports/gitbox/*.rv` owns CLI and desktop actions, forge selection, HTTP HEAD advertisement parsing, archive and Parquet policy, training text decoding, filtered receipts and the MCP server. It builds without an application Cargo manifest. When the SDK builds `gitbox_storage`, it precompiles [research classification](../ports/gitbox/storage/research.rv), [binary summaries](../ports/gitbox/storage/binary.rv) and [checkout discovery](../ports/gitbox/storage/checkouts.rv) from RustV. Rust still implements the verified shard transactions and checkout quarantine. The SDK also supplies Git, HTTP, Arrow/Parquet, tar and Zstandard. The port and storage package retain Gitbox’s GPL-3.0-only license.
+
+## Compatibility with the pinned Rust CLI
 
 The pinned Rust reference passes 250 unit tests and its external library API test. The two CLIs matched on all 71 shared help and command invocations. Across eight end-to-end sync scenarios, 20 exit-status and stdout pairs, 34 export artifact pairs and all 33 tracked checkout files per scenario matched. Twelve stderr pairs differed in indexing progress and elapsed time. Both ordinary and sharded migration reused all 24 previously indexed files with zero rebuilds. [Comparison harness](../tools/gitbox_parity.py) · [Cache migration tests](../tests/gitbox_mcp_migration.py)
 
-Two clean Linux SDK builds, one from the Gitbox conversion checkout and one from the sources in the distributed SDK, produced the same executable when both targeted `RUSTV_RUNTIME_SDK=/opt/rustv/0.0.1`. The Cargo dev build includes debugging information. The Linux RustV application loads libraries from the SDK separately. These are the SHA-256 values of the executables measured at this revision.
+### Earlier executable sizes with RustV 0.0.1
+
+Two clean Linux SDK builds, one from the Gitbox conversion checkout and one from the sources in the distributed SDK, produced the same executable when both targeted `RUSTV_RUNTIME_SDK=/opt/rustv/0.0.1`. The Cargo dev build includes debugging information. The Linux RustV application loads libraries from the SDK separately. These are the SHA-256 values of the executables measured in that run.
 
 | Gitbox executable | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Rust, Cargo dev | 233,616,120 | `a90659281272396fc9381a79fa1d50e9b285530be0105367767b911d16318f8d` |
 | RustV, installed Linux SDK | 25,996,352 | `e4dbdcbd32a8503be64d6a92e63db5c813713db2d259d90437e889204e3cf514` |
+
+### MCP and Rust consumers
 
 The full MCP profile exposes all 41 tools from Gitbox main. RustV implements incremental indexing, graph construction, lexical and semantic ranking, context packs and continuation, Git history, diagnostics, project memory, and the stdio and Unix-socket servers. The SDK supplies Git, compression, filesystem notifications, math and tree-sitter grammars for C, C++, Go, Java, JavaScript, Python, Rust, TypeScript and TSX. The RustV server can read and update the reference implementation’s project memory and context sidecars. On the pinned repository, both indexers reported 24 indexed files, 3,157 chunks, 2,861 symbols and 153 graph edges. The fixtures compare all tool schemas and profiles, ranked evidence, citations and continuations against the Rust implementation. [Indexer](../ports/gitbox/mcp_index.rv) · [Ranking](../ports/gitbox/mcp_ranking.rv) · [MCP surface comparison](../tests/gitbox_mcp_surface.py) · [Memory interoperability](../tests/gitbox_mcp_memory.py)
 
@@ -23,7 +29,7 @@ build/gitbox mcp status ./mirror --json
 build/gitbox mcp serve ./mirror --profile full
 ```
 
-The Rust consumer package retains the five public modules from Gitbox 0.1 and passes the original external consumer test. Its adapters use a matching compiled RustV worker for archives and Parquet exports. The first-party SDK still uses Rust for shard transactions, receipt I/O and Arrow/Parquet encoding. Direct RustV callers can use the exporter without a Cargo project. [Rust consumer bindings](../ports/gitbox/compat/) · [Native exporter](../ports/gitbox/examples/research_export.rv)
+The optional Rust consumer package retains the five public modules from Gitbox 0.1. Its adapters use a compiled RustV worker for archives and Parquet exports. Rust callers retain the original receipt API. The CLI independently reads, validates and writes the same canonical v1 receipt bytes in RustV. [Rust consumer bindings](../ports/gitbox/compat/) · [Receipt format and checks](../ports/gitbox/filtered_receipt.rv) · [RustV exporter](../ports/gitbox/examples/research_export.rv)
 
 From a source build, set `RUSTV_SDK` to a full SDK installation when running commands that need packaged engines. To compare the MCP fixtures with upstream, supply its absolute executable path. The reference can be built in a separate Cargo target directory.
 
@@ -46,6 +52,7 @@ The earlier packaged executable measured at `ac2fcf9` was 6.71 MiB. An isolated 
 The full SDK includes the compiler, backend, precompiled libraries, document engines and the Gitbox port sources. On x86-64 Linux, build directly from an unpacked installation:
 
 ```sh
+make sdk-linux-full
 mkdir -p "$PWD/RustV-SDK"
 tar -xzf build/rustv-linux-full-sdk.tar.gz -C "$PWD/RustV-SDK"
 sdk="$PWD/RustV-SDK"
@@ -84,12 +91,14 @@ python3 tools/survey_rust_import.py "$sdk" "$upstream/src/parquet_export.rs" > s
 ```sh
 port="$sdk/ports/gitbox"
 "$sdk/rustv1" build "$port/examples/research_export.rv" \
-    "$port/archive.rv" "$port/archive_policy.rv" "$port/dataset.rv" "$port/document_failure.rv" "$port/imported_export.rv" "$port/research.rv" \
+    "$port/archive.rv" "$port/archive_policy.rv" "$port/dataset.rv" \
+    "$port/document_failure.rv" "$port/imported_export.rv" "$port/research.rv" \
+    "$port/training_text.rv" "$port/filtered_receipt.rv" \
     -o research-export
 ./research-export ./checkout ./record.parquet
 ```
 
-## Gitbox build times
+## Earlier Gitbox build times
 
 The RustV 0.0.1 Linux SDK compiled the 75-file Gitbox application from the conversion checkout in **21.70 seconds**. A Cargo dev build of the pinned Rust revision took **180.53 seconds** on the same Intel Core i9-9880H. Both measurements started with empty application targets, a populated offline dependency cache for Cargo, and a prebuilt toolchain. The machine was shared during these runs. [Comparison harness](../tools/bench_gitbox_rust.py)
 
@@ -180,6 +189,8 @@ GitLab accepts nested groups such as `--owner group/subgroup`. Gitbox encodes th
 
 With `--parquet-shard`, Gitbox verifies existing shard checksums before reusing a row. It combines loose records into immutable parts under `.gitbox/parquet-shards`, verifies each published part, and then removes the corresponding loose inputs. Changed snapshots supersede older rows. `--skip-bytes-less-than` counts retained UTF-8 content bytes. `--filter-dangerous-repos` inspects retained text, file names, repository path and redacted metadata. An intentional rejection retires the applicable dataset row and writes a versioned receipt under `.gitbox/parquet-filtered`. Owner and repository patterns limit which rows a sync can retire.
 
+For a shared shard, the CLI stages new receipts privately, batches the affected repositories into one copy-on-write operation and reloads the verified index. It finalizes each receipt only after the previous row has gone, then checks whether the checkout can be deleted. A retry can finish an interrupted retirement even if a matching receipt already exists. The same operation handles selection changes. `--dry-run` reports would-be exclusions without modifying the dataset. [Retirement logic](../ports/gitbox/retirement.rv) · [Shared-shard scenarios](../tests/gitbox_retirement.py)
+
 A backup configured with `--backup-remote-template` mirrors all Git refs to the destination, including removal of refs that exist only at the destination. Templates accept `{full_name}`, `{owner}` and `{repo}`. The `--prune-local` flag reports local checkouts absent from the remote inventory. Adding `--confirm-prune` removes those checkouts. Use `--dry-run` to inspect the confirmed operation. The RustV port skips pruning when discovery returns an empty inventory or a repository operation fails.
 
 Add `--delete-after-export` to keep verified exports and release the checkout. The port checks the requested outputs against the commit, validates the origin and working tree, and rechecks the checkout after moving it into quarantine. A local branch, stash, tag, linked worktree, ignored file or untracked file keeps the checkout in place. For a missing external checkout, the port compares the advertised remote HEAD with verified local exports. A change to provider metadata alone can reuse a verified loose record or immutable shard with the same source, repository, commit and export profile. The saved row keeps its export-time metadata. A damaged output, changed profile, invalid fingerprint or unavailable HEAD probe falls back to cloning. Gitbox probes up to eight eligible repositories concurrently. It checks loose-file identity and receipt profiles across each batch and revalidates shard rows before announcing reuse. Progress and fallback clones follow the pinned Gitbox ordering. When probes stall, plain-text mode reports a heartbeat after ten seconds. A dangerous-content policy reconsiders provider metadata on each new clone.
@@ -245,9 +256,9 @@ The pinned GTK4 application is C with a Meson build. The RustV desktop uses the 
 
 ## Verification
 
-`make check-gitbox` creates local forge and Git fixtures, runs Gitbox with an empty executable search path, checks dirty and clean synchronization, and reads back archive and dataset output, and follows a repository through shard reuse, supersession, filtering and retirement. Git and Zstandard are fixture tools. The compiler and application can also be tested inside an isolated Linux filesystem as described in the [toolchain guide](toolchain.md).
+`make check-gitbox` creates local forge and Git fixtures, runs Gitbox with an empty executable search path, checks clean and dirty checkouts, and reads back archive and dataset output. It follows repositories through shard reuse, supersession, filtering and retirement. Git and Zstandard are fixture tools. `make check-sdk-linux-full` also tests the packaged compiler and application in an isolated Linux filesystem. [Toolchain guide](toolchain.md)
 
-The Python tests accept optional independent binaries via `GITBOX_REFERENCE_CLI`, `GITBOX_REFERENCE_ARCHIVE` and `GITBOX_REFERENCE_DATASET`. The archive adapter calls upstream `archive::write_archive` with the arguments following `snapshot`. The dataset adapter calls upstream `parquet_export::write_parquet` with the arguments following `dataset`, reading the supplied metadata file and forwarding the binary extraction flag when present. Both adapters emit commit ID, included count, excluded count and retained bytes as one CSV row. Dataset comparison uses PyArrow to verify the complete schema and values. Run `python3 tests/gitbox_engines.py build/gitbox /path/to/full-sdk` for PDF, RTF and FB2 conversion and nested document export. Run `python3 tests/gitbox_sync.py build/gitbox /path/to/full-sdk` to include a local Git LFS batch endpoint, hydration, clean updates and dirty-file preservation.
+The Python tests accept optional independent binaries via `GITBOX_REFERENCE_CLI`, `GITBOX_REFERENCE_ARCHIVE`, `GITBOX_REFERENCE_DATASET` and `GITBOX_REFERENCE_RESEARCH`. The archive adapter calls upstream `archive::write_archive` with the arguments following `snapshot`. The dataset adapter calls upstream `parquet_export::write_parquet` with the arguments following `dataset`, reading the supplied metadata file and forwarding the binary extraction flag when present. Both adapters emit commit ID, included count, excluded count and retained bytes as one CSV row. Dataset comparison uses PyArrow to verify the complete schema and values. Run `python3 tests/gitbox_engines.py build/gitbox /path/to/full-sdk` for PDF, RTF and FB2 conversion and nested document export. Run `python3 tests/gitbox_sync.py build/gitbox /path/to/full-sdk` to include a local Git LFS batch endpoint, hydration, clean updates and dirty-file preservation.
 
 Run `python3 tests/gitbox_admin.py /path/to/gitbox` to exercise the timer and vault in a disposable home. Run `python3 tests/gitbox_gui.py /path/to/gitbox-gtk /path/to/full-sdk` for the standalone application, tray bus and vault controls. Run `python3 tests/gitbox_desktop.py /path/to/gitbox /path/to/full-sdk` for the CLI’s virtual display and a local forge. With the executable inside that SDK, append `--isolated` to run the desktop in an empty host filesystem.
 
@@ -278,10 +289,10 @@ cmp "$ref" "$work/gitbox-rustv"   # exit 1 indicates different bytes
 mkdir -p "$work/repeat"
 env PATH= "$sdk/rustv1" build ports/gitbox/*.rv -o "$work/repeat/gitbox-rustv"
 cmp "$work/gitbox-rustv" "$work/repeat/gitbox-rustv"
-make check-gitbox-parity GITBOX_REFERENCE_CHECKOUT="$work/upstream" GITBOX_REFERENCE_CLI="$ref" GITBOX_PARITY_CLI="$work/gitbox-rustv" GITBOX_PARITY_REQUIRE=outputs
+make check-gitbox-parity GITBOX_REFERENCE_CHECKOUT="$work/upstream" GITBOX_REFERENCE_CLI="$ref" GITBOX_PARITY_CLI="$work/gitbox-rustv" GITBOX_PARITY_REQUIRE=behavior
 ```
 
-The target checks shared CLI invocations, public pagination, HTTPS probes, concurrent resume and interrupted shard recovery against the reference. It writes a JSON report for each sync scenario under `build/gitbox-validation/`. Its default also requires byte-identical executables. To run one sync case, use `tools/gitbox_parity.py` with `--scenario`. Use `--require behavior` to allow elapsed seconds and clock-triggered progress updates from automatic indexing. It still compares final index counters, other stderr bytes, stdout, exit status, files, modes and export bytes. Use `--require outputs` for strict streams or `--require all` to include the executable bytes.
+The target checks shared CLI invocations, public pagination, HTTPS probes, concurrent resume, pruning, canonical receipts, shared-shard retirement and interrupted shard recovery against the reference. It writes a JSON report for each sync scenario under `build/gitbox-validation/`. Its default also requires byte-identical executables. To run one sync case, use `tools/gitbox_parity.py` with `--scenario`. Use `--require behavior` to allow elapsed seconds and clock-triggered progress updates from automatic indexing. It still compares final index counters, other stderr bytes, stdout, exit status, files, modes and export bytes. Use `--require outputs` for strict streams or `--require all` to include the executable bytes.
 
 The harness serves the pinned commit from a loopback forge. Each CLI gets the same destination path and input. Upstream can use its host tools. RustV runs with an empty executable search path. A fixed port keeps the URL in Parquet metadata consistent across runs. The report includes both executable SHA-256 digests and an independent byte comparison.
 

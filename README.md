@@ -2,7 +2,7 @@
 
 RustV is an experimental async-first programming language with a first-party core library. Its native compiler builds native executables from one or more `.rv` files. Every function can suspend. A plain call waits for its result, and `spawn` starts a child task that the enclosing function joins on normal return.
 
-The compiler and SDK version is `0.0.1`. Run `rustv1 --version` to identify an installed compiler. RustV's original compiler and SDK code are licensed under GPL-3.0-only. The Gitbox port retains its upstream license, and bundled third-party components retain their respective licenses. [License](LICENSE)
+This branch develops compiler and SDK version `0.0.2-dev`. The latest tagged release is `0.0.1`. Run `rustv1 --version` to identify an installed compiler. RustV's original compiler and SDK code are licensed under GPL-3.0-only. The Gitbox port retains its upstream license, and bundled third-party components retain their respective licenses. [License](LICENSE)
 
 ## Install the Linux SDK
 
@@ -19,6 +19,8 @@ tar -xzf rustv-linux-full-sdk.tar.gz -C "$RUSTV_SDK"
 ```
 
 Keep the SDK at its installation path while using the resulting executable. Multiple applications can share one installation. The smaller `rustv-linux-sdk.tar.gz` contains the compiler and precompiled standard library. Document conversion, desktop and bundled Git operations use the full SDK.
+
+The [Gitbox port on this branch](docs/gitbox.md) uses APIs introduced after 0.0.1. For these sources, build the development SDK with `make sdk-linux-full` and extract it into a separate directory. [Build prerequisites](docs/toolchain.md#multi-file-applications-and-the-linux-sdk)
 
 ## Syntax highlighting in Visual Studio Code
 
@@ -60,7 +62,7 @@ The example uses a typed map, matches on missing values, and writes rows in key 
 
 Set `sdk` to the absolute installation directory. Repeating this build with the same inputs lets the bundled driver verify the existing executable and skip compilation and linking. Applications share the installed runtime libraries. [Linux SDK build behavior](docs/toolchain.md#multi-file-applications-and-the-linux-sdk)
 
-Run `gitbox --help` for the pinned upstream command reference and `gitbox help` for RustV-specific commands and differences. The port supports repository discovery and sync, archive and Parquet export, research filtering, verified shard storage, a private desktop display, scheduled syncs and an encrypted credential store. On a repeat external sync, Gitbox can check up to eight missing checkouts' remote HEADs concurrently and reuse verified exports. The SDK precompiles the research classifier from RustV source. Gitbox’s 41 MCP tools use a RustV implementation of incremental indexing, code and document retrieval, graph traversal, context assembly and project memory. The Gitbox guide identifies the upstream revision and current coverage. [Gitbox build instructions and compatibility](docs/gitbox.md)
+Run `gitbox --help` for the pinned upstream command reference and `gitbox help` for RustV-specific commands and differences. The port supports repository discovery and sync, archive and Parquet export, research filtering, verified shard storage, a private desktop display, scheduled syncs and an encrypted credential store. On a repeat external sync, Gitbox can check up to eight missing checkouts' remote HEADs concurrently and reuse verified exports. The SDK precompiles the research classifier, binary summaries and checkout discovery from RustV. The CLI verifies filtered receipts and batches row removals from shared shards. Gitbox’s 41 MCP tools use a RustV implementation of incremental indexing, code and document retrieval, graph traversal, context assembly and project memory. The Gitbox guide identifies the upstream revision and current coverage. [Gitbox build instructions and compatibility](docs/gitbox.md)
 
 ## Try another example
 

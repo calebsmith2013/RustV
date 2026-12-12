@@ -52,6 +52,8 @@ Run `make check-interop` for an executable test of successful and failed URL par
 
 `use sdk gitbox_storage;` imports a precompiled package from the installed SDK. The compiler passes its rlib directly to the matched backend. The Rust type and calling conventions above apply, including `await_rust` for a package function returning a future. A project can combine SDK packages with `use rust` dependencies. A package name must have one resolution method throughout a build. The compiler reports a missing installed package before invoking the backend.
 
+The Gitbox package ships `packages/gitbox_storage.sha256` alongside its compiled library. This lists `training_text.rv` and the Rust and RustV inputs under `storage/`. To check a source tree against an unpacked SDK, run `(cd ports/gitbox && sha256sum --check "$RUSTV_SDK/packages/gitbox_storage.sha256")` with an absolute `RUSTV_SDK` path. Rebuild the SDK after editing these inputs.
+
 ## Bootstrap
 
 The Rust seed emits the scanner, record-layout parser and renderer, binary-expression parser, and type parser from `compiler/*.rv`. Stage one runs those components when compiling applications. RustV's binary-expression parser implements precedence and left associativity, including short-circuit expressions. The RustV type parser resolves built-ins, nested collection and result types, and qualified standard, Lantern and Rust crate types to their Rust representations. It reads the shared token list and returns the next token position so malformed types retain their source location. The Rust driver still handles primary expressions, statements, scope checks, file I/O and backend invocation. Rust checks the resulting program's types.
