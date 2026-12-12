@@ -1,7 +1,8 @@
 """Collect Cargo library artifacts into a relocatable rustc search directory."""
 
-import os
+import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -18,6 +19,18 @@ def install_library(source, destination):
         staging.replace(destination)
     finally:
         staging.unlink(missing_ok=True)
+
+
+def storage_manifest(port, destination):
+    """Record the Gitbox sources that contribute to the compiled SDK package."""
+    sources = [port / "training_text.rv", *port.glob("storage/*.rv"), *port.glob("storage/*.rs")]
+    with tempfile.NamedTemporaryFile(mode="w", dir=destination.parent, delete=False) as out:
+        for source in sorted(sources):
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            out.write(f"{digest}  {source.relative_to(port)}\n")
+    manifest = Path(out.name)
+    manifest.chmod(0o644)
+    manifest.replace(destination)
 
 
 root = Path(__file__).resolve().parents[1]
@@ -81,6 +94,10 @@ if not saw_libgit2:
     raise RuntimeError("Cargo did not report the patched libgit2-sys artifact")
 for name in ["rustv_std", "rustv_modules", "rustv_audio", "rustv_parquet"]:
     install_library(build / f"cargo/debug/lib{name}.rlib", build / f"lib{name}.rlib")
+
+manifest = build / "packages/gitbox_storage.sha256"
+storage_manifest(root / "ports/gitbox", manifest)
+artifacts.append(str(manifest.relative_to(build)))
 
 with tempfile.NamedTemporaryFile(mode="w", dir=build, delete=False) as out:
     out.write("\n".join(sorted(set(artifacts))) + "\n")

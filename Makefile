@@ -58,6 +58,7 @@ endef
 build/csv.rs build/glob.rs build/time.rs: build/%.rs: core/%.rv build/rustv0
 	build/rustv0 emit-module $< -o $@
 
+GITBOX_STORAGE_PACKAGE := build/packages/libgitbox_storage.rlib build/packages/gitbox_storage.sha256
 GITBOX_STORAGE_MODULES := research binary checkouts
 GITBOX_STORAGE_RS := $(addprefix build/gitbox_,$(addsuffix .rs,$(GITBOX_STORAGE_MODULES)))
 
@@ -67,7 +68,7 @@ $(GITBOX_STORAGE_RS): build/gitbox_%.rs: ports/gitbox/storage/%.rv build/rustv0
 build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0
 	build/rustv0 emit-module $< -o $@
 
-$(addprefix build/,$(LIBRARIES)) build/packages/libgitbox_storage.rlib build/sdk-deps.list &: $(SDK_INPUTS) build/csv.rs build/glob.rs build/time.rs $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+$(addprefix build/,$(LIBRARIES)) $(GITBOX_STORAGE_PACKAGE) build/sdk-deps.list &: $(SDK_INPUTS) build/csv.rs build/glob.rs build/time.rs $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 	python3 tools/build_std.py
 
 build/lantern.rs: $(wildcard core/lantern*.rv) core/texture_pixel.rv build/rustv0
@@ -87,8 +88,8 @@ build/cargo_build.py: tools/cargo_build.py
 	mkdir -p build
 	cp $< $@
 
-build/sdk.version: Makefile build/packages/libgitbox_storage.rlib $(addprefix build/,$(SDK_LIBS)) build/toolchain.id
-	(cat build/toolchain.id; if rustc -Zthreads=2 --print cfg >/dev/null 2>&1; then echo parallel-frontend; fi; sha256sum build/packages/libgitbox_storage.rlib $(addprefix build/,$(SDK_LIBS))) > $@
+build/sdk.version: Makefile $(GITBOX_STORAGE_PACKAGE) $(addprefix build/,$(SDK_LIBS)) build/toolchain.id
+	(cat build/toolchain.id; if rustc -Zthreads=2 --print cfg >/dev/null 2>&1; then echo parallel-frontend; fi; sha256sum $(GITBOX_STORAGE_PACKAGE) $(addprefix build/,$(SDK_LIBS))) > $@
 
 sdk: compiler build/sdk-deps.list
 	tar -C build -czf build/rustv-sdk.tar.gz rustv1 rustv-import sdk.version cargo_build.py $(SDK_LIBS) -T build/sdk-deps.list -C .. VERSION LICENSE README.md $(SDK_GUIDES) $(GITBOX_PORT_FILES)
@@ -237,6 +238,9 @@ check-gitbox-parity:
 	    GITBOX_REFERENCE_CLI="$(GITBOX_REFERENCE_CLI)" python3 tests/gitbox_cli.py "$(GITBOX_PARITY_CLI)" build/gitbox-validation/help-comparison.json && \
 	    GITBOX_REFERENCE_CLI="$(GITBOX_REFERENCE_CLI)" python3 tests/gitbox_pagination.py "$(GITBOX_PARITY_CLI)" && \
 	    GITBOX_REFERENCE_CLI="$(GITBOX_REFERENCE_CLI)" python3 tests/gitbox_head_probe.py "$(GITBOX_PARITY_CLI)" && \
+	    GITBOX_REFERENCE_CLI="$(GITBOX_REFERENCE_CLI)" python3 tests/gitbox_prune.py "$(GITBOX_PARITY_CLI)" && \
+	    GITBOX_REFERENCE_CLI="$(GITBOX_REFERENCE_CLI)" python3 tests/gitbox_receipts.py "$(GITBOX_PARITY_CLI)" && \
+	    GITBOX_REFERENCE_CLI="$(GITBOX_REFERENCE_CLI)" python3 tests/gitbox_retirement.py "$(GITBOX_PARITY_CLI)" && \
 	    GITBOX_REFERENCE_CLI="$(GITBOX_REFERENCE_CLI)" python3 tests/gitbox_shard_recovery.py "$(GITBOX_PARITY_CLI)" && \
 	    GITBOX_REFERENCE_CLI="$(GITBOX_REFERENCE_CLI)" python3 tests/gitbox_resume.py "$(GITBOX_PARITY_CLI)"; \
 	fi

@@ -10,6 +10,7 @@ fn main() {
     for name in [
         "RUSTV",
         "RUSTV_SDK",
+        "RUSTV_RUNTIME_SDK",
         "GITBOX_RUSTV_SOURCE",
         "GITBOX_RUSTV_BIN",
     ] {
@@ -38,6 +39,7 @@ fn main() {
                     manifest.parent().unwrap().to_owned()
                 }
             });
+        // Cargo must also notice modules added after the worker was built.
         println!("cargo:rerun-if-changed={}", source.display());
         let mut sources: Vec<_> = fs::read_dir(&source)
             .expect("read Gitbox RustV sources")

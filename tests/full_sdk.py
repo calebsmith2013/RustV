@@ -1,5 +1,6 @@
 """Qualify the full Linux SDK exactly as distributed."""
 
+import hashlib
 from pathlib import Path
 import os
 import subprocess
@@ -21,6 +22,11 @@ with tempfile.TemporaryDirectory(prefix="rustv-sdk-release-") as temp:
     assert installed == expected, (installed - expected, expected - installed)
     for name in sorted(expected):
         assert (shipped / name).read_bytes() == (sources / name).read_bytes(), name
+    package_inputs = sorted([shipped / "training_text.rv", *shipped.glob("storage/*.rv"),
+                             *shipped.glob("storage/*.rs")])
+    checksums = "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(shipped)}\n"
+                        for path in package_inputs)
+    assert (sdk / "packages/gitbox_storage.sha256").read_text() == checksums
     version = (sdk / "VERSION").read_text().strip()
     assert version == (tests.parent / "VERSION").read_text().strip()
     assert subprocess.check_output([sdk / "rustv1", "--version"], text=True) == f"rustv {version}\n"
