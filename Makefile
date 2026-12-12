@@ -58,13 +58,13 @@ endef
 build/csv.rs build/glob.rs build/time.rs: build/%.rs: core/%.rv build/rustv0
 	build/rustv0 emit-module $< -o $@
 
-build/gitbox_research.rs: ports/gitbox/storage/research.rv build/rustv0
+build/gitbox_research.rs build/gitbox_binary.rs: build/gitbox_%.rs: ports/gitbox/storage/%.rv build/rustv0
 	build/rustv0 emit-module $< -o $@
 
 build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0
 	build/rustv0 emit-module $< -o $@
 
-$(addprefix build/,$(LIBRARIES)) build/packages/libgitbox_storage.rlib build/sdk-deps.list &: $(SDK_INPUTS) build/csv.rs build/glob.rs build/time.rs build/gitbox_research.rs build/gitbox_training_text.rs
+$(addprefix build/,$(LIBRARIES)) build/packages/libgitbox_storage.rlib build/sdk-deps.list &: $(SDK_INPUTS) build/csv.rs build/glob.rs build/time.rs build/gitbox_research.rs build/gitbox_training_text.rs build/gitbox_binary.rs
 	python3 tools/build_std.py
 
 build/lantern.rs: $(wildcard core/lantern*.rv) core/texture_pixel.rv build/rustv0
@@ -107,6 +107,8 @@ check-bootstrap: compiler build/rustv2
 	done
 	build/rustv2 emit-module ports/gitbox/storage/research.rv -o build/gitbox_research-stage2.rs
 	cmp build/gitbox_research.rs build/gitbox_research-stage2.rs
+	build/rustv2 emit-module ports/gitbox/storage/binary.rv -o build/gitbox_binary-stage2.rs
+	cmp build/gitbox_binary.rs build/gitbox_binary-stage2.rs
 	build/rustv2 emit-module ports/gitbox/training_text.rv -o build/gitbox_training_text-stage2.rs
 	cmp build/gitbox_training_text.rs build/gitbox_training_text-stage2.rs
 	build/rustv2 build ports/gitbox/training_text.rv tests/gitbox_training_text.rv -o build/test-gitbox-training-text
@@ -194,6 +196,7 @@ check-gitbox: gitbox build/gitbox-research-export
 	python3 tests/gitbox_discovery.py build/gitbox
 	python3 tests/gitbox_metadata.py build/gitbox
 	python3 tests/gitbox_dataset.py build/gitbox
+	python3 tests/gitbox_binary.py build/gitbox
 	python3 tests/gitbox_receipts.py build/gitbox
 	python3 tests/gitbox_shard_recovery.py build/gitbox
 	python3 tests/gitbox_head_probe.py build/gitbox

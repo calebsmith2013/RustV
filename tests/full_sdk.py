@@ -81,6 +81,7 @@ with tempfile.TemporaryDirectory(prefix="rustv-sdk-release-") as temp:
         ("gitbox_export_api.py", [export]),
         ("gitbox.py", [binary]),
         ("gitbox_dataset.py", [binary]),
+        ("gitbox_binary.py", [binary]),
         ("gitbox_receipts.py", [binary]),
         ("gitbox_cli.py", [binary]),
         *((suite.name, [binary]) for suite in sorted(tests.glob("gitbox_mcp_*.py"))),
