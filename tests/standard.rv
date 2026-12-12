@@ -77,6 +77,10 @@ fn exercise(text endpoint) -> result<unit> {
     if let ok(data)=http.get_public_bytes(text_join([endpoint,"binary"],""),"application/octet-stream",2,5000) {return err("body limit");}
     if let ok(data)=http.get_public_bytes(text_join([endpoint,"delayed/0"],""),"application/octet-stream",3,200) {return err("redirect deadline");}
     let record = decode(body)?;
+    let typed: Item = json.from_value(json.value(record)?)?;
+    if typed.name != "sample" || typed.counts != [2,3] {return err("record value round trip");}
+    let invalid: result<Item> = json.from_value(json.parse("{\"name\":42}")?);
+    if let ok(value) = invalid {return err("accepted malformed record");}
     if json.encode_record(record)? != "{\"name\":\"sample\",\"counts\":[2,3]}" { return err("record"); }
     if json.encode_pretty(record)? != "{\n  \"counts\": [\n    2,\n    3\n  ],\n  \"name\": \"sample\"\n}" { return err("pretty JSON"); }
     let bytes = encoding.decode64("YWJj")?;

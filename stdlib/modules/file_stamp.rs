@@ -18,23 +18,27 @@ pub fn rv_file_stamp(path: PathBuf) -> TaskFuture<Result<FileStamp, String>> {
         if !metadata.is_file() {
             return Err(format!("{} is not a regular file", path.display()));
         }
-        #[cfg(unix)]
-        use std::os::unix::fs::MetadataExt;
-        Ok(FileStamp {
-            p_size: metadata.len(),
-            #[cfg(unix)]
-            identity: (
-                metadata.dev(),
-                metadata.ino(),
-                metadata.mtime(),
-                metadata.mtime_nsec(),
-                metadata.ctime(),
-                metadata.ctime_nsec(),
-            ),
-            #[cfg(not(unix))]
-            modified: metadata.modified().map_err(|e| e.to_string())?,
-        })
+        metadata_stamp(&metadata)
     }))
+}
+
+pub(super) fn metadata_stamp(metadata: &fs::Metadata) -> Result<FileStamp, String> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    Ok(FileStamp {
+        p_size: metadata.len(),
+        #[cfg(unix)]
+        identity: (
+            metadata.dev(),
+            metadata.ino(),
+            metadata.mtime(),
+            metadata.mtime_nsec(),
+            metadata.ctime(),
+            metadata.ctime_nsec(),
+        ),
+        #[cfg(not(unix))]
+        modified: metadata.modified().map_err(|e| e.to_string())?,
+    })
 }
 
 pub fn rv_entry_exists(path: PathBuf) -> TaskFuture<Result<bool, String>> {
@@ -80,5 +84,31 @@ pub fn rv_entries(
         }
         entries.sort_unstable_by(|a, b| a.p_path.cmp(&b.p_path));
         Ok(rustv_std::RvList::new(entries))
+    }))
+}
+
+/// Check and remove on one blocking worker. The stamp is an optimistic
+/// concurrency check, not a lock against other writers.
+pub fn rv_remove_stamped(path: PathBuf, stamp: FileStamp) -> TaskFuture<Result<(), String>> {
+    Box::pin(worker(move || {
+        #[cfg(unix)]
+        let directory = {
+            let parent = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(std::path::Path::new("."));
+            fs::File::open(parent).map_err(|e| format!("cannot open {}: {e}", parent.display()))?
+        };
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|e| format!("cannot inspect {}: {e}", path.display()))?;
+        if !metadata.is_file() || metadata_stamp(&metadata)? != stamp {
+            return Err(format!("{} changed before removal", path.display()));
+        }
+        fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", path.display()))?;
+        #[cfg(unix)]
+        directory
+            .sync_all()
+            .map_err(|e| format!("cannot sync parent of {}: {e}", path.display()))?;
+        Ok(())
     }))
 }

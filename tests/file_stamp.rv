@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+
+fn exercise(path root) -> result<unit> {
+    let file = fs.join(root, "sample");
+    let link = fs.join(root, "alias");
+    let missing = fs.join(root, "missing");
+    if fs.entry_exists(missing)? || !fs.entry_exists(link)? {return err("entry existence");}
+    if let ok(stamp) = fs.file_stamp(link) {return err("accepted a dangling symlink");}
+    if let ok(stamp) = fs.file_stamp(root) {return err("accepted a directory");}
+
+    let created = fs.replace_text(file, "first")?;
+    let stamp = fs.file_stamp(file)?;
+    if stamp.size != 5 || fs.read_stamped(file, stamp, 5)? != b"first" {return err("exact read");}
+    if let ok(value) = fs.read_stamped(file, stamp, 4) {return err("oversized read");}
+    if let ok(value) = fs.read_stamped(link, stamp, 5) {return err("read through link");}
+    if let ok(value) = fs.remove_stamped(link, stamp) {return err("removed a link");}
+
+    // A replacement with the same length must invalidate both operations.
+    let changed = fs.replace_text(file, "other")?;
+    if let ok(value) = fs.read_stamped(file, stamp, 5) {return err("read a replacement");}
+    if let ok(value) = fs.remove_stamped(file, stamp) {return err("removed a replacement");}
+    let fresh = fs.file_stamp(file)?;
+    if fresh == stamp || fs.read_stamped(file, fresh, 5)? != b"other" {return err("stale identity");}
+
+    let entries = fs.entries(root)?;
+    if list_len(entries)!=2 || entries[0].path!=link || entries[0].kind!="link"
+        || entries[1].path!=file || entries[1].kind!="file" {return err("directory order or kind");}
+    let removed = fs.remove_stamped(file, fresh)?;
+    if fs.entry_exists(file)? || !fs.entry_exists(link)? {return err("wrong file removed");}
+    return ok(());
+}
+
+fn main() -> int {
+    match exercise(args()[0]) {
+        ok(done) {return 0;}
+        err(reason) {stderr(reason);return 1;}
+    }
+}

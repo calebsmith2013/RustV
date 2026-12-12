@@ -57,6 +57,9 @@ pub mod json {
     pub async fn rv_decode<T: serde::de::DeserializeOwned>(text: String) -> Result<T, String> {
         serde_json::from_str(&text).map_err(|e| e.to_string())
     }
+    pub async fn rv_from_value<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
+        serde_json::from_value(value).map_err(|e| e.to_string())
+    }
     pub async fn rv_encode_record<T: serde::Serialize>(value: T) -> Result<String, String> {
         serde_json::to_string(&value).map_err(|e| e.to_string())
     }
@@ -835,7 +838,7 @@ mod scoped_fs;
 mod watch;
 mod file_stamp;
 pub mod fs {
-    pub use super::file_stamp::{DirectoryEntry, FileStamp, rv_entries, rv_entry_exists, rv_file_stamp};
+    pub use super::file_stamp::{DirectoryEntry, FileStamp, rv_entries, rv_entry_exists, rv_file_stamp, rv_remove_stamped};
     pub use super::watch::{Watcher, rv_watcher, rv_watch_paths, rv_watch_change};
     pub use super::scoped_fs::*;
     use super::*;
@@ -890,6 +893,26 @@ pub mod fs {
     ) -> TaskFuture<Result<Arc<[u8]>, String>> {
         Box::pin(worker(move || {
             read_limited(regular_reader(&path)?, maximum)
+        }))
+    }
+    pub fn rv_read_stamped(
+        path: PathBuf, stamp: FileStamp, maximum: u64,
+    ) -> TaskFuture<Result<Arc<[u8]>, String>> {
+        Box::pin(worker(move || {
+            if stamp.p_size > maximum {
+                return Err("file exceeds size limit".into());
+            }
+            let file = regular_reader(&path)?;
+            let opened = file.metadata().map_err(|e| e.to_string())?;
+            if super::file_stamp::metadata_stamp(&opened)? != stamp {
+                return Err(format!("{} changed before it was opened", path.display()));
+            }
+            let data = read_limited(file, maximum)?;
+            let after = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+            if !after.is_file() || super::file_stamp::metadata_stamp(&after)? != stamp {
+                return Err(format!("{} changed while being read", path.display()));
+            }
+            Ok(data)
         }))
     }
     pub fn rv_read_bounded(path: PathBuf, maximum: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
