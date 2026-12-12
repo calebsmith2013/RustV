@@ -201,6 +201,7 @@ check-gitbox: gitbox build/gitbox-research-export
 	python3 tests/gitbox_dataset.py build/gitbox
 	python3 tests/gitbox_binary.py build/gitbox
 	python3 tests/gitbox_receipts.py build/gitbox
+	python3 tests/gitbox_retirement.py build/gitbox
 	python3 tests/gitbox_prune.py build/gitbox
 	python3 tests/gitbox_shard_recovery.py build/gitbox
 	python3 tests/gitbox_head_probe.py build/gitbox
