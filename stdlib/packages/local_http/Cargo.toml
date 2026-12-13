@@ -1,0 +1,19 @@
+[package]
+name = "local_http"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[package.metadata.rustv]
+portable = true
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+rustv_std = { path = "../.." }
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tokio = { version = "1", features = ["net", "sync", "rt", "time", "macros"] }
