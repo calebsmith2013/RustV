@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 mod parser;
+#[cfg(portable_sdk)]
+mod targets;
 #[cfg(bundled_driver)]
 mod build_reuse;
 use parser::Parser;
@@ -236,6 +238,7 @@ pub use source_{index}::{{{names}}};
 }
 
 // The full Linux SDK carries matched native startup objects and linker inputs.
+#[cfg(not(portable_sdk))]
 fn bundled_backend(root: &Path, runtime_root: &Path) -> Result<Command> {
     let native = root.join("native");
     let runtime_native = runtime_root.join("native");
@@ -291,6 +294,12 @@ fn read_source(file: &Path, import_rust: bool) -> Result<String> {
 
 fn run() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    #[cfg(portable_sdk)]
+    let (args, options) = targets::Options::parse(args)?;
+    #[cfg(portable_sdk)]
+    if args.first().is_some_and(|a| a == "targets") {
+        return options.list();
+    }
     if args.len() == 1 && args[0] == "--version" {
         println!("rustv {}", include_str!("../VERSION").trim());
         return Ok(());
@@ -314,7 +323,13 @@ fn run() -> Result<()> {
     // argument orders, including a Make source list and a shell glob.
     sources.sort_by(|left, right| left.file_name().cmp(&right.file_name()).then_with(|| left.cmp(right)));
     let sources: Vec<_> = sources.into_iter().map(|file| {
-        check_output(file, output)?;
+        #[cfg(portable_sdk)]
+        let check_here = args[0] == "emit-module";
+        #[cfg(not(portable_sdk))]
+        let check_here = true;
+        if check_here {
+            check_output(file, output)?;
+        }
         read_source(file, args[0] == "build").map(|source| (file, source))
     }).collect::<Result<_>>()?;
     #[cfg(bundled_driver)]
@@ -365,19 +380,7 @@ fn run() -> Result<()> {
         }
     }
     let bundled = lib.join("backend");
-    let use_bundle = !cfg!(portable_sdk) && !libraries.external && bundled.is_dir();
-    // The builder may stage a package before its deployment SDK is installed.
-    let mut runtime_lib = lib.to_owned();
-    if use_bundle {
-        if let Some(path) = env::var_os("RUSTV_RUNTIME_SDK") {
-            runtime_lib = path.into();
-            if !runtime_lib.is_absolute() {
-                return Err("RUSTV_RUNTIME_SDK must be an absolute deployment path".into());
-            }
-        }
-    }
-    let runtime_backend = runtime_lib.join("backend");
-    let shared = !libraries.external
+    let shared = !cfg!(portable_sdk) && !libraries.external
         && libraries.standard.contains("parquet")
         && bundled.join("lib/librustv_sdk.so").is_file();
     let mut code = String::from("#![forbid(unsafe_code)]\nuse rustv_std::prelude::*;\n");
@@ -392,6 +395,43 @@ fn run() -> Result<()> {
         code.push_str("async fn rv_sdk_path() -> std::path::PathBuf { std::env::var_os(\"RUSTV_SDK\").map(Into::into).unwrap_or_else(|| std::path::PathBuf::from(env!(\"RUSTV_BUILD_SDK\"))) }");
     }
     code.push_str("fn main() -> std::process::ExitCode { if let Some(ca) = option_env!(\"RUSTV_CA_BUNDLE\") { if std::env::var_os(\"SSL_CERT_FILE\").is_none() { std::env::set_var(\"SSL_CERT_FILE\", ca); } } run_app(Box::pin(async { rv_main().await.exit_status() })) }");
+    #[cfg(portable_sdk)]
+    return options.build(lib, output, &sources, &libraries, |library, target, staged| {
+        link(library, staged, input, &libraries, &code, partition, false, target)
+    });
+    #[cfg(not(portable_sdk))]
+    link(lib, output, input, &libraries, &code, partition, shared,
+        #[cfg(bundled_driver)] key)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn link(
+    lib: &Path,
+    output: &Path,
+    input: &Path,
+    libraries: &Libraries,
+    code: &str,
+    partition: bool,
+    shared: bool,
+    #[cfg(portable_sdk)] target: &str,
+    #[cfg(bundled_driver)] key: Option<build_reuse::BuildKey>,
+) -> Result<()> {
+    let bundled = lib.join("backend");
+    let use_bundle = !cfg!(portable_sdk) && !libraries.external && bundled.is_dir();
+    // The builder may stage a package before its deployment SDK is installed.
+    let mut runtime_lib = lib.to_owned();
+    if use_bundle {
+        if let Some(path) = env::var_os("RUSTV_RUNTIME_SDK") {
+            runtime_lib = path.into();
+            if !runtime_lib.is_absolute() {
+                return Err("RUSTV_RUNTIME_SDK must be an absolute deployment path".into());
+            }
+        }
+    }
+    let runtime_backend = runtime_lib.join("backend");
+    #[cfg(portable_sdk)]
+    let mut backend = targets::backend()?;
+    #[cfg(not(portable_sdk))]
     let mut backend = if use_bundle {
         bundled_backend(&bundled, &runtime_backend)?
     } else {
@@ -400,11 +440,10 @@ fn run() -> Result<()> {
     #[cfg(portable_sdk)]
     {
         // Keep the driver native, even when the SDK's libraries are for another target.
-        let target = env!("RUSTV_PORTABLE_TARGET");
         backend.arg("--target").arg(target);
         let name = target.replace('-', "_").to_ascii_uppercase();
         let linker = env::var_os(format!("CARGO_TARGET_{name}_LINKER")).or_else(|| {
-            let local = lib.join(format!("{target}-cc"));
+            let local = lib.join(format!("{target}-cc{}", env::consts::EXE_SUFFIX));
             local.is_file().then(|| local.into_os_string())
         });
         if let Some(linker) = linker {
@@ -479,6 +518,8 @@ fn run() -> Result<()> {
     if !libraries.external {
         if let Some(directory) = env::var_os("RUSTV_INCREMENTAL_DIR").filter(|s| !s.is_empty()) {
             let mut option = std::ffi::OsString::from("incremental=");
+            #[cfg(portable_sdk)]
+            let directory = Path::new(&directory).join(target);
             option.push(directory);
             backend.arg("-C").arg(option);
         }
@@ -531,13 +572,10 @@ fn run() -> Result<()> {
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(code.as_bytes())
-        .map_err(|e| e.to_string())?;
-    if !child.wait().map_err(|e| e.to_string())?.success() {
+    let sent = child.stdin.take().unwrap().write_all(code.as_bytes());
+    let status = child.wait().map_err(|e| e.to_string())?;
+    sent.map_err(|e| e.to_string())?;
+    if !status.success() {
         return Err("native compilation failed".into());
     }
     #[cfg(bundled_driver)]

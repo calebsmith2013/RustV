@@ -1,9 +1,9 @@
 # Portable SDK
 
 Use this profile to build command-line programs with precompiled standard
-modules. Each directory contains a host compiler, source importer and
-libraries for **one target**. The driver invokes the host's matching Rust
-toolchain and target linker. It never creates a Cargo project for an app.
+modules. A native compiler and source importer can serve one or more
+target library directories. The driver can use an installed or embedded
+Rust backend. Application builds never create a Cargo project.
 
 ## Prepare the host SDK
 
@@ -53,22 +53,84 @@ path for SDK preparation and application compilation. The driver reads
 that variable directly. C build scripts may also need `CC_aarch64_unknown_linux_gnu`
 and `AR_aarch64_unknown_linux_gnu` while preparing the SDK.
 
-On Unix hosts, `--zig` provides another way to target GNU/Linux x86-64 or
-ARM64 without a separately installed GNU sysroot. Install Zig on PATH or
-set `ZIG` to its executable for both steps. The wrappers translate the
-Rust target triple for Zig and use its archiver. An explicit linker
-variable takes priority. The sample link prepares Zig's runtime cache.
-Preserve that cache between invocations.
+## Build for several targets in one pass
+
+Repeat `--target` during SDK preparation to build one pair of native
+drivers, one Rust source importer and a `targets/TRIPLE` pack for each
+destination. Prepare a kit on each host OS and CPU that runs the driver.
+The generated modules and host build cache are shared across targets.
+The default directory for a multi-target SDK is `build/portable/multi`.
+
+For example, on macOS with Command Line Tools installed, first install the
+Rust standard libraries for the targets below. With Zig 0.14.1 on PATH or
+`ZIG` set to its executable, run the following from the RustV repository.
 
 ```sh
-python3 tools/build_portable_sdk.py --zig --target x86_64-unknown-linux-gnu
-python3 tools/build_portable_sdk.py --zig --target aarch64-unknown-linux-gnu
-python3 tests/portable_sdk.py build/portable/*
+python3 tools/build_portable_sdk.py --output build/kit --zig \
+    --target x86_64-apple-darwin --target aarch64-apple-darwin \
+    --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu \
+    --target x86_64-pc-windows-gnu
+build/kit/rustv1 targets
+build/kit/rustv1 build --all-targets --out-dir build/apps examples/word_count.rv -o words
+build/kit/rustv1 build --target x86_64-pc-windows-gnu examples/word_count.rv -o build/words.exe
+python3 tests/multi_target.py build/kit
 ```
 
-The test command runs both drivers, links examples, checks unsupported
-imports and executes examples only for the host target. Cross-linking
-does not exercise the foreign operating system.
+On Linux or Windows, select targets with installed platform SDKs and Rust
+standard libraries. The same driver sources build with the native host
+toolchain. Use `rustv1.exe` on Windows. The Zig adapter is a native
+executable on all hosts. Every foreign link requires compatible system
+libraries and a supported linker. No emulator, container, shell script
+or foreign RustV driver runs during application compilation.
+
+- `build --target TRIPLE` selects one pack. Repeat the flag to select
+  several or use `--all-targets` for all installed packs. A multi-target
+  kit defaults to its host pack, which must be installed to build without
+  target flags. A single-target kit keeps its configured default.
+- `--out-dir DIR` writes `DIR/TRIPLE/NAME`, appending `.exe` for Windows
+  if necessary. Use a plain name after `-o`. For one target without
+  `--out-dir`, give the exact output path. The parent must exist.
+- The frontend reads, imports and translates the input files once.
+  Backends run concurrently with a default of up to three workers.
+  Use `--jobs N` to adjust the bound (1 through 64). Give each application
+  its own `RUSTV_INCREMENTAL_DIR`. Target caches are separated below it.
+  Link failures discard all staged files and preserve old binaries.
+  Successful outputs are published with one rename per file. A filesystem
+  error during publication can leave some files already updated.
+- `targets` lists the installed triples. `--sdk-root DIR` on either
+  command selects a trusted directory of packs named by triple or one
+  standalone portable SDK. It overrides `RUSTV_TARGET_DIR`. This also
+  works with existing single-target SDKs made on the same host with the
+  same Rust and RustV versions. The driver checks the target, host,
+  compiler identities and required libraries before linking. SDKs
+  contain executable code, including host proc macros and linkers.
+- `--zig` during preparation uses Zig for all selected targets. Use
+  repeated `--zig-target TRIPLE` instead to mix Zig with platform
+  linkers. The adapter maps x86-64 and ARM64 Linux GNU and musl, x86-64
+  Windows GNU and x86-64 and ARM64 macOS. For macOS, set `SDKROOT` to
+  an installed macOS SDK or use the host's `xcrun`. For Windows GNU the
+  adapter uses Zig's C runtime and unwind library. Windows MSVC requires
+  a separately configured MSVC-compatible toolchain. Keep Zig's global
+  cache between runs. An explicit Cargo linker variable takes precedence.
+
+## Carry the backend with the SDK
+
+Add `--embed-tools` during preparation to copy the installed rustup
+compiler and standard library components for the host and selected
+targets. This uses the rustup component manifests, excluding Cargo.
+When Zig is selected, use an unpacked Zig distribution with its
+`lib` directory and `LICENSE` next to the executable. The kit includes
+these files too. This trades local disk space for a relocatable build
+environment. Move the entire SDK together. An explicit `ZIG` overrides
+the embedded Zig. A platform SDK such as macOS, Android or MSVC and
+any separately selected linker remain external. No Apple SDK is copied.
+Review component notices before redistributing any kit.
+
+The builder links a sample for every target before publishing the SDK.
+`python3 tests/portable_sdk.py SINGLE_SDK` exercises a single target.
+`python3 tests/multi_target.py MULTI_SDK` tests both native compiler
+stages with mixed inputs, changed sources and a forced link failure.
+The tests execute only binaries matching the host triple.
 
 ## Module coverage
 
@@ -81,5 +143,5 @@ require the full profile.
 Use the [full toolchain](toolchain.md) for Lantern, Cargo imports,
 Gitbox storage, archive, playback, desktop, document, Git, HTTP,
 LFS, Parquet, process, service, syntax and vault APIs. The portable
-profile omits the bundled compiler backend and shared runtime image.
+profile omits the Linux shared runtime image.
 It leaves the default workspace features and Linux packaging intact.
