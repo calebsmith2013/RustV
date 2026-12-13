@@ -61,14 +61,16 @@ or [animate a crab](docs/lantern-sketch.md#animate-a-pair-of-claws) in the sprit
 [offline game pack](docs/README.md#build-an-offline-game-pack) with the
 playground, RustV sources, assets and sample replays.
 
-With `make compiler docs` complete, [make a playable HTML game](docs/lantern-web.md#export-from-the-terminal)
-with the core SDK. Open `song.html` in your browser, enable sound
+With the one-line install, [make a playable HTML game](docs/lantern-web.md#export-from-the-terminal)
+from any empty directory. Open `song.html` in your browser, enable sound
 and tap the flowers to compose a loop.
 
 ```sh
-build/rustv1 new --lantern --template garden song
-build/rustv1 web --playground song -o song.html
+rustv1 new --lantern --template garden song
+rustv1 web --playground song -o song.html
 ```
+
+For a source checkout, run `make compiler docs` first and use `build/rustv1` in both commands.
 
 Every gallery project has a [starter](docs/lantern-sketch.md#pick-a-starter).
 Run `build/rustv1 new --lantern --list` to pick one. For a game marked

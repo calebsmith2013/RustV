@@ -5,6 +5,21 @@ modules. A native compiler and source importer can serve one or more
 target library directories. The driver can use an installed or embedded
 Rust backend. Application builds never create a Cargo project.
 
+## Use a release kit
+
+The RustV 0.0.2 downloads for Linux, macOS and Windows each come in x86-64
+and ARM64 editions. Choose the host that runs `rustv1`. Each archive has
+the matching Rust compiler, [SQLite](sqlite.md), [host metrics](host-metrics.md),
+[loopback HTTP](local-http.md) and a copy of the offline playground.
+Native programs need the host C linker. Use a C toolchain on Linux,
+Command Line Tools on macOS or the Visual Studio C++ Build Tools on Windows.
+
+After installing, try `rustv1 --version` and `rustv1 targets`. If you extracted the
+archive by hand, open a terminal in its directory and use `./rustv1` or
+`.\rustv1.exe` in PowerShell. Run `./rustv1 run hello.rv` there to compile
+and run the included greeting. Open `site/index.html` to edit a lesson
+offline, or [make a Lantern game](#module-coverage).
+
 ## Prepare the host SDK
 
 Install Python 3.11 or newer, rustc and Cargo from one toolchain and the
@@ -178,7 +193,10 @@ These include `cli`, `csv`, `fs`, `grid`, `hash`, `math`, `music`, `sdl`, `seq`,
 still apply. Compressed JSON snapshots and `encoding.open_aes256_gcm`
 require the full profile.
 
-Each kit includes Lantern core and the public types for checking games. To export a playable page, extract the [offline manual](README.md) into a folder named `site` beside `rustv1` or set `RUSTV_DOCS` to the extracted folder.
+Each kit includes Lantern core and the public types for checking games.
+The release kits can export a playable page right away. If you built your own
+kit, extract the [offline manual](README.md) into a folder named `site`
+beside `rustv1` or set `RUSTV_DOCS` to the extracted folder.
 
 ```sh
 rustv1 new --lantern --template garden song

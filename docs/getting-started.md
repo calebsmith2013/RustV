@@ -22,7 +22,16 @@ The browser checks your code with RustV’s compiler front end and runs a [subse
 
 ## Use an installed SDK
 
-These examples use RustV 0.0.2. Check your version with `rustv1 --version`. The [portable SDK](portable-sdk.md) supports Windows, macOS and Linux. Extract the kit, then use `./rustv1` in a terminal or `.\rustv1.exe` in PowerShell from the kit directory.
+These examples use RustV 0.0.2. The [portable SDK](portable-sdk.md#use-a-release-kit) supports Windows, macOS and Linux. If you used a one-line installer, open a new terminal and run these commands from the directory where you saved the greeting as `hello.rv`.
+
+```sh
+rustv1 --version
+rustv1 run hello.rv
+```
+
+If you extracted the kit yourself, use `./rustv1` in a terminal or `.\rustv1.exe` in PowerShell from the kit directory. Try the included `hello.rv` there.
+
+## Use the self-contained Linux SDK
 
 On x86-64 GNU/Linux, extract an SDK archive into a directory where it can stay. Set `RUSTV_SDK` to its absolute path. The compiler, backend, linker and standard libraries are packaged together.
 
