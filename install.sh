@@ -56,16 +56,17 @@ install_rustv() {
     parent="$prefix/share/rustv"
     target="$parent/$version-$os-$arch"
     bin="$prefix/bin"
-    link="$bin/rustv1"
     mkdir -p "$parent" "$bin"
-    if [ -L "$link" ]; then
-        case "$(readlink "$link")" in
-            "$parent"/*/rustv1) ;;
-            *) fail "An unrelated link already exists at $link." ;;
-        esac
-    elif [ -e "$link" ]; then
-        fail "A file already exists at $link. Use --prefix to choose another location."
-    fi
+    for link in "$bin/rustv1" "$bin/rustv"; do
+        if [ -L "$link" ]; then
+            case "$(readlink "$link")" in
+                "$parent"/*/rustv1) ;;
+                *) fail "An unrelated link already exists at $link." ;;
+            esac
+        elif [ -e "$link" ]; then
+            fail "A file already exists at $link. Use --prefix to choose another location."
+        fi
+    done
     if [ -e "$target" ] || [ -L "$target" ]; then
         if [ -L "$target" ] || [ ! -f "$target/.rustv-install" ] ||
             [ "$(cat "$target/.rustv-install")" != "$asset" ] ||
@@ -103,7 +104,8 @@ install_rustv() {
         if [ -e "$target" ] || [ -L "$target" ]; then fail "Another installation created $target."; fi
         mv "$work/kit" "$target"
     fi
-    ln -sfn "$target/rustv1" "$link"
+    ln -sfn "$target/rustv1" "$bin/rustv1"
+    ln -sfn "$target/rustv1" "$bin/rustv"
     printf 'Installed RustV %s in %s\n' "$version" "$target"
     printf 'Open %s/site/index.html to try Lantern offline.\n' "$target"
     case "${SHELL:-}" in
@@ -149,7 +151,7 @@ install_rustv() {
     if ! command -v cc >/dev/null 2>&1; then
         printf '%s\n' 'Install a C linker for native builds. The browser playground is ready to use.'
     fi
-    "$link" --version
+    "$bin/rustv" --version
 }
 
 # A partial download must not start an installation.

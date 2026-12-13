@@ -4,6 +4,19 @@ RustV is an experimental async-first programming language with a first-party cor
 
 The public `main` branch develops **0.0.3-dev**. The [latest stable release](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2) and the install commands below use **0.0.2**. Run `rustv1 --version` to identify an installed compiler. RustV's original compiler and SDK code are licensed under GPL-3.0-only. Bundled third-party components retain their respective licenses. [License](LICENSE)
 
+## Try the development compiler
+
+From a source checkout with the [build prerequisites](docs/toolchain.md), create a new application and run it.
+
+```sh
+make compiler
+./rustv new hello
+./rustv run hello
+./rustv sources hello
+```
+
+The development SDK provides `rustv` and keeps `rustv1` available. See [RustV projects](docs/toolchain.md#rustv-projects) for source discovery, local dependencies and building from inside a project. Follow [0.0.3-dev changes](CHANGELOG.md) as they land.
+
 ## Install RustV with one command
 
 **One command installs the RustV compiler and portable SDK**, including Lantern core, the offline manual and playground, SQLite, loopback HTTP and host metrics. The installer selects the x86-64 or ARM64 download for your system and checks it against the release's `SHA256SUMS`.
@@ -207,4 +220,4 @@ Scanner, parser and mapped backend errors include the RustV file path, line and 
 
 Run `make check` for the bootstrap comparison, language tests and runnable examples. The Linux repository tests use the bundled Git engine. Set `RUSTV_SDK` to an installed full SDK, or Make will build the full archive using Docker and extract its engines for the tests. The test harness uses Python 3. Build products go in `build/`. Use `make sdk` to package the compiler and its matched precompiled libraries. `make bench` measures native build latency and task scheduling.
 
-The earlier Python prototype is available through `./rustv` with Python 3.11+. Its `check`, `run`, and `build` commands use the prototype language subset. [The HTTP server](examples/server.rv) runs with `./rustv run examples/server.rv` and listens on loopback port 8080.
+The earlier Python prototype is available through `./rustv-prototype` with Python 3.11+. Its `check`, `run`, and `build` commands use the prototype language subset. [The HTTP server](examples/server.rv) runs with `./rustv run examples/server.rv` and listens on loopback port 8080.

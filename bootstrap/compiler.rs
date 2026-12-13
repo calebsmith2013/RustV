@@ -10,6 +10,8 @@ mod diagnostics;
 #[cfg(not(target_arch = "wasm32"))]
 mod launch;
 #[cfg(not(target_arch = "wasm32"))]
+mod workspace;
+#[cfg(not(target_arch = "wasm32"))]
 mod web;
 mod parser;
 mod signatures;
@@ -586,11 +588,16 @@ fn run() -> Result<()> {
         targets::help();
         #[cfg(not(portable_sdk))]
         launch::help();
+        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv sources [PROJECT]\n  rustv check [--lib] [PROJECT]\n  rustv build [-O] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
     }
     #[cfg(not(target_arch = "wasm32"))]
     if args.first().is_some_and(|arg| arg == "new") {
         return launch::new(&args[1..]);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if args.first().is_some_and(|arg| arg == "sources") {
+        return workspace::describe(&args[1..]);
     }
     #[cfg(not(target_arch = "wasm32"))]
     if args.first().is_some_and(|arg| arg == "project") {
@@ -658,10 +665,12 @@ fn run() -> Result<()> {
         if module_only {
             args.remove(1);
         }
-        if args.len() < 2 || args[1..].iter().any(|arg| arg.as_encoded_bytes().starts_with(b"-")) {
+        if args[1..].iter().any(|arg| arg.as_encoded_bytes().starts_with(b"-")) {
             return Err("usage: rustv1 check [--lib] PROJECT".into());
         }
-        launch::project_source(&mut args[1..]);
+        let mut sources = args.split_off(1);
+        workspace::expand(&mut sources, None)?;
+        args.extend(sources);
         // Keep metadata out of the source directory, even when rustc fails.
         let scratch = launch::Work::new(&env::temp_dir())?;
         args.push("-o".into());
@@ -696,6 +705,10 @@ fn run() -> Result<()> {
     let host_tests = host.is_some() && args.get(1).is_some_and(|arg| arg == "--test");
     if host_tests {
         args.remove(1);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if application && !checking {
+        workspace::build(&mut args)?;
     }
     let source_map = args.first().is_some_and(|arg| arg == "emit-sync")
         && args.get(1).is_some_and(|arg| arg == "--source-map");

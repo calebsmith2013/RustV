@@ -71,6 +71,7 @@ def build_drivers(sdk, target, host, version):
     translate("lantern_api", sorted((ROOT / "native/lantern").glob("*.rv")), "emit-module")
     (generated / "interface.rs").write_text("\n".join(lantern_interface.interface(ROOT)), encoding="utf-8")
     build_driver(sdk / ("rustv1" + SUFFIX), env, host, "--features", "stage1")
+    shutil.copy2(sdk / ("rustv1" + SUFFIX), sdk / ("rustv" + SUFFIX))
     return env
 
 

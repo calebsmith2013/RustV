@@ -19,4 +19,4 @@ These are planned outcomes. Check the [unreleased changelog](../CHANGELOG.md) fo
 
 ## First regression to cover
 
-In 0.0.2 a second file next to a Lantern starter works when passed explicitly to `rustv1 check main.rv helper.rv`. Selecting the directory only loads `main.rv`, and `web --playground` rejects two sources. See `bootstrap/launch.rs`, `bootstrap/web.rs` and `bootstrap/playground_export.rs`. Check exported HTML in a browser as well as with the native type checker.
+Native directory discovery is covered in `tests/projects.py` with a two-file Lantern starter. The remaining boundary is `web --playground`, where the player and editor need to carry multiple source files through export, execution and download. Check exported HTML in a browser as well as with the native type checker.
