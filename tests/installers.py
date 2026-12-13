@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Install a release archive into an isolated prefix and test the installed SDK."""
 from pathlib import Path
+import json
 import os
 import shutil
 import subprocess
@@ -36,20 +37,30 @@ def windows_path(dist, prefix, kit):
 $ErrorActionPreference = 'Stop'
 $run = [scriptblock]::Create([IO.File]::ReadAllText($env:INSTALLER))
 $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
-$tools = Join-Path $env:KIT 'toolchain\rust\bin'
 & $run -From $env:DIST -InstallRoot $env:PREFIX -SessionOnly
 $first = $env:Path
 & $run -From $env:DIST -InstallRoot $env:PREFIX -SessionOnly
 if ($first -ne $env:Path) { throw 'PATH changed on repeat install' }
-foreach ($name in 'cargo.exe', 'rustc.exe') {
-    if ((Get-Command $name).Source -ne (Join-Path $tools $name)) { throw "Missing $name" }
+$selected = @{}
+foreach ($name in 'cargo.exe', 'rustc.exe', 'rustv1.exe') {
+    $selected[$name] = (Get-Command $name -CommandType Application -ErrorAction Stop).Path
+    Write-Host "Resolved $name at $($selected[$name])"
+    & $name --version
+    if ($LASTEXITCODE -ne 0) { throw "$name failed on PATH" }
 }
-if ((Get-Command rustv1.exe).Source -ne (Join-Path $env:KIT 'rustv1.exe')) { throw 'Missing SDK' }
+[IO.File]::WriteAllText($env:RESOLVED_PATHS, ($selected | ConvertTo-Json -Compress))
 """
-    env = dict(os.environ, INSTALLER=str(ROOT / "install.ps1"), KIT=str(kit),
+    report = prefix / "resolved-paths.json"
+    env = dict(os.environ, INSTALLER=str(ROOT / "install.ps1"), RESOLVED_PATHS=str(report),
                DIST=str(dist), PREFIX=str(prefix))
     subprocess.run([shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-NonInteractive",
                     "-Command", script], env=env, timeout=120, check=True)
+    # TEMP may use a short (8.3) username while PowerShell reports the long path.
+    selected = json.loads(report.read_text(encoding="utf-8-sig"))
+    for name in ("rustv1.exe", "rustc.exe", "cargo.exe"):
+        expected = kit / name if name == "rustv1.exe" else kit / "toolchain/rust/bin" / name
+        print(f"Checking {selected[name]} against {expected}", flush=True)
+        assert expected.samefile(selected[name]), (expected, selected[name])
 
 
 def exercise(dist, target):
