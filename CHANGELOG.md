@@ -20,6 +20,7 @@
 - Development builds identify themselves as `0.0.3-dev`. Local installers accept development SDKs while the online installation commands keep using the latest stable release.
 - The development SDK exposes `rustv` alongside `rustv1`. The checkout's `./rustv` runs the native compiler after `make compiler`. Use `./rustv-prototype` for the historical Python subset.
 - Check, run and build commands accept the current project. Directory inputs discover sibling sources. Use an explicit file list or set `package.sources` for a smaller selection.
+- The compiler now parses statement forms and primary expressions in RustV. [`make bootstrap-report`](docs/toolchain.md#bootstrap) measures the RustV components and checks that three compiler stages generate identical code.
 
 ## [0.0.2](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2) — 2026-12-13
 

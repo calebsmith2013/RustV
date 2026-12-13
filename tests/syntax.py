@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Check seed and RustV syntax trees through their code and source diagnostics."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+stages = [ROOT / "build" / f"rustv{i}" for i in range(3)]
+programs = [
+    """
+fn compute(int n) -> option<int> {
+    let mut total = 0;
+    for i in 0..n {
+        if i == 0 { continue; }
+        while true { total += i; break; }
+    }
+    if total == 0 { return none(); }
+    return some(total,);
+}
+fn use_answer() -> result<int> {
+    let some(n) = compute(7) else { return err("empty"); };
+    return ok(n);
+}
+""",
+    """
+fn consume() {
+    let mut data = [[1, 2], [3, 4]];
+    let locations = [0, 1];
+    data[locations[1]][locations[0]] += 7;
+    let list = 3;
+    let map = 9;
+    let set = 12;
+    if list < map && set > 0 {
+        let a = list<list<int>>();
+        let b = map<text, list<int>>();
+        let c = set<int>();
+    }
+    let b = b"hello";
+    let c = hex"526f";
+    let d = -9223372036854775808i64;
+    let value = ~0;
+    let yes = !(1 > 2);
+    let unit_value = ();
+    return;
+}
+""",
+    """
+fn caption(text name, int n) -> text {
+    let label = if name == "luna" { "moon" } else { name };
+    let suffix = match n { 1 { "star" } _ { "stars" } };
+    return f"{label}: {n} {suffix}";
+}
+fn child() {}
+fn fire() {
+    spawn child();
+    if "a" != "b" { print(caption("a", 1)); }
+}
+""",
+    """
+fn borrow_text(text s) -> text { return owned(borrow(s)); }
+fn load() -> bytes { return embed_bytes("packet.dat"); }
+fn note() -> text { return embed_text("packet.dat",); }
+""",
+]
+# ^ marks the expected error, measured in Unicode scalars even after emoji.
+errors = [
+    ("fn main() { ^break; }", "break outside a loop"),
+    ("fn main() { ^continue; }", "continue outside a loop"),
+    ("fn main() { while true { break ^} }", "expected ;, got }"),
+    ("fn main() { let mut ^; }", "expected identifier"),
+    ("fn main() { let mut ^some(x) = none() else { return; }; }", "let-else bindings are immutable"),
+    ("fn main() { let text = \"🌿\"; let a = ^; }", "expected an expression before ;"),
+    ("fn main() { let missing = none(^1); }", "expected ), got 1"),
+    ("fn main() { let wrong = some(^); }", "expected an expression before )"),
+    ("fn main() { let wrong = (^,); }", "expected an expression before ,"),
+    ("fn main() { let wrong = hex^\"abc\"; }", "hex byte literal requires pairs"),
+    ("fn main() { let wrong = -^9223372036854775809i64; }", "i64 exceeds native range"),
+    ("fn main() { return (true^; }", "expected ), got ;"),
+    ("fn main() { let mut^", "unexpected end of file"),
+    ("fn main() { let a = embed_text(^", "unexpected end of file"),
+    ("fn main() { while true { continue^", "unexpected end of file"),
+    ("fn main() { let value = none(^", "unexpected end of file"),
+    ("fn main() { let broken = ^", "unexpected end of file"),
+]
+
+with tempfile.TemporaryDirectory() as tmp:
+    directory = Path(tmp)
+    (directory / "packet.dat").write_bytes(b"rustv")
+    source = directory / "input.rv"
+    target = directory / "generated.rs"
+
+    def emit(stage):
+        return subprocess.run([stage, "emit-module", source, "-o", target],
+                              text=True, capture_output=True, timeout=20)
+
+    for program in programs:
+        source.write_text(program, encoding="utf-8")
+        outputs = []
+        for stage in stages:
+            result = emit(stage)
+            assert result.returncode == 0, (stage, result.stderr)
+            outputs.append(target.read_bytes())
+            target.unlink()
+        assert len(set(outputs)) == 1, program
+
+    for invalid, message in errors:
+        before, after = invalid.split("^")
+        source.write_text(before + after, encoding="utf-8")
+        location = f"{source}:1:{len(before) + 1}: "
+        diagnostics = []
+        for stage in stages:
+            result = emit(stage)
+            assert result.returncode == 1 and location + message in result.stderr, (stage, invalid, result.stderr)
+            diagnostics.append(result.stderr)
+        assert len(set(diagnostics)) == 1, diagnostics
+print(f"Compared primary expressions and statement forms in {len(programs)} modules and {len(errors)} located errors across three stages")

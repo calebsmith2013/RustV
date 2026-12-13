@@ -1231,8 +1231,21 @@ mod scanner {
 
     include!(env!("RUSTV_TYPES_RS"));
 
-    async fn rv_identifier_token(word: String) -> bool {
-        word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+    include!(env!("RUSTV_SYNTAX_RS"));
+
+    async fn rv_token_first_byte(word: String) -> u64 {
+        word.as_bytes().first().map_or(256, |b| u64::from(*b))
+    }
+
+    pub fn statement(words: Arc<Vec<String>>, pos: usize, in_loop: bool) -> (rv_Statement, usize) {
+        let parsed = block_on(rv_parse_statement(RvList(words), pos as u64, in_loop));
+        (parsed.p_form, parsed.p_next as usize)
+    }
+
+    pub fn primary(words: Arc<Vec<String>>, pos: usize, bound: bool, external: bool,
+                   synchronous: bool) -> (rv_Primary, usize) {
+        let parsed = block_on(rv_parse_primary(RvList(words), pos as u64, bound, external, synchronous));
+        (parsed.p_form, parsed.p_next as usize)
     }
 
     pub fn parse_type(

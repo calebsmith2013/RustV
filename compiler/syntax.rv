@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The seed and RustV parsers consume the same token positions. Return the
+// first unread token on success, or one past the offending token on failure.
+// Nested expressions and blocks can resume after the driver enters a scope.
+enum Statement {
+    For,
+    Return(bool),
+    While,
+    Exit(text),
+    Bind { text name, bool mutable, bool pattern },
+    Assignment,
+    Spawn,
+    Branch(bool),
+    Evaluate,
+    Failure(text),
+}
+struct ParsedStatement(Statement form, int next);
+
+fn identifier_token(text word) -> bool {
+    return letter(token_first_byte(word));
+}
+
+// A subscript on an assignment target can itself contain several indices.
+// Stop at the end of the place, before parsing the right-hand expression.
+fn assignment_at(list<text> tokens, int start) -> bool {
+    let count = list_len(tokens);
+    let mut pos = start + 1;
+    while pos < count {
+        let word = tokens[pos];
+        if word == "." {
+            pos += 2;
+        } else if word == "[" {
+            pos += 1;
+            let mut depth = 1;
+            while pos < count && depth > 0 {
+                if tokens[pos] == "[" { depth += 1; }
+                if tokens[pos] == "]" { depth -= 1; }
+                pos += 1;
+            }
+        } else {
+            return word == "=" || word == "+=" || word == "-=" || word == "*=" ||
+                word == "/=" || word == "%=";
+        }
+    }
+    return false;
+}
+
+fn binding_statement(list<text> tokens, int start) -> ParsedStatement {
+    let mutable = type_token(tokens, start) == "mut";
+    let pos = if mutable { start + 1 } else { start };
+    let name = type_token(tokens, pos);
+    if name == "" {
+        return ParsedStatement(Statement::Failure("unexpected end of file"), pos);
+    }
+    let next = type_token(tokens, pos + 1);
+    let head = token_first_byte(name);
+    let pattern = name == "true" || name == "false" || name == "-" || name == "[" ||
+        digit(head) || head == 34 || (name == "_" && next == "=") || next == "(" ||
+        (next == ":" && type_token(tokens, pos + 2) == ":");
+    if !pattern && !letter(head) {
+        return ParsedStatement(Statement::Failure("expected identifier, got " + name), pos + 1);
+    }
+    return ParsedStatement(Statement::Bind::{name, mutable, pattern}, pos + 1);
+}
+
+fn required_token(text word, text expected) -> text {
+    if word == "" { return "unexpected end of file"; }
+    if word == "@}" { return "expected " + expected + " before the end of the interpolation field"; }
+    return "expected " + expected + ", got " + word;
+}
+
+fn parse_statement(list<text> tokens, int pos, bool in_loop) -> ParsedStatement {
+    let word = type_token(tokens, pos);
+    if word == "for" { return ParsedStatement(Statement::For, pos); }
+    if word == "return" {
+        if type_token(tokens, pos + 1) == ";" {
+            return ParsedStatement(Statement::Return(false), pos + 2);
+        }
+        return ParsedStatement(Statement::Return(true), pos + 1);
+    }
+    if word == "while" { return ParsedStatement(Statement::While, pos + 1); }
+    if word == "break" || word == "continue" {
+        if !in_loop { return ParsedStatement(Statement::Failure(word + " outside a loop"), pos + 1); }
+        let next = type_token(tokens, pos + 1);
+        if next == "" { return ParsedStatement(Statement::Failure("unexpected end of file"), pos + 1); }
+        if next != ";" { return ParsedStatement(Statement::Failure(required_token(next, ";")), pos + 2); }
+        return ParsedStatement(Statement::Exit(word), pos + 2);
+    }
+    if word == "let" { return binding_statement(tokens, pos + 1); }
+    if assignment_at(tokens, pos) { return ParsedStatement(Statement::Assignment, pos); }
+    if word == "spawn" { return ParsedStatement(Statement::Spawn, pos); }
+    if word == "if" || word == "match" {
+        return ParsedStatement(Statement::Branch(word == "if"), pos + 1);
+    }
+    return ParsedStatement(Statement::Evaluate, pos);
+}
+
+enum Primary {
+    Code(text),
+    Interpolation,
+    Group,
+    Conditional,
+    Match,
+    List,
+    Number(text),
+    Negative(text),
+    Bytes { text value, bool hex },
+    Collection(text),
+    Embedded { text path, bool string },
+    Wrap { text left, text right, bool prefix },
+    Name(text),
+    Failure(text),
+}
+struct ParsedPrimary(Primary form, int next);
+
+// A local can have the same name as a constructor. When it does, recognize a
+// full empty constructor before choosing list<T>() over the comparison list < n.
+fn collection_at(list<text> tokens, int start, bool bound) -> bool {
+    if type_token(tokens, start) != "<" { return false; }
+    if !bound { return true; }
+    let mut depth = 0;
+    for i in start..list_len(tokens) {
+        let word = tokens[i];
+        if word == "<" {
+            depth += 1;
+        } else if word == ">" {
+            depth -= 1;
+            if depth == 0 {
+                return type_token(tokens, i + 1) == "(" && type_token(tokens, i + 2) == ")";
+            }
+        } else if word != "," && word != "." && !identifier_token(word) {
+            return false;
+        }
+    }
+    return false;
+}
+
+// A literal next to == or != can stay borrowed only when the entire operand
+// is this literal. A field, subscript or a larger expression needs owned text.
+fn literal_code(list<text> tokens, int pos, text word, text after, bool external) -> text {
+    if !external && pos > 0 {
+        let before = tokens[pos - 1];
+        let left = (after == "==" || after == "!=") &&
+            (before == "(" || before == "{" || before == "if" || before == "while" ||
+             before == "return" || before == "=" || before == "&&" || before == "||" || before == ",");
+        let right = (before == "==" || before == "!=") &&
+            (after == ";" || after == "," || after == ")" || after == "]" || after == "{" ||
+             after == "}" || after == "&&" || after == "||");
+        if left || right { return word; }
+    }
+    return "String::from(" + word + ")";
+}
+
+fn wrap_primary(text left, text right, bool prefix, int next) -> ParsedPrimary {
+    return ParsedPrimary(Primary::Wrap::{left, right, prefix}, next);
+}
+
+fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool synchronous) -> ParsedPrimary {
+    let word = type_token(tokens, pos);
+    if word == "" { return ParsedPrimary(Primary::Failure("unexpected end of file"), pos); }
+    let after = type_token(tokens, pos + 1);
+    let next = pos + 1;
+    if word == "@text" { return ParsedPrimary(Primary::Interpolation, next); }
+    if word == "@}" {
+        return ParsedPrimary(Primary::Failure("expected an expression before the end of the interpolation field"), next);
+    }
+    if word == "," || word == ";" || word == ")" || word == "]" || word == "}" {
+        return ParsedPrimary(Primary::Failure("expected an expression before " + word), next);
+    }
+    if word == "true" || word == "false" { return ParsedPrimary(Primary::Code(word), next); }
+    if word == "if" { return ParsedPrimary(Primary::Conditional, next); }
+    if word == "match" { return ParsedPrimary(Primary::Match, next); }
+    if word == "[" { return ParsedPrimary(Primary::List, next); }
+    if word == "(" {
+        if after == ")" { return ParsedPrimary(Primary::Code("()"), next + 1); }
+        return ParsedPrimary(Primary::Group, next);
+    }
+    if word == "!" { return wrap_primary("(!{ let operand: bool = ", "; operand })", true, next); }
+    if word == "~" { return wrap_primary("(!RvInteger::bits(", "))", true, next); }
+    if word == "-" {
+        if digit(token_first_byte(after)) {
+            let parts = text_split(after, "i64");
+            if list_len(parts) > 1 && parts[list_len(parts) - 1] == "" {
+                return ParsedPrimary(Primary::Negative(after), next + 1);
+            }
+        }
+        return wrap_primary("(-", ")", true, next);
+    }
+    let first = token_first_byte(word);
+    if first == 34 { return ParsedPrimary(Primary::Code(literal_code(tokens, pos, word, after, external)), next); }
+    if digit(first) { return ParsedPrimary(Primary::Number(word), next); }
+    if (word == "b" || word == "hex") && token_first_byte(after) == 34 {
+        return ParsedPrimary(Primary::Bytes::{value: after, hex: word == "hex"}, next + 1);
+    }
+    if (word == "map" || word == "set" || word == "list") && collection_at(tokens, next, bound) {
+        return ParsedPrimary(Primary::Collection(word), next);
+    }
+    if after == "(" {
+        if word == "borrow" { return wrap_primary("&(", ")", false, next + 1); }
+        if word == "owned" { return wrap_primary("(", ").to_owned()", false, next + 1); }
+        if word == "rust_result" { return wrap_primary("(", ").map_err(|error| error.to_string())", false, next + 1); }
+        if word == "await_rust" {
+            if synchronous { return ParsedPrimary(Primary::Failure("await_rust needs the async runtime"), next); }
+            return wrap_primary("(", ").await", false, next + 1);
+        }
+        if word == "some" { return wrap_primary("Option::Some(", ")", false, next + 1); }
+        if word == "ok" { return wrap_primary("Result::Ok(", ")", false, next + 1); }
+        if word == "err" { return wrap_primary("Result::Err(", ")", false, next + 1); }
+        if word == "none" || word == "embed_bytes" || word == "embed_text" {
+            let arg = type_token(tokens, next + 1);
+            if arg == "" { return ParsedPrimary(Primary::Failure("unexpected end of file"), next + 1); }
+            if word == "none" {
+                if arg != ")" { return ParsedPrimary(Primary::Failure(required_token(arg, ")")), next + 2); }
+                return ParsedPrimary(Primary::Code("Option::None"), next + 2);
+            }
+            return ParsedPrimary(Primary::Embedded::{path: arg, string: word == "embed_text"}, next + 2);
+        }
+    }
+    return ParsedPrimary(Primary::Name(word), next);
+}
