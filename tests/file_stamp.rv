@@ -20,9 +20,13 @@ fn exercise(path root) -> result<unit> {
     if stamp.size != 5 || fs.read_stamped(file, stamp, 5)? != b"first" {return err("exact read");}
     if let ok(value) = fs.read_stamped(file, stamp, 4) {return err("oversized read");}
     if let ok(value) = fs.read_stamped(link, stamp, 5) {return err("read through link");}
+    if fs.find_stamped(file, stamp, b"longer")? != none() {return err("oversized needle");}
+    if let ok(value) = fs.find_stamped(link, stamp, hex"") {return err("searched link");}
+    if let ok(value) = fs.sha256_stamped(link, stamp) {return err("hashed link");}
+    if let ok(value) = fs.read_range_stamped(link, stamp, 0, 0) {return err("range through link");}
     if let ok(value) = fs.remove_stamped(link, stamp) {return err("removed a link");}
 
-    // A replacement with the same length must invalidate both operations.
+    // A replacement with the same length must invalidate every stamped operation.
     let stale = fs.stage_text(file, "stale", some(stamp))?;
     let replacement = fs.stage_text(file, "other", some(stamp))?;
     if fs.read_stamped(file, stamp, 5)?!=b"first" {return err("stage changed destination");}
@@ -30,6 +34,9 @@ fn exercise(path root) -> result<unit> {
     if let ok(done) = fs.publish_staged(stale) {return err("published over changed file");}
     if let ok(bad) = fs.stage_text(file, "bad", some(stamp)) {return err("staged over changed file");}
     if let ok(value) = fs.read_stamped(file, stamp, 5) {return err("read a replacement");}
+    if let ok(value) = fs.find_stamped(file, stamp, hex"") {return err("searched replacement");}
+    if let ok(value) = fs.sha256_stamped(file, stamp) {return err("hashed replacement");}
+    if let ok(value) = fs.read_range_stamped(file, stamp, 0, 0) {return err("range from replacement");}
     if let ok(value) = fs.remove_stamped(file, stamp) {return err("removed a replacement");}
     let fresh = fs.file_stamp(file)?;
     if fresh == stamp || fs.read_stamped(file, fresh, 5)? != b"other" {return err("stale identity");}

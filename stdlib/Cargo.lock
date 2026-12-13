@@ -1796,6 +1796,7 @@ dependencies = [
  "glob",
  "hound",
  "httpdate",
+ "memchr",
  "notify",
  "openssl",
  "quick-xml",

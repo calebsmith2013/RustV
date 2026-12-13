@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std bytes;
+use std encoding;
+use std text;
+
+fn inspect(path file, text digest) -> result<unit> {
+    let stamp = fs.file_stamp(file)?;
+    let marker = hex"ff00746167";
+    if fs.sha256_stamped(file, stamp)? != digest {return err("file SHA-256");}
+    if fs.find_stamped(file, stamp, marker)? != some(65534)
+        || fs.find_stamped(file, stamp, hex"")? != some(0)
+        || fs.find_stamped(file, stamp, hex"80")? != some(stamp.size - 1)
+        || fs.find_stamped(file, stamp, b"absent")? != none() {return err("binary search");}
+    let suffix = bytes.concat(encoding.bytes(text.repeat("b", 70000)), hex"80");
+    if fs.find_stamped(file, stamp, suffix)? != some(65544) {return err("long pattern");}
+    if fs.read_range_stamped(file, stamp, 65534, 5)? != marker
+        || fs.read_range_stamped(file, stamp, stamp.size, 0)? != hex"" {return err("file range");}
+    if let ok(data) = fs.read_range_stamped(file, stamp, stamp.size, 1) {return err("past end");}
+    if let ok(data) = fs.read_range_stamped(file, stamp, 1, 18446744073709551615) {return err("overflow");}
+    return ok(());
+}
+
+fn run(list<path> arguments) -> result<unit> {
+    return inspect(arguments[0], path_text(arguments[1])?);
+}
+
+fn main() -> int {
+    match run(args()) {
+        ok(done) {return 0;}
+        err(reason) {stderr(reason);return 1;}
+    }
+}
