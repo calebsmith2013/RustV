@@ -260,10 +260,18 @@ impl Sources {
             .and_then(|s| s.strip_suffix(": Ord` is not satisfied"))
         {
             title = format!("expected a totally ordered type, received `{ty}`");
+        } else if id == Some("E0277") && description.contains("RvNumber") {
+            title = "the `number` bound requires int, i64, f32 or f64".into();
         } else if id == Some("E0599") && description.contains("`rv_plus`") {
             title = "`+` expects two text values or two numbers of the same type".into();
         } else if id == Some("E0277") && description.contains("RvAdd") {
-            title = "`+=` expects two text values or two numbers of the same type".into();
+            title = if message.field("children").ok()?.list().ok()?.iter().any(|child|
+                field(child, "message").is_some_and(|s|s.starts_with("required by a bound in `rv_")))
+            {
+                "the `add` bound requires text or numbers".into()
+            } else {
+                "`+=` expects two text values or two numbers of the same type".into()
+            };
         } else if !label.is_empty() {
             if id == Some("E0308") {
                 title = pretty(label);
@@ -342,13 +350,19 @@ impl Sources {
                     continue;
                 }
                 let subject = text.split('`').nth(1).unwrap_or_default();
-                if let Some(parameter) = subject
-                    .strip_prefix("rv_")
-                    .filter(|_| text.contains("type parameter"))
+                if let Some((parameter, _)) = text.split_once("type parameter `rv_")
+                    .filter(|_| fix.starts_with(" + "))
+                    .and_then(|(_, value)| value.split_once('`'))
                 {
                     let bound = match fix {
                         " + std::cmp::PartialEq" | " + std::cmp::Eq" => "eq",
                         " + std::cmp::PartialOrd" | " + std::cmp::Ord" => "ord",
+                        " + rustv_std::RvAdd" | " + RvAdd" => "add",
+                        " + rustv_std::RvTextPart" | " + RvTextPart" => "show",
+                        " + rustv_std::RvNumber" | " + RvNumber" => "number",
+                        " + std::marker::Send" | " + std::marker::Sync" => "send",
+                        op if ["Sub", "Mul", "Div", "Rem"].iter().any(|name|
+                            op.starts_with(&format!(" + std::ops::{name}"))) => "number",
                         _ => continue,
                     };
                     output.push_str(&format!(

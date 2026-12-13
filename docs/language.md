@@ -500,6 +500,15 @@ Rain count 2
 * Use `T: ord` for ordered comparisons, sorting and map keys. This also
   allows equality. Floating-point values lack a total order. For a list
   of `f32` values, use `sorted_with(values, math.total_less)`.
+* Use `T: add` for `+` and `+=` on two values of the same numeric type
+  or on two pieces of text.
+* Use `T: number` for arithmetic and comparisons on `int`, `i64`,
+  `f32` or `f64`. It includes addition. It also permits subtraction,
+  multiplication, division and remainder, including compound assignment.
+* Use `T: show` to insert a number, boolean or text into an interpolated
+  string. For custom types, accept a formatting callback.
+* Use `T: send` for owned values you can pass to and share with a native
+  task. The native compiler checks the thread-safety and lifetime requirements.
 
 Use a binding annotation if the call has no other clue about the type.
 For example, `fn blank<T>() -> list<T> { return list<T>(); }` can be
@@ -511,6 +520,32 @@ signatures concrete. They can call generic helpers internally.
 [Score the team](index.html#play/podium) uses two calls to the same
 function. Find which callback makes `U` a `text` and which makes it an
 `int`, then give every rider a bonus.
+
+### Combine bounds
+
+Join requirements with `+`. A scoreboard can combine two values and add
+a label. The same function can join two pieces of a team name.
+
+```rustv playground id=combine-bounds
+fn caption<T: add + show>(text name, T first, T second) -> text {
+    let combined = first + second;
+    return f"{name}: {combined}";
+}
+
+fn main() {
+    print(caption("Score", 4, 7));
+    print(caption("Team", "Blue ", "Birds"));
+}
+```
+
+```text
+Score: 11
+Team: Blue Birds
+```
+
+Try `caption("Ready", true, false)`. Booleans satisfy `show` but fail
+the `add` requirement. The [generic totals example](../examples/generic_totals.rv)
+puts bounds on a record and uses `number` to calculate distances.
 
 ## Generic records and enums
 

@@ -1272,6 +1272,13 @@ mod scanner {
         (parsed.p_next as usize, result)
     }
 
+    pub fn parse_bounds(words: Arc<Vec<String>>, pos: usize, parameter: &str, freestanding: bool)
+        -> (usize, super::Result<String>) {
+        let parsed = block_on(rv_parse_bounds(RvList(words), pos as u64, parameter.to_owned(), freestanding));
+        let result = if parsed.p_error.is_empty() { Ok(parsed.p_code) } else { Err(parsed.p_error) };
+        (parsed.p_next as usize, result)
+    }
+
     pub fn signature_layout(header: &[String]) -> super::signatures::Layout {
         let shape = block_on(rv_signature_layout(RvList::new(header.to_vec())));
         super::signatures::Layout {

@@ -1830,14 +1830,8 @@ impl Parser {
             }
             let bound = if self.at(":") {
                 self.take()?;
-                match self.name()?.as_str() {
-                    "eq" => " + PartialEq",
-                    "ord" => " + Ord",
-                    other => return Err(format!("unknown bound {other} for {name}, expected eq or ord")),
-                }
-            } else {
-                ""
-            };
+                self.type_bounds(&name)?
+            } else { String::new() };
             parameters.names.push(format!("rv_{name}"));
             parameters.bounds.push(format!("rv_{name}: Clone{bound}"));
             if !self.at(",") { break; }
@@ -1845,6 +1839,38 @@ impl Parser {
         }
         self.expect(">")?;
         Ok(parameters)
+    }
+
+    #[cfg(rv_scanner)]
+    fn type_bounds(&mut self, name: &str) -> Result<String> {
+        let (next, result) = super::scanner::parse_bounds(
+            self.words.all.clone(), self.words.pos, name, self.freestanding);
+        self.words.pos = next;
+        result
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn type_bounds(&mut self, name: &str) -> Result<String> {
+        let mut seen = HashSet::new();
+        let mut code = String::new();
+        loop {
+            let bound = self.name()?;
+            if !seen.insert(bound.clone()) {
+                return Err(format!("duplicate bound {bound} for {name}"));
+            }
+            code.push_str(match bound.as_str() {
+                "eq" => " + PartialEq",
+                "ord" => " + Ord",
+                "add" => " + RvAdd",
+                "number" => " + RvNumber",
+                "show" if self.freestanding => return Err("show requires the text runtime".into()),
+                "show" => " + RvTextPart",
+                "send" => " + Send + Sync + 'static",
+                _ => return Err(format!("unknown bound {bound} for {name}, expected eq, ord, add, number, show or send")),
+            });
+            if !self.at("+") { return Ok(code); }
+            self.take()?;
+        }
     }
 
     fn function(&mut self, abi: Option<&mut Interface>, borrowed: bool) -> Result<String> {

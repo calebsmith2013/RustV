@@ -207,9 +207,13 @@ class Parser {
         table.set(name, value);
     }
     typeParameters() {
-        return this.eat("<") ? this.items(">", () => ({
-            name: this.take(), bound: this.eat(":") ? this.take() : ""
-        })) : [];
+        return this.eat("<") ? this.items(">", () => {
+            const name = this.take(), bound = [];
+            if (this.eat(":")) {
+                do { bound.push(this.take()); } while (this.eat("+"));
+            }
+            return {name, bound};
+        }) : [];
     }
     parse(library = false) {
         let current;

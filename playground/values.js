@@ -135,7 +135,7 @@ function requireType(value, type, at) {
 
 // Bind each parameter once per call. Empty collections and absent variants
 // can leave their inner types open until a later argument or the return.
-function typeVariable(bound = "") {
+function typeVariable(bound = []) {
     return {name: null, args: [], bound};
 }
 
@@ -149,12 +149,23 @@ function typeCheck(vm, value, type, at) {
     const local = type.bound === undefined && vm.program.prefix && (vm.program.records.has(type.name) ||
         vm.program.enumNames.has(type.name));
     requireType(value, local ? vm.program.prefix + "." + type.name : type.name, at);
-    if (type.bound === "ord" && !["option", "result", "list", "set"].includes(type.name) &&
+    if (type.bound?.includes("ord") && !["option", "result", "list", "set"].includes(type.name) &&
         !ORDERED_SCALARS.has(type.name)) {
         throw new Diagnostic(at, "expected a totally ordered type, received " + type.name);
     }
-    if (type.bound === "eq" && vm.program.noEquality.has(type.name)) {
+    if (type.bound?.includes("eq") && vm.program.noEquality.has(type.name)) {
         throw new Diagnostic(at, type.name + " needs an eq or copy declaration for equality");
+    }
+    if (type.bound?.length && !["int", "i64", "f32", "f64"].includes(type.name)) {
+        if (type.bound.includes("number")) {
+            throw new Diagnostic(at, "the `number` bound requires int, i64, f32 or f64");
+        }
+        if (type.bound.includes("add") && type.name !== "text") {
+            throw new Diagnostic(at, "the `add` bound requires text or numbers");
+        }
+        if (type.bound.includes("show") && type.name !== "text" && type.name !== "bool") {
+            throw new Diagnostic(at, "interpolation requires text, a number or a boolean");
+        }
     }
     // The same field can be reached through a constructor, a type annotation,
     // a generic parameter or a mutable binding. Resolve it against the expected

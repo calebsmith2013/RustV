@@ -28,7 +28,7 @@ const rustvCalls = (() => {
         const local = new Map();
         // A parameter can be a callback with its own comma-separated type
         // list. RustV limits callback arguments to ordinary value types.
-        const header = /\s*(<[\w,:\s]+>\s*)?\(((?:[^(){};]|\([^(){};]*\))*)\)\s*(?:->\s*([\w.,<>\s]+))?(?=[{;])/y;
+        const header = /\s*(<[\w,:+\s]+>\s*)?\(((?:[^(){};]|\([^(){};]*\))*)\)\s*(?:->\s*([\w.,<>\s]+))?(?=[{;])/y;
         for (const match of code.matchAll(/\b(fn|struct|enum|const)\s+([a-zA-Z_]\w*)/g)) {
             const [, kind, name] = match;
             const offset = match.index + match[0].length - name.length;

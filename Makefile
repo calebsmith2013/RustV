@@ -220,6 +220,7 @@ check-docs: docs compiler
 	node tests/tune.cjs
 	node tests/docs_api.cjs
 	node tests/local_modules.cjs
+	node tests/generic_bounds.cjs
 	python3 tests/playground_export.py
 	python3 tests/docs.py
 	node tests/lantern_raster.cjs
@@ -278,6 +279,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/lantern_api.rs boots
 	python3 tests/declarations.py
 	python3 tests/binary_expressions.py
 	python3 tests/syntax.py
+	python3 tests/generic_bounds.py
 	python3 tests/literals.py
 	python3 tests/constants.py
 	python3 tests/interpolation.py

@@ -1,0 +1,22 @@
+struct Pair<T: add + show>(T first, T second);
+
+fn caption<T: add + show>(text name, Pair<T> pair) -> text {
+    let combined = pair.first + pair.second;
+    return f"{name}: {combined}";
+}
+
+fn distance<T: number>(T a, T b) -> T {
+    if a > b {
+        return a - b;
+    }
+    return b - a;
+}
+
+fn main() {
+    print(caption("Score", Pair(4, 7)));
+    print(caption("Team", Pair("Blue ", "Birds")));
+    print(f"Gap: {distance(20, 8)}");
+    print(f"Gap: {distance(-3i64, 5i64)}");
+    print(f"Gap: {distance(4.25, 5.75)}");
+    print(f"Gap: {distance(0.25f64, 1.0f64)}");
+}

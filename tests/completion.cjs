@@ -152,6 +152,8 @@ const pond = lookup(local + "pond(by_id, ▏").call;
 const generic = "fn adapt<T: ord, U>(list<T> items, fn(T) -> U apply) -> list<U> {}\nfn main() { ";
 const adapt = lookup(generic + "adapt([2], ▏").call;
 assert.equal(adapt.entry.generics, "<T: ord, U>");
+assert.equal(lookup(generic.replace("T: ord", "T: add + show") + "adapt([2], ▏").call.entry.generics,
+    "<T: add + show, U>");
 assert.deepEqual(adapt.entry.types, ["list<T>", "fn(T) -> U"]);
 assert.equal(adapt.entry.returns, "list<U>");
 assert.equal(apply(generic + "ada▏", "adapt", true), generic + "adapt(▏)");

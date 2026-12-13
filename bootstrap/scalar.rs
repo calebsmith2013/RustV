@@ -75,6 +75,20 @@ macro_rules! number_add {
 }
 number_add!(u64, i64, f32, f64);
 
+// The number bound permits arithmetic across the four scalar number types.
+// Floating-point values have a partial order, so sorting still requires ord.
+pub trait RvNumber:
+    Copy + RvAdd + PartialOrd
+    + core::ops::Sub<Output = Self> + core::ops::SubAssign
+    + core::ops::Mul<Output = Self> + core::ops::MulAssign
+    + core::ops::Div<Output = Self> + core::ops::DivAssign
+    + core::ops::Rem<Output = Self> + core::ops::RemAssign
+{}
+impl RvNumber for u64 {}
+impl RvNumber for i64 {}
+impl RvNumber for f32 {}
+impl RvNumber for f64 {}
+
 // Constrain range endpoints and bit operations to the two integer types.
 pub trait RvInteger: Sized {
     fn bits(self) -> Self {
