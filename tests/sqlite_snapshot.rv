@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk sqlite;
+use std json;
+
+fn exercise(list<path> arguments) -> result<text> {
+    let params = json.array(json.parse(path_text(arguments[2])?)?)?;
+    let limit = parse_int(path_text(arguments[3])?)?;
+    let budget = parse_int(path_text(arguments[4])?)?;
+    let sql = path_text(arguments[1])?;
+    let snapshot = await_rust(sqlite.read_snapshot(arguments[0], sql, params, limit, budget))?;
+    if snapshot.application_id != 42 || snapshot.user_version != 7 {
+        return err("unexpected file header");
+    }
+    return ok(json.encode(json.value(snapshot.rows)?));
+}
+
+fn main() -> int {
+    match exercise(args()) {
+        ok(output) {print(output);return 0;}
+        err(message) {stderr(message);return 1;}
+    }
+}

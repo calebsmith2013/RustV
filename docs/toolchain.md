@@ -50,6 +50,10 @@ Run `make check-interop` for an executable test of successful and failed URL par
 
 ## Precompiled SDK packages
 
+[SQLite snapshots](sqlite.md) provide parameterized, read-only queries on
+existing local databases through `use sdk sqlite;`. The SDK builds the
+SQLite engine and Rust adapter together.
+
 `use sdk gitbox_storage;` imports a precompiled package from the installed SDK. The compiler passes its rlib directly to the matched backend. The Rust type and calling conventions above apply, including `await_rust` for a package function returning a future. A project can combine SDK packages with `use rust` dependencies. A package name must have one resolution method throughout a build. The compiler reports a missing installed package before invoking the backend.
 
 The Gitbox package ships `packages/gitbox_storage.sha256` alongside its compiled library. This lists `training_text.rv` and the Rust and RustV inputs under `storage/`. To check a source tree against an unpacked SDK, run `(cd ports/gitbox && sha256sum --check "$RUSTV_SDK/packages/gitbox_storage.sha256")` with an absolute `RUSTV_SDK` path. Rebuild the SDK after editing these inputs.

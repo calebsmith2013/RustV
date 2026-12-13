@@ -7,7 +7,7 @@ SDK_LIBS := $(LIBRARIES) librustv_lantern.rlib
 SDK_GUIDES := $(sort $(wildcard docs/*.md))
 STD_FLAGS := --extern rustv_std=build/librustv_std.rlib -L build -L build/stdlib-deps
 GITBOX_PORT_FILES := $(wildcard ports/gitbox/*.rv ports/gitbox/examples/*.rv ports/gitbox/gui/*.rv ports/gitbox/gui/*.desktop ports/gitbox/gui/icons/hicolor/*/apps/*.png ports/gitbox/storage/*.rs ports/gitbox/storage/*.rv ports/gitbox/compat/src/*.rs ports/gitbox/compat/tests/*.rs) ports/gitbox/compat/build.rs ports/gitbox/compat/Cargo.toml ports/gitbox/compat/Cargo.lock ports/gitbox/compat/README.md ports/gitbox/LICENSE stdlib/packages/gitbox_storage/Cargo.toml
-SDK_INPUTS := $(wildcard ports/gitbox/storage/*.rs stdlib/packages/*/Cargo.toml) $(wildcard stdlib/*.rs stdlib/*/*.rs stdlib/*/Cargo.toml bootstrap/*.rs native/*.rs native/*.c) \
+SDK_INPUTS := $(wildcard ports/gitbox/storage/*.rs stdlib/packages/*/Cargo.toml stdlib/packages/*/*.rs) $(wildcard stdlib/*.rs stdlib/*/*.rs stdlib/*/Cargo.toml bootstrap/*.rs native/*.rs native/*.c) \
               native/Cargo.toml stdlib/Cargo.toml stdlib/Cargo.lock stdlib/modules/lfs_sync.sh stdlib/modules/lfs_ssh.py stdlib/modules/desktop.py stdlib/modules/desktop_tray.py tools/build_std.py tools/prepare_libgit2.py $(wildcard tools/patches/libgit2-*.patch)
 
 RUST_HOST := $(shell rustc -vV | sed -n 's/^host: //p')
@@ -58,7 +58,7 @@ endef
 build/csv.rs build/glob.rs build/time.rs: build/%.rs: core/%.rv build/rustv0
 	build/rustv0 emit-module $< -o $@
 
-GITBOX_STORAGE_PACKAGE := build/packages/libgitbox_storage.rlib build/packages/gitbox_storage.sha256
+SDK_PACKAGES := build/packages/libgitbox_storage.rlib build/packages/gitbox_storage.sha256 build/packages/libsqlite.rlib
 GITBOX_STORAGE_MODULES := research binary checkouts
 GITBOX_STORAGE_RS := $(addprefix build/gitbox_,$(addsuffix .rs,$(GITBOX_STORAGE_MODULES)))
 
@@ -68,7 +68,7 @@ $(GITBOX_STORAGE_RS): build/gitbox_%.rs: ports/gitbox/storage/%.rv build/rustv0
 build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0
 	build/rustv0 emit-module $< -o $@
 
-$(addprefix build/,$(LIBRARIES)) $(GITBOX_STORAGE_PACKAGE) build/sdk-deps.list &: $(SDK_INPUTS) build/csv.rs build/glob.rs build/time.rs $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+$(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) build/sdk-deps.list &: $(SDK_INPUTS) build/csv.rs build/glob.rs build/time.rs $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 	python3 tools/build_std.py
 
 build/lantern.rs: $(wildcard core/lantern*.rv) core/texture_pixel.rv build/rustv0
@@ -88,8 +88,8 @@ build/cargo_build.py: tools/cargo_build.py
 	mkdir -p build
 	cp $< $@
 
-build/sdk.version: Makefile $(GITBOX_STORAGE_PACKAGE) $(addprefix build/,$(SDK_LIBS)) build/toolchain.id
-	(cat build/toolchain.id; if rustc -Zthreads=2 --print cfg >/dev/null 2>&1; then echo parallel-frontend; fi; sha256sum $(GITBOX_STORAGE_PACKAGE) $(addprefix build/,$(SDK_LIBS))) > $@
+build/sdk.version: Makefile $(SDK_PACKAGES) $(addprefix build/,$(SDK_LIBS)) build/toolchain.id
+	(cat build/toolchain.id; if rustc -Zthreads=2 --print cfg >/dev/null 2>&1; then echo parallel-frontend; fi; sha256sum $(SDK_PACKAGES) $(addprefix build/,$(SDK_LIBS))) > $@
 
 sdk: compiler build/sdk-deps.list
 	tar -C build -czf build/rustv-sdk.tar.gz rustv1 rustv-import sdk.version cargo_build.py $(SDK_LIBS) -T build/sdk-deps.list -C .. VERSION LICENSE README.md $(SDK_GUIDES) $(GITBOX_PORT_FILES)
@@ -154,8 +154,9 @@ check-examples: compiler
 	build/tasks
 
 .PHONY: check-standard check-interop
-check-standard: compiler
+check-standard: compiler build/rustv0
 	python3 tests/standard.py
+	python3 tests/sqlite_snapshot.py build/rustv0 build/rustv1
 	build/rustv1 build examples/music_catalog.rv -o build/music_catalog
 	build/music_catalog > build/music_catalog.actual
 	printf '"Cello, live",https://example.org/music/cello.wav\n' | cmp - build/music_catalog.actual

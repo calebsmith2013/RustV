@@ -74,8 +74,9 @@ for line in subprocess.check_output(command, text=True, env=env).splitlines():
                 raise RuntimeError("Cargo compiled libgit2-sys outside the patched SDK source")
             saw_libgit2 = True
         for file in map(Path, event["filenames"]):
-            if event["target"]["name"] == "gitbox_storage" and file.suffix == ".rlib":
-                dest = build / "packages/libgitbox_storage.rlib"
+            name = event["target"]["name"]
+            if name in {"gitbox_storage", "sqlite"} and file.suffix == ".rlib":
+                dest = build / "packages" / f"lib{name}.rlib"
                 dest.parent.mkdir(exist_ok=True)
                 install_library(file, dest)
                 artifacts.append(str(dest.relative_to(build)))
