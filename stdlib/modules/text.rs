@@ -10,6 +10,26 @@ pub use segments::{
 pub async fn rv_debug_literal(value: String) -> String {
     format!("{value:?}")
 }
+
+/// Escape plain text for HTML text nodes and quoted attribute values.
+pub async fn rv_escape_html(value: String) -> String {
+    if !value.bytes().any(|b| matches!(b, b'&' | b'<' | b'>' | b'"' | b'\'')) {
+        return value;
+    }
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
 #[derive(Clone)]
 pub struct SplitPair {
     pub p_first: String,
@@ -193,6 +213,14 @@ pub async fn rv_strip_suffix(value: String, suffix: String) -> Option<String> {
 }
 pub async fn rv_parse_u64(value: String) -> Option<u64> {
     value.parse().ok()
+}
+/// Parse directly at the requested precision. Reject overflow and IEEE
+/// non-finite spellings so the result can be serialized as a JSON number.
+pub async fn rv_parse_f32(value: String) -> Option<f32> {
+    value.parse::<f32>().ok().filter(|n| n.is_finite())
+}
+pub async fn rv_parse_f64(value: String) -> Option<f64> {
+    value.parse::<f64>().ok().filter(|n| n.is_finite())
 }
 pub async fn rv_strip_edges(
     value: String,
