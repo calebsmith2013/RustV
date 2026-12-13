@@ -207,7 +207,12 @@ impl Cache {
         }
         let mut hash = self.inputs.clone();
         field(&mut hash, target.as_bytes());
-        field(&mut hash, &fs::read(lib.join("sdk.version")).ok()?);
+        let manifest = fs::read_to_string(lib.join("sdk.version")).ok()?;
+        field(&mut hash, manifest.as_bytes());
+        if manifest.lines().any(|line| line == "prebuilt-runtime") {
+            stamp(&mut hash, &super::platform_runtime::lld(&self.sysroot)).ok()?;
+            stamp(&mut hash, &lib.join("runtime")).ok()?;
+        }
         for file in ["VERSION", "stdlib-deps"] {
             stamp(&mut hash, &lib.join(file)).ok()?;
         }
