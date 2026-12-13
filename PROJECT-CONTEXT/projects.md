@@ -15,3 +15,9 @@ See [RustV projects](../docs/toolchain.md#rustv-projects) for user-facing syntax
 The playground keeps `main.rv` in the editor draft and passes other sources as UTF-8 `.rv` attachments. The frontend accepts an array of filename and source pairs through `compile_project`. Tokens carry a file index for local imports, diagnostics and embeds. Keep the single-file protocol compatible. Project ZIPs add a derived `RustV.toml` with explicit helper names, so nested sources work after extraction.
 
 After `make docs`, use `python3 tests/playground_export.py` for CLI export parity and `node tests/source_tabs.cjs build` with Playwright's Chromium and Firefox to exercise the actual offline player, editor and native compiler. Run `node tests/project_browser.cjs build/lantern-local` for desktop preview with a local engine.
+
+## SDK maintenance
+
+`bootstrap/sdk.rs` locates the offline manual for both `docs` and playground export. `doctor` uses a temporary RustV source to verify the compiler, library and linker work together. `bootstrap/update.rs` reads the official release tag, compares numeric versions and runs the platform installer embedded at build time. Keep the two installers and the updater's version selection consistent. A bare update never downgrades a development SDK.
+
+Run `python3 tests/sdk_commands.py build/rustv1`. To check actual installation and recovery after a bad checksum in a temporary prefix, pass the distribution directory as the second argument and set `RUSTV_TEST_RELEASE` if its version differs from the checkout.

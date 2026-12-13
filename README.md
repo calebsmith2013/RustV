@@ -13,9 +13,11 @@ make compiler
 ./rustv new hello
 ./rustv run hello
 ./rustv sources hello
+./rustv fmt --check hello
+./rustv doctor
 ```
 
-The development SDK provides `rustv` and keeps `rustv1` available. See [RustV projects](docs/toolchain.md#rustv-projects) for source discovery, local dependencies and building from inside a project. Follow [0.0.3-dev changes](CHANGELOG.md) as they land.
+The development SDK provides `rustv` and keeps `rustv1` available. See [RustV projects](docs/toolchain.md#rustv-projects) for local dependencies, formatting and tests. Use [the SDK commands](docs/portable-sdk.md#manage-a-development-sdk) to open the offline manual or check for updates. Follow [0.0.3-dev changes](CHANGELOG.md) as they land.
 
 ## Install RustV with one command
 

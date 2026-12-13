@@ -9,6 +9,7 @@
 - Edit multiple RustV files in the [offline playground](docs/playground.md), jump to errors across tabs and download a project that runs with the CLI. Export whole Lantern projects with `rustv web --playground`, including assets relative to each file.
 - Format sources and tests with `rustv fmt`. Use `--stdout` for a single-file preview or `--check` in CI. Formatting leaves local dependencies untouched.
 - Discover and run tests with `rustv test`, select cases with `--filter` and time benchmarks with `--bench`. New library projects include a test. [std test](docs/api/test.md) provides assertions for native and browser programs and fixture readers for native suites.
+- [Manage the local SDK](docs/portable-sdk.md#manage-a-development-sdk) with `rustv doctor`, `rustv docs` and `rustv update`. Check for a newer stable release, install a selected version or verify an offline archive before switching kits.
 
 ### Changed
 

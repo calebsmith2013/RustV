@@ -4,6 +4,7 @@ COMPILER_SOURCES += core/lantern_collision.rv core/lantern_rect.rv core/lantern_
 COMPILER_SOURCES += core/lantern_camera.rv
 COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs bootstrap/format.rs
 COMPILER_SOURCES += bootstrap/testing.rs
+COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += core/lantern_clock.rv core/lantern_rhythm.rv
 COMPILER_SOURCES += core/lantern_burst.rv core/lantern_sparks.rv
 COMPILER_SOURCES += core/lantern_terrain.rv core/editing.rv stdlib/modules/editing_types.rs
@@ -282,6 +283,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/lantern_api.rs
 	python3 tests/projects.py
 	python3 tests/format.py
 	python3 tests/test_runner.py
+	python3 tests/sdk_commands.py
 	python3 tests/records.py
 	python3 tests/diagnostics.py
 	build/rustv1 build ports/geometry.rv -o build/geometry

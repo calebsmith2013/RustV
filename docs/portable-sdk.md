@@ -26,6 +26,24 @@ archive by hand, open a terminal in its directory and use `./rustv1` or
 and run the included greeting. Open `site/index.html` to edit a lesson
 offline, or [make a Lantern game](#module-coverage).
 
+## Manage a development SDK
+
+Development builds from `main` add three commands. Use `rustv doctor` to find the active SDK, inspect its tools and libraries and compile, link and run a small program in a temporary directory. Use `rustv doctor --quick` to skip that last step. The manual and native Lantern window support are optional.
+
+Open the manual with `rustv docs`. Use `--print` to display the local URL without launching a browser. Set `RUSTV_DOCS` to use an extracted copy of the matching manual instead.
+
+```sh
+rustv docs --play jelly
+rustv docs --guide language
+rustv docs --api test.equal
+rustv docs --gallery
+rustv docs --print color
+```
+
+Use `rustv update --check` to compare versions without installing anything. It queries the latest stable RustV release on GitHub over HTTPS using curl. Run `rustv update` to install a newer release. A newer development version stays in place. The installer built into the current compiler checks the host archive against the selected release's `SHA256SUMS` and verifies the extracted tools before switching to the new kit. The old version remains on disk.
+
+Use `--version 0.0.2` to request that specific release, including a deliberate downgrade. Use `--from DIRECTORY` to install offline from a trusted directory with the platform archive and checksum list. Offline selection defaults to the running compiler's version. Supply `--version` for a different kit. Choose `--prefix DIRECTORY` for a separate installation, and `--no-path` to leave shell profiles and the Windows user PATH unchanged. On Windows, open a new terminal after an update.
+
 ## Prepare the host SDK
 
 Install Python 3.11 or newer, rustc and Cargo from one toolchain and the

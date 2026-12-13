@@ -78,10 +78,7 @@ impl Playground {
         output: PathBuf,
         options: WebInputs,
     ) -> Result<Self> {
-        let site = std::env::var_os("RUSTV_DOCS")
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| sdk.with_file_name("site"));
+        let site = super::super::sdk::site(sdk);
         let mut seen = std::collections::BTreeSet::new();
         let mut total = 0;
         for file in &sources {
