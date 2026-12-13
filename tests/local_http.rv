@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk local_http;
+use std io;
+
+fn exercise() -> result<unit> {
+    let site = await_rust(local_http.listen(0))?;
+    let welcome = local_http.page(200, "html", "<h1>Hello</h1>")?;
+    let missing = local_http.page(404, "text", "missing")?;
+    if let some(early) = await_rust(local_http.next(site, 5))? { return err("unexpected request"); }
+    io.write_line(int_text(site.port))?;
+    for index in 0..4 {
+        let request = option_ok_or(await_rust(local_http.next(site, 5000))?, "request timed out")?;
+        if request.path == "/" {
+            local_http.reply(request, welcome)?;
+        } else if request.path == "/query" {
+            local_http.reply(request, local_http.page(200, "text", request.query)?)?;
+        } else {
+            local_http.reply(request, missing)?;
+        }
+        if let ok(answered) = local_http.reply(request, missing) { return err("duplicate reply"); }
+    }
+    return await_rust(local_http.shutdown(site));
+}
+
+fn main() -> int {
+    match exercise() {
+        ok(done) { return 0; }
+        err(reason) { stderr(reason); return 1; }
+    }
+}
