@@ -450,7 +450,7 @@ fn main() -> result<unit> {
         let header = fs.read_range_stamped(file, stamp, 0, 4)?;
         print(encoding.hex(header));
     }
-    if let some(offset) = fs.find_stamped(file, stamp, b"data") {
+    if let some(offset) = fs.find_stamped(file, stamp, b"data")? {
         print(int_text(offset));
     }
     print(fs.sha256_stamped(file, stamp)?);
