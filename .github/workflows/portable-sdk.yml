@@ -12,7 +12,39 @@ permissions:
   contents: read
 
 jobs:
+  manual:
+    name: Build the shared offline manual
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-07-31
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - name: Build and check the offline site
+        run: |
+          rustup toolchain install nightly-2026-07-31 --profile minimal --target wasm32-unknown-unknown --no-self-update
+          python -m pip install markdown-it-py==3.0.0 mdurl==0.1.2
+          make -j3 docs
+          python tests/docs_read.py
+          node tests/docs_api.cjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: offline-manual
+          path: build/rustv-docs.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
   sdk:
+    needs: manual
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -58,17 +90,22 @@ jobs:
       - name: Build from the locked source mirror
         if: env.SELECTED == 'true'
         run: python tools/build_portable_sdk.py --embed-tools --package sqlite --package local_http --package host_metrics --output build/kit
-      - name: Test the installed kit on the target machine
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: env.SELECTED == 'true'
-        run: python tests/portable_release.py build/kit ${{ matrix.target }}
-      - name: Archive the verified kit
+        with:
+          name: offline-manual
+          path: build
+      - name: Package the SDK with the manual and license notices
         if: env.SELECTED == 'true'
-        run: python -m tarfile -c build/${{ matrix.target }}.tar.gz build/kit
+        run: python tools/package_portable_release.py build/kit ${{ matrix.target }} --output build/dist
+      - name: Test the versioned installer and installed SDK
+        if: env.SELECTED == 'true'
+        run: python tests/installers.py build/dist ${{ matrix.target }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: env.SELECTED == 'true'
         with:
           name: ${{ matrix.target }}
-          path: build/${{ matrix.target }}.tar.gz
+          path: build/dist/
           if-no-files-found: error
           compression-level: 0
           retention-days: 3

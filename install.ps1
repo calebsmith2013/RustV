@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Run with PowerShell 5.1 or newer. The default installation is per user.
+[CmdletBinding()]
+param(
+    [string]$From,
+    [string]$InstallRoot,
+    [switch]$NoPath
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$Version = '0.0.2'
+$Base = "https://github.com/ktheindifferent/RustV/releases/download/v$Version"
+if ($env:OS -ne 'Windows_NT') { throw 'Use install.sh on Linux or macOS.' }
+
+$Machine = $env:PROCESSOR_ARCHITEW6432
+if (-not $Machine) { $Machine = $env:PROCESSOR_ARCHITECTURE }
+try { $Machine = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() }
+catch { if (-not $Machine) { throw 'Unable to determine the Windows architecture.' } }
+switch ($Machine) {
+    'AMD64' { $Arch = 'x86_64' }
+    'X64'   { $Arch = 'x86_64' }
+    'ARM64' { $Arch = 'arm64' }
+    default { throw "Unsupported Windows architecture $Machine." }
+}
+if (-not $InstallRoot) { $InstallRoot = Join-Path $env:LOCALAPPDATA 'RustV' }
+$Parent = [System.IO.Directory]::CreateDirectory($InstallRoot).FullName
+$Target = Join-Path $Parent "$Version-windows-$Arch"
+$Asset = "rustv-windows-$Arch-portable-sdk.zip"
+$Marker = Join-Path $Target '.rustv-install'
+
+function Test-RustVInstallation([string]$Directory) {
+    foreach ($Name in 'rustv1.exe', 'toolchain\rust\bin\rustc.exe', 'site\index.html') {
+        if (-not (Test-Path -LiteralPath (Join-Path $Directory $Name) -PathType Leaf)) {
+            throw "Incomplete SDK. Missing $Name."
+        }
+    }
+    $Installed = & (Join-Path $Directory 'rustv1.exe') --version
+    if ($LASTEXITCODE -ne 0 -or $Installed -ne "rustv $Version") {
+        throw 'The SDK failed its compiler version check.'
+    }
+}
+
+if (Test-Path -LiteralPath $Target) {
+    if (-not (Test-Path -LiteralPath $Marker -PathType Leaf) -or
+        (Get-Content -LiteralPath $Marker -Raw).Trim() -ne $Asset) {
+        throw "Check the existing directory $Target before installing."
+    }
+    Test-RustVInstallation $Target
+} else {
+    $Work = Join-Path $Parent ('.install-' + [Guid]::NewGuid().ToString('N'))
+    [void][System.IO.Directory]::CreateDirectory($Work)
+    try {
+        Write-Host "Getting $Asset"
+        foreach ($Name in 'SHA256SUMS', $Asset) {
+            $Destination = Join-Path $Work $Name
+            if ($From) {
+                Copy-Item -LiteralPath (Join-Path $From $Name) -Destination $Destination
+            } else {
+                Invoke-WebRequest -UseBasicParsing -Uri "$Base/$Name" -OutFile $Destination
+            }
+        }
+        $Pattern = '^([0-9a-fA-F]{64}) [ *]' + [regex]::Escape($Asset) + '$'
+        $Entries = @(Select-String -LiteralPath (Join-Path $Work 'SHA256SUMS') -Pattern $Pattern)
+        if ($Entries.Count -ne 1) { throw "Missing or ambiguous checksum for $Asset." }
+        $Zip = Join-Path $Work $Asset
+        $Actual = (Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash
+        if ($Actual -ne $Entries[0].Matches[0].Groups[1].Value) {
+            throw "Checksum mismatch for $Asset."
+        }
+        $Kit = Join-Path $Work 'kit'
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Kit)
+        Test-RustVInstallation $Kit
+        Set-Content -LiteralPath (Join-Path $Kit '.rustv-install') -Value $Asset -Encoding ASCII
+        [System.IO.Directory]::Move($Kit, $Target)
+    } finally {
+        Remove-Item -LiteralPath $Work -Recurse -Force
+    }
+}
+
+if (-not $NoPath) {
+    $Current = [System.Environment]::GetEnvironmentVariable('Path', 'User')
+    if (($Current -split ';') -notcontains $Target) {
+        $Updated = if ($Current) { "$Target;$Current" } else { $Target }
+        [System.Environment]::SetEnvironmentVariable('Path', $Updated, 'User')
+    }
+    if (($env:Path -split ';') -notcontains $Target) { $env:Path = "$Target;$env:Path" }
+}
+Write-Host "Installed RustV $Version in $Target"
+Write-Host "Open $Target\site\index.html to try Lantern offline."
+& (Join-Path $Target 'rustv1.exe') --version

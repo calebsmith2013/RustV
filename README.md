@@ -4,7 +4,47 @@ RustV is an experimental async-first programming language with a first-party cor
 
 RustV `0.0.2` includes native SDKs and an offline browser playground. Run `rustv1 --version` to identify an installed compiler. RustV's original compiler and SDK code are licensed under GPL-3.0-only. Bundled third-party components retain their respective licenses. [License](LICENSE)
 
+## Install RustV with one command
+
+The installers choose the native x86-64 or ARM64 portable SDK, check it against the release's `SHA256SUMS` and install it for your user. Each kit includes a matching Rust backend, the offline manual, a playground and Lantern core.
+
+**Linux, macOS or WSL** — run in a terminal.
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/ktheindifferent/RustV/v0.0.2/install.sh | sh
+```
+
+**Windows** — run in PowerShell.
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/ktheindifferent/RustV/v0.0.2/install.ps1')))
+```
+
+These commands run the versioned [shell](install.sh) or [PowerShell](install.ps1) script. Open a new terminal and run `rustv1 --version`. Native builds use a system linker. Install a C compiler on Linux, Command Line Tools on macOS or the Visual Studio C++ Build Tools for your architecture on Windows. The offline playground runs in a browser.
+
+To install offline, save the script, your [platform archive](#choose-a-download) and `SHA256SUMS` together. Run `sh install.sh --from .` or `.\install.ps1 -From .`. The Unix installer links `~/.local/bin/rustv1` and adds that directory to your shell profile when needed. Windows adds the versioned directory under `%LOCALAPPDATA%\RustV` to your user PATH. Use `--no-path` or `-NoPath` to leave PATH alone.
+
+## Install rustc for development
+
+The RustV SDK uses its own backend. To build RustV from source or use Rust and Cargo directly, install [Rustup](https://rust-lang.org/tools/install/).
+
+**Linux, macOS or WSL**
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+```
+
+**Windows PowerShell with WinGet**
+
+```powershell
+winget install --id Rustlang.Rustup --exact --source winget
+```
+
+Open a new terminal and check `rustc --version` and `cargo --version`.
+
 ## Learn RustV
+
+[Open the RustV playground and manual](https://ktheindifferent.github.io/RustV/) or [browse the printable edition](https://ktheindifferent.github.io/RustV/read/).
 
 Start with [your first program](docs/getting-started.md) and the [design principles](docs/principles.md). Run `make docs-toolchain` and `make docs` to build the [offline guides and browser playground](docs/README.md). Open `build/site/index.html` to try the lessons. The [CLI walkthrough](docs/cli.md) uses typed arguments, byte streams and hashing. The [LanternEngine guide](docs/lantern.md) covers the optional engine build, rendering and window callbacks.
 
@@ -43,7 +83,7 @@ to [export a game from the terminal](docs/lantern-web.md#export-from-the-termina
 
 ## Choose a download
 
-Get the archives and `SHA256SUMS` from **Releases** under `v0.0.2`. Choose the SDK for the machine that will run the compiler. Extract it into a directory of its own.
+Get the archives and `SHA256SUMS` from [RustV 0.0.2](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2). Choose the SDK for the machine that will run the compiler. Extract it into a directory of its own.
 
 - **Browser** — open `index.html` from `rustv-docs.zip` to edit and run examples offline.
 - **Windows, macOS and Linux** — a [portable SDK](docs/portable-sdk.md) includes the compiler, Rust backend, Lantern core and precompiled libraries. Use the platform's C linker.
