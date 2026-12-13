@@ -43,7 +43,8 @@ with tempfile.TemporaryDirectory() as temp:
     # A packager can build anywhere for an independently mounted deployment SDK.
     staged_sdk = "/Build host/SDK"
     subprocess.run([*sandbox(staged_sdk), "--setenv", "RUSTV_RUNTIME_SDK", "/RustV SDK",
-                    f"{staged_sdk}/rustv1", "build", *reversed(gitbox_sources(staged_sdk)), "-o", "/out/gitbox-staged"], check=True)
+                    f"{staged_sdk}/rustv1", "build", "--sdk-only",
+                    *reversed(gitbox_sources(staged_sdk)), "-o", "/out/gitbox-staged"], check=True)
     assert filecmp.cmp(work / "gitbox", work / "gitbox-staged", shallow=False)
     run = subprocess.run([*box, "/out/gitbox-staged", "donate"], capture_output=True, text=True)
     assert run.returncode == 0, run.stderr

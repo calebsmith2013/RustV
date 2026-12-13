@@ -161,6 +161,7 @@ check-standard: compiler
 	printf '"Cello, live",https://example.org/music/cello.wav\n' | cmp - build/music_catalog.actual
 
 check-interop: compiler
+	python3 tests/sdk_only.py build/rustv0 build/rustv1
 	python3 tests/rust_import.py build/rustv-import build/rustv1
 	python3 tests/rust_import_paths.py build/rustv-import build/rustv1
 	python3 tests/rust_import_control.py build/rustv-import build/rustv1

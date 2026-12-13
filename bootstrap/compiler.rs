@@ -125,6 +125,7 @@ fn check_output(input: &Path, output: &Path) -> Result<()> {
 
 #[derive(Default)]
 struct Libraries {
+    sdk_only: bool,
     packages: std::collections::BTreeSet<String>,
     cargo_imports: std::collections::BTreeSet<String>,
     standard: std::collections::HashSet<String>,
@@ -180,6 +181,11 @@ fn compile_file(input: &Path, source: &str, libraries: &mut Libraries, unit: Opt
                 if kind == "sdk" || kind == "rust" {
                     if kind == "sdk" {
                         libraries.packages.insert(module.clone());
+                    } else if libraries.sdk_only {
+                        return Err(parse_error(
+                            &parser,
+                            format!("use rust {module} requires Cargo, which is disabled by --sdk-only"),
+                        ));
                     } else {
                         libraries.external = true;
                         libraries.cargo_imports.insert(module.clone());
@@ -295,20 +301,24 @@ fn run() -> Result<()> {
         println!("rustv {}", include_str!("../VERSION").trim());
         return Ok(());
     }
-    if args.len() < 4
+    let sdk_only = args.first().is_some_and(|arg| arg == "build")
+        && args.get(1).is_some_and(|arg| arg == "--sdk-only");
+    let first_source = if sdk_only { 2 } else { 1 };
+    if args.len() < first_source + 3
         || args[args.len() - 2] != "-o"
         || !(args[0] == "build" || args[0] == "emit-module" && args.len() == 4)
+        || args[first_source..args.len() - 2].iter().any(|arg| arg == "--sdk-only")
     {
         return Err(
-            "usage: rustv1 build SOURCE.rv|SOURCE.rs [SOURCE ...] -o OUTPUT | emit-module FILE.rv -o OUTPUT"
+            "usage: rustv1 build [--sdk-only] SOURCE.rv|SOURCE.rs [SOURCE ...] -o OUTPUT | emit-module FILE.rv -o OUTPUT"
                 .into(),
         );
     }
-    let input = Path::new(&args[1]);
+    let input = Path::new(&args[first_source]);
     let output = Path::new(args.last().unwrap());
-    let mut libraries = Libraries::default();
+    let mut libraries = Libraries { sdk_only, ..Libraries::default() };
     let mut items = String::new();
-    let mut sources: Vec<_> = args[1..args.len() - 2].iter().map(Path::new).collect();
+    let mut sources: Vec<_> = args[first_source..args.len() - 2].iter().map(Path::new).collect();
     let partition = sources.len() > 1;
     // Module numbers enter Rust's symbol names. Keep them stable across CLI
     // argument orders, including a Make source list and a shell glob.

@@ -10,6 +10,19 @@ During SDK construction the builder verifies the `libgit2-sys` source archive ag
 
 `make sdk` writes `build/rustv-sdk.tar.gz`. Extract the archive into one directory and run its `rustv1` there or by absolute path. Keep the archive's directory structure together. `sdk.version` records the exact rustc revision, host and library hashes. Build a new SDK for each supported host/toolchain pair. Compiled applications can be moved independently and use the target's normal system libraries.
 
+## Requiring precompiled dependencies
+
+Use `rustv1 build --sdk-only main.rv helpers.rv -o app` to keep application
+builds on the direct compiler path. A `use rust` import in any source reports
+the file, line, column and crate before starting Cargo or writing generated
+project files. Standard modules, Lantern, installed `use sdk` packages and
+supported `.rs` source translation remain available. A missing SDK package
+is still an error. Omit the flag to allow the usual Cargo integration.
+
+The flag controls dependency resolution. The compiler still translates and
+compiles application code and links it with the matching SDK. The host SDK
+still needs its matching Rust toolchain. Preparing the SDK itself uses Cargo.
+
 ## Building from Rust source
 
 Pass a supported `.rs` file to the same build command. The driver runs the adjacent `rustv-import` binary, reads its RustV output, and builds it alongside any `.rv` inputs. A translation error includes the Rust input location and stops the build. Cargo is needed to assemble the importer from source. The installed Linux SDK can translate and build a supported program with an empty executable search path. [Supported syntax and Gitbox example](rust-import.md)
