@@ -1,6 +1,7 @@
 """Exercise standard APIs through a loopback HTTP endpoint and both compiler stages."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
 from pathlib import Path
 import os
 import subprocess
@@ -80,6 +81,15 @@ with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(
                     check=True,
                 )
                 subprocess.run([binary], check=True, timeout=10)
+            pattern = b"\xff\x00tag"
+            data = b"a" * 65534 + pattern + pattern + b"b" * 70000 + b"\x80"
+            sample = work / "binary"
+            sample.write_bytes(data)
+            subprocess.run(
+                [ROOT / "build" / stage, "build", ROOT / "tests/stamped_read.rv", "-o", binary],
+                check=True,
+            )
+            subprocess.run([binary, sample, hashlib.sha256(data).hexdigest()], check=True, timeout=10)
             if os.name == "posix":
                 root = work / f"stamps-{stage}"
                 root.mkdir()

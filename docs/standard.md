@@ -106,6 +106,21 @@ Gitbox validates digest text, recognizes file signatures in arbitrary bytes and 
 
 `fs.file_stamp(path)` returns a comparable regular-file metadata snapshot with a `size` field. On Unix it includes the device, inode, and nanosecond modification and change times. It rejects a symbolic link in the final component. `fs.read_stamped(path, stamp, limit)` bounds the read, checks the opened file against the supplied snapshot, and rechecks the directory entry after reading. `fs.remove_stamped(path, stamp)` checks the regular file against the same snapshot immediately before removal and syncs the parent directory on Unix. These checks detect changes between operations. Writers still need coordination to exclude concurrent changes. `fs.entry_exists(path)` counts a dangling final symlink as present and propagates inspection errors.
 
+Large files can be inspected without loading their entire contents into a byte buffer.
+Obtain a stamp with `fs.file_stamp(path)?` and check `stamp.size` against any
+application limit before starting a scan. Each call checks the opened regular
+file against that stamp and rechecks the handle and directory entry before
+returning a successful result. These checks also apply to empty reads and
+searches. They do not lock out writers.
+
+| Operation | Result |
+| --- | --- |
+| `fs.read_range_stamped(path, stamp, offset, length)` | `result<bytes>` with exactly the requested byte range. An empty read at EOF is valid. Overflow, short reads and ranges past EOF are errors. |
+| `fs.find_stamped(path, stamp, needle)` | `result<option<int>>` with the first byte offset, including matches across blocks. An empty needle matches at zero. An absent needle returns `ok(none())`. Memory use scales with the needle plus a fixed block. |
+| `fs.sha256_stamped(path, stamp)` | `result<text>` containing the lowercase SHA-256 digest, computed incrementally on a blocking worker. |
+
+[Binary file example](../tests/stamped_read.rv)
+
 `fs.stage_text(path, content, expected)` writes UTF-8 text to a private temporary file in the destination directory, syncs it and returns an `fs.StagedText` handle. Pass `none()` to create a file or `some(stamp)` to replace a regular file you have already checked. The destination stays unchanged until `fs.publish_staged(handle)`. Publication refuses to overwrite a new file in create mode. Replacement checks the expected stamp again just before the rename. On Unix both modes use 0600 subject to the umask and sync the parent directory after publication. Copies share one publication attempt. Dropping the last unused handle removes the temporary file. Use a lock if writers can race on the same existing file. [Checked publication examples](../tests/file_stamp.rv)
 
 Construct bytes with `b"message\n"`, `hex"00ff"` or `encoding.bytes(text)`. A byte returned as `int` has a value from 0 through 255.

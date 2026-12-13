@@ -849,8 +849,10 @@ pub mod bytes;
 mod scoped_fs;
 mod watch;
 mod file_stamp;
+mod stamped_read;
 mod staged_text;
 pub mod fs {
+    pub use super::stamped_read::{rv_find_stamped, rv_read_range_stamped, rv_read_stamped, rv_sha256_stamped};
     pub use super::staged_text::{StagedText, rv_stage_text, rv_publish_staged};
     pub use super::file_stamp::{DirectoryEntry, FileStamp, rv_entries, rv_entry_exists, rv_file_stamp, rv_remove_stamped};
     pub use super::watch::{Watcher, rv_watcher, rv_watch_paths, rv_watch_change};
@@ -879,7 +881,7 @@ pub mod fs {
     pub fn rv_is_directory(path: PathBuf) -> TaskFuture<Result<bool, String>> {
         Box::pin(worker(move || Ok(std::fs::metadata(path).map_err(|e| e.to_string())?.is_dir())))
     }
-    fn regular_reader(path: &std::path::Path) -> Result<std::fs::File, String> {
+    pub(super) fn regular_reader(path: &std::path::Path) -> Result<std::fs::File, String> {
         let mut options = std::fs::OpenOptions::new();
         options.read(true);
         #[cfg(target_os = "linux")]
@@ -909,26 +911,6 @@ pub mod fs {
             read_limited(regular_reader(&path)?, maximum)
         }))
     }
-    pub fn rv_read_stamped(
-        path: PathBuf, stamp: FileStamp, maximum: u64,
-    ) -> TaskFuture<Result<Arc<[u8]>, String>> {
-        Box::pin(worker(move || {
-            if stamp.p_size > maximum {
-                return Err("file exceeds size limit".into());
-            }
-            let file = regular_reader(&path)?;
-            let opened = file.metadata().map_err(|e| e.to_string())?;
-            if super::file_stamp::metadata_stamp(&opened)? != stamp {
-                return Err(format!("{} changed before it was opened", path.display()));
-            }
-            let data = read_limited(file, maximum)?;
-            let after = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
-            if !after.is_file() || super::file_stamp::metadata_stamp(&after)? != stamp {
-                return Err(format!("{} changed while being read", path.display()));
-            }
-            Ok(data)
-        }))
-    }
     pub fn rv_read_bounded(path: PathBuf, maximum: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
         Box::pin(worker(move || {
             read_limited(
@@ -937,7 +919,7 @@ pub mod fs {
             )
         }))
     }
-    fn read_limited(file: std::fs::File, maximum: u64) -> Result<Arc<[u8]>, String> {
+    pub(super) fn read_limited(file: impl std::io::Read, maximum: u64) -> Result<Arc<[u8]>, String> {
         use std::io::Read;
         let mut data = Vec::new();
         file.take(maximum.saturating_add(1))
