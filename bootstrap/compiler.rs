@@ -12,6 +12,8 @@ mod launch;
 #[cfg(not(target_arch = "wasm32"))]
 mod workspace;
 #[cfg(not(target_arch = "wasm32"))]
+mod format;
+#[cfg(not(target_arch = "wasm32"))]
 mod web;
 mod parser;
 mod signatures;
@@ -588,7 +590,7 @@ fn run() -> Result<()> {
         targets::help();
         #[cfg(not(portable_sdk))]
         launch::help();
-        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv sources [PROJECT]\n  rustv check [--lib] [PROJECT]\n  rustv build [-O] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
+        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv check [--lib] [PROJECT]\n  rustv build [-O] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -598,6 +600,10 @@ fn run() -> Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
     if args.first().is_some_and(|arg| arg == "sources") {
         return workspace::describe(&args[1..]);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if args.first().is_some_and(|arg| arg == "fmt") {
+        return self::format::run(&args[1..]);
     }
     #[cfg(not(target_arch = "wasm32"))]
     if args.first().is_some_and(|arg| arg == "project") {

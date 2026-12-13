@@ -7,6 +7,7 @@ See [RustV projects](../docs/toolchain.md#rustv-projects) for user-facing syntax
 - `bootstrap/launch.rs` launches builds without a shell. `bootstrap/starters.rs` writes new projects with exclusive file creation and cleans up only files created in the failed attempt.
 - The checkout wrapper and the SDK command `rustv` select stage one. Keep `rustv1` working for old scripts. The separate Python prototype uses its original geometry subset.
 - Run `python3 tests/projects.py build/rustv1`, `python3 tests/launch.py build` and `python3 tests/native_project.py build/rustv1` for application projects, starter creation and Cargo workspace compatibility.
+- `bootstrap/format.rs` formats raw source spans and compares the expanded token streams before writing. Check idempotence and the boundary between owned sources, tests and dependencies with `python3 tests/format.py build/rustv1`. `Project::tests` supplements the owned files only for development commands.
 
 ## Browser files
 

@@ -8,6 +8,7 @@ In 0.0.3-dev, `rustv new garden` creates `RustV.toml` and `main.rv`. Choose `rus
 rustv new concert
 cd concert
 rustv sources
+rustv fmt --check
 rustv check
 rustv run
 rustv build
@@ -31,6 +32,12 @@ music = { path = "../music" }
 ```
 
 Paths start at the manifest directory. Listing `sources` switches off sibling discovery. The entry is always included, even with `sources = []`. A dependency points to a local library directory or a single `.rv` file. RustV follows nested dependencies, shares duplicate sources, and reports cycles and conflicting paths. It does not download packages or run build scripts to discover source files. The separate [Cargo migration workflow](native-projects.md) uses `[workspace]` and `rustv project`.
+
+### Format a package
+
+Run `rustv fmt` to update the package's source files, sibling `*_test.rv` or `*.test.rv` files, and direct `.rv` files under `tests/`. Local dependencies keep their own formatting. You can also pass one or more source paths.
+
+Use `rustv fmt --check` in CI to list files that need formatting and exit with a failure status without writing. Use `rustv fmt --stdout main.rv` to preview the result for one file. The formatter preserves comments, literal spellings and the file's LF or CRLF convention. It scans the result again before writing to check that the program's tokens are unchanged. Run `rustv check` separately to check syntax and types.
 
 ## Application builds
 
