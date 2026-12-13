@@ -38,6 +38,9 @@ install_rustv() {
             *) fail "Unknown argument $1." ;;
         esac
     done
+    # Local development kits carry the checkout version. Online installs
+    # continue to use the published release until the next tag is available.
+    if [ -n "$source_dir" ]; then version=0.0.3-dev; fi
     case "$prefix" in /*) ;; *) fail 'Choose an absolute installation prefix.' ;; esac
     case "$(uname -s)" in
         Linux) os=linux ;;

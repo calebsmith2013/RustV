@@ -2,7 +2,7 @@
 
 RustV is an experimental async-first programming language with a first-party core library. Its native compiler builds native executables from one or more `.rv` files. Every function can suspend. A plain call waits for its result, and `spawn` starts a child task that the enclosing function joins on normal return.
 
-RustV `0.0.2` includes native SDKs and an offline browser playground. Run `rustv1 --version` to identify an installed compiler. RustV's original compiler and SDK code are licensed under GPL-3.0-only. Bundled third-party components retain their respective licenses. [License](LICENSE)
+The public `main` branch develops **0.0.3-dev**. The [latest stable release](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2) and the install commands below use **0.0.2**. Run `rustv1 --version` to identify an installed compiler. RustV's original compiler and SDK code are licensed under GPL-3.0-only. Bundled third-party components retain their respective licenses. [License](LICENSE)
 
 ## Install RustV with one command
 
