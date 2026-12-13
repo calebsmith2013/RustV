@@ -126,6 +126,24 @@ pub async fn rv_wrapping_add(a: u64, b: u64) -> u64 { a.wrapping_add(b) }
 pub async fn rv_wrapping_sub(a: u64, b: u64) -> u64 { a.wrapping_sub(b) }
 pub async fn rv_wrapping_mul(a: u64, b: u64) -> u64 { a.wrapping_mul(b) }
 
+/// Require an exact nonnegative integer. u64::MAX as f64 is 2^64.
+pub async fn rv_integer(value: f64) -> Option<u64> {
+    if (0.0..18_446_744_073_709_551_616.0).contains(&value) && (value as u64) as f64 == value {
+        Some(value as u64)
+    } else {
+        None
+    }
+}
+
+/// Discard fractional units only after checking the original value.
+pub async fn rv_truncate_u64(value: f64) -> Option<u64> {
+    if (0.0..18_446_744_073_709_551_616.0).contains(&value) {
+        Some(value as u64)
+    } else {
+        None
+    }
+}
+
 // Floating-point operations provided by std or libm.
 pub async fn rv_log2_64(value: f64) -> f64 { value.log2() }
 pub async fn rv_log10_64(value: f64) -> f64 { value.log10() }
@@ -166,24 +184,7 @@ pub async fn rv_tan(angle: f32) -> f32 { angle.tan() }
 pub async fn rv_asin(value: f32) -> f32 { value.asin() }
 pub async fn rv_acos(value: f32) -> f32 { value.acos() }
 
-/// Require an exact nonnegative integer. u64::MAX as f64 is 2^64.
-pub async fn rv_integer(value: f64) -> Option<u64> {
-    if (0.0..18_446_744_073_709_551_616.0).contains(&value) && value.fract() == 0.0 {
-        Some(value as u64)
-    } else {
-        None
-    }
-}
-
-/// Discard fractional units only after checking the original value.
-pub async fn rv_truncate_u64(value: f64) -> Option<u64> {
-    if (0.0..18_446_744_073_709_551_616.0).contains(&value) {
-        Some(value as u64)
-    } else {
-        None
-    }
-}
-
+// Text formatting requires an allocator.
 /// Format a finite double with a bounded number of fractional digits.
 pub async fn rv_fixed64(value: f64, places: u64) -> Option<String> {
     if !value.is_finite() || places > 18 {

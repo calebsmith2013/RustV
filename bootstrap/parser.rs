@@ -140,6 +140,7 @@ pub(super) struct Parser {
     pub(super) playground: Option<super::PlaygroundCalls>,
     pub(super) asset_source: Option<std::path::PathBuf>,
     pub(super) synchronous: bool,
+    pub(super) freestanding: bool,
     pub(super) spawned: bool,
     pub(super) game_loop: bool,
     pub(super) canvas: bool,
@@ -293,6 +294,9 @@ impl Parser {
     fn module_item(&mut self, module: &str) -> Result<String> {
         self.expect(".")?;
         let item = self.name()?;
+        if self.freestanding && module == "math" && item == "fixed64" {
+            return Err("math.fixed64 requires text allocation. Format the number in the host application.".into());
+        }
         if let Some(calls) = &self.playground {
             let choices = calls.modules.get(module);
             if !choices.is_some_and(|names| names.contains(&item)) {

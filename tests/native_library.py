@@ -617,6 +617,8 @@ ERRORS = [
     ("export fn Same() {} copy struct Same(int y);", "duplicate native name"),
     ("use host; export fn bad() {}", "native libraries support"),
     ("use std text; export fn bad() {}", "native libraries support"),
+    ("use std math as m; export fn bad() { let t = m.fixed64(1.0f64, 2); }",
+     "math.fixed64 requires text allocation"),
     ("use rust thing; export fn bad() {}", "native libraries support"),
     ("use native; export fn bad(native.View v) -> native.View { return v; }", "unsupported native type"),
     ("use native; export fn bad(native.Buffer b) -> native.View { return native.view(b); }", "borrowed inputs"),
@@ -694,6 +696,10 @@ export fn checksum(native.View input) -> int {
         total = math.wrapping_add(total, visit(native.u8(input, i), sqrt_count));
     }
     let distance = option_unwrap_or(math.hypot_int(3, 4), 0);
+    if option_unwrap_or(math.integer(42.0f64), 0) != 42 ||
+       option_unwrap_or(math.integer(42.5f64), 0) != 0 ||
+       option_unwrap_or(math.integer(18446744073709551616.0f64), 0) != 0 ||
+       option_unwrap_or(math.truncate_u64(42.5f64), 0) != 42 { return 0; }
     return total + math.bits64(math.pi64()) + math.half_bits(1.0) + math.isqrt(distance);
 }
 """)

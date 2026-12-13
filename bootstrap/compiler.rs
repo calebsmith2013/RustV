@@ -304,6 +304,7 @@ fn compile_file(
         playground: libraries.playground.take(),
         asset_source: libraries.abi.is_none().then(|| input.to_owned()),
         synchronous: libraries.synchronous,
+        freestanding: libraries.abi.is_some(),
         spawned: false,
         game_loop: false,
         canvas: false,
