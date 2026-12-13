@@ -273,7 +273,7 @@ async function discover(browser) {
     assert.match(await page.getAttribute(".api-program", "href"), /construct-a-colored-triangle/);
     await page.fill("#api-search", "uses:lantern.triangle");
     assert.ok(await page.locator(".api-program").count() > 1);
-    await page.fill("#api-search", "uses:lantern.grid_path");
+    await page.fill("#api-search", "uses:lantern.tile_path");
     assert.ok(await page.isVisible('.api-program[href="#play/honey"]'));
     await page.fill("#api-search", "uses:lantern.grid_path blocked");
     assert.equal(await page.locator(".api-program").count(), 1);
