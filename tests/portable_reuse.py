@@ -12,10 +12,10 @@ import tempfile
 from portable_sdk import SUFFIX, check_target
 
 
-def exercise(sdk, stage, work, host, other):
+def exercise(sdk, stage, work, primary, other, native):
     packs = work / "target packs"
     # Keep invalidation testing away from the installed SDK.
-    for target in (host, other):
+    for target in (primary, other):
         shutil.copytree(sdk / "targets" / target, packs / target)
     source = work / "main.rv"
     label = work / "label.rv"
@@ -23,7 +23,7 @@ def exercise(sdk, stage, work, host, other):
     label.write_text('fn label() -> text { return "one"; }\n', encoding="utf-8")
     cache = work / "build cache"
     output = work / "outputs"
-    targets = {host, other}
+    targets = {primary, other}
     driver = sdk / (stage + SUFFIX)
     env = os.environ.copy()
     for key in ("RUSTV_FORCE_REBUILD", "RUSTV_INCREMENTAL_DIR", "RUSTV_TARGET_DIR"):
@@ -51,6 +51,13 @@ def exercise(sdk, stage, work, host, other):
     def snapshot():
         return {target: hashlib.sha256(exe(target).read_bytes()).digest() for target in targets}
 
+    def check_result(expected):
+        # An SDK prepared on a different host (e.g. Windows MSVC) can
+        # contain only foreign triples. Never execute them for this test.
+        check_target(exe(primary), primary)
+        if native:
+            assert subprocess.check_output([exe(primary)], text=True, timeout=15) == expected
+
     build(set())
     for target in targets:
         check_target(exe(target), target)
@@ -58,7 +65,7 @@ def exercise(sdk, stage, work, host, other):
     shutil.rmtree(output)
     build(targets)
     assert original == snapshot()
-    assert subprocess.check_output([exe(host)], text=True, timeout=15) == "one\n"
+    check_result("one\n")
 
     build(set(), optimize=True)
     build(targets, optimize=True)
@@ -68,12 +75,12 @@ def exercise(sdk, stage, work, host, other):
     label.write_text('fn label() -> text { return embed_text("message.txt"); }\n', encoding="utf-8")
     build(set())
     build(targets)
-    assert subprocess.check_output([exe(host)], text=True, timeout=15) == "cat\n"
+    check_result("cat\n")
     stamp = asset.stat().st_mtime_ns
     asset.write_text("dog", encoding="utf-8")
     os.utime(asset, ns=(stamp, stamp))
     build(set())
-    assert subprocess.check_output([exe(host)], text=True, timeout=15) == "dog\n"
+    check_result("dog\n")
     build(targets)
     label.write_text('fn label() -> text { return "one"; }\n', encoding="utf-8")
     build(set())
@@ -83,10 +90,10 @@ def exercise(sdk, stage, work, host, other):
     label.write_text('fn label() -> text { return "two"; }\n', encoding="utf-8")
     os.utime(label, ns=(original_time, original_time))
     build(set())
-    assert subprocess.check_output([exe(host)], text=True, timeout=15) == "two\n"
+    check_result("two\n")
     build(targets)
     assert len(list(cache.rglob("*.rvc"))) == len(targets)
-    entry, = (cache / "rustv-v1" / host).glob("*.rvc")
+    entry, = (cache / "rustv-v1" / primary).glob("*.rvc")
     blob = entry.read_bytes()
     entry.write_bytes(blob[:-1] + bytes([blob[-1] ^ 1]))
     build({other})
@@ -97,11 +104,22 @@ def exercise(sdk, stage, work, host, other):
     # SDK metadata and any new candidate library affect only that target.
     with (packs / other / "sdk.version").open("a", encoding="utf-8") as f:
         f.write("\nextra sdk marker\n")
-    build({host})
-    candidate = packs / host / "stdlib-deps" / "unused.txt"
+    build({primary})
+    candidate = packs / primary / "stdlib-deps" / "unused.txt"
     candidate.write_text("new", encoding="utf-8")
     build({other})
     build(targets)
+    # The runtime and its native Windows adapter are inputs to a link too.
+    for target in sorted(targets):
+        runtime = packs / target / "runtime"
+        if runtime.is_dir():
+            changed = runtime / "link-input.txt"
+            changed.write_bytes(b"new")
+            build(targets - {target})
+            build(targets)
+            changed.unlink()
+            build(targets - {target})
+            build(targets)
     build(set(), RUSTV_FORCE_REBUILD="1")
     build(set(), RUSTV_INCREMENTAL_DIR=str(work / "incremental"))
     build(targets)
@@ -114,7 +132,7 @@ def exercise(sdk, stage, work, host, other):
     build({first}, failure=last, **{linker: str(work / "absent")})
     assert saved == snapshot()
     build(targets)
-    assert subprocess.check_output([exe(host)], text=True, timeout=15) == "two\n"
+    check_result("two\n")
 
     # A corrupt installed pack must still fail validation before cache lookup.
     (packs / other / "librustv_std.rlib").unlink()
@@ -128,9 +146,13 @@ if __name__ == "__main__":
         sys.exit("usage: python3 tests/portable_reuse.py MULTI_SDK")
     sdk = Path(sys.argv[1]).resolve()
     packs = sorted((sdk / "targets").glob("*/sdk.version"))
+    if len(packs) < 2:
+        sys.exit("portable reuse needs at least two installed target packs")
     fields = packs[0].read_text(encoding="utf-8").splitlines()
     host = next(line.split()[1] for line in fields if line.startswith("host: "))
-    other = next(p.parent.name for p in packs if p.parent.name != host)
+    primary = next((p.parent.name for p in packs if p.parent.name == host), packs[0].parent.name)
+    others = [p.parent for p in packs if p.parent.name != primary]
+    other = next((p for p in others if (p / "runtime").is_dir()), others[0]).name
     for stage in ("rustv0", "rustv1"):
         with tempfile.TemporaryDirectory(prefix="rustv reuse ") as td:
-            exercise(sdk, stage, Path(td), host, other)
+            exercise(sdk, stage, Path(td), primary, other, primary == host)

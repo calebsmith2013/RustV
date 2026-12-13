@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Prepare native linker inputs once. Application builds never run Zig."""
 
+import json
 import os
 from pathlib import Path
 import re
@@ -35,12 +36,14 @@ def runtime_inputs(cache, trace, windows):
     paths = {}
     required = ((WINDOWS_START | {name + ".lib" for name in WINDOWS_LIBS}) if windows else
                 (LINUX_START | {"lib" + name + ".so" for name in LINUX_LIBS}))
-    for key, file in re.findall(r'[/\\]o[/\\]([a-fA-F0-9]{32})[/\\]([a-zA-Z0-9._+-]+)', link):
+    root = re.escape(cache.as_posix().rstrip("/"))
+    pattern = rf'(?:\s|"){root}/o/([a-fA-F0-9]{{32}})/([a-zA-Z0-9._+-]+)(?=["\s]|$)'
+    for key, file in re.findall(pattern, link.replace("\\", "/")):
         name = file if windows else re.sub(r"(\.so)(?:\.\d+)+$", r"\1", file)
         if name not in required and not (windows and re.fullmatch(r"api-ms-win-crt-[\w-]+\.lib", name)):
             continue
         path = cache / "o" / key / file
-        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(cache.resolve()):
+        if path.is_symlink() or not path.is_file() or path.resolve() != path:
             raise RuntimeError(f"invalid Zig runtime input for {name}")
         if paths.setdefault(name, path) != path:
             raise RuntimeError(f"conflicting runtime inputs for {name}")
@@ -55,14 +58,34 @@ def runtime_inputs(cache, trace, windows):
     return paths
 
 
+def install_notices(sdk, targets):
+    """Retain the nearby component notices when copying Zig-generated files."""
+    if all(t.endswith("-apple-darwin") for t in targets):
+        return
+    zig = os.environ.get("ZIG", "zig")
+    details = json.loads(subprocess.check_output([zig, "env"]))
+    lib = Path(details["lib_dir"]).resolve()
+    notices = sdk / "runtime-notices"
+    notices.mkdir()
+    sources = {"zig.txt": lib.parent / "LICENSE", "libunwind.txt": lib / "libunwind/LICENSE.TXT"}
+    if any("-linux-" in t for t in targets):
+        sources["glibc.txt"] = lib / "libc/glibc/LICENSES"
+    if any("-windows-" in t for t in targets):
+        sources["mingw.txt"] = lib / "libc/mingw/COPYING"
+    for dest, source in sources.items():
+        if source.is_file():
+            shutil.copy2(source, notices / dest)
+    (notices / "zig-version.txt").write_text(details["version"] + "\n", encoding="utf-8")
+
+
 def install(pack, target, work, build, source):
     windows = "-windows-" in target
     dest = pack / "runtime"
-    dest.mkdir()
     if target.endswith("-apple-darwin"):
         # Rust's Mach-O linker uses the external Apple SDK directly.
         return
-    cache = Path(os.environ.get("ZIG_GLOBAL_CACHE_DIR", build / "zig-runtime")).absolute()
+    dest.mkdir()
+    cache = Path(os.environ.get("ZIG_GLOBAL_CACHE_DIR", build / "zig-runtime")).resolve()
     cache.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(cache))
     probe = work / "probe.c"

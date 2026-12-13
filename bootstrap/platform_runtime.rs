@@ -33,17 +33,16 @@ pub fn configure(backend: &mut Command, pack: &Path, target: &str) -> Result<boo
     if !manifest.lines().any(|line| line == "prebuilt-runtime") {
         return Ok(false);
     }
-    let rust = env::current_exe()
-        .map_err(|e| e.to_string())?
+    let rust = super::driver_path()?
         .with_file_name("toolchain")
         .join("rust");
     let linker = lld(&rust);
     require(&linker)?;
     let runtime = pack.join("runtime");
-    if !runtime.is_dir() {
+    let darwin = target.ends_with("-apple-darwin");
+    if !darwin && !runtime.is_dir() {
         return Err(format!("missing platform runtime for {target}"));
     }
-    let darwin = target.ends_with("-apple-darwin");
     let mut executable = linker.clone();
     if !darwin {
         backend.arg("-L").arg(option("native=", &runtime));

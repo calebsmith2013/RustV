@@ -23,7 +23,7 @@ def check_pack(pack):
         if path.startswith("runtime/"):
             tracked[path] = digest
     actual = {p.relative_to(pack).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-              for p in (pack / "runtime").iterdir()}
+              for p in pack.glob("runtime/*")}
     assert tracked == actual
     if "linux" in target:
         assert "runtime/Scrt1.o" in actual and "runtime/libc.so" in actual
@@ -38,6 +38,8 @@ def exercise(sdk, work):
     else:
         info = dict([check_pack(sdk)])
     assert info and not (sdk / "toolchain/zig").exists()
+    if any(not t.endswith("-apple-darwin") for t in info):
+        assert (sdk / "runtime-notices/zig-version.txt").read_text(encoding="utf-8").strip()
     env = dict(os.environ, PATH="", CARGO_HOME=str(work / "no-cargo"),
                CARGO_NET_OFFLINE="true", ZIG=str(work / "no-zig"),
                ZIG_GLOBAL_CACHE_DIR=str(work / "zig-cache"))
@@ -51,6 +53,10 @@ def exercise(sdk, work):
     for stage in ("rustv0", "rustv1"):
         out = work / (stage + " targets")
         driver = sdk / (stage + SUFFIX)
+        if sys.platform == "darwin":
+            shortcut = work / (stage + " shortcut")
+            shortcut.symlink_to(driver)
+            driver = shortcut
         for name in ("byte_runs", "regex_time"):
             subprocess.run([driver, "build", "--all-targets", "--out-dir", out,
                             ROOT / "tests" / (name + ".rv"), "-o", name],

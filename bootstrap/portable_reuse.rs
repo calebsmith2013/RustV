@@ -211,7 +211,9 @@ impl Cache {
         field(&mut hash, manifest.as_bytes());
         if manifest.lines().any(|line| line == "prebuilt-runtime") {
             stamp(&mut hash, &super::platform_runtime::lld(&self.sysroot)).ok()?;
-            stamp(&mut hash, &lib.join("runtime")).ok()?;
+            if !target.ends_with("-apple-darwin") {
+                stamp(&mut hash, &lib.join("runtime")).ok()?;
+            }
         }
         for file in ["VERSION", "stdlib-deps"] {
             stamp(&mut hash, &lib.join(file)).ok()?;
