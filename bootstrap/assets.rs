@@ -23,7 +23,7 @@ struct File {
     text: bool,
 }
 
-fn relative(literal: &str) -> Result<&str> {
+pub(super) fn relative(literal: &str) -> Result<&str> {
     let name = literal
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))

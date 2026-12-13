@@ -20,6 +20,10 @@ mod sdk;
 #[cfg(not(target_arch = "wasm32"))]
 mod update;
 #[cfg(not(target_arch = "wasm32"))]
+mod watch;
+#[cfg(not(target_arch = "wasm32"))]
+mod play;
+#[cfg(not(target_arch = "wasm32"))]
 mod web;
 mod parser;
 mod signatures;
@@ -601,6 +605,7 @@ fn run_args(args: Vec<std::ffi::OsString>, harness: Option<String>) -> Result<()
         targets::help();
         #[cfg(not(portable_sdk))]
         launch::help();
+        println!("\nWatch and share\n  rustv watch [check | build | test | run] [PROJECT] [--lib] [--interval MS]\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]");
         println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path]");
         println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--bench [--iterations N]]\n  rustv check [--lib] [PROJECT]\n  rustv build [-O] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
@@ -626,6 +631,9 @@ fn run_args(args: Vec<std::ffi::OsString>, harness: Option<String>) -> Result<()
         Some("doctor") => return sdk::doctor(&args[1..]),
         Some("docs") => return sdk::docs(&args[1..]),
         Some("update") => return update::run(&args[1..]),
+        Some("watch") => return watch::run(args[1..].to_vec()),
+        Some("play") => return play::run(args[1..].to_vec(), false),
+        Some("package") => return play::run(args[1..].to_vec(), true),
         _ => (),
     }
     #[cfg(not(target_arch = "wasm32"))]

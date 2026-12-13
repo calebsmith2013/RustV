@@ -14,6 +14,26 @@ For a demonstration that solves the puzzle on its own, add `--replay docs/tutori
 
 [Try Kingfisher Pond](index.html#play/kingfisher). Tap the picture or press Space to change its colors. The bird uses the same [RustV-SDL palette and scaling code](sdl.md#recolor-a-sprite) in the playground, the compiled web game and the native window.
 
+## Preview a game while you edit
+
+The 0.0.3 development SDK can play a game in a local browser using its copy of the manual. From a checkout, run `make docs` and add the absolute path to `build/` to PATH.
+
+```sh
+rustv new --lantern mygame
+cd mygame
+rustv play
+```
+
+Fly the paper lantern with the arrow keys. In `main.rv`, change `let speed = 80;` to `let speed = 150;` and save. The preview restarts with the new speed. A failed build leaves the previous page running and shows the compiler message above it. Correct the error and save again.
+
+**Inspect** shows the intervals between displayed game frames, including the average and the slowest of the last 120 samples. An interval of 16.7 ms corresponds to about 60 frames per second. The graph caps the display at 100 ms and skips gaps of a second or longer. Move the pointer over the game to read pixel coordinates and RGB color. You can pause the player and advance one frame at a time.
+
+The server listens on the local machine. It serves only the preview controls, game page and build status. `rustv play --no-open` prints the address without launching a browser. Choose a specific port with `--port 8000` or change the default 300 ms polling interval with `--interval 500`. Press Ctrl+C in the terminal to stop. Use `rustv play --once` to open one offline page without a server.
+
+To share the game, run `rustv package`. Open `.rustv/dist/mygame.html` offline, or use `rustv package -o lantern.html` for another filename. This single HTML page includes RustV source and embedded assets. Use `--controls "Arrow keys to fly"` to give players a hint. A recording is included only when you pass `--replay FILE`. Review its inputs before sharing.
+
+With the compiled web target, use `rustv play --compiled` or `rustv package --compiled` for WebAssembly. With a native engine installation, `rustv play --native` runs the application once and `rustv package --native` builds an optimized host executable. The native executable may need system libraries on the destination machine.
+
 ## Share a drawing
 
 Open [Signal Reef](index.html#play/reef). Change the receiver from `nv21` to `nv12` and press **Run**. In the Canvas tab, choose **PNG** for the 472 × 224 image or **HTML** for a copy that redraws the scene offline. The HTML file includes your source, inputs and attachments. Review them before sharing.

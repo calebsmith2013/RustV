@@ -110,6 +110,8 @@ pub(super) fn new(args: &[OsString]) -> Result<()> {
         String::new()
     };
     println!("Check with rustv1 check {project:?}");
+    println!("Play and reload in a browser with rustv play {project:?}");
+    println!("Share a single HTML file with rustv package {project:?}");
     println!("Open main.rv in the HTML playground. Add any project assets under Files.");
     println!("Export with the offline manual using rustv1 web --playground{replay} {project:?} -o game.html");
     println!("Play with the Lantern SDK using rustv1 run {project:?}");

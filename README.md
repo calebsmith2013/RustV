@@ -19,6 +19,16 @@ make compiler
 
 The development SDK provides `rustv` and keeps `rustv1` available. See [RustV projects](docs/toolchain.md#rustv-projects) for local dependencies, formatting and tests. Use [the SDK commands](docs/portable-sdk.md#manage-a-development-sdk) to open the offline manual or check for updates. Follow [0.0.3-dev changes](CHANGELOG.md) as they land.
 
+To make a game, use a development SDK with the offline manual. From a source checkout, run `make docs` and add the absolute path to `build/` to PATH first.
+
+```sh
+rustv new --lantern mygame
+cd mygame
+rustv play
+```
+
+Edit `main.rv` and save to reload the game. Choose **Inspect** to check frame timing and sample colors. Press Ctrl+C in the terminal, then run `rustv package` to create `.rustv/dist/mygame.html`. [Lantern preview and packaging](docs/lantern-web.md#preview-a-game-while-you-edit)
+
 ## Install RustV with one command
 
 **One command installs the RustV compiler and portable SDK**, including Lantern core, the offline manual and playground, SQLite, loopback HTTP and host metrics. The installer selects the x86-64 or ARM64 download for your system and checks it against the release's `SHA256SUMS`.

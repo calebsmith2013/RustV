@@ -10,6 +10,8 @@
 - Format sources and tests with `rustv fmt`. Use `--stdout` for a single-file preview or `--check` in CI. Formatting leaves local dependencies untouched.
 - Discover and run tests with `rustv test`, select cases with `--filter` and time benchmarks with `--bench`. New library projects include a test. [std test](docs/api/test.md) provides assertions for native and browser programs and fixture readers for native suites.
 - [Manage the local SDK](docs/portable-sdk.md#manage-a-development-sdk) with `rustv doctor`, `rustv docs` and `rustv update`. Check for a newer stable release, install a selected version or verify an offline archive before switching kits.
+- [Play and inspect a Lantern game](docs/lantern-web.md#preview-a-game-while-you-edit) with `rustv play`. Saving sources or embedded assets reloads the game. View frame timing and sample pixel colors, then run `rustv package` to share one offline HTML file.
+- Repeat checks, builds, tests or runs after project edits with `rustv watch`. The watcher follows manifests, local dependencies and fixture changes.
 
 ### Changed
 

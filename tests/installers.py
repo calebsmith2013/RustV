@@ -182,6 +182,12 @@ def exercise(dist, target):
         subprocess.run([driver, "web", "--playground", "song", "-o", "song.html"],
                        cwd=work, check=True, timeout=180)
         assert (work / "song.html").stat().st_size > 100_000
+        subprocess.run([primary, "play", "--once", "--no-open", "song"], cwd=work,
+                       check=True, timeout=180)
+        subprocess.run([primary, "package"], cwd=work / "song", check=True, timeout=180)
+        for folder in ("build", "dist"):
+            generated = work / "song/.rustv" / folder / "song.html"
+            assert generated.read_bytes() == (work / "song.html").read_bytes()
         library = work / ("glide.lib" if windows else "glide.a")
         subprocess.run([driver, "build-lib", ROOT / "examples/embedded/glide.rv", "-o", library],
                        cwd=work, check=True, timeout=180)

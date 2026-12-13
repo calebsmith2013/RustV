@@ -21,3 +21,9 @@ After `make docs`, use `python3 tests/playground_export.py` for CLI export parit
 `bootstrap/sdk.rs` locates the offline manual for both `docs` and playground export. `doctor` uses a temporary RustV source to verify the compiler, library and linker work together. `bootstrap/update.rs` reads the official release tag, compares numeric versions and runs the platform installer embedded at build time. Keep the two installers and the updater's version selection consistent. A bare update never downgrades a development SDK.
 
 Run `python3 tests/sdk_commands.py build/rustv1`. To check actual installation and recovery after a bad checksum in a temporary prefix, pass the distribution directory as the second argument and set `RUSTV_TEST_RELEASE` if its version differs from the checkout.
+
+## Watching and playing
+
+`bootstrap/watch.rs` watches the resolved project graph and literal embedded asset paths. Recompute the graph on changes, retaining the last watch list if a manifest is invalid. `bootstrap/play.rs` serves a loopback preview with fixed routes. The preview shell in `web/preview.html` reloads the last successful player on a new build and samples frame presentation intervals. Keep networking out of exported HTML. Preview failures must leave the last good page intact.
+
+Run `python3 tests/watch.py build/rustv1` and `node tests/play_browser.cjs build/rustv1`. The latter starts and stops its own server and checks desktop Chromium and narrow-screen Firefox. The native window and compiled web options use the corresponding installed engines.

@@ -8,6 +8,8 @@ Use the [color and palette guide](color.md) to turn HTML colors into frame pixel
 
 ## Start a game
 
+With the 0.0.3 development SDK and its offline manual, run `rustv new --lantern sky` followed by `rustv play sky`. Save a change to restart the browser preview. [Inspect a frame or package the game](lantern-web.md#preview-a-game-while-you-edit).
+
 [Draw your first sketch](lantern-sketch.md) with one callback, [paint a kitten](index.html#play/stack), [map a garden](lantern-sketch.md#map-a-garden) or choose a starter with `rustv1 new --lantern --list`. The command `rustv1 new --lantern --template sketch night` creates [Star Spiral](index.html#play/stars) in `night/main.rv`.
 
 [Fly a paper lantern](index.html#play/glow) with the keyboard, stick or a finger. The same program is the starter in the Lantern SDK. With the SDK directory on your `PATH`, run these commands.

@@ -316,8 +316,12 @@ impl Project {
     }
 
     pub(super) fn out(&self, ext: &str) -> Result<PathBuf> {
+        self.artifact("build", ext)
+    }
+
+    pub(super) fn artifact(&self, folder: &str, ext: &str) -> Result<PathBuf> {
         let mut dir = self.root.clone();
-        for part in [".rustv", "build"] {
+        for part in [".rustv", folder] {
             dir.push(part);
             if let Err(e) = fs::create_dir(&dir) {
                 if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
