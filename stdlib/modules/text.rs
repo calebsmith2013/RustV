@@ -214,6 +214,14 @@ pub async fn rv_strip_suffix(value: String, suffix: String) -> Option<String> {
 pub async fn rv_parse_u64(value: String) -> Option<u64> {
     value.parse().ok()
 }
+/// Parse directly at the requested precision. Reject overflow and IEEE
+/// non-finite spellings so the result can be serialized as a JSON number.
+pub async fn rv_parse_f32(value: String) -> Option<f32> {
+    value.parse::<f32>().ok().filter(|n| n.is_finite())
+}
+pub async fn rv_parse_f64(value: String) -> Option<f64> {
+    value.parse::<f64>().ok().filter(|n| n.is_finite())
+}
 pub async fn rv_strip_edges(
     value: String,
     prefix: String,

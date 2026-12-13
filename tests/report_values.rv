@@ -34,5 +34,15 @@ fn main() -> int {
     if math.fixed64(1.25f64, 1) != some("1.2") || math.fixed64(2.0f64, 3) != some("2.000")
         || math.fixed64(3.5f64, 0) != some("4") || math.fixed64(7.0f64, 19) != none()
         || math.fixed64(math.ln64(0.0f64), 2) != none() { return 10; }
+    if text.parse_f32("1.125") != some(1.125) || text.parse_f64(".5e1") != some(5.0f64)
+        || text.parse_f32("3.5e38") != none() || text.parse_f64("3.5e38") == none() {
+        return 11;
+    }
+    for bad in ["", "2.5 ", " 1", "NaN", "+inf", "-Infinity", "1e500", "12KiB"] {
+        if text.parse_f64(bad) != none() || text.parse_f32(bad) != none() { return 12; }
+    }
+    if math.truncate_u64(2.99f64) != some(2) || math.truncate_u64(0.0f64 - 0.1f64) != none()
+        || math.truncate_u64(18446744073709551616.0f64) != none()
+        || math.truncate_u64(math.ln64(0.0f64)) != none() { return 13; }
     return 0;
 }

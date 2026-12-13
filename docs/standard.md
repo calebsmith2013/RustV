@@ -86,6 +86,13 @@ Nodes expose the grammar's `kind`, optional `field`, and one-based `start_line` 
 
 ## Text, bytes and native paths
 
+`text.parse_f32(value)` and `text.parse_f64(value)` parse finite decimal
+numbers, including exponents, at the requested precision. Surrounding
+whitespace, overflow to infinity and nonfinite values return `none()`.
+For elapsed seconds or fractional unit conversions use
+`math.truncate_u64(value)`. This checks the double is in [0, 2⁶⁴) before
+discarding fractional units. Use `math.integer` for exact conversions.
+
 `math.fixed64(value, places)` returns optional decimal text for a finite
 `f64` with exactly 0 through 18 fractional digits. The decimal separator
 is a period and halfway values round to even. Nonfinite values and larger

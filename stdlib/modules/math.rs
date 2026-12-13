@@ -19,6 +19,15 @@ pub async fn rv_integer(value: f64) -> Option<u64> {
     }
 }
 
+/// Discard fractional units only after checking the original value.
+pub async fn rv_truncate_u64(value: f64) -> Option<u64> {
+    if (0.0..18_446_744_073_709_551_616.0).contains(&value) {
+        Some(value as u64)
+    } else {
+        None
+    }
+}
+
 /// Format a finite double with a bounded number of fractional digits.
 pub async fn rv_fixed64(value: f64, places: u64) -> Option<String> {
     if !value.is_finite() || places > 18 {
