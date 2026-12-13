@@ -123,6 +123,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`parquet` · Export typed Parquet files](api/parquet.md)
 - [`regex` · Find and replace patterns](api/regex.md)
 - [`sqlite` · Query a read-only database snapshot](api/sqlite.md)
+- [`sqlite_store` · Commit a batch of SQLite changes](api/sqlite_store.md)
 - [`stats` · Summarize measurements and count values](api/stats.md)
 - [`syntax` · Inspect source code with syntax trees](api/syntax.md)
 - [`text` · Search and format Unicode text](api/text.md)

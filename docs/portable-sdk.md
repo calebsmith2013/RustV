@@ -80,6 +80,10 @@ use the same dependency versions. Applications import them with
 python3 tools/build_portable_sdk.py --package sqlite --package host_metrics --package local_http --output build/viewer-sdk
 ```
 
+Add `--package sqlite_store` for [checked SQLite transactions](api/sqlite_store.md).
+The development workspace includes this binding. The 0.0.2 archives
+include only the read package.
+
 ## Use another target
 
 Install the target's Rust standard library and C toolchain first. For

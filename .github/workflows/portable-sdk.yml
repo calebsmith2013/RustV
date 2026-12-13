@@ -89,7 +89,7 @@ jobs:
           rustc -vV
       - name: Build from the locked source mirror
         if: env.SELECTED == 'true'
-        run: python tools/build_portable_sdk.py --embed-tools --embed-cargo --package sqlite --package local_http --package host_metrics --output build/kit
+        run: python tools/build_portable_sdk.py --embed-tools --embed-cargo --package sqlite --package sqlite_store --package local_http --package host_metrics --output build/kit
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: env.SELECTED == 'true'
         with:

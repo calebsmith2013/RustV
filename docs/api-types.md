@@ -602,6 +602,14 @@ The load averages over the past one, five and fifteen minutes are `f64 one`, `f6
 
 A [read-only query result](api/sqlite.md) and the header values read in the same transaction. Check `int application_id` and `int user_version` before interpreting `list<json.Value> rows`. Each row is an object keyed by the result column names.
 
+### `sqlite_store.Change`
+
+One [parameterized change](api/sqlite_store.md) and its required number of affected rows. Create it with `sqlite_store.change`.
+
+### `sqlite_store.Receipt`
+
+The result of a [committed batch](api/sqlite_store.md). The fields `list<int> changes` and `list<json.Value> last_insert_ids` record the direct row counts and SQLite last insert IDs after each change. Use an ID only for an insert known to create a row in a rowid table. The field `int total_changes` also counts foreign key cascades.
+
 ### `local_http.Listener`
 
 A handle to a [loopback listener](api/local_http.md). Its `int port` contains the bound port, including when the program requested an automatic assignment.

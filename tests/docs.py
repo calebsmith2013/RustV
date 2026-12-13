@@ -135,6 +135,11 @@ for name in ("host_metrics.memory", "host_metrics.cpu", "local_http.listen", "lo
     assert not item["browser"] and item["platform"] == "sdk"
 assert manual["apiFields"]["host_metrics.Memory"]["swap_available"] == "option<int>"
 assert manual["apiFields"]["sqlite.Snapshot"]["rows"] == "list<json.Value>"
+for name in ("change", "create", "apply"):
+    item = api["sqlite_store." + name]
+    assert item["platform"] == "sdk" and item["statement"] == "use sdk sqlite_store;"
+    assert bool(item.get("awaitRust")) == (name != "change")
+assert manual["apiFields"]["sqlite_store.Receipt"]["last_insert_ids"] == "list<json.Value>"
 assert api["toml.get_json"]["returns"] == "result<option<text>>"
 assert api["lantern.action"]["types"] == ["lantern.Input", "list<text>"]
 assert api["lantern.action"]["returns"] == "result<lantern.Button>"

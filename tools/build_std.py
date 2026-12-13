@@ -101,7 +101,7 @@ for line in subprocess.check_output(command, text=True, env=env).splitlines():
                     and host_features[target].issubset(event["features"])):
                 if host_artifacts.setdefault(target, file.name) != file.name:
                     raise RuntimeError(f"ambiguous native host library {target}")
-            if target in {"gitbox_storage", "sqlite", "local_http", "host_metrics"} and file.suffix == ".rlib":
+            if target in {"gitbox_storage", "sqlite", "sqlite_store", "local_http", "host_metrics"} and file.suffix == ".rlib":
                 dest = build / "packages" / f"lib{target}.rlib"
                 dest.parent.mkdir(exist_ok=True)
                 install_library(file, dest)

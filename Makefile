@@ -125,7 +125,7 @@ build/sdl_slices.rs: $(SDL_KERNELS) $(SDL_SUPPORT) build/rustv0
 	python3 tools/rustv_sdl.py
 	build/rustv0 emit-sync --slices $(SDL_KERNELS) -o $@
 
-SDK_PACKAGES := build/packages/libgitbox_storage.rlib build/packages/gitbox_storage.sha256 build/packages/libsqlite.rlib \
+SDK_PACKAGES := build/packages/libgitbox_storage.rlib build/packages/gitbox_storage.sha256 build/packages/libsqlite.rlib build/packages/libsqlite_store.rlib \
 	build/packages/liblocal_http.rlib build/packages/libhost_metrics.rlib
 HOST_MANIFEST := build/packages/host-libraries.txt
 HOST_RLIBS = $(addprefix build/stdlib-deps/,$(filter %.rlib,$(file <$(HOST_MANIFEST))))
@@ -394,6 +394,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/vendor_sources.py
 	python3 tests/standard.py
 	python3 tests/sqlite_snapshot.py build/rustv0 build/rustv1
+	python3 tests/sqlite_store.py build/rustv0 build/rustv1
 	python3 tests/local_http.py build/rustv0 build/rustv1
 	cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p host_metrics
 	@set -e; for stage in 0 1 2; do \

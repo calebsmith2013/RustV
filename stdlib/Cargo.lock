@@ -3802,6 +3802,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sqlite_store"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "rustv_std",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

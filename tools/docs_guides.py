@@ -12,7 +12,7 @@ GROUPS = {
     "Language and tasks": ["core", "error", "grid", "history", "log", "math", "option", "random", "result",
                            "seq", "task", "test", "time", "tween"],
     "Text and data": ["bytes", "csv", "editing", "encoding", "hash", "ids", "json", "parquet",
-                      "regex", "sqlite", "stats", "syntax", "text", "toml", "uuid", "xml"],
+                      "regex", "sqlite", "sqlite_store", "stats", "syntax", "text", "toml", "uuid", "xml"],
     "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "terminal"],
     "Network and repositories": ["git", "http", "lfs", "local_http", "url"],
     "Graphics and sound": ["audio", "color", "engine", "geo", "lantern", "music", "pcm", "qr", "raster", "resample", "sdl", "wav"],
