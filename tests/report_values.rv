@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use std text;
+use std url;
+
+fn main() -> int {
+    if math.integer(0.0f64) != some(0) || math.integer(math.round64(94.5f64)) != some(95) {
+        return 1;
+    }
+    if math.integer(1.5f64) != none() || math.integer(0.0f64 - 1.0f64) != none()
+        || math.integer(math.ln64(0.0f64)) != none()
+        || math.integer(math.sqrt64(0.0f64 - 1.0f64)) != none() {
+        return 2;
+    }
+    if math.integer(18446744073709549568.0f64) != some(18446744073709549568)
+        || math.integer(18446744073709551616.0f64) != none() {
+        return 3;
+    }
+    if text.escape_html("fish & <'chips'> \"café\"") != "fish &amp; &lt;&#39;chips&#39;&gt; &quot;café&quot;"
+        || text.escape_html("🌲") != "🌲" || text.escape_html("&lt;") != "&amp;lt;" {
+        return 4;
+    }
+    if let some(ip) = url.ip("192.0.2.10") {
+        if ip.version != 4 || ip.text != "192.0.2.10" || ip.octets != hex"c000020a" { return 5; }
+    } else { return 6; }
+    if let some(ip) = url.ip("2001:0DB8:0:0:0:0:0:1") {
+        if ip.version != 6 || ip.text != "2001:db8::1" || ip.octets != hex"20010db8000000000000000000000001" {
+            return 7;
+        }
+    } else { return 8; }
+    for bad in ["", "localhost", "192.0.2.1:12", "192.0.2.01", "[::1]", "::1%1", " 127.0.0.1"] {
+        if let some(ip) = url.ip(bad) { return 9; }
+    }
+    return 0;
+}

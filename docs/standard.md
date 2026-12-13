@@ -19,7 +19,7 @@ The compatibility boundary is the RustV spelling, value types, error behavior an
 | `regex` | `compile(pattern)` returns `result<regex.Pattern>`. Reuse the compiled pattern with `is_match(pattern, text)`, `find(pattern, text)` or `captures(pattern, text)`. Matching searches anywhere unless the pattern has anchors. `find` returns the first matching substring as optional text. `captures` returns an optional list of optional strings for the first match. Index zero holds the whole match. An unmatched group yields `none()` and a group that matched zero characters yields `some("")`. |
 | `encoding` | `bytes(text)` encodes UTF-8. `text(bytes)` decodes it fallibly. `base64`, `decode64` and `sha256` operate on bytes. Hashes are lowercase hexadecimal. `hex(bytes)` writes two lowercase digits for each byte. `hex_int(value)` writes an unsigned integer in lowercase hexadecimal without padding or a prefix. `unhex(text)` decodes hexadecimal input. `open_aes256_gcm(key, nonce, sealed, associated_data)` authenticates and decrypts a message with a 32-byte key, a 12-byte nonce and a 16-byte tag appended to the ciphertext. |
 | `bytes` | Immutable byte buffers support length, indexed and ranged reads, UTF-8 validation and searches by literal or byte set. |
-| `math` | `real(n)` converts an unsigned integer to `f64`. `log2_64(x)` and `ln64(x)` compute the base-two and natural logarithms of an `f64`. Both return negative infinity for zero and NaN for negative inputs. |
+| `math` | `real(n)` converts an unsigned integer to `f64`. `integer(x)` returns an `option<int>` for integral values in [0, 2⁶⁴). Negative, fractional, infinite and NaN values return `none()`. Use `integer(round64(x))` for explicit rounding. `log2_64(x)` and `ln64(x)` return negative infinity for zero and NaN for negative inputs. |
 | `wav` | `info(path)` returns channels, rate, frames and bits. `read_pcm16(path)` returns interleaved normalized floats. `encode_pcm16(rate, channels, samples)` returns WAV bytes, with samples scaled to signed 16-bit PCM. Read and encode are fallible. |
 | `audio` | `play_wav(path)` opens the default audio output and waits for playback. File, decode and device errors return to the caller. |
 
@@ -85,6 +85,16 @@ Collection copies preserve their values across updates. [Language guide](languag
 Nodes expose the grammar's `kind`, optional `field`, and one-based `start_line` and `end_line`. A node's half-open preorder range runs from `index` up to `after`. Gitbox uses these intervals to attach parsed calls and definitions to their enclosing declarations. [Gitbox syntax analysis](../ports/gitbox/mcp_index_syntax.rv)
 
 ## Text, bytes and native paths
+
+`text.escape_html(value)` escapes ampersands, angle brackets and both
+quotes for HTML text nodes and quoted attributes. Use it on plain text
+once. Script, style and URL contexts require their own handling.
+
+`url.ip(value)` parses a bare IPv4 or IPv6 literal into `option<url.Ip>`
+without resolving a name. The fields are `text` (canonical spelling),
+`version` (4 or 6) and `octets` (4 or 16 bytes in network order).
+Sort by version and then by octets for numeric address order. Whitespace,
+ports, bracketed IPv6 URL hosts and zone identifiers are rejected.
 
 Gitbox validates digest text, recognizes file signatures in arbitrary bytes and builds sidecar names from native paths. [Imported export helpers](../ports/gitbox/imported_export.rv) · [Manifest path helper](../ports/gitbox/export_manifest.rv)
 
