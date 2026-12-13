@@ -39,6 +39,10 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
                 member.name = "engines/" + name
                 if member.islnk():
                     member.linkname = "engines/" + member.linkname.removeprefix("./")
+                # Existing PAX names override the relocated paths for long or
+                # non-ASCII entries. Let tarfile regenerate them on output.
+                member.pax_headers.pop("path", None)
+                member.pax_headers.pop("linkpath", None)
                 # SDK installs are unprivileged and mounted read-only inside the sandbox.
                 member.mode &= 0o1777
                 out.addfile(member, data)

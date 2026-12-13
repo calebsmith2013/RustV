@@ -13,6 +13,10 @@ tests = Path(__file__).resolve().parent
 with tempfile.TemporaryDirectory(prefix="rustv-sdk-release-") as temp:
     sdk = Path(temp)
     subprocess.run(["tar", "-xzf", archive, "-C", sdk], check=True)
+    # Long paths and non-ASCII names from the image must also stay under engines/.
+    engine_roots = {entry.name for entry in (sdk / "engines").iterdir()}
+    misplaced = {entry.name for entry in sdk.iterdir()} & engine_roots
+    assert not misplaced, f"Engine paths extracted at the SDK root: {sorted(misplaced)}"
     assert (sdk / "LICENSE").read_bytes() == (tests.parent / "LICENSE").read_bytes()
     sources = tests.parent / "ports/gitbox"
     shipped = sdk / "ports/gitbox"
