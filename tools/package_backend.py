@@ -34,7 +34,8 @@ compat_files = [compat / name for name in ("Cargo.toml", "Cargo.lock", "README.m
 compat_files.extend((compat / "src").glob("*.rs"))
 compat_files.extend((compat / "tests").glob("*.rs"))
 for source in [*compat_files, *port.glob("*.rv"), *(port/"examples").glob("*.rv"), *(source for source in (port/"gui").rglob("*") if source.is_file()), *(port/"storage").glob("*.rs"), *(port/"storage").glob("*.rv"), port/"LICENSE",
-               root/"stdlib/packages/gitbox_storage/Cargo.toml"]:
+               root/"stdlib/packages/gitbox_storage/Cargo.toml",
+               root/"stdlib/packages/sqlite/Cargo.toml", root/"stdlib/packages/sqlite/lib.rs"]:
     files[str(source.relative_to(root))] = source
 files["rustv1"] = build / "rustv-linux-driver"
 files["backend/lib/librustv_sdk.so"] = build / "librustv_sdk.so"
