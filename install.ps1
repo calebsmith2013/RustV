@@ -10,7 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$Version = '0.0.2'
+$Version = if ($From) { '0.0.3-dev' } else { '0.0.2' }
 $Base = "https://github.com/ktheindifferent/RustV/releases/download/v$Version"
 if ($env:OS -ne 'Windows_NT') { throw 'Use install.sh on Linux or macOS.' }
 

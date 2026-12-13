@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Exercise the public CLI with explicit, discovered and local-dependency projects."""
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+driver = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "build/rustv").resolve()
+
+with tempfile.TemporaryDirectory(prefix="RustV projects ") as tmp:
+    work = Path(tmp)
+
+    def run(*args, cwd=work, error=None):
+        result = subprocess.run([driver, *args], cwd=cwd, capture_output=True, text=True, timeout=120)
+        if error is None:
+            assert result.returncode == 0, (args, result)
+        else:
+            assert result.returncode and error in result.stderr, (args, error, result)
+        return result.stdout.strip()
+
+    root = work / "tea room"
+    run("new", root)
+    manifest = root / "RustV.toml"
+    original = manifest.read_text()
+    assert 'name = "tea_room"' in original
+    assert run("run", cwd=root) == "Hello, RustV!"
+    run("new", root, error="cannot create")
+    assert manifest.read_text() == original
+    app = root / "main.rv"
+    app.write_text('fn main() { print(int_text(score(20))); }\n')
+    helper = root / "points.rv"
+    helper.write_text("fn score(int n) -> int { return n * 2; }\n")
+    for file in ["broken_test.rv", ".ignore.rv", "broken.test.rv"]:
+        (root / file).write_text("invalid")
+    run("check", app, error="score")
+    run("check", app, helper)
+    run("check", root)
+    run("check", manifest)
+    listing = run("sources", root)
+    assert "entry " in listing and "points.rv" in listing and "broken" not in listing
+    assert run("run", root) == "40"
+    run("build", cwd=root)
+    binary = root / ".rustv/build" / ("tea_room.exe" if os.name == "nt" else "tea_room")
+    assert subprocess.check_output([binary], text=True).strip() == "40"
+    run("build", root, "-o", manifest, error="aliases")
+    assert manifest.read_text() == original
+    run("build", root, "-o", helper, error="aliases")
+    assert "fn score" in helper.read_text()
+    run("new", "--lib", "counter")
+    dep = work / "counter/lib.rv"
+    run("check", "--lib", dep.parent)
+    manifest.write_text(original + '\nsources = ["points.rv"]\n[dependencies]\n'
+                        'counter = {path = "../counter"}\n')
+    (root / "old.rv").write_text("invalid")
+    helper.write_text("fn score(int n) -> int { return double(n) + 2; }\n")
+    assert "dependency " in run("sources", root)
+    sub = root / "nested"
+    sub.mkdir()
+    assert run("run", cwd=sub) == "42"
+    (work / "counter/RustV.toml").write_text('[dependencies]\nback = "../tea room"\n')
+    run("check", root, error="cycle")
+    for value, error in [
+        ('name = "bad"', "duplicate"),
+        ('entry = "../counter/lib.rv"', "relative"),
+        ('sorces = []', "unknown package key"),
+        ('sources = ["not-found.rv"]', "not-found.rv"),
+        ('[dependencies]\nabsent = "missing"', "absent"),
+        ('[dependencies]\ninvalid = { git = "example" }', "dependency key"),
+    ]:
+        manifest.write_text(original + value + "\n")
+        run("check", root, error=error)
+    single = work / "plain"
+    single.mkdir()
+    (single / "main.rv").write_text('fn main() { print(tag()); }')
+    (single / "helper.rv").write_text('fn tag() -> text { return "ready"; }')
+    if os.name != "nt":
+        (single / "ignore.rv").symlink_to(root / "old.rv")
+    assert run("run", single) == "ready"
+    run("new", "--lantern", "--template", "garden", "song")
+    game = work / "song/main.rv"
+    original_game = game.read_text()
+    head = "fn main() -> result<unit> {"
+    assert head in original_game
+    game.write_text(original_game.replace(head, head + "\n    let points = score(21);"))
+    (game.parent / "score.rv").write_text("fn score(int n) -> int { return n * 2; }\n")
+    run("check", game.parent)
+    run("check", cwd=game.parent)
+    print("Project commands passed discovery, default paths, manifests, local dependencies, cycles and output protection.")

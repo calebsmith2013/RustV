@@ -1,5 +1,37 @@
 # Native toolchain and Rust interoperability
 
+## RustV projects
+
+In 0.0.3-dev, `rustv new garden` creates `RustV.toml` and `main.rv`. Choose `rustv new --lib music` for a library with `lib.rv` or `rustv new --lantern --template garden song` for a game. The commands below use a development SDK on PATH. From a checkout, build with `make compiler` and add its `build` directory to PATH.
+
+```sh
+rustv new concert
+cd concert
+rustv sources
+rustv check
+rustv run
+rustv build
+```
+
+The executable goes in `.rustv/build/`. Pass `-o FILE` to choose another location. Add a second function in a sibling `.rv` file and call it from `main.rv`. Inside a project, commands can use the current directory. A subdirectory can find its enclosing manifest. From elsewhere, pass the project directory or `RustV.toml` as the input. Use `rustv check --lib` to check a library.
+
+Without an explicit entry, RustV looks for `main.rv`, `src/main.rv`, `lib.rv` or `src/lib.rv`, in that order. It includes ordinary `.rv` files beside the entry, skipping hidden files, symlinks, `*_test.rv` and `*.test.rv`. Run `rustv sources` before sharing a project. An explicit file list such as `rustv check main.rv helpers.rv` continues to mean exactly those files.
+
+To select sources yourself, edit `RustV.toml`. For example, this package uses an entry point in `src`, one additional source and a local dependency.
+
+```toml
+[package]
+name = "concert"
+version = "0.1.0"
+entry = "src/main.rv"
+sources = ["src/score.rv"]
+
+[dependencies]
+music = { path = "../music" }
+```
+
+Paths start at the manifest directory. Listing `sources` switches off sibling discovery. The entry is always included, even with `sources = []`. A dependency points to a local library directory or a single `.rv` file. RustV follows nested dependencies, shares duplicate sources, and reports cycles and conflicting paths. It does not download packages or run build scripts to discover source files. The separate [Cargo migration workflow](native-projects.md) uses `[workspace]` and `rustv project`.
+
 ## Application builds
 
 `make compiler` builds the Rust seed, the compiler components written in RustV, and the host's standard libraries. Cargo uses the workspace lockfile under `stdlib/`. The Linux build needs GNU Make 4.3+, Git, Python 3.11+, rustc and Cargo from the same toolchain, a C compiler, an archiver, pkg-config, libc, OpenSSL and ALSA development files.
