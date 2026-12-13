@@ -12,6 +12,7 @@
 - [Manage the local SDK](docs/portable-sdk.md#manage-a-development-sdk) with `rustv doctor`, `rustv docs` and `rustv update`. Check for a newer stable release, install a selected version or verify an offline archive before switching kits.
 - [Play and inspect a Lantern game](docs/lantern-web.md#preview-a-game-while-you-edit) with `rustv play`. Saving sources or embedded assets reloads the game. View frame timing and sample pixel colors, then run `rustv package` to share one offline HTML file.
 - Repeat checks, builds, tests or runs after project edits with `rustv watch`. The watcher follows manifests, local dependencies and fixture changes.
+- Split a project into [local modules](docs/language.md#local-modules) with private helpers, `pub` declarations and per-file aliases. Native and browser programs resolve the same names. Existing files without a module keep the shared namespace.
 
 ### Changed
 

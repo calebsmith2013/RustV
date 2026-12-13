@@ -11,6 +11,8 @@ function callResolver(source, entries) {
     const program = source.replace(/\/\/[^\n]*|"(?:\\.|[^"\\\n])*"?/g, raw => " ".repeat(raw.length));
     const local = new Set(Array.from(program.matchAll(/\b(?:fn|struct|enum)\s+(\w+)/g), m => m[1]));
     const aliases = new Map();
+    for (const match of program.matchAll(/\buse\s+local\s+(\w+)(?:\s+as\s+(\w+))?\s*;/g))
+        aliases.set(match[2] || match[1], "@local");
     for (const match of program.matchAll(/\buse\s+(?:(?:std|sdk|lantern)\s+)?(\w+)\s+as\s+(\w+)\s*;/g))
         aliases.set(match[2], match[1]);
     const qualified = (prefix, name) => (aliases.get(prefix) || prefix) + "." + name;
@@ -162,7 +164,7 @@ function highlight(source, selected, links) {
         else if (text.startsWith("//")) css = "comment";
         else if (text.startsWith('"')) css = "string";
         else if (/^\d/.test(text) || /^(true|false)$/.test(text)) css = "number";
-        else if (/^(fn|return|let|const|mut|if|else|match|copy|eq|struct|use|as|std|for|in|break|continue|spawn|while|enum|pub|async|await)$/.test(text)) css = "keyword";
+        else if (/^(fn|return|let|const|mut|if|else|match|copy|eq|struct|module|use|local|as|std|for|in|break|continue|spawn|while|enum|pub|async|await)$/.test(text)) css = "keyword";
         else if (/^(int|i64|f32|f64|path|bytes|unit|bool|list|set|map|map_key_view|map_value_view|text|option|result|image)$/.test(text) || /^[A-Z]/.test(text)) css = "type";
         else if (source[end] === "(") css = "method";
         const name = resolve && resolve(token, previous);

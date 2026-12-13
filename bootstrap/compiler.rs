@@ -4,6 +4,7 @@ mod assets;
 mod constants;
 mod declarations;
 mod literals;
+mod modules;
 mod interpolation;
 include!("json.rs");
 mod diagnostics;
@@ -261,6 +262,7 @@ impl Libraries {
 }
 
 fn source_error(input: &Path, source: &str, offset: usize, message: String) -> String {
+    let message = modules::display(message);
     let prefix = &source[..offset];
     let line = 1 + prefix.bytes().filter(|&b| b == b'\n').count();
     let column = 1 + prefix.rsplit('\n').next().unwrap().chars().count();
@@ -276,9 +278,16 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
         let mut starts = Vec::new();
         let words = tokens(source, &mut starts)
             .map_err(|message| source_error(input, source, starts.last().copied().unwrap_or(0), message))?;
-        declarations.discover_callbacks(&words);
         Ok(constants::Source { words, starts })
     }).collect::<Result<Vec<_>>>()?;
+    modules::bind(&mut files).map_err(|(index, token, message)| {
+        let (input, source) = &sources[index];
+        let source = source.as_ref();
+        source_error(input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
+    })?;
+    for file in &files {
+        declarations.discover_callbacks(&file.words);
+    }
     declarations.constants = constants::fold(&mut files).map_err(|(index, token, message)| {
         let (input, source) = &sources[index];
         let source = source.as_ref();

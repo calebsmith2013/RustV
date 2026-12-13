@@ -1,0 +1,11 @@
+module night;
+
+pub const BASE = 8;
+
+fn bonus() -> int {
+    return 2;
+}
+
+pub fn score(int stops) -> int {
+    return stops * BASE + bonus();
+}

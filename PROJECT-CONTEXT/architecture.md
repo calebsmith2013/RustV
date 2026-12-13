@@ -4,7 +4,8 @@
 
 - `bootstrap/compiler.rs` is the Rust driver and seed. The Makefile builds `rustv0`, which translates `compiler/*.rv` to Rust for `rustv1`. Stage one repeats the translation for `rustv2`. The seed must remain buildable before the generated modules exist.
 - `compiler/scanner.rv`, `records.rv`, `types.rv` and `expressions.rv` handle scanning, record syntax, types, signatures and binary expressions. See `bootstrap/parser.rs` for statement and primary expression handling. `bootstrap/diagnostics.rs` maps backend locations to RustV.
-- Ordinary source files share declarations but keep their imports local. The compiler sorts inputs to keep module identities stable. `tools/rust-import/` also handles Cargo migration. Its existing `RustV.toml` workspace settings are described in [native projects](../docs/native-projects.md).
+- Ordinary source files share declarations but keep their imports local. Explicit namespaces begin with `module name;`. `bootstrap/modules.rs` binds file-local imports, checks visibility and preserves source offsets before callback discovery and constant folding. The browser interpreter receives these same tokens. Keep user-facing diagnostics and test case names readable. Exercise both paths with `python3 tests/local_modules.py build/rustv1` and `node tests/local_modules.cjs` after rebuilding the manual.
+- The compiler sorts inputs to keep module identities stable. `tools/rust-import/` also handles Cargo migration. Its existing `RustV.toml` workspace settings are described in [native projects](../docs/native-projects.md).
 
 ## Libraries and targets
 

@@ -1,0 +1,393 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Bind local namespaces before constant folding and callback discovery.
+//! All targets, including the interpreter, consume the same bound tokens.
+//! Keep the original byte offset for every surviving source word.
+use super::{constants::Source, spelling};
+use std::collections::{BTreeMap, BTreeSet};
+
+type Checked<T> = std::result::Result<T, (usize, usize, String)>;
+type Members = BTreeMap<String, bool>;
+const PREFIX: &str = "__rv_local_";
+
+#[derive(Default)]
+struct Header {
+    namespace: String,
+    imports: BTreeMap<String, (String, usize)>,
+    external: BTreeSet<String>,
+    omit: BTreeSet<usize>,
+    // A record field or variant can have the same name as a module item.
+    literal_names: BTreeSet<usize>,
+    body: usize,
+}
+
+pub(super) fn symbol(module: &str, name: &str) -> String {
+    if module.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{PREFIX}{}_{module}_{name}", module.len())
+    }
+}
+
+pub(super) fn display(message: String) -> String {
+    if !message.contains(PREFIX) {
+        return message;
+    }
+    let mut out = String::new();
+    let mut text = message.as_str();
+    while let Some((before, rest)) = text.split_once(PREFIX) {
+        out.push_str(before);
+        if let Some((length, tail)) = rest.split_once('_') {
+            if let Ok(n) = length.parse::<usize>() {
+                if let Some(name) = tail.get(..n) {
+                    if let Some(after) = tail[n..].strip_prefix('_') {
+                        out.push_str(name);
+                        out.push('.');
+                        text = after;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push_str(PREFIX);
+        text = rest;
+    }
+    out.push_str(text);
+    out
+}
+
+fn word(words: &[String], index: usize) -> &str {
+    words.get(index).map(String::as_str).unwrap_or("")
+}
+fn ident(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
+}
+fn valid(name: &str) -> bool {
+    ident(name)
+        && !matches!(
+            name,
+            "_" | "use"
+                | "local"
+                | "module"
+                | "pub"
+                | "as"
+                | "fn"
+                | "struct"
+                | "enum"
+                | "let"
+                | "mut"
+                | "return"
+                | "const"
+                | "match"
+                | "if"
+                | "else"
+                | "true"
+                | "false"
+                | "for"
+                | "in"
+                | "while"
+                | "break"
+                | "continue"
+                | "spawn"
+                | "json"
+                | "copy"
+                | "eq"
+                | "unit"
+                | "bool"
+                | "text"
+                | "int"
+                | "i64"
+                | "f32"
+                | "f64"
+                | "list"
+                | "map"
+                | "set"
+                | "option"
+                | "result"
+                | "bytes"
+                | "path"
+        )
+}
+
+fn header(words: &[String], file: usize) -> Checked<Header> {
+    let at = |n| word(words, n);
+    let mut h = Header::default();
+    let mut names = BTreeSet::new();
+    let mut i = 0;
+    if at(0) == "module" {
+        if !valid(at(1)) || at(1).len() > 96 {
+            return Err((
+                file,
+                1,
+                "expected a module name of up to 96 characters".into(),
+            ));
+        }
+        if at(2) != ";" {
+            return Err((file, 2, "expected ; after module name".into()));
+        }
+        h.namespace = at(1).to_owned();
+        h.omit.extend(0..3);
+        i = 3;
+    }
+    while at(i) == "use" {
+        let start = i;
+        let kind = at(i + 1);
+        if kind == "local" {
+            let name = at(i + 2);
+            if !valid(name) {
+                return Err((file, i + 2, "expected a local module name".into()));
+            }
+            i += 3;
+            let alias = if at(i) == "as" {
+                i += 2;
+                at(i - 1)
+            } else {
+                name
+            };
+            if !valid(alias) || alias == "lantern" || !names.insert(alias) {
+                return Err((
+                    file,
+                    i - 1,
+                    format!("duplicate or reserved module alias {alias}"),
+                ));
+            }
+            if at(i) != ";" {
+                return Err((file, i, "expected ; after local import".into()));
+            }
+            h.imports
+                .insert(alias.to_owned(), (name.to_owned(), start + 2));
+            i += 1;
+            h.omit.extend(start..i);
+        } else {
+            // Leave all non-local import syntax to the regular parser.
+            let name = if matches!(kind, "rust" | "sdk" | "std") {
+                i + 2
+            } else {
+                i + 1
+            };
+            let mut imported = vec![name];
+            i += 1;
+            while i < words.len() && at(i) != ";" {
+                if at(i) == "as" {
+                    imported.push(i + 1);
+                }
+                i += 1;
+            }
+            for pos in imported {
+                if h.imports.contains_key(at(pos)) {
+                    return Err((
+                        file,
+                        pos,
+                        format!("duplicate or reserved module alias {}", at(pos)),
+                    ));
+                }
+                names.insert(at(pos));
+                h.external.insert(at(pos).to_owned());
+            }
+            if i < words.len() {
+                i += 1;
+            }
+        }
+    }
+    h.body = i;
+    Ok(h)
+}
+
+// Protect field declarations and enum case tags without interpreting their
+// types. Nested generic arguments and callback signatures are not field names.
+fn data_names(words: &[String], start: usize, names: &mut BTreeSet<usize>) {
+    let enumeration = word(words, start) == "enum";
+    let mut depth = 0usize;
+    let mut angle = 0usize;
+    for i in start + 2..words.len() {
+        let here = word(words, i);
+        let prev = word(words, i - 1);
+        let next = word(words, i + 1);
+        match here {
+            "<" => angle += 1,
+            ">" if prev != "-" => angle = angle.saturating_sub(1),
+            "{" | "(" | "[" => depth += 1,
+            "}" | ")" | "]" => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    break;
+                }
+            }
+            ";" => break,
+            _ if angle == 0 && ident(here) => {
+                let variant = enumeration && depth == 1 && matches!(prev, "{" | ",");
+                let field = depth == if enumeration { 2 } else { 1 }
+                    && matches!(next, "," | ")" | "}")
+                    && (ident(prev) || prev == ">");
+                if variant || field {
+                    names.insert(i);
+                }
+            }
+            _ => (),
+        }
+    }
+}
+
+fn collect(words: &[String], file: usize, h: &mut Header, members: &mut Members) -> Checked<()> {
+    let mut depth = 0usize;
+    let mut public = false;
+    for i in h.body..words.len() {
+        let here = word(words, i);
+        match here {
+            "{" | "(" | "[" => depth += 1,
+            "}" | ")" | "]" => depth = depth.saturating_sub(1),
+            _ if depth != 0 => (),
+            "pub" if !public => {
+                public = true;
+                h.omit.insert(i);
+            }
+            "copy" | "eq" | "json" | "sparse" => (),
+            "fn" | "const" | "struct" | "enum" => {
+                let name = word(words, i + 1);
+                if !valid(name) {
+                    return Err((
+                        file,
+                        i + 1,
+                        format!("expected a module item name after {here}"),
+                    ));
+                }
+                if members.insert(name.to_owned(), public).is_some() {
+                    return Err((
+                        file,
+                        i + 1,
+                        format!("duplicate declaration {}.{name}", h.namespace),
+                    ));
+                }
+                public = false;
+                if here == "struct" || here == "enum" {
+                    data_names(words, i, &mut h.literal_names);
+                }
+            }
+            _ if public => {
+                return Err((
+                    file,
+                    i,
+                    "expected fn, const, struct or enum after pub".into(),
+                ))
+            }
+            _ => (),
+        }
+    }
+    if public {
+        return Err((file, words.len(), "missing declaration after pub".into()));
+    }
+    Ok(())
+}
+
+pub(super) fn bind(files: &mut [Source]) -> Checked<()> {
+    if !files.iter().any(|f| {
+        word(&f.words, 0) == "module"
+            || f.words.windows(2).any(|w| w[0] == "use" && w[1] == "local")
+    }) {
+        return Ok(());
+    }
+    let mut modules = BTreeMap::<String, Members>::new();
+    let mut headers = vec![];
+    for (file, source) in files.iter().enumerate() {
+        if let Some(token) = source.words.iter().position(|w| w.starts_with(PREFIX)) {
+            return Err((
+                file,
+                token,
+                format!("names beginning with {PREFIX} are reserved for local modules"),
+            ));
+        }
+        let mut h = header(&source.words, file)?;
+        if !h.namespace.is_empty() {
+            let members = modules.entry(h.namespace.clone()).or_default();
+            collect(&source.words, file, &mut h, members)?;
+        }
+        headers.push(h);
+    }
+    for (file, (source, h)) in files.iter_mut().zip(headers).enumerate() {
+        for (name, pos) in h.imports.values() {
+            if !modules.contains_key(name) {
+                return Err((
+                    file,
+                    *pos,
+                    spelling::unknown("local module", name, modules.keys().map(String::as_str)),
+                ));
+            }
+        }
+        let own = modules.get(&h.namespace);
+        if own.is_none() && h.imports.is_empty() {
+            continue;
+        }
+        let mut out = Source::default();
+        let mut push = |text: String, i: usize| {
+            out.words.push(text);
+            out.starts.push(source.starts[i]);
+        };
+        let at = |i| word(&source.words, i);
+        let mut i = 0;
+        let mut braces = vec![];
+        while i < source.words.len() {
+            if h.omit.contains(&i) {
+                i += 1;
+                continue;
+            }
+            let name = at(i);
+            let prev = if i > 0 { at(i - 1) } else { "" };
+            let after_path = prev == "." || i >= 2 && prev == ":" && at(i - 2) == ":";
+            if matches!(name, "{" | "(" | "[") {
+                braces.push(name == "{" && after_path);
+            }
+            if matches!(name, "}" | ")" | "]") {
+                braces.pop();
+            }
+            if i >= h.body && !after_path && !h.literal_names.contains(&i) {
+                if at(i + 1) == "." {
+                    if let Some((module, _)) = h.imports.get(name) {
+                        let member = at(i + 2);
+                        let exports = &modules[module];
+                        match exports.get(member) {
+                            None => {
+                                let options = exports
+                                    .iter()
+                                    .filter(|(_, public)| **public || *module == h.namespace)
+                                    .map(|(k, _)| k.as_str());
+                                let error = spelling::unknown(
+                                    &format!("member of module {module}"),
+                                    member,
+                                    options,
+                                );
+                                return Err((file, i + 2, error));
+                            }
+                            Some(false) if *module != h.namespace => {
+                                return Err((file,i+2,format!("{module}.{member} is private\n  = add \x60pub\x60 to its declaration to share it")));
+                            }
+                            _ => (),
+                        }
+                        push(symbol(module, member), i + 2);
+                        i += 3;
+                        continue;
+                    }
+                }
+                if own.is_some_and(|items| items.contains_key(name)) {
+                    let named = braces.last() == Some(&true) && matches!(prev, "{" | ",");
+                    // Keep named labels public. Expand shorthand to make the
+                    // field name and the local variable independent.
+                    if named && matches!(at(i + 1), "," | "}") {
+                        push(name.to_owned(), i);
+                        push(":".into(), i);
+                    }
+                    let label = named && at(i + 1) == ":" && at(i + 2) != ":";
+                    let external = at(i + 1) == "." && h.external.contains(name);
+                    if !label && !external {
+                        push(symbol(&h.namespace, name), i);
+                        i += 1;
+                        continue;
+                    }
+                }
+            }
+            push(name.to_owned(), i);
+            i += 1;
+        }
+        *source = out;
+    }
+    Ok(())
+}

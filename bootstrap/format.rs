@@ -170,22 +170,33 @@ pub(super) fn format(source: &str) -> Result<String> {
             }
         }
         let closer = matches!(word, "}" | ")" | "]");
+        let inline = word == "{"
+            && prev == "::"
+            && source[stop..]
+                .bytes()
+                .take(96)
+                .find(|b| matches!(b, b'{' | b'}' | b'\n'))
+                == Some(b'}');
+        let mut end_fields = false;
         if closer {
-            let (open, multiline) = stack.pop().ok_or("unmatched closing delimiter")?;
+            let (open, multiline, fields) = stack.pop().ok_or("unmatched closing delimiter")?;
             if !matches!((open, word), ("{", "}") | ("(", ")") | ("[", "]")) {
                 return Err("mismatched delimiters".into());
             }
-            if open == "{" && prev != "{" || multiline {
+            if fields {
+                end_fields = true;
+            } else if open == "{" && prev != "{" || multiline {
                 out.newline();
                 out.indent -= 1;
             } else if open == "{" {
                 out.indent -= 1;
             }
-        } else if matches!(prev, "{" | ";")
+        } else if prev == ";"
+            || prev == "{" && !matches!(stack.last(), Some((_, _, true)))
             || prev == "}"
                 && !matches!(
                     word,
-                    "else" | ";" | "," | "." | "?" | ":" | "::" | "+" | "-" | "*" | "/"
+                    "else" | "{" | ";" | "," | "." | "?" | ":" | "::" | "+" | "-" | "*" | "/"
                 )
         {
             out.newline();
@@ -227,6 +238,7 @@ pub(super) fn format(source: &str) -> Result<String> {
         }
         if !out.line.is_empty()
             && !(tight
+                || end_fields
                 || open_generic
                 || close_generic
                 || close_pipe
@@ -241,7 +253,7 @@ pub(super) fn format(source: &str) -> Result<String> {
         if out.line.is_empty() {
             // A call that began beside its first argument still needs a
             // continuation indent when the remaining arguments wrap.
-            let wrapped = matches!(stack.last(), Some(("(" | "[", false)))
+            let wrapped = matches!(stack.last(), Some(("(" | "[", false, _)))
                 || matches!(word, "." | "&&" | "||")
                 || matches!(prev, "=" | "+" | "-" | "*" | "/" | "%" | "&&" | "||" | "=>");
             out.line_indent = out.indent + usize::from(wrapped && !closer);
@@ -249,8 +261,8 @@ pub(super) fn format(source: &str) -> Result<String> {
         out.line.push_str(word);
         if matches!(word, "{" | "(" | "[") {
             let multiline = word != "{" && source[stop..offsets[i + 1]].contains('\n');
-            stack.push((word, multiline));
-            if word == "{" || multiline {
+            stack.push((word, multiline, inline));
+            if word == "{" && !inline || multiline {
                 out.indent += 1;
             }
             if stack.len() > 256 {
@@ -258,7 +270,7 @@ pub(super) fn format(source: &str) -> Result<String> {
             }
         }
         previous_end = stop;
-        tight = prefix || open_generic || open_pipe;
+        tight = prefix || open_generic || open_pipe || inline;
         after_type = close_generic;
         prev = word;
         i += 1;

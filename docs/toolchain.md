@@ -33,6 +33,11 @@ music = { path = "../music" }
 
 Paths start at the manifest directory. Listing `sources` switches off sibling discovery. The entry is always included, even with `sources = []`. A dependency points to a local library directory or a single `.rv` file. RustV follows nested dependencies, shares duplicate sources, and reports cycles and conflicting paths. It does not download packages or run build scripts to discover source files. The separate [Cargo migration workflow](native-projects.md) uses `[workspace]` and `rustv project`.
 
+Keep names from different libraries separate with [local modules](language.md#local-modules).
+A dependency key selects files. Import the name declared in those files with
+`use local`. For example, when the music library declares `module notes;`,
+write `use local notes as tune;` to call `tune.play()`.
+
 ### Format a package
 
 Run `rustv fmt` to update the package's source files, sibling `*_test.rv` or `*.test.rv` files, and direct `.rv` files under `tests/`. Local dependencies keep their own formatting. You can also pass one or more source paths.

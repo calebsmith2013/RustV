@@ -498,5 +498,5 @@ fn spelling(rust: &str) -> String {
         });
         rest = tail;
     }
-    out
+    super::modules::display(out)
 }

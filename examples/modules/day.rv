@@ -1,0 +1,18 @@
+module deliveries;
+
+pub const BASE = 5;
+pub copy struct Stop(int score);
+pub enum Reward {
+    Coins {
+        int amount
+    },
+    Badge,
+}
+
+fn bonus() -> int {
+    return 1;
+}
+
+pub fn score(Stop stop) -> int {
+    return stop.score * BASE + bonus();
+}

@@ -1,0 +1,21 @@
+use local deliveries as day;
+use local night;
+use std seq;
+
+const LIMIT = day.BASE + night.BASE;
+
+fn main() {
+    let stops = [day.Stop(2), day.Stop(4)];
+    let scores = seq.map(stops, day.score);
+    let late = night.score(3);
+    print(f"Day {scores[0] + scores[1]} / Night {late}");
+    print(f"Base {LIMIT}");
+    match day.reward(stops[1]) {
+        day.Reward::Coins::{amount: n} {
+            print(f"Coins {n}");
+        }
+        day.Reward::Badge {
+            print("Badge");
+        }
+    }
+}

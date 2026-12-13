@@ -1,0 +1,8 @@
+module night;
+
+use std test;
+
+fn test_score() {
+    test.equal(score(3), 26);
+    test.equal(bonus(), 2);
+}

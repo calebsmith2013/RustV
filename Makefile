@@ -6,6 +6,7 @@ COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs bootst
 COMPILER_SOURCES += bootstrap/testing.rs
 COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs web/preview.html
+COMPILER_SOURCES += bootstrap/modules.rs
 COMPILER_SOURCES += core/lantern_clock.rv core/lantern_rhythm.rv
 COMPILER_SOURCES += core/lantern_burst.rv core/lantern_sparks.rv
 COMPILER_SOURCES += core/lantern_terrain.rv core/editing.rv stdlib/modules/editing_types.rs
@@ -211,6 +212,7 @@ check-docs: docs compiler
 	node tests/completion.cjs
 	node tests/tune.cjs
 	node tests/docs_api.cjs
+	node tests/local_modules.cjs
 	python3 tests/playground_export.py
 	python3 tests/docs.py
 	node tests/lantern_raster.cjs
@@ -262,6 +264,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/lantern_api.rs
 	build/rustv2 emit-module core/resample.rv -o build/resample-stage2.rs
 	cmp build/resample.rs build/resample-stage2.rs
 	python3 tests/aliases.py
+	python3 tests/local_modules.py
 	python3 tests/import_paths.py
 	python3 tests/type_parser.py
 	python3 tests/signatures.py

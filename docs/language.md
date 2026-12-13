@@ -171,7 +171,8 @@ uses the same technique for the sky and the number of points on each star.
 The compiler infers `int`, `i64`, `f32`, `f64`, `bool` or `text`. An optional
 annotation checks the inferred type. For example, `const LOW: i64 = -2i64;`
 uses the signed suffix. Constants can refer to others declared later or in
-another input file. Their names must be unique across the program.
+another input file. Their names must be unique within their module. Files
+without a module declaration share one namespace.
 
 Use arithmetic, integer bits, comparisons, boolean logic and parentheses.
 The [ordinary precedence rules](#integer-bits-and-precedence) apply. The
@@ -201,6 +202,56 @@ Each source file chooses its own aliases. An alias cannot reuse another
 imported module name or alias in that file. A field such as `sprite.art`
 keeps its name. The same syntax works with `use rust` and `use sdk` in
 [native programs](toolchain.md). An alias selects no additional dependencies.
+
+## Local modules
+
+In 0.0.3-dev, put `module deliveries;` at the start of a file to give
+its functions, constants and types their own names. Here is a two-file
+example. In the [playground](playground.md#work-with-multiple-files),
+choose **Files**, create `day.rv` and put the following code there.
+
+```rustv
+module deliveries;
+
+pub const BASE = 5;
+pub struct Stop(int score);
+
+fn bonus() -> int {
+    return 1;
+}
+
+pub fn score(Stop stop) -> int {
+    return stop.score * BASE + bonus();
+}
+```
+
+Put the entry point in `main.rv` and press **Run**. From a terminal,
+save both files in the same directory and run `rustv run` there.
+
+```rustv
+use local deliveries as day;
+
+fn main() {
+    let stop = day.Stop(4);
+    print(f"Score {day.score(stop)}");
+}
+```
+
+The program prints `Score 21`. Try calling `day.bonus()` from `main.rv`.
+The compiler points to the private helper. Put `pub` before a declaration,
+including before modifiers such as `copy` or `eq`, to share it outside
+its module. Files beginning with the same module declaration can call
+each other's private helpers directly.
+
+Use `use local deliveries;` to write `deliveries.score(stop)` instead.
+Each file chooses its own imports. A module name is independent of the file
+name. The compiler looks for modules in the [project's selected sources](toolchain.md#rustv-projects),
+including local dependencies. When passing files explicitly, include all
+the files needed for the program.
+
+Run `rustv run examples/modules` from a checkout for a [scoreboard](../examples/modules/main.rv)
+with two different `score` functions. Run `rustv test examples/modules`
+to see how a test inside a module exercises private helpers.
 
 ## Inline callbacks
 
