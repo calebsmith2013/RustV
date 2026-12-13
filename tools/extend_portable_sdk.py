@@ -30,7 +30,8 @@ def package(name):
             or manifest.get("lib") != {"path": "lib.rs"}
             or "build" in info or (path / "build.rs").exists()):
         raise ValueError(f"{name} needs a normal SDK build")
-    return path / "lib.rs", info["edition"], sorted(manifest.get("dependencies", {}))
+    return (path / "lib.rs", info["edition"], sorted(manifest.get("dependencies", {})),
+            metadata.get("compatible-sdk-versions", []))
 
 
 def library(pack, name):
@@ -51,8 +52,8 @@ def extend(pack, compiler, identity, packages):
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     manifest = pack / "sdk.version"
     lines = manifest.read_text(encoding="utf-8").splitlines()
-    if (lines[:len(identity)] != identity or lines.count("portable") != 1 or
-            (pack / "VERSION").read_text(encoding="utf-8").strip() != version):
+    installed = (pack / "VERSION").read_text(encoding="utf-8").strip()
+    if lines[:len(identity)] != identity or lines.count("portable") != 1:
         raise ValueError(f"incompatible portable SDK in {pack}")
     targets = [row[8:] for row in lines if row.startswith("target: ")]
     if len(targets) != 1 or not re.fullmatch("[a-z0-9_]+[-a-z0-9_.]*", targets[0]):
@@ -60,7 +61,9 @@ def extend(pack, compiler, identity, packages):
     target = targets[0]
     destination = pack / "packages"
     destination.mkdir(exist_ok=True)
-    for name, (source, edition, dependencies) in packages.items():
+    for name, (source, edition, dependencies, compatible) in packages.items():
+        if installed != version and installed not in compatible:
+            raise ValueError(f"{name} does not support SDK version {installed}")
         output = destination / f"lib{name}.rlib"
         relative = output.relative_to(pack).as_posix()
         if output.exists() or any(line.endswith("  " + relative) for line in lines):

@@ -74,6 +74,17 @@ def exercise(source, work):
     # Select the real host backend without copying another toolchain.
     setup["PATH"] = str(source / "toolchain/rust/bin") + os.pathsep + env.get("PATH", "")
     run("gzip", reject, "incompatible", sdk=damaged)
+    identity = subprocess.check_output(["rustc", "-vV"], env=setup, text=True)
+    (damaged / "sdk.version").write_text(identity + "target: fixture\nportable\n", encoding="utf-8")
+    (damaged / "VERSION").write_text("0.0.0-unsupported\n", encoding="utf-8")
+    run("gzip", reject, "does not support SDK version", sdk=damaged)
+    (damaged / "VERSION").write_text("0.0.2\n", encoding="utf-8")
+    run("gzip", reject, "exactly one precompiled flate2", sdk=damaged)
+    deps = damaged / "stdlib-deps"
+    deps.mkdir()
+    for suffix in ("one", "two"):
+        (deps / f"libflate2-{suffix}.rlib").touch()
+    run("gzip", reject, "exactly one precompiled flate2", sdk=damaged)
     assert not reject.exists()
     assert not list(work.glob(".extended-*"))
     print(f"extended {len(original)} target packs with both compilers")

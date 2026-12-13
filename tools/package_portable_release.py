@@ -43,7 +43,7 @@ def inspect_kit(kit, target):
     if expected:
         raise ValueError(f"missing libraries {sorted(expected)}")
     suffix = ".exe" if "-windows-" in target else ""
-    for exe in ("rustv0", "rustv1", "rustv-import", "toolchain/rust/bin/rustc",
+    for exe in ("rustv0", "rustv1", "rustv", "rustv-import", "toolchain/rust/bin/rustc",
                 "toolchain/rust/bin/rustdoc", "toolchain/rust/bin/cargo"):
         if not (kit / (exe + suffix)).is_file():
             raise ValueError(f"missing executable {exe}")
@@ -103,7 +103,7 @@ def extras(stage, manual, version, windows):
     if missing := required - seen:
         raise ValueError(f"incomplete offline manual, missing {sorted(missing)}")
     add_notices(stage)
-    binary = ".\\rustv1.exe" if windows else "./rustv1"
+    binary = ".\\rustv.exe" if windows else "./rustv"
     (stage / "hello.rv").write_text('fn main() { print("Hello, RustV!"); }\n', encoding="utf-8")
     (stage / "README.txt").write_text(f"""RustV {version}
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Small projects use the existing build driver, with no shell or project manifest.
+//! Project creation and native execution with no shell.
 use super::{check_output, Result};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -64,7 +64,23 @@ Inspect the SDK
 
 pub(super) fn new(args: &[OsString]) -> Result<()> {
     if args.first().is_none_or(|arg| arg != "--lantern") {
-        return Err(USAGE.into());
+        let (path, lib) = match args {
+            [dir] => (dir, false),
+            [flag, dir] if flag == "--lib" => (dir, true),
+            _ => return Err("usage: rustv new [--lib | --lantern] DIRECTORY".into()),
+        };
+        if path.is_empty() || path.as_encoded_bytes().starts_with(b"-") {
+            return Err("expected a project directory".into());
+        }
+        let dir = Path::new(path);
+        if lib {
+            starters::create(dir, vec![("lib.rv", b"fn double(int value) -> int {\n    return value * 2;\n}\n")])?;
+            println!("Check with rustv check --lib {dir:?}");
+        } else {
+            starters::create(dir, vec![("main.rv", b"fn main() {\n    print(\"Hello, RustV!\");\n}\n")])?;
+            println!("Run with rustv run {dir:?}");
+        }
+        return Ok(());
     }
     let mut options = args[1..].to_vec();
     if options.len() == 1 && options[0] == "--list" {
@@ -149,14 +165,6 @@ pub(super) fn option(args: &mut Vec<OsString>, key: &str) -> Result<Option<OsStr
     }
 }
 
-pub(super) fn project_source(args: &mut [OsString]) {
-    if let [file] = args {
-        if Path::new(file).is_dir() {
-            *file = Path::new(file).join("main.rv").into();
-        }
-    }
-}
-
 pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
     let preview = args.remove(0) == "preview";
     let program_args = if let Some(i) = args.iter().position(|arg| arg == "--") {
@@ -202,10 +210,10 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
     } else {
         None
     };
-    if args.is_empty() || args.iter().any(|s| s == "-o" || s == "--frame") {
+    if args.iter().any(|s| s == "-o" || s == "--frame") {
         return Err(USAGE.into());
     }
-    project_source(&mut args);
+    super::workspace::expand(&mut args, capture.as_ref().map(|(file, _)| file.as_path()))?;
     let driver = super::driver_path()?;
     if (preview || record.is_some() || replay.is_some())
         && !driver

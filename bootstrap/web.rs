@@ -4,7 +4,7 @@
 #[path = "playground_export.rs"]
 mod playground;
 use playground::Playground;
-use super::launch::{option, project_source, starter_controls, Work};
+use super::launch::{option, starter_controls, Work};
 use super::{bundled_compiler, check_output, compile_sources, Libraries, Result};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -253,7 +253,7 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
     if out.symlink_metadata().is_ok_and(|p| !p.is_file()) {
         return Err("web output must be a regular file".into());
     }
-    project_source(&mut args);
+    super::workspace::expand(&mut args, Some(&out))?;
     let mut sources: Vec<_> = args.into_iter().map(PathBuf::from).collect();
     if sources.is_empty() {
         return Err(USAGE.into());

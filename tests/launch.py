@@ -50,7 +50,8 @@ with tempfile.TemporaryDirectory(prefix="rustv run ") as tmp:
         assert b"rustv1 run" in notice and b"rustv1 preview" in notice and b"rustv1 web" in notice
         assert b"rustv1 check" in notice
         assert b"rustv1 web --playground" in notice
-        expected = {"main.rv": example.read_bytes()}
+        expected = {"main.rv": example.read_bytes(),
+                    "RustV.toml": f'[package]\nname = "make_{name}"\nversion = "0.1.0"\n'.encode()}
         expected.update({asset: (example.parent / asset).read_bytes() for asset in item.get("assets", [])})
         assert {p.relative_to(directory).as_posix(): p.read_bytes()
                 for p in directory.rglob("*") if p.is_file()} == expected

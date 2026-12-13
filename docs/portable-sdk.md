@@ -87,7 +87,8 @@ The binding must opt in with `portable = true` and `precompiled-deps = true`
 under `[package.metadata.rustv]`. Use only for a direct library with no
 build script or Cargo feature selection whose dependencies already have
 the required versions and features in the matching SDK. Missing or
-ambiguous libraries fail the extension. Use a normal SDK build to change
+ambiguous libraries fail the extension. Older kits must be explicitly
+listed in the binding's `compatible-sdk-versions`. Use a normal SDK build to change
 the dependency graph or replace an installed package.
 
 ## Use another target

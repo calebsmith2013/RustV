@@ -81,7 +81,11 @@ const STARTERS: &[Starter] = &[
 
 pub(super) fn list() {
     for starter in STARTERS {
-        let tag = if starter.demo.is_some() { " [demo]" } else { "" };
+        let tag = if starter.demo.is_some() {
+            " [demo]"
+        } else {
+            ""
+        };
         println!("  {:10} {}{tag}", starter.name, starter.description);
     }
     println!("Start with rustv1 new --lantern --template sketch my-stars");
@@ -102,18 +106,17 @@ fn template_id(id: &str) -> &str {
 pub(crate) fn controls(source: &str) -> Option<String> {
     let starter = STARTERS.iter().find(|s| s.source == source.as_bytes())?;
     let lessons = json::parse(include_bytes!("../docs/tutorials/lessons.json")).ok()?;
-    let lesson = lessons
-        .list()
-        .ok()?
-        .iter()
-        .find(|lesson| lesson.field("id").and_then(|v| v.text()).map(template_id) == Ok(starter.name))?;
+    let lesson = lessons.list().ok()?.iter().find(|lesson| {
+        lesson.field("id").and_then(|v| v.text()).map(template_id) == Ok(starter.name)
+    })?;
     Some(lesson.field("controls").ok()?.text().ok()?.to_owned())
 }
 
 pub(super) fn find(name: &OsStr) -> Result<&'static Starter> {
     let id = template_id(name.to_str().unwrap_or(""));
     STARTERS.iter().find(|s| s.name == id).ok_or_else(|| {
-        let mut message = format!("unknown Lantern template {name:?}. Run rustv1 new --lantern --list");
+        let mut message =
+            format!("unknown Lantern template {name:?}. Run rustv1 new --lantern --list");
         if let Some(hint) = spelling::closest(id, STARTERS.iter().map(|s| s.name)) {
             message.push_str(&format!("\n  = did you mean `{hint}`?"));
         }
@@ -143,28 +146,34 @@ impl Starter {
             })?;
             files.push(("demo.json", demo));
         }
-        // Publish the entry point last. On a collision, remove only the
-        // files and empty asset directories we created during this attempt.
         files.push(("main.rv", self.source));
-        fs::create_dir_all(root).map_err(|e| format!("cannot create {}: {e}", root.display()))?;
-        let mut created = Vec::new();
-        let mut folders = Vec::new();
-        for (name, bytes) in files {
-            if let Err(error) = write(root, name, bytes, &mut created, &mut folders) {
-                for path in created {
-                    let _ = fs::remove_file(path);
-                }
-                for dir in folders {
-                    let _ = fs::remove_dir(dir);
-                }
-                return Err(error);
-            }
-        }
-        for path in created {
-            println!("Created {}", path.display());
-        }
-        Ok(())
+        create(root, files)
     }
+}
+
+pub(super) fn create(root: &Path, files: Vec<File>) -> Result<()> {
+    // Publish the entry point last. On a collision remove only files
+    // and empty asset directories created during this attempt.
+    fs::create_dir_all(root).map_err(|e| format!("cannot create {}: {e}", root.display()))?;
+    let name = super::super::workspace::default_name(root);
+    let manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+    let mut created = Vec::new();
+    let mut folders = Vec::new();
+    for (name, bytes) in std::iter::once(("RustV.toml", manifest.as_bytes())).chain(files) {
+        if let Err(error) = write(root, name, bytes, &mut created, &mut folders) {
+            for path in created {
+                let _ = fs::remove_file(path);
+            }
+            for dir in folders {
+                let _ = fs::remove_dir(dir);
+            }
+            return Err(error);
+        }
+    }
+    for path in created {
+        println!("Created {}", path.display());
+    }
+    Ok(())
 }
 
 fn write(
@@ -187,8 +196,8 @@ fn write(
         }
     }
     let dest = root.join(name);
-    let mut file =
-        fs::File::create_new(&dest).map_err(|e| format!("cannot create {}: {e}", dest.display()))?;
+    let mut file = fs::File::create_new(&dest)
+        .map_err(|e| format!("cannot create {}: {e}", dest.display()))?;
     created.push(dest.clone());
     file.write_all(bytes)
         .map_err(|e| format!("cannot write {}: {e}", dest.display()))
