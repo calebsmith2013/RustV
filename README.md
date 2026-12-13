@@ -6,7 +6,9 @@ RustV `0.0.2` includes native SDKs and an offline browser playground. Run `rustv
 
 ## Install RustV with one command
 
-The installers choose the native x86-64 or ARM64 portable SDK, check it against the release's `SHA256SUMS` and install it for your user. Each kit includes a matching Rust backend, the offline manual, a playground and Lantern core.
+**One command installs the RustV compiler and portable SDK**, including Lantern core, the offline manual and playground, SQLite, loopback HTTP and host metrics. The installer selects the x86-64 or ARM64 download for your system and checks it against the release's `SHA256SUMS`.
+
+If `rustc` or `cargo` is missing or fails its version check, the installer also puts the SDK's bundled Rust toolchain on PATH. A working Rust installation keeps its place. RustV itself always uses the matching compiler in the SDK.
 
 **Linux, macOS or WSL** — run in a terminal.
 
@@ -20,13 +22,16 @@ curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/ktheindi
 & ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/ktheindifferent/RustV/v0.0.2/install.ps1')))
 ```
 
-These commands run the versioned [shell](install.sh) or [PowerShell](install.ps1) script. Open a new terminal and run `rustv1 --version`. Native builds use a system linker. Install a C compiler on Linux, Command Line Tools on macOS or the Visual Studio C++ Build Tools for your architecture on Windows. The offline playground runs in a browser.
+These commands run the versioned [shell](install.sh) or [PowerShell](install.ps1) script. Open a new terminal and check `rustv1 --version`, `rustc --version` and `cargo --version`.
+
+Native builds use a system linker. Install a C compiler on Linux, Command Line Tools on macOS or the Visual Studio C++ Build Tools for your architecture on Windows. The offline playground runs in a browser.
 
 To install offline, save the script, your [platform archive](#choose-a-download) and `SHA256SUMS` together. Run `sh install.sh --from .` or `.\install.ps1 -From .`. The Unix installer links `~/.local/bin/rustv1` and adds that directory to your shell profile when needed. Windows adds the versioned directory under `%LOCALAPPDATA%\RustV` to your user PATH. Use `--no-path` or `-NoPath` to leave PATH alone.
 
-## Install rustc for development
+<details>
+<summary>Optional standalone Rust installation with Rustup</summary>
 
-The RustV SDK uses its own backend. To build RustV from source or use Rust and Cargo directly, install [Rustup](https://rust-lang.org/tools/install/).
+The RustV installer already includes Rust and Cargo. To manage additional Rust versions or cross-compilation targets separately, install [Rustup](https://rust-lang.org/tools/install/).
 
 **Linux, macOS or WSL**
 
@@ -41,6 +46,8 @@ winget install --id Rustlang.Rustup --exact --source winget
 ```
 
 Open a new terminal and check `rustc --version` and `cargo --version`.
+
+</details>
 
 ## Learn RustV
 
@@ -88,7 +95,7 @@ to [export a game from the terminal](docs/lantern-web.md#export-from-the-termina
 Get the archives and `SHA256SUMS` from [RustV 0.0.2](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2). Choose the SDK for the machine that will run the compiler. Extract it into a directory of its own.
 
 - **Browser** — open `index.html` from `rustv-docs.zip` to edit and run examples offline.
-- **Windows, macOS and Linux** — a [portable SDK](docs/portable-sdk.md) includes the compiler, Rust backend, Lantern core and precompiled libraries. Use the platform's C linker.
+- **Windows, macOS and Linux** — a [portable SDK](docs/portable-sdk.md) includes the compiler, Rust backend, Cargo, Lantern core and precompiled libraries. Use the platform's C linker.
 - **Linux x86-64** — the core, playground and full SDKs include their own linker. The playground edition also bundles the offline manual. The full edition adds desktop and document tools.
 
 ## Install the Linux SDK

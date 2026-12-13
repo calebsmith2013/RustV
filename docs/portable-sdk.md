@@ -9,10 +9,16 @@ Rust backend. Application builds never create a Cargo project.
 
 The RustV 0.0.2 downloads for Linux, macOS and Windows each come in x86-64
 and ARM64 editions. Choose the host that runs `rustv1`. Each archive has
-the matching Rust compiler, [SQLite](sqlite.md), [host metrics](host-metrics.md),
+the matching Rust compiler and Cargo, [SQLite](sqlite.md), [host metrics](host-metrics.md),
 [loopback HTTP](local-http.md) and a copy of the offline playground.
 Native programs need the host C linker. Use a C toolchain on Linux,
 Command Line Tools on macOS or the Visual Studio C++ Build Tools on Windows.
+
+The one-line installer checks `rustc --version` and `cargo --version`. If either
+command is unavailable, it adds the bundled toolchain to PATH. RustV always
+uses its own backend. You can run the same installer offline with the archive
+and `SHA256SUMS` in the current directory using `sh install.sh --from .`
+or `.\install.ps1 -From .` in PowerShell.
 
 After installing, try `rustv1 --version` and `rustv1 targets`. If you extracted the
 archive by hand, open a terminal in its directory and use `./rustv1` or
@@ -170,7 +176,9 @@ cache untouched.
 
 Add `--embed-tools` during preparation to copy the installed rustup
 compiler and standard library components for the host and selected
-targets. This uses the rustup component manifests, excluding Cargo.
+targets. The builder reads the rustup component manifests. Pass
+`--embed-tools --embed-cargo` to include the matching Cargo executable,
+notices and manual pages as the release kits do.
 When Zig is selected, use an unpacked Zig distribution with its
 `lib` directory and `LICENSE` next to the executable. The kit includes
 these files too. This trades local disk space for a relocatable build

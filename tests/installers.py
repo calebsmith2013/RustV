@@ -12,19 +12,61 @@ sys.path.insert(0, str(ROOT / "tools"))
 from package_portable_release import HOSTS
 
 
+def bundled_rust(work, kit):
+    """Build a dependency-free Cargo project without using rustup or the network."""
+    tools = kit / "toolchain/rust/bin"
+    env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"],
+               CARGO_HOME=str(work / "cargo-home"))
+    for name in ("RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "RUSTFLAGS",
+                 "CARGO_ENCODED_RUSTFLAGS", "CARGO_TARGET_DIR", "RUSTUP_TOOLCHAIN"):
+        env.pop(name, None)
+    project = work / "rust-example"
+    (project / "src").mkdir(parents=True)
+    (project / "Cargo.toml").write_text(
+        '[package]\nname = "hello"\nversion = "0.1.0"\nedition = "2021"\n[workspace]\n')
+    (project / "src/main.rs").write_text('fn main() { println!("Hello, Cargo!"); }\n')
+    cargo = tools / ("cargo.exe" if os.name == "nt" else "cargo")
+    assert subprocess.check_output([cargo, "run", "--offline", "--quiet"], env=env, cwd=project,
+                                   text=True, timeout=180) == "Hello, Cargo!\n"
+
+
+def windows_path(dist, prefix, kit):
+    # Use the same script block as the online command in an isolated session.
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$run = [scriptblock]::Create([IO.File]::ReadAllText($env:INSTALLER))
+$env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+$tools = Join-Path $env:KIT 'toolchain\rust\bin'
+& $run -From $env:DIST -InstallRoot $env:PREFIX -SessionOnly
+$first = $env:Path
+& $run -From $env:DIST -InstallRoot $env:PREFIX -SessionOnly
+if ($first -ne $env:Path) { throw 'PATH changed on repeat install' }
+foreach ($name in 'cargo.exe', 'rustc.exe') {
+    if ((Get-Command $name).Source -ne (Join-Path $tools $name)) { throw "Missing $name" }
+}
+if ((Get-Command rustv1.exe).Source -ne (Join-Path $env:KIT 'rustv1.exe')) { throw 'Missing SDK' }
+"""
+    env = dict(os.environ, INSTALLER=str(ROOT / "install.ps1"), KIT=str(kit),
+               DIST=str(dist), PREFIX=str(prefix))
+    subprocess.run([shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-NonInteractive",
+                    "-Command", script], env=env, timeout=120, check=True)
+
+
 def exercise(dist, target):
     windows = os.name == "nt"
     platform = HOSTS[target]
     version = (ROOT / "VERSION").read_text().strip()
     filename = f"rustv-{platform}-portable-sdk" + (".zip" if windows else ".tar.gz")
 
-    def install(source, prefix, *, result=None, home=None, no_path=False):
+    def install(source, prefix, *, result=None, home=None, no_path=False, path=None):
         env = os.environ.copy()
         if windows:
             command = [shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-NonInteractive",
                        "-File", ROOT / "install.ps1", "-From", source, "-InstallRoot", prefix, "-NoPath"]
         else:
             command = ["sh", ROOT / "install.sh", "--from", source]
+            if path is not None:
+                env["PATH"] = str(path)
             if home is None:
                 command.extend(["--prefix", prefix])
             else:
@@ -63,16 +105,36 @@ def exercise(dist, target):
         marker.write_text("unchanged")
         install(dist, prefix)
         assert marker.read_text() == "unchanged"
-        if not windows:
+        bundled_rust(work, kit)
+        if windows:
+            windows_path(dist, prefix, kit)
+        else:
             # Exercise the default location without changing the caller's profile.
             profile = home / ".profile"
             profile.write_text("# existing settings\n")
             install(dist, prefix, home=home, no_path=True)
             assert profile.read_text() == "# existing settings\n"
-            install(dist, prefix, home=home)
-            install(dist, prefix, home=home)
-            assert profile.read_text().startswith("# existing settings\n")
-            assert profile.read_text().count('export PATH="$HOME/.local/bin:$PATH"') == 1
+            tools = kit / "toolchain/rust/bin"
+            for index, existing in enumerate([("rustc", "cargo"), ("cargo",), ("rustc",), ()]):
+                path = work / f"commands {index}"
+                path.mkdir()
+                for name in ("sh", "mkdir", "uname", "readlink", "cat", "ln", "grep"):
+                    (path / name).symlink_to(shutil.which(name))
+                for name in existing:
+                    (path / name).write_text("#!/bin/sh\necho local\n")
+                    (path / name).chmod(0o755)
+                profile.write_text("# existing settings\n")
+                for _ in range(2):
+                    install(dist, prefix, home=home, path=path)
+                settings = profile.read_text()
+                assert settings.startswith("# existing settings\n")
+                assert settings.count('export PATH="$HOME/.local/bin:$PATH"') == 1
+                assert settings.count("toolchain/rust/bin") == (len(existing) != 2)
+                for name in ("rustc", "cargo"):
+                    selected = subprocess.check_output(
+                        ["sh", "-c", '. "$HOME/.profile"; command -v "$1"', "sh", name],
+                        env=dict(os.environ, HOME=str(home), PATH=str(path)), text=True).strip()
+                    assert Path(selected) == (path if name in existing else tools) / name, selected
             busy = work / "other" / "bin"
             busy.mkdir(parents=True)
             (busy / "rustv1").write_text("user file")

@@ -1,11 +1,24 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
-# Install the native portable SDK with its matching backend and offline manual.
+# Install the native portable SDK, Rust toolchain and offline manual.
 set -eu
 
 fail() {
     printf 'RustV installation failed. %s\n' "$*" >&2
     exit 1
+}
+
+check_rustv_kit() {
+    [ -x "$1/rustv1" ] && [ -f "$1/site/index.html" ] &&
+        [ "$("$1/rustv1" --version)" = "rustv $version" ] &&
+        "$1/toolchain/rust/bin/rustc" --version >/dev/null &&
+        "$1/toolchain/rust/bin/cargo" --version >/dev/null
+}
+
+add_profile_line() {
+    if ! grep -Fqx "$1" "$profile" 2>/dev/null; then
+        printf '\n# RustV\n%s\n' "$1" >> "$profile"
+    fi
 }
 
 install_rustv() {
@@ -53,9 +66,7 @@ install_rustv() {
     if [ -e "$target" ] || [ -L "$target" ]; then
         if [ -L "$target" ] || [ ! -f "$target/.rustv-install" ] ||
             [ "$(cat "$target/.rustv-install")" != "$asset" ] ||
-            [ ! -x "$target/rustv1" ] || [ ! -x "$target/toolchain/rust/bin/rustc" ] ||
-            [ ! -f "$target/site/index.html" ] ||
-            [ "$("$target/rustv1" --version)" != "rustv $version" ]; then
+            ! check_rustv_kit "$target"; then
             fail "Check the existing directory $target before installing."
         fi
     else
@@ -82,9 +93,7 @@ install_rustv() {
         [ "${actual%% *}" = "$expected" ] || fail "Checksum mismatch for $asset."
         mkdir "$work/kit"
         tar -xzf "$work/$asset" -C "$work/kit"
-        if [ ! -x "$work/kit/rustv1" ] || [ ! -x "$work/kit/toolchain/rust/bin/rustc" ] ||
-            [ ! -f "$work/kit/site/index.html" ] ||
-            [ "$("$work/kit/rustv1" --version)" != "rustv $version" ]; then
+        if ! check_rustv_kit "$work/kit"; then
             fail 'The extracted SDK is incomplete or has the wrong version.'
         fi
         printf '%s\n' "$asset" > "$work/kit/.rustv-install"
@@ -94,26 +103,46 @@ install_rustv() {
     ln -sfn "$target/rustv1" "$link"
     printf 'Installed RustV %s in %s\n' "$version" "$target"
     printf 'Open %s/site/index.html to try Lantern offline.\n' "$target"
+    case "${SHELL:-}" in
+        zsh|*/zsh) profile="$HOME/.zshrc" ;;
+        bash|*/bash) profile="$HOME/.bashrc" ;;
+        *) profile="$HOME/.profile" ;;
+    esac
     case ":$PATH:" in
         *":$bin:"*) ;;
-        *)
-            if [ "$update_path" = yes ]; then
-                case "${SHELL:-}" in
-                    zsh|*/zsh) profile="$HOME/.zshrc" ;;
-                    bash|*/bash) profile="$HOME/.bashrc" ;;
-                    *) profile="$HOME/.profile" ;;
-                esac
-                # Expand HOME and PATH in each new login shell.
-                # shellcheck disable=SC2016
-                line='export PATH="$HOME/.local/bin:$PATH"'
-                if ! grep -Fqx "$line" "$profile" 2>/dev/null; then
-                    printf '\n# RustV\n%s\n' "$line" >> "$profile"
-                fi
-                printf 'Added %s to PATH in %s. Open a new terminal.\n' "$bin" "$profile"
-            else
-                printf 'Add %s to PATH to run rustv1 from any directory.\n' "$bin"
-            fi ;;
+        *) if [ "$update_path" = yes ]; then
+               # Expand HOME and PATH in the user's next shell.
+               # shellcheck disable=SC2016
+               add_profile_line 'export PATH="$HOME/.local/bin:$PATH"'
+               printf 'Added %s to PATH in %s. Open a new terminal.\n' "$bin" "$profile"
+           else
+               printf 'Add %s to PATH to run rustv1 from any directory.\n' "$bin"
+           fi ;;
     esac
+    # Preserve any working tools. A broken rustup proxy needs the bundled
+    # directory first, while a missing command can use a fallback at the end.
+    rust_path=none
+    for tool in rustc cargo; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            if [ "$rust_path" = none ]; then rust_path=last; fi
+        elif ! "$tool" --version >/dev/null 2>&1; then
+            rust_path=first
+        fi
+    done
+    rust_bin="$target/toolchain/rust/bin"
+    if [ "$rust_path" = none ]; then
+        printf '%s\n' 'Using your existing rustc and Cargo.'
+    elif [ "$update_path" = no ]; then
+        printf 'Add %s to PATH to use the included rustc and Cargo.\n' "$rust_bin"
+    else
+        rust_dir="\$HOME/.local/share/rustv/$version-$os-$arch/toolchain/rust/bin"
+        if [ "$rust_path" = first ]; then
+            add_profile_line "export PATH=\"$rust_dir:\$PATH\""
+        else
+            add_profile_line "export PATH=\"\$PATH:$rust_dir\""
+        fi
+        printf 'Enabled the included rustc and Cargo in %s. Open a new terminal.\n' "$profile"
+    fi
     if ! command -v cc >/dev/null 2>&1; then
         printf '%s\n' 'Install a C linker for native builds. The browser playground is ready to use.'
     fi

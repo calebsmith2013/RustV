@@ -4,7 +4,8 @@
 param(
     [string]$From,
     [string]$InstallRoot,
-    [switch]$NoPath
+    [switch]$NoPath,
+    [switch]$SessionOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,7 +31,7 @@ $Asset = "rustv-windows-$Arch-portable-sdk.zip"
 $Marker = Join-Path $Target '.rustv-install'
 
 function Test-RustVInstallation([string]$Directory) {
-    foreach ($Name in 'rustv1.exe', 'toolchain\rust\bin\rustc.exe', 'site\index.html') {
+    foreach ($Name in 'rustv1.exe', 'toolchain\rust\bin\rustc.exe', 'toolchain\rust\bin\cargo.exe', 'site\index.html') {
         if (-not (Test-Path -LiteralPath (Join-Path $Directory $Name) -PathType Leaf)) {
             throw "Incomplete SDK. Missing $Name."
         }
@@ -38,6 +39,10 @@ function Test-RustVInstallation([string]$Directory) {
     $Installed = & (Join-Path $Directory 'rustv1.exe') --version
     if ($LASTEXITCODE -ne 0 -or $Installed -ne "rustv $Version") {
         throw 'The SDK failed its compiler version check.'
+    }
+    foreach ($Name in 'rustc', 'cargo') {
+        & (Join-Path $Directory "toolchain\rust\bin\$Name.exe") --version | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "The bundled $Name failed its version check." }
     }
 }
 
@@ -79,13 +84,45 @@ if (Test-Path -LiteralPath $Target) {
     }
 }
 
-if (-not $NoPath) {
-    $Current = [System.Environment]::GetEnvironmentVariable('Path', 'User')
-    if (($Current -split ';') -notcontains $Target) {
-        $Updated = if ($Current) { "$Target;$Current" } else { $Target }
-        [System.Environment]::SetEnvironmentVariable('Path', $Updated, 'User')
+function Add-RustVPaths([string]$Existing) {
+    if (($Existing -split ';') -notcontains $Target) {
+        $Existing = if ($Existing) { "$Target;$Existing" } else { $Target }
     }
-    if (($env:Path -split ';') -notcontains $Target) { $env:Path = "$Target;$env:Path" }
+    if ($RustPath -ne 'none' -and ($Existing -split ';') -notcontains $RustBin) {
+        $Existing = if ($RustPath -eq 'first') { "$RustBin;$Existing" } else { "$Existing;$RustBin" }
+    }
+    return $Existing
+}
+
+$RustBin = Join-Path $Target 'toolchain\rust\bin'
+$RustPath = 'none'
+foreach ($Tool in 'rustc', 'cargo') {
+    $Found = Get-Command "$Tool.exe" -CommandType Application -ErrorAction SilentlyContinue
+    if (-not $Found) {
+        if ($RustPath -eq 'none') { $RustPath = 'last' }
+    } else {
+        try {
+            & $Found.Source --version 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) { $RustPath = 'first' }
+        } catch { $RustPath = 'first' }
+    }
+}
+if (-not $NoPath) {
+    if (-not $SessionOnly) {
+        $Current = [System.Environment]::GetEnvironmentVariable('Path', 'User')
+        $Updated = Add-RustVPaths $Current
+        if ($Updated -ne $Current) {
+            [System.Environment]::SetEnvironmentVariable('Path', $Updated, 'User')
+        }
+    }
+    $env:Path = Add-RustVPaths $env:Path
+}
+if ($RustPath -eq 'none') {
+    Write-Host 'Using your existing rustc and Cargo.'
+} elseif ($NoPath) {
+    Write-Host "Add $RustBin to PATH to use the included rustc and Cargo."
+} else {
+    Write-Host "Enabled the included rustc and Cargo in $RustBin."
 }
 Write-Host "Installed RustV $Version in $Target"
 Write-Host "Open $Target\site\index.html to try Lantern offline."

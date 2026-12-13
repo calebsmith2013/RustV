@@ -178,12 +178,15 @@ def install_zig_wrappers(sdk, target, env, native):
         env[tool.upper() + "_" + target.replace("-", "_")] = str(wrapper)
 
 
-def embed_tools(sdk, host, targets, zig):
-    """Copy only the selected installed components, without a rustup proxy or Cargo."""
+def embed_tools(sdk, host, targets, zig, cargo=False):
+    """Copy installed components from a single sysroot, without rustup proxies."""
     tools = sdk / "toolchain"
     sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
     manifests = sysroot / "lib/rustlib"
-    for name in [f"rustc-{host}", *(f"rust-std-{triple}" for triple in sorted({host, *targets}))]:
+    components = [f"rustc-{host}", *(f"rust-std-{triple}" for triple in sorted({host, *targets}))]
+    if cargo:
+        components.append(f"cargo-{host}")
+    for name in components:
         manifest = manifests / ("manifest-" + name)
         if not manifest.is_file():
             raise RuntimeError(f"--embed-tools needs rustup component manifests, missing {manifest}")
@@ -235,7 +238,11 @@ def main():
     parser.add_argument("--output", type=Path, help="new SDK directory")
     parser.add_argument("--embed-tools", action="store_true",
                         help="copy the rustup backend, target std and any selected Zig distribution")
+    parser.add_argument("--embed-cargo", action="store_true",
+                        help="include the matching Cargo component with --embed-tools")
     args = parser.parse_args()
+    if args.embed_cargo and not args.embed_tools:
+        parser.error("--embed-cargo requires --embed-tools")
     packages = set(args.package)
     unknown = packages.difference(portable_packages())
     if unknown:
@@ -286,7 +293,7 @@ def main():
             install_lantern(pack, target, env)
             write_manifest(pack, target, version)
         if args.embed_tools:
-            embed_tools(sdk, host, targets, use_zig)
+            embed_tools(sdk, host, targets, use_zig, cargo=args.embed_cargo)
             base.pop("ZIG", None)
             base.pop("ZIG_LIB_DIR", None)
         # Check the same multi-target path used for application builds, but

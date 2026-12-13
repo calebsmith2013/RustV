@@ -43,7 +43,8 @@ def inspect_kit(kit, target):
     if expected:
         raise ValueError(f"missing libraries {sorted(expected)}")
     suffix = ".exe" if "-windows-" in target else ""
-    for exe in ("rustv0", "rustv1", "rustv-import", "toolchain/rust/bin/rustc"):
+    for exe in ("rustv0", "rustv1", "rustv-import", "toolchain/rust/bin/rustc",
+                "toolchain/rust/bin/rustdoc", "toolchain/rust/bin/cargo"):
         if not (kit / (exe + suffix)).is_file():
             raise ValueError(f"missing executable {exe}")
     return version
@@ -121,12 +122,13 @@ Create a Lantern project, then open song.html in your browser.
     {binary} new --lantern --template garden song
     {binary} web --playground song -o song.html
 
-Keep the kit together. Its backend lives under toolchain/rust. The native
-window engine is a separate build. This kit supports the Lantern core and
-the offline HTML exporter.
+Keep the kit together. Its Rust compiler and Cargo live in toolchain/rust/bin.
+If either command is missing, the installer adds this directory to PATH.
+The native window engine is a separate build. This kit supports Lantern
+core and the offline HTML exporter.
 
 RustV uses GPL-3.0-only. See LICENSE and licenses/ for the locked packages
-and their notices, and toolchain/rust/share/doc/rust/ for the Rust toolchain.
+and their notices, and toolchain/rust/share/doc/ for the Rust toolchain.
 Source archives and SOURCE-MANIFEST.json accompany the RustV v{version} release.
 """, encoding="utf-8")
 
