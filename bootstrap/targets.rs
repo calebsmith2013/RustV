@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native portable driver. Only the backend and library search path vary by target.
-use super::{check_output, Libraries, Result};
+use super::{check_output, portable_reuse::Cache, Libraries, Result};
 use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsString;
@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 const DEFAULT: &str = env!("RUSTV_PORTABLE_TARGET");
-const USAGE: &str = "rustv1 build [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--out-dir DIR] [--jobs N] SOURCE ... -o OUTPUT | targets [--sdk-root DIR]";
+const USAGE: &str = "rustv1 build [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--out-dir DIR] [--cache-dir DIR] [--jobs N] SOURCE ... -o OUTPUT | targets [--sdk-root DIR]";
 
 /// An embedded backend is relative to the native driver. Packs can live
 /// elsewhere and never choose which host compiler to execute.
@@ -48,6 +48,7 @@ fn valid_triple(s: &str) -> bool {
 
 #[derive(Default)]
 pub struct Options {
+    cache: Option<PathBuf>,
     root: Option<PathBuf>,
     requested: Vec<String>,
     all: bool,
@@ -59,7 +60,7 @@ impl Options {
     pub fn parse(args: Vec<OsString>) -> Result<(Vec<OsString>, Self)> {
         let mut options = Options::default();
         let list = args.first().is_some_and(|s| s == "targets");
-        if !list && !args.first().is_some_and(|s| s == "build") {
+        if !list && args.first().is_none_or(|s| s != "build") {
             return Ok((args, options));
         }
         let mut rest = vec![args[0].clone()];
@@ -87,6 +88,9 @@ impl Options {
                     options.requested.push(target);
                 }
                 Some("--out-dir") if options.dir.is_none() => options.dir = Some(value()?.into()),
+                Some("--cache-dir") if options.cache.is_none() => {
+                    options.cache = Some(value()?.into())
+                }
                 Some("--jobs") if options.jobs.is_none() => {
                     let jobs = value()?.to_string_lossy().parse::<usize>().unwrap_or(0);
                     if !(1..=64).contains(&jobs) {
@@ -232,9 +236,23 @@ impl Options {
                 .min(3)
         });
         let next = AtomicUsize::new(0);
+        let cache = self
+            .cache
+            .as_ref()
+            .and_then(|dir| Cache::open(dir, sources, output));
         let worker = || -> Result<()> {
             while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
                 let pack = &job.pack;
+                let entry = || {
+                    cache
+                        .as_ref()
+                        .and_then(|cache| cache.entry(&pack.lib, &pack.target))
+                };
+                let saved = entry();
+                if saved.as_ref().is_some_and(|item| item.restore(&job.staged)) {
+                    eprintln!("reused {} {}", pack.target, job.output.display());
+                    continue;
+                }
                 link(&pack.lib, &pack.target, &job.staged)
                     .map_err(|e| format!("{}: {e}", pack.target))?;
                 if !job.staged.is_file() {
@@ -243,6 +261,11 @@ impl Options {
                         pack.target,
                         job.staged.display()
                     ));
+                }
+                if let Some(item) = saved {
+                    if entry().as_ref() == Some(&item) {
+                        let _ = item.store(&job.staged);
+                    }
                 }
             }
             Ok(())

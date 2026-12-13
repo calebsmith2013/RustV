@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Exercise cache hits, invalidation and staging with both portable compilers."""
+
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from portable_sdk import SUFFIX, check_target
+
+
+def exercise(sdk, stage, work, host, other):
+    packs = work / "target packs"
+    # Keep invalidation testing away from the installed SDK.
+    for target in (host, other):
+        shutil.copytree(sdk / "targets" / target, packs / target)
+    source = work / "main.rv"
+    label = work / "label.rv"
+    source.write_text("fn main() { print(label()); }\n", encoding="utf-8")
+    label.write_text('fn label() -> text { return "one"; }\n', encoding="utf-8")
+    cache = work / "build cache"
+    output = work / "outputs"
+    targets = {host, other}
+    driver = sdk / (stage + SUFFIX)
+    env = os.environ.copy()
+    for key in ("RUSTV_FORCE_REBUILD", "RUSTV_INCREMENTAL_DIR", "RUSTV_TARGET_DIR"):
+        env.pop(key, None)
+
+    def exe(target):
+        return output / target / ("demo.exe" if "-windows-" in target else "demo")
+
+    def build(expected, *, failure=None, **extra):
+        args = [driver, "build", "--sdk-root", packs, "--cache-dir", cache,
+                "--all-targets", "--out-dir", output, "--jobs", "1" if failure else "2",
+                source, label, "-o", "demo"]
+        run = subprocess.run(args, cwd=work, env={**env, **extra}, capture_output=True,
+                             timeout=180, text=True)
+        if failure is None:
+            assert not run.returncode, run.stderr
+        else:
+            assert run.returncode and failure in run.stderr, run.stderr
+        hits = {s.split()[1] for s in run.stderr.splitlines() if s.startswith("reused ")}
+        assert expected == hits, (stage, expected, run.stderr)
+        assert not list(output.rglob(".rustv-*"))
+
+    def snapshot():
+        return {target: hashlib.sha256(exe(target).read_bytes()).digest() for target in targets}
+
+    build(set())
+    for target in targets:
+        check_target(exe(target), target)
+    original = snapshot()
+    shutil.rmtree(output)
+    build(targets)
+    assert original == snapshot()
+    assert subprocess.check_output([exe(host)], text=True, timeout=15) == "one\n"
+
+    # No size or mtime shortcut on source changes.
+    original_time = label.stat().st_mtime_ns
+    label.write_text('fn label() -> text { return "two"; }\n', encoding="utf-8")
+    os.utime(label, ns=(original_time, original_time))
+    build(set())
+    assert subprocess.check_output([exe(host)], text=True, timeout=15) == "two\n"
+    build(targets)
+    assert len(list(cache.rglob("*.rvc"))) == len(targets)
+    entry, = (cache / "rustv-v1" / host).glob("*.rvc")
+    blob = entry.read_bytes()
+    entry.write_bytes(blob[:-1] + bytes([blob[-1] ^ 1]))
+    build({other})
+    entry.write_bytes(b"truncated")
+    build({other})
+    build(targets)
+
+    # SDK metadata and any new candidate library affect only that target.
+    with (packs / other / "sdk.version").open("a", encoding="utf-8") as f:
+        f.write("\nextra sdk marker\n")
+    build({host})
+    candidate = packs / host / "stdlib-deps" / "unused.txt"
+    candidate.write_text("new", encoding="utf-8")
+    build({other})
+    build(targets)
+    build(set(), RUSTV_FORCE_REBUILD="1")
+    build(set(), RUSTV_INCREMENTAL_DIR=str(work / "incremental"))
+    build(targets)
+
+    # A restored first target cannot leak through a failed second link.
+    first, last = sorted(targets)
+    exe(first).write_bytes(b"old output to preserve")
+    saved = snapshot()
+    linker = "CARGO_TARGET_" + last.upper().replace("-", "_") + "_LINKER"
+    build({first}, failure=last, **{linker: str(work / "absent")})
+    assert saved == snapshot()
+    build(targets)
+    assert subprocess.check_output([exe(host)], text=True, timeout=15) == "two\n"
+
+    # A corrupt installed pack must still fail validation before cache lookup.
+    (packs / other / "librustv_std.rlib").unlink()
+    build(set(), failure="librustv_std.rlib")
+    assert not list(cache.rglob("*.tmp"))
+    print(f"{stage} passed cache reuse, corruption, source and SDK edits, and link failure")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("usage: python3 tests/portable_reuse.py MULTI_SDK")
+    sdk = Path(sys.argv[1]).resolve()
+    packs = sorted((sdk / "targets").glob("*/sdk.version"))
+    fields = packs[0].read_text(encoding="utf-8").splitlines()
+    host = next(line.split()[1] for line in fields if line.startswith("host: "))
+    other = next(p.parent.name for p in packs if p.parent.name != host)
+    for stage in ("rustv0", "rustv1"):
+        with tempfile.TemporaryDirectory(prefix="rustv reuse ") as td:
+            exercise(sdk, stage, Path(td), host, other)

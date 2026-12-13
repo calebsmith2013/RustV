@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Opt-in local link cache for portable builds. One slot per program and
+//! target. Entries are data, never executed in place. Hits still pass the
+//! normal checks and the all-target staging barrier.
+use sha2::{Digest, Sha256};
+use std::env;
+use std::ffi::OsStr;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+type Hash = [u8; 32];
+
+fn field(hash: &mut Sha256, bytes: &[u8]) {
+    hash.update((bytes.len() as u64).to_le_bytes());
+    hash.update(bytes);
+}
+
+fn name(hash: &mut Sha256, path: &Path) {
+    field(hash, path.as_os_str().as_encoded_bytes());
+}
+
+// SDKs and system toolchains are trusted build inputs. Detect additions,
+// removals and replacements in the library search paths without reading
+// gigabytes of identical library data on every invocation.
+fn stamp(hash: &mut Sha256, path: &Path) -> io::Result<()> {
+    let m = fs::symlink_metadata(path)?;
+    name(hash, path);
+    if m.is_dir() {
+        hash.update([0]);
+        let mut entries = fs::read_dir(path)?
+            .map(|entry| entry.map(|file| file.path()))
+            .collect::<io::Result<Vec<_>>>()?;
+        entries.sort_unstable();
+        hash.update((entries.len() as u64).to_le_bytes());
+        for entry in entries {
+            stamp(hash, &entry)?;
+        }
+    } else if m.is_file() {
+        hash.update([1]);
+        hash.update(m.len().to_le_bytes());
+        let time = m
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| io::ErrorKind::Unsupported)?;
+        hash.update(time.as_nanos().to_le_bytes());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            hash.update(m.dev().to_le_bytes());
+            hash.update(m.ino().to_le_bytes());
+            hash.update(m.ctime().to_le_bytes());
+            hash.update(m.ctime_nsec().to_le_bytes());
+            hash.update(m.mode().to_le_bytes());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            hash.update(m.creation_time().to_le_bytes());
+            hash.update(m.file_attributes().to_le_bytes());
+        }
+    } else {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok(())
+}
+
+fn executable(value: &OsStr) -> Option<PathBuf> {
+    let path = Path::new(value);
+    if path.components().count() > 1 {
+        return path.canonicalize().ok();
+    }
+    let mut name = value.to_owned();
+    if path.extension().is_none() {
+        name.push(env::consts::EXE_SUFFIX);
+    }
+    env::split_paths(&env::var_os("PATH")?)
+        .map(|p| p.join(&name))
+        .find(|p| p.is_file())?
+        .canonicalize()
+        .ok()
+}
+
+pub struct Cache {
+    root: PathBuf,
+    slot: String,
+    inputs: Sha256,
+    sysroot: PathBuf,
+    driver: PathBuf,
+}
+
+impl Cache {
+    pub fn open(root: &Path, sources: &[(&Path, String)], output: &Path) -> Option<Self> {
+        if env::var_os("RUSTV_FORCE_REBUILD").is_some()
+            || env::var_os("RUSTV_INCREMENTAL_DIR").is_some_and(|s| !s.is_empty())
+        {
+            return None;
+        }
+        let mut hash = Sha256::new();
+        field(&mut hash, b"RustV portable link 1");
+        name(&mut hash, &env::current_dir().ok()?);
+        field(&mut hash, output.file_name()?.as_encoded_bytes());
+        for (file, _) in sources {
+            name(&mut hash, file);
+        }
+        let slot = format!("{:x}", hash.clone().finalize());
+        for (_, source) in sources {
+            field(&mut hash, source.as_bytes());
+        }
+        let driver = env::current_exe().ok()?;
+        name(&mut hash, &driver);
+        field(&mut hash, &fs::read(&driver).ok()?);
+        let tools = driver.with_file_name("toolchain");
+        let sysroot = if tools.is_dir() {
+            tools.join("rust")
+        } else {
+            let result = super::targets::backend()
+                .ok()?
+                .args(["--print", "sysroot"])
+                .output()
+                .ok()?;
+            if !result.status.success() {
+                return None;
+            }
+            PathBuf::from(std::str::from_utf8(&result.stdout).ok()?.trim_end())
+        };
+        if !sysroot.is_absolute() {
+            return None;
+        }
+        stamp(
+            &mut hash,
+            &sysroot
+                .join("bin")
+                .join(format!("rustc{}", env::consts::EXE_SUFFIX)),
+        )
+        .ok()?;
+        let mut vars: Vec<_> = env::vars_os().collect();
+        vars.sort_unstable();
+        for (key, value) in vars {
+            let key_text = key.to_str()?.to_ascii_uppercase();
+            if [
+                "LD_",
+                "DYLD_",
+                "LLD_",
+                "LLVM_",
+                "RUSTC_",
+                "LIBRARY_PATH",
+                "COMPILER_PATH",
+                "GCC_EXEC_PREFIX",
+            ]
+            .iter()
+            .any(|s| key_text.starts_with(s))
+            {
+                return None;
+            }
+            if [
+                "PATH",
+                "SDKROOT",
+                "DEVELOPER_DIR",
+                "MACOSX_DEPLOYMENT_TARGET",
+                "RUSTV_CA_BUNDLE",
+                "RUSTFLAGS",
+                "RUSTUP_TOOLCHAIN",
+                "RUSTUP_HOME",
+                "SOURCE_DATE_EPOCH",
+                "LIB",
+                "INCLUDE",
+                "SYSTEMROOT",
+            ]
+            .contains(&key_text.as_str())
+                || key_text.starts_with("ZIG_")
+                || key_text == "ZIG"
+            {
+                field(&mut hash, key.as_encoded_bytes());
+                field(&mut hash, value.as_encoded_bytes());
+            }
+        }
+        Some(Self {
+            root: root.join("rustv-v1"),
+            slot,
+            inputs: hash,
+            sysroot,
+            driver,
+        })
+    }
+
+    pub fn entry(&self, lib: &Path, target: &str) -> Option<Entry> {
+        let key = format!(
+            "CARGO_TARGET_{}_LINKER",
+            target.replace('-', "_").to_ascii_uppercase()
+        );
+        if env::var_os(key).is_some() {
+            return None;
+        }
+        let mut hash = self.inputs.clone();
+        field(&mut hash, target.as_bytes());
+        field(&mut hash, &fs::read(lib.join("sdk.version")).ok()?);
+        for file in ["VERSION", "stdlib-deps"] {
+            stamp(&mut hash, &lib.join(file)).ok()?;
+        }
+        // The entire pack root is a rustc search path. An extra candidate
+        // here can affect resolution even if the required rlibs are intact.
+        let mut libraries = Vec::new();
+        for file in fs::read_dir(lib).ok()? {
+            let path = file.ok()?.path();
+            if matches!(
+                path.extension().and_then(OsStr::to_str),
+                Some("rlib" | "rmeta" | "so" | "a" | "dylib" | "lib" | "dll")
+            ) {
+                libraries.push(path);
+            }
+        }
+        libraries.sort_unstable();
+        for library in libraries {
+            stamp(&mut hash, &library).ok()?;
+        }
+        if lib.join("packages").try_exists().ok()? {
+            stamp(&mut hash, &lib.join("packages")).ok()?;
+        }
+        stamp(
+            &mut hash,
+            &self.sysroot.join("lib/rustlib").join(target).join("lib"),
+        )
+        .ok()?;
+        let adapter = lib.join(format!("{target}-cc{}", env::consts::EXE_SUFFIX));
+        if adapter.try_exists().ok()? {
+            stamp(&mut hash, &adapter).ok()?;
+            let bundled = self
+                .driver
+                .with_file_name("toolchain")
+                .join("zig")
+                .join(format!("zig{}", env::consts::EXE_SUFFIX));
+            let zig = match env::var_os("ZIG") {
+                Some(path) => executable(&path)?,
+                None if bundled.is_file() => bundled,
+                None => executable(OsStr::new("zig"))?,
+            };
+            stamp(&mut hash, &zig).ok()?;
+        }
+        let path = self.root.join(target).join(format!("{}.rvc", self.slot));
+        Some(Entry {
+            path,
+            key: hash.finalize().into(),
+        })
+    }
+}
+
+#[derive(PartialEq)]
+pub struct Entry {
+    path: PathBuf,
+    key: Hash,
+}
+
+fn digest(file: &Path, mode: u32) -> io::Result<Hash> {
+    let mut hash = Sha256::new();
+    hash.update(mode.to_le_bytes());
+    io::copy(&mut File::open(file)?, &mut hash)?;
+    Ok(hash.finalize().into())
+}
+
+impl Entry {
+    pub fn restore(&self, staged: &Path) -> bool {
+        if self.read(staged).unwrap_or(false) {
+            return true;
+        }
+        let _ = fs::remove_file(staged);
+        false
+    }
+
+    fn read(&self, staged: &Path) -> io::Result<bool> {
+        if !self.path.symlink_metadata()?.is_file() {
+            return Ok(false);
+        }
+        let mut input = File::open(&self.path)?;
+        let mut key = [0; 32];
+        input.read_exact(&mut key)?;
+        if key != self.key {
+            return Ok(false);
+        }
+        let mut expected = [0; 32];
+        let mut permissions = [0; 4];
+        input.read_exact(&mut expected)?;
+        input.read_exact(&mut permissions)?;
+        let mode = u32::from_le_bytes(permissions);
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(mode & 0o777);
+        }
+        let mut output = options.open(staged)?;
+        let n = io::copy(&mut input, &mut output)?;
+        drop(output);
+        Ok(n != 0 && digest(staged, mode)? == expected)
+    }
+
+    // A private temporary file makes concurrent stores and interrupted writes
+    // safe. Cache failures never replace an actual compiler diagnostic.
+    pub fn store(&self, staged: &Path) -> io::Result<()> {
+        fs::create_dir_all(self.path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        let mode = {
+            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+            options.mode(0o600);
+            staged.metadata()?.mode() & 0o777
+        };
+        #[cfg(not(unix))]
+        let mode = 0;
+        let temp = self
+            .path
+            .with_extension(format!("{}.tmp", std::process::id()));
+        let mut output = options.open(&temp)?;
+        let write = || -> io::Result<()> {
+            output.write_all(&self.key)?;
+            output.write_all(&digest(staged, mode)?)?;
+            output.write_all(&mode.to_le_bytes())?;
+            io::copy(&mut File::open(staged)?, &mut output)?;
+            drop(output);
+            fs::rename(&temp, &self.path)
+        };
+        let result = write();
+        if result.is_err() {
+            let _ = fs::remove_file(temp);
+        }
+        result
+    }
+}

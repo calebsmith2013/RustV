@@ -18,15 +18,25 @@ SUFFIX = ".exe" if os.name == "nt" else ""
 LIBRARIES = {"rustv_std", "rustv_modules"}
 
 
+def build_driver(output, env, host, *flags):
+    # Both optimized host drivers use the same SHA-256 dependency as the
+    # standard modules. No build helper is needed at application link time.
+    for event in cargo_events("tools/portable-driver/Cargo.toml", BUILD / "portable-driver",
+                              env, "--target", host, "--release", *flags):
+        if event.get("executable") and event["target"]["name"] == "rustv-portable-driver":
+            shutil.copy2(event["executable"], output)
+            return
+    raise RuntimeError("missing portable driver")
+
+
 def build_drivers(sdk, target, host, version):
     commit = next(line.split()[1] for line in version.splitlines() if line.startswith("commit-hash: "))
     env = dict(os.environ, RUSTV_PORTABLE_TARGET=target, RUSTV_PORTABLE_HOST=host,
                RUSTV_RUSTC_COMMIT=commit)
     env.pop("RUSTV_TARGET_DIR", None)
     env.pop("RUSTV_INCREMENTAL_DIR", None)
-    command = ["rustc", "--edition=2021", "--cfg", "portable_sdk", "bootstrap/compiler.rs"]
     seed = sdk / ("rustv0" + SUFFIX)
-    subprocess.run([*command, "-o", seed], cwd=ROOT, env=env, check=True)
+    build_driver(seed, env, host)
     # Stable paths keep Cargo's tracking of the generated modules useful.
     generated = BUILD / "portable-generated" / host
     generated.mkdir(parents=True, exist_ok=True)
@@ -39,8 +49,7 @@ def build_drivers(sdk, target, host, version):
             subprocess.run([seed, "emit-module", ROOT / source / (name + ".rv"), "-o", output],
                            check=True)
             env["RUSTV_" + name.upper() + "_RS"] = str(output)
-    subprocess.run([*command, "--cfg", "rv_scanner", "-o", sdk / ("rustv1" + SUFFIX)],
-                   cwd=ROOT, env=env, check=True)
+    build_driver(sdk / ("rustv1" + SUFFIX), env, host, "--features", "stage1")
     return env
 
 

@@ -2,6 +2,8 @@
 mod parser;
 #[cfg(portable_sdk)]
 mod targets;
+#[cfg(portable_sdk)]
+mod portable_reuse;
 #[cfg(bundled_driver)]
 mod build_reuse;
 use parser::Parser;

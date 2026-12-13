@@ -18,8 +18,8 @@ build/host/rustv1 build examples/word_count.rv -o build/word_count
 build/word_count "pear apple pear"
 ```
 
-The builder runs both compiler stages, compiles the locked library graph
-and importer with Cargo, collects target libraries and host proc macros,
+The builder compiles both optimized drivers, the locked library graph
+and the importer with Cargo, collects target libraries and host proc macros,
 and links a sample without running it. The directory appears only after
 the link succeeds. The builder refuses to overwrite an existing SDK.
 By default it writes to `build/portable/TARGET`. Move the directory as a
@@ -112,6 +112,37 @@ or foreign RustV driver runs during application compilation.
   adapter uses Zig's C runtime and unwind library. Windows MSVC requires
   a separately configured MSVC-compatible toolchain. Keep Zig's global
   cache between runs. An explicit Cargo linker variable takes precedence.
+
+## Reuse unchanged target links
+
+For local development pass a private directory to `--cache-dir` before
+the sources. Use the same directory on later invocations. This works with
+one target or many and can restore missing output files.
+
+```sh
+build/kit/rustv1 build --cache-dir build/links --all-targets \
+    --out-dir build/apps examples/word_count.rv -o words
+python3 tests/portable_reuse.py build/kit
+```
+
+Each program name, working directory, source path set and target has
+one replaceable cache entry. The key includes source contents after Rust
+import, the native driver, target manifest, library file stamps, selected
+compiler inputs and relevant environment settings. SHA-256 checks each
+staged copy before reuse. The compiler prints `reused TARGET PATH` on
+stderr for hits. Invalid entries and unsupported cache inputs fall back
+to linking. Cached and freshly linked files share the same staging rules.
+An explicit target linker disables reuse for that target. Setting
+`RUSTV_FORCE_REBUILD` or using a nonempty `RUSTV_INCREMENTAL_DIR` skips
+the cache for the entire build.
+
+Use a trusted cache and immutable SDKs. A checksum detects accidental
+damage. Anyone who can write this directory can supply executable code.
+Clear it or choose a fresh directory when replacing an external platform
+SDK, system linker, sysroot or other toolchain component in place.
+The driver does not hash system headers or every library's contents.
+No shared or network cache is required. Omitting the flag leaves the
+cache untouched.
 
 ## Carry the backend with the SDK
 
