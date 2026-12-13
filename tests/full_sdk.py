@@ -5,10 +5,20 @@ from pathlib import Path
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 archive = Path(sys.argv[1]).resolve()
 tests = Path(__file__).resolve().parent
+
+# Check the archive itself. An unprivileged extraction can silently ignore
+# container file capabilities even when the package still carries them.
+with tarfile.open(archive, "r|gz") as package:
+    for member in package:
+        if member.name.startswith("engines/"):
+            assert not member.isdev() and not member.mode & 0o6000, member.name
+            assert not any(key.startswith("SCHILY.xattr.") for key in member.pax_headers), member.name
+            assert member.pax_headers.get("hdrcharset") != "BINARY", member.name
 
 with tempfile.TemporaryDirectory(prefix="rustv-sdk-release-") as temp:
     sdk = Path(temp)
