@@ -7,7 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(crate) struct Playground {
-    pub(crate) source: PathBuf,
+    pub(crate) sources: Vec<PathBuf>,
+    entry: PathBuf,
     output: PathBuf,
     compiled: PathBuf,
     options: WebInputs,
@@ -51,14 +52,16 @@ fn assignment(folder: &Path, file: &str, key: &str) -> Result<String> {
 // The asset reader has already excluded absolute paths, . and .. parts.
 fn portable(name: &str) -> bool {
     name.len() <= 240
-        && !name.contains(['"', '*', '?', '<', '>', '|'])
+        && !name.contains(['"', '*', '?', '<', '>', '|', ':', '\\'])
+        && !name.chars().any(char::is_control)
         && name.split('/').all(|part| {
             let stem = part
                 .split('.')
                 .next()
                 .unwrap_or_default()
                 .to_ascii_lowercase();
-            !part.ends_with(['.', ' '])
+            !part.is_empty()
+                && !part.ends_with(['.', ' '])
                 && !matches!(stem.as_str(), "con" | "aux" | "nul" | "prn")
                 && !matches!(
                     stem.as_bytes(),
@@ -70,7 +73,8 @@ fn portable(name: &str) -> bool {
 impl Playground {
     pub(super) fn new(
         sdk: &Path,
-        source: PathBuf,
+        sources: Vec<PathBuf>,
+        entry: PathBuf,
         output: PathBuf,
         options: WebInputs,
     ) -> Result<Self> {
@@ -78,11 +82,24 @@ impl Playground {
             .filter(|path| !path.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| sdk.with_file_name("site"));
-        if fs::metadata(&source).is_ok_and(|m| m.len() > 32768) {
-            return Err("the playground supports up to 32 KiB of RustV source".into());
+        let mut seen = std::collections::BTreeSet::new();
+        let mut total = 0;
+        for file in &sources {
+            let id = file
+                .canonicalize()
+                .map_err(|e| format!("{}: {e}", file.display()))?;
+            if !seen.insert(id) {
+                return Err(format!("duplicate playground source {}", file.display()));
+            }
+            let size = fs::metadata(file).map_err(|e| e.to_string())?.len();
+            total += size;
+            if size > 32768 || total > 131072 {
+                return Err("the playground supports up to 32 KiB per file and 128 KiB of RustV source in total".into());
+            }
         }
         Ok(Self {
-            source,
+            sources,
+            entry,
             output,
             compiled: site.join("compiled"),
             options,
@@ -117,10 +134,21 @@ impl Playground {
         Ok(names)
     }
 
-    pub(crate) fn prepare(mut self, source: &str, libraries: &Libraries) -> Result<Page> {
-        if source.len() > 32768 {
-            return Err("the playground supports up to 32 KiB of RustV source".into());
+    pub(crate) fn prepare(
+        mut self,
+        sources: &[(&Path, String)],
+        libraries: &Libraries,
+    ) -> Result<Page> {
+        if sources.iter().any(|(_, s)| s.len() > 32768)
+            || sources.iter().map(|(_, s)| s.len()).sum::<usize>() > 131072
+        {
+            return Err("the playground supports up to 32 KiB per file and 128 KiB of RustV source in total".into());
         }
+        let source = &sources
+            .iter()
+            .find(|(p, _)| *p == self.entry)
+            .ok_or("missing project entry")?
+            .1;
         if !libraries.lantern || !(libraries.game_loop || libraries.canvas) {
             return Err(
                 "web builds need use lantern and a call to lantern.frame, lantern.sketch or lantern.run".into(),
@@ -139,16 +167,59 @@ impl Playground {
         let mut fields = self.options.fields(true);
         fields.insert(0, format!("\"source\":\"{}\"", encode(source.as_bytes())));
         libraries.assets.check_output(&self.output)?;
-        let attachments = libraries.assets.attachments();
+        // Give a source and its adjacent assets the same relative directory.
+        // External dependencies get a synthetic name to keep local host
+        // paths and parent components out of the distributed project.
+        let entry = self.entry.canonicalize().map_err(|e| e.to_string())?;
+        let root = entry.parent().ok_or("missing entry directory")?;
+        let mut directories = std::collections::BTreeMap::new();
+        let mut attachments = Vec::new();
+        for (file, body) in sources {
+            let path = file.canonicalize().map_err(|e| e.to_string())?;
+            let dir = path.parent().ok_or("missing source directory")?;
+            if !directories.contains_key(dir) {
+                let prefix = if dir == root {
+                    String::new()
+                } else if let Ok(relative) = dir.strip_prefix(root) {
+                    format!(
+                        "{}/",
+                        relative
+                            .to_str()
+                            .ok_or("use UTF-8 source directories")?
+                            .replace(std::path::MAIN_SEPARATOR, "/")
+                    )
+                } else {
+                    format!("dependencies/{}/", directories.len() + 1)
+                };
+                directories.insert(dir.to_owned(), prefix);
+            }
+            if path != entry {
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or("use UTF-8 source names")?;
+                attachments.push((format!("{}{name}", directories[dir]), body.as_bytes()));
+            }
+        }
+        for (file, name, data) in libraries.assets.attachments() {
+            let dir = file
+                .parent()
+                .and_then(|p| directories.get(p))
+                .ok_or("unknown asset source")?;
+            if name.ends_with(".rv") {
+                return Err(format!("choose a portable asset name for {name:?}. The .rv extension is reserved for project sources"));
+            }
+            attachments.push((format!("{dir}{name}"), data));
+        }
         if attachments.len() > 32 {
-            return Err("the playground supports up to 32 assets".into());
+            return Err("the playground supports up to 32 attached sources and assets".into());
         }
         let mut names = vec!["main.rv".to_string()];
         let mut files = Vec::new();
         let mut total = 0;
         for (name, data) in attachments {
             let key = name.to_lowercase();
-            if !portable(name)
+            if !portable(&name)
                 || names.iter().any(|other| {
                     other == &key
                         || other.starts_with(&format!("{key}/"))

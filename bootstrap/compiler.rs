@@ -216,7 +216,7 @@ fn check_output(input: &Path, output: &Path) -> Result<()> {
 #[derive(Default)]
 struct Libraries {
     #[cfg(browser_frontend)]
-    browser_tokens: constants::Source,
+    browser_tokens: Vec<constants::Source>,
     origins: Option<diagnostics::Sources>,
     assets: assets::Assets,
     playground: Option<PlaygroundCalls>,
@@ -297,7 +297,7 @@ fn compile_file(
     let constants::Source { words, starts } = file;
     #[cfg(browser_frontend)]
     {
-        libraries.browser_tokens = constants::Source { words: words.clone(), starts: starts.clone() };
+        libraries.browser_tokens.push(constants::Source { words: words.clone(), starts: starts.clone() });
     }
     let mut parser = Parser {
         declarations: std::mem::take(declarations),
@@ -618,7 +618,8 @@ fn run() -> Result<()> {
         let Some(game) = web::export(args)? else { return Ok(()); };
         // A playground export uses the same source and asset snapshot as
         // check. Only publish it after the native type checker succeeds.
-        args = vec!["check".into(), game.source.clone().into()];
+        args = vec!["check".into()];
+        args.extend(game.sources.iter().map(|file| file.as_os_str().to_owned()));
         Some(game)
     } else {
         None
@@ -786,7 +787,7 @@ fn run() -> Result<()> {
         return Err("expected fn main(). Use rustv1 check --lib to check functions without an entry point.".into());
     }
     #[cfg(not(target_arch = "wasm32"))]
-    let page = playground.map(|game| game.prepare(&sources[0].1, &libraries)).transpose()?;
+    let page = playground.map(|game| game.prepare(&sources, &libraries)).transpose()?;
     if !cfg!(portable_sdk) || !application {
         libraries.assets.check_output(output)?;
     }
@@ -1317,18 +1318,49 @@ use self::interpolation::tokens;
 /// module. The browser runtime never evaluates the generated Rust.
 #[cfg(browser_frontend)]
 pub(super) fn browser_module(source: &str) -> Result<String> {
+    browser_files(&[(Path::new("main.rv"), source)])
+}
+
+// One frontend invocation preserves cross-file declarations, constant folding,
+// aliases and the original file locations used by the interpreter.
+#[cfg(browser_frontend)]
+pub(super) fn browser_project(data: &[u8]) -> Result<String> {
+    let request = json::parse(data)?;
+    let files = request.list()?;
+    if !(2..=33).contains(&files.len()) { return Err("expected 2 to 33 RustV files".into()); }
+    let mut sources = Vec::new();
+    let mut total = 0;
+    for entry in files {
+        let [name, source] = entry.list()? else { return Err("expected a source name and text".into()); };
+        let (name, source) = (name.text()?, source.text()?);
+        total += source.len();
+        if name.len() > 240 || !name.ends_with(".rv") || name.chars().any(char::is_control)
+            || source.len() > 32768 || total > 131072 {
+            return Err("use up to 32 KiB per RustV file and 128 KiB of source in total".into());
+        }
+        sources.push((Path::new(name), source));
+    }
+    browser_files(&sources)
+}
+
+#[cfg(browser_frontend)]
+fn browser_files(sources: &[(&Path, &str)]) -> Result<String> {
     use std::fmt::Write as _;
     let mut libraries = Libraries::default();
-    let mut module = compile_sources(&[(Path::new("main.rv"), source)], &mut libraries)?;
+    let mut module = compile_sources(sources, &mut libraries)?;
     libraries.assets.append(&mut module, false);
     if libraries.external || !libraries.packages.is_empty() {
         return Err("main.rv:1:1: use rust and use sdk require a native installation".into());
     }
-    let constants::Source { words, starts: offsets } = libraries.browser_tokens;
-    let mut result = format!("{}\n", words.len());
-    for (index, (offset, word)) in offsets.into_iter().zip(&words).enumerate() {
-        let level = scanner::precedence(parser::binary_operator(&words[index..]).unwrap());
-        writeln!(result, "{offset} {level} {word}").unwrap();
+    let count: usize = libraries.browser_tokens.iter().map(|file| file.words.len()).sum();
+    let mut result = format!("{count}\n");
+    for (file, tokens) in libraries.browser_tokens.into_iter().enumerate() {
+        let constants::Source { words, starts: offsets } = tokens;
+        for (index, (offset, word)) in offsets.into_iter().zip(&words).enumerate() {
+            let level = scanner::precedence(parser::binary_operator(&words[index..]).unwrap());
+            if sources.len() > 1 { write!(result, "{file} ").unwrap(); }
+            writeln!(result, "{offset} {level} {word}").unwrap();
+        }
     }
     result.push_str(&module);
     Ok(result)

@@ -77,6 +77,11 @@ function validateFiles(files) {
         }
         names.add(key);
         if (!(data instanceof Uint8Array) || data.length > 131072) throw Error(name + " exceeds 128 KiB.");
+        if (name.endsWith(".rv")) {
+            if (data.length > 32768) throw Error(name + " exceeds 32 KiB of RustV source.");
+            try { new TextDecoder("utf-8", {fatal: true}).decode(data); }
+            catch { throw Error(name + " needs UTF-8 RustV source."); }
+        }
         total += data.length;
     }
     if (total > 1048576) throw Error("Keep all attached files together under 1 MiB.");
@@ -144,6 +149,13 @@ function projectArchive(source, assets) {
     validateFiles(assets);
     const encode = text => new TextEncoder().encode(text);
     const entries = [["main.rv", encode(source)], ...assets];
+    if (entries[0][1].length > 32768) throw Error("main.rv exceeds 32 KiB of RustV source.");
+    // A project with nested helpers must also compile after extraction.
+    // Only derive an explicit list. Never generate local dependency paths.
+    const helpers = assets.map(([name]) => name).filter(name => name.endsWith(".rv"));
+    if (helpers.length && !assets.some(([name]) => /^RustV\.toml(?:\/|$)/i.test(name))) {
+        entries.push(["RustV.toml", encode("[package]\nsources = " + JSON.stringify(helpers) + "\n")]);
+    }
     const parts = [], index = [];
     let offset = 0, directorySize = 0;
     for (const [name, data] of entries) {

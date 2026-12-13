@@ -17,6 +17,6 @@ These are planned outcomes. Check the [unreleased changelog](../CHANGELOG.md) fo
 - Expand the library for tasks, networking, file watching, audio, images, testing, cryptography, system integration, saved data and collections.
 - Improve Lantern iteration, input, effects, scenes, physics, game saves and inspection. Validate with a complete original game. Provide editable multi-file projects, challenges, debugging, visual editing, downloads and target guidance in the browser.
 
-## First regression to cover
+## Project compatibility
 
-Native directory discovery is covered in `tests/projects.py` with a two-file Lantern starter. The remaining boundary is `web --playground`, where the player and editor need to carry multiple source files through export, execution and download. Check exported HTML in a browser as well as with the native type checker.
+Keep directory discovery, the browser player, the editor and downloaded projects working together. `tests/projects.py` covers native selection. `tests/source_tabs.cjs` exercises the round trip offline and checks that a nested helper can use a sibling asset in a browser export.

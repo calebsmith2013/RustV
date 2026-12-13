@@ -266,6 +266,16 @@ select option{background:var(--raised);color:var(--ink);font:16px var(--font)}
 .source-panel .tools{border-color:var(--code-border);gap:13px}
 .filename{margin-right:auto;gap:9px;font-size:13px}
 .filename .icon{color:#ffa889;width:17px}
+.filename{min-width:0}
+#source-label,#source-tabs button{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+#source-tabs{position:relative;display:flex;overflow-x:auto;flex:none;padding:0 8px;border-bottom:1px solid var(--code-border);scrollbar-width:thin}
+#source-tabs[hidden]{display:none}
+#source-tabs button{flex:none;max-width:190px;padding:10px 12px;color:var(--code-muted);font:12px var(--mono);border-bottom:2px solid transparent}
+#source-tabs button[aria-pressed=true]{color:var(--code-ink);border-color:#ffa889}
+#source-tabs button:hover{background:var(--code-border)}
+#add-source{display:flex;align-items:center;gap:8px;margin:14px 0}
+#add-source input{flex:1;min-width:0;padding:9px 11px;background:var(--raised);color:var(--ink);border:1px solid var(--line);border-radius:7px}
+#add-source button{flex:none;color:var(--accent);font-weight:600;padding:8px}
 .tool{padding:6px 2px;gap:6px;color:var(--code-muted);font-size:13px}
 .tool .icon{width:15px;height:15px}
 .tool:hover{color:var(--code-ink)}
@@ -533,6 +543,9 @@ article img[src$="/kingfisher.png"]{image-rendering:pixelated}
 :is(#open-files,#open-sprites,#open-melody,#open-tune):is(:hover,:focus-visible){background:var(--code-border)}
 :is(#open-files,#open-sprites,#open-melody,#open-tune) .icon{width:16px;height:16px;color:#ffa889}
 #project-files{margin:auto;width:min(530px,calc(100vw - 28px));padding:24px;max-height:92dvh}
+#project-files[open]{display:flex;flex-direction:column}
+#project-files>:not(#file-list){flex-shrink:0}
+#project-files #file-list{min-height:min(100px,20dvh);flex-shrink:1}
 #project-files h2{font-size:24px}
 #project-files p{font-size:14px;line-height:1.55;margin:12px 0 18px}
 #choose-files{display:flex;align-items:center;justify-content:center;gap:6px;border:1px dashed var(--line);border-radius:9px;background:var(--bg);font-size:14px;color:var(--muted);width:100%;padding:20px 8px}

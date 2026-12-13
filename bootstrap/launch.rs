@@ -34,7 +34,7 @@ Preview saves the last lantern.frame canvas of a still drawing.
 Games use frame zero with idle input or the final frame of a replay.
 Recording saves game input, including key names and text, to a new file.
 Windows, recordings and previews require the Lantern SDK.
-With --playground, export one source file using the offline manual in site/
+With --playground, export a project using the offline manual in site/
 next to rustv1 or in RUSTV_DOCS. The HTML includes source and embedded files.
 Compiled web builds need the Lantern Web target. HTML includes any replay.
 
