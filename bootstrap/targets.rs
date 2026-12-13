@@ -30,8 +30,7 @@ pub(super) fn supports(module: &str) -> bool {
 /// An embedded backend is relative to the native driver. Packs can live
 /// elsewhere and never choose which host compiler to execute.
 pub fn backend() -> Result<Command> {
-    let tools = env::current_exe()
-        .map_err(|e| e.to_string())?
+    let tools = super::driver_path()?
         .with_file_name("toolchain");
     if !tools.is_dir() {
         return Ok(Command::new("rustc"));
@@ -187,7 +186,7 @@ impl Options {
     }
 
     pub fn list(&self) -> Result<()> {
-        let exe = env::current_exe().map_err(|e| e.to_string())?;
+        let exe = super::driver_path()?;
         for pack in self.packs(exe.parent().ok_or("missing compiler directory")?, true)? {
             println!("{}", pack.target);
         }

@@ -120,7 +120,7 @@ impl Cache {
             name(&mut hash, file);
             field(&mut hash, data);
         }
-        let driver = env::current_exe().ok()?;
+        let driver = super::driver_path().ok()?;
         name(&mut hash, &driver);
         field(&mut hash, &fs::read(&driver).ok()?);
         let tools = driver.with_file_name("toolchain");

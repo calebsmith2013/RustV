@@ -98,9 +98,9 @@ install_rustv() {
         *":$bin:"*) ;;
         *)
             if [ "$update_path" = yes ]; then
-                case "${SHELL##*/}" in
-                    zsh) profile="$HOME/.zshrc" ;;
-                    bash) profile="$HOME/.bashrc" ;;
+                case "${SHELL:-}" in
+                    zsh|*/zsh) profile="$HOME/.zshrc" ;;
+                    bash|*/bash) profile="$HOME/.bashrc" ;;
                     *) profile="$HOME/.profile" ;;
                 esac
                 # Expand HOME and PATH in each new login shell.

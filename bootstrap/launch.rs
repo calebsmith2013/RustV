@@ -206,7 +206,7 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
         return Err(USAGE.into());
     }
     project_source(&mut args);
-    let driver = std::env::current_exe().map_err(|e| e.to_string())?;
+    let driver = super::driver_path()?;
     if (preview || record.is_some() || replay.is_some())
         && !driver
             .with_file_name("lantern-engine")

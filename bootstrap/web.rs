@@ -265,7 +265,7 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
             return Err(USAGE.into());
         }
     }
-    let sdk = std::env::current_exe().map_err(|e| e.to_string())?;
+    let sdk = super::driver_path()?;
     if playground {
         if sources.len() != 1 {
             return Err("--playground needs one .rv file or a directory with main.rv".into());

@@ -110,7 +110,7 @@ impl BuildKey {
         {
             return None;
         }
-        let driver = env::current_exe().ok()?;
+        let driver = super::driver_path().ok()?;
         let sdk = driver.parent()?.to_owned();
         if !sdk.join("backend").is_dir() {
             return None;

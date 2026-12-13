@@ -546,11 +546,20 @@ fn bundled_backend(_: &Path, _: &Path) -> Result<Command> {
     Err(format!("no bundled backend for {}", env::consts::OS))
 }
 
+// The SDK lives beside the driver, even when the installer puts a link on PATH.
+// macOS returns the path used to launch it, which can be the link in ~/.local/bin.
+fn driver_path() -> Result<std::path::PathBuf> {
+    let path = env::current_exe().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    let path = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
+}
+
 fn read_source(file: &Path, import_rust: bool) -> Result<String> {
     if !import_rust || file.extension().is_none_or(|ext| ext != "rs") {
         return fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
     }
-    let driver = env::current_exe().map_err(|e| e.to_string())?;
+    let driver = driver_path()?;
     let importer = driver.with_file_name(format!("rustv-import{}", env::consts::EXE_SUFFIX));
     let path = std::path::absolute(file).map_err(|e| e.to_string())?;
     let result = Command::new(&importer).arg(path).output()
@@ -585,7 +594,7 @@ fn run() -> Result<()> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     if args.first().is_some_and(|arg| arg == "project") {
-        let driver = env::current_exe().map_err(|e| e.to_string())?;
+        let driver = driver_path()?;
         let importer = driver.with_file_name(format!("rustv-import{}", env::consts::EXE_SUFFIX));
         let status = Command::new(&importer)
             .arg("--project").args(&args[1..])
@@ -620,7 +629,7 @@ fn run() -> Result<()> {
         return Ok(());
     }
     if args.len() == 1 && args[0] == "--sdl" {
-        let path = env::current_exe().map_err(|e| e.to_string())?
+        let path = driver_path()?
             .with_file_name("lantern-engine");
         if path.join("librustv_visual.rlib").is_file() {
             let info = fs::read_to_string(path.join("SDL"))
@@ -632,7 +641,7 @@ fn run() -> Result<()> {
         return Ok(());
     }
     if args.len() == 1 && args[0] == "--lantern" {
-        let path = env::current_exe().map_err(|e| e.to_string())?
+        let path = driver_path()?
             .with_file_name("lantern-engine");
         if path.join("librustv_visual.rlib").is_file() {
             let revision = fs::read_to_string(path.join("REVISION")).map_err(|e| e.to_string())?;
@@ -806,7 +815,7 @@ fn run() -> Result<()> {
         }
         return fs::write(output, items).map_err(|e| e.to_string());
     }
-    let exe = env::current_exe().map_err(|e| e.to_string())?;
+    let exe = driver_path()?;
     let lib = exe.parent().ok_or("missing compiler directory")?;
     #[cfg(portable_sdk)]
     {
