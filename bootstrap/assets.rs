@@ -23,7 +23,7 @@ struct File {
     text: bool,
 }
 
-fn relative(literal: &str) -> Result<&str> {
+pub(super) fn relative(literal: &str) -> Result<&str> {
     let name = literal
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
@@ -144,8 +144,8 @@ impl Assets {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn attachments(&self) -> impl ExactSizeIterator<Item = (&str, &[u8])> {
-        self.files.iter().map(|f| (f.name.as_str(), f.data.as_slice()))
+    pub(super) fn attachments(&self) -> impl ExactSizeIterator<Item = (&Path, &str, &[u8])> {
+        self.files.iter().map(|f| (f.source.as_path(), f.name.as_str(), f.data.as_slice()))
     }
 
     // Self-contained emitted modules can move away from their project.
@@ -155,7 +155,8 @@ impl Assets {
         for (id, file) in self.files.iter().enumerate() {
             write!(code, "\nfn __rustv_data_{id}() -> &'static [u8] {{ ").unwrap();
             if cfg!(target_arch = "wasm32") {
-                write!(code, "include_bytes!({:?})", file.name).unwrap();
+                let relative = file.source.with_file_name(&file.name);
+                write!(code, "include_bytes!({relative:?})").unwrap();
             } else if inline {
                 code.push_str("b\"");
                 for b in &file.data {

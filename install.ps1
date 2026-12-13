@@ -3,6 +3,7 @@
 [CmdletBinding()]
 param(
     [string]$From,
+    [string]$Release,
     [string]$InstallRoot,
     [switch]$NoPath,
     [switch]$SessionOnly
@@ -11,6 +12,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Version = if ($From) { '0.0.3-dev' } else { '0.0.2' }
+if ($Release) {
+    if ($Release -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(-dev)?\z') { throw 'Invalid release version.' }
+    $Version = $Release
+}
 $Base = "https://github.com/ktheindifferent/RustV/releases/download/v$Version"
 if ($env:OS -ne 'Windows_NT') { throw 'Use install.sh on Linux or macOS.' }
 

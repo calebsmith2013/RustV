@@ -158,6 +158,19 @@ def exercise(dist, target):
         assert subprocess.check_output([driver, "targets"], text=True).strip() == target
         assert subprocess.check_output([driver, "run", kit / "hello.rv"], text=True,
                                        timeout=120) == "Hello, RustV!\n"
+        subprocess.run([primary, "new", "--lib", "small library"], cwd=work, check=True, timeout=30)
+        package = work / "small library"
+        subprocess.run([primary, "fmt", "--check"], cwd=package, check=True, timeout=30)
+        tests = subprocess.check_output([primary, "test"], cwd=package, text=True, timeout=180)
+        assert "ok  test_double" in tests and "1 passed, 0 failed" in tests, tests
+        subprocess.run([primary, "doctor"], cwd=work, check=True, timeout=180)
+        manual = subprocess.check_output([primary, "docs", "--print", "--play", "jelly"],
+                                         cwd=work, text=True).strip()
+        assert manual.endswith("/site/index.html#play/jelly"), manual
+        subprocess.run([primary, "update", "--check", "--from", dist], cwd=work, check=True)
+        subprocess.run([primary, "update", "--from", dist, "--prefix", prefix, "--no-path"],
+                       cwd=work, check=True, timeout=180)
+        assert marker.read_text() == "unchanged"
         rust = work / "import.rs"
         rust.write_text("fn increment(n: u64) -> u64 { n + 1 }\n")
         app = work / "mixed.rv"
@@ -169,6 +182,12 @@ def exercise(dist, target):
         subprocess.run([driver, "web", "--playground", "song", "-o", "song.html"],
                        cwd=work, check=True, timeout=180)
         assert (work / "song.html").stat().st_size > 100_000
+        subprocess.run([primary, "play", "--once", "--no-open", "song"], cwd=work,
+                       check=True, timeout=180)
+        subprocess.run([primary, "package"], cwd=work / "song", check=True, timeout=180)
+        for folder in ("build", "dist"):
+            generated = work / "song/.rustv" / folder / "song.html"
+            assert generated.read_bytes() == (work / "song.html").read_bytes()
         library = work / ("glide.lib" if windows else "glide.a")
         subprocess.run([driver, "build-lib", ROOT / "examples/embedded/glide.rv", "-o", library],
                        cwd=work, check=True, timeout=180)

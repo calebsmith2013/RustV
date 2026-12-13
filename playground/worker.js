@@ -87,7 +87,7 @@ function createRunner() {
                 || input.args.length > 256 || input.args.join(" ").length + input.stdin.length > MAX_INPUT) {
                 throw new Error("Use up to 256 arguments and 32 KiB of input.");
             }
-            const module = frontend(input.binary, input.source);
+            const module = frontend(input.binary, input.source, input.assets);
             rust = module.rust;
             if (input.checkOnly) return {rust};
             const program = new Parser(module.tokens, input.assets).parse();

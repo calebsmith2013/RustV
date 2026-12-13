@@ -19,6 +19,14 @@ pub extern "C" fn source(size: usize) -> *mut u8 {
     if size > 32768 {
         return std::ptr::null_mut();
     }
+    project_source(size)
+}
+
+// Allow for JSON string escaping. The compiler also checks every individual
+// source and the combined size before scanning.
+#[no_mangle]
+pub extern "C" fn project_source(size: usize) -> *mut u8 {
+    if size > 850_000 { return std::ptr::null_mut(); }
     SOURCE.with_borrow_mut(|buffer| {
         buffer.resize(size, 0);
         buffer.as_mut_ptr()
@@ -27,7 +35,17 @@ pub extern "C" fn source(size: usize) -> *mut u8 {
 
 #[no_mangle]
 pub extern "C" fn compile() -> usize {
+    compile_input(false)
+}
+
+#[no_mangle]
+pub extern "C" fn compile_project() -> usize {
+    compile_input(true)
+}
+
+fn compile_input(project: bool) -> usize {
     let reply = SOURCE.with_borrow(|input| {
+        if project { return compiler::browser_project(input); }
         let text = std::str::from_utf8(input).map_err(|_| "main.rv:1:1: expected UTF-8".to_owned())?;
         compiler::browser_module(text)
     });

@@ -1,0 +1,163 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Lantern preview · RustV</title>
+<style>
+:root{color-scheme:light dark;font:14px/1.45 system-ui,sans-serif;color:#172439;background:#faf9f6;
+    --bar:#fff;--line:#dbdcd8;--muted:#526071;--brand:#b43e1d;--live:#117349;--error:#a9332a;--error-bg:#fff4f2}
+@media(prefers-color-scheme:dark){:root{color:#f0f1f4;background:#111923;--bar:#172231;--line:#334356;
+    --muted:#b2c0d1;--brand:#ff9b78;--live:#7bdcb5;--error:#ffada5;--error-bg:#341e26}}
+*{box-sizing:border-box}body{display:flex;flex-direction:column;height:100vh;height:100dvh;margin:0}
+header{display:flex;align-items:center;gap:1rem;background:var(--bar);padding:6px 16px;border-bottom:1px solid var(--line)}
+strong{letter-spacing:-.02em}
+#status{color:var(--live);font-weight:600;display:flex;align-items:center;gap:.5em}
+#status::before{content:"";border-radius:50%;width:.55em;height:.55em;background:currentColor}
+#status[data-error]{color:var(--error)}#metrics{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
+button{border:1px solid var(--line);font:inherit;font-weight:600;background:var(--bar);color:inherit;border-radius:8px;min-height:36px;padding:0 12px;cursor:pointer}
+button:hover,button:focus-visible,button[aria-expanded=true]{border-color:var(--brand);color:var(--brand)}
+#inspector{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;padding:14px 18px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+#inspector label{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:3px}
+#timings{background:var(--line);border-radius:6px;width:200px;height:40px}
+#chip{display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid var(--line);vertical-align:middle}
+[hidden]{display:none!important}
+pre{margin:0;padding:16px;background:var(--error-bg);color:var(--error);white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;max-height:40vh}
+iframe{border:none;flex:1;width:100%;min-height:0}
+@media(max-width:560px){header{gap:.5rem;padding-inline:10px}header strong,#metrics{display:none}#inspect{margin-left:auto}button{padding-inline:8px}#timings{width:100%}#inspector{gap:10px 18px}}
+</style>
+</head>
+<body>
+<header>
+    <span id="status" role="status">Connecting</span>
+    <strong id="build"></strong>
+    <span id="metrics"></span>
+    <button type="button" id="inspect" aria-expanded="false" aria-controls="inspector">Inspect</button>
+    <button type="button" id="restart" disabled>Restart</button>
+</header>
+<section id="inspector" aria-label="Lantern inspector" hidden>
+    <canvas id="timings" width="400" height="80" aria-label="Last 120 frame intervals, limited to 100 milliseconds"></canvas>
+    <div><label for="average">Mean interval</label><output id="average">—</output></div>
+    <div><label for="slow">Slowest frame</label><output id="slow">—</output></div>
+    <div><label for="position">Pixel</label><output id="position">Point at the canvas</output></div>
+    <div><label for="pixel">Color</label><span id="chip"></span> <output id="pixel">—</output></div>
+</section>
+<pre id="problem" role="alert" hidden></pre>
+<iframe id="game" title="Lantern game preview" allow="gamepad; autoplay; fullscreen"></iframe>
+<script>
+"use strict";
+const game = document.getElementById("game");
+const statusText = document.getElementById("status");
+const problem = document.getElementById("problem");
+const metrics = document.getElementById("metrics");
+const restart = document.getElementById("restart");
+const inspect = document.getElementById("inspect");
+const panel = document.getElementById("inspector");
+const chart = document.getElementById("timings");
+let generation = 0, sample = 0, start = 0, last = 0, observer, intervals = [];
+inspect.onclick = () => {
+    panel.hidden = !panel.hidden;
+    inspect.setAttribute("aria-expanded", String(!panel.hidden));
+    paintIntervals();
+};
+function paintIntervals() {
+    if (panel.hidden) return;
+    const ctx = chart.getContext("2d");
+    ctx.clearRect(0, 0, chart.width, chart.height);
+    ctx.fillStyle = getComputedStyle(document.body).getPropertyValue("--live");
+    intervals.forEach((ms, i) => {
+        const h = Math.max(1, Math.min(ms, 100) / 100 * chart.height);
+        ctx.fillRect((i + 120 - intervals.length) * chart.width / 120, chart.height - h, 2.5, h);
+    });
+    const mean = intervals.reduce((a,b) => a+b, 0) / intervals.length;
+    document.getElementById("average").value = intervals.length ? mean.toFixed(1) + " ms" : "—";
+    document.getElementById("slow").value = intervals.length ? Math.max(...intervals).toFixed(1) + " ms" : "—";
+}
+function colorAt(canvas, event) {
+    if (panel.hidden) return;
+    const r = canvas.getBoundingClientRect();
+    const scale = Math.min(r.width / canvas.width, r.height / canvas.height);
+    const x = Math.floor((event.clientX - r.left - r.width / 2) / scale + canvas.width / 2);
+    const y = Math.floor((event.clientY - r.top - r.height / 2) / scale + canvas.height / 2);
+    if (x < 0 || x >= canvas.width || y < 0 || y >= canvas.height) return;
+    const rgb = canvas.getContext("2d").getImageData(x, y, 1, 1).data;
+    const color = "#" + Array.from(rgb.slice(0,3), n => n.toString(16).padStart(2,"0")).join("");
+    document.getElementById("position").value = x + ", " + y;
+    document.getElementById("pixel").value = color;
+    document.getElementById("chip").style.backgroundColor = color;
+}
+function reload() {
+    observer?.disconnect();
+    sample = last = 0;
+    intervals = [];
+    paintIntervals();
+    document.getElementById("build").textContent = "Build " + generation;
+    document.getElementById("position").value = "Point at the canvas";
+    document.getElementById("pixel").value = "—";
+    document.getElementById("chip").style.backgroundColor = "transparent";
+    start = performance.now();
+    metrics.textContent = "";
+    game.src = "/player?v=" + generation;
+    restart.disabled = false;
+}
+game.addEventListener("load", () => {
+    if (!generation) return;
+    game.focus();
+    const canvas = game.contentDocument.getElementById("picture");
+    if (!canvas) return;
+    observer = new MutationObserver(() => {
+        const now = performance.now();
+        if (last && !document.hidden && now - last < 1000) {
+            intervals.push(now - last);
+            if (intervals.length > 120) intervals.shift();
+        }
+        last = now;
+    });
+    observer.observe(canvas, {attributes:true, attributeFilter:["data-frame"]});
+    canvas.addEventListener("pointermove", event => colorAt(canvas,event));
+    canvas.addEventListener("pointerdown", event => colorAt(canvas,event));
+});
+restart.onclick = reload;
+function inform(status, error) {
+    if (statusText.textContent !== status) statusText.textContent = status;
+    statusText.toggleAttribute("data-error", Boolean(error));
+    problem.hidden = !error;
+    if (problem.textContent !== error) problem.textContent = error;
+}
+async function refresh() {
+    try {
+        const response = await fetch("/state", {cache:"no-store"});
+        if (!response.ok) throw Error();
+        const state = await response.text();
+        const end = state.indexOf("\n");
+        const next = Number(state.slice(0, end)), error = state.slice(end + 1);
+        if (next && next !== generation) {
+            generation = next;
+            document.body.dataset.generation = String(next);
+            reload();
+        }
+        inform(error ? generation ? "Last good build" : "Build failed" : "Live preview", error);
+    } catch {
+        inform("Disconnected", "Waiting for rustv play to reconnect.");
+    } finally {
+        setTimeout(refresh, 400);
+    }
+}
+setInterval(() => {
+    const canvas = game.contentDocument?.getElementById("picture");
+    if (!canvas || canvas.hidden) return;
+    const now = performance.now(), frame = Number(canvas.dataset.frame);
+    const fps = Math.round(1000 * (frame - sample) / (now - start));
+    const info = [canvas.width + " × " + canvas.height];
+    if (Number.isFinite(frame)) info.push(frame > sample ? fps + " fps" : "Paused");
+    metrics.textContent = info.join("  ·  ");
+    paintIntervals();
+    sample = frame || 0;
+    start = now;
+}, 1000);
+refresh();
+</script>
+</body>
+</html>

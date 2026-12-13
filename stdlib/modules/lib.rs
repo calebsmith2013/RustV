@@ -21,6 +21,7 @@ pub mod option;
 pub mod result;
 pub mod stats;
 pub mod terminal;
+pub mod test;
 #[path = "../output_file.rs"]
 mod output_file;
 pub mod toml;

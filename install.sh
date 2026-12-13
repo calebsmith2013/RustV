@@ -23,7 +23,7 @@ add_profile_line() {
 
 install_rustv() {
     version=0.0.2
-    base="https://github.com/ktheindifferent/RustV/releases/download/v$version"
+    release=
     prefix="$HOME/.local"
     source_dir=
     update_path=yes
@@ -31,16 +31,24 @@ install_rustv() {
         case "$1" in
             --from) [ "$#" -gt 1 ] || fail 'Expected --from DIRECTORY.'
                     source_dir=$2; shift 2 ;;
+            --release) [ "$#" -gt 1 ] || fail 'Expected --release VERSION.'
+                       release=$2; shift 2 ;;
             --prefix) [ "$#" -gt 1 ] || fail 'Expected --prefix DIRECTORY.'
                       prefix=$2; update_path=no; shift 2 ;;
             --no-path) update_path=no; shift ;;
-            -h|--help) printf '%s\n' 'Usage: sh install.sh [--from DIRECTORY] [--prefix DIRECTORY] [--no-path]'; return ;;
+            -h|--help) printf '%s\n' 'Usage: sh install.sh [--release VERSION] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path]'; return ;;
             *) fail "Unknown argument $1." ;;
         esac
     done
     # Local development kits carry the checkout version. Online installs
     # continue to use the published release until the next tag is available.
     if [ -n "$source_dir" ]; then version=0.0.3-dev; fi
+    if [ -n "$release" ]; then
+        case "$release" in *[!0-9.dev-]*) fail 'Invalid release version.' ;; esac
+        printf '%s\n' "$release" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-dev)?$' || fail 'Invalid release version.'
+        version=$release
+    fi
+    base="https://github.com/ktheindifferent/RustV/releases/download/v$version"
     case "$prefix" in /*) ;; *) fail 'Choose an absolute installation prefix.' ;; esac
     case "$(uname -s)" in
         Linux) os=linux ;;

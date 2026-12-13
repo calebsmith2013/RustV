@@ -26,6 +26,35 @@ type explicit. Only library calls available in the playground appear
 in the list. The [API index](index.html#api) also includes native calls
 and host tools.
 
+## Work with multiple files
+
+Open [Hello, RustV](index.html#play/hello). Choose **Files**, type `score.rv`
+and choose **New source**. In the new tab, enter this function.
+
+```rustv
+fn score(int deliveries) -> int {
+    return deliveries * 5;
+}
+```
+
+Switch to `main.rv`, replace the program and press **Run**.
+
+```rustv
+fn main() {
+    print(int_text(score(8)));
+}
+```
+
+You should see `40`. Each file has its own imports. Functions, records
+and constants can be used across files. An error link selects the
+matching file and line. Use **Files** to rename or remove a file.
+
+Choose **Download** to get the sources and attachments in one ZIP.
+Use **Files → Open a RustV project ZIP** to restore the draft, or
+extract it and run `rustv run` in the directory with the development SDK.
+The editor checks the downloaded ZIP before opening it. Review an imported
+project before pressing **Run**.
+
 ## Fix a spelling mistake
 
 In [Star Spiral](index.html#play/stars), try changing `art.star` to `art.stra` and press **Run**. The console points to the call. Choose **Use art.star** to repair that name, then run again. The editor keeps your `art` alias. You can undo a correction like any other edit.
@@ -218,7 +247,7 @@ The browser compiles the WebAssembly module once. A worker runs each program wit
 
 When building a long list, use `push` or `list_extend` on a local variable. Appending in a loop reuses storage. Saving a copy or iterating over the list preserves that snapshot. For example, appending a point inside a `for` loop over the same list leaves the number of iterations unchanged. The collection limit is 16,384 items. Send [drawing batches](sdl.md#paint-a-surface) in groups of up to 4,096.
 
-The editor allows 32 KiB of source. The worker allows up to ten seconds for startup and three seconds for each following frame. Programs have an operation budget, a call depth limit of 96 and a combined output budget of 65,536 characters. The WebAssembly instance can use up to 64 MiB and hold at most 4,096 SDK objects. The preview has at most 524,288 pixels and 1,024 per side. The worker has no RustV APIs for network requests, system files, native imports, shell commands or background tasks. Use the [native SDK](getting-started.md) for those capabilities.
+The editor allows 32 KiB per source file and 128 KiB of source in total. The worker allows up to ten seconds for startup and three seconds for each following frame. Programs have an operation budget, a call depth limit of 96 and a combined output budget of 65,536 characters. The WebAssembly instance can use up to 64 MiB and hold at most 4,096 SDK objects. The preview has at most 524,288 pixels and 1,024 per side. The worker has no RustV APIs for network requests, system files, native imports, shell commands or background tasks. Use the [native SDK](getting-started.md) for those capabilities.
 
 For a background, draw on a frame once and call `lantern.freeze(frame)?`. This copies the colors into a sprite that you can reuse even after clearing the frame. The sprite and its rotated bounds use the preview limit. Use `lantern.snapshot(frame)?` for an editable image up to 512 pixels per side. Both calls make independent copies.
 

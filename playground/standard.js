@@ -105,6 +105,27 @@ function standard(vm) {
             ops.set(name, call);
         }
     }
+    def("test.expect", "bool text", (condition, message, at) => {
+        if (!condition) throw new Diagnostic(at, message);
+        return null;
+    });
+    def("test.equal", "* *", (actual, expected, at) => {
+        if (!equal(vm, actual, expected, at)) throw new Diagnostic(at, "expected equal values");
+        return null;
+    });
+    def("test.not_equal", "* *", (actual, other, at) => {
+        if (kind(actual) !== kind(other)) throw new Diagnostic(at, "expected two values of the same type");
+        if (equal(vm, actual, other, at)) throw new Diagnostic(at, "expected different values");
+        return null;
+    });
+    function close(actual, expected, tolerance, at, narrow) {
+        const delta = narrow ? Math.fround(actual - expected) : actual - expected;
+        if (!Number.isFinite(tolerance) || !(Math.abs(delta) <= tolerance))
+            throw new Diagnostic(at, "expected " + expected + " within " + tolerance + ", received " + actual);
+        return null;
+    }
+    def("test.close", "f32 f32 f32", (a, b, d, at) => close(a, b, d, at, true));
+    def("test.close64", "f64 f64 f64", (a, b, d, at) => close(a.value, b.value, d.value, at, false));
     def("write_bytes", "text bytes", (name, data, at) => {
         vm.tick(at, Math.ceil(data.length / 64));
         vm.allocate(at, data.length);

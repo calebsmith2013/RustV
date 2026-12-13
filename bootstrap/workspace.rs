@@ -264,6 +264,37 @@ impl Graph {
 }
 
 impl Project {
+    /// Include tests belonging to the top-level package, never those in a
+    /// dependency. Test discovery is deliberately separate from building.
+    pub(super) fn tests(&self) -> Result<Vec<PathBuf>> {
+        let mut paths = siblings(self.entry.parent().unwrap_or(&self.root))?;
+        paths.retain(|file| test_file(file));
+        let tests = self.root.join("tests");
+        match tests.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => paths.extend(siblings(&tests)?),
+            Ok(_) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(format!("{}: {e}", tests.display())),
+        }
+        let mut seen = self
+            .files
+            .iter()
+            .map(|p| canonical(p))
+            .collect::<Result<BTreeSet<_>>>()?;
+        let mut result = Vec::new();
+        for path in paths {
+            if seen.insert(canonical(&path)?) {
+                if seen.len() > LIMIT {
+                    return Err(format!(
+                        "a project supports up to {LIMIT} sources including tests"
+                    ));
+                }
+                result.push(path);
+            }
+        }
+        Ok(result)
+    }
+
     pub(super) fn load(path: &Path) -> Result<Self> {
         let root = if path.file_name().is_some_and(|p| p == MANIFEST) {
             path.parent()
@@ -285,8 +316,12 @@ impl Project {
     }
 
     pub(super) fn out(&self, ext: &str) -> Result<PathBuf> {
+        self.artifact("build", ext)
+    }
+
+    pub(super) fn artifact(&self, folder: &str, ext: &str) -> Result<PathBuf> {
         let mut dir = self.root.clone();
-        for part in [".rustv", "build"] {
+        for part in [".rustv", folder] {
             dir.push(part);
             if let Err(e) = fs::create_dir(&dir) {
                 if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {

@@ -104,6 +104,8 @@ to compare every exported gallery game byte for byte with the editor's output.
 
 Run `node tests/project_browser.cjs /path/to/sdk` with Playwright, Chromium and Firefox to check [Star Ferry](index.html#play/ferry) through attachment editing, ZIP downloads, HTML export, reimport and a desktop preview.
 
+Run `node tests/source_tabs.cjs /path/to/sdk` to check a multi-file project's source tabs, diagnostics, ZIP download, native execution and offline player. This test also works with the portable SDK.
+
 Run `node tests/completion_browser.cjs` for keyboard and touch interaction with [call suggestions](playground.md#find-a-call-while-editing). The test opens the built manual offline in both browsers. `node tests/completion.cjs` checks name resolution and edits without a browser.
 
 The [Lantern web guide](lantern-web.md) covers the two export paths. With a matching Web SDK, run `python3 tests/web_target.py /path/to/sdk --browser` to compare the application modules against native frames and play the generated HTML offline in Chromium and Firefox. `node tests/docs_browser.cjs` separately checks exporting and reopening the playground interpreter.

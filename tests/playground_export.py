@@ -132,7 +132,31 @@ fn main() -> result<unit> {
     # Validation and failed type checking must leave the last game playable.
     run("--playground", app, "-o", out, error="duplicate")
     run(app, "-o", "game.wasm", error=".html")
-    run(main, main, "-o", out, error="one .rv file")
+    run(main, main, "-o", out, error="duplicate playground source")
+    # Explicit and discovered sources must preserve the same entry point,
+    # including a helper that sorts before main.rv and embeds adjacent data.
+    multi = root / "multi"
+    multi.mkdir()
+    (multi / "lib").mkdir()
+    (multi / "RustV.toml").write_text('[package]\nsources=["lib/greeting.rv"]\n')
+    (multi / "ignored.rv").write_text("excluded from this game")
+    (multi / "lib/title.txt").write_text("a private path must stay out of the page")
+    entry = multi / "main.rv"
+    module = multi / "lib/greeting.rv"
+    entry.write_text(starter.replace('embed_text("label.txt")', 'greeting()'))
+    module.write_text('fn greeting() -> text { return embed_text("title.txt"); }\n')
+    page = multi / "game.html"
+    run(multi, "-o", page)
+    snapshot = page.read_bytes()
+    run(module, entry, "-o", page)
+    assert page.read_bytes() == snapshot
+    packed = json.loads(re.search(r"^const RUSTV_INPUT = (.+);$", page.read_text(), re.M)[1])
+    assert decode(packed["source"]) == entry.read_text()
+    assert [(decode(k), decode(v)) for k, v in packed["files"]] == [
+        ("lib/greeting.rv", module.read_text()), ("lib/title.txt", (multi/"lib/title.txt").read_text())]
+    module.write_text('fn greeting() -> text { return 42; }')
+    run(multi, "-o", page, error="greeting.rv:1:")
+    assert page.read_bytes() == snapshot
     run(app, "-o", out, "--", "x" * 32768, "a", error="32 KiB")
     alias = root / "linked.html"
     alias.hardlink_to(label)

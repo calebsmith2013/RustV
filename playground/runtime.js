@@ -269,7 +269,8 @@ class Runtime {
         }
         const name = node.kind === "variable" ? node.name :
             node.kind === "field" && node.base.kind === "variable"
-                ? (this.program.aliases.get(node.base.name) || node.base.name) + "." + node.name : null;
+                ? ((this.program.fileAliases.get(node.at.file || "main.rv") ?? this.program.aliases)
+                    .get(node.base.name) || node.base.name) + "." + node.name : null;
         const helper = name && this.helper(name);
         const program = helper?.library || this.program;
         const local = helper?.local || name;
