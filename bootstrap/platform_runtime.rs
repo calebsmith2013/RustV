@@ -28,6 +28,35 @@ fn option(prefix: &str, path: &Path) -> OsString {
     value
 }
 
+/// A full runtime digest check belongs in doctor, outside the link hot path.
+pub fn verify(pack: &Path, target: &str, manifest: &str) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let toolchain = super::driver_path()?
+        .with_file_name("toolchain")
+        .join("rust");
+    require(&lld(&toolchain))?;
+    let mut files = std::collections::BTreeSet::new();
+    for line in manifest.lines() {
+        let Some((digest, name)) = line.split_once("  runtime/") else {
+            continue;
+        };
+        if Path::new(name).file_name() != Some(std::ffi::OsStr::new(name)) || !files.insert(name) {
+            return Err(format!("invalid runtime file name {name}"));
+        }
+        let path = pack.join("runtime").join(name);
+        let mut file = fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut hash = Sha256::new();
+        std::io::copy(&mut file, &mut hash).map_err(|e| e.to_string())?;
+        if format!("{:x}", hash.finalize()) != digest {
+            return Err(format!("runtime digest mismatch for {}", path.display()));
+        }
+    }
+    if !target.ends_with("-apple-darwin") && files.is_empty() {
+        return Err(format!("missing runtime inventory for {target}"));
+    }
+    Ok(())
+}
+
 pub fn configure(backend: &mut Command, pack: &Path, target: &str) -> Result<bool> {
     let manifest = fs::read_to_string(pack.join("sdk.version")).map_err(|e| e.to_string())?;
     if !manifest.lines().any(|line| line == "prebuilt-runtime") {

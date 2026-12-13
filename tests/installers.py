@@ -42,7 +42,7 @@ $first = $env:Path
 & $run -From $env:DIST -InstallRoot $env:PREFIX -SessionOnly
 if ($first -ne $env:Path) { throw 'PATH changed on repeat install' }
 $selected = @{}
-foreach ($name in 'cargo.exe', 'rustc.exe', 'rustv1.exe') {
+foreach ($name in 'cargo.exe', 'rustc.exe', 'rustv1.exe', 'rustv.exe') {
     $selected[$name] = (Get-Command $name -CommandType Application -ErrorAction Stop).Path
     Write-Host "Resolved $name at $($selected[$name])"
     & $name --version
@@ -57,8 +57,8 @@ foreach ($name in 'cargo.exe', 'rustc.exe', 'rustv1.exe') {
                     "-Command", script], env=env, timeout=120, check=True)
     # TEMP may use a short (8.3) username while PowerShell reports the long path.
     selected = json.loads(report.read_text(encoding="utf-8-sig"))
-    for name in ("rustv1.exe", "rustc.exe", "cargo.exe"):
-        expected = kit / name if name == "rustv1.exe" else kit / "toolchain/rust/bin" / name
+    for name in ("rustv.exe", "rustv1.exe", "rustc.exe", "cargo.exe"):
+        expected = kit / name if name.startswith("rustv") else kit / "toolchain/rust/bin" / name
         print(f"Checking {selected[name]} against {expected}", flush=True)
         assert expected.samefile(selected[name]), (expected, selected[name])
 
@@ -111,6 +111,8 @@ def exercise(dist, target):
         installed = prefix if windows else prefix / "share/rustv"
         kit = installed / f"{version}-{platform}"
         driver = kit / "rustv1.exe" if windows else prefix / "bin/rustv1"
+        primary = kit / "rustv.exe" if windows else prefix / "bin/rustv"
+        assert subprocess.check_output([primary, "--version"], text=True).strip() == f"rustv {version}"
         assert driver.is_file() and (kit / "site/index.html").is_file()
         marker = kit / "keep local changes.txt"
         marker.write_text("unchanged")
@@ -156,6 +158,19 @@ def exercise(dist, target):
         assert subprocess.check_output([driver, "targets"], text=True).strip() == target
         assert subprocess.check_output([driver, "run", kit / "hello.rv"], text=True,
                                        timeout=120) == "Hello, RustV!\n"
+        subprocess.run([primary, "new", "--lib", "small library"], cwd=work, check=True, timeout=30)
+        package = work / "small library"
+        subprocess.run([primary, "fmt", "--check"], cwd=package, check=True, timeout=30)
+        tests = subprocess.check_output([primary, "test"], cwd=package, text=True, timeout=180)
+        assert "ok  test_double" in tests and "1 passed, 0 failed" in tests, tests
+        subprocess.run([primary, "doctor"], cwd=work, check=True, timeout=180)
+        manual = subprocess.check_output([primary, "docs", "--print", "--play", "jelly"],
+                                         cwd=work, text=True).strip()
+        assert manual.endswith("/site/index.html#play/jelly"), manual
+        subprocess.run([primary, "update", "--check", "--from", dist], cwd=work, check=True)
+        subprocess.run([primary, "update", "--from", dist, "--prefix", prefix, "--no-path"],
+                       cwd=work, check=True, timeout=180)
+        assert marker.read_text() == "unchanged"
         rust = work / "import.rs"
         rust.write_text("fn increment(n: u64) -> u64 { n + 1 }\n")
         app = work / "mixed.rv"

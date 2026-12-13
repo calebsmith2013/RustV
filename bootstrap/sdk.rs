@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Inspect and use the SDK beside this compiler, including a relocated kit.
+use super::{driver_path, json, launch, Result};
+use std::env;
+use std::ffi::OsString;
+use std::fmt::Write;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub(super) fn site(driver: &Path) -> PathBuf {
+    env::var_os("RUSTV_DOCS")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| driver.with_file_name("site"))
+}
+
+pub(super) fn open(url: &str) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    let mut app = {
+        let mut app = Command::new("rundll32.exe");
+        app.arg("url.dll,FileProtocolHandler");
+        app
+    };
+    #[cfg(target_os = "macos")]
+    let mut app = Command::new("open");
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mut app = Command::new("xdg-open");
+    let status = app
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .map_err(|e| format!("cannot open a browser ({e}). Open {url} manually."))?;
+    if !status.success() {
+        return Err(format!("cannot launch the browser. Open {url} manually."));
+    }
+    Ok(())
+}
+
+fn escape(s: &str, path: bool) -> String {
+    let mut encoded = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) || path && b"/:".contains(&b) {
+            encoded.push(b as char);
+        } else {
+            write!(encoded, "%{b:02X}").unwrap();
+        }
+    }
+    encoded
+}
+
+pub(super) fn file_url(path: &Path) -> Result<String> {
+    let real = fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = real.to_str().ok_or("the browser needs a UTF-8 filename")?;
+    #[cfg(windows)]
+    let text = {
+        let raw = text.strip_prefix(r"\\?\").unwrap_or(text);
+        if let Some(server) = raw.strip_prefix(r"UNC\") {
+            format!("//{}", server.replace('\\', "/"))
+        } else {
+            format!("/{}", raw.replace('\\', "/"))
+        }
+    };
+    #[cfg(windows)]
+    let text = text.as_str();
+    let scheme = if text.starts_with("//") {
+        "file:"
+    } else {
+        "file://"
+    };
+    Ok(format!("{scheme}{}", escape(text, true)))
+}
+
+pub(super) fn docs(args: &[OsString]) -> Result<()> {
+    const USAGE: &str = "usage: rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]";
+    let mut rest = vec![];
+    let mut print = false;
+    for arg in args {
+        match arg.to_str().ok_or(USAGE)? {
+            "--print" if !print => print = true,
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return Ok(());
+            }
+            arg => rest.push(arg),
+        }
+    }
+    let route = match rest.as_slice() {
+        [] => String::new(),
+        ["--gallery"] => "#gallery".into(),
+        ["--api"] => "#api".into(),
+        ["--play"] => "#play/hello".into(),
+        [flag @ ("--api" | "--play" | "--guide"), name]
+            if !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) =>
+        {
+            format!("#{}/{}", &flag[2..], name)
+        }
+        words if words.iter().all(|w| !w.starts_with('-')) => {
+            format!("#api?q={}", escape(&words.join(" "), false))
+        }
+        _ => return Err(USAGE.into()),
+    };
+    let index = site(&driver_path()?).join("index.html");
+    if !index.is_file() {
+        return Err(format!(
+            "no manual at {}. Run make docs or set RUSTV_DOCS to the extracted manual.",
+            index.display()
+        ));
+    }
+    let url = format!("{}{route}", file_url(&index)?);
+    println!("{url}");
+    if print {
+        Ok(())
+    } else {
+        open(&url)
+    }
+}
+
+pub(super) fn doctor(args: &[OsString]) -> Result<()> {
+    let quick = match args {
+        [] => false,
+        [arg] if arg == "--quick" => true,
+        _ => return Err("usage: rustv doctor [--quick]".into()),
+    };
+    let driver = driver_path()?;
+    let kit = driver.parent().ok_or("cannot find the SDK")?;
+    let version = include_str!("../VERSION").trim();
+    let suffix = env::consts::EXE_SUFFIX;
+    println!(
+        "RustV {version} on {} {}\nSDK {}",
+        env::consts::OS,
+        env::consts::ARCH,
+        kit.display()
+    );
+    let mut problems = 0;
+    let mut check = |ok: bool, name: &str| {
+        if ok {
+            println!("  ok  {name}");
+        } else {
+            eprintln!("  missing or incompatible  {name}");
+            problems += 1;
+        }
+    };
+    #[cfg(portable_sdk)]
+    let packs = super::targets::installed(kit).map_err(|e| format!("SDK checks failed. {e}"))?;
+    #[cfg(not(portable_sdk))]
+    let packs = vec![(String::new(), kit.to_owned())];
+    let mut prebuilt = false;
+    for (target, root) in &packs {
+        if !target.is_empty() {
+            println!("  target: {target}");
+        }
+        for file in [
+            "sdk.version",
+            "librustv_std.rlib",
+            "librustv_modules.rlib",
+            "librustv_lantern.rlib",
+        ] {
+            check(root.join(file).is_file(), file);
+        }
+        let manifest = fs::read_to_string(root.join("sdk.version")).unwrap_or_default();
+        if manifest.lines().any(|line| line == "prebuilt-runtime") {
+            prebuilt = true;
+            #[cfg(portable_sdk)]
+            match super::platform_runtime::verify(root, target, &manifest) {
+                Ok(()) => check(true, "prebuilt runtime and LLD"),
+                Err(reason) => check(false, &format!("{target} runtime ({reason})")),
+            }
+        }
+    }
+    check(
+        kit.join(format!("rustv-import{suffix}")).is_file(),
+        "RustV.toml reader",
+    );
+    let tools = kit.join("toolchain/rust/bin");
+    let identity = fs::read_to_string(packs[0].1.join("sdk.version")).unwrap_or_default();
+    if let Some(host) = identity.lines().find(|s| s.starts_with("host: ")) {
+        println!("  {host}");
+    }
+    if tools.is_dir() || prebuilt {
+        for tool in ["rustc", "cargo"] {
+            if prebuilt && tool == "cargo" && !tools.join(format!("cargo{suffix}")).exists() {
+                println!("  optional  Cargo omitted from the prebuilt runtime kit");
+                continue;
+            }
+            let version = Command::new(tools.join(format!("{tool}{suffix}")))
+                .arg("--version")
+                .output();
+            let value = version
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+            let good = value.as_ref().is_some_and(|s| {
+                s.starts_with(tool)
+                    && (tool != "rustc" || identity.lines().next() == Some(s.as_str()))
+            });
+            check(
+                good,
+                &format!("bundled {}", value.as_deref().unwrap_or(tool)),
+            );
+        }
+    } else if kit.join("backend").is_dir() {
+        println!("  packaged Linux backend");
+    } else {
+        println!("  using the host Rust toolchain");
+    }
+    let manual = site(&driver);
+    let matching = fs::read(manual.join("compiled/playground.json"))
+        .ok()
+        .and_then(|raw| json::parse(&raw).ok())
+        .is_some_and(|m| m.field("version").and_then(|s| s.text()).ok() == Some(version));
+    if matching && manual.join("index.html").is_file() {
+        println!("  ok  offline manual and browser player");
+    } else {
+        println!("  optional  matching manual missing. Run make docs or set RUSTV_DOCS.");
+    }
+    if kit.join("lantern-engine/librustv_visual.rlib").is_file() {
+        println!("  ok  Lantern native windows");
+    } else {
+        println!("  Lantern core. Use rustv web --playground for the browser. Native windows need an engine build.");
+    }
+    if !quick {
+        let scratch = launch::Work::new(&env::temp_dir())?;
+        let file = scratch.0.join("doctor.rv");
+        fs::write(
+            &file,
+            "use std text;\nfn main() { print(text.ascii_lower(\"RustV\")); }\n",
+        )
+        .map_err(|e| e.to_string())?;
+        let mut build = Command::new(&driver);
+        build
+            .current_dir(&scratch.0)
+            .arg("build")
+            .env_remove("RUSTV_TARGET_DIR");
+        #[cfg(portable_sdk)]
+        let app = {
+            let out = scratch.0.join("output");
+            build
+                .args(["--all-targets", "--out-dir"])
+                .arg(&out)
+                .arg(&file)
+                .args(["-o", "doctor"]);
+            packs
+                .iter()
+                .find(|(target, _)| target == env!("RUSTV_PORTABLE_HOST"))
+                .map(|(target, _)| out.join(target).join(format!("doctor{suffix}")))
+        };
+        #[cfg(not(portable_sdk))]
+        let app = {
+            let path = scratch.0.join(format!("doctor{suffix}"));
+            build.arg(&file).arg("-o").arg(&path);
+            Some(path)
+        };
+        let status = build
+            .status()
+            .map_err(|e| format!("cannot run the compiler: {e}"))?;
+        if let Some(app) = app {
+            check(
+                status.success()
+                    && Command::new(&app)
+                        .current_dir(&scratch.0)
+                        .output()
+                        .is_ok_and(|o| o.status.success() && o.stdout == b"rustv\n"),
+                "compile, link and run a program",
+            );
+        } else {
+            check(
+                status.success(),
+                "compile and link all targets (no host target)",
+            );
+        }
+    }
+    if problems > 0 {
+        return Err(format!("{problems} SDK checks failed. Reinstall the matching SDK or rebuild with make compiler."));
+    }
+    Ok(())
+}

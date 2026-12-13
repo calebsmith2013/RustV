@@ -85,6 +85,7 @@ for source in [*compat_files, *port.glob("*.rv"), *(port/"examples").glob("*.rv"
                *sorted((root/"stdlib/packages").glob("*/Cargo.toml"))]:
     files[str(source.relative_to(root))] = source
 files["rustv1"] = build / "rustv-linux-driver"
+files["rustv"] = files["rustv1"]
 sdl_pin = rustv_sdl.verify()
 files["stdlib/sdl.lock"] = rustv_sdl.LOCK
 files["stdlib/sdl/LICENSE.txt"] = rustv_sdl.PORT / "LICENSE.txt"

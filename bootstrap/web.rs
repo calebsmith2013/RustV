@@ -4,7 +4,7 @@
 #[path = "playground_export.rs"]
 mod playground;
 use playground::Playground;
-use super::launch::{option, project_source, starter_controls, Work};
+use super::launch::{option, starter_controls, Work};
 use super::{bundled_compiler, check_output, compile_sources, Libraries, Result};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -253,11 +253,18 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
     if out.symlink_metadata().is_ok_and(|p| !p.is_file()) {
         return Err("web output must be a regular file".into());
     }
-    project_source(&mut args);
+    let mut entry = None;
+    if let Some(project) = super::workspace::resolve(&args)? {
+        project.protect(&out)?;
+        entry = Some(project.entry);
+        args = project.files.into_iter().map(PathBuf::into_os_string).collect();
+    }
     let mut sources: Vec<_> = args.into_iter().map(PathBuf::from).collect();
     if sources.is_empty() {
         return Err(USAGE.into());
     }
+    let entry = entry.or_else(|| sources.iter().find(|p| p.file_name().is_some_and(|s| s == "main.rv")).cloned())
+        .unwrap_or_else(|| sources[0].clone());
     sources.sort_by(|a, b| a.file_name().cmp(&b.file_name()).then_with(|| a.cmp(b)));
     for file in &sources {
         check_output(file, &out)?;
@@ -267,11 +274,8 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
     }
     let sdk = super::driver_path()?;
     if playground {
-        if sources.len() != 1 {
-            return Err("--playground needs one .rv file or a directory with main.rv".into());
-        }
         let options = options(&program_args, controls, replay, &out, true)?;
-        return Playground::new(&sdk, sources.remove(0), out, options).map(Some);
+        return Playground::new(&sdk, sources, entry, out, options).map(Some);
     }
     let target = sdk.with_file_name("lantern-web");
     if !target.join("lib/librustv_web.rlib").is_file() {

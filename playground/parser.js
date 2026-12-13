@@ -12,20 +12,36 @@ const MAX_INT = (1n << 64n) - 1n;
 
 class Diagnostic extends Error {
     constructor(at, message) {
-        super("main.rv:" + (at?.line || 1) + ":" + (at?.column || 1) + ": " + message);
+        super((at?.file || "main.rv") + ":" + (at?.line || 1) + ":" + (at?.column || 1) + ": " + message);
     }
 }
 
-function frontend(binary, source) {
+function frontend(binary, source, assets = []) {
     const bytes = utf8.encode(source);
     if (bytes.length > MAX_INPUT) throw new Error("The editor accepts up to 32 KiB of RustV source.");
+    const files = [["main.rv", source]], sources = [bytes];
+    let total = bytes.length;
+    if (!Array.isArray(assets) || assets.length > 32) throw Error("Choose up to 32 attached files.");
+    for (const [name, data] of assets) {
+        if (typeof name !== "string" || !name.endsWith(".rv")) continue;
+        if (files.some(([existing]) => existing === name)) throw Error("Duplicate source " + name);
+        if (!(data instanceof Uint8Array) || data.length > MAX_INPUT || (total += data.length) > 131072) {
+            throw Error("Use up to 32 KiB per .rv file and 128 KiB of source in total.");
+        }
+        try { files.push([name, decode.decode(data)]); }
+        catch { throw Error(name + ":1:1: expected UTF-8 RustV source"); }
+        sources.push(data);
+    }
+    const multi = files.length > 1;
+    const request = multi ? utf8.encode(JSON.stringify(files)) : bytes;
     const module = binary instanceof WebAssembly.Module ? binary : new WebAssembly.Module(binary);
     const wasm = new WebAssembly.Instance(module).exports;
-    const ptr = wasm.source(bytes.length);
-    new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
+    const ptr = multi ? wasm.project_source(request.length) : wasm.source(bytes.length);
+    if (request.length && !ptr) throw Error("This project exceeds the compiler's input limit.");
+    new Uint8Array(wasm.memory.buffer, ptr, request.length).set(request);
     let size;
     try {
-        size = wasm.compile();
+        size = multi ? wasm.compile_project() : wasm.compile();
     } catch (error) {
         if (error instanceof WebAssembly.RuntimeError) {
             throw new Error("The front end reached its memory or nesting limit. Try a smaller program.");
@@ -43,18 +59,25 @@ function frontend(binary, source) {
     const count = row();
     if (count === "error") throw new Error(output.slice(cursor));
     const tokens = [];
-    let line = 1, column = 1, start = 0;
+    let line = 1, column = 1, start = 0, file = 0;
     for (let i = 0; i < Number(count); i++) {
-        const entry = row();
+        let entry = row();
+        if (multi) {
+            const split = entry.indexOf(" "), next = Number(entry.slice(0, split));
+            if (file !== next) { line = column = 1; start = 0; file = next; }
+            entry = entry.slice(split + 1);
+        }
         const first = entry.indexOf(" "), second = entry.indexOf(" ", first + 1);
         const offset = Number(entry.slice(0, first));
         // Columns count Unicode scalar values. Continuation bytes do not add columns.
         while (start < offset) {
-            const byte = bytes[start++];
+            const byte = sources[file][start++];
             if (byte === 10) { line++; column = 1; }
             else if ((byte & 192) !== 128) column++;
         }
-        tokens.push({line, column, level: Number(entry.slice(first + 1, second)), word: entry.slice(second + 1)});
+        const token = {line, column, level: Number(entry.slice(first + 1, second)), word: entry.slice(second + 1)};
+        if (multi) token.file = files[file][0];
+        tokens.push(token);
     }
     return {tokens, rust: output.slice(cursor), wasm};
 }
@@ -115,6 +138,7 @@ class Parser {
         this.pos = 0;
         this.modules = new Set();
         this.aliases = new Map();
+        this.fileAliases = new Map();
         this.functions = new Map();
         this.records = new Map();
         this.dataGenerics = new Map();
@@ -188,14 +212,22 @@ class Parser {
         })) : [];
     }
     parse(library = false) {
-        while (this.eat("use")) {
-            this.eat("std");
-            const module = this.take();
-            this.modules.add(module);
-            if (this.eat("as")) this.aliases.set(this.take(), module);
-            this.take(";");
-        }
+        let current;
         while (this.peek()) {
+            const file = this.at().file || "main.rv";
+            if (current !== file) {
+                current = file;
+                this.aliases = new Map();
+                this.fileAliases.set(file, this.aliases);
+                while ((this.at().file || "main.rv") === file && this.eat("use")) {
+                    this.eat("std");
+                    const module = this.take();
+                    this.modules.add(module);
+                    if (this.eat("as")) this.aliases.set(this.take(), module);
+                    this.take(";");
+                }
+                if (!this.peek() || (this.at().file || "main.rv") !== file) continue;
+            }
             const at = this.at();
             const modifier = ["copy", "eq"].includes(this.peek()) ? this.take() : null;
             if (modifier && !["struct", "enum"].includes(this.peek())) {
@@ -510,7 +542,8 @@ class Parser {
         } else if ((word === "embed_bytes" || word === "embed_text") && this.eat("(")) {
             // The Rust front end already validated the literal path. Look
             // only in this run's in-memory attachments, even for dead code.
-            const name = literal(this.at());
+            const file = at.file || "main.rv";
+            const name = file.slice(0, file.lastIndexOf("/") + 1) + literal(this.at());
             this.take();
             this.eat(",");
             this.take(")");

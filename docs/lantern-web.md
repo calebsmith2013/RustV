@@ -106,16 +106,20 @@ the [playground target](playground.md#understand-the-browser-target).
 Opening a native window or compiling a game with `web` without
 `--playground` requires the corresponding Lantern development SDK.
 
-Use one `.rv` file or a directory containing `main.rv`. The HTML includes
-the source, arguments after `--`, controls and any `--replay FILE.json`.
-Only the assets named by `embed_text` and `embed_bytes` travel with it.
-With assets, the player offers **Save RustV project** to download a ZIP.
-Review the source and any text in the recording before sharing.
+Give `rustv web --playground` a file, a [project directory](toolchain.md#rustv-projects)
+or several `.rv` files. For example, try `rustv web --playground main.rv score.rv -o game.html`.
+The HTML includes every selected source, arguments after `--`, controls and any
+`--replay FILE.json`. Only assets named by `embed_text` and `embed_bytes` travel
+with it. Reserve the `.rv` extension for source files.
+With multiple files, **Save RustV project** downloads a ZIP that reopens in
+the [editor](playground.md#work-with-multiple-files). Review `rustv sources`
+and any text in the recording before sharing.
 
-Use up to 32 KiB of source and 32 assets of at most 128 KiB each, up to
-1 MiB in total. The [playground's limits](playground.md#understand-the-browser-target)
-still apply at run time. For multiple source files or a standalone
-WebAssembly module, use the compiled target below.
+Use up to 32 KiB per source file and 128 KiB of source in total. Besides
+`main.rv`, a project can carry up to 32 files, each at most 128 KiB,
+up to 1 MiB combined. The [playground's limits](playground.md#understand-the-browser-target)
+still apply at run time. For a standalone WebAssembly module, use the
+compiled target below.
 
 ## Compile a game with the SDK
 

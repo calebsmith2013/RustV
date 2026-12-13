@@ -1,0 +1,409 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! One deterministic source list for compiler commands, tools and the editor.
+//! Explicit file arguments stay explicit. Only directories opt into discovery.
+use super::{check_output, driver_path, Result};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const MANIFEST: &str = "RustV.toml";
+const LIMIT: usize = 1024;
+
+#[derive(Default)]
+struct Package {
+    name: Option<String>,
+    entry: Option<PathBuf>,
+    explicit: bool,
+    extra: Vec<PathBuf>,
+    dependencies: BTreeMap<String, PathBuf>,
+}
+
+fn read_manifest(path: &Path) -> Result<Package> {
+    if !path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
+        return Err(format!("{} must be a regular file", path.display()));
+    }
+    let tool =
+        driver_path()?.with_file_name(format!("rustv-import{}", std::env::consts::EXE_SUFFIX));
+    let out = Command::new(&tool)
+        .arg("--manifest")
+        .arg(path)
+        .output()
+        .map_err(|e| {
+            format!(
+                "cannot read {} with {}: {e}",
+                path.display(),
+                tool.display()
+            )
+        })?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+    }
+    let data = std::str::from_utf8(&out.stdout).map_err(|_| "invalid manifest data")?;
+    let mut package = Package::default();
+    let mut values = data.split_terminator('\0');
+    while let Some(key) = values.next() {
+        let value = values.next().ok_or("incomplete manifest data")?;
+        match key {
+            "name" => package.name = Some(value.to_owned()),
+            "entry" => package.entry = Some(value.into()),
+            "version" => (),
+            "source" => package.extra.push(value.into()),
+            "explicit" => package.explicit = true,
+            "dependency" if values.next() == Some("path") => {
+                let path = values.next().ok_or("missing dependency path")?;
+                package
+                    .dependencies
+                    .insert(value.to_owned(), PathBuf::from(path));
+            }
+            _ => return Err("incompatible rustv-import manifest protocol".into()),
+        }
+    }
+    Ok(package)
+}
+
+pub(super) fn default_name(root: &Path) -> String {
+    let absolute = root.canonicalize().ok();
+    let raw = absolute
+        .as_deref()
+        .unwrap_or(root)
+        .file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or_default();
+    let mut name: String = raw
+        .chars()
+        .take(96)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if name.starts_with('-') {
+        name.replace_range(..1, "_");
+    }
+    if name.is_empty() {
+        "app".into()
+    } else {
+        name
+    }
+}
+
+pub(super) fn current() -> Result<PathBuf> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    for dir in cwd.ancestors() {
+        if dir.join(MANIFEST).exists()
+            || dir == cwd
+                && ["main.rv", "src/main.rv", "lib.rv"]
+                    .iter()
+                    .any(|f| dir.join(f).is_file())
+        {
+            return Ok(if dir == cwd {
+                ".".into()
+            } else {
+                dir.to_owned()
+            });
+        }
+        if dir.join(".git").exists() {
+            break;
+        }
+    }
+    Err(
+        "usage: select a .rv file or project directory, or start a project with rustv new NAME"
+            .into(),
+    )
+}
+
+fn canonical(path: &Path) -> Result<PathBuf> {
+    path.canonicalize()
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+pub(super) fn test_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|s| s.ends_with("_test.rv") || s.ends_with(".test.rv"))
+}
+
+pub(super) fn siblings(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "rv")
+            && !entry.file_name().as_encoded_bytes().starts_with(b".")
+            && entry.file_type().map_err(|e| e.to_string())?.is_file()
+        {
+            names.push(path);
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+pub(super) struct Project {
+    pub root: PathBuf,
+    pub name: String,
+    pub entry: PathBuf,
+    pub files: Vec<PathBuf>,
+    // Format and edit only this package. Dependencies are read-only inputs.
+    pub owned: usize,
+    pub manifests: Vec<PathBuf>,
+}
+
+#[derive(Default)]
+struct Graph {
+    active: Vec<PathBuf>,
+    seen: BTreeSet<PathBuf>,
+    bindings: BTreeMap<String, PathBuf>,
+    sources: BTreeSet<PathBuf>,
+    manifests: Vec<PathBuf>,
+    files: Vec<PathBuf>,
+}
+
+impl Graph {
+    fn add(&mut self, path: PathBuf, base: &Path) -> Result<()> {
+        let id = canonical(&path)?;
+        if !id.starts_with(base) || !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            return Err(format!(
+                "expected a regular source inside the package: {}",
+                path.display()
+            ));
+        }
+        if self.sources.insert(id) {
+            if self.files.len() >= LIMIT {
+                return Err(format!("a project supports up to {LIMIT} sources"));
+            }
+            self.files.push(path);
+        }
+        Ok(())
+    }
+
+    fn visit(&mut self, root: &Path) -> Result<(String, PathBuf, usize)> {
+        let id = canonical(root)?;
+        if self.active.contains(&id) {
+            let mut chain: Vec<_> = self
+                .active
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect();
+            chain.push(id.display().to_string());
+            return Err(format!("local dependency cycle: {}", chain.join(" -> ")));
+        }
+        if self.active.len() >= 64 || self.seen.len() >= 256 {
+            return Err("too many nested local dependencies".into());
+        }
+        self.active.push(id.clone());
+        self.seen.insert(id.clone());
+        let path = root.join(MANIFEST);
+        let package = if path.try_exists().map_err(|e| e.to_string())? {
+            let info = read_manifest(&path)?;
+            self.manifests.push(path);
+            info
+        } else {
+            Package::default()
+        };
+        let name = package.name.unwrap_or_else(|| default_name(root));
+        let entry = if let Some(entry) = package.entry {
+            root.join(entry)
+        } else {
+            ["main.rv", "src/main.rv", "lib.rv", "src/lib.rv"]
+                .iter()
+                .map(|p| root.join(p))
+                .find(|p| p.is_file())
+                .ok_or_else(|| {
+                    format!(
+                        "{} needs main.rv, lib.rv or a [package] entry in RustV.toml",
+                        root.display()
+                    )
+                })?
+        };
+        self.add(entry.clone(), &id)?;
+        if package.explicit {
+            for file in package.extra {
+                self.add(root.join(file), &id)?;
+            }
+        } else {
+            for file in siblings(entry.parent().unwrap_or(root))? {
+                if !test_file(&file) {
+                    self.add(file, &id)?;
+                }
+            }
+        }
+        let owned = self.files.len();
+        for (dep, relative) in package.dependencies {
+            let path = root.join(&relative);
+            let target = canonical(&path).map_err(|e| format!("local dependency {dep}: {e}"))?;
+            if let Some(previous) = self.bindings.insert(dep.clone(), target.clone()) {
+                if previous != target {
+                    return Err(format!(
+                        "dependency {dep} resolves to multiple paths: {} and {}",
+                        previous.display(),
+                        path.display()
+                    ));
+                }
+            }
+            if target.is_dir() {
+                if !self.seen.contains(&target) || self.active.contains(&target) {
+                    self.visit(&path)?;
+                }
+            } else if path.extension().is_some_and(|s| s == "rv") {
+                self.add(path, target.parent().ok_or("missing dependency directory")?)?;
+            } else {
+                return Err(format!(
+                    "dependency {dep} must point to a .rv file or project directory"
+                ));
+            }
+        }
+        self.active.pop();
+        Ok((name, entry, owned))
+    }
+}
+
+impl Project {
+    /// Include tests belonging to the top-level package, never those in a
+    /// dependency. Test discovery is deliberately separate from building.
+    pub(super) fn tests(&self) -> Result<Vec<PathBuf>> {
+        let mut paths = siblings(self.entry.parent().unwrap_or(&self.root))?;
+        paths.retain(|file| test_file(file));
+        let tests = self.root.join("tests");
+        match tests.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => paths.extend(siblings(&tests)?),
+            Ok(_) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(format!("{}: {e}", tests.display())),
+        }
+        let mut seen = self
+            .files
+            .iter()
+            .map(|p| canonical(p))
+            .collect::<Result<BTreeSet<_>>>()?;
+        let mut result = Vec::new();
+        for path in paths {
+            if seen.insert(canonical(&path)?) {
+                if seen.len() > LIMIT {
+                    return Err(format!(
+                        "a project supports up to {LIMIT} sources including tests"
+                    ));
+                }
+                result.push(path);
+            }
+        }
+        Ok(result)
+    }
+
+    pub(super) fn load(path: &Path) -> Result<Self> {
+        let root = if path.file_name().is_some_and(|p| p == MANIFEST) {
+            path.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."))
+        } else {
+            path
+        };
+        let mut graph = Graph::default();
+        let (name, entry, owned) = graph.visit(root)?;
+        Ok(Self {
+            root: root.to_owned(),
+            name,
+            entry,
+            owned,
+            files: graph.files,
+            manifests: graph.manifests,
+        })
+    }
+
+    pub(super) fn out(&self, ext: &str) -> Result<PathBuf> {
+        let mut dir = self.root.clone();
+        for part in [".rustv", "build"] {
+            dir.push(part);
+            if let Err(e) = fs::create_dir(&dir) {
+                if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                    return Err(format!("cannot use {}: {e}", dir.display()));
+                }
+            }
+        }
+        let file = dir.join(format!("{}{}", self.name, ext));
+        if file.symlink_metadata().is_ok_and(|m| !m.is_file()) {
+            return Err(format!(
+                "expected a regular output file: {}",
+                file.display()
+            ));
+        }
+        Ok(file)
+    }
+
+    pub(super) fn protect(&self, output: &Path) -> Result<()> {
+        for path in &self.manifests {
+            check_output(path, output)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn describe(args: &[OsString]) -> Result<()> {
+    let project = resolve(args)?.ok_or("usage: rustv sources [PROJECT]")?;
+    println!("{}", project.name);
+    for (index, file) in project.files.iter().enumerate() {
+        let kind = if *file == project.entry {
+            "entry"
+        } else if index < project.owned {
+            "source"
+        } else {
+            "dependency"
+        };
+        println!("{kind} {}", file.display());
+    }
+    Ok(())
+}
+
+pub(super) fn resolve(args: &[OsString]) -> Result<Option<Project>> {
+    match args {
+        [] => Project::load(&current()?).map(Some),
+        [file]
+            if Path::new(file).is_dir()
+                || Path::new(file).file_name().is_some_and(|s| s == MANIFEST) =>
+        {
+            Project::load(Path::new(file)).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+pub(super) fn expand(args: &mut Vec<OsString>, output: Option<&Path>) -> Result<()> {
+    if let Some(project) = resolve(args)? {
+        if let Some(path) = output {
+            project.protect(path)?;
+        }
+        *args = project
+            .files
+            .into_iter()
+            .map(PathBuf::into_os_string)
+            .collect();
+    }
+    Ok(())
+}
+
+// Called after consuming build flags (including the portable target options).
+pub(super) fn build(args: &mut Vec<OsString>) -> Result<()> {
+    let end = if args.len() >= 3 && args[args.len() - 2] == "-o" {
+        args.len() - 2
+    } else {
+        args.len()
+    };
+    if let Some(project) = resolve(&args[1..end])? {
+        if end == args.len() {
+            let output = project.out(std::env::consts::EXE_SUFFIX)?;
+            println!("Building {}", output.display());
+            args.extend(["-o".into(), output.into_os_string()]);
+        }
+        project.protect(Path::new(args.last().unwrap()))?;
+        args.splice(
+            1..end,
+            project.files.into_iter().map(PathBuf::into_os_string),
+        );
+    }
+    Ok(())
+}

@@ -23,7 +23,7 @@ add_profile_line() {
 
 install_rustv() {
     version=0.0.2
-    base="https://github.com/ktheindifferent/RustV/releases/download/v$version"
+    release=
     prefix="$HOME/.local"
     source_dir=
     update_path=yes
@@ -31,13 +31,24 @@ install_rustv() {
         case "$1" in
             --from) [ "$#" -gt 1 ] || fail 'Expected --from DIRECTORY.'
                     source_dir=$2; shift 2 ;;
+            --release) [ "$#" -gt 1 ] || fail 'Expected --release VERSION.'
+                       release=$2; shift 2 ;;
             --prefix) [ "$#" -gt 1 ] || fail 'Expected --prefix DIRECTORY.'
                       prefix=$2; update_path=no; shift 2 ;;
             --no-path) update_path=no; shift ;;
-            -h|--help) printf '%s\n' 'Usage: sh install.sh [--from DIRECTORY] [--prefix DIRECTORY] [--no-path]'; return ;;
+            -h|--help) printf '%s\n' 'Usage: sh install.sh [--release VERSION] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path]'; return ;;
             *) fail "Unknown argument $1." ;;
         esac
     done
+    # Local development kits carry the checkout version. Online installs
+    # continue to use the published release until the next tag is available.
+    if [ -n "$source_dir" ]; then version=0.0.3-dev; fi
+    if [ -n "$release" ]; then
+        case "$release" in *[!0-9.dev-]*) fail 'Invalid release version.' ;; esac
+        printf '%s\n' "$release" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-dev)?$' || fail 'Invalid release version.'
+        version=$release
+    fi
+    base="https://github.com/ktheindifferent/RustV/releases/download/v$version"
     case "$prefix" in /*) ;; *) fail 'Choose an absolute installation prefix.' ;; esac
     case "$(uname -s)" in
         Linux) os=linux ;;
@@ -53,16 +64,17 @@ install_rustv() {
     parent="$prefix/share/rustv"
     target="$parent/$version-$os-$arch"
     bin="$prefix/bin"
-    link="$bin/rustv1"
     mkdir -p "$parent" "$bin"
-    if [ -L "$link" ]; then
-        case "$(readlink "$link")" in
-            "$parent"/*/rustv1) ;;
-            *) fail "An unrelated link already exists at $link." ;;
-        esac
-    elif [ -e "$link" ]; then
-        fail "A file already exists at $link. Use --prefix to choose another location."
-    fi
+    for link in "$bin/rustv1" "$bin/rustv"; do
+        if [ -L "$link" ]; then
+            case "$(readlink "$link")" in
+                "$parent"/*/rustv1) ;;
+                *) fail "An unrelated link already exists at $link." ;;
+            esac
+        elif [ -e "$link" ]; then
+            fail "A file already exists at $link. Use --prefix to choose another location."
+        fi
+    done
     if [ -e "$target" ] || [ -L "$target" ]; then
         if [ -L "$target" ] || [ ! -f "$target/.rustv-install" ] ||
             [ "$(cat "$target/.rustv-install")" != "$asset" ] ||
@@ -100,7 +112,8 @@ install_rustv() {
         if [ -e "$target" ] || [ -L "$target" ]; then fail "Another installation created $target."; fi
         mv "$work/kit" "$target"
     fi
-    ln -sfn "$target/rustv1" "$link"
+    ln -sfn "$target/rustv1" "$bin/rustv1"
+    ln -sfn "$target/rustv1" "$bin/rustv"
     printf 'Installed RustV %s in %s\n' "$version" "$target"
     printf 'Open %s/site/index.html to try Lantern offline.\n' "$target"
     case "${SHELL:-}" in
@@ -146,7 +159,7 @@ install_rustv() {
     if ! command -v cc >/dev/null 2>&1; then
         printf '%s\n' 'Install a C linker for native builds. The browser playground is ready to use.'
     fi
-    "$link" --version
+    "$bin/rustv" --version
 }
 
 # A partial download must not start an installation.

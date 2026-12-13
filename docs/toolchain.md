@@ -1,5 +1,69 @@
 # Native toolchain and Rust interoperability
 
+## RustV projects
+
+In 0.0.3-dev, `rustv new garden` creates `RustV.toml` and `main.rv`. Choose `rustv new --lib music` for a library with `lib.rv` or `rustv new --lantern --template garden song` for a game. The commands below use a development SDK on PATH. From a checkout, build with `make compiler` and add its `build` directory to PATH.
+
+```sh
+rustv new concert
+cd concert
+rustv sources
+rustv fmt --check
+rustv check
+rustv run
+rustv build
+```
+
+The executable goes in `.rustv/build/`. Pass `-o FILE` to choose another location. Add a second function in a sibling `.rv` file and call it from `main.rv`. Inside a project, commands can use the current directory. A subdirectory can find its enclosing manifest. From elsewhere, pass the project directory or `RustV.toml` as the input. Use `rustv check --lib` to check a library.
+
+Without an explicit entry, RustV looks for `main.rv`, `src/main.rv`, `lib.rv` or `src/lib.rv`, in that order. It includes ordinary `.rv` files beside the entry, skipping hidden files, symlinks, `*_test.rv` and `*.test.rv`. Run `rustv sources` before sharing a project. An explicit file list such as `rustv check main.rv helpers.rv` continues to mean exactly those files.
+
+To select sources yourself, edit `RustV.toml`. For example, this package uses an entry point in `src`, one additional source and a local dependency.
+
+```toml
+[package]
+name = "concert"
+version = "0.1.0"
+entry = "src/main.rv"
+sources = ["src/score.rv"]
+
+[dependencies]
+music = { path = "../music" }
+```
+
+Paths start at the manifest directory. Listing `sources` switches off sibling discovery. The entry is always included, even with `sources = []`. A dependency points to a local library directory or a single `.rv` file. RustV follows nested dependencies, shares duplicate sources, and reports cycles and conflicting paths. It does not download packages or run build scripts to discover source files. The separate [Cargo migration workflow](native-projects.md) uses `[workspace]` and `rustv project`.
+
+### Format a package
+
+Run `rustv fmt` to update the package's source files, sibling `*_test.rv` or `*.test.rv` files, and direct `.rv` files under `tests/`. Local dependencies keep their own formatting. You can also pass one or more source paths.
+
+Use `rustv fmt --check` in CI to list files that need formatting and exit with a failure status without writing. Use `rustv fmt --stdout main.rv` to preview the result for one file. The formatter preserves comments, literal spellings and the file's LF or CRLF convention. It scans the result again before writing to check that the program's tokens are unchanged. Run `rustv check` separately to check syntax and types.
+
+### Run tests and benchmarks
+
+Start with a working example in the development SDK.
+
+```sh
+rustv new --lib counter
+cd counter
+rustv test --list
+rustv test
+```
+
+RustV finds top-level functions named `test_*` in the package's sources and test files. Put them beside the entry point in `*_test.rv` or `*.test.rv`, or in direct `.rv` children of `tests/`. Those extra files stay out of a normal application build. Local dependency functions are available to call, but their tests run only in their own package. An explicit list of source paths selects just those files.
+
+Each case takes no parameters. Return `unit`, a boolean, a process status (`int`) or a `result<unit>` or `result<int>`. A failed assertion, `false`, a nonzero status or an error fails the case. RustV compiles one executable and runs each case in a separate process from the package root. A suite does not call the application's `main`. Use `rustv test --filter double` for names containing `double`. See [the test library](api/test.md) for assertions and fixture files.
+
+To measure a function, add a `bench_` case to `lib_test.rv`.
+
+```rustv
+fn bench_double() -> bool {
+    return double(21) == 42;
+}
+```
+
+Run `rustv test --bench --iterations 1000` for an optimized build. RustV measures the repeated calls inside the process and reports the mean time in nanoseconds. The default is 100 iterations. Keep setup and printing out of the case when comparing timings. Optimizers can simplify constant expressions like the one above.
+
 ## Application builds
 
 `make compiler` builds the Rust seed, the compiler components written in RustV, and the host's standard libraries. Cargo uses the workspace lockfile under `stdlib/`. The Linux build needs GNU Make 4.3+, Git, Python 3.11+, rustc and Cargo from the same toolchain, a C compiler, an archiver, pkg-config, libc, OpenSSL and ALSA development files.

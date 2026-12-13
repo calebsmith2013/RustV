@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
         subprocess.run([args.native, "build", path / "geometry.rv", "-o", path / "geometry"], check=True)
         command = [path / "geometry"]
     else:
-        command = [root / "rustv", "run", path / "geometry.rv"]
+        command = [root / "rustv-prototype", "run", path / "geometry.rv"]
     actual = subprocess.check_output(command, text=True)
     bits = [str(int.from_bytes(struct.pack(">f", float(x)), "big")) for x in actual.splitlines()]
     if bits != expected:

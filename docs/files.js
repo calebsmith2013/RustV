@@ -6,7 +6,9 @@ function filesPanel() {
     return '<dialog id="project-files" aria-labelledby="files-heading">' +
         '<div class="replay-title"><h2 id="files-heading">Project files</h2>' +
         '<button class="icon-button" id="close-files" aria-label="Close files">' + icon("close") + '</button></div>' +
-        '<p>Attach images, sound or text. Insert a call at the cursor or edit a text file here.</p>' +
+        '<p>Each .rv file opens in a source tab. Attach images, sound or text to use in your program.</p>' +
+        '<form id="add-source"><input aria-label="New RustV filename" id="source-name" placeholder="score.rv" maxlength="240" required>' +
+        '<button type="submit">New source</button></form>' +
         '<button id="choose-files">' + icon("folder") + '<b>Choose files</b> or drop them here</button>' +
         '<input type="file" multiple hidden id="attachments">' +
         '<div id="file-list"></div><div id="file-status" role="status"></div>' +
@@ -39,11 +41,19 @@ async function readProject(file) {
             if (name !== "main.rv" || size > 32768) throw invalid();
             source = text.decode(content);
         } else {
-            if (assets.length >= 32) throw invalid();
+            if (assets.length >= 33) throw invalid();
             assets.push([name, content]);
         }
     }
     if (source === undefined) throw invalid();
+    // Derived source manifests are recreated on the next download. Verify
+    // the byte-for-byte archive including that entry before accepting it.
+    if (assets.at(-1)?.[0] === "RustV.toml") {
+        const names = assets.map(([name]) => name).filter(name => name.endsWith(".rv"));
+        if (names.length && text.decode(assets.at(-1)[1]) === "[package]\nsources = " + JSON.stringify(names) + "\n") {
+            assets.pop();
+        }
+    }
     const encoded = new Uint8Array(await projectArchive(source, assets).arrayBuffer());
     if (encoded.length !== data.length || encoded.some((value, i) => value !== data[i])) throw invalid();
     return {source, args: "", stdin: "", assets};
@@ -73,7 +83,7 @@ function attachmentDecoder() {
     };
 }
 
-function projectPanel(editor, changed, visible, restore) {
+function projectPanel(editor, changed, visible, restore, editSource) {
     const dialog = $("#project-files"), open = $("#open-files");
     const list = $("#file-list"), status = $("#file-status");
     const picker = $("#attachments"), choose = $("#choose-files");
@@ -226,6 +236,14 @@ function projectPanel(editor, changed, visible, restore) {
             remove.title = "Remove " + name;
             remove.onclick = () => apply(files.filter((_, i) => index !== i));
             const actions = row.querySelector(".asset-actions");
+            if (name.endsWith(".rv")) {
+                const edit = document.createElement("button");
+                edit.textContent = "Edit source";
+                edit.onclick = () => { dialog.close(); editSource(name); };
+                actions.replaceChildren(edit);
+                list.append(row);
+                return;
+            }
             const insert = (button, expression) => {
                 button.title = expression;
                 button.onclick = () => {
@@ -293,13 +311,16 @@ function projectPanel(editor, changed, visible, restore) {
         previews(images);
     }
     function load(next) {
-        validateFiles(next);
+        // Restoring an in-memory draft must work even when a temporary
+        // edit exceeds the runner's limits. Validate newly supplied files
+        // before replacing the current draft in apply or readProject.
         revision++;
         files = next;
         render();
     }
     function apply(next) {
         try {
+            validateFiles(next);
             load(next);
             changed();
             return true;
@@ -319,6 +340,17 @@ function projectPanel(editor, changed, visible, restore) {
         } catch (error) { fail(error); }
     }
     choose.onclick = () => picker.click();
+    $("#add-source").onsubmit = event => {
+        event.preventDefault();
+        let name = $("#source-name").value.trim();
+        if (!name || name === ".rv") { fail(Error("Choose a filename such as score.rv.")); return; }
+        if (!name.endsWith(".rv")) name += ".rv";
+        if (apply([...files, [name, new Uint8Array()]])) {
+            $("#source-name").value = "";
+            dialog.close();
+            editSource(name);
+        }
+    };
     const archive = $("#project-zip");
     $("#open-project").onclick = () => archive.click();
     archive.onchange = async () => {
@@ -347,5 +379,10 @@ function projectPanel(editor, changed, visible, restore) {
     open.onclick = () => { visible(false); dialog.showModal(); render(); };
     dialog.onclose = () => { stopPreviews(); silence(); visible(true); };
     $("#close-files").onclick = $("#files-done").onclick = () => dialog.close();
-    return {load, read: () => files};
+    return {load, read: () => files, update(name, source) {
+        // Keep draft snapshots immutable without re-rendering the file
+        // dialog, playing thumbnails or clearing undo on every keystroke.
+        files = files.map(item => item[0] === name ? [name, new TextEncoder().encode(source)] : item);
+        revision++;
+    }};
 }

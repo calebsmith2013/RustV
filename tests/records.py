@@ -12,7 +12,7 @@ class Records(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=ROOT) as folder:
             path = Path(folder) / "test.rv"
             path.write_text(source)
-            return subprocess.run([ROOT / "rustv", command, path], capture_output=True, text=True)
+            return subprocess.run([ROOT / "rustv-prototype", command, path], capture_output=True, text=True)
 
     def test_plane(self):
         result = self.program("""use lantern;

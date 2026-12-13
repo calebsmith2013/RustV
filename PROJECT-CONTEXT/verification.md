@@ -1,0 +1,17 @@
+# Build and verification
+
+Run commands from the repository root. See [toolchain prerequisites](../docs/toolchain.md) and the [Makefile](../Makefile). The current native SDK workflow uses the pinned nightly toolchain in [portable-sdk.yml](../.github/workflows/portable-sdk.yml).
+
+| Area | Start with |
+| --- | --- |
+| Compiler and SDK | `make compiler`, then `build/rustv1 --version` |
+| Seed and regenerated compiler | `make check-bootstrap` and `make check-language` |
+| Library and interop | `make check-standard` and `make check-interop` |
+| CLI and Lantern starters | `python3 tests/launch.py build` |
+| Manual and browser | `make docs-toolchain` for setup, then `make docs`, `make check-docs` and `make check-docs-api` |
+| Native engine and compiled web | `make check-lantern` and `make check-lantern-web` with the engine prerequisites |
+| Full Linux acceptance | `make check-sdk-linux-full` |
+
+`make check` covers bootstrap, language, standard library, examples, ports and interop. Some full Linux integration tests need the packaged engines. Set `RUSTV_SDK` to an extracted full SDK or provide the Docker build prerequisites described in the README.
+
+For portable releases, the manual is built once and tested with the platform archives on all six native runners. `tests/installers.py` exercises the scripts against a local distribution. Test installed commands from a fresh directory and include paths containing spaces. Check live download links separately after publication.

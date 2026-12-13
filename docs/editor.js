@@ -181,9 +181,10 @@ function playground(id, shared, openTool) {
         (example ? '<h1 class="instruction">' + html(example.title) + '</h1>' :
             '<p class="instruction">' + html(lesson.description) + '</p>') +
         '<div class="workbench' + (playFirst ? " play-first" : "") + '"><div class="source-panel"><div class="tools">' +
-        '<span class="filename">' + icon("code") + 'main.rv</span>' + tool("reset", "reset", "Reset") +
+        '<span class="filename">' + icon("code") + '<span id="source-label">main.rv</span></span>' + tool("reset", "reset", "Reset") +
         tool("share", "share", "Share") + tool("download", "download", "Download") +
         '<button class="button primary run" id="run" title="Run (Ctrl or Command + Enter)">' + icon("play") + 'Run</button></div>' +
+        '<div id="source-tabs" role="group" aria-label="Source files" hidden></div>' +
         '<div class="editor-stack"><pre class="gutter" id="lines" aria-hidden="true"></pre>' +
         '<div class="typing"><pre id="mirror" aria-hidden="true"></pre>' +
         '<textarea id="editor" aria-label="RustV source" wrap="off" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea></div></div>' +
@@ -267,7 +268,13 @@ function playground(id, shared, openTool) {
     }, held => running?.player?.setVisible(!held && currentView === "canvas"));
     let supportsReplay = !!lesson.live;
     let exportKind;
-    const attachments = projectPanel(editor, changed,
+    let activeFile = "main.rv", entrySource = "";
+    const cursors = new Map();
+    const attachments = projectPanel(editor, () => {
+        if (activeFile !== "main.rv") showSource("main.rv", false);
+        renderSources();
+        changed();
+    },
         active => running?.player?.setVisible(active && currentView === "canvas"),
         project => {
             const previous = read();
@@ -278,8 +285,47 @@ function playground(id, shared, openTool) {
             view("console");
             log.textContent = "Project opened. Review the source and press Run when ready.";
             message("Project opened", "");
-        });
-    const read = () => ({source: editor.value, args: command.value, stdin: stdin.value, assets: attachments.read()});
+        }, showSource);
+    const read = () => ({source: entrySource, args: command.value, stdin: stdin.value, assets: attachments.read()});
+    function sourceText(file) {
+        if (file === "main.rv") return entrySource;
+        const item = attachments.read().find(([name]) => name === file);
+        return item && new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(item[1]);
+    }
+    function renderSources() {
+        const bar = $("#source-tabs");
+        const names = ["main.rv", ...attachments.read().map(([name]) => name).filter(name => name.endsWith(".rv"))];
+        $("#source-label").textContent = activeFile;
+        $(".filename").title = activeFile;
+        bar.hidden = names.length === 1;
+        bar.replaceChildren();
+        if (bar.hidden) return;
+        for (const file of names) {
+            const button = document.createElement("button");
+            button.textContent = button.title = file;
+            button.setAttribute("aria-pressed", String(activeFile === file));
+            button.onclick = () => showSource(file);
+            bar.append(button);
+            if (activeFile === file) bar.scrollLeft = Math.max(0, button.offsetLeft - 20);
+        }
+    }
+    function showSource(file, focus = true) {
+        const text = sourceText(file);
+        if (text === undefined) return;
+        if (activeFile !== file) {
+            cursors.set(activeFile, [editor.selectionStart, editor.selectionEnd, editor.scrollTop, editor.scrollLeft]);
+            activeFile = file;
+            hints.hide();
+            editor.value = text;
+            const [from, to, top, left] = cursors.get(file) || [0, 0, 0, 0];
+            editor.setSelectionRange(from, to);
+            editor.scrollTop = top;
+            editor.scrollLeft = left;
+            redraw();
+            renderSources();
+        }
+        if (focus) editor.focus({preventScroll: true});
+    }
     const panelVisibility = active => running?.player?.setVisible(active && currentView === "canvas");
     function applySource(text, play, selection) {
         if (text !== editor.value) {
@@ -330,11 +376,14 @@ function playground(id, shared, openTool) {
     }
     function load(data) {
         hints.hide();
-        editor.value = data.source;
+        activeFile = "main.rv";
+        cursors.clear();
+        editor.value = entrySource = data.source;
         editor.setSelectionRange(0, 0);
         command.value = data.args;
         stdin.value = data.stdin;
         attachments.load(data.assets);
+        renderSources();
         editor.scrollTop = editor.scrollLeft = 0;
         redraw();
     }
@@ -462,31 +511,34 @@ function playground(id, shared, openTool) {
             log.textContent = currentOutput;
             log.classList.add("error");
             message("Could not run", "warn");
-            const match = currentOutput.match(/main\.rv:(\d+):(\d+)/);
+            const match = currentOutput.match(/^(.+?\.rv):(\d+):(\d+)/);
             if (match) {
+                const [, file, row, col] = match;
                 const jump = document.createElement("button");
                 jump.className = "jump";
-                jump.textContent = "Go to line " + match[1];
+                jump.textContent = "Go to " + (file === "main.rv" ? "" : file + " ") + "line " + row;
                 jump.onclick = () => {
-                    const line = Number(match[1]) - 1;
-                    const offset = rustvCalls.offset(editor.value, line + 1, Number(match[2]));
+                    showSource(file);
+                    const line = Number(row) - 1;
+                    const offset = rustvCalls.offset(editor.value, line + 1, Number(col));
                     editor.focus();
                     editor.setSelectionRange(offset, offset);
                     editor.scrollTop = Math.max(0, (line - 3) * parseFloat(getComputedStyle(editor).lineHeight));
                     position();
                 };
                 log.append(document.createTextNode("\n\n"), jump);
-                const source = editor.value;
-                const repair = rustvCalls.repair(source, result.error);
+                const source = sourceText(file);
+                const repair = source && rustvCalls.repair(source, "main.rv" + result.error.slice(file.length));
                 if (repair) {
                     const fix = document.createElement("button");
                     fix.className = "jump";
                     fix.id = "apply-fix";
                     fix.textContent = repair.label;
                     fix.onclick = () => {
-                        if (editor.value !== source) return;
+                        if (sourceText(file) !== source) return;
+                        showSource(file);
                         hints.apply(repair);
-                        editor.scrollTop = Math.max(0, (Number(match[1]) - 3) * parseFloat(getComputedStyle(editor).lineHeight));
+                        editor.scrollTop = Math.max(0, (Number(row) - 3) * parseFloat(getComputedStyle(editor).lineHeight));
                         position();
                     };
                     log.append(document.createTextNode("   "), fix);
@@ -514,7 +566,7 @@ function playground(id, shared, openTool) {
             const binary = await prepareCompiler();
             if (job !== running) return;
             job.binary = binary;
-            job.cancel = runner({source: editor.value, args, stdin: stdin.value, assets: attachments.read(), ...options}, binary,
+            job.cancel = runner({...read(), args, ...options}, binary,
                 result => receive(job, result));
         } catch (error) {
             if (running === job) finish({error: error.message});
@@ -527,6 +579,8 @@ function playground(id, shared, openTool) {
         $("#save-frame").hidden = true;
     }
     function changed() {
+        if (activeFile === "main.rv") entrySource = editor.value;
+        else attachments.update(activeFile, editor.value);
         if (running) stop();
         log.querySelector("#apply-fix")?.remove();
         clearExports();
@@ -546,7 +600,10 @@ function playground(id, shared, openTool) {
     progress();
     view("console");
     if (!example) $("#lesson").onchange = event => { location.hash = "#play/" + event.target.value; };
-    $("#download").onclick = () => saveProject(editor.value, attachments.read());
+    $("#download").onclick = () => {
+        try { saveProject(entrySource, attachments.read()); }
+        catch (error) { notify(error.message); }
+    };
     const save = $("#web-save");
     let recording;
     $("#game-hint").value = lesson.controls || "";

@@ -57,6 +57,15 @@ def exercise(sdk, work):
             shortcut = work / (stage + " shortcut")
             shortcut.symlink_to(driver)
             driver = shortcut
+        has_host = any(target == host for target, host in info.items())
+        for flags in (["--quick"], []):
+            check = subprocess.run([driver, "doctor", *flags], cwd=work,
+                                   env=dict(env, RUSTV_TARGET_DIR=str(work / "absent")),
+                                   text=True, capture_output=True, timeout=240)
+            assert check.returncode == 0, (check.stdout, check.stderr)
+            assert check.stdout.count("prebuilt runtime and LLD") == len(info)
+            assert ("compile, link and run" in check.stdout) == (has_host and not flags)
+            assert ("no host target" in check.stdout) == (not has_host and not flags)
         for name in ("byte_runs", "regex_time"):
             subprocess.run([driver, "build", "--all-targets", "--out-dir", out,
                             ROOT / "tests" / (name + ".rv"), "-o", name],

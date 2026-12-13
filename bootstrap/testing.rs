@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Discover RustV cases without executing the application. Compile once, then
+//! isolate each case in a fresh process so one failure cannot stop the suite.
+use super::{launch, tokens, workspace, Result};
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fmt::Write;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+const USAGE: &str =
+    "usage: rustv test [PROJECT | SOURCE...] [--filter TEXT] [--list] [--bench [--iterations N]]";
+
+struct Case {
+    location: String,
+    boolean: bool,
+}
+
+fn discover(file: &Path, prefix: &str, cases: &mut BTreeMap<String, Case>) -> Result<()> {
+    let source = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut starts = vec![];
+    let words = tokens(&source, &mut starts).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut depth = 0usize;
+    for (i, word) in words.iter().enumerate() {
+        match word.as_str() {
+            "{" | "(" | "[" => depth += 1,
+            "}" | ")" | "]" => depth = depth.saturating_sub(1),
+            "fn" if depth == 0 => {
+                let Some(name) = words.get(i + 1).filter(|s| s.starts_with(prefix)) else {
+                    continue;
+                };
+                let line = source[..starts[i]].bytes().filter(|&b| b == b'\n').count() + 1;
+                let location = format!("{}:{line}", file.display());
+                if !name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
+                    || !words[i + 2..].starts_with(&["(".into(), ")".into()])
+                {
+                    return Err(format!(
+                        "{location}: expected fn {name}() without parameters"
+                    ));
+                }
+                let boolean = words[i + 4..].starts_with(&["-".into(), ">".into(), "bool".into()]);
+                if let Some(prior) = cases.get(name) {
+                    return Err(format!(
+                        "{location}: duplicate {name}, first declared at {}",
+                        prior.location
+                    ));
+                }
+                cases.insert(name.clone(), Case { location, boolean });
+            }
+            _ => (),
+        }
+    }
+    Ok(())
+}
+
+fn harness(cases: &BTreeMap<String, Case>, iterations: Option<u64>) -> String {
+    let mut code = String::from(
+        r#"
+fn main() -> std::process::ExitCode {
+    use std::process::ExitCode;
+    let name = std::env::var("RUSTV_TEST_CASE").unwrap_or_default();
+    run_app(Box::pin(async move {
+        let start = std::time::Instant::now();
+"#,
+    );
+    let count = iterations.unwrap_or(1);
+    writeln!(
+        code,
+        "for _ in 0..{count}u64 {{ let status = match name.as_str() {{"
+    )
+    .unwrap();
+    // Names are validated ASCII identifiers. No user strings or paths are
+    // spliced into the generated source.
+    for (name, case) in cases {
+        if case.boolean {
+            writeln!(code, "{name:?} => if rv_{name}().await {{ ExitCode::SUCCESS }} else {{ eprintln!(\"returned false\"); ExitCode::FAILURE }},").unwrap();
+        } else {
+            writeln!(code, "{name:?} => rv_{name}().await.exit_status(),").unwrap();
+        }
+    }
+    code.push_str("_ => return ExitCode::FAILURE, }; if std::hint::black_box(status) != ExitCode::SUCCESS { return status; } }\n");
+    if iterations.is_some() {
+        writeln!(code, "println!(\"{{}}: {{}} ns/iteration ({count} iterations)\", name, start.elapsed().as_nanos() / {count});").unwrap();
+    }
+    code.push_str("ExitCode::SUCCESS\n}))\n}\n");
+    code
+}
+
+pub(super) fn run(args: &[OsString]) -> Result<()> {
+    let mut args = args.to_owned();
+    let filter = launch::option(&mut args, "--filter")?
+        .map(OsString::into_string)
+        .transpose()
+        .map_err(|_| "expected a UTF-8 test name")?;
+    let count = launch::option(&mut args, "--iterations")?;
+    let (mut list, mut bench) = (false, false);
+    let mut paths = vec![];
+    for arg in args {
+        match arg.to_str() {
+            Some("--list") if !list => list = true,
+            Some("--bench") if !bench => bench = true,
+            Some("--help" | "-h") => {
+                println!("{USAGE}");
+                return Ok(());
+            }
+            Some(s) if s.starts_with('-') => return Err(USAGE.into()),
+            _ => paths.push(arg),
+        }
+    }
+    let iterations = match count {
+        Some(arg) if bench => Some(
+            arg.to_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .filter(|n| (1..=10_000_000).contains(n))
+                .ok_or("choose 1 to 10000000 iterations")?,
+        ),
+        Some(_) => return Err("--iterations needs --bench".into()),
+        None => bench.then_some(100),
+    };
+    let (mut files, root, owned) = if let Some(p) = workspace::resolve(&paths)? {
+        let tests = p.tests()?;
+        let mut files = p.files;
+        files.splice(p.owned..p.owned, tests.iter().cloned());
+        (files, p.root, p.owned + tests.len())
+    } else {
+        let n = paths.len();
+        (
+            paths.into_iter().map(PathBuf::from).collect(),
+            PathBuf::from("."),
+            n,
+        )
+    };
+    let mut cases = BTreeMap::new();
+    for file in &files[..owned] {
+        if file.extension().is_none_or(|ext| ext != "rv") {
+            return Err(format!("expected a RustV source, got {}", file.display()));
+        }
+        discover(file, if bench { "bench_" } else { "test_" }, &mut cases)?;
+    }
+    if let Some(text) = filter {
+        cases.retain(|name, _| name.contains(&text));
+        if cases.is_empty() {
+            return Err(format!("no cases matched {text:?}"));
+        }
+    }
+    if list {
+        for (name, case) in cases {
+            println!("{name}  {}", case.location);
+        }
+        return Ok(());
+    }
+    let scratch = launch::Work::new(&std::env::temp_dir())?;
+    let program = scratch
+        .0
+        .join(format!("suite{}", std::env::consts::EXE_SUFFIX));
+    let mut build = vec![OsString::from("build")];
+    if bench {
+        build.push("-O".into());
+    }
+    build.extend(files.drain(..).map(PathBuf::into_os_string));
+    build.push("-o".into());
+    build.push(program.clone().into());
+    super::run_args(build, Some(harness(&cases, iterations)))?;
+    println!(
+        "Running {} {}",
+        cases.len(),
+        if bench { "benchmarks" } else { "tests" }
+    );
+    let start = Instant::now();
+    let mut failed = 0;
+    for (name, case) in &cases {
+        let status = Command::new(&program)
+            .current_dir(&root)
+            .env("RUSTV_TEST_CASE", name)
+            .status()
+            .map_err(|e| format!("cannot run {name}: {e}"))?;
+        if status.success() {
+            if !bench {
+                println!("ok  {name}");
+            }
+        } else {
+            failed += 1;
+            eprintln!("FAILED  {name} at {} ({status})", case.location);
+        }
+    }
+    println!(
+        "{} passed, {failed} failed in {:.2}s",
+        cases.len() - failed,
+        start.elapsed().as_secs_f64()
+    );
+    if failed > 0 {
+        return Err("test suite failed".into());
+    }
+    Ok(())
+}

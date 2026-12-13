@@ -2,7 +2,22 @@
 
 RustV is an experimental async-first programming language with a first-party core library. Its native compiler builds native executables from one or more `.rv` files. Every function can suspend. A plain call waits for its result, and `spawn` starts a child task that the enclosing function joins on normal return.
 
-RustV `0.0.2` includes native SDKs and an offline browser playground. Run `rustv1 --version` to identify an installed compiler. RustV's original compiler and SDK code are licensed under GPL-3.0-only. Bundled third-party components retain their respective licenses. [License](LICENSE)
+The public `main` branch develops **0.0.3-dev**. The [latest stable release](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2) and the install commands below use **0.0.2**. Run `rustv1 --version` to identify an installed compiler. RustV's original compiler and SDK code are licensed under GPL-3.0-only. Bundled third-party components retain their respective licenses. [License](LICENSE)
+
+## Try the development compiler
+
+From a source checkout with the [build prerequisites](docs/toolchain.md), create a new application and run it.
+
+```sh
+make compiler
+./rustv new hello
+./rustv run hello
+./rustv sources hello
+./rustv fmt --check hello
+./rustv doctor
+```
+
+The development SDK provides `rustv` and keeps `rustv1` available. See [RustV projects](docs/toolchain.md#rustv-projects) for local dependencies, formatting and tests. Use [the SDK commands](docs/portable-sdk.md#manage-a-development-sdk) to open the offline manual or check for updates. Follow [0.0.3-dev changes](CHANGELOG.md) as they land.
 
 ## Install RustV with one command
 
@@ -207,4 +222,4 @@ Scanner, parser and mapped backend errors include the RustV file path, line and 
 
 Run `make check` for the bootstrap comparison, language tests and runnable examples. The Linux repository tests use the bundled Git engine. Set `RUSTV_SDK` to an installed full SDK, or Make will build the full archive using Docker and extract its engines for the tests. The test harness uses Python 3. Build products go in `build/`. Use `make sdk` to package the compiler and its matched precompiled libraries. `make bench` measures native build latency and task scheduling.
 
-The earlier Python prototype is available through `./rustv` with Python 3.11+. Its `check`, `run`, and `build` commands use the prototype language subset. [The HTTP server](examples/server.rv) runs with `./rustv run examples/server.rv` and listens on loopback port 8080.
+The earlier Python prototype is available through `./rustv-prototype` with Python 3.11+. Its `check`, `run`, and `build` commands use the prototype language subset. [The HTTP server](examples/server.rv) runs with `./rustv run examples/server.rv` and listens on loopback port 8080.

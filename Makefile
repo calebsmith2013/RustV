@@ -2,7 +2,9 @@ COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/jso
 COMPILER_SOURCES += bootstrap/declarations.rs bootstrap/literals.rs bootstrap/interpolation.rs bootstrap/patterns.rs bootstrap/list_patterns.rs bootstrap/sets.rs stdlib/modules/seq.rs
 COMPILER_SOURCES += core/lantern_collision.rv core/lantern_rect.rv core/lantern_grid.rv core/lantern_mesh.rv core/lantern_movement.rv core/tween.rv
 COMPILER_SOURCES += core/lantern_camera.rv
-COMPILER_SOURCES += bootstrap/playground_export.rs
+COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs bootstrap/format.rs
+COMPILER_SOURCES += bootstrap/testing.rs
+COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += core/lantern_clock.rv core/lantern_rhythm.rv
 COMPILER_SOURCES += core/lantern_burst.rv core/lantern_sparks.rv
 COMPILER_SOURCES += core/lantern_terrain.rv core/editing.rv stdlib/modules/editing_types.rs
@@ -53,7 +55,10 @@ build/rustv-import: $(IMPORT_INPUTS) build/toolchain.id build/vendor.toml
 .PHONY: bootstrap compiler sdk bench check-bootstrap FORCE
 .DEFAULT_GOAL := bootstrap
 bootstrap: build/rustv0 build/rustv-import build/sdk.version build/cargo_build.py
-compiler: build/rustv1 build/rustv-import build/sdk.version build/cargo_build.py
+compiler: build/rustv build/rustv-import build/sdk.version build/cargo_build.py
+
+build/rustv: build/rustv1
+	ln -sfn rustv1 "$@"
 
 build/toolchain.id: FORCE
 	@mkdir -p build
@@ -154,7 +159,7 @@ build/sdk.version: Makefile $(SDK_PACKAGES) $(HOST_MANIFEST) $(addprefix build/,
 	chmod 644 "$$version"; mv -f "$$version" "$@"
 
 sdk: compiler build/sdk-deps.list
-	tar -C build -czf build/rustv-sdk.tar.gz rustv1 rustv-import sdk.version cargo_build.py $(SDK_LIBS) -T build/sdk-deps.list -C .. VERSION LICENSE README.md $(SDK_GUIDES) $(GITBOX_PORT_FILES)
+	tar -C build -czf build/rustv-sdk.tar.gz rustv rustv1 rustv-import sdk.version cargo_build.py $(SDK_LIBS) -T build/sdk-deps.list -C .. VERSION LICENSE README.md $(SDK_GUIDES) $(GITBOX_PORT_FILES)
 
 bench: compiler
 	python3 tools/bench.py
@@ -275,6 +280,11 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/lantern_api.rs
 	build/rustv2 emit-sync --slices core/checksum.rv -o build/checksum-stage2.rs
 	cmp build/checksum.rs build/checksum-stage2.rs
 	python3 tests/launch.py
+	python3 tests/projects.py
+	python3 tests/format.py
+	python3 tests/test_runner.py
+	python3 tests/sdk_commands.py
+	python3 tests/records.py
 	python3 tests/diagnostics.py
 	build/rustv1 build ports/geometry.rv -o build/geometry
 	build/geometry
