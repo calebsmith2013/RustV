@@ -18,3 +18,11 @@ pub async fn rv_integer(value: f64) -> Option<u64> {
         None
     }
 }
+
+/// Format a finite double with a bounded number of fractional digits.
+pub async fn rv_fixed64(value: f64, places: u64) -> Option<String> {
+    if !value.is_finite() || places > 18 {
+        return None;
+    }
+    Some(format!("{value:.prec$}", prec = places as usize))
+}

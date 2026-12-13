@@ -86,6 +86,11 @@ Nodes expose the grammar's `kind`, optional `field`, and one-based `start_line` 
 
 ## Text, bytes and native paths
 
+`math.fixed64(value, places)` returns optional decimal text for a finite
+`f64` with exactly 0 through 18 fractional digits. The decimal separator
+is a period and halfway values round to even. Nonfinite values and larger
+precision requests return `none()`.
+
 `text.escape_html(value)` escapes ampersands, angle brackets and both
 quotes for HTML text nodes and quoted attributes. Use it on plain text
 once. Script, style and URL contexts require their own handling.
