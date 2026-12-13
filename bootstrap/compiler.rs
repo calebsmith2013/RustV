@@ -347,8 +347,25 @@ fn run() -> Result<()> {
     }
     let exe = env::current_exe().map_err(|e| e.to_string())?;
     let lib = exe.parent().ok_or("missing compiler directory")?;
+    #[cfg(portable_sdk)]
+    {
+        if libraries.external {
+            return Err("use rust requires Cargo interop, unavailable in the portable SDK".into());
+        }
+        if libraries.lantern {
+            return Err("Lantern is unavailable in the portable SDK".into());
+        }
+        for module in [
+            "archive", "audio", "desktop", "document", "git", "http", "lfs", "parquet",
+            "process", "service", "syntax", "vault",
+        ] {
+            if libraries.standard.contains(module) {
+                return Err(format!("std {module} is unavailable in the portable SDK"));
+            }
+        }
+    }
     let bundled = lib.join("backend");
-    let use_bundle = !libraries.external && bundled.is_dir();
+    let use_bundle = !cfg!(portable_sdk) && !libraries.external && bundled.is_dir();
     // The builder may stage a package before its deployment SDK is installed.
     let mut runtime_lib = lib.to_owned();
     if use_bundle {
@@ -380,6 +397,22 @@ fn run() -> Result<()> {
     } else {
         Command::new("rustc")
     };
+    #[cfg(portable_sdk)]
+    {
+        // Keep the driver native, even when the SDK's libraries are for another target.
+        let target = env!("RUSTV_PORTABLE_TARGET");
+        backend.arg("--target").arg(target);
+        let name = target.replace('-', "_").to_ascii_uppercase();
+        let linker = env::var_os(format!("CARGO_TARGET_{name}_LINKER")).or_else(|| {
+            let local = lib.join(format!("{target}-cc"));
+            local.is_file().then(|| local.into_os_string())
+        });
+        if let Some(linker) = linker {
+            let mut option = std::ffi::OsString::from("linker=");
+            option.push(linker);
+            backend.arg("-C").arg(option);
+        }
+    }
     // Multi-file applications have independent modules for rustc to check.
     // The SDK records support for parallel frontend queries when it is built.
     if partition && !libraries.external {

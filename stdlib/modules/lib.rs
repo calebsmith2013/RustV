@@ -7,6 +7,7 @@ pub use serde;
 mod output_file;
 pub mod toml;
 pub mod math;
+#[cfg(feature = "full")]
 pub mod syntax;
 mod path_pattern;
 pub mod regex {
@@ -51,8 +52,10 @@ pub mod regex {
     }
 }
 
+#[cfg(feature = "full")]
 mod json_snapshot;
 pub mod json {
+    #[cfg(feature = "full")]
     pub use super::json_snapshot::{rv_read_zstd, rv_store_zstd};
     pub async fn rv_decode<T: serde::de::DeserializeOwned>(text: String) -> Result<T, String> {
         serde_json::from_str(&text).map_err(|e| e.to_string())
@@ -250,6 +253,7 @@ pub mod url {
         value.into()
     }
 }
+#[cfg(feature = "full")]
 pub mod http;
 pub mod csv {
     pub type Reader = Arc<std::sync::Mutex<::csv::Reader<std::fs::File>>>;
@@ -554,6 +558,7 @@ pub mod encoding {
             Ok(((nibble(pair[0])? << 4) | nibble(pair[1])?) as u8)
         }).collect::<Result<Vec<_>, _>>().map(Arc::from)
     }
+    #[cfg(feature = "full")]
     /// Open an AES-GCM message whose 16-byte authentication tag follows its ciphertext.
     pub fn rv_open_aes256_gcm(
         key: Arc<[u8]>, nonce: Arc<[u8]>, sealed: Arc<[u8]>, associated: Arc<[u8]>,
@@ -833,15 +838,20 @@ pub mod error {
 
 pub mod text;
 
+#[cfg(feature = "full")]
 pub mod archive;
+#[cfg(feature = "full")]
 pub mod document;
+#[cfg(feature = "full")]
 pub mod git;
+#[cfg(feature = "full")]
 pub mod lfs;
 pub mod io;
 #[cfg(unix)]
 mod local_socket;
 #[cfg(not(unix))]
 mod local_socket_unavailable;
+#[cfg(feature = "full")]
 pub mod process;
 
 pub mod bytes;
@@ -1248,16 +1258,17 @@ pub mod env {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "full", target_os = "linux"))]
 mod private_state;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "full", target_os = "linux"))]
 pub mod service;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "full", target_os = "linux"))]
 pub mod vault;
 
+#[cfg(feature = "full")]
 pub mod desktop;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(feature = "full", not(target_os = "linux")))]
 mod admin_unavailable;
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(feature = "full", not(target_os = "linux")))]
 pub use admin_unavailable::{service,vault};

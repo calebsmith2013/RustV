@@ -7,17 +7,26 @@ license = "GPL-3.0-only"
 [lib]
 path = "lib.rs"
 
+[features]
+default = ["full"]
+full = [
+    "dep:git2", "dep:httpdate", "dep:openssl", "dep:reqwest", "dep:tar", "dep:zstd",
+    "dep:tree-sitter", "dep:tree-sitter-c", "dep:tree-sitter-cpp", "dep:tree-sitter-go",
+    "dep:tree-sitter-java", "dep:tree-sitter-javascript", "dep:tree-sitter-python",
+    "dep:tree-sitter-rust", "dep:tree-sitter-typescript",
+]
+
 [dependencies]
 notify = "=6.1.1"
-tree-sitter = "=0.25.10"
-tree-sitter-c = "=0.24.2"
-tree-sitter-cpp = "=0.23.4"
-tree-sitter-go = "=0.23.4"
-tree-sitter-java = "=0.23.5"
-tree-sitter-javascript = "=0.23.1"
-tree-sitter-python = "=0.23.6"
-tree-sitter-rust = "=0.24.2"
-tree-sitter-typescript = "=0.23.2"
+tree-sitter = { version = "=0.25.10", optional = true }
+tree-sitter-c = { version = "=0.24.2", optional = true }
+tree-sitter-cpp = { version = "=0.23.4", optional = true }
+tree-sitter-go = { version = "=0.23.4", optional = true }
+tree-sitter-java = { version = "=0.23.5", optional = true }
+tree-sitter-javascript = { version = "=0.23.1", optional = true }
+tree-sitter-python = { version = "=0.23.6", optional = true }
+tree-sitter-rust = { version = "=0.24.2", optional = true }
+tree-sitter-typescript = { version = "=0.23.2", optional = true }
 rustv_std = { path = ".." }
 tokio = { version = "1", features = ["sync", "io-util", "net", "time"] }
 serde = { version = "1", features = ["derive"] }
@@ -29,8 +38,8 @@ url = "2"
 glob = "0.3"
 quick-xml = "0.38"
 hound = "3.5"
-reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
-httpdate = "1"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"], optional = true }
+httpdate = { version = "1", optional = true }
 rand = "0.8"
 regex = "1"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
@@ -38,10 +47,10 @@ sha2 = "0.10"
 sha1 = "0.10"
 base64 = "0.22"
 
-git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2", "https", "ssh"] }
-tar = { version = "0.4", default-features = false }
-zstd = "0.13"
+git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2", "https", "ssh"], optional = true }
+tar = { version = "0.4", default-features = false, optional = true }
+zstd = { version = "0.13", optional = true }
 tempfile = "3"
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs", "process", "termios", "event"] }
-openssl = "0.10"
+openssl = { version = "0.10", optional = true }
