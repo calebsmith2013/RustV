@@ -1,0 +1,135 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// SDL's continuous coordinates include both endpoints. A point with zero
+// extent remains a valid floating-point rectangle.
+copy struct SdlFRect(f32 x, f32 y, f32 w, f32 h);
+copy struct SdlFBounds(bool found, SdlFRect value);
+copy struct SdlFLine(bool hit, f32 x1, f32 y1, f32 x2, f32 y2);
+
+fn low_f(f32 a, f32 b) -> f32 { return if b < a { b } else { a }; }
+fn high_f(f32 a, f32 b) -> f32 { return if b > a { b } else { a }; }
+fn empty_f(SdlFRect r) -> bool { return r.w < 0.0 || r.h < 0.0; }
+
+export fn sdl_frect_safe(SdlFRect r) -> bool {
+    return !(r.x <= -1073741824.0 || r.x >= 1073741824.0 ||
+             r.y <= -1073741824.0 || r.y >= 1073741824.0 ||
+             r.w >= 1073741824.0 || r.h >= 1073741824.0);
+}
+
+export fn sdl_frect_intersection(SdlFRect a, SdlFRect b) -> SdlFBounds {
+    let x = high_f(a.x, b.x);
+    let y = high_f(a.y, b.y);
+    let w = low_f(a.x + a.w, b.x + b.w) - x;
+    let h = low_f(a.y + a.h, b.y + b.h) - y;
+    let r = SdlFRect(x, y, w, h);
+    return SdlFBounds(!empty_f(r), r);
+}
+
+export fn sdl_frect_overlaps(SdlFRect a, SdlFRect b) -> bool {
+    return sdl_frect_intersection(a, b).found;
+}
+
+export fn sdl_frect_union(SdlFRect a, SdlFRect b) -> SdlFRect {
+    if empty_f(a) {
+        if empty_f(b) { return SdlFRect(0.0, 0.0, 0.0, 0.0); }
+        return b;
+    }
+    if empty_f(b) { return a; }
+    let x = low_f(a.x, b.x);
+    let y = low_f(a.y, b.y);
+    return SdlFRect(x, y, high_f(a.x + a.w, b.x + b.w) - x,
+                          high_f(a.y + a.h, b.y + b.h) - y);
+}
+
+export fn sdl_frect_points(native.View points, bool clipped, SdlFRect clip, bool measure) -> SdlFBounds {
+    let mut found = false;
+    let mut left = 0.0;
+    let mut top = 0.0;
+    let mut right = 0.0;
+    let mut bottom = 0.0;
+    let blank = SdlFRect(0.0, 0.0, 0.0, 0.0);
+    if clipped && empty_f(clip) { return SdlFBounds(false, blank); }
+    for i in 0..native.length(points) / 8 {
+        let x = native.f32(points, i * 8);
+        let y = native.f32(points, i * 8 + 4);
+        if clipped && (x < clip.x || x > clip.x + clip.w ||
+                       y < clip.y || y > clip.y + clip.h) { continue; }
+        if !measure { return SdlFBounds(true, blank); }
+        if !found {
+            left = x;
+            right = x;
+            top = y;
+            bottom = y;
+            found = true;
+        } else {
+            left = low_f(left, x);
+            right = high_f(right, x);
+            top = low_f(top, y);
+            bottom = high_f(bottom, y);
+        }
+    }
+    return SdlFBounds(found, SdlFRect(left, top, right - left, bottom - top));
+}
+
+fn sides_f(SdlFRect r, f32 x, f32 y) -> int {
+    let vert = if y < r.y { 2 } else { if y > r.y + r.h { 1 } else { 0 } };
+    let horiz = if x < r.x { 4 } else { if x > r.x + r.w { 8 } else { 0 } };
+    return vert | horiz;
+}
+
+fn bound_f(f32 x, f32 lo, f32 hi) -> f32 {
+    return if x < lo { lo } else { if x > hi { hi } else { x } };
+}
+
+// Differences round to single precision before the double precision
+// multiply, divide and add. This order is visible at fractional edges.
+fn interpolate_f(f32 origin, f32 delta, f32 part, f32 distance) -> f32 {
+    return math.narrow(math.widen(origin) + math.widen(delta) * math.widen(part) / math.widen(distance));
+}
+
+export fn sdl_frect_line(SdlFRect r, f32 ax, f32 ay, f32 bx, f32 by) -> SdlFLine {
+    let miss = SdlFLine(false, ax, ay, bx, by);
+    if empty_f(r) { return miss; }
+    let mut x1 = ax;
+    let mut y1 = ay;
+    let mut x2 = bx;
+    let mut y2 = by;
+    for pass in 0..9 {
+        let a = sides_f(r, x1, y1);
+        let b = sides_f(r, x2, y2);
+        if (a | b) == 0 { return SdlFLine(true, x1, y1, x2, y2); }
+        if (a & b) != 0 { return miss; }
+        if pass == 0 && y1 == y2 {
+            return SdlFLine(true, bound_f(x1, r.x, r.x + r.w), y1, bound_f(x2, r.x, r.x + r.w), y2);
+        }
+        if pass == 0 && x1 == x2 {
+            return SdlFLine(true, x1, bound_f(y1, r.y, r.y + r.h), x2, bound_f(y2, r.y, r.y + r.h));
+        }
+        let side = if a != 0 { a } else { b };
+        let mut x = 0.0;
+        let mut y = 0.0;
+        if (side & 3) != 0 {
+            if y1 == y2 { return miss; }
+            y = if (side & 2) != 0 { r.y } else { r.y + r.h };
+            x = interpolate_f(x1, x2 - x1, y - y1, y2 - y1);
+        } else {
+            if x1 == x2 { return miss; }
+            x = if (side & 4) != 0 { r.x } else { r.x + r.w };
+            y = interpolate_f(y1, y2 - y1, x - x1, x2 - x1);
+        }
+        if a != 0 {
+            x1 = x;
+            y1 = y;
+        } else {
+            x2 = x;
+            y2 = y;
+        }
+    }
+    return miss;
+}

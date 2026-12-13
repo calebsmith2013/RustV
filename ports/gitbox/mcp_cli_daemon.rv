@@ -11,8 +11,7 @@ json struct McpDaemonStatus(bool running, text socket, option<int> pid, text log
 fn mcp_cache_base() -> path {
     if let some(base)=env.path("XDG_CACHE_HOME") {return base;}
     if let some(home)=env.path("HOME") {return fs.join(home,".cache");}
-    if let some(base)=env.path("TMPDIR") {return base;}
-    return path("/tmp");
+    return env.temp_dir();
 }
 fn mcp_runtime_file(path base,text key,text suffix) -> path {return fs.join(base,text_join([key,suffix],""));}
 

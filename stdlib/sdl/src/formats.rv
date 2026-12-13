@@ -1,0 +1,207 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+
+// SDL encodes a format as flag, storage, channel order, layout, bits and
+// bytes. Keep the mask in memory order for arrays, in word order for packed
+// formats. Masks describe at most 32 bits even for a wider float array.
+copy struct SdlMasks(int bpp, int red, int green, int blue, int alpha, bool valid);
+copy struct PackedLanes(int a, int b, int c, int d);
+
+fn ordered_lanes(int bpp, int order, PackedLanes m) -> SdlMasks {
+    return match order {
+        1 { SdlMasks(bpp, m.b, m.c, m.d, 0, true) }     // XRGB
+        2 { SdlMasks(bpp, m.a, m.b, m.c, 0, true) }     // RGBX
+        3 { SdlMasks(bpp, m.b, m.c, m.d, m.a, true) }   // ARGB
+        4 { SdlMasks(bpp, m.a, m.b, m.c, m.d, true) }   // RGBA
+        5 { SdlMasks(bpp, m.d, m.c, m.b, 0, true) }     // XBGR
+        6 { SdlMasks(bpp, m.c, m.b, m.a, 0, true) }     // BGRX
+        7 { SdlMasks(bpp, m.d, m.c, m.b, m.a, true) }   // ABGR
+        8 { SdlMasks(bpp, m.c, m.b, m.a, m.d, true) }   // BGRA
+        _ { SdlMasks(bpp, 0, 0, 0, 0, false) }
+    };
+}
+
+export fn sdl_pixel_masks(int format) -> SdlMasks {
+    if format != 0 && (format >> 28) != 1 {
+        // YUY2, UYVY and YVYU pack two pixels into a word.
+        let pair = format == 0x32595559 || format == 0x59565955 || format == 0x55595659;
+        return SdlMasks(if pair { 32 } else { 0 }, 0, 0, 0, 0, true);
+    }
+    let bytes = format & 255;
+    let bpp = if bytes <= 2 { (format >> 8) & 255 } else { bytes * 8 };
+    let storage = (format >> 24) & 15;
+    let order = (format >> 20) & 15;
+    let layout = (format >> 16) & 15;
+    let invalid = SdlMasks(bpp, 0, 0, 0, 0, false);
+    if storage == 7 {
+        let le = native.little_endian();
+        if bytes == 3 && (order == 1 || order == 4) {
+            let red_first = (order == 1) == le;
+            let red = if red_first { 0xff } else { 0xff0000 };
+            return SdlMasks(bpp, red, 0xff00, 0xff00ff ^ red, 0, true);
+        }
+        if bytes == 4 {
+            let packed = match order {
+                2 { if le { 7 } else { 4 } }
+                3 { if le { 8 } else { 3 } }
+                5 { if le { 3 } else { 8 } }
+                6 { if le { 4 } else { 7 } }
+                _ { 0 }
+            };
+            return ordered_lanes(bpp, packed, PackedLanes(0xff000000, 0xff0000, 0xff00, 0xff));
+        }
+        return invalid;
+    }
+    if storage < 4 || storage > 6 { return SdlMasks(bpp, 0, 0, 0, 0, true); }
+    let lanes = match layout {
+        1 { PackedLanes(0, 0xe0, 0x1c, 0x03) }                        // 332
+        2 { PackedLanes(0xf000, 0x0f00, 0x00f0, 0x000f) }            // 4444
+        3 { PackedLanes(0x8000, 0x7c00, 0x03e0, 0x001f) }            // 1555
+        4 { PackedLanes(0xf800, 0x07c0, 0x003e, 0x0001) }            // 5551
+        5 { PackedLanes(0, 0xf800, 0x07e0, 0x001f) }                 // 565
+        6 { PackedLanes(0xff000000, 0xff0000, 0xff00, 0xff) }         // 8888
+        7 { PackedLanes(0xc0000000, 0x3ff00000, 0xffc00, 0x3ff) }     // 2101010
+        8 { PackedLanes(0xffc00000, 0x3ff000, 0xffc, 0x03) }         // 1010102
+        _ { PackedLanes(0, 0, 0, 0) }
+    };
+    if lanes.d == 0 { return invalid; }
+    return ordered_lanes(bpp, order, lanes);
+}
+
+// Reverse lookup accepts SDL's historical aliases and some default masks
+// that are not a strict inverse of sdl_pixel_masks.
+export fn sdl_format_for_masks(int bpp, int r, int g, int b, int a) -> int {
+    if bpp == 1 { return 0x11200100; }
+    if bpp == 2 { return 0x1c200200; }
+    if bpp == 4 { return 0x12200400; }
+    if bpp == 8 {
+        if r == 0xe0 && g == 0x1c && b == 3 && a == 0 { return 0x14110801; }
+        return 0x13000801;
+    }
+    if bpp == 12 {
+        if r == 0 { return 0x15120c02; }
+        if g == 0xf0 && a == 0 {
+            if r == 0xf00 && b == 0xf { return 0x15120c02; }
+            if r == 0xf && b == 0xf00 { return 0x15520c02; }
+        }
+        return 0;
+    }
+    if bpp == 15 || bpp == 16 {
+        if r == 0 { return if bpp == 15 { 0x15130f02 } else { 0x15151002 }; }
+        if g == 0x03e0 && (a == 0 || a == 0x8000) {
+            if r == 0x7c00 && b == 0x1f { return if a == 0 { 0x15130f02 } else { 0x15331002 }; }
+            if b == 0x7c00 && r == 0x1f { return if a == 0 { 0x15530f02 } else { 0x15731002 }; }
+        }
+        if g == 0xf0 && a == 0xf000 {
+            if r == 0xf00 && b == 0xf { return 0x15321002; }
+            if r == 0xf && b == 0xf00 { return 0x15721002; }
+        }
+        if g == 0xf00 && a == 0xf {
+            if r == 0xf000 && b == 0xf0 { return 0x15421002; }
+            if r == 0xf0 && b == 0xf000 { return 0x15821002; }
+        }
+        if g == 0x7c0 && a == 1 {
+            if r == 0xf800 && b == 0x3e { return 0x15441002; }
+            if r == 0x3e && b == 0xf800 { return 0x15841002; }
+        }
+        if g == 0x7e0 && a == 0 {
+            if r == 0xf800 && b == 0x1f { return 0x15151002; }
+            if r == 0x1f && b == 0xf800 { return 0x15551002; }
+        }
+        if r == 0x3f && g == 0x7c0 && b == 0xf800 && a == 0 { return 0x15151002; }
+        return 0;
+    }
+    if bpp == 24 {
+        if r != 0 && r != 0xff && r != 0xff0000 { return 0; }
+        return if (r == 0xff) == native.little_endian() { 0x17101803 } else { 0x17401803 };
+    }
+    if bpp == 32 {
+        if r == 0 { return 0x16161804; }
+        if g == 0xff00 && (a == 0 || a == 0xff000000) {
+            if r == 0xff0000 && b == 0xff { return if a == 0 { 0x16161804 } else { 0x16362004 }; }
+            if r == 0xff && b == 0xff0000 { return if a == 0 { 0x16561804 } else { 0x16762004 }; }
+        }
+        if g == 0xff0000 && (a == 0 || a == 0xff) {
+            if r == 0xff000000 && b == 0xff00 { return if a == 0 { 0x16261804 } else { 0x16462004 }; }
+            if r == 0xff00 && b == 0xff000000 { return if a == 0 { 0x16661804 } else { 0x16862004 }; }
+        }
+    }
+    if bpp == 30 || bpp == 32 {
+        if g == 0xffc00 && (a == 0 || (bpp == 32 && a == 0xc0000000)) {
+            if r == 0x3ff00000 && b == 0x3ff { return if a == 0 { 0x16172004 } else { 0x16372004 }; }
+            if r == 0x3ff && b == 0x3ff00000 { return if a == 0 { 0x16572004 } else { 0x16772004 }; }
+        }
+    }
+    return 0;
+}
+
+// The adapter checks every offset against SDL_PixelFormatDetails. Each
+// channel stores its mask, the number of set bits and the starting shift.
+fn channel(native.Buffer out, int index, int mask) {
+    let mut shift = 0;
+    let mut bits = 0;
+    if mask != 0 {
+        let mut rest = mask;
+        while (rest & 1) == 0 {
+            rest = rest >> 1;
+            shift += 1;
+        }
+        while (rest & 1) != 0 {
+            rest = rest >> 1;
+            bits += 1;
+        }
+    }
+    native.put_u32(out, 8 + 4 * index, mask);
+    native.put_u8(out, 24 + index, bits);
+    native.put_u8(out, 28 + index, shift);
+}
+
+export fn sdl_init_format(native.Buffer out, int id, SdlMasks info) -> bool {
+    if native.capacity(out) < 32 || !info.valid { return false; }
+    let bits = info.bpp & 0xffffffff;
+    native.put_u32(out, 0, id);
+    native.put_u8(out, 4, bits);
+    native.put_u8(out, 5, (bits + 7) / 8);
+    native.put_u16(out, 6, 0);
+    channel(out, 0, info.red);
+    channel(out, 1, info.green);
+    channel(out, 2, info.blue);
+    channel(out, 3, info.alpha);
+    return true;
+}
+
+copy struct SdlAlpha(int mask, int shift);
+
+export fn sdl_alpha8888(native.View details) -> SdlAlpha {
+    let alpha = native.u32(details, 20);
+    if alpha != 0 { return SdlAlpha(alpha, native.u8(details, 31)); }
+    let rgb = native.u32(details, 8) | native.u32(details, 12) | native.u32(details, 16);
+    let mask = 0xffffffff ^ rgb;
+    let shift = match mask {
+        0xff00 { 8 }
+        0xff0000 { 16 }
+        0xff000000 { 24 }
+        _ { 0 }
+    };
+    return SdlAlpha(mask, shift);
+}
+
+// SDL's defaults are sRGB for integer RGB and Motion JPEG, linear sRGB for
+// float arrays, HDR10 for P010 and 2101010, and BT.601 limited for other YUV.
+export fn sdl_colorspace(int format) -> int {
+    if format != 0 && (format >> 28) != 1 {
+        return match format {
+            0x47504a4d { 0x120005a0 }
+            0x30313050 { 0x12002600 }
+            _ { 0x211018c6 }
+        };
+    }
+    let storage = (format >> 24) & 15;
+    if storage == 10 || storage == 11 { return 0x12000500; }
+    if storage == 6 && ((format >> 16) & 15) == 7 { return 0x12002600; }
+    return 0x120005a0;
+}

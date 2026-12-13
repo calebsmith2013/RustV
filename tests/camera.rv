@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std math;
+
+fn near(art.Vec2 a, art.Vec2 b) -> bool {
+    return art.distance(a, b) < 0.0005;
+}
+
+fn main() -> result<unit> {
+    let zero = art.Vec2(0.0, 0.0);
+    let world = art.Rect2(-20.0, -20.0, 40.0, 40.0);
+    let screen = art.Rect2(10.0, 30.0, 160.0, 80.0);
+    let anchor = art.Vec2(90.0, 70.0);
+    let some(view) = art.fit_camera(world, screen) else { return err("fit"); };
+    if view != art.Camera2(zero, anchor, 2.0, 0.0) ||
+       art.camera_bounds(view, screen) != some(art.Rect2(-40.0, -20.0, 80.0, 40.0)) {
+        return err("letterboxing");
+    }
+    let pivot = art.Vec2(122.0, 42.0);
+    let point = art.Vec2(16.0, -14.0);
+    if art.screen_to_world(view, pivot) != point || art.world_to_screen(view, point) != pivot ||
+       art.zoom_at(view, pivot, 2.0) != art.Camera2(art.Vec2(8.0, -7.0), anchor, 4.0, 0.0) {
+        return err("pixel anchor");
+    }
+    let quarter = art.turn_at(view, anchor, math.pi() * 0.5);
+    if !near(art.world_to_screen(quarter, art.Vec2(5.0, 0.0)), art.Vec2(90.0, 80.0)) {
+        return err("positive angles are clockwise");
+    }
+    let diagonal = art.turn_at(view, anchor, math.pi() * 0.25);
+    let some(area) = art.camera_bounds(diagonal, screen) else { return err("bounds"); };
+    let side = 60.0 * sqrt(2.0);
+    if !near(art.Vec2(area.width, area.height), art.Vec2(side, side)) ||
+       !near(art.rect_center(area), zero) { return err("rotated corners"); }
+
+    let drag = art.Vec2(-15.0, 8.5);
+    for zoom in [0.25, 1.0, 3.25, 16.0] {
+        for angle in [-2.7, 0.0, 0.35, 1.5] {
+            let next = art.focus_camera(view, pivot, zoom, angle);
+            let moved = art.pan_camera(next, drag);
+            if next.anchor != anchor || next.angle != angle || next.zoom != zoom ||
+               !near(art.world_to_screen(next, point), pivot) ||
+               !near(art.world_to_screen(moved, point), art.add(pivot, drag)) ||
+               !near(art.screen_to_world(moved, art.world_to_screen(moved, anchor)), anchor) {
+                return err(f"motion at {zoom}, {angle}");
+            }
+            let closer = art.zoom_at(moved, pivot, 3.0);
+            let spun = art.turn_at(closer, pivot, -1.5);
+            if !near(art.screen_to_world(moved, pivot), art.screen_to_world(spun, pivot)) {
+                return err("pointer slipped");
+            }
+        }
+    }
+
+    let huge = math.from_bits(0x7f7fffff);
+    let inf = math.from_bits(0x7f800000);
+    let nan = math.from_bits(0x7fc00000);
+    let far = art.Camera2(art.Vec2(-huge, 0.0), zero, 0.25, 0.0);
+    if art.world_to_screen(far, art.Vec2(huge, 2.0)) != art.Vec2(huge * 0.5, 0.5) {
+        return err("finite screen coordinate");
+    }
+    for bad in [art.Camera2(zero, anchor, 0.0, 0.0), art.Camera2(zero, anchor, -1.0, 0.0),
+                art.Camera2(zero, anchor, inf, 0.0), art.Camera2(zero, anchor, 1.0, nan),
+                art.Camera2(art.Vec2(nan, 2.0), zero, 1.0, 0.0),
+                art.Camera2(zero, art.Vec2(2.0, inf), 1.0, 0.0)] {
+        if art.camera_valid(bad) || art.camera_bounds(bad, screen) != none() ||
+           art.world_to_screen(bad, point) != point || art.screen_to_world(bad, pivot) != pivot {
+            return err("invalid camera");
+        }
+    }
+    let empty = art.Rect2(0.0, 0.0, 2.0, 0.0);
+    if art.fit_camera(empty, screen) != none() || art.fit_camera(world, empty) != none() ||
+       art.camera_bounds(view, empty) != none() || art.zoom_at(view, pivot, huge) != view ||
+       art.turn_at(view, pivot, nan) != view || art.pan_camera(view, art.Vec2(inf, 0.0)) != view ||
+       art.zoom_at(view, pivot, -1.0) != view || art.focus_camera(view, pivot, 0.0, 0.0) != view {
+        return err("invalid changes");
+    }
+    print("camera");
+    return ok(());
+}

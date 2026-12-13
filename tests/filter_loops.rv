@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct Seat(text row, option<text> guest);
+enum Event { Glow(Seat), Rest }
+
+fn seats() -> list<Event> {
+    print("once");
+    [Event::Rest, Event::Glow(Seat("up", none())), Event::Glow(Seat("up", some("Pip"))),
+     Event::Glow(Seat("down", some("skip"))), Event::Glow(Seat("up", some("Rae")))]
+}
+
+fn collect<T>(list<option<T>> values) -> list<T> {
+    let mut chosen = list<T>();
+    for let some(value) in values { push(chosen, value); }
+    chosen
+}
+
+fn main() -> result<unit> {
+    // Both the position and the nested payload come from the original list.
+    let mut guests = list<text>();
+    for let index, Event::Glow(Seat::{guest: some(name), row: "up"}) in seats() {
+        push(guests, f"{index} {name}");
+    }
+    if guests != ["2 Pip", "4 Rae"] { return err("nested match"); }
+    let mut values = [some(3), none(), some(5), some(8), some(9)];
+    let mut count = 0;
+    for let i, some(n) in values {
+        if i == 0 { values[2] = none(); continue; }
+        if n == 8 { break; }
+        count += n;
+    }
+    if count != 5 || collect(values) != [3, 8, 9] { return err("snapshot"); }
+
+    let mut board = map<text, option<int>>();
+    map_set(board, "lit", some(12));
+    map_set(board, "dim", some(7));
+    map_set(board, "off", none());
+    for let "lit", some(n) in board { count += n; }
+    for let name, none() in board { if name != "off" { return err("map value"); } }
+    for let 1..=3, 2..4 in [2, 1, 2, 3, 2] { count += 1; }
+    for let -2i64..0i64 in -3i64..=3i64 { count += 1; }
+    for let offset, "雪" in "a雪雪" { count += offset; }
+    for let 0xff in hex"ff0fff" { count += 1; }
+    for let some(n) in [some(1), none()] {
+        for let some(k) in [none(), some(4)] { count += n * k; }
+    }
+    if count != 32 { return err(f"count was {count}"); }
+    print(text_join(guests, " / "));
+    ok(())
+}

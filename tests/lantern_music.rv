@@ -1,0 +1,115 @@
+use lantern;
+use std math;
+use std sdl;
+
+struct Notes(lantern.Sound raw, lantern.Sound song, option<lantern.Voice> voice);
+
+fn music(lantern.Frame frame, lantern.Input input, Notes state) -> result<option<Notes>> {
+    let mut next = state;
+    if input.frame == 0 {
+        let mut bad = state.raw;
+        bad.pan = 1.01;
+        if let ok(x) = lantern.play(input, bad) { return err("bad pan"); }
+        let mut clip = state.raw;
+        clip.looping = true;
+        clip.pan = 1.0;
+        next.voice = some(lantern.play(input, clip)?);
+        lantern.clear(frame, 0x135172);
+    }
+    if input.frame == 1 {
+        let some(active) = state.voice else { return err("missing voice"); };
+        if !lantern.playing(active) { return err("looped voice not playing"); }
+        lantern.stop(active);
+        if lantern.playing(active) { return err("voice not stopped"); }
+        let mut song = state.song;
+        song.pan = -1.0;
+        song.rate = 1.5;
+        song.gain = 0.5;
+        next.voice = some(lantern.play(input, song)?);
+        lantern.clear(frame, 0xd74f71);
+    }
+    if input.frame == 2 {
+        // The clip ends during this update. The tone continues beyond it.
+        lantern.tone(input, 1234.5, 0.315, 0.66)?;
+        lantern.noise(input, 0.036, 0.55, 0x1122334455667788)?;
+        lantern.tone(input, 20.0, 0.06, 0.65)?;
+    }
+    if input.frame == 3 {
+        let some(active) = state.voice else { return err("missing song"); };
+        if lantern.playing(active) { return err("non-looping voice did not finish"); }
+        lantern.clear(frame, 0xffedaf);
+        print("music matched");
+    }
+    if input.frame == 4 { return ok(none()); }
+    return ok(some(next));
+}
+
+fn inspect_sound() -> result<unit> {
+    let spec = sdl.audio_spec("s16le", 2, 22050)?;
+    let samples = hex"002000c000600010000000000080002000100030";
+    let file = sdl.save_wav(samples, spec)?;
+    let mut source = lantern.sound(file)?;
+    let info: lantern.SoundInfo = lantern.sound_info(source);
+    if info.frames != 5 || info.sample_rate != 22050 || info.seconds != 5.0 / 22050.0 ||
+       info.peak != 1.0 || info.rms != sqrt(0.2109375) { return err("clip measurements"); }
+    if lantern.waveform(source, 1)? != [1.0] ||
+       lantern.waveform(source, 2)? != [0.75, 1.0] ||
+       lantern.waveform(source, 5)? != [0.5, 0.75, 0.0, 1.0, 0.375] ||
+       lantern.waveform(source, 7)? != [0.5, 0.5, 0.75, 0.0, 0.0, 1.0, 0.375] {
+        return err("uneven waveform spans");
+    }
+    source.rate = 1.5;
+    source.pan = 0.25;
+    source.gain = 0.5;
+    source.looping = true;
+    let cut = lantern.sound_slice(source, 1, 4)?;
+    if cut.rate != 1.5 || cut.pan != 0.25 || cut.gain != 0.5 || !cut.looping ||
+       lantern.sound_info(cut).frames != 3 || lantern.sound_info(source).frames != 5 {
+        return err("clip settings or frame range");
+    }
+    let exported = sdl.load_wav(lantern.sound_wav(cut)?)?;
+    if exported.spec != spec || exported.samples != samples[4..16] ||
+       lantern.sound_wav(source)? != file { return err("WAVE export"); }
+    let err(a) = lantern.sound_slice(source, 0, 0) else { return err("empty selection"); };
+    let err(b) = lantern.sound_slice(source, 1, ~0) else { return err("missing frame"); };
+    let err(c) = lantern.waveform(source, 0) else { return err("zero columns"); };
+    let err(d) = lantern.waveform(source, 4097) else { return err("too many columns"); };
+    let ima = lantern.sound(hex"524946463000000057415645666d742014000000110001002256000010b102000800040002000000646174610800000060f300004a606366")?;
+    if lantern.sound_seconds(ima) != 9.0 / 22050.0 ||
+       lantern.waveform(ima, 1)? != [3235.0 / 32768.0] {
+        return err("ADPCM timing or level");
+    }
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    inspect_sound()?;
+    if lantern.pitch("A4")? != 440.0 || lantern.pitch("Bb3")? != lantern.pitch("A#3")? ||
+       math.abs(lantern.pitch("C4")? - 261.62555) > 0.001 { return err("pitch"); }
+    let err(octave) = lantern.pitch("D9") else { return err("bad octave"); };
+    let err(name) = lantern.pitch("X1") else { return err("bad letter"); };
+    let err(voice) = lantern.note("unknown", "A4", 1.0) else { return err("bad voice"); };
+    let err(length) = lantern.note("bell", "C4", 0.0) else { return err("short note"); };
+    let err(chord) = lantern.note("sine", "A4++B4", 0.1) else { return err("invalid chord"); };
+    let err(tempo) = lantern.melody("pluck", "A3", 0) else { return err("invalid tempo"); };
+    let err(long) = lantern.melody("saw", "A2 ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~", 30) else {
+        return err("overlong song");
+    };
+    let err(hold) = lantern.melody("triangle", "~ A2", 120) else { return err("orphan tie"); };
+    let err(empty) = lantern.pcm(b"", "s16le", 2, 44100) else { return err("empty clip"); };
+    let err(part) = lantern.pcm(b"abc", "s16le", 2, 44100) else { return err("partial frame"); };
+    let err(wave) = lantern.sound(b"not a WAV") else { return err("invalid WAVE"); };
+    let raw = lantern.pcm(b"@@@@", "s8", 1, 44100)?;
+    let doubled = lantern.pcm(b"@@@@", "s8", 1, 22050)?;
+    if lantern.sound_seconds(doubled) != 8.0 / 44100.0 { return err("sample rate"); }
+    let song = lantern.note("bell", "C4+E4+G4", 0.25)?;
+    let phrase = lantern.melody("triangle", "C4+E4 ~ | . G3", 160)?;
+    if lantern.sound_seconds(song) != 0.25 || lantern.sound_seconds(phrase) != 1.5 {
+        return err("clip lengths");
+    }
+    let mut settings = lantern.window("Notes", 16, 12);
+    settings.audio = true;
+    settings.volume = 1.0;
+    settings.fps = 10;
+    return lantern.run(settings, Notes(raw, song, none()), music);
+}

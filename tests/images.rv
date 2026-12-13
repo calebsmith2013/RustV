@@ -1,0 +1,22 @@
+// A complete RGBA round trip without filesystem paths or a window.
+use lantern;
+
+fn main() -> result<unit> {
+    let red = hex"ff0000ff";
+    let pixels = hex"ff0000ff00aaff8000000000ffeeddff";
+    let source = image_rgba(2, 2, pixels)?;
+    let packed = image_from_pixels(2, 2, [0xff0000ff, 0x00aaff80, 0, 0xffeeddff])?;
+    if image_bytes(packed) != pixels { return err("packed pixels"); }
+    let gem = lantern.pixel_art(["0.", " 1"], [0xff0000, 0xffeedd])?;
+    if image_bytes(gem) != hex"ff0000ff0000000000000000ffeeddff" { return err("pixel art"); }
+    let recovered = decode_png(lantern.texture_encode_png(source))?;
+    if image_width(recovered) != 2 || image_height(recovered) != 2 { return err("extent"); }
+    if image_bytes(recovered) != pixels { return err("RGBA round-trip"); }
+    if lantern.texture_pixel(recovered, 1, 0) != 0x00aaff80 { return err("channel order"); }
+    if let ok(other) = image_rgba(1, 0, red) { return err("empty extent"); }
+    if let ok(other) = image_rgba(18446744073709551615, 2, red) { return err("overflow"); }
+    if let ok(other) = image_rgba(1, 2, red) { return err("short image"); }
+    if let ok(other) = image_rgba(1, 1, pixels) { return err("trailing bytes"); }
+    if let ok(other) = decode_png(red) { return err("bad PNG"); }
+    return ok(());
+}

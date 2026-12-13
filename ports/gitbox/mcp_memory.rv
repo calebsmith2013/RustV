@@ -17,7 +17,7 @@ json struct McpMemoryItem(McpMemoryEntry entry,bool stale);
 json struct McpMemoryResults(option<text> query,option<text> repository,bool include_stale,list<McpMemoryItem> entries,path path);
 
 fn mcp_data_directory(McpWorkspace ws) -> result<path> {
-    let mut base=option_unwrap_or(env.path("TMPDIR"),path("/tmp"));
+    let mut base=env.temp_dir();
     if let some(home)=env.path("HOME") {base=fs.join(home,".local/share");}
     if let some(data)=env.path("XDG_DATA_HOME") {base=data;}
     let key=encoding.sha1(encoding.bytes(text_join(["gitbox-mcp-target-v1",encoding.text(hex"00")?,fs.display(ws.target)],"")));

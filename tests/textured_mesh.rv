@@ -1,0 +1,58 @@
+// Test the common RustV geometry path in the engine and the browser worker.
+use lantern;
+use std math;
+use std sdl;
+
+fn point(f32 x, f32 y) -> lantern.Vec2 { return lantern.Vec2(x, y); }
+
+fn main() -> result<unit> {
+    let page = lantern.frame(120, 68)?;
+    lantern.transparent(page);
+    let tile = image_from_pixels(2, 2, [0xff000080, 0x00ff00ff, 0x0000ff80, 0x17365bff])?;
+    let stamp = lantern.sprite(tile);
+    let a = point(0.0, 0.0);
+    let b = point(32.0, 0.0);
+    let c = point(32.0, 32.0);
+    let d = point(0.0, 32.0);
+    lantern.draw_quad(page, stamp, a, b, c, d)?;
+    for i in 0..32 {
+        // Shared pixels must be drawn once, including both endpoints.
+        let expected = if i < 16 { 0xff000080 } else { 0x17365bff };
+        if lantern.pixel(page, i, i) != some(expected) { return err("diagonal"); }
+    }
+    if lantern.pixel(page, 31, 0) != some(0x00ff00ff) ||
+       lantern.pixel(page, 0, 31) != some(0x0000ff80) ||
+       lantern.pixel(page, 32, 0) != some(0) { return err("outside"); }
+
+    // The last index is invalid. The first triangle must not draw either.
+    let before = image_bytes(lantern.snapshot(page)?);
+    let u = lantern.vertex(1.0, 0.0, 0.0, 1.0);
+    let v = lantern.vertex(32.0, 1.0, 0.0, 1.0);
+    let w = lantern.vertex(1.0, 32.0, 0.0, 1.0);
+    if let ok(no) = lantern.draw_mesh(page, stamp, [u,v,w], [0,1,2,0,1,3]) { return err("index"); }
+    if let ok(no) = lantern.draw_mesh(page, stamp, [u,v,w], [0,1,~0]) { return err("huge index"); }
+    if let ok(no) = lantern.draw_mesh(page, stamp, [u,v,w], [1,2]) { return err("incomplete"); }
+    if let ok(no) = lantern.draw_mesh(page, stamp, [u,v,w,u], list<int>()) { return err("extra"); }
+    let wide = sdl.vertex(1.0, 1.0, 1.0, 1.0, 0x100000000);
+    if let ok(no) = lantern.draw_mesh(page, stamp, [wide,u,v], list<int>()) { return err("wide tint"); }
+    let invalid = lantern.vertex(3.0, 4.0, math.from_bits(0x7fc00000), 0.0);
+    if let ok(no) = lantern.draw_mesh(page, stamp, [u,invalid,v], list<int>()) { return err("nan"); }
+    let outside = lantern.vertex(16385.0, 1.0, 1.0, 0.0);
+    if let ok(no) = lantern.draw_mesh(page, stamp, [u,v,outside], list<int>()) { return err("far"); }
+    lantern.draw_mesh(page, stamp, [u,u,u], list<int>())?;
+    if image_bytes(lantern.snapshot(page)?) != before { return err("transaction"); }
+    lantern.draw_mesh(page, stamp, [w,v,u], list<int>())?;
+    if lantern.pixel(page, 5, 5) != some(0x5500aac0) { return err("straight alpha"); }
+
+    let art = lantern.sprite(lantern.pixel_art(["0"], [0xffffff])?);
+    let vertices = [
+        sdl.vertex(23.5, 19.5, 0.0, 0.0, 0xf25362a1),
+        sdl.vertex(83.0, 12.0, 1.0, 0.0, 0xa1efcfff),
+        sdl.vertex(117.0, 59.0, 1.0, 1.0, 0x7550deff),
+        sdl.vertex(47.0, 72.0, 0.0, 1.0, 0xffd75ab2),
+    ];
+    lantern.draw_mesh(page, art, vertices, [2,1,0,2,3,0])?;
+    lantern.draw_quad(page, stamp, point(-12.0, 47.0), point(24.0, 32.0),
+                      point(37.0, 57.0), point(-4.0, 73.0))?;
+    return ok(());
+}

@@ -2,6 +2,13 @@
 use rustv_std::{prelude::TaskFuture, worker};
 use std::io::{self, BufRead, Read, Write};
 
+#[path = "io_stream.rs"]
+mod stream;
+pub use stream::*;
+#[path = "io_writer.rs"]
+mod writer;
+pub use writer::*;
+
 pub fn rv_read_line() -> TaskFuture<Result<Option<String>, String>> {
     Box::pin(worker(|| {
         let mut line = String::new();
@@ -46,7 +53,7 @@ pub fn rv_prompt_line(prompt: String) -> TaskFuture<Result<Option<String>, Strin
     }))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub fn rv_secret_line(prompt: String) -> TaskFuture<Result<Option<String>, String>> {
     use rustix::termios::{self, LocalModes, OptionalActions};
     use std::io::IsTerminal;
@@ -81,9 +88,35 @@ pub fn rv_secret_line(prompt: String) -> TaskFuture<Result<Option<String>, Strin
     }))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(unix,windows)))]
 pub fn rv_secret_line(_: String) -> TaskFuture<Result<Option<String>, String>> {
     Box::pin(async { Err("private terminal input currently requires Linux".into()) })
 }
 
 include!("io_local.rs");
+
+#[cfg(windows)]
+pub fn rv_secret_line(prompt:String)->TaskFuture<Result<Option<String>,String>> {
+    use std::io::{IsTerminal, Read};
+    use windows_sys::Win32::{Foundation::HANDLE,System::Console::{GetStdHandle,GetConsoleMode,SetConsoleMode,STD_INPUT_HANDLE,ENABLE_ECHO_INPUT}};
+    Box::pin(worker(move || {
+        struct Restore(HANDLE,u32);
+        impl Drop for Restore {fn drop(&mut self){unsafe {SetConsoleMode(self.0,self.1);}}}
+        let input=io::stdin();
+        let _restore=if input.is_terminal() {
+            unsafe {
+                let h=GetStdHandle(STD_INPUT_HANDLE);
+                let mut mode=0;
+                if GetConsoleMode(h,&mut mode)==0 || SetConsoleMode(h,mode & !ENABLE_ECHO_INPUT)==0 {return Err(io::Error::last_os_error().to_string());}
+                Some(Restore(h,mode))
+            }
+        }else{None};
+        let mut out=io::stdout().lock();
+        writeln!(out,"{prompt}").and_then(|_|out.flush()).map_err(|e|e.to_string())?;
+        drop(out);
+        let mut line=String::new();
+        let count=input.lock().take(65537).read_line(&mut line).map_err(|e|e.to_string())?;
+        if count>65536 {return Err("secret exceeds 64 KiB".into());}
+        Ok((count!=0).then(||line.trim_end_matches(['\r','\n']).to_owned()))
+    }))
+}

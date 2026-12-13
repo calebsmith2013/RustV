@@ -1,0 +1,194 @@
+use lantern;
+use std math;
+use std seq;
+
+const TEMPO = 240;
+const INSTRUMENT = "bell";
+const NOTE_GAIN = 0.34;
+const BASS_LINE = "E3 ~ B2 . | G3 ~ D3 .";
+
+struct Garden(list<int> flowers, int cursor, lantern.BeatClock clock,
+              bool running, bool bass, list<lantern.Sound> notes,
+              lantern.Sound looped, option<lantern.Voice> voice);
+
+// One chord per column. From right to left the five bits light D, B, A, G, E.
+fn opening() -> list<int> {
+    return [0b11000, 0b00100, 0b00010, 0b10001, 0b01010, 0b00100, 0b10001, 0b00010];
+}
+
+fn pitches() -> list<text> { return ["D5", "B4", "A4", "G4", "E4"]; }
+
+fn play(lantern.Input input, Garden garden, int row, int column) -> result<unit> {
+    if input.audio {
+        let mut note = garden.notes[row];
+        note.gain = NOTE_GAIN;
+        note.pan = (math.from_int(column) - 3.5) / 8.0;
+        lantern.play(input, note)?;
+    }
+    return ok(());
+}
+
+fn over(lantern.Input input, f32 x, f32 y, f32 width) -> bool {
+    return input.left_pressed && input.mouse_x >= x && input.mouse_x < x + width &&
+           input.mouse_y >= y && input.mouse_y < y + 20.0;
+}
+
+fn key(lantern.Input input, text name, text pad) -> bool {
+    return lantern.pressed(input, name) || lantern.gamepad_pressed(input, pad);
+}
+
+fn button(lantern.Frame frame, f32 x, f32 y, text title, bool on) -> result<unit> {
+    let fill = if on { 0xffd881 } else { 0x353755 };
+    let ink = if on { 0x332742 } else { 0xf3e8db };
+    lantern.rounded_rect(frame, x, y, 58, 18, 6, fill)?;
+    lantern.text(frame, x + 12.0, y + 6.0, 1, title, ink)?;
+    return ok(());
+}
+
+fn arrow(lantern.Frame frame, f32 x, f32 direction) -> result<unit> {
+    lantern.rounded_rect(frame, x, 155.0, 26, 18, 6, 0x353755)?;
+    let base = x + 13.0 - 2.0 * direction;
+    let tip = x + 13.0 + 2.0 * direction;
+    lantern.line_thick(frame, base, 160.0, tip, 164.0, 2.0, 0xffd881)?;
+    lantern.line_thick(frame, tip, 164.0, base, 168.0, 2.0, 0xffd881)?;
+    return ok(());
+}
+
+fn flower(lantern.Frame frame, f32 x, f32 y, int ink, bool bright) -> result<unit> {
+    let color = if bright { 0xfff5b0 } else { ink };
+    let size = if bright { 3.6 } else { 3.0 };
+    lantern.circle(frame, x, y - 4.0, size, color)?;
+    lantern.circle(frame, x + 4.0, y, size, color)?;
+    lantern.circle(frame, x - 4.0, y, size, color)?;
+    lantern.circle(frame, x, y + 4.0, size, color)?;
+    lantern.circle(frame, x, y, 2.0, 0x482947)?;
+    lantern.rect(frame, x, y, 1, 1, 0xffe5a7)?;
+    return ok(());
+}
+
+fn paint(lantern.Frame frame, Garden garden) -> result<unit> {
+    lantern.gradient(frame, 0.0, 0.0, 320, 184, 0x171933, 0x342540)?;
+    lantern.circle(frame, 20.0, 17.0, 10.0, 0xffdb8e)?;
+    lantern.circle(frame, 24.0, 14.0, 8.0, 0x1b1a34)?;
+    lantern.text(frame, 40.0, 11.0, 2, "MOON GARDEN", 0xffefdb)?;
+    for i in 0..13 {
+        let x = 180.0 + math.from_int(i * 37 % 61);
+        let y = 6.0 + math.from_int(i * 17 % 21);
+        lantern.circle(frame, x, y, 0.9, 0xf59d9a)?;
+    }
+    lantern.line(frame, 210.0, 13.0, 216.0, 13.0, 0xfff4b0)?;
+    lantern.line(frame, 213.0, 10.0, 213.0, 16.0, 0xfff4b0)?;
+    let action = if garden.running { "PAUSE" } else { "PLAY" };
+    button(frame, 250.0, 8.0, action, true)?;
+
+    let inks = [0xfdaaaa, 0xffc383, 0xffe78a, 0x82dbb8, 0x9ac4ff];
+    let labels = pitches();
+    let beat = garden.clock.beat % 8;
+    for row in 0..5 {
+        let y = 54.0 + math.from_int(row * 20);
+        lantern.text(frame, 16.0, y - 3.0, 1, labels[row], inks[row])?;
+        for column in 0..8 {
+            let index = row * 8 + column;
+            let x = 57.0 + math.from_int(column * 32);
+            let current = garden.running && column == beat;
+            let tile = if current { 0x624256 } else {
+                if column % 2 == 0 { 0x32304e } else { 0x393654 }
+            };
+            if garden.cursor == index {
+                lantern.rounded_rect(frame, x - 15.0, y - 10.0, 31, 20, 6, 0xffedd7)?;
+            }
+            lantern.rounded_rect(frame, x - 14.0, y - 9.0, 29, 18, 5, tile)?;
+            if (garden.flowers[column] & (1 << row)) != 0 {
+                flower(frame, x, y, inks[row], current)?;
+            } else {
+                lantern.circle(frame, x, y, 1.0, if current { 0xf6937c } else { 0x5d5770 })?;
+            }
+        }
+    }
+    for i in 0..8 {
+        let x = 57.0 + math.from_int(i * 32);
+        if i == beat && garden.running {
+            lantern.rounded_rect(frame, x - 8.0, 36.0, 17, 4, 2, 0xffcc7b)?;
+            lantern.circle(frame, x - 6.0 + math.narrow(garden.clock.phase) * 12.0,
+                           37.5, 2.0, 0xfff9d7)?;
+        } else {
+            lantern.text(frame, x - 2.0, 34.0, 1, int_text(i + 1), 0xa597bf)?;
+        }
+    }
+    button(frame, 12.0, 155.0, "BASS", garden.bass)?;
+    button(frame, 77.0, 155.0, "CLEAR", false)?;
+    button(frame, 142.0, 155.0, "RESET", false)?;
+    arrow(frame, 207.0, -1.0)?;
+    arrow(frame, 238.0, 1.0)?;
+    lantern.text(frame, 271.0, 161.0, 1, f"{garden.clock.bpm} BPM", 0xf2d7c7)?;
+    return ok(());
+}
+
+fn update(lantern.Frame frame, lantern.Input input, Garden state) -> result<option<Garden>> {
+    if lantern.pressed(input, "Escape") { return ok(none()); }
+    let mut next = state;
+    if key(input, "Left", "DpadLeft") { next.cursor = (next.cursor + 39) % 40; }
+    if key(input, "Right", "DpadRight") { next.cursor = (next.cursor + 1) % 40; }
+    if key(input, "Up", "DpadUp") { next.cursor = (next.cursor + 32) % 40; }
+    if key(input, "Down", "DpadDown") { next.cursor = (next.cursor + 8) % 40; }
+    let tap = input.left_pressed && input.mouse_x >= 41.0 && input.mouse_x < 297.0 &&
+              input.mouse_y >= 44.0 && input.mouse_y < 144.0;
+    if tap {
+        let row = math.saturating_int(input.mouse_y - 44.0) / 20;
+        let column = math.saturating_int(input.mouse_x - 41.0) / 32;
+        next.cursor = row * 8 + column;
+    }
+    if tap || key(input, "Enter", "South") {
+        let column = next.cursor % 8;
+        let row = next.cursor / 8;
+        let bit = 1 << row;
+        next.flowers[column] = next.flowers[column] ^ bit;
+        if (next.flowers[column] & bit) != 0 { play(input, next, row, column)?; }
+    }
+    if over(input, 207.0, 155.0, 26.0) || key(input, "Q", "LeftShoulder") {
+        next.flowers = seq.rotated(next.flowers, 1i64);
+    }
+    if over(input, 238.0, 155.0, 26.0) || key(input, "E", "RightShoulder") {
+        next.flowers = seq.rotated(next.flowers, -1i64);
+    }
+    if over(input, 77.0, 155.0, 58.0) || key(input, "C", "West") { next.flowers = [0; 8]; }
+    if over(input, 142.0, 155.0, 58.0) || key(input, "R", "North") { next.flowers = opening(); }
+    if over(input, 250.0, 8.0, 58.0) || key(input, "Space", "Start") { next.running = !next.running; }
+    if over(input, 12.0, 155.0, 58.0) || key(input, "B", "East") { next.bass = !next.bass; }
+
+    if next.running != state.running || next.bass != state.bass {
+        if let some(voice) = state.voice { lantern.stop(voice); }
+        next.voice = none();
+        next.clock = lantern.metronome(TEMPO)?;
+    }
+    if next.running {
+        let restart = input.frame == 0 || !state.running || next.bass != state.bass;
+        if !restart { next.clock = lantern.advance_beats(next.clock, input.dt)?; }
+        if next.clock.pulses > 0 {
+            if input.audio && next.bass && restart {
+                next.voice = some(lantern.play(input, next.looped)?);
+            }
+            let column = next.clock.beat % 8;
+            for row in 0..5 {
+                if (next.flowers[column] & (1 << row)) != 0 {
+                    play(input, next, row, column)?;
+                }
+            }
+        }
+    }
+    paint(frame, next)?;
+    return ok(some(next));
+}
+
+fn main() -> result<unit> {
+    let notes = seq.try_map(pitches(), |name| lantern.note(INSTRUMENT, name, 0.52))?;
+    let mut bass = lantern.melody("pluck", BASS_LINE, TEMPO)?;
+    bass.gain = 0.48;
+    bass.looping = true;
+    let mut window = lantern.window("Moon Garden", 320, 184);
+    window.scale = 3;
+    window.audio = list_get(args(), 0) != some(path("--silent"));
+    print(int_text(TEMPO));
+    let garden = Garden(opening(), 0, lantern.metronome(TEMPO)?, true, true, notes, bass, none());
+    return lantern.run(window, garden, update);
+}

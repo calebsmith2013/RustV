@@ -1,0 +1,199 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// Read the RIFF directory without owning an SDL stream. The caller reads
+// want bytes at the absolute offset at and feeds the bytes to sdl_wave_step.
+// phase 0 is finished, 1 is RIFF, 2 WAVE, 3 a chunk header, 4 a fact count,
+// and 5 the last byte of a trailing chunk in very strict mode.
+copy struct SdlWaveScan(int error, int phase, int at, int want, int total, int limit,
+                        int policy, int stop, int resume, int position, int tail, int tag,
+                        int fmt, int fmt_size, int data, int size, int fact_status, int fact);
+
+// The low two bits specify RIFF length handling. The next pair selects
+// truncated block handling. The last pair chooses how to use the fact count.
+export fn sdl_wave_hints(native.View riff, native.View truncation, native.View fact) -> int {
+    let mut policy = 0;
+    if native.equal(riff, b"force") { policy = 1; }
+    if native.equal(riff, b"ignore") { policy = 2; }
+    if native.equal(riff, b"maximum") { policy = 3; }
+    if native.equal(truncation, b"dropframe") { policy += 4; }
+    if native.equal(truncation, b"strict") { policy += 8; }
+    if native.equal(truncation, b"verystrict") { policy += 12; }
+    if native.equal(fact, b"truncate") { policy += 16; }
+    if native.equal(fact, b"ignorezero") { policy += 32; }
+    if native.equal(fact, b"strict") { policy += 48; }
+    return policy;
+}
+
+fn wave16(native.View data, int at) -> int {
+    return native.u8(data, at) | (native.u8(data, at + 1) << 8);
+}
+
+fn wave32(native.View data, int at) -> int {
+    let value = native.u32(data, at);
+    return if native.little_endian() { value } else { math.swap_bytes32(value) };
+}
+
+fn wave_fail(mut SdlWaveScan scan, int code) -> SdlWaveScan {
+    scan.error = code;
+    scan.phase = 0;
+    scan.want = 0;
+    return scan;
+}
+
+// All stream offsets must fit SDL's signed seek interface. A zero total
+// denotes an unknown length. Set resume only for a declared RIFF boundary.
+export fn sdl_wave_begin(int start, int total, int limit, int policy) -> SdlWaveScan {
+    let scan = SdlWaveScan(0, 1, start, 8, total, limit, policy, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    if start > 0x7ffffffffffffff7 || total > 0x7fffffffffffffff || policy > 63 {
+        return wave_fail(scan, 1);
+    }
+    return scan;
+}
+
+fn wave_finish(mut SdlWaveScan scan) -> SdlWaveScan {
+    if scan.fmt == 0 { return wave_fail(scan, 7); }
+    if scan.data == 0 { return wave_fail(scan, 8); }
+    if scan.resume == 0 { scan.resume = scan.tail; }
+    if (scan.policy & 12) == 12 && scan.tag != 0x61746164 && scan.tail > scan.position {
+        scan.phase = 5;
+        scan.at = scan.tail - 1;
+        scan.want = 1;
+        return scan;
+    }
+    scan.phase = 0;
+    scan.want = 0;
+    return scan;
+}
+
+fn wave_next(mut SdlWaveScan scan) -> SdlWaveScan {
+    if (scan.policy & 12) == 12 {
+        if scan.tail > scan.stop && (scan.phase == 3 || scan.phase == 4) { return wave_fail(scan, 6); }
+    } else if scan.fmt != 0 && scan.data != 0 &&
+              (scan.fact_status == 1 || (scan.policy & 48) == 0) {
+        return wave_finish(scan);
+    }
+    // Chunk sizes exclude the alignment byte. The final seek for a
+    // stream without a RIFF size stops just before that last padding byte.
+    let next = scan.tail + ((scan.tail - scan.position) & 1);
+    if next >= scan.stop { return wave_finish(scan); }
+    if scan.limit == 0 { return wave_fail(scan, 4); }
+    if next > 0x7ffffffffffffff7 { return wave_fail(scan, 1); }
+    scan.limit -= 1;
+    scan.at = next;
+    scan.phase = 3;
+    scan.want = 8;
+    return scan;
+}
+
+fn wave_start(mut SdlWaveScan scan, int begin, int span) -> SdlWaveScan {
+    let mode = scan.policy & 3;
+    if begin > 0x7ffffffffffffffb { return wave_fail(scan, 1); }
+    scan.position = begin + 4;
+    scan.tail = scan.position;
+    if mode == 3 {
+        scan.stop = 0x7fffffffffffffff;
+    } else if mode == 2 || (mode == 0 && span == 0) {
+        if begin > 0x7fffffff00000000 { return wave_fail(scan, 1); }
+        scan.stop = begin + 0xffffffff;
+    } else {
+        if span > 0x7fffffffffffffff - begin { return wave_fail(scan, 1); }
+        scan.stop = begin + span;
+        scan.resume = scan.stop;
+    }
+    return wave_next(scan);
+}
+
+// A short read is meaningful. A missing fact count is different from a
+// count of zero. A missing trailing chunk may be ignored for a short RIFF.
+export fn sdl_wave_step(mut SdlWaveScan scan, native.View bytes) -> SdlWaveScan {
+    if scan.phase == 0 { return scan; }
+    if scan.at > 0x7fffffffffffffff || scan.position > scan.tail ||
+       scan.tail > 0x7fffffffffffffff || scan.total > 0x7fffffffffffffff {
+        return wave_fail(scan, 1);
+    }
+    let have = native.length(bytes);
+    if scan.phase == 1 {
+        if have < 8 || scan.at > 0x7ffffffffffffff7 { return wave_fail(scan, 2); }
+        let tag = wave32(bytes, 0);
+        // A WAVE chunk can start at a nonzero offset in a larger stream.
+        if tag == 0x45564157 { return wave_start(scan, scan.at, 0); }
+        if tag != 0x46464952 { return wave_fail(scan, 2); }
+        scan.phase = 2;
+        scan.at += 8;
+        scan.want = 4;
+        scan.stop = wave32(bytes, 4);
+        return scan;
+    }
+    if scan.phase == 2 {
+        if have < 4 || wave32(bytes, 0) != 0x45564157 { return wave_fail(scan, 2); }
+        return wave_start(scan, scan.at, scan.stop);
+    }
+    if scan.phase == 5 {
+        if have == 0 { return wave_fail(scan, 6); }
+        scan.phase = 0;
+        scan.want = 0;
+        return scan;
+    }
+    if scan.phase == 4 {
+        scan.fact_status = 2;
+        if have >= 4 {
+            scan.fact_status = 1;
+            scan.fact = wave32(bytes, 0);
+        }
+        return wave_next(scan);
+    }
+    if scan.phase != 3 || scan.at > 0x7ffffffffffffff7 { return wave_fail(scan, 1); }
+    if have < 8 {
+        if (scan.policy & 12) == 12 { return wave_fail(scan, 3); }
+        return wave_finish(scan);
+    }
+    scan.position = scan.at + 8;
+    scan.tag = wave32(bytes, 0);
+    let mut size = wave32(bytes, 4);
+    if scan.tag == 0x61746164 && scan.total > 0 {
+        // SDL clamps a data chunk to a known stream size before checking
+        // where the next chunk begins. Never subtract past the file end.
+        if scan.position > scan.total { return wave_fail(scan, 3); }
+        if size > scan.total - scan.position { size = scan.total - scan.position; }
+    }
+    if size > 0x7fffffffffffffff - scan.position { return wave_fail(scan, 1); }
+    scan.tail = scan.position + size;
+    if scan.tag == 0x20746d66 && scan.fmt == 0 {
+        if scan.data != 0 { return wave_fail(scan, 5); }
+        scan.fmt = scan.position;
+        scan.fmt_size = if size > 1046 { 1046 } else { size };
+    } else if scan.tag == 0x61746164 && scan.data == 0 {
+        scan.data = scan.position;
+        scan.size = size;
+    } else if scan.tag == 0x74636166 && scan.fact_status == 0 {
+        scan.fact_status = 2;
+        if size >= 4 {
+            scan.phase = 4;
+            scan.at = scan.position;
+            scan.want = 4;
+            return scan;
+        }
+    }
+    return wave_next(scan);
+}
+
+fn wave_part(native.View source, int start, int size) -> native.View {
+    let total = native.length(source);
+    if start >= total { return b""; }
+    let count = if size <= total - start { size } else { total - start };
+    return native.slice(source, start, count);
+}
+
+fn wave_scan(native.View file, int policy, int limit) -> SdlWaveScan {
+    let mut scan = sdl_wave_begin(0, native.length(file), limit, policy);
+    while scan.want != 0 {
+        scan = sdl_wave_step(scan, wave_part(file, scan.at, scan.want));
+    }
+    return scan;
+}

@@ -13,37 +13,8 @@ include!("seed_executor.rs");
 #[cfg(feature = "shared-runtime")]
 include!("../stdlib/executor.rs");
 
-pub async fn rv_clamp(value: f32, lower: f32, upper: f32) -> f32 {
-    value.clamp(lower, upper)
-}
-
-pub async fn rv_sqrt(value: f32) -> f32 {
-    value.sqrt()
-}
-
-pub async fn rv_f32_text(value: f32) -> String {
-    format!("{:?}", f64::from(value))
-}
-
-pub async fn rv_byte_at(data: Arc<[u8]>, index: u64) -> u64 {
-    usize::try_from(index)
-        .ok()
-        .and_then(|i| data.get(i))
-        .map_or(256, |b| u64::from(*b))
-}
-
-pub async fn rv_bool_then_some<T>(condition: bool, value: T) -> Option<T> {
-    condition.then_some(value)
-}
-pub async fn rv_option_unwrap_or<T>(value: Option<T>, default: T) -> T {
-    value.unwrap_or(default)
-}
-pub async fn rv_option_ok_or<T, E>(value: Option<T>, error: E) -> Result<T, E> {
-    value.ok_or(error)
-}
-pub async fn rv_int_text(value: u64) -> String {
-    value.to_string()
-}
+include!("scalar.rs");
+include!("pure.rs");
 
 pub async fn rv_write_bytes(path: String, data: Arc<[u8]>) {
     use std::fs::OpenOptions;
@@ -80,7 +51,15 @@ pub async fn rv_write_bytes(path: String, data: Arc<[u8]>) {
     .await
 }
 
+include!("value_types.rs");
+rustv_value_types!(
+    list #[cfg_attr(feature = "shared-runtime", derive(serde::Serialize, serde::Deserialize))],
+    map #[cfg_attr(feature = "shared-runtime", derive(serde::Serialize))]
+);
+#[cfg(feature = "shared-runtime")]
+include!("map_serde.rs");
 include!("collections.rs");
+include!("sets.rs");
 include!("maps.rs");
 include!("slices.rs");
 include!("sorting.rs");
@@ -111,16 +90,4 @@ pub async fn rv_whitespace_width(data: Arc<[u8]>, index: u64) -> u64 {
     }
 }
 
-pub trait RvExitStatus {
-    fn exit_status(self) -> std::process::ExitCode;
-}
-impl RvExitStatus for () {
-    fn exit_status(self) -> std::process::ExitCode {
-        std::process::ExitCode::SUCCESS
-    }
-}
-impl RvExitStatus for u64 {
-    fn exit_status(self) -> std::process::ExitCode {
-        std::process::ExitCode::from(u8::try_from(self).unwrap_or(1))
-    }
-}
+include!("exit_status.rs");

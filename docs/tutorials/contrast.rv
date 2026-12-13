@@ -1,0 +1,10 @@
+use std color;
+use std text;
+
+fn main() -> result<unit> {
+    let background = color.parse("white")?;
+    let ink = color.text_color(background);
+    print(color.hex(ink));
+    print(text.fixed(color.contrast(background, ink), 2)?);
+    return ok(());
+}

@@ -1,0 +1,10 @@
+use std encoding;
+use std hash;
+
+fn main() -> result<unit> {
+    let prefix = hash.update(hash.blake3(), b"a");
+    let complete = hash.update(prefix, b"bc");
+    let digest = hash.output(complete, 0, 4)?;
+    print(encoding.hex(digest));
+    return ok(());
+}

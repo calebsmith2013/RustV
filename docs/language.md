@@ -5,8 +5,26 @@
 Program execution starts at `fn main()`. Parameters use type-first syntax.
 A function that produces a value declares its return type after `->`.
 Records have named fields and a positional constructor.
+Function parameters, call arguments, list items and record fields may
+end with a trailing comma. This makes it easy to add or move a line.
 
-```rust
+```rustv
+fn score(text player, int points,) -> text {
+    return f"{player} {points}";
+}
+
+fn main() {
+    print(score(
+        "Sky",
+        12,
+    ));
+}
+```
+
+Create a `Sample` with two readings, then add one to its `count` field.
+Change the starting count and predict what `describe` will print.
+
+```rustv playground id=sample
 struct Sample(text name, int count);
 
 fn describe(Sample sample) -> text {
@@ -20,30 +38,658 @@ fn main() {
 }
 ```
 
-This program prints `readings=3`. Use `let` for a binding or `let mut`
+```text
+readings=3
+```
+
+Use `let` for a binding or `let mut`
 when a local or one of its fields must change. Nested assignments such as
 `actor.position.x = 5;` update the field in that binding. A record copied
-to another binding keeps its earlier field values. Native `int` is an unsigned 64-bit integer.
+to another binding keeps its earlier field values.
+
+Native `int` is an unsigned 64-bit integer.
 Use decimal, binary (`0b1010`), octal (`0o666`), or hexadecimal (`0xff`) literals.
-Use `b"message\n"` to encode a text literal as immutable UTF-8 bytes. Use `hex"00ff22"` for an immutable `bytes` value containing three bytes. Each pair of hexadecimal digits specifies one byte. `hex""` represents empty input.
-Both compiler stages check digits and overflow. Native `f32` is a single-precision float. Each function call awaits completion.
+Place a single underscore between digits to group them. For example,
+`65_535`, `0xff_ff` and `0b1111_1111_1111_1111` have the same value.
+Fractional digits can also be grouped, as in `1_024.125_25f64`. See
+[numeric precision](#numeric-precision) for exponents and floating-point suffixes.
+
+Each function call awaits completion.
 Use `spawn` for concurrent work. The native runtime schedules children on a shared Tokio executor and joins them on normal return, including early returns. Timers suspend without occupying an OS thread. Blocking I/O uses a separate pool with up to 32 workers.
 
-Function parameters, loop variables, and match payloads are immutable. To
-modify a local copy, bind it with `let mut`. The RustV front end checks
-these rules for assignment, field writes, and updates to collections and text.
+Function parameters are immutable by default. Write `mut` before the
+parameter type to update the local value. The caller keeps its original
+snapshot, including list elements and nested fields. Loop variables and
+match payloads are immutable. Use `let mut` for a local copy.
+
+Use `copy struct` or `copy enum` for small value types such as coordinates, poses and input states. The generated Rust type implements `Copy`, `Debug` and `PartialEq` as well as `Clone`. The native backend checks these requirements for every field. Use ordinary declarations for types that own text, lists, sets or maps. The [perspective lesson](index.html#play/perspective) defines a copyable camera. See [embedding RustV](embedded.md) for passing these values through synchronous engine callbacks.
+
+Use `eq struct` and `eq enum` to compare snapshots with owned fields.
+For example, `eq struct Row(text title, list<int> points);` supports
+`Row("tiles", [2, 4]) == Row("tiles", [2, 4])`. Equality compares fields
+and variant tags. It requires every field to support `==` and preserves
+floating-point rules, including `NaN != NaN`. The generated type implements
+`Clone` and `PartialEq`. This modifier does not change the C ABI.
+
+### Build a label from text
+
+[Build a station sign in the playground](index.html#play/sign). Use `+` to join two `text` values. Use `+=` to append to a mutable local, a record field or a list element. Convert numbers explicitly so you can choose how to display them.
+
+```rustv
+fn main() {
+    let stops = 3;
+    let mut label = "Night Line" + " / " + int_text(stops);
+    let saved = label;
+    label += " stops";
+    print(saved);
+    print(label);
+}
+```
+
+The first line reads `Night Line / 3`. The second reads `Night Line / 3 stops`. Appending leaves the earlier value intact. Both operations evaluate each operand once. For instance, `label += label;` doubles the current text.
 
 Use `text_append(out, suffix)` to append to a mutable `text` local or
 record field. The suffix is evaluated once before the update, so
 `text_append(out, out)` doubles the current text. Use `text_clear(out)`
 to empty the same buffer for reuse. Both operations return `unit`.
 
+### Update numbers
+
 Mutable numeric locals and their numeric record fields support `+=`, `-=`,
 `*=`, `/=`, and `%=`. Both operands must have the same numeric type
-(`int` or `f32`). For example, `offset += chunk_size;` advances an offset
+(`int`, `i64`, `f32` or `f64`). For example, `offset += chunk_size;` advances an offset
 and `offset %= capacity;` wraps it. The remainder operator `%` has the
 same precedence as multiplication and division. All three group from left
 to right.
+
+## Return a block’s value
+
+The last expression in a function or callback supplies its result. Leave
+off the semicolon to keep the value. A semicolon discards it, so a block
+that ends in a statement produces `unit`. Use `return value;` to finish
+the whole function or callback early.
+
+An `if` or `match` arm can do several things before producing its value.
+Here the winning move earns a bonus. Try changing `some(3)` to `none()`
+to see how the two branches differ.
+
+```rustv playground id=block-values
+use std seq;
+
+fn award(int score, option<int> streak) -> int {
+    if let some(count) = streak {
+        let bonus = count * 2;
+        score + bonus
+    } else {
+        score
+    }
+}
+
+fn main() {
+    let points = seq.map([4, 9], |score| {
+        let streak = if score > 5 { some(3) } else { none() };
+        award(score, streak)
+    });
+    print(f"Scores {points[0]} and {points[1]}");
+}
+```
+
+```text
+Scores 4 and 15
+```
+
+The `bonus` binding is local to the successful arm. A final expression
+ends just that block. A `return` or a failed `?` inside the arm leaves
+the enclosing function or callback.
+
+## Name a constant
+
+Put `const` after the imports, outside any function. A constant gives a
+name to a fixed value. Here the screen width follows the tile size. Change
+`TILE` from 16 to 24 and predict the new width before running the program.
+
+```rustv playground id=tiles-wide
+const TITLE = "Moss";
+const TILE: int = 16;
+const COLUMNS = 10;
+const WIDTH = COLUMNS * TILE;
+const SKY = 0x182d40;
+
+fn main() {
+    print(f"{TITLE} · {WIDTH} px · #{SKY:06X}");
+}
+```
+
+```text
+Moss · 160 px · #182D40
+```
+
+In the playground, choose [Tune](playground.md#tune-a-program) to edit
+`TILE` or pick a color. `WIDTH` stays a formula. [Star Spiral](index.html#play/stars)
+uses the same technique for the sky and the number of points on each star.
+
+The compiler infers `int`, `i64`, `f32`, `f64`, `bool` or `text`. An optional
+annotation checks the inferred type. For example, `const LOW: i64 = -2i64;`
+uses the signed suffix. Constants can refer to others declared later or in
+another input file. Their names must be unique across the program.
+
+Use arithmetic, integer bits, comparisons, boolean logic and parentheses.
+The [ordinary precedence rules](#integer-bits-and-precedence) apply. The
+compiler diagnoses cycles, integer overflow, division by zero and non-finite
+results. Calls, interpolation and collections belong in a function. Use
+`let` for a value computed at run time.
+
+Integer, text and boolean constants also stand for their values in patterns.
+For example, `match n { 0..COLUMNS { true } _ { false } }` checks a column
+index. A constant in a pattern compares the value. Choose a fresh name when
+you want to bind a variable.
+
+## Short module names
+
+Write `use lantern as art;` to call `art.circle` and declare a parameter
+of type `art.Frame`. You can still use `lantern` in the same file. An alias
+works in nested types, qualified calls and named callbacks. For example,
+`use std tween as ease;` lets you pass `ease.smooth` to `seq.map`.
+
+You can also qualify an enum variant or a named record in an expression
+or a pattern. With `use lantern as art;`, `art.DayPhase::Dawn` refers to
+the Lantern phase even if your application declares its own `DayPhase`.
+The same rule applies to `art.GridPoint::{ x: 1, y: 2 }` and to matches
+such as `if let art.DayCycleSample::{ phase, .. } = sample { ... }`.
+
+Each source file chooses its own aliases. An alias cannot reuse another
+imported module name or alias in that file. A field such as `sprite.art`
+keeps its name. The same syntax works with `use rust` and `use sdk` in
+[native programs](toolchain.md). An alias selects no additional dependencies.
+
+## Inline callbacks
+
+Write the parameters between vertical bars and follow them with an
+expression or a block. The operation supplies the types. In this example each call
+to `filter` reads the same cutoff, and `map_indexed` receives the index
+before the score. Raise the cutoff to 9 and run it again.
+
+```rustv playground id=callbacks
+use std seq;
+
+fn main() {
+    let cutoff = 5;
+    let scores = seq.filter([8, 2, 10, 3], |n| n >= cutoff);
+    let labels = seq.map_indexed(scores, |i, n| f"Seat {i + 1} scored {n}");
+    for line in labels { print(line); }
+    print(f"Total {seq.fold(scores, 0, |sum, n| sum + n)}");
+}
+```
+
+```text
+Seat 1 scored 8
+Seat 2 scored 10
+Total 18
+```
+
+By default, a callback can read names in the surrounding block, including
+mutable bindings. Only a [mutable callback](#mutable-callbacks) can reassign
+a captured mutable binding or edit a captured mutable collection.
+Choose a fresh name for each parameter, or write `_` to ignore a value.
+
+An `if` or `match` expression can select a result. A `?` returns early
+from the current callback invocation. For instance,
+`seq.filter_map(rows, |row| some(list_get(row, 0)? * 2))` skips empty
+rows and doubles the first element of every other row.
+
+With a result, `?` carries the original error out of the callback. It
+can also tell the compiler which error type to use. For example,
+`seq.try_map(rows, |s| ok(parse_int(s)? * 2))?` doubles the numbers in
+the text rows. Both question marks pass along the same parse error.
+Use [`result.map_err`](index.html#api/result.map_err) to change it, or
+[attach a row number](api/seq.md#report-the-first-broken-row) as you go.
+
+For several steps, put a [block](#return-a-blocks-value) inside the callback.
+Each invocation gets fresh local variables. Here the
+first empty row ends just that call. The last row still contributes a score.
+
+```rustv playground id=callback-block
+use std seq;
+
+fn main() {
+    let rows = [[8, 4], [], [2], [3, 7]];
+    let labels = seq.filter_map_indexed(rows, |i, row| {
+        let first = list_get(row, 0)?;
+        if first < 3 { return none(); }
+        let mut total = 0;
+        for value in row { total += value; }
+        some(f"Table {i + 1} scored {total}")
+    });
+    for label in labels { print(label); }
+}
+```
+
+```text
+Table 1 scored 12
+Table 4 scored 10
+```
+
+The shorter form `|n| n + 1` is equivalent to `|n| { return n + 1; }`.
+A block that finishes without returning a value produces `unit`.
+`break` and `continue` only refer to loops inside the callback. On the
+native runtime, child tasks started with `spawn` finish before that
+invocation returns, including when it exits early.
+
+If a callback only returns `none()`, the compiler may need a hint about
+what a filled slot holds. Put `->` and the return type before the block,
+just as you would on a named function. This lobby starts with three
+empty seats. Change the callback to `|seat| -> option<text> { return
+some(f"Guest {seat}"); }` to fill them all.
+
+```rustv playground id=callback-types
+use std seq;
+
+fn main() {
+    let seats = seq.map([1, 2, 3], |_| -> option<text> {
+        return none();
+    });
+    let open = seq.filter(seats, |player| is_none(player));
+    print(f"{list_len(open)} open seats");
+}
+```
+
+```text
+3 open seats
+```
+
+This also works with a custom error type such as
+`|score| -> result<int, int> { return ok(score + 10); }`.
+Use a block whenever you supply a return type.
+
+Use `||` to write a callback with no parameters. In
+`option.unwrap_or_else(player, || guest_name())`, the call to
+`guest_name()` runs only if `player` is missing. Between two boolean
+expressions, `||` still means logical OR.
+
+Inline callbacks work with [options](api/option.md), [results](api/result.md),
+[sequence operations](api/seq.md),
+`sorted_by`, `sorted_with`, [Lantern sketches](lantern-sketch.md#paint-with-a-callback)
+and `lantern.run`. Pass them directly to the operation. Tasks that run
+in the background still take a named function.
+
+## Callback parameters
+
+Use a function type for an operation the caller supplies. For example,
+`fn(int) -> bool` takes one number and returns a decision. The parameter's
+name follows the type. Here the same function filters two copies of a list.
+
+```rustv playground id=filter-cells
+fn selected(mut list<int> cells, fn(int) -> bool keep) -> list<int> {
+    let mut count = 0;
+    for cell in cells {
+        if keep(cell) {
+            cells[count] = cell;
+            count += 1;
+        }
+    }
+    list_truncate(cells, count);
+    return cells;
+}
+
+fn even(int cell) -> bool { return cell % 2 == 0; }
+
+fn main() {
+    let cells = [3, 8, 10, 7];
+    let minimum = 7;
+    let near = selected(cells, |n| n >= minimum);
+    let pairs = selected(cells, even);
+    print(f"{list_len(near)} nearby, {list_len(pairs)} even, {list_len(cells)} total");
+}
+```
+
+```text
+3 nearby, 2 even, 4 total
+```
+
+Pass a function by name or write an inline callback. A callback parameter
+can be called repeatedly and forwarded to other callback parameters. Keep
+the complete type, including `-> unit` for a callback without a result.
+Use `fn() -> int` with `|| 42` for a value produced on demand.
+
+Synchronous Rust hosts can pass a closure that borrows their own buffers.
+The host calls the generated function directly and leaves ownership of the
+buffers with the host. C ABI exports accept data parameters only.
+
+## Mutable callbacks
+
+When each call should advance the same stream, declare the parameter as
+`mut fn`. The caller still writes an inline callback or passes a function
+by name. Here the first call consumes two values and the second resumes
+at the third value.
+
+```rustv playground id=mutable-callbacks
+fn pair(mut fn() -> int next) -> int {
+    return next() + next();
+}
+
+fn main() {
+    let mut cursor = 0;
+    let mut pairs = list<int>();
+    for i in 0..2 {
+        let total = pair(|| {
+            cursor += 1;
+            return cursor;
+        });
+        push(pairs, total);
+    }
+    print(f"{pairs[0]}, {pairs[1]} after {cursor} calls");
+}
+```
+
+```text
+3, 7 after 4 calls
+```
+
+Only variables declared with `mut` can change. The callback itself remains
+a parameter and cannot be replaced. Forward it to another `mut fn` parameter
+to share its current position. A plain `fn` parameter and the built-in
+sequence operations take read-only callbacks. Captures must obey the host's
+borrowing rules. Give callbacks that run within the same call distinct
+mutable state, or combine their writes in one callback.
+
+Lantern's `sketch` and `run` accept mutable callbacks. Try a
+[tap counter](lantern-sketch.md#keep-a-score-between-frames) that
+keeps its score from one frame to the next.
+
+## Generic functions
+
+Put type parameters after the function name to reuse the same code with
+different types of values. In `fn first_or<T>(list<T> items, T fallback) -> T`,
+the list items, fallback and return value all share one type. RustV infers
+it separately on each call from the arguments and the expected result.
+
+Here `winner` picks a player by score, then a word by length. The player
+record needs no ordering of its own. Only the key returned by `rank`
+must be ordered. Change Pip's score to 9 to try a tie.
+
+```rustv playground id=generic-functions
+use std seq;
+use std text;
+
+struct Player(text name, int points);
+
+fn winner<Item, Key: ord>(list<Item> entries, fn(Item) -> Key rank) -> option<Item> {
+    return seq.max_by(entries, rank);
+}
+
+fn count<T: eq>(list<T> values, T target) -> int {
+    return list_len(seq.filter(values, |value| value == target));
+}
+
+fn main() {
+    let players = [Player("Pip", 6), Player("Mai", 9)];
+    if let some(best) = winner(players, |p| p.points) {
+        print(f"{best.name} wins with {best.points}");
+    }
+    let words = ["rain", "sun", "rain", "rainbow"];
+    if let some(longest) = winner(words, text.char_count) {
+        print(f"Longest word is {longest}");
+    }
+    let rainy = count(words, "rain");
+    print(f"Rain count {rainy}");
+}
+```
+
+```text
+Mai wins with 9
+Longest word is rainbow
+Rain count 2
+```
+
+* Use `T` to pass a value through, store it or give it to a callback.
+  Type parameters also work in local annotations such as `let copy: T = input;`
+  and constructors such as `list<T>()`.
+* Use `T: eq` for equality. User records can opt in with `eq struct` or
+  `copy struct`.
+* Use `T: ord` for ordered comparisons, sorting and map keys. This also
+  allows equality. Floating-point values lack a total order. For a list
+  of `f32` values, use `sorted_with(values, math.total_less)`.
+
+Use a binding annotation if the call has no other clue about the type.
+For example, `fn blank<T>() -> list<T> { return list<T>(); }` can be
+called with `let scores: list<int> = blank();`. The playground checks
+values as the program runs. Use `rustv1 check` to check the entire
+function against its declared bounds. Keep `main` and native `export fn`
+signatures concrete. They can call generic helpers internally.
+
+[Score the team](index.html#play/podium) uses two calls to the same
+function. Find which callback makes `U` a `text` and which makes it an
+`int`, then give every rider a bonus.
+
+## Generic records and enums
+
+Put type parameters after the name of a record or enum. In this example
+`Prize<int>` carries points and `Prize<text>` carries a collectible. The
+same `Delivery<T>` enum can hold either kind of prize. Each individual
+delivery has one concrete type.
+
+```rustv playground id=generic-data
+struct Prize<T>(text player, T reward);
+enum Delivery<T> { Waiting, Ready(Prize<T>) }
+
+fn deliver<T>(text name, T gift) -> Delivery<T> {
+    Delivery::Ready(Prize(name, gift))
+}
+
+fn main() {
+    let points = deliver("Pip", 8);
+    let mut badge: Delivery<text> = Delivery::Waiting;
+    badge = deliver("Rae", "a comet");
+    if let Delivery::Ready(Prize::{player, reward}) = points {
+        print(f"{player} earned {reward}");
+    }
+    if let Delivery::Ready(prize) = badge {
+        print(f"{prize.player} earned {prize.reward}");
+    }
+}
+```
+
+```text
+Pip earned 8
+Rae earned a comet
+```
+
+Write type arguments in annotations, including nested ones like
+`list<Prize<int>>`. Calls and patterns just use the constructor name.
+The annotation on `badge` supplies the missing type for the payload-free
+`Waiting` variant. A record can have several parameters, such as
+`struct Pair<A, B>(A left, B right);`. Reuse the same letter to require
+matching types, as in `struct Span<T: ord>(T low, T high);`.
+
+The [undo history](api/history.md) in the standard library uses this
+feature. A `history.Timeline<bytes>` can remember a drawing and a
+`history.Timeline<text>` can remember its name.
+
+## Text and byte literals
+
+Write Unicode directly between double quotes or use an escape. RustV compares
+the decoded text, including in [patterns](#nested-patterns).
+
+| Spelling | Value |
+| --- | --- |
+| `\n`, `\r`, `\t`, `\0` | Line feed, carriage return, tab and NUL |
+| `\"`, `\'`, `\\` | Double quote, single quote and backslash |
+| `\x41` | ASCII character `A`. Use two hexadecimal digits from `00` through `7f`. |
+| `\u{96ea}`, `\u{1_f980}` | Unicode scalar values 雪 and 🦀. Use one to six hexadecimal digits, optionally separated by single underscores. |
+
+Use `b"…"` for the UTF-8 bytes of text. A character may take more than
+one byte. Use `hex"…"` for raw bytes, with two hexadecimal digits per byte.
+For example, `hex"ff"` holds one byte and `hex""` holds none.
+
+```rustv playground id=escaped-text
+fn main() {
+    let label = "\u{96ea}\x21";
+    if b"\u{96ea}!" == hex"e99baa21" { print(label); }
+}
+```
+
+```text
+雪!
+```
+
+A Unicode escape cannot name a surrogate
+(`d800` through `dfff`) or exceed `10ffff`. For an arbitrary byte above
+`7f` use a hex literal. For example, `b"\u{ff}"` encodes the character
+`ÿ` as `hex"c3bf"`.
+
+## Put values into text
+
+Put `f` immediately before the opening quote to insert expressions between
+braces. Each expression runs once, from left to right. Use `{{` and `}}` to
+print literal braces. Plain quoted text always keeps its braces.
+
+```rustv playground id=score-label
+struct Round(text name, int score, int goal);
+
+fn main() {
+    let game = Round("Sky", 4, 8);
+    let percent = game.score * 100 / game.goal;
+    print(f"{game.name} {game.score}/{game.goal} · {percent}%");
+}
+```
+
+```text
+Sky 4/8 · 50%
+```
+
+Fields accept text, booleans, `int`,
+`i64`, `f32` and `f64`. For a record, pick the field to show. For an
+option or result, decide how to handle the missing value or error first.
+The default `f32` output matches `f32_text`. Set a precision in the field
+to show a rounded value without changing the number used by the program.
+
+Field expressions can use a call, a subscript, an `if`, a `match` or
+`?`. Escape a quote inside a field with `\"`. For example,
+`f"Answer {parse_int(\"42\")?}"` prints `Answer 42` when passed to `print`.
+
+## Format a scoreboard
+
+Give a score a minimum width, round a timer and turn a color into a
+hexadecimal label. All three work without imports.
+
+```rustv playground id=scoreboard
+fn main() {
+    let name = "Pip";
+    let score = 7;
+    let seconds = 3.125;
+    let color = 0x6bac;
+    print(f"{name:<6}| {score:04} | {seconds:.2}s | #{color:06X}");
+}
+```
+
+```text
+Pip   | 0007 | 3.12s | #006BAC
+```
+
+| Field | Meaning |
+| --- | --- |
+| `{name:<6}`, `{name:>6}`, `{name:^6}` | Align left, right or center using spaces. The default is left for text and booleans and right for numbers. |
+| `{score:04}` | Pad a number with zeros after any minus sign. A longer score keeps all its digits. |
+| `{seconds:.2}`, `{seconds:06.2f}` | Show two decimal places. The second also pads to six characters. Exact ties round to the even digit, so 3.125 gives 3.12. |
+| `{seconds:.3e}`, `{seconds:.3E}` | Use scientific notation with three places after the point. |
+| `{color:06X}`, `{color:x}`, `{score:b}`, `{score:o}` | Show hexadecimal in either case, binary or octal. Negative `i64` values show their 64-bit two’s complement representation. |
+
+Use a width of 1 to 1024 Unicode scalar values. A wide glyph can occupy
+more than one terminal cell. Choose either space alignment or zero padding.
+Use 0 to 20 decimal places with `f32` or `f64`. The width and precision
+are written as digits in the source. For precision chosen at run time,
+use [text.fixed](api/text.md#control-decimal-precision).
+
+## Embed a file
+
+The compiler reads `embed_bytes("art/icon.png")` into an immutable `bytes` value and `embed_text("levels/map.txt")` into UTF-8 `text`. Use a quoted literal path relative to the source containing the call. You can pass either value directly to a function or bind it to a name. Reading the file happens at build time. No module import is needed.
+
+```rustv playground id=greeting assets=ferry
+fn main() {
+    let title = embed_text("ferry/greeting.txt");
+    print(title);
+}
+```
+
+```text
+STAR FERRY
+```
+
+The example includes the project files from [Star Ferry](index.html#play/ferry).
+On desktop put `greeting.txt` under `ferry/` next to
+`main.rv`. Changing an embedded file invalidates a cached build. See
+[art and project files](lantern-assets.md#file-limits-and-paths) for the
+supported paths and sizes.
+
+## Signed measurements
+
+Use `i64` for signed quantities from −9,223,372,036,854,775,808 to
+9,223,372,036,854,775,807. Give integer literals the `i64` suffix.
+For example, `-0x10i64` and `-16i64` denote the same value. Both
+operands in arithmetic must have the same type.
+
+```rustv playground id=signed
+use std math;
+
+fn main() -> result<unit> {
+    let initial = parse_i64("-14")?;
+    let limit = to_i64(18);
+    let change = option_ok_or(limit, "outside i64 range")?;
+    let current = option_ok_or(math.add_i64(initial, change), "overflow")?;
+    print(i64_text(current));
+    return ok(());
+}
+```
+
+```text
+4
+```
+
+`to_i64` and `to_int` return options, so a conversion
+outside the destination range is detectable. `math.magnitude` returns an
+unsigned `int` even for the smallest signed input. The checked operations
+`math.add_i64`, `math.sub_i64`, `math.mul_i64`, `math.div_i64` and
+`math.rem_i64` return `none()` on overflow. Division and remainder also
+return `none()` for a zero divisor. Signed division truncates toward zero.
+Use `math.real_i64` to convert to an `f64`, allowing for rounding above 2⁵³.
+
+Use `for n in -2i64..=2i64` for a range across zero. In match patterns,
+include the suffix on both positive and negative cases. A signed value
+can be a map key. List indices and process exit codes still use `int`.
+
+## Integer bits and precedence
+
+An `int` has 64 unsigned bits. Use `~` to invert them, `&` to keep
+bits present in both operands, `^` for exclusive OR and `|` for the
+union. Shifts fill with zeros, discard bits shifted out of the word,
+and use the low six bits of the count. Shifting by 64 leaves the word
+unchanged. Bit operations also accept `i64` values. A signed right shift
+copies the sign bit. A shift count always has type `int`. Use `!`, `&&` and `||` for boolean expressions.
+
+```rust
+let header = 0xb4;
+let version = header >> 4;
+let flags = header & 0x0f;
+let updated = (version << 4) | (flags ^ 1);
+```
+
+Binary operators of the same precedence group from left to right.
+Read this table from tightest binding to loosest.
+
+| Operators | Meaning |
+| --- | --- |
+| `!` `~` unary `-` | Negation or complement |
+| `*` `/` `%` | Multiply, divide, remainder |
+| `+` `-` | Add and subtract |
+| `<<` `>>` | Shift left or right |
+| `&` | Bitwise AND |
+| `^` | Bitwise XOR |
+| `\|` | Bitwise OR |
+| `==` `!=` `<` `<=` `>` `>=` | Compare |
+| `&&` | Short-circuit AND |
+| `\|\|` | Short-circuit OR |
+
+Try the [bit fields lesson](index.html#play/masks).
 
 ## Control flow
 
@@ -55,11 +701,63 @@ tightly than `&&`, which binds more tightly than `||`. A skipped operand
 does not call or schedule its async functions. Run `make check-language`
 to exercise these semantics with both compilers.
 
-`for i in start..end { ... }` visits unsigned integers in increasing order
+An `if` expression can have several `else if` branches. Each arm supplies
+one value of the same type. Include a final `else` for the case where all
+conditions fail. Conditions run in source order and stop at the first
+match. A pattern binding stays in its own arm.
+
+```rust
+let route = if closed { "wait" }
+    else if let some(turn) = detour { turn }
+    else if distance > 80 { "ride" }
+    else { "walk" };
+```
+
+Try [picking a route in the playground](index.html#play/route).
+
+`for i in start..end { ... }` visits integers of the same type in increasing order
 up to the exclusive end. Use `start..=end` to include the end. Both bounds
 are required and evaluated once, left to right. A descending range is empty.
 The loop uses constant space, including when the inclusive end is the
 largest `int`.
+
+### Chain conditions with let
+
+Read the tests from left to right. If there is a first choice, parse it
+as a number, then check that the seat is available. A failed check skips
+the rest of the chain.
+
+```rustv playground id=seat-choice
+fn seat(list<text> choices) -> text {
+    if let some(raw) = list_first(choices)
+        && let ok(n) = parse_int(raw)
+        && n >= 1 && n <= 12 {
+        f"Seat {n}"
+    } else {
+        "Please choose a seat from 1 to 12"
+    }
+}
+
+fn main() {
+    print(seat(["4"]));
+    print(seat(["window"]));
+}
+```
+
+```text
+Seat 4
+Please choose a seat from 1 to 12
+```
+
+Each binding is immutable and visible to later tests and the successful
+block. Every `else` branch starts with the original scope. The same syntax
+works with `else if` and `while`. A loop starts fresh on each iteration.
+Give each binding a distinct name. Put alternatives in parentheses, as
+in `if let some(n) = next && (n == 2 || n == 4) { print("even"); }`.
+
+An ordinary boolean test can come first. See how the [tile
+painter](lantern-sketch.md#paint-connected-tiles) checks for a tap
+before looking up a cell.
 
 ## Typed lists
 
@@ -68,6 +766,132 @@ fields. Construct lists with `[a, b]` or an explicitly typed empty constructor
 such as `list<Token>()`. Use `items[i]`, `list_len(items)`, and
 `for item in items { ... }` to read them. Indexing requires an unsigned
 integer and checks the bounds at runtime.
+
+Use `[value; count]` to initialize a list with a repeated value. RustV
+evaluates the value once, even when the count is zero. The count is an
+`int`. A mutable list supports indexed assignment, including through
+records and nested lists. Index expressions run once from left to right,
+then the right side runs, then the assignment updates the destination.
+Copies retain their previous values.
+
+```rust
+let mut cells = [[0; 4]; 3];
+let original = cells;
+cells[1][2] += 7;
+push(cells[0], cells[1][2]);
+// original[1][2] is still 0, and original[0] still has four elements.
+```
+
+An invalid index stops the program. To handle an invalid index as a
+missing value, use `list_replace(items, index, new_value)`. Index assignment
+applies to single list elements and individual bytes.
+
+### Build a list from pieces
+
+Write `..notes` inside a list to insert each note in order. Here the
+second phrase swaps the first and last notes. Edit the middle of
+`call` and run it again to see both phrases change. To hear the score,
+try the [Lantern chime](lantern-music.md#write-a-melody).
+
+```rustv playground id=list-spread
+fn main() {
+    let call = ["C4", "E4", "G4"];
+    let [first, ..middle, last] = call else { return; };
+    let answer = [last, ..middle, first];
+    let song = [..call, ".", "|", ..answer, "~"];
+    print(text_join(song, " "));
+}
+```
+
+```text
+C4 E4 G4 . | G4 E4 C4 ~
+```
+
+In a [pattern](#unpack-a-list), `..middle` collects the remaining items.
+In a list literal it inserts them. A literal can insert several lists,
+including empty ones. Each expression runs once from left to right.
+Every item must have the same type. Later edits to `call` leave `song`
+unchanged.
+
+Try `[call, answer]` for two separate rows or `[..call, ..answer]` for
+six notes in one row. To repeat a single item, use `["."; 4]` for four
+rests. To repeat a whole phrase in one row, use `[..call, ..call]`.
+
+### Collect a loop into a list
+
+Put a `for` loop in square brackets to collect a value from each pass.
+This is a list comprehension. The last expression in the block supplies
+one item. Read the first line as “for each beat from one through eight,
+keep the odd beats and put their numbers in a list.”
+
+```rustv playground id=collect-beats
+use std music;
+
+fn main() {
+    let beats = [for n in 1..=8 if n % 2 == 1 { int_text(n) }];
+    print(text_join(beats, " "));
+
+    let keys = [some(60), none(), some(64), some(67), some(72)];
+    let lower = [for let i, some(key) in keys if key < 72 {
+        let note = option_unwrap_or(music.name(key), "?");
+        f"{i + 1}={note}"
+    }];
+    print(text_join(lower, " "));
+
+    for word in ["A4", ".", "C5"] if let some(key) = music.key(word) && key > 69 {
+        print(word);
+    }
+}
+```
+
+```text
+1 3 5 7
+1=C4 3=E4 4=G4
+C5
+```
+
+The second loop skips a missing key with [`for let`](#select-items-with-for-let).
+Its `if` guard skips the high C. The index `i` still comes from the
+original list. Try removing the guard to bring back the note on beat five.
+The last loop uses a [condition with `let`](#chain-conditions-with-let)
+to print only pitches above A4. A guard works on an ordinary loop too.
+
+The source runs once. For each item, RustV tries the pattern, tests the
+guard if present and runs the body on success. `continue` adds nothing,
+`break` keeps the list so far, and `return` or `?` exits the surrounding
+function or callback as usual. With no matches the result is empty.
+
+Use separate brackets for nested lists. For example,
+`[for y in 0..2 { [for x in 0..3 { y * 3 + x }] }]` makes
+`[[0, 1, 2], [3, 4, 5]]`. To combine the result with more values,
+[spread](#build-a-list-from-pieces) the list into a new one.
+
+### Edit an element
+
+Use square brackets on a mutable list or byte buffer. Index expressions run once from left to right, then the right side runs, then RustV updates the destination. Earlier copies keep their old contents.
+
+```rustv playground id=edit-element
+use std encoding;
+
+fn main() -> result<unit> {
+    let mut pixels = [hex"0102", hex"0304"];
+    let original = pixels;
+    pixels[0][1] += 3;
+    let some(previous) = byte_replace(pixels[1], 0, 255) else { return err("bad index"); };
+    print(encoding.hex(original[0]));
+    print(encoding.hex(pixels[0]));
+    print(int_text(previous));
+    return ok(());
+}
+```
+
+```text
+0102
+0105
+3
+```
+
+Each byte reads as an `int`. Writing outside the buffer or storing a value outside 0 through 255 stops the program. Use `byte_replace(data, index, value)` when either might be invalid. It returns `none()` without changing the bytes or `some(old)` after a successful edit. Use `list_replace` for a list. You can change elements through nested lists and record fields. Text and slice expressions do not accept indexed writes.
 
 Use `for index, item in items { ... }` when you need the zero-based index
 alongside each value. The loop evaluates its source once and visits the
@@ -83,6 +907,9 @@ Use these offsets in text slices such as `value[..offset]`. Both ends of
 a half-open text slice must lie on scalar boundaries. An inclusive end
 names the last included byte. An invalid range panics, and
 `text.get_range(value, start, end, inclusive)` provides a checked read.
+For a cursor that counts scalars, [read or replace a character range](api/text.md#edit-a-name-at-a-cursor)
+with `text.slice_chars` or `text.replace_chars`. Convert between units
+with `text.char_offset` and `text.char_index`.
 Byte buffers also accept `data[i]` and `data[start..end]`, with each
 position measured in bytes.
 
@@ -110,8 +937,8 @@ List copies share storage until mutation. Passing a list to a spawned function
 or iterating through it captures its current value. The compiler's RustV
 scanner uses these operations to collect and return token spans.
 
-`list_last(items)` reads the final element and `list_pop(items)` removes
-and returns it. Both return `some(value)` for a nonempty list and
+`list_first(items)` and `list_last(items)` read the first and final elements.
+`list_pop(items)` removes the final element. All three return `some(value)` for a nonempty list and
 `none()` for an empty list. Use `list_contains(items, value)` to test
 membership in a list of elements that support equality.
 
@@ -121,12 +948,31 @@ For example, extending `[1, 2]` with itself produces `[1, 2, 1, 2]`.
 limit clears the list, and a limit greater than its length keeps every element.
 Both operations return `unit`.
 
+For a mutable list `["a", "c"]`, `list_insert(items, 1, "b")` produces
+`["a", "b", "c"]`. Calling `list_split_off(items, 1)` then returns
+`["b", "c"]` and leaves `["a"]` in `items`. To remove a single element,
+`list_remove(items, index)` keeps the other elements in order and
+`list_swap_remove(items, index)` fills the gap with the last element.
+Both return the removed value. An out-of-range indexed edit panics.
+
+Use `list_swap(items, first, second)` to exchange two existing elements and
+`list_reverse(items)` to reverse the entire list. Both work on any element type.
 Use `list_sort(items)` to put a mutable list in ascending order and
-`list_is_sorted(items)` to check its order. For records, pass a named
+`list_is_sorted(items)` to check its order. To collect distinct values from an unordered list of
+integers or text, call `list_sort_unstable(items)` and then `list_dedup(items)`.
+Use `list_dedup` alone to collapse adjacent repeats in their original order.
+For records, pass a named
 key function to `sorted_by`. For example, `sorted_by(rows, priority, 10)`
 returns the ten rows with the smallest priority keys, or all rows if there
 are fewer than ten. Rows with equal priority keep their input order,
 including ties at the cutoff. Omit the limit to return every row.
+
+For a custom ordering, use `sorted_with(rows, before)`. The named
+function `before(a, b)` takes two values of the element type and returns
+`true` when `a` goes before `b`. Use a strict comparison such as `<` or `>`
+so ties keep their input order. RustV uses a stable merge sort and leaves
+the source list unchanged. Lists also support lexicographic comparisons
+when their elements are ordered. Try the [signed readings lesson](index.html#play/changes).
 
 ```rust
 let mut pending = ["first", "second"];
@@ -137,6 +983,43 @@ while let some(item) = list_pop(pending) {
 
 This loop prints `second` and then `first`.
 
+## Ordered sets
+
+Use `set<T>()` for an empty collection of distinct values or `set_from(items)`
+to collect a list. Elements must have a total order. Text, integers, booleans
+and lists of ordered values qualify. Floating-point values can be unordered
+and cannot be set elements.
+
+```rustv playground id=set-iteration
+fn main() {
+    let mut tags = set_from(["sea", "sky", "sea"]);
+    let saved = tags;
+    if set_insert(tags, "air") { print("added"); }
+    for i, tag in tags {
+        print(text_join([int_text(i), tag], " "));
+        set_remove(tags, tag);
+    }
+    print(text_join(set_values(saved), ", "));
+}
+```
+
+```text
+added
+0 air
+1 sea
+2 sky
+sea, sky
+```
+
+The loop visits all three elements even as it empties `tags`.
+The final line comes from `saved`, which still holds the original two
+elements. Each loop captures a snapshot in ascending
+order and its optional first binding counts from zero. Insert and remove
+return true exactly when the set changes. Use `set_contains` to test a
+value or `set_difference` to find several missing values at once.
+[Try it with weather stations](index.html#play/ordered-sets) or
+[compare ways to remove duplicates](collections.md#choosing-a-collection).
+
 ## Options and maps
 
 Native RustV uses `option<T>` for a value that can be absent. Construct
@@ -144,8 +1027,15 @@ values with `some(value)` and `none()`. A match handles both arms, and
 postfix `?` propagates absence from an option-returning function.
 `list_get(items, index)` returns an option for every unsigned index.
 
-Use `if let` to handle a single option or result variant. Allowed patterns
-are `some(name)`, `none()`, `ok(name)`, and `err(name)`. The compiler
+The [option module](api/option.md) lets you filter a value, transform it
+with `option.map`, or try a second lookup with `option.or_else`. Try
+[welcoming a second player](index.html#play/guest) to see when a fallback
+runs. When the caller needs a reason for failure, use
+`option.ok_or_else` to supply one. The [result module](api/result.md)
+can then add context with `result.map_err` or recover with `result.or_else`.
+
+Use `if let` to handle a single pattern, such as `some(name)`, `none()`,
+`ok(name)`, `err(name)` or [a nested case](#nested-patterns). The compiler
 evaluates the right side once. A payload name is immutable and visible only
 in the matching branch. An `else` or `else if` sees the enclosing scope.
 The same forms work in value-producing `if` expressions and in `while let`
@@ -166,6 +1056,28 @@ an option and `map_keys` returns the keys in ascending order. Use
 support a total order, such as text or unsigned integers. Copies share
 storage until an update, preserving existing snapshots.
 
+Keys can also be ordered collections. A list compares element by element,
+so a fresh `[2, 5]` finds the original entry, while `[5, 2]` names another
+one. Use a set key when the order inside a key should make no difference.
+
+```rustv playground id=grid
+fn main() {
+    let mut grid = map<list<int>, text>();
+    put(grid, [2, 5], "pine");
+    put(grid, [5, 2], "lake");
+    print(option_unwrap_or(map_get(grid, [2, 5]), "empty"));
+}
+```
+
+```text
+pine
+```
+
+The same key rules apply to `seq.group_by` and
+`seq.count_by`. JSON object names must be strings. Encoding a map with
+list or set keys returns an error. Use a list of key-value records if
+you need to preserve those keys in JSON.
+
 Use `for key, value in counts { ... }` to traverse entries in ascending
 key order. The loop evaluates the map expression once. Both bindings are
 immutable and local to the loop body. Updating the source map inside the
@@ -177,6 +1089,10 @@ the keys or values. Both capture the current map and copy each item as
 the loop visits it. A view can be reused or passed to a function as
 `map_key_view<K,V>` or `map_value_view<K,V>`. In a two-binding loop such
 as `for i, key in map_iter_keys(counts)`, `i` counts from zero.
+
+`map_set(counts, key, value)` inserts or replaces a value and returns
+the previous value as an option. In a map with optional values, replacing
+a stored `none()` returns `some(none())`.
 
 `list_replace(items, index, value)` returns the previous element as
 `some(old)`. An index outside the list returns `none()` and preserves
@@ -217,13 +1133,405 @@ fn describe(Transfer value) -> text {
 ```
 
 Construct those variants with `Transfer::Ready`, `Transfer::Error("timeout")`
-or `Transfer::Progress::{total: 100, received: 40}`. Enum declarations and
-matches compile to native Rust enums and matches. The backend checks payload
-types and missing variants. Variant patterns also work in `if let` and
-`while let`. Named construction works for a record too, as in
-`Sample::{count: 2, name: "readings"}`. Initializers execute once each in
-the order they appear in the constructor.
+or `Transfer::Progress::{total: 100, received: 40}`. Variant patterns also
+work in `if let` and `while let`. Named construction works for a record too,
+as in `Sample::{count: 2, name: "readings"}`. Initializers execute once each
+in the order they appear in the constructor.
+
+RustV checks the names and number of fields against the declaration,
+even if it comes later or lives in another input file. For example,
+`Transfer::Progress::{received: 40}` is missing `total`. In a pattern
+you can write `Transfer::Progress::{received, ..}` to ignore other fields.
+
+Both the playground and native compiler report missing variants before
+the program runs. A guarded arm alone leaves that variant open. For
+example, after `Transfer::Error("timeout")` handle other messages with
+`Transfer::Error(message)` or finish with `_`. The native backend also
+checks payload types and exhaustiveness across combinations of fields.
+
+## Record updates and unpacking
+
+Given a local named `count`, the shorthand `Sample::{name: "rain", count}`
+uses its value for the field of the same name. Shorthand also works in
+named enum payloads. To change a few fields of a record, supply the new
+values and finish the constructor with `..base`.
+
+```rustv playground id=record-base
+struct Sample(text name, int count);
+
+fn main() {
+    let count = 2;
+    let original = Sample::{name: "rain", count};
+    let updated = Sample::{count: 3, ..original};
+    let Sample::{name, count: total} = updated;
+    print(text_join([name, int_text(total), int_text(original.count)], " "));
+}
+```
+
+```text
+rain 3 2
+```
+
+RustV evaluates explicit fields in source order,
+then evaluates the base once. The base must be the same record type.
+Unpacking reverses the operation. A field name binds its own value,
+`count: total` gives it a different local name and a final `..` skips
+unlisted fields. Each field and each local name may appear only once.
+A plain `let` can unpack a record when the pattern always succeeds.
+
+An imported record uses the same syntax. This example changes one
+coordinate and reads the result through a module alias. Swap the fields
+in the pattern to see that their names determine the values.
+
+```rustv playground id=move-vector
+use lantern as art;
+
+fn main() {
+    let start = art.Vec2(12.0, 8.0);
+    let end = art.Vec2::{ x: start.x + 10.0, ..start };
+    let art.Vec2::{ y, x } = end;
+    print(f"Moved from {start.x:.0} to {x:.0} at height {y:.0}");
+}
+```
+
+```text
+Moved from 12 to 22 at height 8
+```
+
+### Unpack records in a loop
+
+Put a record pattern in the item
+position of a list loop or the value position of a map loop. An underscore
+discards an unwanted binding and can be repeated. The other names are
+immutable and local to one iteration.
+
+```rustv playground id=loop-fields
+struct Sample(text name, int count);
+
+fn main() {
+    let samples = [Sample("rain", 3), Sample("snow", 1)];
+    for i, Sample::{name, count: total} in samples {
+        print(text_join([int_text(i), name, int_text(total)], " "));
+    }
+}
+```
+
+```text
+0 rain 3
+1 snow 1
+```
+
+A plain `for` pattern must match every item. Use `for let` when a
+nonmatch should skip the item.
+
+## Select items with for let
+
+Keep the original seat numbers when someone cancels. Change the
+`none()` to `some("Kit")` and run the example again.
+
+```rustv playground id=for-let
+fn main() {
+    let seats = [some("Pip"), none(), some("Rae")];
+    for let i, some(guest) in seats {
+        print(f"Seat {i + 1} for {guest}");
+    }
+}
+```
+
+```text
+Seat 1 for Pip
+Seat 3 for Rae
+```
+
+The loop evaluates the source once and visits the same snapshot as
+`for`. When a pattern fails, execution moves directly to the next
+item. Matching names are immutable and visible only inside the body.
+With two patterns, both must match. Use `for let key, ok(value) in table`
+to read successful entries in key order, or `for let i, 1 in board.cells`
+to find the [lit tiles of a grid](api/grid.md#move-between-coordinates-and-list-indices).
+
+Use `if let` inside a regular loop if the other cases need a response.
+Use [`seq.filter_map`](api/seq.md) to collect transformed items into
+a new list.
+
+## Unpack a list
+
+Give the first and last musicians a solo. The players between them
+sing together. Try changing the lineup to `["Ivy"]` or `list<text>()`.
+
+```rustv playground id=list-patterns
+use std seq;
+
+fn concert(list<text> names) -> text {
+    match names {
+        [] { "Open mic" }
+        [solo] { f"Solo by {solo}" }
+        [first, ..choir, last] {
+            let count = list_len(choir);
+            f"{first} opens, {count} in the choir, {last} closes"
+        }
+    }
+}
+
+fn main() -> result<unit> {
+    let band = ["Ivy", "Jo", "Kit", "Mo", "Rey"];
+    print(concert(band));
+    for let [a, b] in seq.chunks(band, 2)? {
+        print(f"Duet by {a} and {b}");
+    }
+    ok(())
+}
+```
+
+```text
+Ivy opens, 3 in the choir, Rey closes
+Duet by Ivy and Jo
+Duet by Kit and Mo
+```
+
+`[a, b]` matches exactly two items. [`seq.chunks`](api/seq.md#split-a-trip-into-batches-and-stops)
+keeps a short final group. Here `for let` skips it. To include the last
+player, use `for group in seq.chunks(band, 2)?` and handle `[solo]`
+inside a `match`.
+
+| Pattern | What it accepts |
+| --- | --- |
+| `[]` | Only an empty list |
+| `[_, second]` | Exactly two items, binding the second |
+| `[head, ..]` | At least one item, ignoring the rest |
+| `[..start, last]` | At least one item, saving everything before the last |
+| `[first, ..middle, last]` | At least two items. With two, `middle` is empty |
+| `[some(x), ..]` | A list whose first option contains a value |
+
+Use `..` once per list pattern. A named rest such as `..middle` gives you a
+list with the same item type. Editing the original later leaves the
+match intact. A bare `..` skips those items without copying them.
+An underscore skips just one item.
+
+A `match` must handle every length. Removing `[solo]` above would leave
+a gap at length one. A pattern such as `[0, ..]` checks a value as well
+as a length, so include another arm for lists that start differently.
+When in doubt, finish with `_`. You can also use list patterns in
+`let … else`, `if let` and `while let`, including inside an option,
+an enum payload or a record field.
+
+## Nested patterns
+
+A payload or field can contain another pattern. Use an integer range to
+test bounds, a literal for an exact value, `_` to ignore a single value
+or an identifier to keep it. Both range bounds must be integer literals
+of the same type. The end of `0..100` is excluded and the end of
+`0..=100` is included. For signed bounds, write `-2i64..=2i64`.
+
+```rustv
+fn label(result<option<int>> reading) -> text {
+    return match reading {
+        ok(some(0..=100)) { "valid" }
+        ok(some(_)) { "out of range" }
+        ok(none()) { "missing" }
+        err("offline") | err("busy") { "retry" }
+        err(message) { message }
+    };
+}
+```
+
+Each arm tests the entire pattern before its guard runs. A failed test
+leaves its bindings out of scope. Cover every remaining case, including
+the other values of a partially matched variant. Use the same nested
+patterns in `if let`, `while let` or a [`let … else` statement](#early-exits-and-literal-matches).
+In `let ok(some(n)) = reading else { return; };`, either absence or an
+error takes the early exit. [Check a reading](index.html#play/readings)
+combines a record update with a range inside `some`.
 
 ## Numeric precision
 
-Use `f32` for single precision or `f64` for double precision. A decimal literal such as `1.25` is single precision. Append `f64` for a double-precision literal such as `1.25f64`. Double-precision arithmetic preserves integers through 2⁵³. `math.real` converts an unsigned RustV integer to double precision, `math.widen` converts an `f32` and `math.narrow` rounds back to single precision. `json.real` reads a JSON number into an `option<f64>`.
+Use `f32` for single precision or `f64` for double precision. A decimal
+fraction or exponent defaults to `f32`. Either suffix can also follow a
+whole decimal number. The compiler rounds the written value directly to
+the chosen precision and rejects literals that would overflow it.
+
+| Literal | Type | Value |
+| --- | --- | --- |
+| `1e3`, `1.0E+3f32`, `1000f32` | `f32` | 1000 |
+| `1.25e-2f64` | `f64` | 0.0125 rounded to double precision |
+| `0xff64` | `int` | 65380. All four digits belong to the hexadecimal integer. |
+
+Write a decimal exponent with `e` or `E`, an optional sign and at least
+one digit. Group digits with single underscores, as in `1_024.125e-0_3`.
+Double-precision arithmetic preserves integers through 2⁵³. `math.real`
+converts an unsigned RustV integer to double precision, `math.widen`
+converts an `f32` and `math.narrow` rounds back to single precision.
+`json.real` reads a JSON number into an `option<f64>`.
+
+To store the representation of a value, use `math.bits(x)` for `f32`, `math.bits64(x)` for `f64` or `math.i64_bits(x)` for a signed integer. Read those bits back with `math.from_bits(n)`, `math.from_bits64(n)` and `math.i64_from_bits(n)`. For example, `math.from_bits(0x3f800000)` gives `1.0`. Each uses the low bits of an unsigned `int`. Use `math.swap_bytes16(n)`, `math.swap_bytes32(n)` or `math.swap_bytes64(n)` to reverse the bytes within that width. These calls also work in the browser. NaN payloads can change in floating-point operations.
+
+## Early exits and literal matches
+
+Use `let … else` to unpack a value when the other case ends the current
+path through the function. The failure block must return, break, continue
+or otherwise diverge. End the statement with a semicolon. The compiler
+evaluates the right side once. New payload names are immutable and become
+visible after the statement. Use `match` when you also need the error.
+
+```rustv playground id=count-argument args=3
+fn main() -> result<int> {
+    let some(first) = list_get(args(), 0) else {
+        stderr("usage: count NUMBER");
+        return ok(2);
+    };
+    let count = parse_int(path_text(first)?)?;
+    let label = match count {
+        0 { "none" }
+        1 { "one" }
+        _ { "many" }
+    };
+    print(label);
+    return ok(0);
+}
+```
+
+```text
+many
+```
+
+The playground supplies `3` as the argument. Change it to `1` to
+print `one`. Clear the arguments to see the usage message and exit code 2.
+
+### Match every value of a signed integer
+
+Patterns may use `some`, `none`, `ok`, `err` or a named variant such as
+`Message::Line(body)`. Literal matches accept text, signed or unsigned integers, or
+booleans. Use `let 1..=100 = count else { return err("invalid count"); };`
+to check a bound and exit on failure. In a `match`, use a final `_` arm
+for text. For booleans, cover both values or use a wildcard. Integer
+matches need a wildcard unless their unconditional ranges and literals
+cover every value of the integer type. For example, these three arms
+cover the entire signed domain, including both endpoints.
+
+```rustv playground id=signed-domain
+fn sign(i64 n) -> text {
+    return match n {
+        -9223372036854775808i64..0i64 { "negative" }
+        0i64 { "zero" }
+        1i64..=9223372036854775807i64 { "positive" }
+    };
+}
+
+fn main() {
+    for n in [-1i64, 0i64, 1i64] { print(sign(n)); }
+}
+```
+
+```text
+negative
+zero
+positive
+```
+
+Ranges may overlap if the later arm covers at least one new value.
+After `0..5` and `5..10`, a third arm for `1..8` is unreachable.
+Repeating an integer in another base still counts as a duplicate.
+Statement arms contain statements and expression arms contain one value.
+
+A `main` function returning `result<unit>` or `result<int>` can use `?`.
+An `ok` value supplies the ordinary exit status. An `err` prints its
+message with an `Error: ` prefix to standard error and exits with status 1.
+Spawned tasks are joined before the status is reported.
+
+## Match alternatives and guards
+
+Use `|` between patterns to share a body. Every alternative must bind
+the same names to values of compatible types. A following `if` tests
+each matching alternative. RustV moves to the next arm only after all
+alternatives in this arm have failed.
+
+```rust
+enum Job { Copy(int), Move(int), Done }
+
+fn describe(Job item) -> text {
+    return match item {
+        Job::Copy(n) | Job::Move(n) if n > 100 { "large" }
+        Job::Copy(n) | Job::Move(n) { int_text(n) }
+        Job::Done { "finished" }
+    };
+}
+
+fn main() {
+    for job in [Job::Copy(12), Job::Move(100), Job::Move(120), Job::Done] {
+        print(describe(job));
+    }
+}
+```
+
+[Run the example](index.html#play/guards). Guarded patterns leave a case
+open. Follow them with unconditional coverage. Put `_` in its own arm.
+The same rules apply to a statement match and to a match returning a value.
+
+RustV tries alternatives from left to right. When a guard fails, the
+next matching alternative gets its own bindings and runs the guard again.
+For example, the first alternative below binds `n` to zero. The second
+binds it to seven and passes the guard, so the program prints `7`.
+A guard with side effects may run more than once. The input expression
+runs once.
+
+```rustv playground id=guard-retry
+enum Reading { Pair(int, int), Missing }
+
+fn main() {
+    let value = match Reading::Pair(0, 7) {
+        Reading::Pair(n, _) | Reading::Pair(_, n) if n > 0 { n }
+        _ { 0 }
+    };
+    print(int_text(value));
+}
+```
+
+```text
+7
+```
+
+## Optional JSON fields
+
+Import `std json` to define a JSON record. In a `json struct`, an absent optional field encodes as `null`. Use `json sparse struct` to omit fields whose outer type is `option` and whose value is `none()`. Present values such as `some(false)` and `some(0)` remain visible. The choice applies to each record definition independently.
+
+```rust
+use std json;
+
+json sparse struct Item(text name, option<int> count);
+
+fn main() -> result<unit> {
+    let item = Item("Pencil", none());
+    print(json.encode_record(item)?);
+    return ok(());
+}
+```
+
+[Try it with a count](index.html#play/sparse). The first output is `{"name":"Pencil"}`. The native `json.decode` accepts a missing optional field or a JSON null. `json.encode_record` and `json.encode_record_pretty` retain field order. `json.encode_pretty` first builds a JSON value and sorts object keys. See [the standard API](standard.md) for other conversions.
+
+## Read a compiler error
+
+Suppose you are showing a score in a game. Changing the third line of this example to `print(score);` asks `print` to handle an integer directly.
+
+```rustv
+fn main() {
+    let score = 12;
+    print(int_text(score));
+}
+```
+
+If you save that change in `score.rv`, `rustv1 run score.rv` points to the argument.
+
+```text
+score.rv:3:11: error[E0308]: expected `text`, found `int`
+  |     print(score);
+  |           ^
+  = use `int_text(value)` to format a number
+```
+
+Read the location as file, line and column, starting at one. Keep `int_text(score)` to display the score. For a missing argument, follow the function location to check its parameters, even when it is in another file.
+
+For a misspelled local such as `socre`, the compiler checks the names in scope. It suggests `score` if that is the only closest match. It can also suggest a module name in an import, an alias or a sequence operation. If you forgot to import a standard module, the diagnostic shows the line to add. The [playground](playground.md#fix-a-spelling-mistake) can apply these edits for you.
+
+If a call returns `result<Sprite>` and the next step needs a `Sprite`, handle the error explicitly or add `?` inside a function that returns a result. For example, `let flag = lantern.rotate_sprite(original, angle, "nearest")?;` passes the sprite on and returns any error to the caller.
+
+`build`, `build-lib`, `run`, `preview` and `web` use the RustV location when the backend can identify a source expression. Generated helpers, host Rust, linker errors, imported Rust and Cargo builds can still show backend locations. For debugging the translation, use `RUSTV_RAW_ERRORS=1 rustv1 build score.rv -o score`. The browser editor has its own evaluator and reports errors while running the lesson.

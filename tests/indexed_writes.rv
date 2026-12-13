@@ -1,0 +1,49 @@
+eq struct Cell(int cost, text label, list<int> exits);
+eq enum Snapshot { Empty, Cells(list<list<Cell>>) }
+
+fn trace(text name, int n) -> int {
+    print(name);
+    return n;
+}
+
+fn main() -> result<unit> {
+    let mut rows = [[Cell(1, "a", [2]); trace("width", 3)]; 2];
+    let saved = rows;
+    let order = [1, 0];
+    rows[trace("row", order[0])][trace("column", 2)].cost += trace("cost", rows[0][0].cost);
+    rows[order[0]][2].exits[0] *= rows[1][2].cost;
+    text_append(rows[1][2].label, rows[1][2].label);
+    push(rows[1][2].exits, rows[0][2].exits[0]);
+    if Snapshot::Cells(rows) == Snapshot::Cells(saved) ||
+       Snapshot::Cells(rows) == Snapshot::Empty ||
+       Snapshot::Cells(saved) != Snapshot::Cells([[Cell(1, "a", [2]); 3]; 2]) {
+        return err("owned value comparisons");
+    }
+    if rows[1][2].cost != 2 || rows[1][2].exits != [4, 2] || rows[1][2].label != "aa" {
+        return err("nested list write");
+    }
+    if saved[1][2].cost != 1 || saved[1][2].exits != [2] ||
+       rows[0][2].label != "a" || rows[1][0].exits != [2] {
+        return err("a write changed a snapshot");
+    }
+    let mut grid = [[0; 2]; 2];
+    grid[order[1]][[1, 0][0]] = grid[1][0] + 7;
+    grid[0][1] -= 1;
+    grid[0][1] /= 2;
+    grid[0][1] %= 2;
+    if grid != [[0, 1], [0, 0]] || list_len([trace("zero", 42); 0]) != 0 {
+        return err("list expressions");
+    }
+    let mut queue = [2, 1];
+    // A subscript can mutate its own receiver. It reads the original snapshot.
+    let mut tail = [27, 1];
+    let last = tail[if let some(i) = list_pop(tail) { i } else { 0 }];
+    if last != 1 || tail != [27] { return err("index evaluation order"); }
+    if list_len(rows[0][1].exits) != 1 || list_len(saved,) != 2 ||
+       saved[0..1] != [saved[0]] || saved[..] != saved {
+        return err("list reads and slices");
+    }
+    queue[0] = if let some(n) = list_pop(queue) { n } else { 0 };
+    if queue != [1] { return err("right side evaluation"); }
+    return ok(());
+}

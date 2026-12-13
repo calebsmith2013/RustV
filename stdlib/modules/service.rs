@@ -1,4 +1,4 @@
-//! Linux SDK timer. Each installation owns one worker and preserves its original argv and cwd.
+//! SDK-owned per-user timer. Each installation owns one worker and preserves its original argv and cwd.
 use super::private_state::{data_home, directory, lockfile, publish};
 use rustv_std::{RvList, prelude::TaskFuture, worker};
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,7 @@ fn running(root: &Path) -> io::Result<bool> {
         Err(fs::TryLockError::Error(e)) => Err(e),
     }
 }
+#[cfg(unix)]
 fn await_worker(mut pipe: std::process::ChildStdout) -> io::Result<()> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -75,13 +76,28 @@ fn await_worker(mut pipe: std::process::ChildStdout) -> io::Result<()> {
     }
     Ok(())
 }
+#[cfg(windows)]
+fn await_worker(mut pipe:std::process::ChildStdout)->io::Result<()> {
+    let (sender,receiver)=std::sync::mpsc::sync_channel(1);
+    thread::spawn(move || {
+        let mut bytes=[0;6];
+        let result=pipe.read_exact(&mut bytes).and_then(|_| if &bytes==b"ready\n" {Ok(())} else {Err(io::Error::other("invalid worker handshake"))});
+        let _=sender.send(result);
+    });
+    receiver.recv_timeout(Duration::from_secs(10)).map_err(io::Error::other)?
+}
 fn start(root: &Path, name: &str, entry: &str) -> io::Result<()> {
     let job = load(root)?;
     if running(root)? {
         return Ok(());
     }
-    let mut child = Command::new(job.executable)
-        .arg(entry)
+    let mut command = Command::new(job.executable);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    let mut child = command.arg(entry)
         .arg(name)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -101,6 +117,7 @@ fn exclusive(root: &Path) -> io::Result<File> {
     lock.lock()?;
     Ok(lock)
 }
+#[cfg(not(any(windows,target_os="macos")))]
 fn login_path(name: &str) -> io::Result<PathBuf> {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -117,6 +134,7 @@ fn login_path(name: &str) -> io::Result<PathBuf> {
         .join("autostart")
         .join(format!("rustv-{name}.desktop")))
 }
+#[cfg(not(any(windows,target_os="macos")))]
 fn desktop_arg(value: &std::ffi::OsStr) -> io::Result<String> {
     let value = value
         .to_str()
@@ -141,6 +159,7 @@ fn desktop_arg(value: &std::ffi::OsStr) -> io::Result<String> {
     quoted.push('"');
     Ok(quoted)
 }
+#[cfg(unix)]
 fn login_file(path: &Path, name: &str) -> io::Result<Option<Vec<u8>>> {
     use std::os::unix::fs::MetadataExt;
     let meta = match fs::symlink_metadata(path) {
@@ -154,7 +173,11 @@ fn login_file(path: &Path, name: &str) -> io::Result<Option<Vec<u8>>> {
         ));
     }
     let data = fs::read(path)?;
-    if !data.starts_with(format!("[Desktop Entry]\nX-RustV-Timer={name}\n").as_bytes()) {
+    #[cfg(target_os="macos")]
+    let marker=format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- RustV timer {name} -->\n");
+    #[cfg(not(target_os="macos"))]
+    let marker=format!("[Desktop Entry]\nX-RustV-Timer={name}\n");
+    if !data.starts_with(marker.as_bytes()) {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "an unrelated desktop login entry already exists",
@@ -169,10 +192,12 @@ fn remove_login(path: &Path, name: &str) -> io::Result<()> {
     };
     if owned.is_some() {
         fs::remove_file(path)?;
+        #[cfg(unix)]
         File::open(path.parent().unwrap())?.sync_all()?;
     }
     Ok(())
 }
+#[cfg(not(any(target_os="macos",windows)))]
 fn login_program(root: &Path, executable: &Path) -> io::Result<PathBuf> {
     // Desktop-entry implementations resolve the executable before expanding
     // percent escapes. Keep a stable path for names the format cannot encode.
@@ -189,6 +214,41 @@ fn login_program(root: &Path, executable: &Path) -> io::Result<PathBuf> {
     fs::rename(new, &link)?;
     Ok(link)
 }
+#[cfg(unix)]
+fn prepare_login(path:&Path)->io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt,MetadataExt};
+    let parent=path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
+    let meta=fs::symlink_metadata(parent)?;
+    if !meta.is_dir()||meta.uid()!=rustix::process::geteuid().as_raw(){return Err(io::Error::other("login directory must belong to the current user"));}
+    Ok(())
+}
+#[cfg(not(any(windows,target_os="macos")))]
+fn login_contents(root:&Path,executable:&Path,name:&str,args:RvList<PathBuf>)->io::Result<Vec<u8>> {
+    let mut command=vec![desktop_arg(login_program(root,executable)?.as_os_str())?];
+    for arg in args.elements(){command.push(desktop_arg(arg.as_os_str())?);}
+    Ok(format!("[Desktop Entry]\nX-RustV-Timer={name}\nType=Application\nName=RustV {name} timer\nTerminal=false\nExec={}\n",command.join(" ")).into_bytes())
+}
+#[cfg(target_os="macos")]
+fn login_path(name:&str)->io::Result<PathBuf>{
+    let home=std::env::var_os("HOME").map(PathBuf::from).filter(|p|p.is_absolute())
+        .ok_or_else(||io::Error::other("LaunchAgent installation requires an absolute HOME"))?;
+    Ok(home.join("Library/LaunchAgents").join(format!("org.rustv.{name}.plist")))
+}
+#[cfg(target_os="macos")]
+fn login_contents(_: &Path,exe:&Path,name:&str,args:RvList<PathBuf>)->io::Result<Vec<u8>>{
+    let mut body=format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- RustV timer {name} -->\n<plist version=\"1.0\"><dict><key>Label</key><string>org.rustv.{name}</string><key>RunAtLoad</key><true/><key>ProgramArguments</key><array>");
+    for arg in std::iter::once(exe.to_path_buf()).chain(args.elements()){
+        let text=arg.to_str().filter(|s|!s.chars().any(char::is_control)).ok_or_else(||io::Error::other("invalid LaunchAgent argument"))?;
+        body.push_str("<string>");body.push_str(&text.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;"));body.push_str("</string>");
+    }
+    body.push_str("</array></dict></plist>\n");Ok(body.into_bytes())
+}
+#[cfg(windows)]
+#[path="service_windows_login.rs"]
+mod windows_login;
+#[cfg(windows)]
+use windows_login::{login_file, login_path, prepare_login, login_contents};
 pub fn rv_install(
     name: String,
     entry: String,
@@ -239,23 +299,16 @@ fn install(
             let schedule = root.join("schedule.json");
             let mut previous_entry = None;
             if let (Some(path), Some(args)) = (&job.login_entry, login_args) {
-                use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-                let parent = path.parent().unwrap();
-                fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
-                let meta = fs::metadata(parent)?;
-                if meta.uid() != rustix::process::geteuid().as_raw() {
-                    return Err(io::Error::other("login directory must belong to the current user"));
-                }
+                prepare_login(path)?;
                 previous_entry = login_file(path, &name)?;
-                let mut command = vec![desktop_arg(login_program(&root,&job.executable)?.as_os_str())?];
-                for arg in args.elements() { command.push(desktop_arg(arg.as_os_str())?); }
-                let contents = format!("[Desktop Entry]\nX-RustV-Timer={name}\nType=Application\nName=RustV {name} timer\nTerminal=false\nExec={}\n",command.join(" "));
-                publish(path,contents.as_bytes())?;
+                let data=login_contents(&root,&job.executable,&name,args)?;
+                publish(path,&data)?;
             }
             let result = publish(&schedule, &serde_json::to_vec(&job)?).and_then(|_| start(&root,&name,&entry));
             if let Err(error) = result {
                 if let Some(old) = previous {
                     publish(&schedule, &serde_json::to_vec(&old)?)?;
+                    #[cfg(not(any(windows,target_os="macos")))]
                     if old.login_entry.is_some() {login_program(&root,&old.executable)?;}
                 }
                 else if schedule.exists() {fs::remove_file(&schedule)?;}
@@ -317,7 +370,10 @@ pub fn rv_remove(name: String) -> TaskFuture<Result<(), String>> {
             }
             match fs::remove_file(root.join("schedule.json")) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+                #[cfg(unix)]
                 Ok(()) => File::open(root)?.sync_all(),
+                #[cfg(windows)]
+                Ok(()) => Ok(()),
                 Err(e) => Err(e),
             }
         })()
@@ -329,6 +385,7 @@ fn supervise(name: &str) -> io::Result<()> {
     let lease = lockfile(root.join("worker.lock"))?;
     lease.try_lock().map_err(io::Error::other)?;
     let mut job = load(&root)?;
+    #[cfg(unix)]
     rustix::process::setsid()?;
     io::stdout().write_all(b"ready\n")?;
     io::stdout().flush()?;

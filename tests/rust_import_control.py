@@ -94,11 +94,34 @@ fn selections() -> usize {
     for j in usize::MAX..=usize::MAX { if j == usize::MAX { sum += 1; } }
     sum + i
 }
+fn edits() -> bool {
+    let mut names = vec!["a".to_owned(), "c".to_owned()];
+    names.insert(1, "b".to_owned());
+    names.insert(names.len(), names[1].to_owned());
+    let mut tail = names.split_off(1);
+    let removed = tail.swap_remove(0);
+    let shifted = tail.remove(0);
+    let empty = tail.split_off(tail.len());
+    let moved = names.split_off(0);
+    removed == "b" && shifted == "b" && tail[0] == "c" && moved[0] == "a" &&
+        empty.is_empty() && names.is_empty()
+}
 fn ordered(mut numbers: Vec<usize>) -> bool {
     let mut labels: Vec<String> = vec!["雪".to_owned(), "a".to_owned(), "a".to_owned()];
     if labels.is_sorted() || numbers.is_sorted() { return false; }
+    labels.reverse();
+    if labels[2] != "雪".to_owned() { return false; }
+    let last = labels.len() - 1;
+    labels.swap(0, last);
+    if labels[0] != "雪".to_owned() { return false; }
     labels.sort();
-    numbers.sort();
+    labels.dedup();
+    if labels.len() != 2 { return false; }
+    numbers.dedup();
+    if numbers.len() != 3 { return false; }
+    numbers.sort_unstable();
+    numbers.dedup();
+    if numbers.len() != 2 { return false; }
     labels.is_sorted() && labels[0] == "a".to_owned() && numbers[0] == 2 && numbers.is_sorted()
 }
 struct Mark { offset: usize }
@@ -158,6 +181,7 @@ fn main() {
     println!("{}", utf8("a雪🙂雪", '雪'));
     println!("{}", build_text("é", 2));
     println!("{}", visits(&[0, 255, 128], vec!["x".to_owned(), "z".to_owned(), "z".to_owned()]));
+    println!("{}", edits());
     println!("{}", ordered(vec![7usize, 2usize, 7usize]));
     println!("{}", selections());
     println!("{}", bulk());
@@ -181,10 +205,67 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['rustc', '--edition=2021', src, '-o', work / 'reference'], check=True)
     rv.write_bytes(subprocess.check_output([importer, src]))
     subprocess.run([compiler, 'build', rv, '-o', work / 'candidate'], check=True)
-    expected = 'true\néé🙂é\n'.encode() + b'true\ntrue\n125\n9\n9\n7\n0\nbad input\nlarge\nsmall\nevaluated argument\ntrue\nevaluated argument\ntrue\ntrue\ntrue\n2 items\n'
+    expected = 'true\néé🙂é\n'.encode() + b'true\ntrue\ntrue\n125\n9\n9\n7\n0\nbad input\nlarge\nsmall\nevaluated argument\ntrue\nevaluated argument\ntrue\ntrue\ntrue\n2 items\n'
     assert subprocess.check_output([work / 'reference']) == subprocess.check_output([work / 'candidate']) == expected
     subprocess.run([compiler, 'build', src, '-o', work / 'direct'], check=True)
     assert subprocess.check_output([work / 'direct']) == expected
+    src.write_text(r'''
+use std::collections::BTreeMap;
+fn empty() -> BTreeMap<String, usize> { BTreeMap::new() }
+fn names(mut map: BTreeMap<String, usize>) {
+    println!("{}", map.is_empty());
+    println!("{}", map.insert("雪".to_owned(), 9).is_none());
+    map.insert("a".to_owned(), map.len());
+    println!("{}", map.insert("雪".to_owned(), 3).unwrap_or(0));
+    let key = "a".to_owned();
+    println!("{}", map.get(&key).copied().unwrap_or(0));
+    println!("{}", map.contains_key("雪"));
+    for (i, value) in map.values().copied().enumerate() {
+        println!("{}", i);
+        println!("{}", value);
+    }
+    for key in map.into_keys() { println!("{}", key); }
+}
+struct Row { label: String }
+fn rows() {
+    let mut data: BTreeMap<u8, Row> = std::collections::BTreeMap::new();
+    data.insert(3, Row { label: "three".to_owned() });
+    data.insert(1, Row { label: "one".to_owned() });
+    for &k in data.keys() { println!("{}", k); }
+    for k in data.keys() { println!("{}", data.contains_key(k)); }
+    println!("{}", data.remove(&7).is_none());
+    for row in data.into_values() { println!("{}", row.label); }
+}
+fn main() {
+    names(empty());
+    rows();
+    let nested = vec![BTreeMap::<u8, usize>::new()];
+    println!("{}", nested[0].len());
+    let mut map = BTreeMap::<char, bool>::new();
+    map.insert('雪', true);
+    println!("{}", map.remove(&'雪').unwrap_or(false));
+    println!("{}", map.get(&'雪').copied().is_none());
+    map.insert('a', false);
+    map.clear();
+    println!("{}", map.is_empty());
+}
+''')
+    subprocess.run(['rustc', '--edition=2021', src, '-o', work / 'reference'], check=True)
+    rv.write_bytes(subprocess.check_output([importer, src]))
+    subprocess.run([compiler, 'build', rv, '-o', work / 'candidate'], check=True)
+    subprocess.run([compiler, 'build', src, '-o', work / 'direct'], check=True)
+    expected_maps = subprocess.check_output([work / 'reference'])
+    for binary in ('candidate', 'direct'):
+        assert subprocess.check_output([work / binary]) == expected_maps
+    sets = Path(__file__).with_name("rust_import_sets.rs").resolve()
+    subprocess.run(['rustc', '--edition=2021', sets, '-o', work / 'reference'], check=True)
+    rv.write_bytes(subprocess.check_output([importer, sets]))
+    assert "set_union(" in rv.read_text() and "set<text>" in rv.read_text()
+    subprocess.run([compiler, 'build', rv, '-o', work / 'candidate'], check=True)
+    subprocess.run([compiler, 'build', sets, '-o', work / 'direct'], check=True)
+    expected_sets = subprocess.check_output([work / 'reference'])
+    for binary in ('candidate', 'direct'):
+        assert subprocess.check_output([work / binary]) == expected_sets
     # Compare all half-open and inclusive endpoints across 1-, 2-, 3- and
     # 4-byte scalars, including empty ranges inside a scalar and past EOF.
     src.write_text("""
@@ -255,9 +336,46 @@ fn main() {
     assert subprocess.check_output([work / 'direct']) == subprocess.check_output([work / 'reference'])
     # Overlapping method names used to lower the entire receiver once per
     # candidate handler. Keep a deep valid chain fast enough for interactive use.
+    src.write_text(r'''
+fn index(n: usize) -> usize { println!("index"); n }
+fn amount(n: u64) -> u64 { println!("amount"); n }
+fn main() {
+    let width: usize = 3;
+    let mut grid: Vec<Vec<u64>> = vec![vec![amount(2); width]; 2];
+    grid[index(0)][index(1)] = amount(9);
+    grid[index(1)][index(1)] += amount(grid[0][1]);
+    grid[1][1] -= grid[0][0];
+    println!("{}", grid[0][1]);
+    println!("{}", grid[1][1]);
+    let empty = vec![amount(3); 0];
+    println!("{}", empty.len());
+}
+''')
+    subprocess.run(['rustc', '--edition=2021', src, '-o', work / 'reference'], check=True)
+    rv.write_bytes(subprocess.check_output([importer, src]))
+    subprocess.run([compiler, 'build', rv, '-o', work / 'candidate'], check=True)
+    assert subprocess.check_output([work / 'reference']) == subprocess.check_output([work / 'candidate'])
     src.write_text('fn lower(s: &str) -> String { s' + '.to_ascii_lowercase()' * 64 + ' }')
     assert subprocess.check_output([importer, src], timeout=5).count(b'text.ascii_lower(') == 64
     for invalid in (
+        'use std::collections::BTreeMap; fn wrong(m: BTreeMap<u64, bool>) { m.insert(0, false); }',
+        'use std::collections::BTreeMap; fn wrong(mut m: BTreeMap<u64, bool>) { m.remove(0); }',
+        'use std::collections::BTreeMap; fn wrong(mut m: BTreeMap<u8, bool>) { m.insert(256, true); }',
+        'use std::collections::BTreeMap; fn wrong(m: BTreeMap<u64, String>) { let s = m.get(&0).copied(); }',
+        'use std::collections::BTreeMap; fn wrong(m: BTreeMap<u64, bool>) { for x in m.into_keys().copied() {} }',
+        'use std::collections::BTreeMap; fn wrong(m: BTreeMap<u64, bool>) { m.clear(); }',
+        'use std::collections::BTreeMap; fn wrong() { let m = BTreeMap::new(); }',
+        'use std::collections::BTreeSet; fn wrong() { let s = BTreeSet::new(); }',
+        'use std::collections::BTreeSet; fn wrong(s: BTreeSet<u64>) { s.insert(1); }',
+        'use std::collections::BTreeSet; fn wrong(mut s: BTreeSet<u64>) { s.remove(2); }',
+        'use std::collections::BTreeSet; fn wrong(mut s: BTreeSet<u8>) { s.insert(256); }',
+        'use std::collections::BTreeSet; fn wrong(s: BTreeSet<u64>) { s.contains(2); }',
+        'use std::collections::BTreeSet; fn wrong(s: BTreeSet<u64>) { s.is_subset(s); }',
+        'use std::collections::BTreeSet; fn wrong(s: BTreeSet<String>) { for n in s.iter().copied() {} }',
+        'use std::collections::BTreeSet; fn wrong() { let s = BTreeSet::<Vec<u8>>::new(); }',
+        'use std::collections::{BTreeSet, BTreeMap}; fn wrong() { let s: BTreeSet<u8> = BTreeMap::new(); }',
+        'fn wrong(v: Vec<String>) { let s = v.first().copied(); }',
+        'fn wrong(v: Vec<bool>) { let s = v.get(true).copied(); }',
         'fn wrong(fallback: &[u8], s: String) -> &[u8] { for x in s.as_bytes().chunks(2) { return x; } fallback }',
         'fn wrong(s: &str) { for x in s.chunks(2) {} }',
         'fn wrong(s: &[u8], width: u64) { for x in s.windows(width) {} }',
@@ -281,10 +399,29 @@ fn main() {
         "fn wrong(x: bool) -> Option<u64> { Some(x) }",
         "fn wrong(xs: Vec<u64>) -> Option<u64> { xs.pop() }",
         "fn wrong(mut xs: Vec<u64>) { xs.push(false); }",
+        "fn wrong(xs: Vec<u64>) { xs[0] = 1; }",
+        "fn wrong(mut xs: Vec<u64>, n: u64) { xs[n] = 2; }",
+        "fn wrong(mut xs: Vec<u64>) { xs[0] = true; }",
+        "fn wrong(mut xs: Vec<bool>) { xs[0] += false; }",
+        "fn wrong(mut xs: Vec<u64>) { xs[0][1] = 2; }",
+        "fn wrong(mut xs: &[u8]) { xs[0] = 2; }",
+        "fn wrong(n: u64) -> Vec<bool> { vec![true; n] }",
+        "fn wrong() -> Vec<bool> { vec![true; 1; 2] }",
         "fn wrong(xs: Vec<u64>) -> bool { xs.contains(&false) }",
         "fn wrong(mut xs: Vec<u64>) { xs.extend(vec![false]); }",
         "fn wrong(mut xs: Vec<u64>, n: u64) { xs.truncate(n); }",
         "fn wrong(xs: Vec<u64>) { xs.clear(); }",
+        "fn wrong(xs: Vec<u64>) { xs.swap_remove(0); }",
+        "fn wrong(mut xs: Vec<u64>, n: u64) { xs.remove(n); }",
+        "fn wrong(mut xs: Vec<u64>) { xs.insert(0, false); }",
+        "fn wrong(mut xs: Vec<u64>) -> u64 { xs.split_off(0) }",
+        "fn wrong(xs: Vec<u64>) { xs.reverse(); }",
+        "fn wrong(mut xs: Vec<u64>, n: u64) { xs.swap(0, n); }",
+        "fn map_clear() {}",
+        "fn set_insert() {}",
+        "fn wrong(xs: Vec<u64>) { xs.dedup(); }",
+        "struct Row { key: u64 } fn wrong(mut xs: Vec<Row>) { xs.dedup(); }",
+        "fn wrong(xs: Vec<u64>) { xs.sort_unstable(); }",
         "fn wrong(xs: Vec<u64>) { xs.sort(); }",
         "fn wrong(mut xs: Vec<u64>) { xs.sort(1); }",
         "struct Row { key: u64 } fn wrong(xs: Vec<Row>) -> bool { xs.is_sorted() }",
@@ -304,6 +441,12 @@ fn main() {
         src.write_text(invalid)
         run = subprocess.run([importer, src], capture_output=True)
         assert run.returncode and not run.stdout and b'test.rs:1:' in run.stderr, (invalid, run)
+    src.write_text('use other::BTreeMap; fn inspect(m: BTreeMap<u64,bool>) -> usize { m.len() }')
+    rejected = subprocess.run([importer, '--function', 'inspect', src], capture_output=True)
+    assert rejected.returncode and not rejected.stdout, rejected
+    src.write_text('use other::BTreeSet; fn inspect(s: BTreeSet<u64>) -> usize { s.len() }')
+    rejected = subprocess.run([importer, '--function', 'inspect', src], capture_output=True)
+    assert rejected.returncode and not rejected.stdout, rejected
     # syn parses bare payload names alike for bindings, constants and unit variants.
     # For each valid Rust module, verify its pattern cannot become a catch-all.
     for sample in (

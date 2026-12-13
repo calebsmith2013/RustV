@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+
+eq struct Ticket(text name, int number);
+
+fn main() -> result<unit> {
+    let tickets = [Ticket("Rose", 12), Ticket("Bronze", 4)];
+    let winner = first_or(tickets, Ticket("Missing", 0));
+    let names = collect(tickets, |ticket| ticket.name);
+    let ids = collect(tickets, |ticket| ticket.number);
+    if winner != tickets[0] || names != ["Rose", "Bronze"] || ids != [12, 4] {
+        return err("type inference and callback");
+    }
+    if first_or(list<int>(), 7) != 7 ||
+       pairs([1, 3]) != [[1, 1], [3, 3]] ||
+       pairs(names) != [["Rose", "Rose"], ["Bronze", "Bronze"]] {
+        return err("fresh type variables");
+    }
+    if replace(tickets, winner, tickets[1]) != [tickets[1], tickets[1]] ||
+       replace([some(2), none()], none(), some(4)) != [some(2), some(4)] {
+        return err("equality");
+    }
+    let counts = frequencies(["A", "C", "A"]);
+    if map_get(counts, "A") != some(2) || maximum(ids) != some(12) ||
+       maximum(names) != some("Rose") { return err("ordering"); }
+    let blank: list<text> = blank_list();
+    let stored: result<int, int> = err(42);
+    if propagate(stored) != err(42) || propagate(parse_int("4"))? != [4] ||
+       list_len(blank) != 0 { return err("inferred output"); }
+    print(text_join(names, " & "));
+    return ok(());
+}
+
+fn first_or<T>(list<T> items, T fallback) -> T {
+    return option_unwrap_or(list_first(items), fallback);
+}
+
+fn collect<A, B,>(list<A> items, fn(A) -> B apply) -> list<B> {
+    let mut results = list<B>();
+    for item in items { push(results, apply(item)); }
+    return results;
+}
+
+fn pair<T>(T item) -> list<T> { return [item, item]; }
+
+fn pairs<Item>(list<Item> items) -> list<list<Item>> {
+    return seq.map(items, pair);
+}
+
+fn replace<T: eq>(list<T> items, T before, T after) -> list<T> {
+    return seq.map(items, |item| -> T {
+        if item == before { return after; }
+        return item;
+    });
+}
+
+fn frequencies<Key: ord>(list<Key> keys) -> map<Key, int> {
+    let mut counts = map<Key, int>();
+    for key in keys {
+        map_set(counts, key, option_unwrap_or(map_get(counts, key), 0) + 1);
+    }
+    return counts;
+}
+
+fn maximum<T: ord>(list<T> items) -> option<T> {
+    return seq.max_by(items, |item| item);
+}
+
+fn blank_list<T>() -> list<T> { return list<T>(); }
+
+fn propagate<T, E>(result<T, E> item) -> result<list<T>, E> {
+    let value: T = item?;
+    return ok([value]);
+}

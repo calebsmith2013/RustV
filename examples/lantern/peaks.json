@@ -1,0 +1,16 @@
+{
+    "version": 1,
+    "width": 256,
+    "height": 160,
+    "frames": [
+        {"ticks": 24, "dt": 0.05},
+        {"x": 120, "y": 85, "leftPressed": true, "leftReleased": true, "dt": 0.05},
+        {"ticks": 23, "dt": 0.05},
+        {"pad": {"pressed": ["South"]}, "dt": 0.05},
+        {"ticks": 23, "dt": 0.05},
+        {"pressed": ["Left"], "dt": 0.05},
+        {"ticks": 23, "dt": 0.05},
+        {"pressed": ["R"], "dt": 0.05},
+        {"ticks": 23, "dt": 0.05}
+    ]
+}

@@ -1,0 +1,101 @@
+use lantern;
+
+fn fail(lantern.Frame frame, lantern.Input event, int state) -> result<option<int>> {
+    if event.frame != 0 || state != 42 || event.left || event.clicked || event.text != "" {
+        return err("unexpected initial state");
+    }
+    if lantern.down(event, "A") || lantern.pressed(event, "Escape") {
+        return err("unexpected key");
+    }
+    // Await an actual timer and an SDK worker inside the engine callback.
+    sleep(1);
+    lantern.clear(frame, 0xb31c2a);
+    let capture = lantern.snapshot(frame)?;
+    if image_pixel(capture, 0, 0) != 0xb31c2aff { return err("capture"); }
+    return err("callback stopped");
+}
+
+fn count(lantern.Frame frame, lantern.Input event, int state) -> result<option<int>> {
+    if state != event.frame { return err("state not propagated"); }
+    if state > 0 && lantern.pixel(frame, 0, 0) != some(0x223344ff) { return err("state of frame"); }
+    if state == 2 { return ok(none()); }
+    lantern.clear(frame, 0x223344);
+    return ok(some(state + 1));
+}
+
+fn main() -> result<unit> {
+    if let ok(frame) = lantern.frame(0, 32) { return err("zero width"); }
+    if let ok(frame) = lantern.frame(8192, 8192) { return err("oversized image"); }
+    let page = lantern.frame(32, 24)?;
+    let alias = page;
+    lantern.clear(alias, 0x112233);
+    if lantern.width(page) != 32 || lantern.height(page) != 24 { return err("extent"); }
+    if lantern.pixel(page, 0, 0) != some(0x112233ff) { return err("shared frame"); }
+    if lantern.pixel(page, 32, 0) != none() { return err("out of bounds"); }
+    lantern.rect(page, 0.0 - 1.0, 1.0, 3, 5, 0x456789)?;
+    if lantern.pixel(page, 0, 2) != some(0x456789ff) { return err("left clip"); }
+    if lantern.pixel(page, 2, 2) != some(0x112233ff) { return err("right edge"); }
+    lantern.outline(page, 10.0, 4.0, 5, 5, 0xffffff)?;
+    lantern.set(page, 17.0, 5.0, lantern.rgb(999, 1, 254))?;
+    if lantern.pixel(page, 17, 5) != some(0xff01feff) { return err("color conversion"); }
+    let tile = lantern.sprite(image_rgba(2, 1, hex"ff0000ff00887700")?);
+    lantern.blit(page, tile, 4.0, 1.0, 4, 2)?;
+    if lantern.pixel(page, 4, 1) != some(0xff0000ff) { return err("sprite color"); }
+    if lantern.pixel(page, 7, 1) != some(0x112233ff) { return err("sprite transparency"); }
+    let size = lantern.measure("RustV", 1)?;
+    if size.x <= 0.0 || size.y <= 0.0 { return err("text size"); }
+    let labels = lantern.frame(128, 128)?;
+    for face in ["pixel", "ui", "readable", "comfortable"] {
+        let mut style = lantern.typeface(face, 1);
+        let first = lantern.measure_label("Hello", style)?;
+        style.width = 60;
+        style.align = "center";
+        style.shadow = some(0x111111);
+        style.line_spacing = 4;
+        let wrapped = lantern.measure_label("Hello world again", style)?;
+        if wrapped.x > 60.0 || wrapped.y <= first.y { return err("text wrapping"); }
+        lantern.label(labels, 0.0, 0.0, "Hello world again", 0xffffff, style)?;
+    }
+    let mut bad = lantern.typeface("other", 1);
+    if let ok(value) = lantern.measure_label("a", bad) { return err("font"); }
+    bad = lantern.typeface("pixel", 1);
+    bad.width = 8193;
+    if let ok(value) = lantern.measure_label("a", bad) { return err("wrapping limit"); }
+    bad.width = 16;
+    bad.align = "unsupported";
+    if let ok(value) = lantern.label(labels, 0.0, 0.0, "a", 0, bad) { return err("alignment"); }
+    let snapshot = lantern.snapshot(page)?;
+    lantern.transparent(page);
+    if image_pixel(snapshot, 4, 1) != 0xff0000ff || lantern.pixel(page, 0, 0) != some(0) {
+        return err("snapshot changed");
+    }
+    lantern.blend_rect(page, -1.0, -1.0, 3, 3, 0x336699, 128)?;
+    if lantern.pixel(page, 1, 1) != some(0x33669980) || lantern.pixel(page, 2, 1) != some(0) {
+        return err("clipped coverage");
+    }
+    let edge = lantern.sprite(image_rgba(2, 2, hex"abcdef0001020380040506ff08090a40")?);
+    lantern.blit(page, edge, -2.0, -1.0, 6, 4)?;
+    if lantern.pixel(page, 0, 0) != some(0x33669980) || lantern.pixel(page, 2, 0) != some(0x01020380) ||
+       lantern.pixel(page, 0, 2) != some(0x040506ff) || lantern.pixel(page, 3, 2) != some(0x08090a40) ||
+       lantern.pixel(page, 4, 2) != some(0) { return err("scaled alpha clipping"); }
+    if let ok(value) = lantern.circle(page, 0.0, 0.0, 9000.0, 0) { return err("radius"); }
+    let strokes = lantern.frame(16, 12)?;
+    lantern.clear(strokes, 0x000000);
+    lantern.line_thick(strokes, -2.0, 4.0, 10.0, 4.0, 4.0, 0xffffff)?;
+    lantern.line_thick(strokes, 14.0, 10.0, 14.0, 10.0, 4.0, 0xff0000)?;
+    if lantern.pixel(strokes, 0, 4) != some(0xffffffff) ||
+       lantern.pixel(strokes, 14, 10) != some(0xff0000ff) ||
+       lantern.pixel(strokes, 15, 1) != some(0x000000ff) { return err("stroke pixels"); }
+    lantern.fade(strokes, 0, 0.5)?;
+    if lantern.pixel(strokes, 0, 4) != some(0x7f7f7fff) { return err("fade"); }
+    if let ok(value) = lantern.fade(strokes, 0, 1.1) { return err("fade bound"); }
+    if let ok(value) = lantern.line_thick(strokes, 0.0, 0.0, 1.0, 1.0, -1.0, 0) { return err("width"); }
+    if let ok(value) = lantern.blend_rect(page, 1.0, 2.0, 1, 1, 0, 256) { return err("alpha"); }
+    let mut window = lantern.window("Lantern tests", 64, 48);
+    window.fps = 0;
+    if let ok(value) = lantern.run(window, 0, count) { return err("zero fps"); }
+    window.fps = 100;
+    let err(reason) = lantern.run(window, 42, fail) else { return err("missing failure"); };
+    if reason != "callback stopped" { return err(reason); }
+    return lantern.run(window, 0, count);
+}

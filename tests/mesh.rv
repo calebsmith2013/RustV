@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern;
+
+fn main() -> result<unit> {
+    let indices = [0, 1, 2,  2, 1, 3,  4, 5, 6,  3, 3, 0,  0, 99, 6,  1];
+    if lantern.mesh_triangle_count(7, list_len(indices)) != 5 ||
+       lantern.mesh_island(7, indices, 0) != [0, 1, 3] ||
+       lantern.mesh_island(7, indices, 2) != [2] ||
+       lantern.mesh_island(7, indices, 4) != list<int>() ||
+       lantern.mesh_island(7, indices, ~0) != list<int>() ||
+       lantern.mesh_island(9, list<int>(), 1) != [1] {
+        return err("triangle islands");
+    }
+    if lantern.mesh_triangle(7, list<int>(), 1) != some(lantern.MeshTriangle(3, 4, 5)) ||
+       lantern.mesh_triangle(7, list<int>(), 2) != none() ||
+       lantern.mesh_triangle(~0, list<int>(), ~0) != none() ||
+       lantern.mesh_vertices(7, indices, [3, 1, 3, 0, 4, ~0]) != [0, 1, 2, 3] ||
+       lantern.mesh_selection(5, [4, 3, 1, 4, ~0, 0]) != [0, 1, 3, 4] {
+        return err("triangle selection");
+    }
+    let mut fan = list<int>();
+    for i in 1..=1024 {
+        push(fan, 0);
+        push(fan, i);
+        push(fan, i + 1);
+    }
+    if list_len(lantern.mesh_island(1026, fan, 1023)) != 1024 {
+        return err("hub adjacency");
+    }
+    return ok(());
+}

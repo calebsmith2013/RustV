@@ -10,7 +10,8 @@ use syn::parse::Parser;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{
-    BinOp, Block, Error, Expr, FnArg, Ident, Item, ItemFn, Lit, Pat, ReturnType, Stmt, Token, Type,
+    BinOp, Block, Error, Expr, FnArg, Ident, Item, ItemFn, ItemUse, Lit, Pat, ReturnType, Stmt,
+    Token, Type, UseTree,
 };
 
 type Result<T> = syn::Result<T>;
@@ -23,13 +24,20 @@ fn fail<T>(at: impl Spanned, message: &str) -> Result<T> {
 mod bytes;
 mod constants;
 mod control;
+mod imports;
 mod iteration;
+mod maps;
+mod numeric;
 mod paths;
+mod project;
+mod project_headers;
+mod project_syntax;
 mod ranges;
 mod records;
 mod strings;
 mod types;
 mod vectors;
+use imports::Imports;
 use std::cell::{Cell, RefCell};
 use types::{rust_type, Ty};
 
@@ -85,8 +93,8 @@ fn name(id: &Ident) -> Result<String> {
     if !s.is_ascii() || !s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
         return fail(id, "raw and non-ASCII identifiers are unsupported");
     }
-    // Some of these have context-sensitive syntax, e.g. `list < n` begins a
-    // type application in RustV. Others are operations emitted by this importer.
+    // These names have context-sensitive syntax or conflict with operations
+    // emitted by the importer.
     const RESERVED: &[&str] = &[
         "await_rust",
         "bool_then_some",
@@ -96,18 +104,37 @@ fn name(id: &Ident) -> Result<String> {
         "clamp",
         "err",
         "f32_text",
+        "i64_text",
         "int_text",
         "list",
         "list_len",
+        "list_first",
+        "list_last",
+        "list_get",
         "list_pop",
         "list_sort",
+        "list_sort_unstable",
+        "list_dedup",
         "list_is_sorted",
         "list_contains",
         "list_extend",
         "list_truncate",
         "list_replace",
-        "map",
+        "byte_replace",
+        "list_insert",
+        "list_remove",
+        "list_reverse",
+        "list_swap",
+        "list_swap_remove",
+        "list_split_off",
+        "map_clear",
         "map_take",
+        "map_set",
+        "map_get",
+        "map_len",
+        "map_contains",
+        "map_iter_keys",
+        "map_iter_values",
         "none",
         "ok",
         "owned",
@@ -118,6 +145,17 @@ fn name(id: &Ident) -> Result<String> {
         "sleep",
         "some",
         "sorted_by",
+        "set_clear",
+        "set_contains",
+        "set_difference",
+        "set_insert",
+        "set_intersection",
+        "set_is_disjoint",
+        "set_is_subset",
+        "set_len",
+        "set_remove",
+        "set_symmetric_difference",
+        "set_union",
         "spawn",
         "sqrt",
         "text_contains",
@@ -131,8 +169,11 @@ fn name(id: &Ident) -> Result<String> {
 }
 
 fn parameter_spelling(n: &str) -> String {
-    // Module qualifiers and local variables share syntactic space in RustV.
-    if matches!(n, "bytes" | "text" | "fs" | "path" | "encoding" | "env") {
+    // Module qualifiers and collection constructors share syntax with local names.
+    if matches!(
+        n,
+        "map" | "bytes" | "text" | "fs" | "path" | "encoding" | "env" | "math"
+    ) {
         format!("rustvimport_param_{n}")
     } else {
         n.to_owned()
@@ -145,13 +186,19 @@ struct Signature {
     mutable: BTreeSet<String>,
 }
 
-fn signature(f: &ItemFn, constants: &constants::Constants) -> Result<Signature> {
+fn signature(f: &ItemFn, constants: &constants::Constants, imports: &Imports) -> Result<Signature> {
     let s = &f.sig;
     let id = name(&s.ident)?;
-    if !f.attrs.iter().all(|a| a.path().is_ident("doc")) {
+    if !f.attrs.iter().all(|a| {
+        a.path().is_ident("doc")
+            || (a.path().is_ident("inline")
+                && (matches!(a.meta, syn::Meta::Path(_))
+                    || a.parse_args::<Ident>()
+                        .is_ok_and(|mode| mode == "always" || mode == "never")))
+    }) {
         return fail(
             f,
-            "function attributes other than documentation are unsupported",
+            "only documentation and inline hints are supported on functions",
         );
     }
     if s.asyncness.is_some()
@@ -184,11 +231,11 @@ fn signature(f: &ItemFn, constants: &constants::Constants) -> Result<Signature> 
         if p.mutability.is_some() {
             mutable.insert(n.clone());
         }
-        params.push((n, rust_type(&arg.ty)?));
+        params.push((n, rust_type(&arg.ty, imports)?));
     }
     let result = match &s.output {
         ReturnType::Default => Ty::Unit,
-        ReturnType::Type(_, ty) => rust_type(ty)?,
+        ReturnType::Type(_, ty) => rust_type(ty, imports)?,
     };
     if id == "main" && (!params.is_empty() || result != Ty::Unit) {
         return fail(s, "expected fn main()");
@@ -232,20 +279,8 @@ fn string(lit: &syn::LitStr) -> Result<String> {
     if !lit.suffix().is_empty() {
         return fail(lit, "unsupported string literal suffix");
     }
-    let mut s = String::from("\"");
-    for c in lit.value().chars() {
-        match c {
-            '"' => s.push_str("\\\""),
-            '\\' => s.push_str("\\\\"),
-            '\n' => s.push_str("\\n"),
-            '\r' => s.push_str("\\r"),
-            '\t' => s.push_str("\\t"),
-            c if c.is_control() => return fail(lit, "unsupported control character in string"),
-            c => s.push(c),
-        }
-    }
-    s.push('"');
-    Ok(s)
+    // RustV accepts the same escapes used by the Rust string formatter.
+    Ok(format!("{:?}", lit.value()))
 }
 
 #[derive(Clone)]
@@ -287,6 +322,21 @@ impl Body<'_> {
         format!("rustvimport_{n}")
     }
     fn expected(&self, e: &Expr, ty: &Ty) -> Result<Value> {
+        if let Some(value) = numeric::literal(e, Some(ty)) {
+            let value = value?;
+            return Ok(Value {
+                code: value.check(ty, e)?,
+                ty: ty.clone(),
+            });
+        }
+        if matches!(ty, Ty::Map(_, _) | Ty::Set(_)) {
+            if let Some(value) = maps::constructor(e, Some(ty), &self.registry.imports) {
+                return Ok(Value {
+                    code: value?.check(ty, e)?,
+                    ty: ty.clone(),
+                });
+            }
+        }
         if let Some(v) = paths::expected(self, e, ty) {
             return v;
         }
@@ -339,6 +389,9 @@ impl Body<'_> {
         result
     }
     fn inner_expr(&self, e: &Expr) -> Result<Value> {
+        if let Some(result) = numeric::expr(self, e) {
+            return result;
+        }
         if let Expr::Index(i) = e {
             if i.attrs.is_empty() {
                 return ranges::index(self, i);
@@ -348,6 +401,9 @@ impl Body<'_> {
             if let Some(result) = ranges::borrowed_slice(self, r) {
                 return result;
             }
+        }
+        if let Some(result) = maps::expr(self, e) {
+            return result;
         }
         if let Some(result) = bytes::expr(self, e) {
             return result;
@@ -372,7 +428,8 @@ impl Body<'_> {
             Expr::Lit(l) if l.attrs.is_empty() => match &l.lit {
                 Lit::Str(s) => (string(s)?, Ty::StaticText),
                 Lit::Char(c) if c.suffix().is_empty() => (
-                    string(&syn::LitStr::new(&c.value().to_string(), c.span()))?, Ty::Char,
+                    string(&syn::LitStr::new(&c.value().to_string(), c.span()))?,
+                    Ty::Char,
                 ),
                 Lit::Bool(b) => (b.value.to_string(), Ty::Bool),
                 Lit::Int(i) if i.suffix() == "u64" || i.suffix().is_empty() => {
@@ -414,8 +471,7 @@ impl Body<'_> {
                 (format!("!({operand})"), Ty::Bool)
             }
             Expr::Binary(b) if b.attrs.is_empty() => {
-                let left = self.expr(&b.left)?;
-                let right = self.expr(&b.right)?;
+                let (left, right) = numeric::operands(self, &b.left, &b.right)?;
                 if matches!(&left.ty, Ty::OsStr | Ty::OsString)
                     && matches!(&right.ty, Ty::OsStr | Ty::OsString)
                     && matches!(b.op, BinOp::Eq(_) | BinOp::Ne(_))
@@ -431,8 +487,10 @@ impl Body<'_> {
                         ty: Ty::Bool,
                     });
                 }
-                let integer = matches!(left.ty, Ty::IntLiteral | Ty::Int | Ty::Usize | Ty::Byte)
-                    && (left.ty.accepts(&right.ty) || right.ty.accepts(&left.ty));
+                let numeric = matches!(
+                    left.ty,
+                    Ty::IntLiteral | Ty::Int | Ty::Usize | Ty::Byte | Ty::I64 | Ty::F32 | Ty::F64
+                ) && (left.ty.accepts(&right.ty) || right.ty.accepts(&left.ty));
                 let comparable = left.ty.accepts(&right.ty)
                     || right.ty.accepts(&left.ty)
                     || (left.ty.owned_string() && right.ty.owned_string());
@@ -447,23 +505,25 @@ impl Body<'_> {
                     BinOp::Ne(_) if comparable && left.ty.comparable() && right.ty.comparable() => {
                         ("!=", Ty::Bool)
                     }
-                    BinOp::Lt(_) if integer => ("<", Ty::Bool),
-                    BinOp::Le(_) if integer => ("<=", Ty::Bool),
-                    BinOp::Gt(_) if integer => (">", Ty::Bool),
-                    BinOp::Ge(_) if integer => (">=", Ty::Bool),
+                    BinOp::Lt(_) if numeric => ("<", Ty::Bool),
+                    BinOp::Le(_) if numeric => ("<=", Ty::Bool),
+                    BinOp::Gt(_) if numeric => (">", Ty::Bool),
+                    BinOp::Ge(_) if numeric => (">=", Ty::Bool),
                     // u8 arithmetic needs its own overflow semantics. An unconstrained
                     // Rust integer has i32 range and cannot use the native u64 operators.
-                    BinOp::Add(_) | BinOp::Sub(_) | BinOp::Mul(_)
-                        if integer
-                            && matches!(
-                                (&left.ty, &right.ty),
-                                (Ty::Int | Ty::Usize, _) | (_, Ty::Int | Ty::Usize)
-                            ) =>
+                    BinOp::Add(_)
+                    | BinOp::Sub(_)
+                    | BinOp::Mul(_)
+                    | BinOp::Div(_)
+                    | BinOp::Rem(_)
+                        if numeric && (left.ty.arithmetic() || right.ty.arithmetic()) =>
                     {
                         let op = match b.op {
                             BinOp::Add(_) => "+",
                             BinOp::Sub(_) => "-",
-                            _ => "*",
+                            BinOp::Mul(_) => "*",
+                            BinOp::Div(_) => "/",
+                            _ => "%",
                         };
                         (
                             op,
@@ -545,6 +605,7 @@ impl Body<'_> {
                     Ty::Int | Ty::IntLiteral | Ty::Usize | Ty::Byte => {
                         format!("int_text({})", v.code)
                     }
+                    Ty::I64 => format!("i64_text({})", v.code),
                     Ty::Text | Ty::StaticText | Ty::String | Ty::Char => v.code,
                     _ => return fail(&args[1], "unsupported println argument type"),
                 }
@@ -579,7 +640,7 @@ fn translate(source: &str, selected: &BTreeSet<String>) -> Result<String> {
             if selected.is_empty()
                 && !matches!(item, Item::Struct(_) | Item::Enum(_))
                 && !matches!(item,Item::Const(c) if constants::supported(c))
-                && !matches!(item,Item::Use(u) if paths::supported_use(u))
+                && !matches!(item,Item::Use(u) if imports::supported(u))
             {
                 return fail(item, "unsupported item in whole-file import");
             }
@@ -587,7 +648,10 @@ fn translate(source: &str, selected: &BTreeSet<String>) -> Result<String> {
         };
         let n = f.sig.ident.to_string();
         if selected.is_empty() || selected.contains(&n) {
-            if signatures.insert(n, signature(f, &constants)?).is_some() {
+            if signatures
+                .insert(n, signature(f, &constants, &registry.imports)?)
+                .is_some()
+            {
                 return fail(&f.sig.ident, "duplicate function");
             }
             functions.push(f);
@@ -686,6 +750,9 @@ fn translate(source: &str, selected: &BTreeSet<String>) -> Result<String> {
 }
 
 fn run() -> std::result::Result<(), String> {
+    if env::args_os().nth(1).is_some_and(|arg| arg == "--project") {
+        return project::run(env::args_os().skip(2).collect());
+    }
     let mut input: Option<PathBuf> = None;
     let mut selected = BTreeSet::new();
     let mut args = env::args_os().skip(1);

@@ -1,0 +1,203 @@
+// Honey Trail. Trim one bush to shorten the flight to the flower.
+// Each number in hedge() is a tile, counting from 0 across each row.
+use lantern as art;
+use std grid as boards;
+use std math;
+use std seq;
+use std tween;
+
+const FLIGHT_SPEED = 6.0;  // Tiles per second.
+const DUSK = 0x15263e;
+const HORIZON = 0x362240;
+
+struct Garden(art.TileGrid grid, art.Sprite lawn, list<art.Sprite> tiles, art.Sprite bee);
+struct Trail(int level, list<int> bushes, int cursor, int cut, art.Sprite field,
+             list<art.Vec2> path, f32 flight);
+
+fn bee() -> result<art.Sprite> {
+    let pixels = art.pixel_art([
+        "...00..00.....",
+        "..04400440.0..",
+        "..04504540.0..",
+        "...045440.0...",
+        "..0000000000..",
+        ".012011022220.",
+        "0122012023020.",
+        "0122012020020.",
+        ".011011021660.",
+        "..0000000000..",
+        "....0..0......",
+    ], [0x312244, 0xe47a2c, 0xffcc38, 0xfff3b3, 0xfffbdc, 0x9ceee8, 0xf88959])?;
+    return ok(art.sprite(pixels));
+}
+
+fn bush() -> result<art.Sprite> {
+    let pixels = art.pixel_art([
+        "......0000......",
+        "....00343300....",
+        "..003444333300..",
+        ".03444332343430.",
+        ".03433223333320.",
+        "0343222335232220",
+        "0332233256523320",
+        "0233332235232220",
+        ".02223332222210.",
+        ".01222222211110.",
+        "..011211110110..",
+        "....00111000....",
+        "......000.......",
+        "................",
+    ], [0x142b38, 0x15504a, 0x208255, 0x63b44c, 0xb1df52, 0xffdf57, 0xfff4c0])?;
+    return ok(art.sprite(pixels));
+}
+
+fn bloom() -> result<art.Sprite> {
+    let pixels = art.pixel_art([
+        "......0000......",
+        ".....033330.....",
+        "..000034230000..",
+        ".03333022033330.",
+        ".03422000022430.",
+        ".03220566502230.",
+        "..000056650000..",
+        ".03220555502230.",
+        ".03422000022430.",
+        "..033302203330..",
+        "..000034230000..",
+        "...01103330110..",
+        "....010000110...",
+        ".....000000.....",
+    ], [0x39213e, 0x83d65d, 0xeb4968, 0xff8192, 0xffd0c0, 0xffae37, 0xfff68a])?;
+    return ok(art.sprite(pixels));
+}
+
+fn meadow(art.TileGrid grid) -> result<art.Sprite> {
+    let p = art.frame(320, 200)?;
+    art.backdrop(p, DUSK, HORIZON)?;
+    art.rounded_rect(p, 11.0, 25.0, 298, 150, 12, 0x0c2135)?;
+    for i in 0..45 {
+        let cell = option_ok_or(art.tile_cell(grid, i), "bad tile")?;
+        let spot = art.tile_origin(grid, cell);
+        let shade = if i % 2 == 0 { 0x1e5353 } else { 0x214951 };
+        art.rounded_rect(p, spot.x, spot.y, 31, 27, 5, shade)?;
+        let x = spot.x + math.from_int((i * 17) % 22 + 3);
+        let y = spot.y + math.from_int((i * i * 5) % 17 + 4);
+        art.rect(p, x, y, 2, 2, 0x448369)?;
+        art.rect(p, x + 3.0, y - 2.0, 2, 3, 0x38816a)?;
+    }
+    return art.freeze(p);
+}
+
+fn hedge(int level) -> list<int> {
+    if level == 0 { return [2, 6, 11, 15, 20, 22, 24, 31, 40]; }
+    if level == 1 { return [3, 5, 6, 7, 10, 11, 12, 13, 15, 16, 19, 24, 30, 34, 38, 40]; }
+    return [2, 3, 10, 16, 19, 20, 22, 25, 29, 31, 34, 41, 42, 43];
+}
+
+fn goal(int level) -> int { return if level == 2 { 12 } else { 10 }; }
+
+// A different cut restores the previous bush. Only rebuild the board
+// when it changes, then keep the painted map as a single sprite.
+fn chart(Garden garden, int level, int cut, int cursor) -> result<Trail> {
+    let grid = garden.grid;
+    let bushes = hedge(level);
+    let mut board = boards.filled(grid.columns, grid.rows, 0)?;
+    for bush_id in bushes {
+        if bush_id != cut { board.cells[bush_id] = 1; }
+    }
+    board.cells[26] = 2;
+    let end = art.GridPoint(8, 2);
+    let routes = option_ok_or(art.routes_for(board, end, |id| id == 1), "bad goal")?;
+    let path = option_ok_or(art.tile_path(grid, routes, art.GridPoint(0, 2)), "no path")?;
+
+    let p = art.frame(320, 200)?;
+    art.stamp(p, garden.lawn, 0.0, 0.0, 1)?;
+    let steps = list_len(path) - 1;
+    let color = if steps <= goal(level) { 0xffea80 } else { 0x8be1c1 };
+    art.stroke(p, path, false, color)?;
+    for point in path {
+        art.circle(p, point.x, point.y, 4.0, 0x112f3a)?;
+        art.circle(p, point.x, point.y, 2.0, color)?;
+    }
+    art.draw_tiles(p, grid, garden.tiles, board.cells)?;
+    art.text(p, 18.0, 9.0, 1, "HONEY TRAIL", 0xffdf69)?;
+    art.text(p, 124.0, 9.0, 1, f"GARDEN {level + 1}/3", 0xfff6da)?;
+    art.text(p, 203.0, 9.0, 1, f"{steps} STEPS  GOAL {goal(level)}", color)?;
+    return ok(Trail(level, bushes, cursor, cut, art.freeze(p)?, path, 0.0));
+}
+
+fn pick(art.TileGrid grid, list<int> bushes, art.Input event) -> option<int> {
+    let cell = art.tile_at(grid, art.pointer(event))?;
+    let id = art.tile_index(grid, cell)?;
+    return seq.position(bushes, |index| index == id);
+}
+
+fn draw(art.Frame page, Garden garden, Trail s, f32 now) -> result<unit> {
+    art.stamp(page, s.field, 0.0, 0.0, 1)?;
+    let steps = list_len(s.path) - 1;
+    let mut hint = "TRIM ONE BUSH TO SHORTEN THE TRAIL";
+    if steps > goal(s.level) {
+        let cursor = option_ok_or(art.tile_cell(garden.grid, s.bushes[s.cursor]), "cursor")?;
+        let edge = art.tile_origin(garden.grid, cursor);
+        art.outline(page, edge.x, edge.y, 31, 27, 0xffdc76)?;
+        if s.cut != ~0 { hint = "TRY ANOTHER BUSH TO SWAP YOUR CUT"; }
+    } else if s.flight < math.from_int(steps) {
+        hint = "CLEAR FOR TAKEOFF!";
+    } else {
+        hint = if s.level == 2 { "ALL BLOOMS! TAP TO PLAY AGAIN" } else { "SWEET! TAP FOR NEXT GARDEN" };
+        for i in 0..5 {
+            let spot = art.orbit(s.path[steps], 23.0, now + math.from_int(i) * 1.257);
+            art.star(page, spot, 4, 4.0, now, 0xffdb64)?;
+        }
+    }
+    let i = math.saturating_int(s.flight);
+    let pos = if i < steps {
+        art.lerp(s.path[i], s.path[i + 1], tween.smooth(s.flight - math.from_int(i)))
+    } else { s.path[steps] };
+    let bob = 2.0 * math.sin(now * 7.0);
+    art.stamp(page, garden.bee, pos.x - 14.0, pos.y - 13.0 + bob, 2)?;
+    return art.caption(page, 183.0, 1, hint, 0xffecae);
+}
+
+fn update(art.Frame page, art.Input e, Trail trail, Garden garden) -> result<option<Trail>> {
+    if art.pressed(e, "Escape") { return ok(none()); }
+    let mut s = trail;
+    let steps = list_len(s.path) - 1;
+    let confirm = art.action(e, ["Space", "South"])?.pressed;
+    if art.pressed(e, "R") { s = chart(garden, s.level, ~0, 0)?; }
+    else if steps <= goal(s.level) {
+        let end = math.from_int(steps);
+        if s.flight < end {
+            s.flight = tween.approach(s.flight, end, e.dt * FLIGHT_SPEED);
+            if s.level == 2 && s.flight == end { print("Three flowers!"); }
+        } else if confirm || e.left_pressed {
+            s = chart(garden, (s.level + 1) % 3, ~0, 0)?;
+        }
+    } else {
+        let count = list_len(s.bushes);
+        if art.action(e, ["Left", "DpadLeft"])?.pressed { s.cursor = (s.cursor + count - 1) % count; }
+        if art.action(e, ["Right", "DpadRight"])?.pressed { s.cursor = (s.cursor + 1) % count; }
+        let mut trim = confirm;
+        if e.left_pressed || e.mouse_dx != 0.0 || e.mouse_dy != 0.0 {
+            if let some(index) = pick(garden.grid, s.bushes, e) {
+                s.cursor = index;
+                if e.left_pressed { trim = true; }
+            }
+        }
+        if trim {
+            let id = s.bushes[s.cursor];
+            let next = if id == s.cut { ~0 } else { id };
+            s = chart(garden, s.level, next, s.cursor)?;
+        }
+    }
+    draw(page, garden, s, e.elapsed)?;
+    return ok(some(s));
+}
+
+fn main() -> result<unit> {
+    let grid = art.TileGrid(art.Vec2(16.0, 30.0), 9, 5, 32, 28);
+    let garden = Garden(grid, meadow(grid)?, [bush()?, bloom()?], bee()?);
+    let mut window = art.window("Honey Trail", 320, 200);
+    window.scale = 3;
+    return art.run(window, chart(garden, 0, ~0, 0)?, |p, e, s| update(p, e, s, garden));
+}

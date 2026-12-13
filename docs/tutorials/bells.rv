@@ -1,0 +1,76 @@
+use lantern;
+use std math;
+
+struct Bells(int held, int lit, int glow);
+
+fn strike(lantern.Input event) -> int {
+    if event.left || event.left_pressed {
+        let tap = lantern.pointer(event);
+        for i in 0..4 {
+            let x = 18.0 + 57.0 * math.from_int(i);
+            let key = lantern.Rect2(x, 18.0, 49.0, 107.0);
+            if lantern.rect_contains(key, tap) { return i + 1; }
+        }
+    }
+    if lantern.down(event, "A") || lantern.pressed(event, "A") ||
+        lantern.gamepad_down(event, "West") { return 1; }
+    if lantern.down(event, "S") || lantern.pressed(event, "S") ||
+        lantern.gamepad_down(event, "South") { return 2; }
+    if lantern.down(event, "D") || lantern.pressed(event, "D") ||
+        lantern.gamepad_down(event, "East") { return 3; }
+    if lantern.down(event, "F") || lantern.pressed(event, "F") ||
+        lantern.gamepad_down(event, "North") { return 4; }
+    return 0;
+}
+
+fn play(lantern.Frame page, lantern.Input event,
+        Bells state) -> result<option<Bells>> {
+    let tuning = 440;
+    if event.frame == 0 { print(int_text(tuning)); }
+    if lantern.pressed(event, "Escape") { return ok(none()); }
+    let key = strike(event);
+    let mut next = state;
+    next.held = key;
+    if next.glow > 0 { next.glow -= 1; }
+    if key != 0 && key != state.held {
+        let ratios = [1.0, 1.25, 1.5, 2.0];
+        let hz = math.from_int(tuning) * ratios[key - 1];
+        if event.audio {
+            lantern.tone(event, hz, 0.44, 0.22)?;
+            lantern.tone(event, hz * 2.0, 0.18, 0.07)?;
+        }
+        next.lit = key;
+        next.glow = 18;
+    }
+
+    lantern.gradient(page, 0.0, 0.0, 256, 144, 0x17375b, 0x795083)?;
+    lantern.rounded_rect(page, 11.0, 15.0, 234, 7, 3, 0xf3c785)?;
+    let colors = [0xf47966, 0xffb657, 0x58cfc2, 0xada2fa];
+    for i in 0..4 {
+        let x = 42.0 + 57.0 * math.from_int(i);
+        let y = 70.0 - 7.0 * math.from_int(i);
+        let active = next.lit == i + 1 && next.glow > 0;
+        let pulse = if active { math.from_int(next.glow) } else { 0.0 };
+        let tilt = pulse * math.sin(pulse) * 0.28;
+        let center = x + tilt;
+        let ink = if active { 0xfff4c5 } else { colors[i] };
+        lantern.line(page, x, 22.0, center, y, 0xf7ddb4)?;
+        lantern.line(page, center, y, x - tilt, y + 54.0, 0xf7ddb4)?;
+        lantern.circle(page, x - tilt, y + 51.0, 4.0, ink)?;
+        lantern.rounded_rect(page, center - 19.0, y, 38, 32, 15, ink)?;
+        lantern.rounded_rect(page, center - 23.0, y + 24.0, 46, 10, 5, ink)?;
+        lantern.rounded_rect(page, center - 12.0, y + 9.0, 4, 11, 2, 0xffedc1)?;
+        for dot in 0..i + 1 {
+            let dx = 6.0 * math.from_int(dot) - 3.0 * math.from_int(i);
+            lantern.circle(page, center + dx, y + 28.0, 1.6, 0x31365f)?;
+        }
+    }
+    return ok(some(next));
+}
+
+fn main() -> result<unit> {
+    let mut window = lantern.window("Pocket bells", 256, 144);
+    window.scale = 3;
+    window.audio = list_get(args(), 0) != some(path("--silent"));
+    return lantern.run(window, Bells(0, 0, 0), play);
+}

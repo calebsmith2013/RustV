@@ -1,0 +1,9 @@
+use std json;
+
+fn main() -> result<unit> {
+    let data = json.parse("{\"ids\":[9007199254740993,18446744073709551615]}")?;
+    let item = option_ok_or(json.pointer(data, "/ids/0"), "no id")?;
+    let id = option_ok_or(json.int(item), "expected a number")?;
+    print(int_text(id));
+    return ok(());
+}

@@ -1,0 +1,24 @@
+{
+    "version": 1,
+    "width": 320,
+    "height": 192,
+    "frames": [
+        {"ticks": 12, "dt": 0.05},
+        {"x": 72, "y": 68, "left": true, "dt": 0.05},
+        {"x": 94, "y": 75, "dx": 22, "dy": 7, "left": true, "dt": 0.05},
+        {"x": 116, "y": 82, "dx": 22, "dy": 7, "left": true, "dt": 0.05},
+        {"x": 138, "y": 89, "dx": 22, "dy": 7, "left": true, "dt": 0.05},
+        {"x": 160, "y": 96, "dx": 22, "dy": 7, "left": true, "dt": 0.05},
+        {"ticks": 5, "dt": 0.05},
+        {"x": 279, "y": 177, "leftPressed": true, "leftReleased": true, "dt": 0.05},
+        {"ticks": 27, "dt": 0.05},
+        {"ticks": 4, "keys": ["Left", "Down"], "dt": 0.05},
+        {"ticks": 9, "keys": ["Left"], "dt": 0.05},
+        {"ticks": 5, "dt": 0.05},
+        {"pressed": ["Space"], "dt": 0.05},
+        {"ticks": 27, "dt": 0.05},
+        {"x": 202, "y": 138, "wheel": 1, "dt": 0.05},
+        {"ticks": 6, "keys": ["Left", "Up"], "dt": 0.05},
+        {"ticks": 36, "dt": 0.05}
+    ]
+}

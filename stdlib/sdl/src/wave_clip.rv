@@ -1,0 +1,75 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// Game assets require one complete recording. Read the entire declared
+// directory, reject duplicate streams and respect nonzero fact counts.
+// With total=0 the scanner preserves the original data chunk size even
+// on a truncated file. We check every declared span against the slice.
+fn wave_clip_scan(native.View file) -> SdlWaveScan {
+    let policy = sdl_wave_hints(b"force", b"verystrict", b"ignorezero");
+    let mut scan = sdl_wave_begin(0, 0, 10000, policy);
+    let total = native.length(file);
+    if total < 12 || wave32(file, 0) != 0x46464952 { return wave_fail(scan, 2); }
+    let end = wave32(file, 4) + 8;
+    if end > total || end < 12 { return wave_fail(scan, 6); }
+    let riff = native.slice(file, 0, end);
+    while scan.want != 0 {
+        let part = wave_part(riff, scan.at, scan.want);
+        if scan.phase == 3 && native.length(part) == 8 {
+            let tag = wave32(part, 0);
+            if (scan.fmt != 0 && tag == 0x20746d66) || (scan.data != 0 && tag == 0x61746164) {
+                return wave_fail(scan, 23);
+            }
+        }
+        scan = sdl_wave_step(scan, part);
+    }
+    return scan;
+}
+
+fn wave_clip_plan(SdlWaveScan scan, native.View fmt) -> SdlWave {
+    let plan = sdl_wave_plan(scan, fmt, scan.size);
+    if plan.error != 0 { return plan; }
+    if plan.channels > 2 { return wave_error(24); }
+    if plan.rate < 8000 || plan.rate > 192000 { return wave_error(25); }
+    if plan.frames == 0 { return wave_error(26); }
+    return plan;
+}
+
+export fn sdl_wave_clip(native.View file) -> SdlWave {
+    let scan = wave_clip_scan(file);
+    return wave_clip_plan(scan, wave_part(file, scan.fmt, scan.fmt_size));
+}
+
+// Decode into the front of the final buffer and expand backwards. Each
+// frame consumes up to eight bytes and produces exactly eight. This avoids
+// another allocation for PCM, packed 24-bit and compressed sources alike.
+export fn sdl_wave_stereo(native.Buffer stereo, native.View file) -> int {
+    let scan = wave_clip_scan(file);
+    let fmt = wave_part(file, scan.fmt, scan.fmt_size);
+    let plan = wave_clip_plan(scan, fmt);
+    if plan.error != 0 { return plan.error; }
+    if native.capacity(stereo) != plan.frames * 8 { return 22; }
+    let pcm = native.region(stereo, 0, plan.size);
+    let code = sdl_wave_decode(pcm, scan, fmt, wave_part(file, scan.data, scan.size));
+    if code != 0 { return code; }
+    let swap = sample_swapped(plan.format);
+    let width = sample_bytes(plan.format);
+    let mut i = plan.frames;
+    while i > 0 {
+        i -= 1;
+        let offset = i * plan.channels * width;
+        let left = sample_float(native.view(stereo), offset, plan.format, swap);
+        let right = if plan.channels == 1 { left } else {
+            sample_float(native.view(stereo), offset + width, plan.format, swap)
+        };
+        if !math.finite(left) || !math.finite(right) { return 27; }
+        native.put_f32(stereo, i * 8, clamp(left, -1.0, 1.0));
+        native.put_f32(stereo, i * 8 + 4, clamp(right, -1.0, 1.0));
+    }
+    return 0;
+}

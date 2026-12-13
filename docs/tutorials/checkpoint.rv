@@ -1,0 +1,21 @@
+use std sdl;
+use std encoding;
+
+fn main() -> result<unit> {
+    let score = 1234;
+    let save = sdl.writer();
+    sdl.write_bytes(save, b"RV")?;
+    sdl.write_uint(save, "u8", 3)?;
+    sdl.write_uint(save, "u16be", score)?;
+    sdl.write_int(save, "i16le", -6i64)?;
+
+    let data = sdl.contents(save);
+    print(encoding.hex(data));
+    let load = sdl.memory(data, "read")?;
+    if sdl.read_exact(load, 2)? != b"RV" { return err("Unknown save file"); }
+    print("Level " + int_text(sdl.read_uint(load, "u8")?));
+    print("Score " + int_text(sdl.read_uint(load, "u16be")?));
+    print("Offset " + i64_text(sdl.read_int(load, "i16le")?));
+    write_bytes("checkpoint.bin", data);
+    return ok(());
+}

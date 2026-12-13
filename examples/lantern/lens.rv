@@ -1,0 +1,221 @@
+// Moon Lens. Drag a planet to the crosshair. Zoom in to take its picture.
+use lantern as art;
+use std math;
+use std random as rng;
+
+const NIGHT = 0x101733;
+const HAZE = 0x47316a;
+const GOLD = 0xffdc83;
+const MINT = 0x8df5d9;
+const MAGNIFY = 2.0;       // Magnification when you tap the lens.
+const MARGIN = 11.0;       // How close to the crosshair a photo needs to be.
+const SPEED = 130.0;       // Pixels per second with the arrow keys.
+
+struct Moon(text name, art.Vec2 center, art.Sprite image);
+struct Album(art.Camera2 view, int photos, f32 flash);
+
+fn moons() -> result<list<Moon>> {
+    let amber = art.pixel_art([
+        "..........111111............",
+        "........1122222211..........",
+        ".......122444222231....665..",
+        "......124442222233315566..5.",
+        ".....1222222333333316....65.",
+        ".....122233333333331...66...",
+        "....1223333332223333166.....",
+        "....1333332222223366631.....",
+        "...51333222223366633301.....",
+        "..561332223366633333001.....",
+        ".66.1332266633333000001.....",
+        "56...36663333000000001......",
+        "5566663000000000000001......",
+        ".55...100000000000001.......",
+        ".......1100000000011........",
+        ".........111111111..........",
+    ], [0x9a466c, 0x593466, 0xffc575, 0xf68658, 0xfff5bd, 0xe99570, 0xffe997])?;
+    let tide = art.pixel_art([
+        ".....000000.....",
+        "...0011111100...",
+        "..011133311110..",
+        ".01113333222110.",
+        ".01222333322210.",
+        "0111112233232100",
+        "0411111122222200",
+        "0444111111122210",
+        "0144444111111110",
+        "0114444441111550",
+        "0511144444415550",
+        ".05111111115550.",
+        ".05551111555550.",
+        "..055555555550..",
+        "...0055555500...",
+        ".....000000.....",
+    ], [0x303361, 0x429bda, 0x48d4c0, 0xb6ffdf, 0xd9faff, 0x4362ac])?;
+    let plum = art.pixel_art([
+        ".....111111.....",
+        "...1122222211...",
+        "..122222233221..",
+        ".12224422333221.",
+        ".12234432223231.",
+        "1222233222222331",
+        "1222222222223331",
+        "1223222224433331",
+        "1233322234443301",
+        "1223223334433301",
+        "1322333333333001",
+        ".13333333333001.",
+        ".10333443330001.",
+        "..100333000001..",
+        "...1100000011...",
+        ".....111111.....",
+    ], [0x67438d, 0x462f6a, 0xffc4da, 0xef86ae, 0xb85ea2])?;
+    return ok([
+        Moon("AMBER", art.Vec2(72.0, 68.0), art.sprite(amber)),
+        Moon("TIDE", art.Vec2(244.0, 70.0), art.sprite(tide)),
+        Moon("PLUM", art.Vec2(202.0, 138.0), art.sprite(plum)),
+    ]);
+}
+
+// Cache the whole sky. The moving camera only needs to redraw three sprites.
+fn sky() -> result<art.Sprite> {
+    let p = art.frame(320, 192)?;
+    art.backdrop(p, NIGHT, HAZE)?;
+    for i in 0..250 {
+        let x = rng.unit_at(27, i * 2) * 319.0;
+        let y = rng.unit_at(27, i * 2 + 1) * 191.0;
+        if i % 24 == 0 {
+            art.star(p, art.Vec2(x, y), 4, 3.0, 0.0, 0xffe8cc)?;
+        } else {
+            art.set(p, x, y, if i % 4 == 0 { 0xefe4ff } else { 0x796da9 })?;
+        }
+    }
+    return art.freeze(p);
+}
+
+fn home(int photos) -> Album {
+    let middle = art.Vec2(160.0, 96.0);
+    return Album(art.Camera2(middle, middle, 1.0, 0.0), photos, 0.0);
+}
+
+fn aim(art.Input e, art.Camera2 camera) -> result<art.Camera2> {
+    let x = art.axis(art.action(e, ["Left", "DpadLeft"])?, art.action(e, ["Right", "DpadRight"])?);
+    let y = art.axis(art.action(e, ["Up", "DpadUp"])?, art.action(e, ["Down", "DpadDown"])?);
+    let drag = art.scale(art.Vec2(x, y), SPEED * e.dt);
+    let touch = art.gesture(e);
+    let mut view = if touch.count > 0 {
+        art.gesture_camera(camera, touch, 1.0, MAGNIFY)
+    } else { art.pan_camera(camera, drag) };
+    let button = e.left_pressed && e.mouse_y >= 160.0 && e.mouse_x >= 248.0;
+    if button || art.action(e, ["Space", "South"])?.pressed {
+        let zoom = if view.zoom > 1.0 { 1.0 } else { MAGNIFY };
+        view = art.focus_camera(view, view.anchor, zoom, view.angle);
+    }
+    if e.wheel != 0.0 {
+        let zoom = if e.wheel > 0.0 { MAGNIFY } else { 1.0 };
+        view = art.zoom_at(view, art.pointer(e), zoom / view.zoom);
+    }
+    // Keep the lens inside the chart, even after a very long drag.
+    view.target.x = clamp(view.target.x, 0.0, 320.0);
+    view.target.y = clamp(view.target.y, 0.0, 192.0);
+    return ok(view);
+}
+
+fn paint(art.Frame p, art.Sprite stars, list<Moon> atlas, Album state, f32 now) -> result<unit> {
+    let view = state.view;
+    let center = art.center(p);
+    let done = state.photos == list_len(atlas);
+    let accent = if state.flash > 0.0 || done { MINT } else { GOLD };
+    art.stamp(p, stars, 0.0, 0.0, 1)?;
+    for i in 0..list_len(atlas) {
+        let moon = atlas[i];
+        let half = art.sprite_size(moon.image);
+        let corner = art.sub(moon.center, half);
+        let area = art.Rect2(corner.x, corner.y, half.x * 2.0, half.y * 2.0);
+        art.draw_world(p, moon.image, view, area)?;
+        let pos = art.world_to_screen(view, moon.center);
+        if done || (i == state.photos && state.flash == 0.0) {
+            let label = pos.y - half.y * view.zoom - 14.0;
+            let size = art.measure(moon.name, 1)?;
+            art.text(p, pos.x - size.x * 0.5, label, 1, moon.name, accent)?;
+            for side in [-1.0, 1.0] {
+                let x = pos.x + side * (half.x * view.zoom + 7.0);
+                art.star(p, art.Vec2(x, pos.y), 4, 4.0 + math.sin(now * 4.0), 0.0, accent)?;
+            }
+        }
+    }
+
+    // The viewfinder and controls stay in screen coordinates.
+    if !done {
+        let size = if view.zoom > 1.0 { 42.0 } else { 25.0 };
+        for x in [-1.0, 1.0] {
+            for y in [-1.0, 1.0] {
+                let a = center.x + x * size * 1.5;
+                let b = center.y + y * size;
+                art.line(p, a, b, a - x * 10.0, b, accent)?;
+                art.line(p, a, b, a, b - y * 10.0, accent)?;
+            }
+        }
+        if state.flash == 0.0 {
+            art.line(p, 155.0, 96.0, 165.0, 96.0, 0xffffff)?;
+            art.line(p, 160.0, 91.0, 160.0, 101.0, 0xffffff)?;
+            let target = art.world_to_screen(view, atlas[state.photos].center);
+            let delta = art.sub(target, center);
+            if art.length(delta) > 32.0 {
+                let guide = art.add(center, art.limit_length(delta, 27.0));
+                art.circle(p, guide.x, guide.y, 2.0, accent)?;
+            }
+        }
+    }
+    art.rect(p, 0.0, 0.0, 320, 21, NIGHT)?;
+    art.star(p, art.Vec2(14.0, 10.0), 4, 6.0, 0.0, MINT)?;
+    art.text(p, 25.0, 7.0, 1, "MOON LENS", MINT)?;
+    let title = if done { "ALBUM FULL" } else if state.flash > 0.0 {
+        atlas[state.photos].name
+    } else { f"FIND {atlas[state.photos].name}" };
+    art.caption(p, 7.0, 1, title, GOLD)?;
+    for i in 0..3 {
+        let color = if i < state.photos || (i == state.photos && state.flash > 0.0) { MINT } else { HAZE };
+        art.circle(p, 274.0 + math.from_int(i) * 16.0, 10.0, 4.0, color)?;
+    }
+    art.rect(p, 0.0, 164.0, 320, 28, NIGHT)?;
+    if done { return art.caption(p, 174.0, 1, "THREE PHOTOS!    TAP TO PLAY AGAIN", MINT); }
+    if state.flash > 0.0 { return art.caption(p, 174.0, 1, "PHOTO TAKEN!", MINT); }
+    let hint = if view.zoom > 1.0 { "DRAG TO CENTER THE MOON" } else { "DRAG TO AIM    THEN ZOOM IN" };
+    art.text(p, 12.0, 174.0, 1, hint, 0xfff3e5)?;
+    art.rounded_rect(p, 249.0, 167.0, 64, 22, 5, GOLD)?;
+    let button = if view.zoom > 1.0 { "ZOOM -" } else { "ZOOM +" };
+    return art.text(p, 264.0, 174.0, 1, button, NIGHT);
+}
+
+fn update(art.Frame p, art.Input e, Album album, list<Moon> atlas, art.Sprite stars) -> result<option<Album>> {
+    if art.pressed(e, "Escape") { return ok(none()); }
+    let mut s = album;
+    if art.pressed(e, "R") {
+        s = home(0);
+    } else if s.photos == list_len(atlas) {
+        if art.action(e, ["Tap", "Space", "South"])?.pressed { s = home(0); }
+    } else if s.flash > 0.0 {
+        s.flash -= e.dt;
+        if s.flash <= 0.0 { s = home(s.photos + 1); }
+    } else {
+        s.view = aim(e, s.view)?;
+        let target = atlas[s.photos];
+        let lens = art.screen_to_world(s.view, art.center(p));
+        if s.view.zoom > 1.0 && art.distance(lens, target.center) <= MARGIN {
+            print(f"Photo of {target.name}");
+            s.flash = 0.85;
+        }
+    }
+    paint(p, stars, atlas, s, e.elapsed)?;
+    return ok(some(s));
+}
+
+fn main() -> result<unit> {
+    if MAGNIFY <= 1.0 || MAGNIFY > 4.0 { return err("Choose a zoom above 1 and up to 4."); }
+    if MARGIN <= 0.0 || SPEED <= 0.0 { return err("Choose a positive margin and speed."); }
+    let atlas = moons()?;
+    let stars = sky()?;
+    let mut window = art.window("Moon Lens", 320, 192);
+    window.scale = 3;
+    return art.run(window, home(0), |p, e, s| update(p, e, s, atlas, stars));
+}

@@ -3,8 +3,14 @@
 fn record_layout(list<text> tokens) -> option<list<int>> {
     let count = list_len(tokens);
     if count < 5 { return none(); }
-    if tokens[0] != "struct" || tokens[2] != "(" { return none(); }
-    let mut pos = 3;
+    if tokens[0] != "struct" { return none(); }
+    let mut pos = 2;
+    if tokens[pos] == "<" {
+        while pos < count && tokens[pos] != ">" { pos += 1; }
+        pos += 1;
+    }
+    if pos >= count || tokens[pos] != "(" { return none(); }
+    pos += 1;
     let mut fields = list<int>();
     while pos < count && tokens[pos] != ")" {
         let start = pos;
@@ -27,8 +33,9 @@ fn record_layout(list<text> tokens) -> option<list<int>> {
     return some(fields);
 }
 
-fn render_record(text name, text attributes, list<text> fields, list<text> parameters, list<text> names) -> text {
-    return text_join([attributes, "#[derive(Clone)] pub struct rv_", name, " { ",
-        text_join(fields, ","), " }\n pub async fn rv_", name, "(", text_join(parameters, ","),
-        ") -> rv_", name, " { rv_", name, " { ", text_join(names, ","), " } }\n"], "");
+fn render_record(text name, text attributes, text declaration, text applied,
+                 list<text> fields, list<text> parameters, list<text> names) -> text {
+    return text_join([attributes, "#[derive(Clone)] pub struct rv_", name, declaration, " { ",
+        text_join(fields, ","), " }\n pub async fn rv_", name, declaration, "(", text_join(parameters, ","),
+        ") -> rv_", name, applied, " { rv_", name, " { ", text_join(names, ","), " } }\n"], "");
 }

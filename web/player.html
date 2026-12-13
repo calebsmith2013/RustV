@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+    <title>Lantern · RustV</title>
+    <link rel="icon" href="data:image/svg+xml;base64,@@MARK@@">
+    <style>@@STYLE@@</style>
+</head>
+<body>
+@@SYMBOLS@@
+<main>
+    <header>
+        <div class="identity">
+            <img src="data:image/svg+xml;base64,@@MARK@@" width="36" height="36" alt="">
+            <div><div class="brand">RustV <span>Lantern</span></div><h1 id="title">Loading…</h1></div>
+        </div>
+        <div class="actions">
+            <button id="again" hidden>Play again</button>
+            <button id="open-replays" hidden><svg class="icon" aria-hidden="true"><use href="#icon-record"/></svg>Replays</button>
+        </div>
+    </header>
+    <section id="stage" aria-label="Game">
+        <div id="canvas">
+            <div class="screen"><canvas id="picture" width="320" height="180" hidden></canvas></div>
+            <div id="equipment"></div>
+            <p id="caption" hidden></p>
+        </div>
+    </section>
+    <footer>
+        <span id="status" role="status">Starting…</span>
+        <div>
+            <span>@@TARGET@@</span>
+            <button id="console-toggle" aria-expanded="false" aria-controls="output" hidden>Console</button>
+            <button id="save-file" hidden></button>
+            <button id="source" hidden>Save RustV source</button>
+            <a id="licenses" download="rustv-notices.zip" href="data:application/zip;base64,@@NOTICES@@">Licenses</a>
+        </div>
+    </footer>
+    <div id="console-actions" hidden>
+        <button id="copy-log">Copy output</button>
+        <button id="copy-last" hidden>Copy last line</button>
+        <span id="copy-status" role="status"></span>
+    </div>
+    <pre id="output" role="log" hidden></pre>
+    <noscript>Enable JavaScript and WebAssembly to run this program.</noscript>
+</main>
+<dialog id="enlarged" aria-label="Lantern game"></dialog>
+<div id="replay-panel"></div>
+<script>
+"use strict";
+const RUSTV_WORKER = @@WORKER@@;
+const RUSTV_GAME = "@@PROGRAM@@";
+const RUSTV_INPUT = @@OPTIONS@@;
+@@LIVE@@
+@@HOST@@
+</script>
+</body>
+</html>

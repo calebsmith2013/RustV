@@ -1,0 +1,43 @@
+struct Swatch(bytes pixels, list<int> ink);
+
+fn trace(text label, int n) -> int {
+    print(label);
+    return n;
+}
+
+fn main() -> result<unit> {
+    let mut row = hex"0aff0000";
+    let saved = row;
+    row[0] += 7;
+    row[1] /= 3;
+    row[2] = row[1];
+    row[2] *= 2;
+    row[3] = 249;
+    row[3] %= 50;
+    row[3] -= 1;
+    if row != hex"1155aa30" || saved != hex"0aff0000" { return err("byte arithmetic"); }
+    let some(old) = byte_replace(row, 1, 0) else { return err("valid edit rejected"); };
+    let none() = byte_replace(row, 1, 256) else { return err("wrapped octet"); };
+    let none() = byte_replace(row, 18446744073709551615, 2) else { return err("wrapped offset"); };
+    if old != 85 || row != hex"1100aa30" { return err("unexpected replacement"); }
+
+    let mut tiles = [[Swatch(row, [7, 8]), Swatch(saved, [1])]];
+    let before = tiles;
+    let order = [0, 1];
+    tiles[trace("outer", 0)][order[trace("inner", 0)]].pixels[trace("pixel", 2)] = trace("value", 255);
+    tiles[0][0].ink[0] += tiles[0][1].ink[0];
+    push(tiles[0][0].ink, tiles[0][0].ink[0] + 1);
+    let some(prior) = byte_replace(tiles[0][0].pixels, 3, 33) else { return err("nested"); };
+    if prior != 48 || tiles[0][0].pixels != hex"1100ff21" || tiles[0][0].ink != [8, 8, 9] ||
+       before[0][0].pixels != row || before[0][0].ink != [7, 8] { return err("snapshot"); }
+
+    let mut line = [0, 5, 0];
+    line[if let some(i) = list_pop(line) { i } else { 0 }] =
+        if let some(n) = list_pop(line) { n + 1 } else { 0 };
+    if line != [6] { return err("write order"); }
+    let mut octets = hex"0700";
+    octets[1] = if let some(n) = byte_replace(octets, 0, 19) { n } else { 0 };
+    if octets != hex"1307" { return err("alias"); }
+    print("indexed writes matched");
+    return ok(());
+}

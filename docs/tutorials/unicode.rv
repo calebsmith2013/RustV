@@ -1,0 +1,9 @@
+use std text;
+
+fn main() {
+    let label = "a雪";
+    for offset, ch in label {
+        print(text_join([int_text(offset), ch], " "));
+    }
+    print(int_text(text.byte_len(label)));
+}

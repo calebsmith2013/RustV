@@ -1,0 +1,144 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+use std math;
+
+// Parse the little-endian file header without depending on C packing.
+// Palette offsets are absolute within the bitmap, even in a larger stream.
+copy struct SdlBmp(int error, int width, int height, int bits, int format, int compression,
+                   int colors, int entry, int palette, int pixels, int row, int pitch,
+                   bool top, bool legacy);
+
+fn bmp16(native.View data, int at) -> int {
+    return native.u8(data, at) | (native.u8(data, at + 1) << 8);
+}
+
+fn bmp32(native.View data, int at) -> int {
+    let word = native.u32(data, at);
+    return if native.little_endian() { word } else { math.swap_bytes32(word) };
+}
+
+export fn sdl_bmp_signature(native.View data) -> bool {
+    return native.length(data) >= 2 && bmp16(data, 0) == 0x4d42;
+}
+
+// The SDL adapter reads just enough to decide which masks are present.
+// Never allocate a buffer of the caller-supplied DIB size.
+export fn sdl_bmp_need(native.View data) -> int {
+    if native.length(data) < 18 { return 18; }
+    let dib = bmp32(data, 14);
+    if dib == 12 { return 26; }
+    if dib < 40 { return 18; }
+    if native.length(data) < 54 { return 54; }
+    if dib != 64 && bmp32(data, 30) == 3 {
+        return if dib >= 56 { 70 } else { 66 };
+    }
+    return 54;
+}
+
+fn bmp_error(int error) -> SdlBmp {
+    return SdlBmp(error, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false);
+}
+
+export fn sdl_bmp_message(int code) -> native.View {
+    if code == 1 { return b"File is not a Windows BMP file"; }
+    if code == 2 { return b"Incomplete BMP data"; }
+    if code == 3 { return b"Unsupported BMP header"; }
+    if code == 4 { return b"Invalid BMP dimensions"; }
+    if code == 5 { return b"Unsupported BMP bit depth"; }
+    if code == 6 { return b"Invalid BMP compression for this pixel format"; }
+    if code == 7 { return b"Invalid BMP color masks"; }
+    if code == 8 { return b"BMP pixel offset overlaps the header or palette"; }
+    if code == 9 { return b"BMP storage exceeds the supported size"; }
+    if code == 10 { return b"A BMP image contains a pixel with a color out of the palette"; }
+    if code == 11 { return b"Invalid BMP run or position"; }
+    return b"Invalid BMP storage";
+}
+
+export fn sdl_bmp_open(native.View data) -> SdlBmp {
+    if !sdl_bmp_signature(data) { return bmp_error(1); }
+    if native.length(data) < 18 { return bmp_error(2); }
+    let dib = bmp32(data, 14);
+    let core = dib == 12;
+    if !core && dib < 40 { return bmp_error(3); }
+    let need = sdl_bmp_need(data);
+    if native.length(data) < need { return bmp_error(2); }
+    let w = if core { bmp16(data, 18) } else { bmp32(data, 18) };
+    let signed = if core { bmp16(data, 20) } else { bmp32(data, 22) };
+    let top = signed > 0x80000000;
+    let h = if top { 0x100000000 - signed } else { signed };
+    if w == 0 || w > 2147483647 || h == 0 || h > 2147483647 { return bmp_error(4); }
+    let planes = if core { 22 } else { 26 };
+    if bmp16(data, planes) != 1 { return bmp_error(3); }
+    let bits = bmp16(data, planes + 2);
+    let indexed = bits == 1 || bits == 2 || bits == 4 || bits == 8;
+    if !indexed && bits != 12 && bits != 15 && bits != 16 && bits != 24 && bits != 32 {
+        return bmp_error(5);
+    }
+    let codec = if core { 0 } else { bmp32(data, 30) };
+    if codec > 3 || (codec == 1 && bits != 8) || (codec == 2 && bits != 4) ||
+       ((codec == 1 || codec == 2) && top) || (codec == 3 && (indexed || dib == 64)) {
+        return bmp_error(6);
+    }
+    let mut red = 0;
+    let mut green = 0;
+    let mut blue = 0;
+    let mut alpha = 0;
+    if codec == 3 {
+        red = bmp32(data, 54);
+        green = bmp32(data, 58);
+        blue = bmp32(data, 62);
+        if dib >= 56 { alpha = bmp32(data, 66); }
+        if red == 0 || green == 0 || blue == 0 || (red & (green | blue | alpha)) != 0 ||
+           (green & (blue | alpha)) != 0 || (blue & alpha) != 0 { return bmp_error(7); }
+    } else if bits == 15 || bits == 16 {
+        red = 0x7c00;
+        green = 0x03e0;
+        blue = 0x001f;
+    } else if bits == 24 || bits == 32 {
+        red = 0xff0000;
+        green = 0xff00;
+        blue = 0xff;
+        if bits == 32 { alpha = 0xff000000; }
+    }
+    // SDL's array layout for a 24-bit pixel follows memory order.
+    let flip = bits == 24 && !native.little_endian();
+    let format = sdl_format_for_masks(bits, if flip { blue } else { red }, green,
+                                      if flip { red } else { blue }, alpha);
+    if format == 0 { return bmp_error(7); }
+    if codec == 3 {
+        let check = sdl_pixel_masks(format);
+        if check.red != (if flip { blue } else { red }) || check.green != green ||
+           check.blue != (if flip { red } else { blue }) || check.alpha != alpha {
+            return bmp_error(7);
+        }
+    }
+    let mut colors = 0;
+    if indexed {
+        let maximum = 1 << bits;
+        let used = if core { 0 } else { bmp32(data, 46) };
+        colors = if used == 0 || used > maximum { maximum } else { used };
+    }
+    let entry = if core { 3 } else { 4 };
+    let palette = 14 + dib;
+    let pixels = bmp32(data, 10);
+    if pixels < need || pixels < palette + entry * colors { return bmp_error(8); }
+    let row = if indexed { (w * bits + 7) / 8 } else { w * ((bits + 7) / 8) };
+    let pitch = (row + 3) / 4 * 4;
+    if pitch > 2147483647 || pitch * h > 0xffffffff { return bmp_error(9); }
+    return SdlBmp(0, w, h, bits, format, codec, colors, entry, palette, pixels,
+                  row, pitch, top, bits == 32 && codec == 0);
+}
+
+// Reject short images before allocating their destination. A compressed
+// stream requires at least a final two-byte packet. Check the rest as it runs.
+export fn sdl_bmp_required(SdlBmp file) -> int {
+    if file.error != 0 || file.pitch > 2147483647 || file.height > 2147483647 ||
+       file.pixels > 0xffffffff { return 0; }
+    if file.compression == 1 || file.compression == 2 { return file.pixels + 2; }
+    return file.pixels + file.pitch * file.height;
+}

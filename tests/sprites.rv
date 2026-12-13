@@ -1,0 +1,72 @@
+// Exercise the same source through LanternEngine and the playground.
+use lantern;
+
+fn main() -> result<unit> {
+    let rgba = image_from_pixels(2, 2, [0xff0000ff, 0x00aaff80, 0, 0xffeeddff])?;
+    if image_bytes(rgba) != hex"ff0000ff00aaff8000000000ffeeddff" { return err("RGBA"); }
+    if let ok(other) = image_from_pixels(1, 1, [4294967296]) { return err("wide RGBA"); }
+    if let ok(other) = image_from_pixels(2, 2, [1]) { return err("short image"); }
+    if let ok(other) = image_from_pixels(18446744073709551615, 2, [1]) { return err("overflow"); }
+    let colors = [0x1c2840, 0xff9859, 0xfed494, 0x5dcfb2];
+    let art = lantern.pixel_art([
+        ".0.1..", "010221", ".0.1..",
+        "23...0", "3.2021", " .3312",
+    ], colors)?;
+    if image_pixel(art, 0, 0) != 0 || image_pixel(art, 0, 5) != 0 ||
+       image_pixel(art, 1, 0) != 0x1c2840ff || image_pixel(art, 5, 5) != 0xfed494ff {
+        return err("palette");
+    }
+    let extended = lantern.pixel_art(["aAFf"], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])?;
+    if image_bytes(extended) != hex"00000aff00000aff00000fff00000fff" { return err("hex"); }
+    if let ok(other) = lantern.pixel_art(["."], [0xffffff + 1]) { return err("RGB"); }
+    if let ok(other) = lantern.pixel_art(["4"], colors) { return err("bad index"); }
+    if let ok(other) = lantern.pixel_art(["雪"], colors) { return err("bad mark"); }
+    if let ok(other) = lantern.pixel_art([""], colors) { return err("empty"); }
+    if let ok(other) = lantern.pixel_art(["00", "0"], colors) { return err("uneven"); }
+
+    let sprite = lantern.sprite(art);
+    let frames = lantern.sheet(sprite, 2, 2)?;
+    if list_len(frames) != 4 || lantern.sprite_size(frames[2]).x != 3.0 { return err("sheet"); }
+    if let ok(other) = lantern.sheet(sprite, 3, 4) { return err("fractional"); }
+    if let ok(other) = lantern.sheet(sprite, 1, 0) { return err("zero"); }
+    if let ok(other) = lantern.sheet(sprite, 18446744073709551615, 1) { return err("overflow"); }
+    if let ok(other) = lantern.animate(frames, -0.1, 2.0) { return err("negative"); }
+    if let ok(other) = lantern.animate(frames, 0.0, 0.0) { return err("zero rate"); }
+    if let ok(other) = lantern.animate(list<lantern.Sprite>(), 0.0, 2.0) { return err("empty list"); }
+
+    let page = lantern.frame(64, 32)?;
+    lantern.clear(page, 0x363958);
+    let wing = lantern.sprite(lantern.pixel_art(["012"], colors)?);
+    let vertical = lantern.rotate_sprite(wing, -90.0, "linear")?;
+    let size = lantern.sprite_size(vertical);
+    if size.x != 1.0 || size.y != 3.0 { return err("turn size"); }
+    lantern.draw_centered(page, vertical, lantern.Vec2(40.0, 1.0))?;
+    if lantern.pixel(page, 40, 0) != some(0xfed494ff) ||
+       lantern.pixel(page, 40, 2) != some(0x1c2840ff) { return err("turn pixels"); }
+    lantern.draw_rotated(page, wing, lantern.Vec2(43.0, 0.0), 90.0, "nearest")?;
+    if lantern.pixel(page, 43, 0) != some(0xff9859ff) ||
+       lantern.pixel(page, 43, 1) != some(0xfed494ff) { return err("clip turn"); }
+    if let ok(other) = lantern.rotate_sprite(sprite, 0.0, "cubic") { return err("filter"); }
+    if let ok(other) = lantern.draw_rotated(page, wing, lantern.Vec2(0.0, 0.0), 1.0, "box") {
+        return err("draw rotation filter");
+    }
+    let second = lantern.animate(frames, 2.5, 2.0)?;
+    lantern.draw_centered(page, second, lantern.Vec2(2.0, 2.0))?;
+    if lantern.pixel(page, 1, 1) != some(0xff9859ff) ||
+       lantern.pixel(page, 3, 1) != some(0x363958ff) { return err("center"); }
+    let third = lantern.animate(frames, 1.0, 2.0)?;
+    let mirror = lantern.flip_sprite(third, true, true);
+    lantern.draw_centered(page, mirror, lantern.Vec2(7.0, 2.0))?;
+    if lantern.pixel(page, 6, 1) != some(0x5dcfb2ff) ||
+       lantern.pixel(page, 8, 3) != some(0xfed494ff) { return err("mirror"); }
+    for i, frame in frames {
+        lantern.blit(page, lantern.flip_sprite(frame, i == 1, i == 2),
+            12.0, 3.0, 25, 21)?;
+    }
+    lantern.blit(page, sprite, -3.0, 6.0, 27, 29)?;
+    lantern.blit(page, lantern.flip_sprite(sprite, true, false), 36.0, 5.0, 32, 28)?;
+    lantern.draw_centered(page, lantern.sprite(rgba), lantern.Vec2(28.5, -0.5))?;
+    lantern.draw_rotated(page, sprite, lantern.Vec2(55.0, 1.0), -32.25, "linear")?;
+    lantern.draw_rotated(page, sprite, lantern.Vec2(28.0, 27.0), 72.0, "nearest")?;
+    return ok(());
+}

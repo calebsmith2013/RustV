@@ -1,0 +1,13 @@
+{
+    "version": 1,
+    "width": 32,
+    "height": 20,
+    "frames": [
+        {"ticks": 2, "dt": 0.25, "x": 8, "y": 10, "dx": 2.5, "left": true,
+         "keys": ["W"], "repeated": ["Backspace"], "text": "青", "wheel": 1.25,
+         "pad": {"buttons": ["South"], "axes": [0.75, 0, 0, 0, 0, 0.6]}},
+        {"pressed": ["A"], "x": 12, "y": 10, "clicked": true, "clickedAt": [0, 9]},
+        {"rightPressed": true, "rightReleased": true, "x": 16, "y": 10,
+         "pad": {"pressed": ["West"]}}
+    ]
+}

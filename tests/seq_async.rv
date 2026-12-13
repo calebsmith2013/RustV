@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+use std seq;
+
+json struct Labels(set<text> tags);
+
+fn delayed(int value) -> int {
+    sleep(4 - value);
+    print(int_text(value));
+    return value + 1;
+}
+
+fn visit(set<int> snapshot) {
+    let ordered = set_values(snapshot);
+    let results = seq.map(ordered, delayed);
+    if results != [2, 3, 4] { return; }
+    let before_error = seq.try_for_each(ordered, |n| {
+        sleep(4 - n);
+        if n == 2 { return err(n); }
+        if n > 2 { print("visited after failure"); }
+        return ok(());
+    });
+    if before_error == err(2) { print("done"); }
+}
+
+fn main() -> result<unit> {
+    let labels: Labels = json.decode("{\"tags\":[\"z\",\"a\",\"z\"]}")?;
+    if json.encode_record(labels)? != "{\"tags\":[\"a\",\"z\"]}" { return err("set round trip"); }
+    let mut original = set_from([2, 3, 1]);
+    spawn visit(original);
+    set_clear(original);
+    return ok(());
+}

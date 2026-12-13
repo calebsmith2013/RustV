@@ -1,0 +1,174 @@
+# RustV API guides
+
+Use the [API index](index.html#api) to look up a name, an argument type or a task. For example, search for `tar` and open [`archive.create`](index.html#api/archive.create). Its example shows where the output goes, how to add members and when the archive becomes visible. The [archive guide](api/archive.md) also shows how to choose permissions.
+
+## Read a signature
+
+Select a type in a call’s signature to read about its [values and fields](api-types.md). The links below each type show where it appears. In the interactive guide, select any filter below to try it. You can also type filters in the API index or the documentation search.
+
+If you only know the start of a name, try `returns:arch`. Press Enter to accept a single suggestion. For several choices, press the down arrow to reach the first one and Tab to move between them.
+
+- `type:archive.Writer` finds every call that uses an archive writer.
+- `returns:archive.Writer` finds the two ways to open one. It also matches a writer inside `result<archive.Writer>`.
+- `takes:archive.Writer` finds the calls that add files, add links or finish the archive.
+- `takes:archive.Writer finish` narrows the results to calls that also mention finishing.
+
+`archive.create(path destination) -> result<archive.Writer>` takes a path and returns either a writer or an error. The type comes before the parameter name. At a call site, pass the value alone. In a function returning a compatible result, `?` passes a failure to the caller and gives you the successful value.
+
+- `result<T>` uses a text error. A second type in `result<T, E>` identifies a different error type.
+- `option<T>` represents `some(value)` or `none()`. Use `if let` or `match` to handle a missing value.
+- Letters such as `T`, `K` and `V` stand for your types. For example, `map<text, int>()` creates an empty map from text keys to integer values.
+- `fn(T) -> U` describes a callback that takes one value. Pass a [named function](api/seq.md) or an [inline callback](language.md#inline-callbacks) like `|n| n + 1` or `|n| { return n + 1; }`. For `fn() -> T`, a [fallback](api/option.md#choose-a-name-only-when-needed) can start with `||`.
+- A `?` after a parameter name marks an optional argument. For [`sorted_by`](api/core.md#sort-by-a-key-or-comparison), omit `limit` to return the whole sorted list.
+- Calls that update a collection in place take a mutable binding or a field of one. The [collections walkthrough](collections.md) explains how snapshots behave.
+
+## Run an example
+
+Open **Worked examples** in the API index to search programs by task. Use `uses:archive.file` to find examples that add a file to an archive. Combine filters such as `uses:archive.file uses:archive.finish` to see both operations together. **Find examples** keeps your current search and module selection.
+
+Select a title to read the example in its guide, or choose **Playground** beside it to edit the code immediately. Lessons open directly in the editor. Try `uses:seq.chunk_by uses:seq.filter_map_indexed` to find the [station log walkthrough](sequences.md#build-a-stop-report). Search also follows named callbacks. For example, `uses:text.lower` finds programs that pass `text.lower` to `seq.chunk_by`.
+
+Follow an underlined call in a code example to read its reference. Use Back to return to the example. **Wrap lines** fits long lines to your screen and starts on for narrow windows. Copying or downloading keeps the original source.
+
+Choose **Playground only** to filter calls available in the browser. **Run here** runs the printed program with its sample inputs and shows the result below the code.
+
+Choose **Playground** to edit the whole program, including project files when needed. Live examples open there so you can interact with the canvas. **Run** tries your changes. **Reset** restores the original example. [Browser limits](playground.md#understand-the-browser-target) explain how the worker handles input, files and time.
+
+**Playground output** shows what the unmodified program prints with no arguments or input. Try the [sequence example](api/seq.md#compare-runs-of-three-turns) in the playground and follow the exercise below the editor. Expand **Original output** under the console to compare the scores without losing your edits.
+
+### Build a native program
+
+Download the example as `main.rv` into a scratch directory. If the download is a project, extract its files together. Check the example’s inputs and output paths first. With the compiler on your path, run the following commands.
+
+```sh
+rustv1 build main.rv -o example
+./example
+```
+
+The download includes the imports shown on the call page. Built-ins are available by default. The standard library uses `use std` and the module name. Check the module’s introduction for platform restrictions and any files or tools to prepare.
+
+- [Lantern](api/lantern.md) includes portable vector math as well as drawing and window functions that use an [engine-enabled SDK](lantern.md#build-the-development-sdk). Use that SDK’s `rustv1` for examples marked **Lantern SDK**.
+- [Desktop forms](api/desktop.md) and [document converters](api/document.md) use the [full Linux SDK](toolchain.md#multi-file-applications-and-the-linux-sdk).
+- A [precompiled SDK package](toolchain.md#precompiled-sdk-packages) uses `use sdk` followed by the package name. If a Rust function returns a future, use [`await_rust`](api/core.md#await-a-rust-future) to get its value.
+- The [Rust URL example](api/core.md#adapt-a-rust-library-call) includes a [Cargo manifest](toolchain.md#importing-a-cargo-dependency) and lockfile. Keep them beside `main.rv`. This import requires Cargo and the dependencies listed in the manifest.
+
+### Verify a compressed archive
+
+Download the [`archive.create` example](index.html#api/archive.create) into an empty directory and build it as shown above. Run it there. It prints `Published notes.tar.zst` after `archive.finish` replaces the destination. With a `tar` that supports Zstandard, list the members and print the greeting without extracting any files.
+
+```sh
+tar -tf out/notes.tar.zst
+tar -xOf out/notes.tar.zst notes/hello.txt
+```
+
+```text
+notes/hello.txt
+latest
+Hello, RustV!
+```
+
+Run `tar -tvf out/notes.tar.zst` to see where the link points. The path `out/notes.tar.zst` names the archive on disk. Inside it, `latest` and `notes/hello.txt` are both relative to the archive root.
+
+To try a failing export, change the member name in `archive.file` to `"../hello.txt"`, rebuild and run again. The writer rejects the parent directory and closes. The `?` returns the error before `archive.finish` can publish the new file. List the archive again to confirm that the previous two members are still there.
+
+### Build a native library
+
+The [native buffer examples](api/native.md) export functions for a host. Save one example as `main.rv` and generate the header and static library from the same file.
+
+```sh
+rustv1 emit-header main.rv -o example.h
+rustv1 build-lib main.rv -o example.a
+```
+
+Include `example.h` in your C or C++ caller. Link the host with `example.a` and `-lm`. The [native library guide](native.md#borrow-a-byte-buffer) describes the views and writable buffers to pass to the exported function.
+
+### Compile an engine callback
+
+The [engine examples](api/engine.md) contain synchronous functions for a Rust host. Save one as `main.rv` and emit a Rust module.
+
+```sh
+rustv1 emit-sync main.rv -o callback.rs
+```
+
+Include `callback.rs` in the host and compile it with a compatible LanternEngine dependency. The host supplies the entry point and any live canvas or input. See [embedding RustV](embedded.md#existing-rust-or-webassembly-application) for a caller and [drawing into a host frame](embedded.md#draw-into-a-host-frame) for the canvas setup.
+
+## Browse by task
+
+### Language and tasks
+
+- [`core` · Use built-in values and collections](api/core.md)
+- [`error` · Explain failures with error chains](api/error.md)
+- [`grid` · Work with a rectangular grid](api/grid.md)
+- [`history` · Give an edit an undo button](api/history.md)
+- [`log` · Write task diagnostics](api/log.md)
+- [`math` · Calculate with integers and floats](api/math.md)
+- [`option` · Work with optional values](api/option.md)
+- [`random` · Draw random values](api/random.md)
+- [`result` · Handle success and failure](api/result.md)
+- [`seq` · Transform lists in order](api/seq.md)
+- [`task` · Coordinate concurrent work](api/task.md)
+- [`time` · Measure intervals and format timestamps](api/time.md)
+- [`tween` · Animate a value or sample a curve](api/tween.md)
+
+### Text and data
+
+- [`bytes` · Inspect and slice binary data](api/bytes.md)
+- [`csv` · Read, write and index CSV records](api/csv.md)
+- [`editing` · Edit a line of text](api/editing.md)
+- [`encoding` · Convert text, bytes and digests](api/encoding.md)
+- [`hash` · Compute BLAKE3 hashes and file checksums](api/hash.md)
+- [`ids` · Work with sortable and short identifiers](api/ids.md)
+- [`json` · Parse, query and serialize JSON](api/json.md)
+- [`parquet` · Export typed Parquet files](api/parquet.md)
+- [`regex` · Find and replace patterns](api/regex.md)
+- [`sqlite` · Query a read-only database snapshot](api/sqlite.md)
+- [`stats` · Summarize measurements and count values](api/stats.md)
+- [`syntax` · Inspect source code with syntax trees](api/syntax.md)
+- [`text` · Search and format Unicode text](api/text.md)
+- [`toml` · Read and edit TOML configuration](api/toml.md)
+- [`uuid` · Generate, parse and inspect UUIDs](api/uuid.md)
+- [`xml` · Read XML elements and events](api/xml.md)
+
+### Files and commands
+
+- [`archive` · Write compressed tar archives](api/archive.md)
+- [`cli` · Build and test a command-line interface](api/cli.md)
+- [`docopt` · Parse command lines from a usage string](api/docopt.md)
+- [`env` · Read the process environment](api/env.md)
+- [`fs` · Work with paths and files](api/fs.md)
+- [`glob` · Match and discover paths](api/glob.md)
+- [`io` · Stream files, terminal input and local messages](api/io.md)
+- [`process` · Run programs and communicate with children](api/process.md)
+- [`terminal` · Adapt output to the terminal](api/terminal.md)
+
+### Network and repositories
+
+- [`git` · Inspect and synchronize Git repositories](api/git.md)
+- [`http` · HTTP clients and local servers](api/http.md)
+- [`lfs` · Update a Git LFS checkout](api/lfs.md)
+- [`local_http` · Serve a page on loopback](api/local_http.md)
+- [`url` · Parse and resolve URLs](api/url.md)
+
+### Graphics and sound
+
+- [`audio` · Play a WAV file](api/audio.md)
+- [`color` · Build, compare and display palettes](api/color.md)
+- [`engine` · Draw and handle input in a LanternEngine host](api/engine.md)
+- [`geo` · Move a map and find a tile](api/geo.md)
+- [`lantern` · Draw frames and build interactive programs](api/lantern.md)
+- [`music` · Write and transpose a melody](api/music.md)
+- [`pcm` · Process audio samples](api/pcm.md)
+- [`qr` · Create and scan QR codes](api/qr.md)
+- [`raster` · Decode, edit and encode images](api/raster.md)
+- [`resample` · Sample pixels and numeric signals](api/resample.md)
+- [`sdl` · Transform pixels, audio and byte buffers](api/sdl.md)
+- [`wav` · Read and encode PCM audio](api/wav.md)
+
+### System integration
+
+- [`desktop` · Render and control a desktop form](api/desktop.md)
+- [`document` · Extract text from documents](api/document.md)
+- [`host_metrics` · Read memory and CPU counters](api/host_metrics.md)
+- [`native` · Borrow byte buffers from a host](api/native.md)
+- [`service` · Manage a Linux user timer](api/service.md)
+- [`vault` · Manage named values in a private vault](api/vault.md)

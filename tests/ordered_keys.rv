@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+use std seq;
+
+fn band(int n) -> set<int> { return set_from([1, n % 3]); }
+fn key(int n) -> option<list<i64>> {
+    if n == 0 { return none(); }
+    return some([-1i64, 2i64]);
+}
+
+fn main() -> result<unit> {
+    let mut positions = map<list<int>, text>();
+    put(positions, [2], "two");
+    put(positions, [1, 3], "middle");
+    put(positions, [1], "one");
+    let original = positions;
+    let view = map_iter_values(positions);
+    let mut k = [1, 3];
+    if map_set(positions, k, "changed") != some("middle") { return err("replace"); }
+    push(k, 8);
+    if map_get_before(positions, k) != some("changed") ||
+       map_get_before(positions, [1, 3]) != some("one") ||
+       map_get_before(positions, [1]) != none() { return err("predecessor"); }
+    if map_take(positions, [1, 3]) != some("changed") || map_take(positions, [1, 3]) != none() {
+        return err("remove by value");
+    }
+    let mut seen = list<text>();
+    for value in view { push(seen, value); }
+    if seen != ["one", "middle", "two"] || map_keys(positions) != [[1], [2]] { return err("snapshot"); }
+    put(positions, [1, 3], "middle");
+    if positions != original { return err("map value equality"); }
+
+    let groups = seq.group_by([5, 3, 2, 1, 6], band);
+    if map_get(groups, set_from([2, 1, 2])) != some([5, 2]) || map_len(groups) != 3 {
+        return err("group by a set");
+    }
+    let counts = seq.count_by([1, 0, 3], key);
+    if map_values(counts) != [1, 2] ||
+       map_get(counts, some([-1i64, 2i64])) != some(2) { return err("count by a nested key"); }
+    let mut octets = map<bytes, bool>();
+    put(octets, b"\x41", true);
+    if !map_contains(octets, hex"41") { return err("byte key"); }
+
+    // Complex keys are ordered RustV values. Only some keys have a JSON
+    // object name. Rejections must be recoverable results in both runtimes.
+    if let ok(_) = json.encode_record(positions) { return err("JSON list key"); }
+    if let ok(_) = json.value(groups) { return err("JSON set key"); }
+    let mut labels = map<option<int>, int>();
+    put(labels, some(7), 4);
+    if json.encode_record(labels)? != "{\"7\":4}" { return err("JSON option key"); }
+    put(labels, none(), 3);
+    if let ok(_) = json.encode_record_pretty(labels) { return err("JSON none key"); }
+    let mut files = map<path, int>();
+    put(files, path("report"), 2);
+    if json.encode_record(files)? != "{\"report\":2}" { return err("path key"); }
+    // Native paths compare component by component, without following links.
+    let original_path = path("a//./b/");
+    let shorter = path("a/b");
+    if original_path != shorter || path("./a") == path("a") ||
+       path("a/../b") == path("b") || path_text(original_path)? != "a//./b/" {
+        return err("path components or spelling");
+    }
+    if map_set(files, original_path, 1) != none() || map_set(files, shorter, 3) != some(1) ||
+       map_get(files, path("a//b")) != some(3) || map_len(files) != 2 ||
+       path_text(map_keys(files)[0])? != "a//./b/" {
+        return err("equivalent path keys");
+    }
+    let paths = set_from([original_path, path("a!"), path("."), path("/"), path("../x"),
+                          path(""), path("a"), shorter, path("!"), path("./a")]);
+    if set_values(paths) != seq.map(["", "/", ".", "./a", "../x", "!", "a", "a/b", "a!"], path) {
+        return err("path order");
+    }
+    let file_counts = seq.count_by(["a/b", "a//b", "./a/b"], path);
+    if seq.try_map(seq.unique([original_path, shorter]), path_text)? != ["a//./b/"] ||
+       map_get(file_counts, original_path) != some(2) || map_get(file_counts, path("./a/b")) != some(1) {
+        return err("deduplicate and count paths");
+    }
+    return ok(());
+}

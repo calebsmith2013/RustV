@@ -1,0 +1,44 @@
+enum Field { Value(text), Missing }
+struct Pair(int index, text label);
+
+fn once(text value) -> option<text> {
+    print("read");
+    return some(value);
+}
+
+fn finish() {
+    sleep(1);
+    print("joined");
+}
+
+fn main() -> result<int> {
+    spawn finish();
+    let some(arg) = list_get(args(), 0) else { return ok(7); };
+    let some(name) = once(path_text(arg)?) else { return err("empty"); };
+    let Field::Value(value) = Field::Value(name) else { return err("missing"); };
+    let ok(number) = parse_int(value) else { return err("expected a number"); };
+    let mut total = 0;
+    for item in [some(1), none(), some(2)] {
+        let some(part) = item else { continue; };
+        total += part;
+    }
+    let pair = Pair(total, value);
+    let label = match pair.label {
+        "0" { "zero" }
+        "1(2" { "punctuation" }
+        "1{2" { "other punctuation" }
+        _ { "many" }
+    };
+    print(label);
+    match total == 3 {
+        true { print("counted"); }
+        false { return err("count failed"); }
+    }
+    return ok(match number {
+        0x1 { 11 }
+        0b10 { 12 }
+        0o3 { 13 }
+        18446744073709551615 { 25 }
+        _ { 0 }
+    });
+}

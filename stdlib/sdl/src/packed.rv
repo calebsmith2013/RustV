@@ -1,0 +1,97 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+
+// SDL_CalculateBlitN handles formats with at most eight bits per
+// component after SDL has routed indexed sources and wide colors away.
+// SDL sends non-keyed one-byte targets through the palette-aware path.
+export fn sdl_packed_mode(int bits, int flags) -> bool {
+    let mode = flags & ~0x7000;
+    return bits >= 8 && (mode == 1024 || (mode == 0 && bits > 8));
+}
+
+// Narrow 8888 rows to two or three bytes. A keyed, four-byte copy
+// leaves the destination word intact when the callback returns none.
+copy struct KeyedExchange(Exchange swap, int mask, int key);
+
+fn keyed_rgb(int word, KeyedExchange op) -> option<int> {
+    if (word & op.mask) == op.key { return none(); }
+    return some(exchange_rgb(word, op.swap));
+}
+
+fn packed_fast(native.View src, SdlRows from, native.View sf, BlitFormat s,
+               native.Buffer dst, SdlRows to, native.View df, BlitFormat d,
+               bool keyed, int mask, int key) -> bool {
+    if s.id & 0xff0f00ff != 0x16060004 { return false; }
+    let short = !keyed && (d.id == 0x15151002 || d.id == 0x15551002);
+    let triple = !keyed && d.bytes == 3;
+    let skip = keyed && d.id & 0xff0f00ff == 0x16060004;
+    if !short && !triple && !skip { return false; }
+    let a = color_shifts(sf);
+    let b = color_shifts(df);
+    if a.r > 24 || a.g > 24 || a.b > 24 || b.r > 24 || b.g > 24 || b.b > 24 || b.a > 24 ||
+       (skip && a.g != b.g) { return false; }
+    let narrow = if d.id == 0x15551002 { ColorShifts(a.b, a.g, a.r, a.a, a.alpha) } else { a };
+    let swap = if a.r == b.r { 0 } else if b.g == 8 { 255 } else { 65280 };
+    let bits = 255 << b.a;
+    let keep = if a.alpha && b.alpha { 0xffffffff } else { 0xffffffff ^ bits };
+    let fill = if b.alpha && !a.alpha { bits } else { 0 };
+    let op = KeyedExchange(Exchange(swap, keep, fill), mask, key);
+    let w = from.plane.width;
+    for y in 0..to.plane.height {
+        let input = native.slice(src, blit_row(from, y), w * 4);
+        let out = native.region(dst, blit_row(to, y), w * d.bytes);
+        if short { native.map_words(input, 4, out, 2, narrow, reduce_rgb); }
+        else if triple { native.map_words(input, 4, out, 3, Repack(a, b, 0), extend_rgb); }
+        else { native.map_words(input, 4, out, 4, op, keyed_rgb); }
+    }
+    return true;
+}
+
+// Shared checks for packed transfers. Validate both complete rectangles
+// before writing, even when a specialized method skips a transparent pixel.
+fn packed_rectangles(int src_size, SdlRows from, native.View sf, BlitFormat s,
+                     int dst_size, SdlRows to, native.View df, BlitFormat d) -> bool {
+    return !s.indexed && !s.ten && !d.ten && s.bytes <= 4 && d.bytes <= 4 &&
+           (s.id & 255) == s.bytes && (d.id & 255) == d.bytes &&
+           native.u8(sf, 4) >= 8 && native.u8(sf, 4) <= 32 &&
+           native.u8(df, 4) >= 8 && native.u8(df, 4) <= 32 &&
+           from.plane.width == to.plane.width && from.plane.height == to.plane.height &&
+           blit_valid(from.plane, s.bytes, src_size) && blit_valid(to.plane, d.bytes, dst_size);
+}
+
+// Match keys in source format. Alpha is ignored for comparison, but
+// preserved on the pixels that do pass when both surfaces have alpha.
+export fn sdl_blit_packed(native.View src, SdlRows from, native.View sf,
+                          native.Buffer dst, SdlRows to, native.View df,
+                          SdlCopy op, bool simd) -> bool {
+    if native.length(sf) < 32 || native.length(df) < 32 ||
+       !sdl_packed_mode(native.u8(df, 4), op.flags) { return false; }
+    let s = blit_format(sf);
+    let d = blit_format(df);
+    if !packed_rectangles(native.length(src), from, sf, s, native.capacity(dst), to, df, d) {
+        return false;
+    }
+    let keyed = op.flags & 1024 != 0;
+    if !keyed && blit_swizzle(src, from, sf, dst, to, df, simd) { return true; }
+    let keep = keyed && s.id == d.id && s.bytes == 2;
+    let mask = 0xffffffff ^ native.u32(sf, 20);
+    let key = op.key & mask;
+    if packed_fast(src, from, sf, s, dst, to, df, d, keyed, mask, key) { return true; }
+    for y in 0..to.plane.height {
+        let row = blit_row(from, y);
+        let target = blit_row(to, y);
+        for x in 0..to.plane.width {
+            let word = blit_get(src, row + x * s.bytes, s.bytes);
+            if keyed && (word & mask) == key { continue; }
+            let rgba = blit_unpack(sf, s.id, word, false);
+            let pixel = if keep { word } else { blit_pack(df, d.id, rgba, false) };
+            blit_put(dst, target + x * d.bytes, d.bytes, pixel);
+        }
+    }
+    return true;
+}

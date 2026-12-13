@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Build either a compiled Lantern game or an editable playground export.
+//! Only explicit inputs and assets referenced by the program enter the page.
+#[path = "playground_export.rs"]
+mod playground;
+use playground::Playground;
+use super::launch::{option, project_source, starter_controls, Work};
+use super::{bundled_compiler, check_output, compile_sources, Libraries, Result};
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const USAGE: &str = "usage: rustv1 web [--playground] [--controls TEXT] [--replay FILE.json] PROJECT -o GAME.html [-- ARG...] | rustv1 web PROJECT -o GAME.wasm";
+const MODULES: &[&str] = &["bytes", "color", "editing", "encoding", "geo", "grid", "history", "math", "music", "option", "pcm", "random", "raster",
+                           "resample", "result", "sdl", "seq", "text", "tween", "url"];
+const ENTRY: &str = include_str!("../web/entry.rs");
+
+// The seed compiler is dependency-free. Only the Base64 alphabet enters the
+// HTML template, even for arbitrary UTF-8 and program arguments.
+fn encode(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut result = String::with_capacity(data.len().div_ceil(3) * 4);
+    for group in data.chunks(3) {
+        let word = u32::from_be_bytes([
+            0,
+            group[0],
+            *group.get(1).unwrap_or(&0),
+            *group.get(2).unwrap_or(&0),
+        ]);
+        for i in 0..4 {
+            let value = (word >> ((3 - i) * 6)) & 63;
+            result.push(if i <= group.len() {
+                TABLE[value as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    result
+}
+
+fn encoded_text(value: &OsStr) -> Result<String> {
+    Ok(encode(
+        value.to_str().ok_or("web inputs must be UTF-8")?.as_bytes(),
+    ))
+}
+
+struct WebInputs {
+    args: String,
+    hint: Option<String>,
+    replay: Option<String>,
+}
+
+impl WebInputs {
+    fn use_starter_hint(&mut self, source: &str) {
+        if self.hint.is_none() {
+            self.hint = starter_controls(source).map(|text| encode(text.as_bytes()));
+        }
+    }
+
+    // Keep the field order used by the editor for identical standalone pages.
+    fn fields(self, playground: bool) -> Vec<String> {
+        let mut fields = vec![format!("\"args\":[{}]", self.args)];
+        if playground {
+            fields.push("\"stdin\":\"\"".into());
+        }
+        if let Some(hint) = self.hint {
+            fields.push(format!("\"hint\":\"{hint}\""));
+        } else if playground {
+            fields.push("\"hint\":\"\"".into());
+        }
+        if let Some(tape) = self.replay {
+            fields.push(format!("\"replay\":\"{tape}\""));
+        }
+        fields
+    }
+}
+
+fn options(
+    args: &[OsString],
+    controls: Option<OsString>,
+    replay: Option<PathBuf>,
+    output: &Path,
+    playground: bool,
+) -> Result<WebInputs> {
+    let spaces = if playground { args.len().saturating_sub(1) } else { 0 };
+    if args.len() > 256 || args.iter().map(|x| x.len()).sum::<usize>() + spaces > 32 * 1024 {
+        return Err("use at most 256 arguments and 32 KiB of argument text".into());
+    }
+    let mut values = Vec::new();
+    for arg in args {
+        values.push(format!("\"{}\"", encoded_text(arg)?));
+    }
+    let hint = if let Some(value) = controls {
+        if value.len() > 2048 {
+            return Err("use at most 2048 bytes of controls text".into());
+        }
+        Some(encoded_text(&value)?)
+    } else {
+        None
+    };
+    let replay = if let Some(path) = replay {
+        check_output(&path, output)?;
+        const LIMIT: u64 = 2 * 1024 * 1024;
+        let mut data = String::new();
+        fs::File::open(&path)
+            .and_then(|f| f.take(LIMIT + 1).read_to_string(&mut data))
+            .map_err(|e| format!("cannot read replay {}: {e}", path.display()))?;
+        if data.is_empty() || data.len() as u64 > LIMIT {
+            return Err("web replay must contain 1 byte to 2 MiB of JSON".into());
+        }
+        Some(encode(data.as_bytes()))
+    } else {
+        None
+    };
+    Ok(WebInputs { args: values.join(","), hint, replay })
+}
+
+fn flag(prefix: &str, path: &Path) -> OsString {
+    let mut arg = OsString::from(prefix);
+    arg.push(path);
+    arg
+}
+
+fn compile(
+    sources: &[PathBuf],
+    target: &Path,
+    backend: &Path,
+    work: &Work,
+    out: &Path,
+    options: &mut WebInputs,
+) -> Result<Vec<u8>> {
+    let mut libraries = Libraries {
+        origins: super::diagnostics::Sources::enabled(),
+        ..Default::default()
+    };
+    let mut code = String::from(ENTRY);
+    code.push_str("\nmod application {\n#![forbid(unsafe_code)]\nuse rustv_web as rustv_modules;\nuse rustv_web::prelude::*;\nuse rustv_web::lantern;\n");
+    let inputs = sources.iter().map(|file| {
+        let input = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        Ok((file.as_path(), input))
+    }).collect::<Result<Vec<_>>>()?;
+    code.push_str(&compile_sources(&inputs, &mut libraries)?);
+    libraries.assets.check_output(out)?;
+    libraries.assets.append(&mut code, false);
+    code.push_str("\n}\n");
+    if libraries.external
+        || !libraries.packages.is_empty()
+        || libraries
+            .standard
+            .iter()
+            .any(|module| !MODULES.contains(&module.as_str()))
+    {
+        return Err(format!(
+            "web builds support use lantern and these standard modules: {}",
+            MODULES.join(", ")
+        ));
+    }
+    if !libraries.lantern || !(libraries.game_loop || libraries.canvas) {
+        return Err("web builds need use lantern and a call to lantern.frame, lantern.sketch or lantern.run".into());
+    }
+    if options.replay.is_some() && !libraries.game_loop {
+        return Err("a still drawing has no input to replay".into());
+    }
+    if let [(_, source)] = inputs.as_slice() {
+        options.use_starter_hint(source);
+    }
+    let input = work.0.join("game.rs");
+    fs::write(&input, &code).map_err(|e| e.to_string())?;
+    let binary = work.0.join("game.wasm");
+    let mut command = if backend.is_dir() {
+        let mut compiler = bundled_compiler(backend)?;
+        compiler.arg(flag("-Clinker=", &backend.join("rustv-linker")));
+        compiler
+    } else {
+        Command::new("rustc")
+    };
+    libraries.assets.stage(&work.0, &mut command)?;
+    let sdk = target.join("lib");
+    let mut map = work.0.as_os_str().to_owned();
+    map.push("=rustv");
+    command
+        .args([
+            "--target=wasm32-unknown-unknown",
+            "--edition=2021",
+            "--crate-name=rustv_game",
+            "--crate-type=cdylib",
+            "-Aunused",
+            "-Anonstandard_style",
+            "-Copt-level=s",
+            "-Cpanic=abort",
+            "-Cstrip=symbols",
+            "-Coverflow-checks=yes",
+            "-Clink-arg=--max-memory=268435456",
+            "-Clink-arg=-zstack-size=4194304",
+        ])
+        .arg("--sysroot")
+        .arg(target.join("sysroot"))
+        .arg("-L")
+        .arg(&sdk)
+        .arg("--extern")
+        .arg(flag("rustv_web=", &sdk.join("librustv_web.rlib")))
+        .arg("--remap-path-prefix")
+        .arg(map)
+        .arg(&input)
+        .arg("-o")
+        .arg(&binary);
+    let success = if let Some(origins) = &mut libraries.origins {
+        origins.compile(&mut command, &code, Some(&input))?
+    } else {
+        command.status().map_err(|e| format!("cannot start WebAssembly backend: {e}"))?.success()
+    };
+    if !success {
+        return Err("web build failed. Check the Lantern web target's supported calls".into());
+    }
+    fs::read(binary).map_err(|e| e.to_string())
+}
+
+pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
+    args.remove(0);
+    let program_args = if let Some(pos) = args.iter().position(|s| s == "--") {
+        let rest = args.split_off(pos + 1);
+        args.pop();
+        rest
+    } else {
+        vec![]
+    };
+    let out = PathBuf::from(option(&mut args, "-o")?.ok_or(USAGE)?);
+    let raw = match out.extension().and_then(OsStr::to_str) {
+        Some("wasm") => true,
+        Some("html") => false,
+        _ => return Err(USAGE.into()),
+    };
+    let controls = option(&mut args, "--controls")?;
+    let replay = option(&mut args, "--replay")?.map(PathBuf::from);
+    let playground = if let Some(i) = args.iter().position(|s| s == "--playground") {
+        args.remove(i);
+        if args.iter().any(|s| s == "--playground") {
+            return Err("duplicate --playground".into());
+        }
+        if raw {
+            return Err("--playground writes a standalone .html file".into());
+        }
+        true
+    } else {
+        false
+    };
+    if raw && (controls.is_some() || replay.is_some() || !program_args.is_empty()) {
+        return Err("use HTML output to embed arguments, controls or a replay".into());
+    }
+    if out.symlink_metadata().is_ok_and(|p| !p.is_file()) {
+        return Err("web output must be a regular file".into());
+    }
+    project_source(&mut args);
+    let mut sources: Vec<_> = args.into_iter().map(PathBuf::from).collect();
+    if sources.is_empty() {
+        return Err(USAGE.into());
+    }
+    sources.sort_by(|a, b| a.file_name().cmp(&b.file_name()).then_with(|| a.cmp(b)));
+    for file in &sources {
+        check_output(file, &out)?;
+        if file.extension().is_none_or(|s| s != "rv") {
+            return Err(USAGE.into());
+        }
+    }
+    let sdk = std::env::current_exe().map_err(|e| e.to_string())?;
+    if playground {
+        if sources.len() != 1 {
+            return Err("--playground needs one .rv file or a directory with main.rv".into());
+        }
+        let options = options(&program_args, controls, replay, &out, true)?;
+        return Playground::new(&sdk, sources.remove(0), out, options).map(Some);
+    }
+    let target = sdk.with_file_name("lantern-web");
+    if !target.join("lib/librustv_web.rlib").is_file() {
+        return Err(
+            "web builds require the Lantern Web SDK. Build it with make compiler-lantern-web or use --playground with the offline manual"
+                .into(),
+        );
+    }
+    let mut extras = options(&program_args, controls, replay, &out, false)?;
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let staging = Work::new(parent)?;
+    let wasm = compile(&sources, &target, &sdk.with_file_name("backend"), &staging, &out, &mut extras)?;
+    let file = staging.0.join("output");
+    let mut result = fs::File::create(&file).map_err(|e| e.to_string())?;
+    if raw {
+        result.write_all(&wasm)
+    } else {
+        let page = fs::read_to_string(target.join("player.html"))
+            .map_err(|e| format!("cannot load Lantern player: {e}"))?;
+        if page.matches("@@PROGRAM@@").count() != 1 || page.matches("@@OPTIONS@@").count() != 1 {
+            return Err("incomplete Lantern player template".into());
+        }
+        let page = page
+            .replace("@@PROGRAM@@", &encode(&wasm))
+            .replace("@@OPTIONS@@", &format!("{{{}}}", extras.fields(false).join(",")));
+        result.write_all(page.as_bytes())
+    }
+    .map_err(|e| e.to_string())?;
+    drop(result);
+    fs::rename(&file, &out).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+    println!("Built {} ({} WebAssembly bytes)", out.display(), wasm.len());
+    Ok(None)
+}

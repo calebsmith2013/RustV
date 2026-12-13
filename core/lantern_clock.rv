@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep a calendar day and an hour separately. Adding a frame to a large
+// absolute timestamp would eventually stop changing the time of day.
+use std math;
+
+copy struct WorldClockConfig(f32 real_seconds_per_day, f32 start_hour,
+                             f32 sunrise_hour, f32 sunset_hour, f32 twilight_hours);
+copy struct WorldClock(WorldClockConfig config, int day_index, f64 hour);
+copy enum DayPhase { Dawn, Day, Dusk, Night }
+copy struct DayCycleSample(int day_index, f32 hour, f32 day_fraction,
+                           DayPhase phase, f32 daylight, f32 night, f32 twilight);
+
+fn clock_defaults() -> WorldClockConfig {
+    return WorldClockConfig(1440.0, 8.0, 6.0, 18.0, 1.5);
+}
+
+fn clock_hour(f32 value) -> f32 {
+    if !math.finite(value) { return 0.0; }
+    let last = math.from_bits(math.bits(24.0) - 1);
+    return math.min(math.rem_euclid(value, 24.0), last);
+}
+
+fn world_clock(WorldClockConfig input) -> WorldClock {
+    let fallback = clock_defaults();
+    let mut c = input;
+    if !math.finite(c.real_seconds_per_day) || c.real_seconds_per_day < 0.001 {
+        c.real_seconds_per_day = fallback.real_seconds_per_day;
+    }
+    c.start_hour = if math.finite(c.start_hour) { clock_hour(c.start_hour) } else { fallback.start_hour };
+    c.sunrise_hour = if math.finite(c.sunrise_hour) { clock_hour(c.sunrise_hour) } else { fallback.sunrise_hour };
+    c.sunset_hour = if math.finite(c.sunset_hour) { clock_hour(c.sunset_hour) } else { fallback.sunset_hour };
+    if math.rem_euclid(c.sunset_hour - c.sunrise_hour, 24.0) <= math.from_bits(0x34000000) {
+        c.sunrise_hour = fallback.sunrise_hour;
+        c.sunset_hour = fallback.sunset_hour;
+    }
+    let light = math.rem_euclid(c.sunset_hour - c.sunrise_hour, 24.0);
+    let limit = math.min(light, 24.0 - light);
+    let twilight = if math.finite(c.twilight_hours) { c.twilight_hours } else { fallback.twilight_hours };
+    c.twilight_hours = clamp(twilight, 0.0, limit);
+    return WorldClock(c, 0, math.widen(c.start_hour));
+}
+
+fn clock_position(WorldClock clock, int day, f64 hour) -> WorldClock {
+    if !math.finite64(hour) { return clock; }
+    let wrapped = math.rem_euclid64(hour, 24.0f64);
+    let last = math.from_bits64(math.bits64(24.0f64) - 1);
+    return WorldClock(clock.config, day, if wrapped >= 24.0f64 { last } else { wrapped });
+}
+
+fn clock_advance(WorldClock clock, f32 seconds) -> WorldClock {
+    let period = clock.config.real_seconds_per_day;
+    if !math.finite(seconds) || seconds <= 0.0 || !math.finite(period) || period < 0.001 {
+        return clock;
+    }
+    let change = math.widen(seconds) * 24.0f64 / math.widen(period);
+    let days = option_unwrap_or(math.floor_int(change / 24.0f64), ~0);
+    let mut day = option_unwrap_or(math.checked_add(clock.day_index, days), ~0);
+    let mut h = clock.hour + math.rem_euclid64(change, 24.0f64);
+    if h >= 24.0f64 {
+        h -= 24.0f64;
+        day = option_unwrap_or(math.checked_add(day, 1), ~0);
+    }
+    return WorldClock(clock.config, day, h);
+}
+
+fn clock_restore(WorldClock clock, f64 elapsed_days) -> WorldClock {
+    if !math.finite64(elapsed_days) || elapsed_days < 0.0f64 { return clock; }
+    let day = option_unwrap_or(math.floor_int(elapsed_days), ~0);
+    let fraction = elapsed_days - math.floor64(elapsed_days);
+    return WorldClock(clock.config, day, fraction * 24.0f64);
+}
+
+fn clock_elapsed(WorldClock clock) -> f64 {
+    let day = math.real(clock.day_index);
+    let elapsed = day + clock.hour / 24.0f64;
+    if day + 1.0f64 > day && elapsed == day + 1.0f64 {
+        return math.from_bits64(math.bits64(elapsed) - 1);
+    }
+    return elapsed;
+}
+
+fn day_cycle(WorldClock clock) -> DayCycleSample {
+    let hour = math.min(math.narrow(clock.hour), math.from_bits(math.bits(24.0) - 1));
+    let c = clock.config;
+    let half = c.twilight_hours * 0.5;
+    let dawn = math.rem_euclid(hour - c.sunrise_hour + 12.0, 24.0) - 12.0;
+    let dusk = math.rem_euclid(hour - c.sunset_hour + 12.0, 24.0) - 12.0;
+    let smooth = c.twilight_hours > math.from_bits(0x34000000);
+    if smooth && (math.abs(dawn) <= half || math.abs(dusk) <= half) {
+        let rising = math.abs(dawn) <= half;
+        let offset = if rising { dawn } else { dusk };
+        let t = clamp((offset + half) / c.twilight_hours, 0.0, 1.0);
+        let amount = t * t * (3.0 - 2.0 * t);
+        let centered = 1.0 - math.abs(t * 2.0 - 1.0);
+        let twilight = centered * centered * (3.0 - 2.0 * centered);
+        let daylight = if rising { amount } else { 1.0 - amount };
+        let phase = if rising { DayPhase::Dawn } else { DayPhase::Dusk };
+        return DayCycleSample(clock.day_index, hour, hour / 24.0, phase,
+                              daylight, 1.0 - daylight, twilight);
+    }
+    let start = if smooth { clock_hour(c.sunrise_hour + half) } else { c.sunrise_hour };
+    let end = if smooth { clock_hour(c.sunset_hour - half) } else { c.sunset_hour };
+    let lit = math.rem_euclid(hour - start, 24.0) < math.rem_euclid(end - start, 24.0);
+    let phase = if lit { DayPhase::Day } else { DayPhase::Night };
+    let daylight = if lit { 1.0 } else { 0.0 };
+    return DayCycleSample(clock.day_index, hour, hour / 24.0, phase,
+                          daylight, 1.0 - daylight, 0.0);
+}

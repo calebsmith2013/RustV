@@ -1,0 +1,144 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// SDL integer rectangles have exclusive right and bottom edges. Widen all
+// intermediate arithmetic beyond the signed 32-bit SDL storage.
+copy struct SdlRect(i64 x, i64 y, i64 w, i64 h);
+copy struct SdlBounds(bool found, SdlRect value);
+copy struct SdlLine(bool hit, i64 x1, i64 y1, i64 x2, i64 y2);
+
+fn low_i(i64 a, i64 b) -> i64 { return if b < a { b } else { a }; }
+fn high_i(i64 a, i64 b) -> i64 { return if b > a { b } else { a }; }
+
+export fn sdl_rect_safe(SdlRect r) -> bool {
+    return r.x > -1073741824i64 && r.x < 1073741823i64 &&
+           r.y > -1073741824i64 && r.y < 1073741823i64 &&
+           r.w < 1073741823i64 && r.h < 1073741823i64;
+}
+
+fn empty_i(SdlRect r) -> bool { return r.w <= 0i64 || r.h <= 0i64; }
+
+export fn sdl_rect_intersection(SdlRect a, SdlRect b) -> SdlBounds {
+    let x = high_i(a.x, b.x);
+    let y = high_i(a.y, b.y);
+    let w = low_i(a.x + a.w, b.x + b.w) - x;
+    let h = low_i(a.y + a.h, b.y + b.h) - y;
+    return SdlBounds(w > 0i64 && h > 0i64, SdlRect(x, y, w, h));
+}
+
+export fn sdl_rect_overlaps(SdlRect a, SdlRect b) -> bool {
+    return sdl_rect_intersection(a, b).found;
+}
+
+export fn sdl_rect_union(SdlRect a, SdlRect b) -> SdlRect {
+    if empty_i(a) {
+        if empty_i(b) { return SdlRect(0i64, 0i64, 0i64, 0i64); }
+        return b;
+    }
+    if empty_i(b) { return a; }
+    let x = low_i(a.x, b.x);
+    let y = low_i(a.y, b.y);
+    return SdlRect(x, y, high_i(a.x + a.w, b.x + b.w) - x,
+                         high_i(a.y + a.h, b.y + b.h) - y);
+}
+
+export fn sdl_rect_points(native.View points, bool clipped, SdlRect clip, bool measure) -> SdlBounds {
+    let mut found = false;
+    let mut left = 0i64;
+    let mut top = 0i64;
+    let mut right = 0i64;
+    let mut bottom = 0i64;
+    let blank = SdlRect(0i64, 0i64, 0i64, 0i64);
+    if clipped && empty_i(clip) { return SdlBounds(false, blank); }
+    for i in 0..native.length(points) / 8 {
+        let x = native.i32(points, i * 8);
+        let y = native.i32(points, i * 8 + 4);
+        if clipped && (x < clip.x || x >= clip.x + clip.w ||
+                       y < clip.y || y >= clip.y + clip.h) { continue; }
+        if !measure { return SdlBounds(true, blank); }
+        if !found {
+            left = x;
+            right = x;
+            top = y;
+            bottom = y;
+            found = true;
+        } else {
+            left = low_i(left, x);
+            right = high_i(right, x);
+            top = low_i(top, y);
+            bottom = high_i(bottom, y);
+        }
+    }
+    return SdlBounds(found, SdlRect(left, top, right - left + 1i64, bottom - top + 1i64));
+}
+
+// Software display updates can consolidate a set of dirty rectangles into
+// one horizontal strip. Read only the y and height components of each row.
+export fn sdl_span(native.View rects, i64 width, i64 height) -> SdlBounds {
+    let mut first = height;
+    let mut end = 0i64;
+    for i in 0..native.length(rects) / 16 {
+        let y = native.i32(rects, i * 16 + 4);
+        let h = native.i32(rects, i * 16 + 12);
+        first = low_i(first, high_i(0i64, y));
+        end = high_i(end, low_i(height, y + h));
+    }
+    return SdlBounds(end > first, SdlRect(0i64, first, width, end - first));
+}
+
+fn sides_i(SdlRect r, i64 x, i64 y) -> int {
+    let vert = if y < r.y { 2 } else { if y >= r.y + r.h { 1 } else { 0 } };
+    let horiz = if x < r.x { 4 } else { if x >= r.x + r.w { 8 } else { 0 } };
+    return vert | horiz;
+}
+
+// A signed 32-bit endpoint difference can be as large as 2^32 - 1.
+// The unsigned product fits in 64 bits. Divide before restoring the sign
+// to retain truncation toward zero without overflowing a signed product.
+fn step_i(i64 delta, i64 part, i64 distance) -> i64 {
+    let product = math.magnitude(delta) * math.magnitude(part);
+    let extent = option_unwrap_or(to_i64(product / math.magnitude(distance)), 0i64);
+    let minus = (delta < 0i64) != (part < 0i64);
+    return if minus != (distance < 0i64) { -extent } else { extent };
+}
+
+export fn sdl_rect_line(SdlRect r, i64 ax, i64 ay, i64 bx, i64 by) -> SdlLine {
+    let miss = SdlLine(false, ax, ay, bx, by);
+    if empty_i(r) { return miss; }
+    let mut x1 = ax;
+    let mut y1 = ay;
+    let mut x2 = bx;
+    let mut y2 = by;
+    // Cohen-Sutherland. Each step removes at least one outside edge.
+    for pass in 0..9 {
+        let a = sides_i(r, x1, y1);
+        let b = sides_i(r, x2, y2);
+        if (a | b) == 0 { return SdlLine(true, x1, y1, x2, y2); }
+        if (a & b) != 0 { return miss; }
+        let side = if a != 0 { a } else { b };
+        let mut x = 0i64;
+        let mut y = 0i64;
+        if (side & 3) != 0 {
+            if y1 == y2 { return miss; }
+            y = if (side & 2) != 0 { r.y } else { r.y + r.h - 1i64 };
+            x = x1 + step_i(x2 - x1, y - y1, y2 - y1);
+        } else {
+            if x1 == x2 { return miss; }
+            x = if (side & 4) != 0 { r.x } else { r.x + r.w - 1i64 };
+            y = y1 + step_i(y2 - y1, x - x1, x2 - x1);
+        }
+        if a != 0 {
+            x1 = x;
+            y1 = y;
+        } else {
+            x2 = x;
+            y2 = y;
+        }
+    }
+    return miss;
+}

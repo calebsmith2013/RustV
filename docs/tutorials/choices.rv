@@ -1,0 +1,7 @@
+fn ticket(int age) -> text {
+    return if age < 12 { "child" } else { "adult" };
+}
+
+fn main() {
+    print(ticket(14));
+}

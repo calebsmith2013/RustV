@@ -1,0 +1,178 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+
+// Source codes are the RIFF format tags. format is the SDL output format.
+// The frame count is per channel. All sizes and offsets are in bytes.
+copy struct SdlWave(int error, int format, int channels, int rate,
+                    int frames, int size, int offset, int source,
+                    int encoding, int bits, int block, int per, int coefficients);
+
+fn wave_error(int code) -> SdlWave {
+    return SdlWave(code, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+}
+
+export fn sdl_wave_message(int code) -> native.View {
+    if code == 1 { return b"Invalid WAVE stream range"; }
+    if code == 2 { return b"Could not read a RIFF/WAVE header"; }
+    if code == 3 { return b"Unexpected end of WAVE file"; }
+    if code == 4 { return b"Chunk count in WAVE file exceeds limit"; }
+    if code == 5 { return b"fmt chunk after data chunk in WAVE file"; }
+    if code == 6 { return b"RIFF size truncates chunk"; }
+    if code == 7 { return b"Missing fmt chunk in WAVE file"; }
+    if code == 8 { return b"Missing data chunk in WAVE file"; }
+    if code == 9 { return b"Invalid or truncated WAVE format header"; }
+    if code == 10 { return b"Invalid number of WAVE channels"; }
+    if code == 11 { return b"Invalid WAVE sample rate"; }
+    if code == 12 { return b"Invalid or missing WAVE fact chunk"; }
+    if code == 13 { return b"Unsupported WAVE encoding"; }
+    if code == 14 { return b"Unsupported WAVE bits per sample"; }
+    if code == 15 { return b"Unsupported WAVE block alignment"; }
+    if code == 16 { return b"Truncated WAVE frame or block"; }
+    if code == 17 { return b"Too many sample frames in WAVE fact chunk"; }
+    if code == 18 { return b"Invalid ADPCM samples per block"; }
+    if code == 19 { return b"Missing or invalid MS ADPCM coefficients"; }
+    if code == 20 { return b"WAVE output exceeds the supported size"; }
+    if code == 21 { return b"Invalid MS ADPCM coefficient index"; }
+    if code == 22 { return b"WAVE output buffer has the wrong size"; }
+    if code == 23 { return b"Duplicate WAVE format or sample data"; }
+    if code == 24 { return b"Lantern needs a mono or stereo WAVE clip"; }
+    if code == 25 { return b"WAVE sample rate must be from 8000 to 192000 Hz"; }
+    if code == 26 { return b"WAVE contains no audio frames"; }
+    if code == 27 { return b"WAVE contains a non-finite sample"; }
+    return b"Invalid WAVE data";
+}
+
+// IMA blocks start with one seed sample per channel, followed by groups
+// of four bytes per channel. Only complete multichannel frames count.
+fn wave_ima_frames(int bytes, int channels) -> int {
+    let group = 4 * channels;
+    if bytes < group { return 0; }
+    let left = bytes - group;
+    let tail = left % group;
+    let extra = if tail > group - 4 { (tail % 4) * 2 } else { 0 };
+    return 1 + left / group * 8 + extra;
+}
+
+fn wave_adpcm(mut SdlWave w, native.View fmt, bool extended, int ext) -> SdlWave {
+    if w.bits != 4 { return wave_error(14); }
+    let mut capacity = 0;
+    if w.encoding == 2 {
+        if extended { return wave_error(13); }
+        if w.channels > 2 { return wave_error(10); }
+        if w.block < w.channels * 7 { return wave_error(15); }
+        if native.length(fmt) < 22 { return wave_error(9); }
+        w.per = wave16(fmt, 18);
+        let count = wave16(fmt, 20);
+        w.coefficients = if count > 256 { 256 } else { count };
+        if w.coefficients < 7 || ext < 4 + w.coefficients * 4 ||
+           native.length(fmt) < 22 + w.coefficients * 4 { return wave_error(19); }
+        // Seven required pairs of signed little-endian coefficients.
+        if !native.equal(native.slice(fmt, 22, 28),
+                         hex"00010000000200ff00000000c0004000f0000000cc0130ff880118ff") {
+            return wave_error(19);
+        }
+        capacity = 2 + (w.block - 7 * w.channels) * 2 / w.channels;
+        if w.per == 1 { return wave_error(18); }
+    } else {
+        if w.block < w.channels * 4 || w.block % 4 != 0 { return wave_error(15); }
+        if native.length(fmt) >= 20 && ext >= 2 { w.per = wave16(fmt, 18); }
+        capacity = wave_ima_frames(w.block, w.channels);
+    }
+    if w.per == 0 { w.per = capacity; }
+    if w.per > capacity { return wave_error(18); }
+    return w;
+}
+
+fn wave_format(native.View fmt) -> SdlWave {
+    if native.length(fmt) < 16 { return wave_error(9); }
+    let mut w = wave_error(0);
+    w.encoding = wave16(fmt, 0);
+    w.channels = wave16(fmt, 2);
+    w.rate = wave32(fmt, 4);
+    w.block = wave16(fmt, 12);
+    w.bits = wave16(fmt, 14);
+    let ext = if native.length(fmt) >= 18 { wave16(fmt, 16) } else { 0 };
+    let extended = w.encoding == 0xfffe;
+    if extended {
+        if native.length(fmt) < 40 || ext < 22 { return wave_error(9); }
+        if !native.equal(native.slice(fmt, 26, 14), hex"000000001000800000aa00389b71") {
+            return wave_error(13);
+        }
+        w.encoding = wave16(fmt, 24);
+    }
+    if w.channels == 0 || w.channels > 255 { return wave_error(10); }
+    if w.rate == 0 || w.rate > 0x7fffffff { return wave_error(11); }
+    if w.block == 0 { w.block = 1; }
+    if w.encoding == 1 || w.encoding == 3 {
+        if w.encoding == 3 && w.bits != 32 { return wave_error(14); }
+        if w.bits != 8 && w.bits != 16 && w.bits != 24 && w.bits != 32 { return wave_error(14); }
+        // Require enough input for all lanes, including each third byte
+        // when widening 24-bit samples. Smaller divisors are not frames.
+        if w.block != w.channels * (w.bits / 8) { return wave_error(15); }
+        w.format = if w.encoding == 3 { 0x8120 } else if w.bits == 8 { 8 }
+                   else if w.bits == 16 { 0x8010 } else { 0x8020 };
+        return w;
+    }
+    w.format = if native.little_endian() { 0x8010 } else { 0x9010 };
+    if w.encoding == 6 || w.encoding == 7 {
+        if w.bits != 8 { return wave_error(14); }
+        if w.block != w.channels { return wave_error(15); }
+        return w;
+    }
+    if w.encoding == 2 || w.encoding == 17 { return wave_adpcm(w, fmt, extended, ext); }
+    return wave_error(13);
+}
+
+// Truncate only at a whole frame, never halfway between two channels.
+// The adapter calls this first with the declared size, then with the bytes
+// received for a short read from a stream whose total size is unknown.
+export fn sdl_wave_plan(SdlWaveScan scan, native.View fmt, int available) -> SdlWave {
+    if scan.error != 0 { return wave_error(scan.error); }
+    if scan.phase != 0 || scan.policy > 63 || scan.size > 0xffffffff ||
+       available > scan.size || scan.fmt_size > 1046 || native.length(fmt) > scan.fmt_size {
+        return wave_error(1);
+    }
+    let mut w = wave_format(fmt);
+    if w.error != 0 { return w; }
+    w.offset = scan.data;
+    w.source = available;
+    let trunc = scan.policy & 12;
+    let fact = scan.policy & 48;
+    if fact == 48 && (scan.fact_status > 1 || (w.encoding != 1 && scan.fact_status == 0)) {
+        return wave_error(12);
+    }
+    let tail = available % w.block;
+    if trunc >= 8 && (available != scan.size || tail != 0 || (w.per != 0 && available == 0)) {
+        return wave_error(16);
+    }
+    if w.per == 0 {
+        w.frames = available / w.block;
+    } else {
+        w.frames = available / w.block * w.per;
+        if trunc == 4 && tail != 0 {
+            let mut partial = 0;
+            if w.encoding == 17 {
+                partial = wave_ima_frames(tail, w.channels);
+            } else if tail >= w.channels * 7 {
+                partial = 2 + (tail - 7 * w.channels) * 2 / w.channels;
+            }
+            w.frames += if partial < w.per { partial } else { w.per };
+        }
+    }
+    if scan.fact_status == 1 && fact != 0 && (fact != 32 || scan.fact != 0) {
+        if fact == 48 && scan.fact > w.frames { return wave_error(17); }
+        if scan.fact < w.frames { w.frames = scan.fact; }
+    }
+    w.size = w.frames * w.channels * sample_bytes(w.format);
+    if w.size > 0xffffffff { return wave_error(20); }
+    return w;
+}
+
+export fn sdl_wave_inspect(native.View file, int policy, int limit) -> SdlWave {
+    let scan = wave_scan(file, policy, limit);
+    return sdl_wave_plan(scan, wave_part(file, scan.fmt, scan.fmt_size), scan.size);
+}

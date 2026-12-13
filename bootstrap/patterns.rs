@@ -1,0 +1,797 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Shared pattern syntax and coverage for match, conditional bindings and let-else.
+use super::{integer_value, Binding, Declarations, Fields, Parser, Result, Scope};
+use super::super::constants::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[path = "list_patterns.rs"]
+mod lists;
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Case {
+    Any,
+    Binding(String),
+    Text(String),
+    List(lists::List),
+    Bool(bool),
+    // Inclusive, normalized bounds. i128 holds both the int and i64 domains.
+    Integer {
+        signed: bool,
+        start: i128,
+        end: i128,
+    },
+    Unit(String),
+    Positional(String, Vec<Case>),
+    Named(String, BTreeMap<String, Case>, bool),
+}
+
+impl Case {
+    fn family(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Any | Self::Binding(_) => return None,
+            Self::Text(_) => "text",
+            Self::List(_) => "list",
+            Self::Bool(_) => "bool",
+            Self::Integer { signed: false, .. } => "integer",
+            Self::Integer { signed: true, .. } => "signed",
+            Self::Unit(name) | Self::Positional(name, _) | Self::Named(name, _, _) => {
+                match name.as_str() {
+                    "Result::Ok" | "Result::Err" => "result",
+                    "Option::Some" | "Option::None" => "option",
+                    _ => "named",
+                }
+            }
+        })
+    }
+
+    fn irrefutable(&self) -> bool {
+        match self {
+            Self::Any | Self::Binding(_) => true,
+            Self::List(pattern) => pattern.any_length(),
+            // Qualified records also contain :: in their lowered paths.
+            // Only a variant has the generated ::v_ component.
+            Self::Named(tag, fields, _) if !tag.contains("::v_") => {
+                fields.values().all(Self::irrefutable)
+            }
+            _ => false,
+        }
+    }
+
+    // Aliases, field order and integer spelling cannot affect coverage.
+    fn covers(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Any | Self::Binding(_), _) => true,
+            (Self::List(a), Self::List(b)) => a.covers(b),
+            (
+                Self::Integer {
+                    signed: a,
+                    start,
+                    end,
+                },
+                Self::Integer {
+                    signed: b,
+                    start: lo,
+                    end: hi,
+                },
+            ) => a == b && start <= lo && end >= hi,
+            (Self::Positional(a, fields), Self::Positional(b, rest)) => {
+                a == b
+                    && fields.len() == rest.len()
+                    && fields.iter().zip(rest).all(|(x, y)| x.covers(y))
+            }
+            (Self::Named(a, fields, _), Self::Named(b, rest, _)) => {
+                a == b
+                    && fields
+                        .iter()
+                        .all(|(name, child)| child.covers(rest.get(name).unwrap_or(&Self::Any)))
+            }
+            _ => self == other,
+        }
+    }
+
+    fn render<'a>(&'a self, special: &mut impl FnMut(&'a Case) -> String) -> String {
+        match self {
+            Self::Any => "_".into(),
+            Self::Binding(name) => format!("p_{name}"),
+            Self::Text(_) | Self::List(_) => special(self),
+            Self::Bool(value) => value.to_string(),
+            Self::Integer { signed, start, end } => {
+                let ty = if *signed { "i64" } else { "u64" };
+                if start == end {
+                    format!("{start}{ty}")
+                } else {
+                    format!("{start}{ty}..={end}{ty}")
+                }
+            }
+            Self::Unit(tag) => tag.clone(),
+            Self::Positional(tag, items) => {
+                let parts: Vec<_> = items.iter().map(|item| item.render(special)).collect();
+                format!("{tag}({})", parts.join(", "))
+            }
+            Self::Named(tag, fields, rest) => {
+                let mut parts = Vec::new();
+                for (name, case) in fields {
+                    let field = format!("p_{name}");
+                    let code = case.render(special);
+                    parts.push(if code == field {
+                        field
+                    } else {
+                        format!("{field}: {code}")
+                    });
+                }
+                if *rest {
+                    parts.push("..".into());
+                }
+                format!("{tag} {{ {} }}", parts.join(", "))
+            }
+        }
+    }
+
+    // A top-level String can be matched through as_str. Nested strings
+    // require an equality test before evaluating the caller's guard.
+    fn lower(&self) -> (String, Vec<String>) {
+        if let Self::Text(literal) = self {
+            return (literal.clone(), Vec::new());
+        }
+        let mut tests = Vec::new();
+        let pattern = self.render(&mut |item| {
+            let Self::Text(literal) = item else { unreachable!() };
+            let name = format!("pattern_text_{}", tests.len());
+            tests.push(format!("String::as_str(&{name}) == {literal}"));
+            name
+        });
+        (pattern, tests)
+    }
+
+    fn test(&self, names: &BTreeSet<String>, value: String) -> String {
+        if self.has_list() {
+            let bindings = lists::tuple(names);
+            let test = self.extract(names, "pattern_subject");
+            return format!("Option::Some({bindings}) = ({{ let pattern_subject = &({value}); {test} }})");
+        }
+        let (pattern, tests) = self.lower();
+        if matches!(self, Self::Text(_)) {
+            return format!("{pattern} = String::as_str(&({value}))");
+        }
+        if tests.is_empty() {
+            return format!("{pattern} = ({value})");
+        }
+        let tuple = names
+            .iter()
+            .map(|name| format!("p_{name},"))
+            .collect::<String>();
+        let condition = tests.join(" && ");
+        format!("Option::Some(({tuple})) = (match {value} {{ {pattern} if {condition} => Option::Some(({tuple})), _ => Option::None }})")
+    }
+}
+
+// Record only unconditional coverage. A guard can fail, so a later
+// alternative is free to retry it with bindings from different fields.
+#[derive(Default)]
+struct Coverage {
+    family: Option<&'static str>,
+    complete: bool,
+    booleans: [bool; 2],
+    literals: BTreeSet<String>,
+    lists: Vec<lists::List>,
+    // Disjoint, non-adjacent inclusive intervals, keyed by their lower bound.
+    ranges: BTreeMap<i128, i128>,
+    // Some / None or Ok / Err, with each payload checked independently.
+    branches: [Option<Box<Self>>; 2],
+    named: BTreeMap<String, VariantCoverage>,
+}
+
+#[derive(Default)]
+struct VariantCoverage {
+    // A single payload has the same coverage rules as a top-level value.
+    // Keep the full patterns only when several fields must match together.
+    payload: Option<Box<Coverage>>,
+    patterns: Vec<Case>,
+}
+
+impl VariantCoverage {
+    fn is_empty(&self) -> bool {
+        self.payload.is_none() && self.patterns.is_empty()
+    }
+
+    fn observe(&mut self, case: &Case, guarded: bool) -> Result<()> {
+        if let Case::Positional(_, fields) = case {
+            if let [child] = fields.as_slice() {
+                if !guarded || self.payload.is_some() {
+                    self.payload
+                        .get_or_insert_with(Box::default)
+                        .observe(child, guarded)?;
+                }
+                return Ok(());
+            }
+        }
+        if self.patterns.iter().any(|other| other.covers(case)) {
+            return Err(UNREACHABLE.into());
+        }
+        if !guarded {
+            self.patterns.push(case.clone());
+        }
+        Ok(())
+    }
+}
+
+const UNREACHABLE: &str = "duplicate or unreachable match arm";
+
+impl Coverage {
+    fn range(&mut self, signed: bool, mut start: i128, mut end: i128, guarded: bool) -> Result<()> {
+        if let Some((&lo, &hi)) = self.ranges.range(..=start).next_back() {
+            if hi >= end {
+                return Err(UNREACHABLE.into());
+            }
+            if !guarded && hi + 1 >= start {
+                self.ranges.remove(&lo);
+                start = lo;
+            }
+        }
+        if !guarded {
+            // All source bounds are u64 or i64. The extra bit for the
+            // adjacency test is safe even at the ends of either domain.
+            while let Some((&lo, &hi)) = self.ranges.range(start..=end + 1).next() {
+                self.ranges.remove(&lo);
+                end = end.max(hi);
+            }
+            self.ranges.insert(start, end);
+            self.complete = if signed {
+                start == i128::from(i64::MIN) && end == i128::from(i64::MAX)
+            } else {
+                start == 0 && end == i128::from(u64::MAX)
+            };
+        }
+        Ok(())
+    }
+
+    fn branch(&mut self, index: usize, payload: &Case, guarded: bool) -> Result<()> {
+        let entry = &mut self.branches[index];
+        if !guarded || entry.is_some() {
+            entry
+                .get_or_insert_with(Box::default)
+                .observe(payload, guarded)?;
+            self.complete = self
+                .branches
+                .iter()
+                .all(|b| b.as_ref().is_some_and(|c| c.complete));
+        }
+        Ok(())
+    }
+
+    fn observe(&mut self, case: &Case, guarded: bool) -> Result<()> {
+        if let Some(kind) = case.family() {
+            if self.family.replace(kind).is_some_and(|prior| prior != kind) {
+                return Err("expected a matching literal or variant in this match".into());
+            }
+        }
+        if self.complete {
+            return Err(UNREACHABLE.into());
+        }
+        match case {
+            Case::Any | Case::Binding(_) => self.complete = !guarded,
+            Case::Bool(value) => {
+                let slot = usize::from(*value);
+                if self.booleans[slot] {
+                    return Err(UNREACHABLE.into());
+                }
+                self.booleans[slot] = !guarded;
+                self.complete = self.booleans == [true, true];
+            }
+            Case::Text(text) => {
+                if self.literals.contains(text) {
+                    return Err(UNREACHABLE.into());
+                }
+                if !guarded {
+                    self.literals.insert(text.clone());
+                }
+            }
+            Case::List(pattern) => self.observe_list(pattern, guarded)?,
+            Case::Integer { signed, start, end } => self.range(*signed, *start, *end, guarded)?,
+            Case::Unit(name) if name == "Option::None" => self.branch(1, &Case::Any, guarded)?,
+            Case::Positional(name, fields) if matches!(self.family, Some("option" | "result")) => {
+                self.branch(usize::from(name == "Result::Err"), &fields[0], guarded)?;
+            }
+            Case::Unit(name) | Case::Positional(name, _) | Case::Named(name, _, _) => {
+                self.named
+                    .entry(name.clone())
+                    .or_default()
+                    .observe(case, guarded)?;
+                self.complete = !guarded && case.irrefutable();
+            }
+        }
+        Ok(())
+    }
+
+    fn check_named(&self, declarations: &mut Declarations, pos: usize) -> Result<()> {
+        let mut owner = None;
+        let mut covered = BTreeSet::new();
+        for (tag, cases) in &self.named {
+            let Some(tag) = tag.strip_prefix("rv_") else {
+                continue;
+            };
+            let (name, variant) = tag.split_once("::v_").unwrap_or((tag, ""));
+            if owner.replace(name).is_some_and(|prev| prev != name) {
+                return Err("all patterns in a match must use the same type".into());
+            }
+            if cases.is_empty() || self.complete {
+                continue;
+            }
+            covered.insert(variant.to_owned());
+
+            if let Some(payload) = &cases.payload {
+                payload.check(declarations, pos)?;
+            }
+        }
+        if let Some(name) = owner.filter(|_| !self.complete) {
+            declarations.exhaustive(pos, name, covered);
+        }
+        Ok(())
+    }
+
+    fn check(&self, declarations: &mut Declarations, pos: usize) -> Result<()> {
+        if self.family == Some("named") {
+            if !self.complete && self.named.values().all(VariantCoverage::is_empty) {
+                return Err("match needs an unconditional arm".into());
+            }
+            return self.check_named(declarations, pos);
+        }
+        if self.complete {
+            return Ok(());
+        }
+        match self.family {
+            Some("text") => Err("text matches require a final _ arm".into()),
+            Some("list") => Err("list match has a gap. Add a final _ arm or cover every length".into()),
+            Some("integer" | "signed") => {
+                Err("integer match has a gap. Add a final _ arm or cover every value".into())
+            }
+            Some("bool") => Err("bool matches require both true and false or a final _ arm".into()),
+            Some("option" | "result") => {
+                let [Some(left), Some(right)] = &self.branches else {
+                    return Err("match requires ok/err or some/none arms".into());
+                };
+                left.check(declarations, pos)?;
+                right.check(declarations, pos)
+            }
+            _ => Err("match needs an unconditional arm".into()),
+        }
+    }
+}
+
+fn bind(names: &mut BTreeSet<String>, name: String) -> Result<Case> {
+    if name == "_" {
+        return Ok(Case::Any);
+    }
+    if !names.insert(name.clone()) {
+        return Err(format!("duplicate binding {name}"));
+    }
+    Ok(Case::Binding(name))
+}
+
+fn bind_locals(scope: &mut Scope, names: BTreeSet<String>) -> Result<()> {
+    for name in names {
+        if scope
+            .bindings
+            .insert(name.clone(), Binding::Immutable)
+            .is_some()
+        {
+            return Err(format!("duplicate binding {name}"));
+        }
+    }
+    Ok(())
+}
+
+fn with_names(scope: &Scope, names: &BTreeSet<String>) -> Scope {
+    let mut inner = scope.clone();
+    for name in names {
+        inner.bindings.insert(name.clone(), Binding::Immutable);
+    }
+    inner
+}
+
+struct Arm {
+    choices: Vec<Case>,
+    names: BTreeSet<String>,
+    guard: Option<String>,
+    body: String,
+}
+
+// An or-pattern shares one guard and body. For alternatives that test
+// different nested strings, compute a flag per test on the borrowed input.
+// Pairing each shape with its flag preserves left-to-right retries without
+// copying a (potentially nested) guard or body into every alternative.
+fn lower_match(value: String, arms: Vec<Arm>) -> String {
+    let mut tests = Vec::new();
+    let mut lowered = Vec::new();
+    for arm in arms {
+        let mut patterns = Vec::new();
+        let mut conditions = Vec::new();
+        for choice in &arm.choices {
+            let (pattern, checks) = choice.lower();
+            if arm.choices.len() > 1 && !checks.is_empty() {
+                let test = format!("test_{}", tests.len());
+                let condition = checks.join(" && ");
+                tests.push(format!(
+                    "{test}: matches!(&pattern_value, {pattern} if {condition})"
+                ));
+                patterns.push((choice.render(&mut |_| "_".into()), Some(test)));
+            } else {
+                patterns.push((pattern, None));
+                conditions.extend(checks);
+            }
+        }
+        conditions.extend(arm.guard);
+        lowered.push((patterns, conditions, arm.body));
+    }
+    let mut output = if tests.is_empty() {
+        format!("match {value} {{\n")
+    } else {
+        let fields = (0..tests.len())
+            .map(|n| format!("test_{n}: bool,"))
+            .collect::<String>();
+        let initial = tests.join(", ");
+        format!(
+            "{{ let pattern_value = {value}; struct PatternTests {{ {fields} }}
+            let pattern_tests = PatternTests {{ {initial} }};
+            match (pattern_value, pattern_tests) {{\n"
+        )
+    };
+    for (patterns, conditions, body) in lowered {
+        let choices = patterns
+            .into_iter()
+            .map(|(pattern, test)| match test {
+                Some(name) => format!("({pattern}, PatternTests {{ {name}: true, .. }})"),
+                None if !tests.is_empty() => format!("({pattern}, _)"),
+                None => pattern,
+            })
+            .collect::<Vec<_>>();
+        output.push_str(&choices.join(" | "));
+        if !conditions.is_empty() {
+            output.push_str(" if ");
+            output.push_str(&conditions.join(" && "));
+        }
+        output.push_str(" => ");
+        output.push_str(&body);
+    }
+    output.push_str(if tests.is_empty() { "}\n" } else { "} }\n" });
+    output
+}
+
+impl Parser {
+    fn bound(&mut self, token: String) -> Result<(i128, bool)> {
+        let negative = token == "-";
+        let token = if negative { self.take()? } else { token };
+        match self.declarations.constants.get(&token) {
+            Some(Value::Integer(n, signed)) if !negative => Ok((*n, *signed)),
+            Some(Value::Integer(n, true)) if *n != i128::from(i64::MIN) => Ok((-n, true)),
+            Some(_) => Err(format!("expected an integer bound, got {token}")),
+            None => integer_value(&token, negative),
+        }
+    }
+
+    fn integer_pattern(&mut self, token: String) -> Result<Case> {
+        let (start, signed) = self.bound(token)?;
+        let mut end = start;
+        if self.at_range() {
+            let exclusive = self.take()? == "..";
+            let token = self.take()?;
+            let (last, right_signed) = self.bound(token)?;
+            if signed != right_signed {
+                return Err("range bounds must have the same integer type".into());
+            }
+            end = last - i128::from(exclusive);
+            if end < start {
+                return Err("empty integer range pattern".into());
+            }
+        }
+        Ok(Case::Integer { signed, start, end })
+    }
+
+    fn pattern(&mut self, names: &mut BTreeSet<String>, depth: usize) -> Result<Case> {
+        let token = self.take()?;
+        self.pattern_from(token, names, depth)
+    }
+
+    fn pattern_from(
+        &mut self,
+        token: String,
+        names: &mut BTreeSet<String>,
+        depth: usize,
+    ) -> Result<Case> {
+        if depth > 96 {
+            return Err("pattern nesting exceeds 96 levels".into());
+        }
+        if token == "_" {
+            return Ok(Case::Any);
+        }
+        if token == "[" {
+            return self.list_pattern(names, depth);
+        }
+        if !self.at(":") && !self.at("(") {
+            match self.declarations.constants.get(&token) {
+                Some(Value::Bool(flag)) => return Ok(Case::Bool(*flag)),
+                Some(Value::Text(text)) => return Ok(Case::Text(text.to_string())),
+                Some(Value::Integer(..)) => return self.integer_pattern(token),
+                Some(_) => return Err("floating-point constants cannot be patterns".into()),
+                None => {}
+            }
+        }
+        if token == "true" || token == "false" {
+            return Ok(Case::Bool(token == "true"));
+        }
+        if token.starts_with('"') {
+            return Ok(Case::Text(token));
+        }
+        if token == "-" || token.starts_with(|ch: char| ch.is_ascii_digit()) {
+            return self.integer_pattern(token);
+        }
+        if !token.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_') {
+            return Err(format!("expected a pattern, got {token}"));
+        }
+        if self.starts_imported_variant(&token) {
+            return Ok(Case::Unit(self.imported_variant(&token)?));
+        }
+        if self.at(":") || self.starts_library_type(&token) {
+            let pos = self.words.pos - 1;
+            let mut tag = if self.at(":") {
+                format!("rv_{token}")
+            } else {
+                self.qualified(token.clone())?
+            };
+            self.path_separator()?;
+            if !self.at("{") {
+                tag.push_str(&format!("::v_{}", self.name()?));
+                if self.at("(") {
+                    self.take()?;
+                    let mut fields = Vec::new();
+                    while !self.at(")") {
+                        fields.push(self.pattern(names, depth + 1)?);
+                        if !self.at(",") {
+                            break;
+                        }
+                        self.take()?;
+                    }
+                    self.expect(")")?;
+                    self.declarations
+                        .value(pos, &tag, Fields::Positional(fields.len()), false);
+                    return Ok(Case::Positional(tag, fields));
+                }
+                if !self.at(":") {
+                    self.declarations.value(pos, &tag, Fields::Unit, false);
+                    return Ok(Case::Unit(tag));
+                }
+                self.path_separator()?;
+            }
+            self.expect("{")?;
+            let mut fields = BTreeMap::new();
+            let mut positions = BTreeMap::new();
+            let mut rest = false;
+            while !self.at("}") {
+                if self.at("..") {
+                    self.take()?;
+                    rest = true;
+                    if !self.at("}") {
+                        return Err(".. must be last in a field pattern".into());
+                    }
+                    break;
+                }
+                let name = self.name()?;
+                if positions.insert(name.clone(), self.words.pos - 1).is_some() {
+                    return Err(format!("duplicate field {name}"));
+                }
+                let case = if self.at(":") {
+                    self.take()?;
+                    self.pattern(names, depth + 1)?
+                } else if self.declarations.constants.contains_key(&name) {
+                    self.pattern_from(name.clone(), names, depth + 1)?
+                } else {
+                    bind(names, name.clone())?
+                };
+                fields.insert(name, case);
+                if !self.at(",") {
+                    break;
+                }
+                self.take()?;
+            }
+            self.expect("}")?;
+            self.declarations.value(
+                pos,
+                &tag,
+                Fields::Named(positions),
+                rest,
+            );
+            return Ok(Case::Named(tag, fields, rest));
+        }
+        if depth != 0 && !self.at("(") {
+            return bind(names, token);
+        }
+        let tag = match token.as_str() {
+            "ok" => "Result::Ok",
+            "err" => "Result::Err",
+            "some" => "Option::Some",
+            "none" => "Option::None",
+            _ => return Err(format!("unknown variant pattern {token}")),
+        };
+        self.expect("(")?;
+        if token == "none" {
+            self.expect(")")?;
+            return Ok(Case::Unit(tag.into()));
+        }
+        let item = self.pattern(names, depth + 1)?;
+        self.end_arguments()?;
+        Ok(Case::Positional(tag.into(), vec![item]))
+    }
+
+    pub(super) fn loop_pattern(
+        &mut self,
+        scope: &mut Scope,
+        filter: bool,
+        slot: &str,
+        prefix: &mut String,
+    ) -> Result<String> {
+        let mut names = BTreeSet::new();
+        // Bare names bind just as they do inside a payload.
+        let case = self.pattern(&mut names, 1)?;
+        let binding = if case.irrefutable() && !case.has_list() {
+            case.lower().0
+        } else if filter || case.irrefutable() {
+            // Reuse the same pattern tests as let-else, including nested
+            // strings. Skip the current item before entering the user's body.
+            let test = case.test(&names, slot.into());
+            prefix.push_str(&format!("let {test} else {{ continue; }};\n"));
+            slot.into()
+        } else {
+            return Err("a for pattern must always match. Use for let to skip unmatched items".into());
+        };
+        bind_locals(scope, names)?;
+        Ok(binding)
+    }
+
+    pub(super) fn condition(&mut self, scope: &Scope) -> Result<(String, Option<Scope>)> {
+        let and = super::precedence("&&");
+        let mut tests = Vec::new();
+        let mut success: Option<Scope> = None;
+        let mut bound = BTreeSet::new();
+        loop {
+            let current = success.as_ref().unwrap_or(scope);
+            let first = self.words.pos;
+            if self.at("let") {
+                self.take()?;
+                let mut names = BTreeSet::new();
+                let case = self.pattern(&mut names, 0)?;
+                self.expect("=")?;
+                // A boolean or wildcard pattern can already match an entire
+                // logical expression, e.g. `if let false = ready && running`.
+                let minimum = if matches!(case, Case::Any | Case::Bool(_)) { 0 } else { and + 1 };
+                let value = self.expression(current, minimum)?;
+                tests.push(format!("let {}", case.test(&names, value)));
+                let inner = success.get_or_insert_with(|| scope.clone());
+                for name in names {
+                    if !bound.insert(name.clone()) {
+                        return Err(format!("duplicate binding {name}"));
+                    }
+                    inner.bindings.insert(name, Binding::Immutable);
+                }
+            } else {
+                let mut guard = self.expression(current, and)?;
+                if tests.is_empty() && self.at("||") {
+                    guard = self.finish_expression(current, first, 0, guard)?;
+                    if self.at("&&") {
+                        return Err("put || in parentheses when combining it with let".into());
+                    }
+                }
+                tests.push(guard);
+            }
+            if self.at("||") {
+                return Err("put || in parentheses when combining it with let".into());
+            }
+            if !self.at("&&") { break; }
+            self.take()?;
+        }
+        if tests.len() == 1 {
+            return Ok((tests.pop().unwrap(), success));
+        }
+        // The SDK also targets Rust 2021. Nest tests and move all the
+        // successful bindings out together. The body and the failure path
+        // each appear once and return, ?, break and continue keep their scope.
+        let tuple = bound.iter().map(|name| format!("p_{name},")).collect::<String>();
+        let mut code = format!("let Option::Some(({tuple})) = (");
+        for test in &tests {
+            code.push_str(&format!("if {test} {{ "));
+        }
+        code.push_str(&format!("Option::Some(({tuple}))"));
+        code.push_str(&" } else { Option::None }".repeat(tests.len()));
+        code.push(')');
+        Ok((code, success))
+    }
+
+    pub(super) fn let_pattern(
+        &mut self,
+        local: String,
+        scope: &mut Scope,
+        code: &mut String,
+    ) -> Result<()> {
+        let mut names = BTreeSet::new();
+        let case = self.pattern_from(local, &mut names, 0)?;
+        self.expect("=")?;
+        let value = self.expression(scope, 0)?;
+        code.push_str("let ");
+        code.push_str(&case.test(&names, value));
+        if !case.irrefutable() || self.at("else") {
+            self.expect("else")?;
+            code.push_str(" else ");
+            // Both the initializer and the failure block see the old scope.
+            self.block(scope.clone(), code)?;
+        } else if case.has_list() {
+            code.push_str(" else { unreachable!() }");
+        }
+        self.expect(";")?;
+        code.push_str(";\n");
+        bind_locals(scope, names)
+    }
+
+    pub(super) fn match_body(&mut self, scope: &Scope) -> Result<String> {
+        let pos = self.words.pos - 1;
+        let mut value = self.expression(scope, 0)?;
+        self.expect("{")?;
+        let mut arms: Vec<Arm> = Vec::new();
+        let mut coverage = Coverage::default();
+        while !self.at("}") {
+            let mut choices = Vec::new();
+            let mut names = None;
+            loop {
+                let mut bindings = BTreeSet::new();
+                let case = self.pattern(&mut bindings, 0)?;
+                if names.as_ref().is_some_and(|previous| previous != &bindings) {
+                    return Err("all match alternatives must bind the same names".into());
+                }
+                names = Some(bindings);
+                choices.push(case);
+                if !self.at("|") {
+                    break;
+                }
+                self.take()?;
+            }
+            if choices.len() > 1 && choices.contains(&Case::Any) {
+                return Err("a wildcard must have its own match arm".into());
+            }
+            let guarded = self.at("if");
+            let mut distinct = BTreeSet::new();
+            for case in &choices {
+                if guarded && !distinct.insert(case) {
+                    return Err(UNREACHABLE.into());
+                }
+                coverage.observe(case, guarded)?;
+            }
+            let names = names.unwrap_or_default();
+            let inner = with_names(scope, &names);
+            let guard = if guarded {
+                self.take()?;
+                Some(self.expression(&inner, 0)?)
+            } else {
+                None
+            };
+            let mut body = String::new();
+            self.block(inner, &mut body)?;
+            arms.push(Arm {
+                choices,
+                names,
+                guard,
+                body,
+            });
+        }
+        self.expect("}")?;
+        if arms.iter().all(|arm| arm.guard.is_some()) {
+            return Err("match needs an unconditional arm".into());
+        }
+        coverage.check(&mut self.declarations, pos)?;
+        if arms.iter().any(|arm| arm.choices.iter().any(Case::has_list)) {
+            coverage.check_projected()?;
+            return Ok(lists::lower_match(value, arms));
+        }
+        if coverage.family == Some("text") {
+            value = format!("String::as_str(&({value}))");
+        }
+        Ok(lower_match(value, arms))
+    }
+}

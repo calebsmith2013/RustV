@@ -1,0 +1,35 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+// Each 16-bit half packs operation, source and destination in the low
+// three nibbles. SDL gives seven common combinations short public IDs.
+fn expand_blend(int id) -> int {
+    return match id {
+        0x00 { 0x01210121 } // none
+        0x01 { 0x06210651 } // source alpha
+        0x10 { 0x06210621 } // premultiplied source alpha
+        0x02 { 0x02110251 } // add
+        0x20 { 0x02110221 } // premultiplied add
+        0x04 { 0x02110311 } // modulate
+        0x08 { 0x02110671 } // multiply
+        _ { id }
+    };
+}
+
+export fn sdl_compose_blend(int src, int dst, int op, int src_a, int dst_a, int op_a) -> int {
+    let id = (op | (src << 4) | (dst << 8) | (op_a << 16) |
+              (src_a << 20) | (dst_a << 24)) & 0xffffffff;
+    if id == expand_blend(0) { return 0; }
+    for power in 0..6 {
+        let short = 1 << power;
+        if id == expand_blend(short) { return short; }
+    }
+    return id;
+}
+
+export fn sdl_blend_field(int id, int shift) -> int {
+    if shift > 28 { return 0; }
+    return (expand_blend(id) >> shift) & 15;
+}

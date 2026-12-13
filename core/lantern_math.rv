@@ -2,7 +2,7 @@ fn vec2_dot(f32 ax, f32 ay, f32 bx, f32 by) -> f32 {
     return ax * bx + ay * by;
 }
 
-struct Vec2(f32 x, f32 y);
+copy struct Vec2(f32 x, f32 y);
 
 fn dot(Vec2 a, Vec2 b) -> f32 {
     return vec2_dot(a.x, a.y, b.x, b.y);
@@ -24,8 +24,55 @@ fn length(Vec2 a) -> f32 {
     return sqrt(dot(a, a));
 }
 
-struct Vec3(f32 x, f32 y, f32 z);
-struct Plane(Vec3 normal, f32 d);
+fn normalize(Vec2 v) -> Vec2 {
+    let n = length(v);
+    if n <= 0.000001 { return Vec2(0.0, 0.0); }
+    return scale(v, 1.0 / n);
+}
+
+fn distance(Vec2 a, Vec2 b) -> f32 {
+    return length(sub(a, b));
+}
+
+fn lerp(Vec2 a, Vec2 b, f32 t) -> Vec2 {
+    return add(a, scale(sub(b, a), t));
+}
+
+// Stop exactly at the destination. A negative step leaves the point still.
+fn move_toward(Vec2 from, Vec2 to, f32 step) -> Vec2 {
+    if step <= 0.0 { return from; }
+    let remaining = distance(from, to);
+    if remaining <= step { return to; }
+    return lerp(from, to, step / remaining);
+}
+
+fn limit_length(Vec2 v, f32 maximum) -> Vec2 {
+    if maximum <= 0.0 { return Vec2(0.0, 0.0); }
+    let n = length(v);
+    if n <= maximum { return v; }
+    return scale(v, maximum / n);
+}
+
+// Map a controller stick to the unit circle. Avoid the jump at the inner edge.
+fn dead_zone(Vec2 v, f32 radius) -> Vec2 {
+    let inner = if radius == radius { clamp(radius, 0.0, 0.95) } else { 0.18 };
+    let x = clamp(v.x, -1.0, 1.0);
+    let y = clamp(v.y, -1.0, 1.0);
+    let n = sqrt(x * x + y * y);
+    if n <= inner || n <= 0.00000011920929 { return Vec2(0.0, 0.0); }
+    let strength = (clamp(n, 0.0, 1.0) - inner) / (1.0 - inner);
+    return Vec2(x / n * strength, y / n * strength);
+}
+
+fn circles_touch(Vec2 a, f32 radius_a, Vec2 b, f32 radius_b) -> bool {
+    if radius_a < 0.0 || radius_b < 0.0 { return false; }
+    let delta = sub(a, b);
+    let radii = radius_a + radius_b;
+    return dot(delta, delta) <= radii * radii;
+}
+
+copy struct Vec3(f32 x, f32 y, f32 z);
+copy struct Plane(Vec3 normal, f32 d);
 
 fn dot3(Vec3 a, Vec3 b) -> f32 {
     return a.x * b.x + a.y * b.y + a.z * b.z;
@@ -47,4 +94,34 @@ fn plane_new(f32 a, f32 b, f32 c, f32 d) -> Plane {
 
 fn plane_distance(Plane plane, Vec3 point) -> f32 {
     return dot3(plane.normal, point) + plane.d;
+}
+
+fn add3(Vec3 a, Vec3 b) -> Vec3 {
+    return Vec3(a.x + b.x, a.y + b.y, a.z + b.z);
+}
+
+fn sub3(Vec3 a, Vec3 b) -> Vec3 {
+    return Vec3(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+fn scale3(Vec3 v, f32 amount) -> Vec3 {
+    return Vec3(v.x * amount, v.y * amount, v.z * amount);
+}
+
+fn length3(Vec3 v) -> f32 {
+    return sqrt(dot3(v, v));
+}
+
+fn normalize3(Vec3 v) -> Vec3 {
+    let n = length3(v);
+    if n <= 0.000001 { return Vec3(0.0, 0.0, 0.0); }
+    return scale3(v, 1.0 / n);
+}
+
+fn distance3(Vec3 a, Vec3 b) -> f32 {
+    return length3(sub3(a, b));
+}
+
+fn lerp3(Vec3 a, Vec3 b, f32 t) -> Vec3 {
+    return add3(a, scale3(sub3(b, a), t));
 }

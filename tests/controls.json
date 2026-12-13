@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "width": 16,
+  "height": 12,
+  "frames": [
+    {},
+    { "keys": ["Space"] },
+    { "keys": ["Space"], "pad": { "buttons": ["South"] } },
+    { "pad": { "buttons": ["South"] } },
+    {},
+    { "leftPressed": true, "leftReleased": true },
+    { "keys": ["Space", "S"], "left": true },
+    {}
+  ]
+}

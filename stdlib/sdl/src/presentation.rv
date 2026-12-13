@@ -1,0 +1,94 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use std math;
+
+copy struct SdlPoint2(f32 x, f32 y);
+copy struct SdlPresentation(SdlFRect bounds, SdlPoint2 ratio, SdlPoint2 scale);
+copy struct SdlWindowMap(SdlFRect source, SdlFRect target, SdlPoint2 dpi,
+                        SdlPoint2 scale, SdlPoint2 origin, bool logical);
+
+// Match SDL_RendererLogicalPresentation. The output's pixel size and the
+// game's logical coordinate system can have different aspect ratios.
+fn presentation_box(int mode, f32 w, f32 h, f32 out_w, f32 out_h) -> SdlFRect {
+    let full = SdlFRect(0.0, 0.0, out_w, out_h);
+    if mode == 0 || mode == 1 || w < 1.0 || h < 1.0 { return full; }
+    let want = w / h;
+    let have = out_w / out_h;
+    if mode == 4 {
+        // Integer scaling uses whole steps and never shrinks below 1x.
+        let steps = if want > have {
+            math.saturating_int(out_w) / math.saturating_int(w)
+        } else {
+            math.saturating_int(out_h) / math.saturating_int(h)
+        };
+        let factor = math.max(1.0, math.from_int(steps));
+        let width = math.floor(w * factor);
+        let height = math.floor(h * factor);
+        return SdlFRect((out_w - width) / 2.0, (out_h - height) / 2.0, width, height);
+    }
+    if math.abs(want - have) < 0.0001 { return full; }
+
+    // Letterbox fits the limiting dimension. Overscan fills both axes
+    // and discards excess content, so it matches the other dimension.
+    if (want > have) == (mode == 2) {
+        let height = math.floor(h * (out_w / w));
+        return SdlFRect(0.0, (out_h - height) / 2.0, out_w, height);
+    }
+    let width = math.floor(w * (out_h / h));
+    return SdlFRect((out_w - width) / 2.0, 0.0, width, out_h);
+}
+
+export fn sdl_presentation(int mode, f32 w, f32 h, f32 out_w, f32 out_h,
+                           SdlPoint2 scale) -> SdlPresentation {
+    let bounds = presentation_box(mode, w, h, out_w, out_h);
+    if mode == 0 { return SdlPresentation(bounds, SdlPoint2(1.0, 1.0), scale); }
+    let rx = if w > 0.0 { bounds.w / w } else { 0.0 };
+    let ry = if h > 0.0 { bounds.h / h } else { 0.0 };
+    return SdlPresentation(bounds, SdlPoint2(rx, ry), SdlPoint2(scale.x * rx, scale.y * ry));
+}
+
+// A mouse delta changes with scale but has no origin. Both absolute and
+// relative events refer to the main window, even while rendering to a texture.
+export fn sdl_from_window(SdlWindowMap view, f32 x, f32 y, bool delta) -> SdlPoint2 {
+    let mut px = x * view.dpi.x;
+    let mut py = y * view.dpi.y;
+    if view.logical {
+        if !delta {
+            px -= view.target.x;
+            py -= view.target.y;
+        }
+        px = (px * view.source.w) / view.target.w;
+        py = (py * view.source.h) / view.target.h;
+    }
+    px /= view.scale.x;
+    py /= view.scale.y;
+    if !delta {
+        px -= view.origin.x;
+        py -= view.origin.y;
+    }
+    return SdlPoint2(px, py);
+}
+
+export fn sdl_to_window(SdlWindowMap view, f32 x, f32 y) -> SdlPoint2 {
+    let mut px = (view.origin.x + x) * view.scale.x;
+    let mut py = (view.origin.y + y) * view.scale.y;
+    if view.logical {
+        px = view.target.x + ((px * view.target.w) / view.source.w);
+        py = view.target.y + ((py * view.target.h) / view.source.h);
+    }
+    return SdlPoint2(px / view.dpi.x, py / view.dpi.y);
+}
+
+// Position rounds down and size rounds up. Only a viewport accepts -1
+// for a dimension, indicating the entire available pixel extent.
+export fn sdl_pixel_rect(SdlFRect box, SdlPoint2 scale, SdlPoint2 offset,
+                         SdlPoint2 extent, bool viewport) -> SdlFRect {
+    let x = math.floor(box.x * scale.x + offset.x);
+    let y = math.floor(box.y * scale.y + offset.y);
+    let w = if viewport && box.w < 0.0 { extent.x } else { math.ceil(box.w * scale.x) };
+    let h = if viewport && box.h < 0.0 { extent.y } else { math.ceil(box.h * scale.y) };
+    return SdlFRect(x, y, w, h);
+}

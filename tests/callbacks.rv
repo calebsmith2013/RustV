@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq as s;
+use std text;
+
+struct Row(text name, int count);
+
+fn show(int n) -> result<int> {
+    if n > 2 { return err(f"too large {n}"); }
+    return ok(n * n);
+}
+
+fn main() -> result<unit> {
+    let rows = [Row("Sky", 3), Row("Fern", 1), Row("Pip", 2)];
+    let mut cutoff = 1;
+    let high = s.filter(rows, |row| row.count > cutoff);
+    cutoff += 1;
+    let title = "Table";
+    let names = s.map_indexed(high, |i, row| f"{title} {i + 1} {text.upper(row.name)}");
+    if names != ["Table 1 SKY", "Table 2 PIP"] { return err("capture"); }
+    if s.fold(rows, 0, |total, row| total + row.count) != 6 ||
+       s.scan([1, 2, 3], 1, |a, b| a * b,) != [1, 2, 6] ||
+       s.map_indexed(high, |i, _| i + cutoff) != [2, 3] {
+        return err("binary");
+    }
+
+    let ids = s.map(sorted_by(rows, |r| r.count, cutoff,), |r| r.name);
+    if ids != ["Fern", "Pip"] ||
+       sorted_with(rows, |a,b| a.count > b.count)[1].name != "Pip" ||
+       sorted_by(rows, |r| f"{title} {r.name}")[0].name != "Fern" {
+        return err("sorting");
+    }
+    // The limit removes 2 before the key starts reading the list.
+    let mut weights = [7, 4, 2];
+    let ranked = sorted_by([0, 1], |i| weights[i] + list_len(weights),
+                           option_unwrap_or(list_pop(weights), 0));
+    if ranked != [1, 0] || weights != [7, 4] { return err("evaluation order"); }
+    let inner = s.map([1, 4], |n| s.map([1, 2], |x| (n + x) | 1));
+    if inner != [[3, 3], [5, 7]] { return err("nested"); }
+    // Nothing at the call site constrains the type inside none().
+    let pending = s.map(rows, |_| -> option<text> { return none(); });
+    if list_len(pending) != 3 || s.map([1i64, 2i64], |n| -n) != [-1i64, -2i64] {
+        return err("return annotation or unary minus");
+    }
+    let responses = s.map([0, 2], |n| -> result<int, int> {
+        if n == 0 { return err(7); }
+        return ok(n * cutoff);
+    });
+    if responses != [err(7), ok(4)] { return err("typed results"); }
+
+    let maybe = s.filter_map([[1], [], [4]], |xs| some(list_get(xs, 0)? + 2));
+    if maybe != [3, 6] { return err("callback local propagation"); }
+    let chosen = s.find_map([1, 2, 3], |n| if n >= cutoff { some(n) } else { none() });
+    if chosen != some(2) { return err("condition"); }
+    let failure = s.try_map([2, 3, 4], |n| show(n));
+    if failure != err("too large 3") { return err("early failure"); }
+    let totals = s.map([[2, 3, 4], [4], []], |xs| {
+        let mut sum = 0;
+        for item in xs {
+            if item < cutoff { continue; }
+            sum += item;
+            if sum >= 4 { break; }
+        }
+        return sum;
+    });
+    if totals != [5, 4, 0] { return err("fresh locals"); }
+    let heads = s.filter_map([[3], [], [1], [2]], |xs| {
+        let head = list_get(xs, 0)?;
+        if head < cutoff { return none(); }
+        return some(head);
+    });
+    if heads != [3, 2] { return err("block propagation"); }
+    let nested = s.try_map([2, 3], |n| {
+        let line = s.generate(3, |i| {
+            if i == 0 { return n; }
+            return i + n * 10;
+        });
+        return line;
+    })?;
+    if nested != [[2, 21, 22], [3, 31, 32]] { return err("nested return"); }
+    print(text_join(names, ", "));
+    return ok(());
+}

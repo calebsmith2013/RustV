@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern;
+use std sdl;
+
+// A white tint leaves the sprite's original color and alpha intact.
+fn vertex(f32 x, f32 y, f32 u, f32 v) -> sdl.Vertex {
+    return sdl.vertex(x, y, u, v, 0xffffffff);
+}
+
+// Corners follow the outside of the image. Both triangles reuse the
+// top-left and bottom-right vertices, so the join has one owner per pixel.
+fn draw_quad(lantern.Frame page, lantern.Sprite sprite, lantern.Vec2 top_left,
+             lantern.Vec2 top_right, lantern.Vec2 bottom_right, lantern.Vec2 bottom_left) -> result<unit> {
+    let vertices = [
+        vertex(top_left.x, top_left.y, 0.0, 0.0),
+        vertex(top_right.x, top_right.y, 1.0, 0.0),
+        vertex(bottom_right.x, bottom_right.y, 1.0, 1.0),
+        vertex(bottom_left.x, bottom_left.y, 0.0, 1.0),
+    ];
+    return lantern.draw_mesh(page, sprite, vertices, [0, 1, 2, 0, 2, 3]);
+}
+
+// Keep the sprite in the same coordinate system as its hit rectangle.
+// Project the original four edges so adjacent tiles still share a seam.
+fn draw_world(lantern.Frame page, lantern.Sprite sprite, lantern.Camera2 view,
+              lantern.Rect2 area) -> result<unit> {
+    if !lantern.camera_valid(view) { return err("invalid 2D camera"); }
+    if !lantern.rect_valid(area) { return err("invalid world rectangle"); }
+    let right = area.x + area.width;
+    let bottom = area.y + area.height;
+    return draw_quad(page, sprite,
+        lantern.world_to_screen(view, lantern.Vec2(area.x, area.y)),
+        lantern.world_to_screen(view, lantern.Vec2(right, area.y)),
+        lantern.world_to_screen(view, lantern.Vec2(right, bottom)),
+        lantern.world_to_screen(view, lantern.Vec2(area.x, bottom)));
+}

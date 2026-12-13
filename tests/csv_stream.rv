@@ -1,0 +1,76 @@
+use std csv;
+use std random;
+use std stats;
+
+fn tables() -> result<unit> {
+    let t = stats.table([2, 0, 1, 2], false, true, true)?;
+    let row = [b"-5", hex"ff", b"name"];
+    let mut rows = list<list<bytes>>();
+    for i in 0..1200 { push(rows, row); }
+    stats.accumulate(t, rows)?;
+    if let ok(v) = stats.accumulate(t, [row, [b"x"]]) { return err("short row"); }
+    let joined = stats.merge([t, t])?;
+    let columns = stats.describe(joined, 3)?;
+    if list_len(columns) != 4 || columns[0].count != 2400 || columns[1].sum != some("-12000")
+        || columns[1].median != some(-5.0f64) || columns[2].kind != "bytes"
+        || columns[3].mode != some(b"name") || columns[3].distinct != some(1)
+        || stats.describe(t, 0)?[0].count != 1200 { return err("column merge"); }
+    let h = stats.histograms([1], true, true)?;
+    stats.accumulate(h, [[b"t", b"  x"], [b"t", b" "], [b"u", b"x"], [b"t", b"z"]])?;
+    let entries = stats.ranked(h, 0, false, 0)?;
+    if list_len(entries) != 2 || entries[0].value != b"x" || entries[0].count != 2
+        || stats.ranked(h, 0, true, 1)?[0].value != b"z" { return err("histogram"); }
+    if let ok(value) = stats.ranked(h, 1, true, 0) { return err("invalid slot"); }
+    if let ok(value) = stats.merge([t, h]) { return err("mixed options"); }
+    if let ok(value) = stats.describe(h, 0) { return err("unexpected summary"); }
+    let a = random.hc128(some(17))?;
+    let alias = a;
+    let b = random.hc128(some(17))?;
+    if random.below(a, 100000)? != random.below(b, 100000)?
+        || random.below(alias, 100000)? != random.below(b, 100000)? { return err("random cursor"); }
+    if let ok(value) = random.below(a, 0) { return err("zero bound"); }
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    let data = path("rows");
+    let index = path("rows.idx");
+    let target = path("saved");
+    let format = csv.dialect();
+    let fields = [b"v", b"x"];
+    let first = [b"1", b"x\ny"];
+    let last = [b"2", hex"ff"];
+    let writer = csv.writer(some(data), format)?;
+    csv.write(writer, fields)?;
+    csv.write_many(writer, [first, last])?;
+    csv.finish(writer)?;
+    if let ok(value) = csv.finish(writer) { return err("duplicate finish"); }
+    if let ok(value) = csv.create_index(data, data, format) { return err("same file index"); }
+    csv.create_index(data, index, format)?;
+    for source in [csv.indexed(data, index, format)?, csv.index_memory(data, format)?] {
+        if csv.index_count(source)? != some(2) { return err("index count"); }
+        if csv.lookup(source, [1, 0, 1])? != [last, first, last] { return err("index lookup"); }
+        if csv.headers(source)? != fields { return err("header after seek"); }
+        csv.seek(source, 0)?;
+        let alias = source;
+        if csv.skip(source, 1)? != 1 || csv.read(alias)? != some(last) || csv.read(source)? != none() {
+            return err("shared index");
+        }
+        if let ok(value) = csv.seek(source, 2) { return err("past last row"); }
+    }
+    let mut raw = format;
+    raw.headers = false;
+    let reader = csv.indexed(data, index, raw)?;
+    if csv.index_count(reader)? != some(3) || csv.lookup(reader, [0])? != [fields] { return err("raw"); }
+    let bad = csv.reader(some(path("bad")), format)?;
+    if let ok(value) = csv.read_many(bad, 0) { return err("empty batch"); }
+    if csv.read_many(bad, 8)? != [first] { return err("valid prefix"); }
+    if let ok(value) = csv.read(bad) { return err("lost read error"); }
+    if let ok(value) = csv.seek(bad, 0) { return err("unindexed seek"); }
+    let output = csv.writer(some(target), format)?;
+    let saved = output;
+    csv.write(output, fields)?;
+    if let ok(value) = csv.write(output, [b"few"]) { return err("short write"); }
+    if let ok(value) = csv.finish(saved) { return err("published partial output"); }
+    return tables();
+}

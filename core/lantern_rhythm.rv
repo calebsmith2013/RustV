@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A beat number and a separate fractional phase keep the clock responsive
+// even when the number of beats no longer fits exactly in a float.
+use std math;
+
+copy struct BeatClock(int bpm, int beat, f64 phase, int pulses);
+
+// Beat zero sounds immediately. Thereafter advance once per update.
+fn metronome(int bpm) -> result<BeatClock> {
+    if bpm == 0 { return err("metronome needs a positive tempo"); }
+    return ok(BeatClock(bpm, 0, 0.0f64, 1));
+}
+
+fn advance_beats(BeatClock clock, f32 seconds) -> result<BeatClock> {
+    if clock.bpm == 0 || !math.finite64(clock.phase) ||
+       clock.phase < 0.0f64 || clock.phase >= 1.0f64 {
+        return err("invalid beat clock");
+    }
+    if !math.finite(seconds) || seconds < 0.0 {
+        return err("advance_beats needs finite nonnegative seconds");
+    }
+    if seconds == 0.0 { return ok(BeatClock(clock.bpm, clock.beat, clock.phase, 0)); }
+    // Count in sixtieths until the last division. Adding ten 6s reaches
+    // a beat exactly, whereas adding ten rounded tenths can fall short.
+    // Split long pauses before adding the old phase.
+    let ticks = math.widen(seconds) * math.real(clock.bpm);
+    let tail = math.rem_euclid64(ticks, 60.0f64);
+    let some(whole) = math.floor_int((ticks - tail) / 60.0f64) else { return err("too many beats"); };
+    let progress = clock.phase * 60.0f64 + tail;
+    let carry = if progress >= 60.0f64 { 1 } else { 0 };
+    let some(pulses) = math.checked_add(whole, carry) else { return err("too many beats"); };
+    let some(beat) = math.checked_add(clock.beat, pulses) else { return err("too many beats"); };
+    let phase = (progress - 60.0f64 * math.real(carry)) / 60.0f64;
+    return ok(BeatClock(clock.bpm, beat, phase, pulses));
+}

@@ -23,6 +23,15 @@ fn conditional_patterns() -> bool {
     let missing = if let none() = map_get(pending, value) { true } else { false };
     let fallback = if let some(value) = map_get(pending, value) { int_text(value) } else { value };
     if !missing || fallback != "entry" { return false; }
+    put(pending, value, 16);
+    let chosen = if let some(value) = map_take(pending, "absent") { value }
+        else if let some(value) = map_take(pending, value) { value }
+        else if let ok(number) = checked(true) { number }
+        else { 0 } + 1;
+    if chosen != 17 || value != "entry" { return false; }
+    put(pending, value, 7);
+    let first = if true { 1 } else if let some(v) = map_take(pending, value) { v } else { 2 };
+    if first != 1 || map_take(pending, value) != some(7) { return false; }
     let mut i = 0;
     let mut sum = 0;
     while let some(item) = list_get([3, 5, 7], i) {

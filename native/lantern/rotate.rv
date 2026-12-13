@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern;
+
+// Center the expanded bounds so the anchor stays put as the sprite turns.
+fn draw_rotated(lantern.Frame page, lantern.Sprite sprite, lantern.Vec2 center,
+                f32 degrees, text filter) -> result<unit> {
+    let turned = lantern.rotate_sprite(sprite, degrees, filter)?;
+    return lantern.draw_centered(page, turned, center);
+}

@@ -1,0 +1,64 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// Reflected CRC-16/ARC and CRC-32/ISO-HDLC. The initial value accepts a
+// previous result, so a caller can hash a stream chunk by chunk.
+export fn sdl_crc16(int seed, native.View bytes) -> int {
+    let mut crc = seed & 0xffff;
+    for offset in 0..native.length(bytes) {
+        crc = crc ^ native.u8(bytes, offset);
+        for bit in 0..8 {
+            crc = (crc >> 1) ^ (if (crc & 1) != 0 { 0xa001 } else { 0 });
+        }
+    }
+    return crc;
+}
+
+export fn sdl_crc32(int seed, native.View bytes) -> int {
+    let mut crc = (seed & 0xffffffff) ^ 0xffffffff;
+    for offset in 0..native.length(bytes) {
+        crc = crc ^ native.u8(bytes, offset);
+        for bit in 0..8 {
+            crc = (crc >> 1) ^ (if (crc & 1) != 0 { 0xedb88320 } else { 0 });
+        }
+    }
+    return crc ^ 0xffffffff;
+}
+
+fn scramble(int block) -> int {
+    let a = (block * 0xcc9e2d51) & 0xffffffff;
+    let b = ((a << 15) | (a >> 17)) & 0xffffffff;
+    return (b * 0x1b873593) & 0xffffffff;
+}
+
+// Native views support unaligned loads. Interpret complete and partial
+// words little-endian, even on hosts with the opposite byte order.
+export fn sdl_murmur3(native.View bytes, int seed) -> int {
+    let size = native.length(bytes);
+    let mut hash = seed & 0xffffffff;
+    let full = size >> 2;
+    for i in 0..full {
+        let word = native.u32(bytes, i * 4);
+        let block = if native.little_endian() { word } else { math.swap_bytes32(word) };
+        hash = hash ^ scramble(block);
+        hash = ((hash << 13) | (hash >> 19)) & 0xffffffff;
+        hash = (hash * 5 + 0xe6546b64) & 0xffffffff;
+    }
+    let tail = size & 3;
+    if tail != 0 {
+        let mut block = 0;
+        for i in 0..tail {
+            block = block | (native.u8(bytes, full * 4 + i) << (8 * i));
+        }
+        hash = hash ^ scramble(block);
+    }
+    hash = hash ^ (size & 0xffffffff);
+    hash = ((hash ^ (hash >> 16)) * 0x85ebca6b) & 0xffffffff;
+    hash = ((hash ^ (hash >> 13)) * 0xc2b2ae35) & 0xffffffff;
+    return hash ^ (hash >> 16);
+}

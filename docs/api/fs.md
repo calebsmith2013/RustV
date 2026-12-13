@@ -1,0 +1,471 @@
+# Work with paths and files
+
+Keep file names as native `path` values until you need text. Use these operations for directory traversal, bounded reads and publishing whole files. For streams see [I/O](io.md). For wildcard searches see [glob patterns](glob.md).
+
+## Print a native path
+
+Read the first command argument as a path and display it. With no arguments, the example prints `reports/june.csv`. This only formats a value, so the file need not exist.
+
+```rustv playground
+use std fs;
+
+fn main() {
+    let file = option_unwrap_or(list_first(args()), path("reports/june.csv"));
+    print(fs.display(file));
+}
+```
+
+```text
+reports/june.csv
+```
+
+### `fs.display`
+
+Format a path for display, replacing invalid Unicode where necessary. Retain the original path for file operations.
+
+## Join names and display paths
+
+Build a path from a directory, a text component and a native file name. The result can be printed even on systems where some file names cannot be represented exactly by UTF-8.
+
+```rustv
+use std fs;
+
+fn main() {
+    let root = path("reports");
+    let year = fs.join(root, "2026");
+    let file = fs.join_path(year, path("june.csv"));
+    if !fs.empty(file) { print(fs.display(file)); }
+    if let some(exact) = fs.to_text(file) { print(exact); }
+    if fs.os_equal(root, path("reports")) { print("Same spelling"); }
+}
+```
+
+### `fs.join`
+
+Append a text component using native path rules. Absolute child paths can replace the base. Use `fs.checked_join` to validate a relative name.
+
+### `fs.join_path`
+
+Join two native paths without converting either to text. The host’s path rules apply, including how absolute paths are handled.
+
+### `fs.empty`
+
+Test whether the native path contains no characters. A dot naming the current directory is nonempty.
+
+### `fs.to_text`
+
+Convert a path to exact UTF-8 text, returning `none()` if conversion would lose information.
+
+### `fs.os_equal`
+
+Compare the underlying native strings exactly. No filesystem lookup, case folding or component normalization occurs.
+
+## Split a filename
+
+For `out/report.tar.zst`, the stem is `report.tar` and the final extension is `zst`. Component extraction is lexical, so the file need not exist.
+
+```rustv
+use std fs;
+
+fn main() {
+    let file = path("out/report.tar.zst");
+    if let some(dir) = fs.parent(file) { print(fs.display(dir)); }
+    if let some(name) = fs.file_name(file) { print(fs.display(name)); }
+    if let some(stem) = fs.file_stem(file) { print(fs.display(stem)); }
+    if let some(ext) = fs.extension(file) { print(fs.display(ext)); }
+}
+```
+
+### `fs.parent`
+
+Remove the last component and return the parent path if present. A single relative name has an empty parent. A filesystem root has no parent.
+
+### `fs.file_name`
+
+Return the final normal component, or `none()` for paths such as a root or a final `..`.
+
+### `fs.file_stem`
+
+Return the file name up to its last extension. A leading dot alone does not make an extension. A missing file name yields `none()`.
+
+### `fs.extension`
+
+Return the part after the file name’s last extension separator, excluding the dot. No extension gives `none()` and a trailing dot gives an empty extension.
+
+## Derive related names
+
+Make a backup and a hidden working name without opening the original. Strip the directory prefix to get a relative path suitable for display in a listing.
+
+```rustv
+use std fs;
+
+fn main() -> result<unit> {
+    let file = path("notes/today.txt");
+    print(fs.display(fs.append_os(file, path(".bak"))));
+    print(fs.display(fs.sibling(file, ".", ".tmp")?));
+    let next = fs.with_file_name(file, path("tomorrow.txt"));
+    if let some(relative) = fs.relative_to(next, path("notes")) {
+        print(fs.display(relative));
+    }
+    return ok(());
+}
+```
+
+### `fs.append_os`
+
+Concatenate the two native strings directly, inserting no separator. This can add a suffix to a non-Unicode file name.
+
+### `fs.sibling`
+
+Wrap the existing file name in a text prefix and suffix, keeping its directory. A missing file name or either kind of path separator in an affix is an error.
+
+### `fs.with_file_name`
+
+Replace the final file name with a native path, or append it if no file name is present. This computes a path without renaming a file.
+
+### `fs.relative_to`
+
+Strip a matching path component prefix. An exact match gives an empty path, while an unrelated base gives `none()`. No parent traversals are synthesized.
+
+## Distinguish entries from their targets
+
+Inspect a possible `current` link. For a dangling link, the entry exists and its kind is `link`, but its target does not exist. Only inspect the target when it is present.
+
+```rustv
+use std fs;
+
+fn main() -> result<unit> {
+    let file = path("current");
+    if fs.entry_exists(file)? { print(fs.link_kind(file)?); }
+    if fs.exists(file)? {
+        print(fs.display(fs.canonical(file)?));
+        if fs.is_directory(file)? { print("Directory target"); }
+    }
+    if let some(bits) = fs.permissions(file)? { print(int_text(bits)); }
+    return ok(());
+}
+```
+
+### `fs.entry_exists`
+
+Check for a directory entry without following the final symbolic link. A missing entry gives false. Other inspection failures propagate.
+
+### `fs.link_kind`
+
+Classify the entry as `link`, `directory`, `file`, `other` or `missing`. It inspects the final link itself and propagates errors other than absence.
+
+### `fs.exists`
+
+Test whether the path resolves to an existing target. Missing targets give false, while an inability to check can return an error.
+
+### `fs.canonical`
+
+Resolve an existing path to an absolute path, following symbolic links. Missing or inaccessible components cause an error.
+
+### `fs.is_directory`
+
+Test the resolved target’s metadata for a directory. A missing path returns an error. Use `fs.exists` first when absence is expected.
+
+### `fs.permissions`
+
+Read the low nine Unix permission bits without following the final link. Missing paths and non-Unix hosts yield `none()`. The returned value is an integer.
+
+## List a directory
+
+The first loop visits every immediate entry. The second returns only directories. For a directory picker, use the text listing with a canonical location and a parent link.
+
+```rustv
+use std fs;
+
+fn main() -> result<unit> {
+    let root = path(".");
+    for entry in fs.entries(root)? {
+        print(text_join([entry.kind, fs.display(entry.path)], " "));
+    }
+    for child in fs.child_directories(root)? { print(fs.display(child)); }
+    let view = fs.directory(root)?;
+    print(view.location);
+    for name in view.children { print(name); }
+    return ok(());
+}
+```
+
+### `fs.entries`
+
+List immediate entries in sorted native path order. Each record has `path` and `kind` fields. The kind is `file`, `directory`, `link` or `other`. Directory read and metadata errors propagate.
+
+### `fs.child_directories`
+
+Return sorted native paths to immediate subdirectories. Links to directories are skipped. Reading a missing or inaccessible directory fails.
+
+### `fs.directory`
+
+Return the canonical UTF-8 `location`, `parent` text and sorted UTF-8 child directory names in `children`. At a root the parent is empty. The listing skips non-Unicode names and fails beyond 8,192 names or 128 KiB of names.
+
+## Walk a project tree
+
+Run from the repository root. The walk lists regular files down through two levels of subdirectories, omitting selected directory names. The example reads the first file that fits its 64 KiB budget.
+
+```rustv
+use std bytes;
+use std fs;
+
+fn main() -> result<unit> {
+    let root = path("docs");
+    for name in fs.walk_regular(root, ["compiled", "assets"], 2)? {
+        let info = fs.scoped_file_info(root, name)?;
+        if info.size <= 65536 {
+            let data = fs.read_scoped_regular(root, name, 65536)?;
+            print(text_join([name, int_text(bytes.len(data)), info.stamp], " "));
+            break;
+        }
+    }
+    return ok(());
+}
+```
+
+### `fs.walk_regular`
+
+Return sorted, slash-separated UTF-8 names relative to `root`. Depth zero includes only files at the root. The skip list selects directory names at any depth. Links, special files and non-Unicode names are omitted.
+
+### `fs.scoped_file_info`
+
+Inspect a regular file under a root and return `size`, a text `stamp` and numeric `change_stamp`. Use the stamps to detect changes. They incorporate metadata and can vary even when content is unchanged.
+
+### `fs.read_scoped_regular`
+
+Read a bounded regular file using a relative path beneath the selected root. Absolute paths, parent components, disallowed links and files over `maximum` bytes fail. On Linux each component is opened relative to the preceding directory without following links.
+
+## Compare whole-file reads
+
+From the project root read `README.md` twice and compute a content digest. For a streaming alternative see `io.open`. The byte limit makes unexpected growth an error.
+
+```rustv
+use std bytes;
+use std fs;
+
+fn main() -> result<unit> {
+    let file = path("README.md");
+    let first = fs.read_bounded(file, 1048576)?;
+    let second = fs.read_regular_bounded(file, 1048576)?;
+    if bytes.len(first) != bytes.len(second) { return err("Size changed"); }
+    let digest = fs.digest(file)?;
+    print(text_join([int_text(digest.size), digest.sha1], " "));
+    return ok(());
+}
+```
+
+### `fs.read_bounded`
+
+Read the complete file as bytes with a maximum length. Opening follows links. A larger file returns an error without returning a truncated buffer.
+
+### `fs.read_regular_bounded`
+
+Read at most `maximum` bytes from a regular file and reject larger input. A final symbolic link, directory or special file is rejected.
+
+### `fs.digest`
+
+Stream a regular file and return its byte count in `size` and lowercase hexadecimal SHA-1 in `sha1`. File and read errors propagate. This operation has no byte limit.
+
+## Create a file only once
+
+Run in a scratch directory. The example creates a directory tree and writes an initial settings file on its first run. Repeating the program leaves any existing file intact.
+
+```rustv
+use std fs;
+
+fn main() -> result<unit> {
+    let root = path("demo");
+    fs.create_dirs(fs.join(root, "config"))?;
+    let file = fs.checked_join(root, "config/app.toml")?;
+    if fs.create_text(file, "jobs = 2\n")? {
+        print("Created");
+    } else {
+        print("Already present");
+    }
+    return ok(());
+}
+```
+
+### `fs.create_dirs`
+
+Create a directory and any missing ancestors. An existing directory succeeds. An incompatible entry or permission failure gives an error.
+
+### `fs.checked_join`
+
+Join a slash-separated relative name, checking existing child components for symlinks. Empty components, dots, parent traversals, backslashes and invalid names are rejected. Missing children are allowed. The check does not reserve the resulting path.
+
+### `fs.create_text`
+
+Write and sync UTF-8 text in a temporary file, then publish only if the destination is absent. The parent must exist. True means created, false means already present, and other failures return errors.
+
+## Choose replacement permissions
+
+Run in a scratch directory. These four writes replace the same two files to illustrate mode selection. Unix applies the process umask to creation modes. Request an exact mode when you intend to set permission bits explicitly.
+
+```rustv
+use std fs;
+
+fn main() -> result<unit> {
+    let note = path("private-note.txt");
+    fs.replace_text(note, "draft\n")?;
+    fs.replace_text_preserving_mode(note, "ready\n")?;
+    let report = path("shared-report.txt");
+    fs.replace_text_with_mode(report, "draft\n", 0o640)?;
+    return fs.replace_text_exact(report, "ready\n", some(0o640));
+}
+```
+
+### `fs.replace_text`
+
+Publish a complete UTF-8 replacement with a default creation mode of `0o600`. The parent must exist. The file is synced before replacement. A later Unix directory sync can report an error after publication.
+
+### `fs.replace_text_with_mode`
+
+Replace text using a creation mode from `0o000` through `0o777`. Unix applies the umask. Other systems use their default temporary file permissions.
+
+### `fs.replace_text_preserving_mode`
+
+Replace text while retaining the existing file’s basic permissions. A missing destination uses `0o666` subject to the umask. A symbolic link is rejected.
+
+### `fs.replace_text_exact`
+
+Replace text and apply the optional Unix permission bits exactly. `none()` selects mode preservation. Bits above `0o777` on Unix and symbolic link destinations cause errors.
+
+## Detect changes before publishing
+
+Use a fresh scratch directory. Keep the lock handle in scope across the read and write. The file stamp checks for changes to the destination while a new version is prepared. All writers must agree on the same lock for mutual exclusion.
+
+```rustv
+use std fs;
+
+fn main() -> result<unit> {
+    let root = path("revision-demo");
+    fs.create_dirs(root)?;
+    let guard = fs.lock_dir(root)?;
+    let file = fs.join(root, "state.txt");
+    fs.create_text(file, "first\n")?;
+    let before = fs.file_stamp(file)?;
+    let data = fs.read_stamped(file, before, 4096)?;
+    if data == b"first\n" {
+        let pending = fs.stage_text(file, "second\n", some(before))?;
+        fs.publish_staged(pending)?;
+    }
+    return ok(());
+}
+```
+
+### `fs.lock_dir`
+
+Acquire an exclusive OS lock on a directory without creating a sidecar file. The call waits for the lock. The last handle releases it. On Linux a final symlink is rejected.
+
+### `fs.file_stamp`
+
+Capture a regular file’s size and identity or modification metadata for later comparisons. The `size` field counts bytes. Missing paths and non-regular entries are errors.
+
+### `fs.read_stamped`
+
+Read up to `maximum` bytes only if the regular file matches the supplied stamp. The check runs when opening and again after reading. A mismatch or oversized file yields an error.
+
+### `fs.stage_text`
+
+Prepare and sync a private replacement in the destination’s directory. Pass `some(stamp)` to require that file version, or `none()` to require absence. Dropping all unpublished handles discards the pending file.
+
+### `fs.publish_staged`
+
+Consume a staged replacement and publish it after checking the staged file and destination. A new file cannot overwrite an existing entry. An existing file’s stamp is an optimistic check. Coordinate concurrent writers with a lock. A failed attempt also consumes the handle.
+
+## Remove only files created by the example
+
+In a scratch directory, take a lock file shared by cooperating writers. Create two temporary files and remove each only when creation succeeded. The lock file remains available for later runs.
+
+```rustv
+use std fs;
+
+fn main() -> result<unit> {
+    let guard = fs.lock(path("cleanup.lock"))?;
+    let first = path("demo-one.tmp");
+    if fs.create_text(first, "a")? { fs.remove_file(first)?; }
+    let second = path("demo-two.tmp");
+    if fs.create_text(second, "b")? {
+        let stamp = fs.file_stamp(second)?;
+        fs.remove_stamped(second, stamp)?;
+    }
+    return ok(());
+}
+```
+
+### `fs.lock`
+
+Create or open a regular file without truncation and wait for an exclusive lock. Keep at least one handle alive while accessing shared data. Dropping the lock does not remove its file.
+
+### `fs.remove_file`
+
+Remove the named file entry. A missing file, directory or permission failure gives an error. Removing a symlink removes the link itself.
+
+### `fs.remove_stamped`
+
+Check a regular file against a stamp before removing it. A mismatch returns an error. Other writers can still race this check. On Unix a directory sync follows removal.
+
+## Watch for edits
+
+Make a change in the current directory within five seconds of starting this example. Use the signal to refresh your listing. Multiple changes can be combined into one notification.
+
+```rustv
+use std fs;
+
+fn main() -> result<unit> {
+    let watcher = fs.watcher()?;
+    if fs.watch_paths(watcher, list<path>(), [path(".")])? {
+        if fs.watch_change(watcher, 5000) { print("Refresh the directory"); }
+    }
+    return ok(());
+}
+```
+
+### `fs.watcher`
+
+Create a native change watcher with no paths registered. Failure to initialize the operating system’s notification backend returns an error.
+
+### `fs.watch_paths`
+
+Replace the watched roots with recursive and shallow lists. Redundant roots can be combined. The result is true if any paths are watched. Registration failures propagate.
+
+### `fs.watch_change`
+
+Wait for a change notification for up to `milliseconds`. True means a change was signaled, false means the wait expired. Access-only events are ignored.
+
+## Inspect a large binary file
+
+Pass a regular file as the first argument. Each operation checks the same metadata stamp before returning. A changed file produces an error. Writers still need coordination if the data must remain stable between calls.
+
+```rustv
+use std fs;
+use std encoding;
+
+fn main() -> result<unit> {
+    let file = option_ok_or(list_first(args()), "expected a file")?;
+    let stamp = fs.file_stamp(file)?;
+    if stamp.size >= 4 {
+        let header = fs.read_range_stamped(file, stamp, 0, 4)?;
+        print(encoding.hex(header));
+    }
+    if let some(offset) = fs.find_stamped(file, stamp, b"data") {
+        print(int_text(offset));
+    }
+    print(fs.sha256_stamped(file, stamp)?);
+    return ok(());
+}
+```
+
+### `fs.read_range_stamped`
+
+Read exactly `length` bytes at the supplied byte offset. A zero-length read at the end is valid. Overflow, ranges past the end, short reads and stamp changes return errors. Choose a length that fits in memory.
+
+### `fs.find_stamped`
+
+Return the first matching byte offset, including matches across read boundaries. An empty search matches at zero. A missing sequence gives `ok(none())`. Memory use grows with the search sequence plus a fixed block.
+
+### `fs.sha256_stamped`
+
+Stream a stamped regular file through SHA-256 on a blocking worker. The result is a lowercase hexadecimal digest. The file can be larger than the available memory.

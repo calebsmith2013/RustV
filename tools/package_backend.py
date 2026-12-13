@@ -1,19 +1,38 @@
 """Add a matched rustc, LLD and native link inputs to the x86-64 GNU/Linux SDK."""
+import argparse
+import hashlib
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
+import zipfile
 from release_sources import backend_inventory
 from check_staged_sdk import check_package
+import lantern_package
+import rustv_sdl
 
 root = Path(__file__).resolve().parents[1]
 build = root / "build"
+parser = argparse.ArgumentParser(description=__doc__)
+engine = parser.add_mutually_exclusive_group()
+engine.add_argument("--lantern", action="store_true", help="package the selected LanternEngine revision")
+engine.add_argument("--private-lantern", action="store_true", help="restrict access to the local archive")
+parser.add_argument("--web", action="store_true")
+parser.add_argument("--playground", action="store_true",
+                    help="include the offline manual and editable HTML exporter in the core SDK")
+options = parser.parse_args()
+lantern = options.lantern or options.private_lantern
+local_only = options.private_lantern
+if options.web and not lantern:
+    parser.error("Lantern Web requires --lantern")
+if options.playground and lantern:
+    parser.error("--playground packages the public core SDK")
 version = (build / "toolchain.id").read_text()
 host = "x86_64-unknown-linux-gnu"
 if f"host: {host}\n" not in version or platform.system() != "Linux":
@@ -23,10 +42,38 @@ rustlib = Path("lib/rustlib") / host
 files = {name: build / name for name in (build / "sdk-deps.list").read_text().splitlines()}
 for name in ("VERSION", "LICENSE", "README.md"):
     files[name] = root / name
-for guide in (root / "docs").glob("*.md"):
-    files[str(guide.relative_to(root))] = guide
+for folder in (root / "docs", root / "docs/api"):
+    for guide in folder.glob("*.md"):
+        files[str(guide.relative_to(root))] = guide
+for asset in (root / "docs/assets").glob("*.png"):
+    files[str(asset.relative_to(root))] = asset
+for folder in (root / "docs/tutorials", root / "examples"):
+    for example in folder.glob("*.rv"):
+        files[str(example.relative_to(root))] = example
+for example in (root / "examples/embedded").glob("*"):
+    if example.suffix in (".rs", ".rv", ".c"):
+        files[str(example.relative_to(root))] = example
+files["docs/tutorials/lessons.json"] = root / "docs/tutorials/lessons.json"
+for lesson in json.loads(files["docs/tutorials/lessons.json"].read_text()):
+    # The public manual includes sources for every lesson, including the
+    # optional visual ones. The engine itself is an optional target.
+    for field, suffix in (("path", ".rv"), ("replay", ".json")):
+        if field == "replay" and field not in lesson:
+            continue
+        item = (root / lesson[field]).resolve(strict=True)
+        if (not (item.is_relative_to(root / "docs/tutorials") or item.is_relative_to(root / "examples"))
+                or item.suffix != suffix or item.relative_to(root).as_posix() != lesson[field]):
+            raise ValueError(f"unexpected lesson {field} {item}")
+        files[lesson[field]] = item
+    for name in lesson.get("assets", []):
+        directory = (root / lesson["path"]).parent.resolve()
+        item = (directory / name).resolve(strict=True)
+        if not directory.is_relative_to(root / "docs/tutorials") or not item.is_relative_to(directory):
+            raise ValueError(f"unexpected lesson asset {item}")
+        files[item.relative_to(root).as_posix()] = item
 for name in ("rustv1", "rustv-import", "sdk.version", "cargo_build.py", "librustv_std.rlib",
-             "librustv_modules.rlib", "librustv_parquet.rlib", "librustv_audio.rlib", "librustv_lantern.rlib"):
+             "librustv_modules.rlib", "librustv_parquet.rlib", "librustv_audio.rlib", "librustv_lantern.rlib",
+             "librustv_visual_check.rmeta"):
     files[name] = build / name
 port = root / "ports/gitbox"
 compat = port / "compat"
@@ -34,10 +81,56 @@ compat_files = [compat / name for name in ("Cargo.toml", "Cargo.lock", "README.m
 compat_files.extend((compat / "src").glob("*.rs"))
 compat_files.extend((compat / "tests").glob("*.rs"))
 for source in [*compat_files, *port.glob("*.rv"), *(port/"examples").glob("*.rv"), *(source for source in (port/"gui").rglob("*") if source.is_file()), *(port/"storage").glob("*.rs"), *(port/"storage").glob("*.rv"), port/"LICENSE",
-               root/"stdlib/packages/gitbox_storage/Cargo.toml",
-               root/"stdlib/packages/sqlite/Cargo.toml", root/"stdlib/packages/sqlite/lib.rs"]:
+               *sorted((root/"stdlib/packages").glob("*/*.rs")),
+               *sorted((root/"stdlib/packages").glob("*/Cargo.toml"))]:
     files[str(source.relative_to(root))] = source
 files["rustv1"] = build / "rustv-linux-driver"
+sdl_pin = rustv_sdl.verify()
+files["stdlib/sdl.lock"] = rustv_sdl.LOCK
+files["stdlib/sdl/LICENSE.txt"] = rustv_sdl.PORT / "LICENSE.txt"
+files["stdlib/sdl/LICENSE.rotate.txt"] = rustv_sdl.PORT / "LICENSE.rotate.txt"
+files["stdlib/sdl/LICENSE.yuv2rgb.txt"] = rustv_sdl.PORT / "LICENSE.yuv2rgb.txt"
+if lantern:
+    visual = build / "lantern-local/lantern-engine"
+    files["sdk.version"] = visual.parent / "sdk.version"
+    if not files["sdk.version"].read_bytes().startswith((build / "sdk.version").read_bytes()):
+        raise SystemExit("LanternEngine and the SDK have different library versions. Rebuild with make compiler-lantern.")
+    engine_tree = build / "lantern-src"
+    licensed = lantern_package.include_sources(files, visual, engine_tree, "lantern")
+    local_only = local_only or not licensed
+    files["sources/lantern/Cargo.lock"] = engine_tree / "Cargo.lock"
+    files["lantern-engine/SOURCES.sha256"] = visual / "SOURCES.sha256"
+    if licensed:
+        files["lantern-engine/LICENSE"] = visual / "LICENSE"
+    if (visual / "SDL").read_text().strip() != f"RustV-SDL {sdl_pin['sdl']} {sdl_pin['revision']}":
+        raise SystemExit("RustV-SDL changed after the engine build. Rebuild with make compiler-lantern.")
+    files["sources/rustv-sdl/sdl.lock"] = rustv_sdl.LOCK
+    for name in rustv_sdl.contents(rustv_sdl.PORT):
+        files["sources/rustv-sdl/port/" + name] = rustv_sdl.PORT / name
+    for library in [visual / "REVISION", visual / "NOTICE", visual / "SDL", *visual.glob("*.rlib")]:
+        files[f"lantern-engine/{library.name}"] = library
+    if "lantern-engine/librustv_visual.rlib" not in files:
+        raise SystemExit("Lantern SDK requires make compiler-lantern")
+    for example in (root / "examples/lantern").glob("*.rv"):
+        files[str(example.relative_to(root))] = example
+    if options.web:
+        target = visual.parent / "lantern-web"
+        if lantern_package.include_sources(files, target, build / "lantern-web-src", "lantern-web") != licensed:
+            raise SystemExit("Lantern web and native licenses differ")
+        for stamp in ("REVISION", "SDL", "NOTICE"):
+            if (target / stamp).read_bytes() != (visual / stamp).read_bytes():
+                raise SystemExit(f"Lantern web and native targets disagree on {stamp}")
+        files["sources/locks/web/Cargo.lock"] = root / "web/Cargo.lock"
+        listing = files["lantern-web/SHA256SUMS"] = target / "SHA256SUMS"
+        for item in listing.read_text().splitlines():
+            digest, name = item.split("  ", 1)
+            path = target / name
+            if not path.resolve().is_relative_to(target.resolve()) or ".." in Path(name).parts or Path(name).is_absolute():
+                raise SystemExit("unexpected file in the Lantern web target")
+            with path.open("rb") as data:
+                if hashlib.file_digest(data, "sha256").hexdigest() != digest:
+                    raise SystemExit(f"Lantern web build changed before packaging {name}")
+            files["lantern-web/" + name] = path
 files["backend/lib/librustv_sdk.so"] = build / "librustv_sdk.so"
 files["backend/rustv-linker"] = build / "rustv-linker"
 files["backend/native/ld-linux-x86-64.so.2"] = Path("/lib64/ld-linux-x86-64.so.2")
@@ -78,9 +171,16 @@ for name in ("Scrt1.o", "crti.o", "crtn.o", "libc_nonshared.a"):
 
 # Collect distribution notices for the binary SDK's build inputs.
 noticed = set()
-for manifest in ["stdlib/Cargo.toml", "tools/rust-import/Cargo.toml"]:
+manifests = ["stdlib/Cargo.toml", "tools/rust-import/Cargo.toml"]
+if lantern:
+    manifests.append("build/lantern-src/Cargo.toml")
+if options.web:
+    manifests.append("web/Cargo.toml")
+for manifest in manifests:
+    config = ["--config", build / "vendor.toml"]
+    platform_name = "wasm32-unknown-unknown" if manifest == "web/Cargo.toml" else host
     metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--offline",
-        "--filter-platform", host, "--manifest-path", root / manifest, "--format-version", "1"]))
+        *config, "--filter-platform", platform_name, "--manifest-path", root / manifest, "--format-version", "1"]))
     for package in metadata["packages"]:
         if not package["source"] or package["id"] in noticed:
             continue
@@ -116,6 +216,30 @@ if not certificates:
     raise SystemExit("install the Debian ca-certificates package to build the Linux SDK")
 trust = b"\n".join(path.read_bytes() for path in certificates)
 
+def add_manual(archive):
+    # Use only the files shipped by the manual builder, even if a preview
+    # server or editor has since added other files under build/site.
+    with zipfile.ZipFile(build / "rustv-docs.zip") as manual:
+        names = set()
+        for entry in manual.infolist():
+            if entry.is_dir():
+                continue
+            name = entry.filename
+            path = PurePosixPath(name)
+            if (path.is_absolute() or ".." in path.parts or "\\" in name
+                    or str(path) != name or name in names):
+                raise ValueError(f"unexpected manual path {name!r}")
+            names.add(name)
+            item = tarfile.TarInfo("site/" + name)
+            item.size = entry.file_size
+            with manual.open(entry) as source:
+                archive.addfile(item, source)
+        required = {"index.html", "read/index.html", "compiled/manual.js", "compiled/playground.json",
+                    "compiled/compiler.js", "compiled/worker.js", "compiled/player.js"}
+        if missing := required - names:
+            raise ValueError(f"incomplete offline manual, missing {sorted(missing)}")
+
+
 # Archive plain files even where the installation uses absolute symlinks.
 # Native soname aliases inside the archive use relative symlinks.
 with tempfile.NamedTemporaryFile(dir=build, delete=False) as tmp:
@@ -131,12 +255,21 @@ try:
         archive.addfile(ca, io.BytesIO(trust))
         for name, path in sorted(files.items()):
             archive.add(path, arcname=name, recursive=False)
+        if options.playground:
+            add_manual(archive)
         for name, target in sorted(links.items()):
             info = tarfile.TarInfo(name)
             info.type, info.linkname, info.mode = tarfile.SYMTYPE, target, 0o777
             archive.addfile(info)
     check_package(partial)
-    partial.chmod(0o644)
-    os.replace(partial, build / "rustv-linux-sdk.tar.gz")
+    partial.chmod(0o600 if local_only else 0o644)
+    filename = "rustv-linux-lantern-sdk.tar.gz" if lantern else "rustv-linux-sdk.tar.gz"
+    if options.web:
+        filename = "rustv-linux-lantern-web-sdk.tar.gz"
+    if options.playground:
+        filename = "rustv-linux-playground-sdk.tar.gz"
+    os.replace(partial, build / filename)
+    if local_only:
+        print(f"Local testing only. Check lantern-engine/NOTICE in {filename}.")
 finally:
     partial.unlink(missing_ok=True)

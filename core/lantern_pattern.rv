@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build a small reusable texture once. The callback receives integer
+// coordinates from the top left and returns RGBA with alpha in the low byte.
+fn pattern(int width, int height, fn(int, int) -> int ink) -> result<image> {
+    if width == 0 || height == 0 || width > 512 || height > 512 {
+        return err("pattern needs dimensions from 1 to 512");
+    }
+    let mut colors = list<int>();
+    for y in 0..height {
+        for x in 0..width {
+            let pixel = ink(x, y);
+            if pixel > 0xffffffff { return err("pattern expects colors in 0xRRGGBBAA form"); }
+            push(colors, pixel);
+        }
+    }
+    return image_from_pixels(width, height, colors);
+}

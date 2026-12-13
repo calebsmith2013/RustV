@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Compile-time assets. Read each file once so the freshness receipt and
+//! backend consume exactly the same bytes, even during an editor save.
+use super::Result;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+const MAX_FILES: usize = 512;
+const MAX_SIZE: usize = 32 * 1024 * 1024;
+
+#[derive(Default)]
+pub(super) struct Assets {
+    files: Vec<File>,
+    size: usize,
+}
+
+struct File {
+    source: PathBuf,
+    name: String,
+    path: PathBuf,
+    data: Vec<u8>,
+    bytes: bool,
+    text: bool,
+}
+
+fn relative(literal: &str) -> Result<&str> {
+    let name = literal
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .ok_or("an embedded file needs a quoted, literal asset path")?;
+    // The scanner has already quoted escapes. Require the same spelling
+    // on every platform, including the browser's virtual file table.
+    if name.len() > 1024
+        || name.contains(['\\', ':'])
+        || name.chars().any(char::is_control)
+        || name.split('/').any(|part| matches!(part, "" | "." | ".."))
+    {
+        return Err("use a relative asset path such as \"art/bird.png\" without escapes, empty components, . or ..".into());
+    }
+    Ok(name)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read(source: &Path, name: &str, available: usize) -> Result<(PathBuf, Vec<u8>)> {
+    use std::io::Read as _;
+    let base = source.parent().ok_or("missing source directory")?;
+    let path = base.join(name).canonicalize().map_err(|e| e.to_string())?;
+    if !path.starts_with(base) {
+        return Err("asset must stay inside the source directory".into());
+    }
+    let meta = path.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("expected a regular file".into());
+    }
+    let limit = "embedded files exceed the 32 MiB project limit";
+    if meta.len() > available as u64 {
+        return Err(limit.into());
+    }
+    let mut data = Vec::with_capacity(meta.len() as usize);
+    std::fs::File::open(&path)
+        .and_then(|file| file.take(available as u64 + 1).read_to_end(&mut data))
+        .map_err(|e| e.to_string())?;
+    if data.len() > available {
+        return Err(limit.into());
+    }
+    Ok((path, data))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read(_: &Path, name: &str, _: usize) -> Result<(PathBuf, Vec<u8>)> {
+    // The browser checks names and data against explicit attachments.
+    // Its Rust view resolves includes relative to the downloaded module.
+    Ok((name.into(), Vec::new()))
+}
+
+impl Assets {
+    pub(super) fn expression(
+        &mut self,
+        source: &Path,
+        literal: &str,
+        text: bool,
+    ) -> Result<String> {
+        let name = relative(literal)?;
+        // Resolve the declaring source too. Two links in one project can
+        // name modules with different adjacent assets.
+        #[cfg(not(target_arch = "wasm32"))]
+        let origin = source.canonicalize().map_err(|e| e.to_string())?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let source = origin.as_path();
+        let id = match self
+            .files
+            .iter()
+            .position(|f| f.source.parent() == source.parent() && f.name == name)
+        {
+            Some(i) => i,
+            None => {
+                if self.files.len() == MAX_FILES {
+                    return Err("a program can embed at most 512 assets".into());
+                }
+                let (path, data) = read(source, name, MAX_SIZE - self.size)
+                    .map_err(|e| format!("cannot embed {name:?}: {e}"))?;
+                self.size += data.len();
+                self.files.push(File {
+                    source: source.to_owned(),
+                    name: name.into(),
+                    path,
+                    data,
+                    text: false,
+                    bytes: false,
+                });
+                self.files.len() - 1
+            }
+        };
+        let file = &mut self.files[id];
+        if text {
+            if !file.text && std::str::from_utf8(&file.data).is_err() {
+                return Err(format!("embed_text requires UTF-8 in {name:?}"));
+            }
+            file.text = true;
+            Ok(format!("__rustv_text_{id}()"))
+        } else {
+            file.bytes = true;
+            Ok(format!("__rustv_bytes_{id}()"))
+        }
+    }
+
+    pub(super) fn check_output(&self, output: &Path) -> Result<()> {
+        for file in &self.files {
+            super::check_output(&file.path, output)
+                .map_err(|e| format!("{e} asset {:?}", file.name))?;
+        }
+        Ok(())
+    }
+
+    #[cfg(any(bundled_driver, portable_sdk))]
+    pub(super) fn inputs(&self) -> impl Iterator<Item = (&Path, &[u8])> {
+        self.files
+            .iter()
+            .map(|file| (file.path.as_path(), file.data.as_slice()))
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn attachments(&self) -> impl ExactSizeIterator<Item = (&str, &[u8])> {
+        self.files.iter().map(|f| (f.name.as_str(), f.data.as_slice()))
+    }
+
+    // Self-contained emitted modules can move away from their project.
+    // Application builds stage binary files to keep large assets out of
+    // the Rust parser. The generated names give no host paths to the game.
+    pub(super) fn append(&self, code: &mut String, inline: bool) {
+        for (id, file) in self.files.iter().enumerate() {
+            write!(code, "\nfn __rustv_data_{id}() -> &'static [u8] {{ ").unwrap();
+            if cfg!(target_arch = "wasm32") {
+                write!(code, "include_bytes!({:?})", file.name).unwrap();
+            } else if inline {
+                code.push_str("b\"");
+                for b in &file.data {
+                    write!(code, "\\x{b:02x}").unwrap();
+                }
+                code.push('"');
+            } else {
+                write!(
+                    code,
+                    "include_bytes!(concat!(env!(\"RUSTV_EMBED_DIR\"), \"/asset-{id}\"))"
+                )
+                .unwrap();
+            }
+            code.push_str(" }\n");
+            if file.bytes {
+                writeln!(
+                    code,
+                    "fn __rustv_bytes_{id}() -> std::sync::Arc<[u8]> {{
+    static VALUE: std::sync::OnceLock<std::sync::Arc<[u8]>> = std::sync::OnceLock::new();
+    VALUE.get_or_init(|| std::sync::Arc::from(__rustv_data_{id}())).clone()
+}}"
+                )
+                .unwrap();
+            }
+            if file.text {
+                writeln!(
+                    code,
+                    "fn __rustv_text_{id}() -> String {{
+    std::str::from_utf8(__rustv_data_{id}()).expect(\"embedded UTF-8\").to_owned()
+}}"
+                )
+                .unwrap();
+            }
+        }
+    }
+
+    pub(super) fn stage(
+        &self,
+        directory: &Path,
+        command: &mut std::process::Command,
+    ) -> Result<()> {
+        if self.files.is_empty() {
+            return Ok(());
+        }
+        for (id, file) in self.files.iter().enumerate() {
+            std::fs::write(directory.join(format!("asset-{id}")), &file.data)
+                .map_err(|e| format!("cannot stage asset {:?}: {e}", file.name))?;
+        }
+        let root = directory.canonicalize().map_err(|e| e.to_string())?;
+        command.env(
+            "RUSTV_EMBED_DIR",
+            root.to_str().ok_or("temporary asset path must be UTF-8")?,
+        );
+        Ok(())
+    }
+}

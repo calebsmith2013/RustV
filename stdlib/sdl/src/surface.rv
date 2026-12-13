@@ -1,0 +1,118 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+
+// SDL flips horizontal pixels inside each row. A vertical flip exchanges
+// complete rows, including any alignment bytes at their ends. Both operations
+// can work in place without allocating a temporary row.
+export fn sdl_flip_horizontal(native.Buffer pixels, int pitch, int width, int bytes) -> bool {
+    if width <= 1 { return true; }
+    if pitch == 0 || bytes == 0 || width > pitch / bytes { return false; }
+    let source = native.view(pixels);
+    for y in 0..native.capacity(pixels) / pitch {
+        let start = y * pitch;
+        if bytes == 4 {
+            // Reverse two packed pixels at each end of the row per step.
+            for i in 0..width / 4 {
+                let first = start + i * 8;
+                let last = start + width * 4 - 8 - i * 8;
+                let a = native.u64(source, first);
+                let b = native.u64(source, last);
+                native.put_u64(pixels, first, (b << 32) | (b >> 32));
+                native.put_u64(pixels, last, (a << 32) | (a >> 32));
+            }
+            if width % 4 >= 2 {
+                let edge = (width / 4) * 8;
+                native.swap(pixels, start + edge, start + width * 4 - edge - 4, 4);
+            }
+            continue;
+        }
+        for x in 0..width / 2 {
+            let a = start + x * bytes;
+            let b = start + (width - 1 - x) * bytes;
+            if !native.swap(pixels, a, b, bytes) { return false; }
+        }
+    }
+    return true;
+}
+
+export fn sdl_flip_vertical(native.Buffer pixels, int pitch) -> bool {
+    if pitch == 0 { return true; }
+    let height = native.capacity(pixels) / pitch;
+    for y in 0..height / 2 {
+        if !native.swap(pixels, y * pitch, (height - 1 - y) * pitch, pitch) { return false; }
+    }
+    return true;
+}
+
+// The R/B order does not affect alpha multiplication. Each component uses
+// integer division toward zero, exactly as in SDL's two 8888 routines.
+fn premultiplied(int rgb, int alpha) -> int {
+    let hi = ((rgb >> 16) & 255) * alpha / 255;
+    let mid = ((rgb >> 8) & 255) * alpha / 255;
+    let lo = (rgb & 255) * alpha / 255;
+    return (hi << 16) | (mid << 8) | lo;
+}
+
+export fn sdl_premultiply_row(native.View source, native.Buffer target, bool high) -> bool {
+    let length = native.length(source);
+    if length > native.capacity(target) || length % 4 != 0 { return false; }
+    for i in 0..length / 4 {
+        let offset = i * 4;
+        let color = native.u32(source, offset);
+        let alpha = if high { color >> 24 } else { color & 255 };
+        let result = if alpha == 255 {
+            color
+        } else if high {
+            (color & 0xff000000) | premultiplied(color, alpha)
+        } else {
+            alpha | (premultiplied(color >> 8, alpha) << 8)
+        };
+        native.put_u32(target, offset, result);
+    }
+    return true;
+}
+
+export fn sdl_premultiply_float_row(native.View source, native.Buffer target) -> bool {
+    let length = native.length(source);
+    if length > native.capacity(target) || length % 16 != 0 { return false; }
+    for i in 0..length / 16 {
+        let offset = i * 16;
+        let alpha = native.f32(source, offset);
+        let first = native.f32(source, offset + 4) * alpha;
+        let second = native.f32(source, offset + 8) * alpha;
+        let last = native.f32(source, offset + 12) * alpha;
+        native.put_f32(target, offset, alpha);
+        native.put_f32(target, offset + 4, first);
+        native.put_f32(target, offset + 8, second);
+        native.put_f32(target, offset + 12, last);
+    }
+    return true;
+}
+
+// A self-blit can move pixels across rows as well as within a row. Copy
+// from the end when the first target byte lies inside the source at a
+// higher address. native.copy has memmove semantics within each row.
+fn holds_rows(int capacity, int pitch, int width, int height) -> bool {
+    if width == 0 || height == 0 { return true; }
+    if width > capacity || pitch == 0 { return false; }
+    return height - 1 <= (capacity - width) / pitch;
+}
+
+export fn sdl_copy_rows(native.View source, native.Buffer target, int from_pitch, int to_pitch,
+                        int width, int height, bool reverse) -> bool {
+    if width == 0 || height == 0 { return true; }
+    if !holds_rows(native.length(source), from_pitch, width, height) ||
+       !holds_rows(native.capacity(target), to_pitch, width, height) { return false; }
+    if from_pitch == width && to_pitch == width {
+        return native.copy(target, 0, source, 0, width * height);
+    }
+    for i in 0..height {
+        let y = if reverse { height - 1 - i } else { i };
+        if !native.copy(target, y * to_pitch, source, y * from_pitch, width) { return false; }
+    }
+    return true;
+}

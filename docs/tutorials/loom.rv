@@ -1,0 +1,50 @@
+use lantern;
+use std math;
+
+// Fold a 16 by 16 square into four matching corners.
+fn fold(int n) -> int {
+    return if n < 8 { n } else { 15 - n };
+}
+
+fn thread(int x, int y, int petal, int shade) -> int {
+    let u = fold(x);
+    let v = fold(y);
+    let ring = u + v;
+    if ring == 14 || ring == 4 { return 0xffedbeff; }
+    if ring == 12 || ring < 2 { return 0xffbd62ff; }
+    if ring >= 11 { return 0x512541ff; }
+    if ring == 9 || u == v { return shade; }
+    if ring > 6 || u == 7 || v == 7 { return petal; }
+    return 0;
+}
+
+fn ember(int x, int y) -> int {
+    return thread(x, y, 0xf36d51ff, 0xb63b52ff);
+}
+
+fn lagoon(int x, int y) -> int {
+    return thread(x, y, 0x65e4c2ff, 0x248597ff);
+}
+
+fn main() -> result<unit> {
+    let page = lantern.frame(320, 180)?;
+    lantern.clear(page, 0x15283c);
+    let tile = lantern.pattern(16, 16, ember)?;
+    let stamp = lantern.sprite(tile);
+    for row in 0..3 {
+        for column in 0..6 {
+            let left = math.from_int(16 + 48 * column);
+            let top = math.from_int(18 + 48 * row);
+            lantern.blit(page, stamp, left, top, 48, 48)?;
+        }
+    }
+    for line in [9.0, 168.0] {
+        lantern.rect(page, 16.0, line, 288, 3, 0xffbd62)?;
+        for i in 0..24 {
+            lantern.rect(page, math.from_int(19 + i * 12), line, 6, 3, 0x512541)?;
+        }
+    }
+    if image_pixel(tile, 7, 1) == 0x65e4c2ff { print("lagoon"); }
+    else { print("ember"); }
+    return ok(());
+}

@@ -1,0 +1,78 @@
+use std cli;
+use std json;
+use std text;
+use std toml;
+
+fn verify_commands() -> result<unit> {
+    let format = cli.ignore_case(cli.choices(cli.value("format", "f", "FORMAT", "Output"), ["json", "toml"]));
+    let input = cli.required_unless(cli.path_hint(cli.positional("input", "FILE", "File or -")), ["list"]);
+    let show = cli.command("show", "", "Read config", [input, format, cli.flag("list", "l", "List configs")]);
+    let spec = cli.require_command(cli.subcommand(cli.command("config", "1", "", []), show));
+    let err(usage) = cli.parse(spec, []) else { return err("missing required command"); };
+    if usage.status == 0 || !text_contains(usage.message, "show") { return err("usage"); }
+    let ok(root) = cli.parse(spec, [path("show"), path("--list"), path("-fTOML")]) else { return err("ignored case"); };
+    let some(child) = cli.child(root, "show") else { return err("missing command"); };
+    if cli.has(child, "input") || !cli.has(child, "list") { return err("conditional operand"); }
+    if let ok(bad) = cli.parse(spec, [path("show")]) { return err("missing operand"); }
+    let ok(good) = cli.parse(spec, [path("show"), path("path")]) else { return err("path hint"); };
+    let visible = cli.after_help(cli.display_name(spec, "Config CLI"), "Try config show FILE");
+    let err(help) = cli.parse(visible, [path("--help")]) else { return err("help"); };
+    if !text_contains(help.message, "Try config show FILE") { return err("after help"); }
+    let err(version) = cli.parse(visible, [path("-V")]) else { return err("version"); };
+    if version.message != "Config CLI 1\n" { return err("display name"); }
+    for invalid in [
+        cli.require_command(show),
+        cli.command("bad", "", "", [cli.ignore_case(cli.flag("quiet", "", ""))]),
+        cli.command("bad", "", "", [cli.path_hint(cli.number("n", "", "", ""))]),
+        cli.command("bad", "", "", [input]),
+        cli.command("bad", "", "", [cli.required(input), cli.flag("list", "", "")])
+    ] {
+        if let ok(bad) = cli.parse(invalid, []) { return err("bad schema"); }
+    }
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    verify_commands()?;
+    let source = "# top\nz  =  \"old\"  # keep\nx = -7\nd = 2026-01-02\nv = [1, 2]\nn = { \"a.b\" = [1,2] }\n[[job]]\nname = 'a'\n[[job]]\nname = 'b'\n";
+    let doc = toml.document(source)?;
+    let root = toml.query(".")?;
+    let first = toml.index(toml.key(root, "job")?, 0)?;
+    let name = toml.key(first, "name")?;
+    let nested = toml.query("n.\"a.b\"[1]")?;
+    if toml.get_text(doc, name) != some("a") || toml.get_json(doc, nested)? != some("2") {
+        return err("quoted or indexed path");
+    }
+    if toml.get_json(doc, toml.query("n.'a.b'[0]")?)? != some("1") ||
+        toml.get_json(doc, toml.query("job[9]")?)? != none() ||
+        toml.get_text(doc, toml.query("x")?) != none() { return err("type or missing key"); }
+    let json_text = option_unwrap_or(toml.get_json(doc, root)?, "");
+    if !text.starts_with(json_text, "{\"z\":\"old\",\"x\":-7,\"d\":\"2026-01-02\"") {
+        return err("ordered JSON and date conversion");
+    }
+    let updated = toml.set_text(doc, toml.query("z")?, "new")?;
+    if toml.render(updated) != text_replace(source, "\"old\"", "\"new\"") || toml.render(doc) != source {
+        return err("document snapshot or decoration");
+    }
+    let changed = toml.set_json(doc, nested, json.parse("{\"ready\":true}")?)?;
+    if toml.get_json(changed, nested)? != some("{\"ready\":true}") { return err("typed inline edit"); }
+    let copied = toml.document(toml.render(changed))?;
+    if toml.get_json(copied, nested)? != toml.get_json(changed, nested)? { return err("round trip"); }
+    let fragment = option_ok_or(toml.fragment(copied, nested), "fragment")?;
+    let selected = toml.document(fragment)?;
+    if toml.get_json(selected, root)? != some("{\"n\":{\"a.b\":[{\"ready\":true}]}}") { return err("trimmed fragment"); }
+    let no_first = toml.remove(doc, first)?;
+    if toml.get_text(no_first, name) != some("b") { return err("remove table"); }
+    let no_last = toml.remove(doc, nested)?;
+    if toml.get_json(no_last, toml.query("n.\"a.b\"")?)? != some("[1]") { return err("remove index"); }
+    let no_z = toml.remove(doc, toml.query("z")?)?;
+    if toml.get_json(no_z, toml.query("z")?)? != none() { return err("remove field"); }
+    if let ok(bad) = toml.set_json(doc, nested, json.parse("null")?) { return err("null value"); }
+    if let ok(bad) = toml.set_text(doc, first, "") { return err("scalar replacing array-of-tables item"); }
+    if let ok(bad) = toml.set_text(doc, root, "") { return err("scalar root"); }
+    if let ok(bad) = toml.remove(doc, root) { return err("delete root"); }
+    for path in ["", "missing[", "a..b", "a[0]x", "\"\\uD800\"", text_join(["a",text.repeat(".b",128)], "")] {
+        if let ok(bad) = toml.query(path) { return err(text_join(["invalid query accepted", path], " ")); }
+    }
+    return ok(());
+}

@@ -1,0 +1,81 @@
+use std math;
+use lantern;
+
+copy struct Vertex(lantern.Vec3 point, f32 weight);
+copy enum Path { End, Move(Vertex) }
+
+fn endpoint(Path command) -> lantern.Vec3 {
+    return match command {
+        Path::Move(v) { lantern.scale3(v.point, v.weight) }
+        Path::End { lantern.Vec3(0.0, 0.0, 0.0) }
+    };
+}
+
+fn main() -> result<unit> {
+    if !math.total_less(-0.0, 0.0) || math.total_less(1.0, 1.0) ||
+       !math.total_less(math.from_bits(0xffc00000), -1.0) ||
+       !math.total_less64(-10.0f64, -2.0f64) ||
+       !math.total_less64(math.from_bits64(0x7ff0000000000000), math.from_bits64(0x7ff8000000000000)) {
+        return err("total floating point order");
+    }
+    if math.from_bits(0x3f800000) != 1.0 ||
+       math.bits(math.from_bits(0xff80000000)) != 0x80000000 ||
+       math.from_bits64(0x4000000000000000) != 2.0f64 ||
+       math.i64_bits(-1i64) != ~0 || math.i64_from_bits(0xfffffffffffffffe) != -2i64 ||
+       math.swap_bytes16(0x123456) != 0x5634 ||
+       math.swap_bytes32(0x123456789a) != 0x9a785634 ||
+       math.swap_bytes64(0x0123456789abcdef) != 0xefcdab8967452301 {
+        return err("packed numbers and byte order");
+    }
+    let at = lantern.Vec2(1.0, 2.0);
+    let goal = lantern.Vec2(4.0, 6.0);
+    let stopped = lantern.Vec2(0.0, 0.0);
+    if lantern.distance(at, goal) != 5.0 || lantern.normalize(stopped) != stopped ||
+       lantern.move_toward(at, goal, -2.0) != at || lantern.move_toward(at, goal, 7.0) != goal ||
+       lantern.move_toward(at, goal, 2.5) != lantern.lerp(at, goal, 0.5) ||
+       lantern.limit_length(lantern.Vec2(3.0, 4.0), 2.5) != lantern.Vec2(1.5, 2.0) ||
+       lantern.dead_zone(lantern.Vec2(0.1, 0.1), 0.18) != stopped ||
+       lantern.dead_zone(lantern.Vec2(-0.75, 0.0), 0.5) != lantern.Vec2(-0.5, 0.0) ||
+       lantern.length(lantern.dead_zone(lantern.Vec2(1.0, 1.0), 0.1)) > 1.00001 ||
+       !lantern.circles_touch(at, 2.0, goal, 3.0) || lantern.circles_touch(goal, -1.0, at, 10.0) ||
+       lantern.circles_touch(at, 1.0, goal, 3.0) {
+        return err("Lantern 2D movement and collisions");
+    }
+    let a = lantern.Vec3(3.0, 0.0, 0.0);
+    let b = lantern.Vec3(0.0, 4.0, 0.0);
+    let v = Vertex(lantern.add3(a, b), 0.5);
+    let path = Path::Move(v);
+    let origin = endpoint(Path::End);
+    if lantern.lerp3(origin, v.point, 0.5) != endpoint(path) ||
+       lantern.length3(endpoint(path)) != 2.5 || lantern.distance3(a, b) != 5.0 ||
+       lantern.dot3(a, b) != 0.0 || lantern.normalize3(origin) != origin ||
+       lantern.normalize3(lantern.cross(a, b)) != lantern.Vec3(0.0, 0.0, 1.0) {
+        return err("vector geometry");
+    }
+    let plane = lantern.plane_new(0.0, 0.0, 2.0, -4.0);
+    if lantern.plane_distance(plane, origin) != -2.0 ||
+       lantern.plane_distance(plane, lantern.Vec3(0.0, 1.0, 2.0)) != 0.0 ||
+       lantern.vec2_dot(1.0, 2.0, 3.0, 4.0) != 11.0 { return err("plane"); }
+    if math.rem_euclid64(-4294967296.25f64, -4.0f64) != 3.75f64 ||
+       math.rem_euclid(-4.5, 4.0) != 3.5 || math.min(-1.0, 2.0) != -1.0 ||
+       math.max(-1.0, 2.0) != 2.0 || math.abs(-5.0) != 5.0 ||
+       math.round(-2.5) != -3.0 || math.floor(-1.2) != -2.0 || math.ceil(1.2) != 2.0 ||
+       math.signum(-0.0) != -1.0 || math.signum(0.0) != 1.0 ||
+       math.from_i64(-1i64) != -1.0 || math.saturating_i64(-9.9) != -9i64 ||
+       math.saturating_int(-1.0) != 0 || math.saturating_int(4.9) != 4 ||
+       math.saturating_int(18446744073709551616.0) != ~0 ||
+       math.saturating_i64(-18446744073709551616.0) != -9223372036854775808i64 {
+        return err("rounding");
+    }
+    if math.tan(0.0) != 0.0 || math.asin(0.0) != 0.0 ||
+       math.radians(180.0) != math.pi() || math.abs(math.degrees(math.pi()) - 180.0) > 0.0001 ||
+       math.hypot(3.0, 4.0) != 5.0 || !math.finite(math.hypot(100000000000000000000.0, 100000000000000000000.0)) ||
+       math.acos(1.0) != 0.0 || math.finite(math.acos(2.0)) ||
+       math.saturating_int(math.acos(2.0)) != 0 || math.exp(0.0) != 1.0 ||
+       math.pow(2.0, 5.0) != 32.0 || math.wrapping_add(~0, 1) != 0 ||
+       math.wrapping_mul(~0, 2) != ~1 || math.wrapping_sub(0, 1) != ~0 {
+        return err("math");
+    }
+    print("geometry");
+    return ok(());
+}

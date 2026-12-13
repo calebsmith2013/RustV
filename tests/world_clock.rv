@@ -1,0 +1,52 @@
+// Exercise SDK type qualification separately from the user's own enum.
+use lantern as sun;
+use std math;
+
+copy enum DayPhase { Test }
+
+fn phase_name(sun.DayPhase phase) -> text {
+    return match phase {
+        sun.DayPhase::Dawn { "dawn" }
+        sun.DayPhase::Day { "day" }
+        sun.DayPhase::Dusk { "dusk" }
+        sun.DayPhase::Night { "night" }
+    };
+}
+
+fn main() -> result<unit> {
+    let settings = sun.WorldClockConfig::{
+        real_seconds_per_day: 24.0, start_hour: 23.0,
+        sunrise_hour: 6.0, sunset_hour: 18.0, twilight_hours: 2.0
+    };
+    let start = sun.world_clock(settings);
+    let after = sun.clock_advance(start, 7.0);
+    let sample = sun.day_cycle(after);
+    if sample.phase != sun.DayPhase::Dawn || phase_name(sample.phase) != "dawn" ||
+       sample.day_index != 1 || sample.daylight != 0.5 || sample.twilight != 1.0 {
+        return err("midnight or dawn");
+    }
+    if let sun.DayCycleSample::{phase: sun.DayPhase::Dawn, hour, ..} = sample {
+        if hour != 6.0 { return err("hour"); }
+    } else { return err("qualified record and enum patterns"); }
+    let late = sun.clock_position(start, ~1, 23.5f64);
+    let t = sun.clock_advance(late, 1.0);
+    if t.day_index != ~0 || t.hour != 0.5f64 || sun.clock_advance(t, 48.25).hour != 0.75f64 {
+        return err("calendar precision");
+    }
+    let before = sun.clock_position(start, 7, -0.0000000000000001f64);
+    if sun.day_cycle(before).hour >= 24.0 || sun.clock_elapsed(before) >= 8.0f64 {
+        return err("rounded up before midnight");
+    }
+    if sun.clock_restore(start, 12.75f64).day_index != 12 ||
+       sun.clock_position(start, 22, math.from_bits64(0x7ff0000000000000)) != start {
+        return err("restore");
+    }
+    let night = sun.world_clock(sun.WorldClockConfig(1440.0, 2.0, 20.0, 4.0, 0.0));
+    if sun.day_cycle(night).phase != sun.DayPhase::Day ||
+       sun.day_cycle(sun.clock_position(night, 3, 4.0f64)).phase != sun.DayPhase::Night {
+        return err("inverted daylight");
+    }
+    let local = DayPhase::Test;
+    if local != DayPhase::Test { return err("local enum"); }
+    return ok(());
+}

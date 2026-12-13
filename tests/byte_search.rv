@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as b;
+
+fn main() -> result<unit> {
+    let data = hex"00ff0000ff000d0a";
+    let mark = hex"ff00";
+    if b.find(data, mark) != some(1) || b.rfind(data, mark) != some(4) ||
+       b.find(data, hex"ff00ff") != none() || b.rfind(b"", mark) != none() ||
+       b.find(b"ababa", b"aba") != some(0) || b.rfind(b"ababa", b"aba") != some(2) {
+        return err("marker offsets");
+    }
+    let parsed: option<b.SplitPair> = b.split_once(data, mark);
+    let some(head) = parsed else { return err("missing first marker"); };
+    let some(tail) = b.rsplit_once(data, mark) else { return err("missing last marker"); };
+    if head.first != hex"00" || head.second != hex"00ff000d0a" ||
+       tail.first != hex"00ff0000" || tail.second != b"\r\n" ||
+       b.split_once(data, b"none") != none() || b.rsplit_once(b"", mark) != none() {
+        return err("split a buffer");
+    }
+    if b.strip_prefix(data, hex"00ff") != some(hex"0000ff000d0a") ||
+       b.strip_suffix(data, b"\r\n") != some(hex"00ff0000ff00") ||
+       b.strip_prefix(data, mark) != none() || b.strip_suffix(data, mark) != none() ||
+       b.strip_prefix(data, data) != some(b"") || b.strip_suffix(data, data) != some(b"") {
+        return err("boundary markers");
+    }
+    for input in [b"", b"one", hex"ff00"] {
+        let some(left) = b.split_once(input, b"") else { return err("missing left edge"); };
+        let some(right) = b.rsplit_once(input, b"") else { return err("missing right edge"); };
+        if b.find(input, b"") != some(0) || b.rfind(input, b"") != some(b.len(input)) ||
+           left.first != b"" || left.second != input || right.first != input || right.second != b"" ||
+           b.strip_prefix(input, b"") != some(input) || b.strip_suffix(input, b"") != some(input) {
+            return err("empty marker");
+        }
+    }
+    if !b.contains_window(data, 2, mark) || b.contains_window(data, 1, mark) ||
+       b.contains_window(data, ~0, mark) || b.contains_window(data, 2, b"") ||
+       !b.starts_with(data, b"") || !b.ends_with(data, b"") ||
+       !b.option_in_set(b.get(data, 1), mark) || b.option_in_set(some(256), mark) ||
+       b.option_in_set(none(), mark) || b.contains_any(b"", mark) || !b.all_in_set(b"", mark) ||
+       b.plain_utf8(data) || b.plain_utf8(b"a\0b") || !b.plain_utf8(b"ok\n") ||
+       b.index(data, 1) != 255 || b.index_range(data, 1, some(2), true) != mark {
+        return err("binary checks");
+    }
+    return ok(());
+}

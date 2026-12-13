@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One layout for pointer input, drawing and picking tiles by index.
+use lantern;
+use std bytes;
+use std grid;
+use std math;
+use std sdl;
+
+struct Tile<T>(int index, int x, int y, lantern.Vec2 origin, lantern.Vec2 center, T value);
+
+// One unsigned 0xRRGGBBAA word per cell. Keep the RGB channels even in
+// transparent pixels so editing and exporting a texture is lossless.
+fn pixel_grid(image picture) -> result<grid.Grid<int>> {
+    grid.generate(image_width(picture), image_height(picture), |x, y| image_pixel(picture, x, y))
+}
+
+fn grid_image(grid.Grid<int> pixels) -> result<image> {
+    if !grid.valid(pixels) { return err("expected a valid pixel grid"); }
+    image_from_pixels(pixels.width, pixels.height, pixels.cells)
+}
+
+// A sprite keeps an immutable snapshot. Draw it again at any scale until
+// the board changes. Both forms use RGBA so a tile can be transparent.
+fn grid_sprite(grid.Grid<int> pixels) -> result<lantern.Sprite> {
+    ok(lantern.sprite(grid_image(pixels)?))
+}
+
+fn palette_sprite(grid.Grid<int> indices, list<int> palette) -> result<lantern.Sprite> {
+    if !grid.valid(indices) { return err("palette_sprite needs a valid grid"); }
+    let some(data) = bytes.from_octets(indices.cells) else {
+        return err("palette_sprite needs indices from 0 to 255");
+    };
+    lantern.indexed_sprite(data, indices.width, indices.height, sdl.index_spec(8, "msb")?, palette)
+}
+
+fn tiles_for<T>(grid.Grid<T> board, lantern.Vec2 origin, int width, int height) -> result<TileGrid> {
+    if !grid.valid(board) { return err("tiles_for needs a valid grid"); }
+    let layout = TileGrid(origin, board.width, board.height, width, height);
+    tile_bounds(layout)?;
+    ok(layout)
+}
+
+fn grid_tile<T>(TileGrid layout, grid.Grid<T> board, int index) -> option<Tile<T>> {
+    if layout.columns != board.width || layout.rows != board.height
+        || layout.width == 0 || layout.height == 0 || !grid.valid(board) { return none(); }
+    let cell = tile_cell(layout, index)?;
+    let at = tile_origin(layout, cell);
+    let middle = lantern.Vec2(at.x + math.from_int(layout.width) * 0.5,
+                              at.y + math.from_int(layout.height) * 0.5);
+    if !math.finite(middle.x) || !math.finite(middle.y) { return none(); }
+    some(Tile(index, cell.x, cell.y, at, middle, board.cells[index]))
+}
+
+fn pick_tile<T>(TileGrid layout, grid.Grid<T> board, lantern.Vec2 point) -> option<Tile<T>> {
+    let cell = tile_at(layout, point)?;
+    grid_tile(layout, board, tile_index(layout, cell)?)
+}
+
+// The same centers used by draw_grid and pick_tile, in travel order.
+fn tile_path(TileGrid layout, lantern.GridRoutes routes, lantern.GridPoint start) -> option<list<lantern.Vec2>> {
+    if layout.columns != routes.width || layout.rows != routes.height { return none(); }
+    if let err(_) = tile_bounds(layout) { return none(); }
+    let cells = lantern.grid_path(routes, start)?;
+    let mut points = list<lantern.Vec2>();
+    for cell in cells { push(points, tile_center(layout, cell)); }
+    some(points)
+}
+
+fn draw_grid<T>(lantern.Frame page, TileGrid layout, grid.Grid<T> board,
+                fn(lantern.Frame, Tile<T>) -> result<unit> paint) -> result<unit> {
+    // Reject a stale layout before the callback has a chance to draw.
+    if !grid.valid(board) || layout.columns != board.width || layout.rows != board.height {
+        return err("draw_grid needs a layout matching the grid");
+    }
+    // The bounds already include the rounded origin and cover every cell.
+    // Reuse them and the tile size across all calls to the painter.
+    let bounds = tile_bounds(layout)?;
+    let w = math.from_int(layout.width);
+    let h = math.from_int(layout.height);
+    for i, value in board.cells {
+        let x = i % board.width;
+        let y = i / board.width;
+        let at = lantern.Vec2(bounds.x + math.from_int(x) * w, bounds.y + math.from_int(y) * h);
+        let middle = lantern.Vec2(at.x + w * 0.5, at.y + h * 0.5);
+        paint(page, Tile(i, x, y, at, middle, value))?;
+    }
+    ok(())
+}

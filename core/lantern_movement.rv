@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Movement is Y-up. The host supplies camera axes and resolves world contacts.
+use std math;
+
+copy struct WalkMotion(Vec3 velocity, bool grounded);
+copy struct WalkSettings(f32 speed, f32 ground_acceleration, f32 air_acceleration,
+                         f32 jump_speed, f32 gravity);
+
+fn walk_approach(f32 value, f32 target, f32 step) -> f32 {
+    if !(step > 0.0) { return value; }
+    return value + clamp(target - value, -step, step);
+}
+
+fn walk_heading(Vec3 axis) -> Vec3 {
+    let n = sqrt(axis.x * axis.x + axis.z * axis.z);
+    if n <= 0.0001 { return Vec3(axis.x, 0.0, axis.z); }
+    return Vec3(axis.x / n, 0.0, axis.z / n);
+}
+
+fn walk_velocity(WalkMotion motion, WalkSettings settings, Vec2 movement, Vec3 forward,
+                 Vec3 right, bool jump, f32 seconds) -> Vec3 {
+    let v = motion.velocity;
+    if !math.finite(seconds) { return v; }
+    let dt = clamp(seconds, 0.0, 0.1);
+    let mut input = movement;
+    if !math.finite(input.x) || !math.finite(input.y) {
+        input = Vec2(0.0, 0.0);
+    } else {
+        let n = sqrt(input.x * input.x + input.y * input.y);
+        if n > 1.0 {
+            let scale = 1.0 / n;
+            input = Vec2(input.x * scale, input.y * scale);
+        }
+    }
+    let f = walk_heading(forward);
+    let r = walk_heading(right);
+    let mut x = r.x * input.x + f.x * input.y;
+    let mut z = r.z * input.x + f.z * input.y;
+    // A cardinal heading should never leak motion into a perpendicular axis.
+    if math.abs(x) < 0.000001 { x = 0.0; }
+    if math.abs(z) < 0.000001 { z = 0.0; }
+    let accel = if motion.grounded { settings.ground_acceleration } else { settings.air_acceleration };
+    let step = math.max(0.0, accel) * dt;
+    let vertical = if motion.grounded && jump { settings.jump_speed } else { v.y };
+    return Vec3(walk_approach(v.x, x * settings.speed, step),
+                vertical - settings.gravity * dt,
+                walk_approach(v.z, z * settings.speed, step));
+}
+
+fn walk_support(Vec3 velocity, f32 height, f32 floor) -> WalkMotion {
+    if math.finite(floor) && height <= floor {
+        return WalkMotion(Vec3(velocity.x, 0.0, velocity.z), true);
+    }
+    return WalkMotion(velocity, false);
+}

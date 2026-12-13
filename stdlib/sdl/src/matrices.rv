@@ -1,0 +1,166 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+
+// SDL uses row-major matrices. The C bridge borrows these static tables
+// directly. Safe hosts see a byte slice in target byte order.
+export fn sdl_color_matrix(int source, int target) -> native.View {
+    // BT.601 and SMPTE 240M use the same primaries.
+    let src = if source == 7 { 6 } else { source };
+    let dst = if target == 7 { 6 } else { target };
+    // 601 to 709
+    if src == 6 && dst == 1 {
+        return native.table_f32(
+            0.939542, 0.050181, 0.010277,
+            0.017772, 0.965793, 0.016435,
+            -0.001622, -0.004370, 1.005991,
+        );
+    }
+    // 601 to 2020
+    if src == 6 && dst == 9 {
+        return native.table_f32(
+            0.595254, 0.349314, 0.055432,
+            0.081244, 0.891503, 0.027253,
+            0.015512, 0.081912, 0.902576,
+        );
+    }
+    // 709 to 601
+    if src == 1 && dst == 6 {
+        return native.table_f32(
+            1.065379, -0.055401, -0.009978,
+            -0.019633, 1.036363, -0.016731,
+            0.001632, 0.004412, 0.993956,
+        );
+    }
+    // 709 to 2020
+    if src == 1 && dst == 9 {
+        return native.table_f32(
+            0.627404, 0.329283, 0.043313,
+            0.069097, 0.919541, 0.011362,
+            0.016391, 0.088013, 0.895595,
+        );
+    }
+    // 2020 to 601
+    if src == 9 && dst == 6 {
+        return native.table_f32(
+            1.776133, -0.687820, -0.088313,
+            -0.161376, 1.187315, -0.025940,
+            -0.015881, -0.095931, 1.111812,
+        );
+    }
+    // 2020 to 709
+    if src == 9 && dst == 1 {
+        return native.table_f32(
+            1.660496, -0.587656, -0.072840,
+            -0.124547, 1.132895, -0.008348,
+            -0.018154, -0.100597, 1.118751,
+        );
+    }
+    // SMPTE431 to 709
+    if src == 11 && dst == 1 {
+        return native.table_f32(
+            1.120713, -0.234649, 0.000000,
+            -0.038478, 1.087034, 0.000000,
+            -0.017967, -0.082030, 0.954576,
+        );
+    }
+    // SMPTE431 to 2020
+    if src == 11 && dst == 9 {
+        return native.table_f32(
+            0.689691, 0.207169, 0.041346,
+            0.041852, 0.982426, 0.010846,
+            -0.001107, 0.018362, 0.854914,
+        );
+    }
+    // SMPTE432 to 709
+    if src == 12 && dst == 1 {
+        return native.table_f32(
+            1.224940, -0.224940, -0.000000,
+            -0.042057, 1.042057, 0.000000,
+            -0.019638, -0.078636, 1.098273,
+        );
+    }
+    // SMPTE432 to 2020
+    if src == 12 && dst == 9 {
+        return native.table_f32(
+            0.753833, 0.198597, 0.047570,
+            0.045744, 0.941777, 0.012479,
+            -0.001210, 0.017602, 0.983609,
+        );
+    }
+    return b"";
+}
+
+// Y, Cb and Cr offsets followed by red, green and blue coefficient
+// vectors. Each group is padded to four floats for SDL's shader uniforms.
+export fn sdl_ycbcr_matrix(int space, i64 height, int depth) -> native.View {
+    let range = (space >> 24) & 15;
+    if range > 2 { return b""; }
+    let full = range == 2;
+    let mut matrix = space & 31;
+    if matrix == 2 {
+        if depth == 8 {
+            matrix = if height <= 576i64 { 6 } else { 1 };
+        } else if depth == 10 || depth == 16 {
+            matrix = 9;
+        } else {
+            return b"";
+        }
+    }
+    if matrix == 5 { matrix = 6; }
+    // BT.601
+    if matrix == 6 && !full {
+        return native.table_f32(
+            -0.0627451017, -0.501960814, -0.501960814, 0.0,
+            1.1644, 0.0000, 1.5960, 0.0,
+            1.1644, -0.3918, -0.8130, 0.0,
+            1.1644, 2.0172, 0.0000, 0.0,
+        );
+    }
+    if matrix == 6 && full {
+        return native.table_f32(
+            0.0, -0.501960814, -0.501960814, 0.0,
+            1.0000, 0.0000, 1.4075, 0.0,
+            1.0000, -0.3455, -0.7169, 0.0,
+            1.0000, 1.7790, 0.0000, 0.0,
+        );
+    }
+    // BT.709
+    if matrix == 1 && !full {
+        return native.table_f32(
+            -0.0627451017, -0.501960814, -0.501960814, 0.0,
+            1.1644, 0.0000, 1.7927, 0.0,
+            1.1644, -0.2132, -0.5329, 0.0,
+            1.1644, 2.1124, 0.0000, 0.0,
+        );
+    }
+    if matrix == 1 && full {
+        return native.table_f32(
+            0.0, -0.501960814, -0.501960814, 0.0,
+            1.0000, 0.0000, 1.5810, 0.0,
+            1.0000, -0.1881, -0.4700, 0.0,
+            1.0000, 1.8629, 0.0000, 0.0,
+        );
+    }
+    // BT.2020
+    if matrix == 9 && !full {
+        return native.table_f32(
+            -0.062561095, -0.500488759, -0.500488759, 0.0,
+            1.1678, 0.0000, 1.6836, 0.0,
+            1.1678, -0.1879, -0.6523, 0.0,
+            1.1678, 2.1481, 0.0000, 0.0,
+        );
+    }
+    if matrix == 9 && full {
+        return native.table_f32(
+            0.0, -0.500488759, -0.500488759, 0.0,
+            1.0000, 0.0000, 1.4760, 0.0,
+            1.0000, -0.1647, -0.5719, 0.0,
+            1.0000, 1.8832, 0.0000, 0.0,
+        );
+    }
+    return b"";
+}

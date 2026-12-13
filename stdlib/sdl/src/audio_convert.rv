@@ -1,0 +1,147 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// SDL_audiotypecvt.c expands PCM to normalized float before channel and
+// rate changes. It rounds differently on scalar, SSE2 and NEON builds.
+fn sample_bytes(int format) -> int {
+    match format {
+        0x0008 | 0x8008 { return 1; }
+        0x8010 | 0x9010 { return 2; }
+        0x8020 | 0x9020 | 0x8120 | 0x9120 { return 4; }
+        _ { return 0; }
+    }
+}
+
+fn sample_swapped(int format) -> bool {
+    return native.little_endian() == ((format & 0x1000) != 0);
+}
+
+fn sample_float(native.View src, int at, int format, bool swap) -> f32 {
+    match format {
+        0x0008 { return math.from_bits(native.u8(src, at) ^ 0x47800000) - 65537.0; }
+        0x8008 { return math.from_bits(native.u8(src, at) ^ 0x47800080) - 65537.0; }
+        0x8010 | 0x9010 {
+            let bits = native.u16(src, at);
+            let value = if swap { math.swap_bytes16(bits) } else { bits };
+            return math.from_bits(value ^ 0x43808000) - 257.0;
+        }
+        0x8020 | 0x9020 {
+            return math.from_i64(signed_word(word_sample(src, at, swap))) / 2147483648.0;
+        }
+        _ { return math.from_bits(word_sample(src, at, swap)); }
+    }
+}
+
+// Addition to a large bias rounds the mantissa to the desired sample
+// precision, including ties to even. Recover the low signed bits on SSE2.
+fn pcm8(f32 value, bool signed, int mode) -> int {
+    if mode == 1 {
+        let bias = if signed { 98304.0 } else { 98305.0 };
+        let word = math.bits(value + bias) & 65535;
+        let n = math.i64_from_bits(word ^ 32768) - 32768i64;
+        if signed { return math.i64_bits(limit_sample(n, -128i64, 127i64)); }
+        return math.i64_bits(limit_sample(n, 0i64, 255i64));
+    }
+    let bits = (math.bits(value + 98304.0) + 0xb8400000) & 0xffffffff;
+    let n = math.i64_bits(limit_sample(signed_word(bits), -128i64, 127i64));
+    return if signed { n } else { n ^ 0x80 };
+}
+
+fn pcm16(f32 value, int mode) -> int {
+    let adjusted = if mode == 1 {
+        math.bits(value + 257.0) + 0xbc7f8000
+    } else {
+        math.bits(value + 384.0) + 0xbc400000
+    };
+    return math.i64_bits(limit_sample(signed_word(adjusted & 0xffffffff), -32768i64, 32767i64));
+}
+
+fn pcm32(f32 value, int mode) -> int {
+    if mode != 0 {
+        if mode == 1 && value != value { return 0x80000000; }
+        let n = math.saturating_i64(value * 2147483648.0);
+        return math.i64_bits(limit_sample(n, -2147483648i64, 2147483647i64)) & 0xffffffff;
+    }
+    // Bias the exponent as a 32-bit word to preserve SDL's scalar handling
+    // of endpoints, subnormals, infinities, and out-of-range bit patterns.
+    let y = (math.bits(value) + 0x0f800000) & 0xffffffff;
+    let z = (y + 0x31000000) & 0xffffffff;
+    if ((y ^ z) & 0x80000000) != 0 {
+        return if (z & 0x80000000) != 0 { 0x7fffffff } else { 0x80000000 };
+    }
+    return math.i64_bits(math.saturating_i64(math.from_bits(y))) & 0xffffffff;
+}
+
+fn store_sample(native.Buffer dst, int at, int format, bool swap, f32 value, int mode) {
+    if format == 0x0008 || format == 0x8008 {
+        if mode == 2 {
+            let top = pcm32(value, mode) >> 24;
+            native.put_u8(dst, at, if format == 0x0008 { top ^ 0x80 } else { top });
+        } else {
+            native.put_u8(dst, at, pcm8(value, format == 0x8008, mode));
+        }
+    } else if (format & 255) == 16 {
+        let bits = if mode == 2 { pcm32(value, mode) >> 16 } else { pcm16(value, mode) };
+        native.put_u16(dst, at, if swap { math.swap_bytes16(bits) } else { bits });
+    } else {
+        let bits = if (format & 0x100) == 0 { pcm32(value, mode) } else { math.bits(value) };
+        native.put_u32(dst, at, if swap { math.swap_bytes32(bits) } else { bits });
+    }
+}
+
+export fn sdl_swap_audio(native.Buffer dst, native.View src, int width) -> bool {
+    if (width != 2 && width != 4) || native.length(src) != native.capacity(dst) { return false; }
+    if native.length(src) % width != 0 { return false; }
+    if width == 2 {
+        for i in 0..native.length(src) / 2 {
+            native.put_u16(dst, i * 2, math.swap_bytes16(native.u16(src, i * 2)));
+        }
+    } else {
+        for i in 0..native.length(src) / 4 {
+            native.put_u32(dst, i * 4, math.swap_bytes32(native.u32(src, i * 4)));
+        }
+    }
+    return true;
+}
+
+// Buffers may be separate or share their first address. Work backwards
+// when expanding so that no unread sample is overwritten.
+export fn sdl_convert_samples(native.Buffer dst, native.View src, int from, int to, int mode) -> bool {
+    let a = sample_bytes(from);
+    let b = sample_bytes(to);
+    if a == 0 || b == 0 || mode > 2 { return false; }
+    let count = native.length(src) / a;
+    if count * a != native.length(src) || native.capacity(dst) / b != count ||
+       native.capacity(dst) % b != 0 { return false; }
+    if from == to { return native.copy(dst, 0, src, 0, native.length(src)); }
+    if (from ^ to) == 0x1000 { return sdl_swap_audio(dst, src, a); }
+    let read_swap = sample_swapped(from);
+    let write_swap = sample_swapped(to);
+    // Signed 16-bit clips and native float device buffers are the hot
+    // path in Lantern games. Move the format branches out of the loop.
+    if from == float_format() && b == 2 && !write_swap && mode != 2 {
+        for i in 0..count {
+            native.put_u16(dst, i * 2, pcm16(native.f32(src, i * 4), mode));
+        }
+        return true;
+    }
+    if a == 2 && !read_swap && to == float_format() {
+        for i in 0..count {
+            let index = count - i - 1;
+            let value = math.from_bits(native.u16(src, index * 2) ^ 0x43808000) - 257.0;
+            native.put_f32(dst, index * 4, value);
+        }
+        return true;
+    }
+    for i in 0..count {
+        let index = if a < b { count - 1 - i } else { i };
+        let value = sample_float(src, index * a, from, read_swap);
+        store_sample(dst, index * b, to, write_swap, value, mode);
+    }
+    return true;
+}

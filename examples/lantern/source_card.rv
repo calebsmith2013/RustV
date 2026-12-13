@@ -1,0 +1,63 @@
+// An offline, scannable project card. The pixels and QR matrix both come from the SDK.
+use lantern;
+use std encoding;
+use std io;
+use std math;
+use std qr;
+use std raster;
+
+fn ridge(lantern.Frame page, f32 x, f32 y, f32 spread, int color) -> result<unit> {
+    return lantern.triangle(page, lantern.Vec2(x - spread, 230.0),
+        lantern.Vec2(x, y), lantern.Vec2(x + spread, 230.0), color);
+}
+
+fn landscape(lantern.Frame page) -> result<unit> {
+    lantern.gradient(page, 0.0, 0.0, 376, 230, 0x101d33, 0xb35e54)?;
+    for i in 0..32 {
+        let x = math.from_int(8 + i * 191 % 356);
+        let y = math.from_int(8 + (i * i * 13 + 47) % 140);
+        if x > 238.0 || y < 28.0 { lantern.circle(page, x, y, 0.7, 0xffd997)?; }
+    }
+    lantern.circle(page, 272.0, 146.0, 43.0, 0xffbb68)?;
+    ridge(page, 140.0, 145.0, 121.0, 0x73495a)?;
+    ridge(page, 316.0, 135.0, 120.0, 0x653f54)?;
+    ridge(page, 61.0, 137.0, 126.0, 0x3f3651)?;
+    ridge(page, 179.0, 187.0, 96.0, 0x352e47)?;
+    ridge(page, 339.0, 176.0, 90.0, 0x27243b)?;
+    ridge(page, 23.0, 164.0, 142.0, 0x181d33)?;
+    lantern.gradient(page, 0.0, 230.0, 376, 106, 0x593447, 0x141a2d)?;
+    for i in 0..14 {
+        let x = math.from_int(212 + (19 * i) % 49);
+        lantern.blend_rect(page, x, math.from_int(231 + 4 * i), 95 - i * 6, 1, 0xffb475, 190 - 12 * i)?;
+    }
+    lantern.text(page, 32.0, 41.0, 7, "RustV", 0xfff3d7)?;
+    let mut caption = lantern.typeface("pixel", 2);
+    caption.letter_spacing = 1;
+    lantern.label(page, 32.0, 106.0, "Language and SDK", 0xffddb5, caption)?;
+    lantern.label(page, 32.0, 296.0, "Made with LanternEngine", 0xffeed6, lantern.typeface("comfortable", 1))?;
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    let address = "https://github.com/ktheindifferent/RustV";
+    let code = qr.encode(encoding.bytes(address), "quartile")?;
+    // Preserve every square by using an integer number of pixels per module.
+    let scale = 256 / (qr.size(code) + 8);
+    let matrix = qr.image(code, 4, scale, false)?;
+    let side = image_width(matrix);
+    let page = lantern.frame(704, 336)?;
+    landscape(page)?;
+    lantern.rect(page, 376.0, 0.0, 328, 336, 0x101a2b)?;
+    lantern.rounded_rect(page, 406.0, 18.0, 268, 268, 16, 0xffffff)?;
+    lantern.blit(page, lantern.sprite(matrix), math.from_int(540 - side / 2),
+        math.from_int(152 - side / 2), side, side)?;
+    let mut tag = lantern.typeface("pixel", 2);
+    tag.width = 328;
+    tag.align = "center";
+    tag.letter_spacing = 1;
+    lantern.label(page, 376.0, 303.0, "Explore the source", 0xffcf90, tag)?;
+    let snapshot = lantern.snapshot(page)?;
+    let messages = qr.read(snapshot)?;
+    if list_len(messages) != 1 || messages[0] != address { return err("card failed its scan check"); }
+    return io.write_bytes(raster.encode(snapshot, "png")?);
+}

@@ -1,0 +1,76 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+// Coordinates cross the C boundary as uint32 bit patterns. Only equality
+// is meaningful here. The host retains the signed values for assignment.
+copy struct SdlWindowState(int flags, int x, int y, int width, int height,
+    int pixel_width, int pixel_height, int display, bool pending_position,
+    int pending_flags, bool tiled, bool destroying);
+
+copy struct SdlWindowChange(int flags, bool dispatch, bool replace, bool refresh,
+    bool position, bool size, bool pixels, bool display, bool windowed,
+    bool floating, bool clear_display);
+
+// Table values are SDL_WindowFlags. Preserve unrelated flags, including
+// platform-specific bits in the upper half of the word.
+fn window_set(int kind) -> int {
+    return match kind {
+        0x203 { 0x08 }  // hidden
+        0x209 { 0x40 }  // minimized
+        0x20a { 0x80 }  // maximized
+        0x20c { 0x400 } // mouse enter
+        0x20e { 0x200 } // keyboard focus
+        0x216 { 0x04 }  // occluded
+        0x217 { 0x01 }  // fullscreen
+        _ { 0 }
+    };
+}
+
+fn window_clear(int kind) -> int {
+    return match kind {
+        0x202 { 0x48 }  // shown
+        0x204 { 0x04 }  // exposed
+        0x209 { 0x80 }  // minimized
+        0x20a { 0x40 }  // maximized
+        0x20b { 0xc0 }  // restored
+        0x20d { 0x400 } // mouse leave
+        0x20f { 0x200 } // keyboard focus lost
+        0x218 { 0x01 }  // leave fullscreen
+        _ { 0 }
+    };
+}
+
+export fn sdl_window_change(SdlWindowState state, int kind, int a, int b) -> SdlWindowChange {
+    let set = window_set(kind);
+    let clear = window_clear(kind);
+    let flags = state.flags;
+    let position = kind == 0x205;
+    let size = kind == 0x206;
+    let pixels = kind == 0x207;
+    let display = kind == 0x213 && a != 0 && a != state.display;
+    let refresh = size && a == state.width && b == state.height;
+
+    // A second exposure still needs repainting. A show only makes sense
+    // for a hidden window. Minimize/maximize ignore repeated requests
+    // before removing the opposite state.
+    let duplicate = (flags & set) != 0 ||
+        (kind == 0x202 && flags & 8 == 0) ||
+        (clear != 0 && set == 0 && kind != 0x204 && flags & clear == 0) ||
+        (position && a == state.x && b == state.y) || refresh ||
+        (pixels && a == state.pixel_width && b == state.pixel_height) ||
+        (kind == 0x213 && !display);
+    let updated = if duplicate { flags } else { (flags - (flags & clear)) | set };
+    let dispatch = !duplicate && (!state.destroying || kind == 0x219);
+    let replace = position || size || pixels || kind == 0x204 || kind == 0x215 || kind == 0x216;
+
+    // A repeated move or size can still finish an outstanding request.
+    // Update both saved rectangles before suppressing its notification.
+    let windowed = flags & 1 == 0;
+    let floating = windowed && flags & 0x80 == 0 && !state.tiled;
+    let clear_display = position && !state.pending_position && state.pending_flags & 1 == 0;
+    return SdlWindowChange(updated, dispatch, replace, refresh, position, size,
+                           pixels, display, windowed, floating, clear_display);
+}

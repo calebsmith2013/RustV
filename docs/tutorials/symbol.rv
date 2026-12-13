@@ -1,0 +1,15 @@
+use lantern;
+use std encoding;
+use std qr;
+
+fn main() -> result<unit> {
+    let message = "Hello, RustV";
+    let code = qr.encode(encoding.bytes(message), "M")?;
+    let picture = qr.image(code, 4, 6, false)?;
+    let size = image_width(picture);
+    let page = lantern.frame(size, size)?;
+    lantern.blit(page, lantern.sprite(picture), 0.0, 0.0, size, size)?;
+    let found = qr.read(lantern.snapshot(page)?)?;
+    for line in found { print(line); }
+    return ok(());
+}

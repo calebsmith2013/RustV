@@ -1,0 +1,106 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// A device-independent SDK extension. The frame order follows SDL_AudioSpec.
+// Speaker bits increase in the same order as SDL's interleaved channels.
+fn wave_mask(int channels) -> int {
+    match channels {
+        3 { return 0x00b; } // FL FR LFE
+        4 { return 0x033; } // FL FR BL BR
+        5 { return 0x03b; } // FL FR LFE BL BR
+        6 { return 0x03f; } // FL FR FC LFE BL BR
+        7 { return 0x70f; } // FL FR FC LFE BC SL SR
+        _ { return 0x63f; } // FL FR FC LFE BL BR SL SR
+    }
+}
+
+fn wave_write16(native.Buffer file, int at, int n) {
+    native.put_u16(file, at, if native.little_endian() { n } else { math.swap_bytes16(n) });
+}
+
+fn wave_write32(native.Buffer file, int at, int n) {
+    native.put_u32(file, at, if native.little_endian() { n } else { math.swap_bytes32(n) });
+}
+
+// Mono and stereo PCM use the 16-byte format. Float needs a fact chunk
+// and a zero extension size. Surround audio uses WAVE_FORMAT_EXTENSIBLE.
+fn wave_header(SdlAudioSpec spec) -> int {
+    let real = (spec.format & 0x100) != 0;
+    if spec.channels > 2 { return if real { 80 } else { 68 }; }
+    return if real { 58 } else { 44 };
+}
+
+export fn sdl_wave_size(int bytes, SdlAudioSpec spec) -> int {
+    let stride = clip_stride(spec);
+    if stride == 0 || bytes % stride != 0 { return 0; }
+    let header = wave_header(spec);
+    let pad = bytes & 1;
+    if bytes > 0xffffffff - header - pad { return 0; }
+    return header + bytes + pad;
+}
+
+// Copy the data first so native callers can put the input at the start
+// of the destination buffer. Normalize byte order without rounding via f32.
+export fn sdl_wave_encode(native.Buffer file, native.View pcm, SdlAudioSpec spec) -> bool {
+    let bytes = native.length(pcm);
+    let size = sdl_wave_size(bytes, spec);
+    if size == 0 || native.capacity(file) != size { return false; }
+    let header = wave_header(spec);
+    let stride = clip_stride(spec);
+    let width = sample_bytes(spec.format);
+    let bits = 8 * width;
+    if !native.copy(file, header, pcm, 0, bytes) { return false; }
+    if spec.format == 0x8008 {
+        for i in header..header + bytes {
+            let n = native.u8(native.view(file), i);
+            native.put_u8(file, i, n ^ 128);
+        }
+    } else if (spec.format & 0x1000) != 0 {
+        for i in 0..bytes / width {
+            let at = header + i * width;
+            if width == 2 {
+                let n = native.u16(native.view(file), at);
+                native.put_u16(file, at, math.swap_bytes16(n));
+            } else {
+                let n = native.u32(native.view(file), at);
+                native.put_u32(file, at, math.swap_bytes32(n));
+            }
+        }
+    }
+    if bytes & 1 != 0 { native.put_u8(file, size - 1, 0); }
+
+    let real = (spec.format & 0x100) != 0;
+    let extended = spec.channels > 2;
+    let tag = if real { 3 } else { 1 };
+    let format = if extended { 40 } else if real { 18 } else { 16 };
+    native.copy(file, 0, b"RIFF", 0, 4);
+    wave_write32(file, 4, size - 8);
+    native.copy(file, 8, b"WAVEfmt ", 0, 8);
+    wave_write32(file, 16, format);
+    wave_write16(file, 20, if extended { 0xfffe } else { tag });
+    wave_write16(file, 22, spec.channels);
+    wave_write32(file, 24, spec.rate);
+    wave_write32(file, 28, spec.rate * stride);
+    wave_write16(file, 32, stride);
+    wave_write16(file, 34, bits);
+    if extended {
+        wave_write16(file, 36, 22);
+        wave_write16(file, 38, bits);
+        wave_write32(file, 40, wave_mask(spec.channels));
+        wave_write32(file, 44, tag);
+        native.copy(file, 48, hex"00001000800000aa00389b71", 0, 12);
+    } else if real { wave_write16(file, 36, 0); }
+    if real {
+        native.copy(file, 20 + format, b"fact", 0, 4);
+        wave_write32(file, 24 + format, 4);
+        wave_write32(file, 28 + format, bytes / stride);
+    }
+    native.copy(file, header - 8, b"data", 0, 4);
+    wave_write32(file, header - 4, bytes);
+    return true;
+}

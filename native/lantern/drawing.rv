@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// These helpers run unchanged in desktop callbacks, web builds and lessons.
+use lantern;
+use std math;
+
+fn pointer(lantern.Input event) -> lantern.Vec2 {
+    return lantern.Vec2(event.mouse_x, event.mouse_y);
+}
+
+fn center(lantern.Frame page) -> lantern.Vec2 {
+    return lantern.Vec2(math.from_int(lantern.width(page)) * 0.5,
+                        math.from_int(lantern.height(page)) * 0.5);
+}
+
+// Angles are radians clockwise from the positive x axis on a screen.
+fn orbit(lantern.Vec2 origin, f32 radius, f32 radians) -> lantern.Vec2 {
+    return lantern.Vec2(origin.x + radius * math.cos(radians),
+                        origin.y + radius * math.sin(radians));
+}
+
+fn backdrop(lantern.Frame page, int top, int bottom) -> result<unit> {
+    return lantern.gradient(page, 0.0, 0.0, lantern.width(page), lantern.height(page), top, bottom);
+}
+
+fn stamp(lantern.Frame page, lantern.Sprite sprite, f32 x, f32 y, int zoom) -> result<unit> {
+    if zoom == 0 || zoom > 8192 { return err("sprite zoom must be between 1 and 8192"); }
+    let size = lantern.sprite_size(sprite);
+    return lantern.blit(page, sprite, x, y, math.saturating_int(size.x) * zoom,
+                        math.saturating_int(size.y) * zoom);
+}
+
+fn caption(lantern.Frame page, f32 y, int scale, text line, int color) -> result<unit> {
+    let mut style = lantern.typeface("pixel", scale);
+    style.width = lantern.width(page);
+    style.align = "center";
+    return lantern.label(page, 0.0, y, line, color, style);
+}
+
+fn stroke(lantern.Frame page, list<lantern.Vec2> points, bool closed, int color) -> result<unit> {
+    let count = list_len(points);
+    if count < 2 { return err("a stroke needs at least two points"); }
+    for point in points {
+        if !(math.abs(point.x) <= 16384.0 && math.abs(point.y) <= 16384.0) {
+            return err("Lantern coordinates must be finite and within ±16384 pixels");
+        }
+    }
+    let mut previous = points[0];
+    for index in 1..count {
+        let point = points[index];
+        lantern.line(page, previous.x, previous.y, point.x, point.y, color)?;
+        previous = point;
+    }
+    if closed && count > 2 {
+        lantern.line(page, previous.x, previous.y, points[0].x, points[0].y, color)?;
+    }
+    return ok(());
+}

@@ -17,6 +17,53 @@ pub async fn rv_iter_lines(source: String) -> Lines {
 }
 
 #[derive(Clone)]
+pub struct Codepoints(Arc<String>);
+
+impl RvSequence for Codepoints {
+    type Item = u64;
+
+    fn elements(&self) -> impl Iterator<Item = u64> + '_ {
+        self.0.chars().map(u64::from)
+    }
+}
+
+pub async fn rv_iter_codepoints(source: String) -> Codepoints {
+    Codepoints(Arc::new(source))
+}
+
+/// Per-scalar casing retains expansions without allocating the mapped string.
+/// Whole-string casing (notably final sigma) is available through rv_lower.
+#[derive(Clone)]
+pub struct Lowercase(Arc<String>);
+
+impl RvSequence for Lowercase {
+    type Item = u64;
+
+    fn elements(&self) -> impl Iterator<Item = u64> + '_ {
+        self.0.chars().flat_map(char::to_lowercase).map(u64::from)
+    }
+}
+
+pub async fn rv_iter_lowercase(source: String) -> Lowercase {
+    Lowercase(Arc::new(source))
+}
+
+#[derive(Clone)]
+pub struct Uppercase(Arc<String>);
+
+impl RvSequence for Uppercase {
+    type Item = u64;
+
+    fn elements(&self) -> impl Iterator<Item = u64> + '_ {
+        self.0.chars().flat_map(char::to_uppercase).map(u64::from)
+    }
+}
+
+pub async fn rv_iter_uppercase(source: String) -> Uppercase {
+    Uppercase(Arc::new(source))
+}
+
+#[derive(Clone)]
 pub struct Words(Arc<String>);
 
 impl RvSequence for Words {
@@ -76,11 +123,22 @@ pub async fn rv_identifier_words(value: String) -> RvList<String> {
     }
     RvList::new(words)
 }
+// A few common separators are cheaper to scan in place. Index a longer
+// user-supplied alphabet once instead of rescanning it for every scalar.
+pub(super) fn characters(value: &str) -> impl Fn(char) -> bool + '_ {
+    let lookup = (value.len() > 16).then(|| value.chars().collect::<std::collections::HashSet<_>>());
+    move |ch| match &lookup {
+        Some(set) => set.contains(&ch),
+        None => value.contains(ch),
+    }
+}
+
 pub async fn rv_split_delimiters(value: String, delimiters: String) -> RvList<String> {
+    let separator = characters(&delimiters);
     let mut parts = Vec::new();
     let mut start = 0;
     for (i, ch) in value.char_indices() {
-        if ch.is_whitespace() || delimiters.contains(ch) {
+        if ch.is_whitespace() || separator(ch) {
             if start != i {
                 parts.push(value[start..i].to_owned());
             }

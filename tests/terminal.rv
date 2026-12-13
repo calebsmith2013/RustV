@@ -1,0 +1,119 @@
+use std cli;
+use std encoding;
+use std io;
+use std math;
+use std terminal;
+use std text;
+
+fn commands() -> result<unit> {
+    let count = cli.visible_alias(cli.nonzero(cli.number("count", "n", "N", "Items")), "length", "l");
+    let off = cli.overrides(cli.hidden(cli.short_only(cli.flag("off", "Q", "Quiet"))), "show");
+    let fmt = cli.describe_choices(cli.choices(cli.value("format", "", "FORMAT", "Format"), ["bin", "hex"]),
+                                   ["Binary digits", "Hex digits"]);
+    let spec = cli.help_width(cli.command("probe", "1.0", "", [count, cli.flag("show", "s", "Show"), off, fmt]), 90);
+    for alias in ["--length=2", "--count=2", "-n2", "-l2"] {
+        let ok(args) = cli.parse(spec, [path(alias), path("-sQ")]) else { return err("short flags"); };
+        if cli.get_int(args, "count") != some(2) || cli.has(args, "show") || !cli.has(args, "off") {
+            return err("overrides");
+        }
+    }
+    let ok(last) = cli.parse(spec, [path("-Qs")]) else { return err("last flag"); };
+    if !cli.has(last, "show") || cli.has(last, "off") { return err("last did not win"); }
+    for option in ["--off", "-l0", "--count=0", "--format=oct"] {
+        if let ok(bad) = cli.parse(spec, [path(option)]) { return err("invalid argument accepted"); }
+    }
+    let err(help) = cli.parse(spec, [path("--help")]) else { return err("help"); };
+    if !text_contains(help.message, "length") || !text_contains(help.message, "Hex digits")
+        || text_contains(help.message, "Quiet") { return err("visible aliases or hidden flag"); }
+    for shell in ["bash", "elvish", "fish", "powershell", "zsh"] {
+        let script = cli.completion(spec, shell)?;
+        if !text_contains(script, "probe") { return err("completion missing command"); }
+    }
+    if let ok(bad) = cli.completion(spec, "bad") { return err("unsupported shell"); }
+    let flag = cli.flag("thing", "t", "");
+    for invalid in [
+        cli.help_width(spec, 0), cli.help_width(spec, 4097),
+        cli.command("bad", "", "", [cli.overrides(flag, "missing")]),
+        cli.command("bad", "", "", [cli.visible_alias(flag, "help", "")]),
+        cli.command("bad", "", "", [cli.visible_alias(flag, "thing", "")]),
+        cli.command("bad", "", "", [cli.short_only(cli.flag("thing", "", ""))]),
+        cli.command("bad", "", "", [cli.nonzero(flag)]),
+        cli.command("bad", "", "", [cli.describe_choices(fmt, ["missing"])]),
+        cli.command("bad", "", "", [cli.default_value(count, "0")])
+    ] {
+        if let ok(script) = cli.completion(invalid, "bash") { return err("invalid completion spec"); }
+        if let ok(accepted) = cli.parse(invalid, []) { return err("invalid schema accepted"); }
+    }
+    return ok(());
+}
+
+fn colors() -> result<unit> {
+    if terminal.foreground("unsupported") != none() { return err("unknown color"); }
+    let some(cyan) = terminal.foreground("cyan") else { return err("cyan"); };
+    if encoding.bytes(cyan) != hex"1b5b33366d" { return err("ANSI cyan"); }
+    if encoding.bytes(terminal.reset_foreground()) != hex"1b5b33396d" { return err("ANSI reset"); }
+    let rgb = terminal.rgb(0, 18, 255)?;
+    if encoding.bytes(rgb) != hex"1b5b33383b323b3030303b3031383b3235356d" { return err("RGB"); }
+    if let ok(unexpected) = terminal.rgb(1, 256, 255) { return err("invalid channel"); }
+    if terminal.stdout_colors().basic || terminal.stderr_colors().basic { return err("disabled colors"); }
+    if let some(size) = terminal.size() {
+        if size.columns == 0 || size.rows == 0 { return err("empty terminal"); }
+    }
+    return ok(());
+}
+
+fn numbers() -> result<unit> {
+    if math.isqrt(0) != 0 || math.isqrt(15) != 3 || math.isqrt(16) != 4 ||
+       math.isqrt(~0) != 0xffffffff || math.hypot_int(640, 480) != some(800) ||
+       math.hypot_int(~0, 1) != some(~0) || math.hypot_int(~0, ~0) != none() {
+        return err("integer roots");
+    }
+    if math.mul_div(~0, ~0, ~0) != some(~0) || math.mul_div(~0, 2, 1) != none() ||
+       math.mul_div(0, 1, 0) != none() || math.mul_div(5, 4, 3) != some(6) {
+        return err("wide integer scaling");
+    }
+    if math.checked_add(~0, 1) != none() || math.checked_mul(1 << 63, 2) != none()
+        || math.checked_sub(0, 1) != none() || math.checked_add(9, 11) != some(20)
+        || math.checked_mul(9, 11) != some(99) || math.checked_sub(11, 9) != some(2) {
+        return err("checked arithmetic");
+    }
+    if math.floor_int(3.9f64) != some(3) || math.floor_int(-0.1f64) != none()
+        || math.floor_int(math.real(~0)) != none() { return err("checked float conversion"); }
+    if math.sin(0.0) != 0.0 || math.cos(0.0) != 1.0 || math.atan2(1.0, 0.0) != math.pi() / 2.0 {
+        return err("trigonometry");
+    }
+    if text.radix(0, 2, 0, false)? != "0" || text.radix(511, 16, 2, false)? != "1ff"
+        || text.radix(35, 36, 3, true)? != "00Z" { return err("digit formatting"); }
+    for base in 2..=36 {
+        if text.parse_radix(text.radix(~0, base, 16, false)?, base) != some(~0) { return err("base round trip"); }
+    }
+    if let ok(bad) = text.radix(1, 37, 5, false) { return err("invalid base"); }
+    if let ok(bad) = text.radix(0, 2, 4097, false) { return err("excessive width"); }
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    commands()?;
+    colors()?;
+    numbers()?;
+    let file = io.open(args()[0])?;
+    let copy = file;
+    if io.next_line(file)? != some("abc") || io.skip(copy, 2)? != 2
+        || io.read_up_to(file, 3)? != b"234" { return err("buffered seek"); }
+    if io.seek_tail(file, 2)? != 12 || io.read_up_to(copy, 9)? != b"89" { return err("seek from end"); }
+    if io.seek(copy, 0)? != 0 || io.read_up_to(file, 0)? != b"" || io.read_up_to(file, 3)? != b"abc"
+        || io.skip(file, 999)? != 999 || io.read_up_to(file, 3)? != b"" { return err("absolute seek"); }
+    if let ok(bad) = io.seek_tail(file, 15) { return err("invalid tail offset"); }
+    if let ok(bad) = io.read_up_to(file, 16_777_217) { return err("read limit"); }
+    if let ok(bad) = io.skip(file, ~0) { return err("signed seek range"); }
+    if let ok(bad) = io.seek_tail(file, ~0) { return err("signed tail range"); }
+    let stream = io.stdin();
+    if let ok(bad) = io.seek(stream, 1) { return err("absolute seek on stdin"); }
+    if io.skip(stream, 2)? != 2 || io.read_up_to(stream, 4)? != b"2345" ||
+        io.skip(stream, 9)? != 2 { return err("short input"); }
+    if list_len(args()) > 1 {
+        let pipe = io.open(args()[1])?;
+        if io.skip(pipe, 2)? != 2 || io.read_up_to(pipe, 2)? != b"cd" { return err("pipe skip"); }
+    }
+    return ok(());
+}

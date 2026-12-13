@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std encoding as codec;
+use std math;
+
+fn main() -> result<unit> {
+    let record = hex"ff1020304050607080aa";
+    for width in 1..=8 {
+        let limit = if width == 8 { ~0 } else { (1 << (width * 8)) - 1 };
+        let high = 0x1020304050607080 & limit;
+        let low = 0x8070605040302010 & limit;
+        if codec.uint_le(low, width)? != record[1..1 + width] ||
+           codec.uint_be(high, width)? != record[9 - width..9] ||
+           codec.read_uint_le(record, 1, width) != some(low) ||
+           codec.read_uint_be(record, 9 - width, width) != some(high) {
+            return err(f"wrong byte order at width {width}");
+        }
+        for field in [0, 1, limit / 2, limit - 1, limit] {
+            let big = codec.uint_be(field, width)?;
+            let little = codec.uint_le(field, width)?;
+            let both = bytes.join([b"x", big, little], b"");
+            if bytes.len(both) != 1 + width * 2 ||
+               codec.read_uint_be(both, 1, width) != some(field) ||
+               codec.read_uint_le(both, 1 + width, width) != some(field) ||
+               codec.read_uint_be(both, 2 + width, width) != none() ||
+               codec.read_uint_le(both, 2 + width, width) != none() {
+                return err("short or unaligned field");
+            }
+        }
+        if width < 8 && (is_ok(codec.uint_le(limit + 1, width)) ||
+                          is_ok(codec.uint_be(limit + 1, width))) {
+            return err("truncated an oversized value");
+        }
+    }
+    for width in [0, 9, 0x100000001, ~0] {
+        if is_ok(codec.uint_le(0, width)) || is_ok(codec.uint_be(0, width)) ||
+           codec.read_uint_le(record, 0, width) != none() ||
+           codec.read_uint_be(record, 0, width) != none() {
+            return err("invalid field width");
+        }
+    }
+    for offset in [10, 0x100000001, ~0] {
+        if codec.read_uint_le(record, offset, 1) != none() ||
+           codec.read_uint_be(record, offset, 1) != none() {
+            return err("wrapped an invalid offset");
+        }
+    }
+    if codec.uint_le(~0, 8)? != codec.u64_le(~0) ||
+       codec.uint_be(math.bits(-0.0), 4)? != hex"80000000" ||
+       codec.read_uint_be(b"", 0, 1) != none() { return err("edge cases"); }
+    ok(())
+}

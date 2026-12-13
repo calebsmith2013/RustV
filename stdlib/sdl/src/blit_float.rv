@@ -1,0 +1,275 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+use std math;
+
+// The two orientations of binary16 conversion are kept here so the SDK
+// and the native renderer agree on subnormals, signed zero and NaNs.
+export fn sdl_from_half(int value) -> f32 {
+    let sign = (value & 0x8000) << 16;
+    let exponent = (value >> 10) & 31;
+    let fraction = value & 1023;
+    if exponent == 0 {
+        let small = math.from_int(fraction) * math.from_bits(0x33800000);
+        return math.from_bits(sign | math.bits(small));
+    }
+    let biased = if exponent == 31 { 255 } else { exponent + 112 };
+    return math.from_bits(sign | (biased << 23) | (fraction << 13));
+}
+
+export fn sdl_to_half(f32 value) -> int {
+    let bits = math.bits(value);
+    let sign = (bits >> 16) & 0x8000;
+    let exponent = (bits >> 23) & 255;
+    let fraction = bits & 0x7fffff;
+    if exponent == 255 && fraction != 0 { return sign | 0x7e00 | (fraction >> 13); }
+    if exponent > 142 { return sign | 0x7c00; }
+    if exponent < 102 { return sign; }
+    // Shift the implicit leading bit into the result for small numbers.
+    // The bit just below the retained part is the halfway marker.
+    let small = exponent < 113;
+    let significand = if small { fraction | 0x800000 } else { fraction };
+    let shift = if small { 126 - exponent } else { 13 };
+    let bias = if small { 0 } else { (exponent - 112) << 10 };
+    let whole = bias | (significand >> shift);
+    let half = 1 << (shift - 1);
+    let tail = significand & (2 * half - 1);
+    let up = tail > half || (tail == half && whole & 1 == 1);
+    return sign | (if up { whole + 1 } else { whole });
+}
+
+copy struct SdlLight(int transfer, f32 white);
+copy struct SdlTone(int method, f32 scale, f32 source, f32 target);
+copy struct BlitColor(f32 r, f32 g, f32 b, f32 a);
+
+fn blit_to_linear(f32 v, SdlLight light) -> f32 {
+    return match light.transfer {
+        8 { v / light.white }
+        13 { sdl_srgb_to_linear(v) }
+        16 { sdl_pq_to_nits(v) / light.white }
+        _ { v }
+    };
+}
+
+fn blit_from_linear(f32 v, SdlLight light) -> f32 {
+    return match light.transfer {
+        8 { v * light.white }
+        13 { sdl_srgb_from_linear(v) }
+        16 { sdl_pq_from_nits(v * light.white) }
+        _ { v }
+    };
+}
+
+fn blit_channel(native.View pixels, int pos, int kind) -> f32 {
+    return match kind {
+        8 { math.from_int(native.u16(pixels, pos)) / 65535.0 }
+        10 { sdl_from_half(native.u16(pixels, pos)) }
+        11 { native.f32(pixels, pos) }
+        _ { 0.0 }
+    };
+}
+
+fn blit_round(f32 unit, f32 peak) -> int {
+    return math.saturating_int(math.round(clamp(unit, 0.0, 1.0) * peak));
+}
+
+fn blit_set_channel(native.Buffer pixels, int pos, int kind, f32 value) {
+    if kind == 8 { native.put_u16(pixels, pos, blit_round(value, 65535.0)); }
+    else if kind == 10 { native.put_u16(pixels, pos, sdl_to_half(value)); }
+    else if kind == 11 { native.put_f32(pixels, pos, value); }
+}
+
+fn blit_array(native.View data, int pos, BlitFormat f) -> BlitColor {
+    let kind = (f.id >> 24) & 15;
+    let order = (f.id >> 20) & 15;
+    let step = if kind == 11 { 4 } else { 2 };
+    let u = blit_channel(data, pos, kind);
+    let v = blit_channel(data, pos + step, kind);
+    let w = blit_channel(data, pos + 2 * step, kind);
+    let a = if f.bytes == 4 * step { blit_channel(data, pos + 3 * step, kind) } else { 1.0 };
+    return match order {
+        1 | 2 { BlitColor(u, v, w, a) }
+        3 { BlitColor(v, w, a, u) }
+        4 | 5 { BlitColor(w, v, u, a) }
+        6 { BlitColor(a, w, v, u) }
+        _ { BlitColor(0.0, 0.0, 0.0, 0.0) }
+    };
+}
+
+fn blit_set_array(native.Buffer data, int pos, BlitFormat f, BlitColor color) {
+    let kind = (f.id >> 24) & 15;
+    let order = (f.id >> 20) & 15;
+    let step = if kind == 11 { 4 } else { 2 };
+    let v = match order {
+        3 { BlitColor(color.a, color.r, color.g, color.b) }
+        4 | 5 { BlitColor(color.b, color.g, color.r, color.a) }
+        6 { BlitColor(color.a, color.b, color.g, color.r) }
+        _ { color }
+    };
+    blit_set_channel(data, pos, kind, v.r);
+    blit_set_channel(data, pos + step, kind, v.g);
+    blit_set_channel(data, pos + 2 * step, kind, v.b);
+    if f.bytes == step * 4 { blit_set_channel(data, pos + 3 * step, kind, v.a); }
+}
+
+fn blit_ratio(int channel, int mask) -> f32 {
+    return math.from_int(channel & mask) / math.from_int(mask);
+}
+
+fn blit_sample(native.View data, int pos, native.View fmt, BlitFormat f,
+               native.View palette) -> BlitColor {
+    if f.bytes > 4 { return blit_array(data, pos, f); }
+    let pixel = blit_get(data, pos, f.bytes);
+    if f.ten {
+        let x = blit_ratio(pixel >> 20, 1023);
+        let y = blit_ratio(pixel >> 10, 1023);
+        let z = blit_ratio(pixel, 1023);
+        let a = if f.opaque { 1.0 } else { blit_ratio(pixel >> 30, 3) };
+        return if f.bgr { BlitColor(z, y, x, a) } else { BlitColor(x, y, z, a) };
+    }
+    let rgba = blit_read(fmt, f, palette, pixel);
+    return BlitColor(blit_ratio(rgba >> 24, 255), blit_ratio(rgba >> 16, 255),
+                     blit_ratio(rgba >> 8, 255), blit_ratio(rgba, 255));
+}
+
+fn blit_linear(native.View data, int pos, native.View fmt, BlitFormat f, native.View palette,
+               SdlLight light, native.View curve) -> BlitColor {
+    if native.length(curve) == 1024 && f.bytes <= 4 && !f.ten && light.transfer == 13 {
+        let rgba = blit_read(fmt, f, palette, blit_get(data, pos, f.bytes));
+        return BlitColor(native.f32(curve, (rgba >> 24) * 4), native.f32(curve, (rgba >> 16 & 255) * 4),
+                         native.f32(curve, (rgba >> 8 & 255) * 4), blit_ratio(rgba, 255));
+    }
+    let c = blit_sample(data, pos, fmt, f, palette);
+    return BlitColor(blit_to_linear(c.r, light), blit_to_linear(c.g, light),
+                     blit_to_linear(c.b, light), c.a);
+}
+
+fn blit_save(native.Buffer data, int pos, native.View fmt, BlitFormat f, native.View palette,
+             SdlLight light, BlitColor color, native.Buffer cache) {
+    // SDL always compares palette entries in sRGB.
+    let space = if f.indexed { SdlLight(13, 1.0) } else { light };
+    let r = blit_from_linear(color.r, space);
+    let g = blit_from_linear(color.g, space);
+    let b = blit_from_linear(color.b, space);
+    if f.bytes > 4 {
+        blit_set_array(data, pos, f, BlitColor(r, g, b, color.a));
+    } else if f.ten {
+        let x = if f.bgr { b } else { r };
+        let z = if f.bgr { r } else { b };
+        let alpha = if f.opaque { 3 } else { blit_round(color.a, 3.0) };
+        let word = (alpha << 30) | (blit_round(x, 1023.0) << 20) |
+                   (blit_round(g, 1023.0) << 10) | blit_round(z, 1023.0);
+        native.put_u32(data, pos, word);
+    } else {
+        let rgba = (blit_round(r, 255.0) << 24) | (blit_round(g, 255.0) << 16) |
+                   (blit_round(b, 255.0) << 8) | blit_round(color.a, 255.0);
+        let pixel = if f.indexed { blit_index(palette, cache, rgba) } else { blit_word(fmt, f, rgba) };
+        blit_put(data, pos, f.bytes, pixel);
+    }
+}
+
+// Tone mapping takes place between decoding the source transfer curve
+// and conversion to the destination primaries. Chrome uses BT.2020 for
+// the peak measurement when a matrix is available.
+fn blit_tone(BlitColor src, SdlTone tone, native.View to_wide, native.View to_dst) -> BlitColor {
+    let mut rgb = SdlTriple(src.r, src.g, src.b);
+    let mut gain = 1.0;
+    if tone.method == 1 { gain = tone.scale; }
+    else if tone.method == 2 {
+        rgb = sdl_primaries(rgb, to_wide);
+        let peak = math.max(rgb.red, math.max(rgb.green, rgb.blue));
+        if peak > 0.0 { gain = (1.0 + tone.source * peak) / (1.0 + tone.target * peak); }
+    }
+    if gain != 1.0 {
+        rgb = SdlTriple(gain * rgb.red, gain * rgb.green, gain * rgb.blue);
+    }
+    let out = sdl_primaries(rgb, to_dst);
+    return BlitColor(out.red, out.green, out.blue, src.a);
+}
+
+fn blit_prepare_tone(SdlTone tone) -> SdlTone {
+    if tone.method != 2 { return tone; }
+    return SdlTone(2, 1.0, tone.target / (tone.source * tone.source), 1.0 / tone.target);
+}
+
+// Preserve the single-precision operation order, including the separate
+// modulation and opacity steps. Float surfaces can hold values above 1.
+fn blit_light_channel(f32 input, f32 dst, f32 a, int modulate, bool tint, int mode) -> f32 {
+    let mut src = input;
+    if tint { src = src * math.from_int(modulate & 255) / 255.0; }
+    if (mode == 16 || mode == 64) && a < 1.0 { src = src * a; }
+    return match mode {
+        16 { src + (1.0 - a) * dst }
+        64 { src + dst }
+        256 { src * dst }
+        512 { src * dst + dst * (1.0 - a) }
+        _ { src }
+    };
+}
+
+fn blit_light_blend(BlitColor src, BlitColor dst, SdlCopy op, int mode) -> BlitColor {
+    let tint = op.flags & 1 != 0;
+    let a = if op.flags & 2 == 0 { src.a } else { src.a * math.from_int(op.tint & 255) / 255.0 };
+    let alpha = if mode == 16 { a + (1.0 - a) * dst.a } else if mode == 0 { a } else { dst.a };
+    let r = blit_light_channel(src.r, dst.r, a, op.tint >> 24, tint, mode);
+    let g = blit_light_channel(src.g, dst.g, a, op.tint >> 16, tint, mode);
+    let b = blit_light_channel(src.b, dst.b, a, op.tint >> 8, tint, mode);
+    return BlitColor(r, g, b, alpha);
+}
+
+fn blit_valid_format(BlitFormat f) -> bool {
+    if f.bytes <= 4 { return f.bytes > 0; }
+    let kind = (f.id >> 24) & 15;
+    let order = (f.id >> 20) & 15;
+    if order < 1 || order > 6 || (kind != 8 && kind != 10 && kind != 11) { return false; }
+    let count = if order == 1 || order == 4 { 3 } else { 4 };
+    return f.bytes == count * (if kind == 11 { 4 } else { 2 });
+}
+
+export fn sdl_blit_float(native.View src, SdlRows from, native.View sf, native.View palette,
+                         native.Buffer dst, SdlRows to, native.View df, native.View colors,
+                         SdlCopy op, native.Buffer cache, SdlLight input, SdlLight output,
+                         SdlTone tone, native.View to_wide, native.View to_dst) -> bool {
+    if native.length(sf) < 32 || native.length(df) < 32 { return false; }
+    let s = blit_format(sf);
+    let d = blit_format(df);
+    if !blit_valid_format(s) || !blit_valid_format(d) ||
+       !blit_valid(from.plane, s.bytes, native.length(src)) ||
+       !blit_valid(to.plane, d.bytes, native.capacity(dst)) { return false; }
+    if d.indexed && native.capacity(cache) >= 2048 { native.fill_u32(cache, 0, 512, 0); }
+    let dx = (from.plane.width << 16) / to.plane.width;
+    let dy = (from.plane.height << 16) / to.plane.height;
+    // SDL 3.4.14's float path ignores color keys and recognizes only the
+    // original four blend flags. Premultiplied flags select replacement.
+    let mode = op.flags & 0x350;
+    let map = blit_prepare_tone(tone);
+    let before = native.view(dst);
+    // For larger 8-bit sRGB sources evaluate the same 256 inputs once.
+    // Reuse the palette scratch only when the destination is not indexed.
+    let table = !d.indexed && s.bytes <= 4 && !s.ten && input.transfer == 13 &&
+                to.plane.width * to.plane.height >= 256 && native.capacity(cache) >= 1024;
+    if table {
+        for i in 0..256 {
+            native.put_f32(cache, i * 4, sdl_srgb_to_linear(math.from_int(i) / 255.0));
+        }
+    }
+    let curve = native.slice(native.view(cache), 0, if table { 1024 } else { 0 });
+    for y in 0..to.plane.height {
+        let row = blit_row(from, (dy / 2 + y * dy) >> 16);
+        let target = blit_row(to, y);
+        for x in 0..to.plane.width {
+            let sx = (dx / 2 + x * dx) >> 16;
+            let pos = target + x * d.bytes;
+            let texel = blit_linear(src, row + sx * s.bytes, sf, s, palette, input, curve);
+            let color = blit_tone(texel, map, to_wide, to_dst);
+            let old = if mode != 0 { blit_linear(before, pos, df, d, colors, output, curve) }
+                      else { BlitColor(0.0, 0.0, 0.0, 0.0) };
+            blit_save(dst, pos, df, d, colors, output, blit_light_blend(color, old, op, mode), cache);
+        }
+    }
+    return true;
+}

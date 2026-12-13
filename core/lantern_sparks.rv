@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The playground compiles this sampler to WebAssembly. Native programs
+// and synchronous hosts use the same implementation.
+use std math;
+use std random;
+
+fn sparks(Burst effect, f32 age) -> result<list<Spark>> {
+    if effect.count > 256 { return err("a burst supports up to 256 sparks"); }
+    if !(math.finite(age) && math.finite(effect.duration) && effect.duration > 0.0) {
+        return err("a burst needs a finite age and positive finite duration");
+    }
+    if !(math.abs(effect.origin.x) <= 16384.0 && math.abs(effect.origin.y) <= 16384.0 &&
+         math.finite(effect.speed) && effect.speed >= 0.0 && math.finite(effect.gravity) &&
+         math.finite(effect.direction) && effect.spread >= 0.0 && effect.spread <= 2.0 * math.pi() &&
+         effect.radius > 0.0 && effect.radius <= 64.0) {
+        return err("invalid burst origin, motion, spread or radius");
+    }
+    let mut points = list<Spark>();
+    if age < 0.0 || age >= effect.duration { return ok(points); }
+    let phase = age / effect.duration;
+    let previous = math.max(0.0, age - 0.055 * (1.0 - phase));
+    let drop = 0.5 * effect.gravity * age * age;
+    let prior_drop = 0.5 * effect.gravity * previous * previous;
+    for i in 0..effect.count {
+        // Jitter one ray per sector, so even a small burst covers the arc.
+        let fraction = (math.from_int(i) + random.unit_at(effect.seed, 3 * i)) / math.from_int(effect.count);
+        let angle = effect.direction + (fraction - 0.5) * effect.spread;
+        let speed = effect.speed * (0.45 + 0.55 * random.unit_at(effect.seed, 3 * i + 1));
+        let size = effect.radius * (0.6 + 0.4 * random.unit_at(effect.seed, 3 * i + 2));
+        let vx = speed * math.cos(angle);
+        let vy = speed * math.sin(angle);
+        let head = Vec2(effect.origin.x + vx * age, effect.origin.y + vy * age + drop);
+        let tail = Vec2(effect.origin.x + vx * previous, effect.origin.y + vy * previous + prior_drop);
+        if !(math.abs(head.x) <= 16384.0 && math.abs(head.y) <= 16384.0 &&
+             math.abs(tail.x) <= 16384.0 && math.abs(tail.y) <= 16384.0) {
+            return err("burst coordinates must stay within ±16384 pixels");
+        }
+        push(points, Spark(head, tail, size * (1.0 - phase * phase)));
+    }
+    ok(points)
+}

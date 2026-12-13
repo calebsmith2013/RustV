@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// These helpers run as RustV in a desktop game, compiled web game, or lesson.
+use lantern;
+use std sdl;
+
+copy struct Button(bool down, bool pressed, bool released);
+
+// A press followed by release within the same tick still counts as a tap.
+// When two controls overlap, all of them must be up to release the action.
+fn action(lantern.Input event, list<text> controls) -> result<Button> {
+    if list_len(controls) == 0 { return err("an action needs at least one control"); }
+    let mut down = false;
+    let mut pressed = false;
+    let mut released = false;
+    let mut previous = false;
+    for name in controls {
+        let kind = lantern.control_kind(name)?;
+        let sample = if kind == "key" {
+            Button(lantern.down(event, name), lantern.pressed(event, name), lantern.released(event, name))
+        } else if kind == "pad" {
+            Button(lantern.gamepad_down(event, name), lantern.gamepad_pressed(event, name),
+                   lantern.gamepad_released(event, name))
+        } else if name == "Tap" {
+            Button(event.left, event.left_pressed, event.left_released)
+        } else {
+            Button(event.right, event.right_pressed, event.right_released)
+        };
+        down = down || sample.down;
+        pressed = pressed || sample.pressed;
+        released = released || sample.released;
+        previous = previous || (!sample.pressed && (sample.down || sample.released));
+    }
+    return ok(Button(down, pressed && !previous, released && !down));
+}
+
+fn axis(Button negative, Button positive) -> f32 {
+    if negative.down == positive.down { return 0.0; }
+    return if negative.down { -1.0 } else { 1.0 };
+}
+
+// Show the same controls that trigger the action, in the order chosen by
+// the author. Position names become the corresponding physical legends.
+fn action_prompt(list<text> controls, text model) -> result<text> {
+    if list_len(controls) == 0 { return err("an action needs at least one control"); }
+    let mut prompt = "";
+    for name in controls {
+        let kind = lantern.control_kind(name)?;
+        if prompt != "" { text_append(prompt, " / "); }
+        if kind == "pad" && (name == "South" || name == "East" || name == "West" || name == "North") {
+            let label = sdl.gamepad_label(model, name)?;
+            text_append(prompt, label);
+        } else {
+            text_append(prompt, name);
+        }
+    }
+    return ok(prompt);
+}

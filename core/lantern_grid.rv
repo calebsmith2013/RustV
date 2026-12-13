@@ -1,0 +1,60 @@
+// Row-major four-neighbor routing. One reverse search serves every actor
+// heading for the same destination. A distance of ~0 means unreachable.
+use std grid;
+
+copy struct GridPoint(int x, int y);
+struct GridRoutes(int width, int height, GridPoint goal, list<int> distances);
+
+fn grid_neighbor(int index, int width, int cells, int side) -> option<int> {
+    if width == 0 || width > cells || index >= cells { return none(); }
+    if side == 0 && index % width + 1 < width { return some(index + 1); }
+    if side == 1 && index % width > 0 { return some(index - 1); }
+    if side == 2 && index < cells - width { return some(index + width); }
+    if side == 3 && index >= width { return some(index - width); }
+    return none();
+}
+
+fn routes_to(int width, list<bool> blocked, GridPoint goal) -> option<GridRoutes> {
+    if width == 0 { return none(); }
+    let board = grid.Grid(width, list_len(blocked) / width, blocked);
+    let routes = grid.routes_to(board, grid.Cell(goal.x, goal.y))?;
+    some(GridRoutes(board.width, board.height, goal, routes.distances.cells))
+}
+
+fn routes_for<T>(grid.Grid<T> board, GridPoint goal, fn(T) -> bool blocked) -> option<GridRoutes> {
+    let routes = grid.routes_for(board, grid.Cell(goal.x, goal.y), blocked)?;
+    some(GridRoutes(board.width, board.height, goal, routes.distances.cells))
+}
+
+fn grid_index(GridRoutes routes, GridPoint cell) -> option<int> {
+    let cells = list_len(routes.distances);
+    if cell.x >= routes.width || cell.y >= routes.height ||
+       cells % routes.width != 0 || cells / routes.width != routes.height { return none(); }
+    return some(cell.y * routes.width + cell.x);
+}
+
+fn grid_distance(GridRoutes routes, GridPoint cell) -> option<int> {
+    let index = grid_index(routes, cell)?;
+    let cost = routes.distances[index];
+    if cost == ~0 { return none(); }
+    return some(cost);
+}
+
+// Keep the tie order and blocked-start behavior shared with std grid.
+fn grid_next_step(GridRoutes routes, GridPoint start) -> option<GridPoint> {
+    let distances = grid.Grid(routes.width, routes.height, routes.distances);
+    let field = grid.Routes(grid.Cell(routes.goal.x, routes.goal.y), distances);
+    let cell = grid.next_step(field, grid.Cell(start.x, start.y))?;
+    some(GridPoint(cell.x, cell.y))
+}
+
+fn grid_path(GridRoutes routes, GridPoint start) -> option<list<GridPoint>> {
+    let mut path = [start];
+    let mut point = start;
+    grid_index(routes, start)?;
+    while point != routes.goal {
+        point = grid_next_step(routes, point)?;
+        push(path, point);
+    }
+    return some(path);
+}

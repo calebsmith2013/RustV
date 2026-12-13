@@ -1,0 +1,270 @@
+// Aurora Post · Swap two strips to deliver the postcard.
+use lantern as art;
+use std math;
+use std raster;
+use std sdl;
+
+struct Move(int a, int b);
+struct Postcard(art.Sprite original, list<bytes> strips, sdl.PixelSpec layout,
+                list<int> order, bytes pixels, art.Sprite board,
+                int cursor, int picked, int drag, bool peek,
+                list<Move> history, int turns, int seed, list<art.Sound> bells);
+
+fn matches(list<int> order) -> int {
+    let mut count = 0;
+    for i in 0..6 {
+        if order[i] == i { count += 1; }
+    }
+    return count;
+}
+
+// Each strip has 32 pixels per row before the postcard is enlarged.
+fn place(Postcard card, int at) -> result<bytes> {
+    let area = sdl.rect(math.from_int(at * 32), 0.0, 32, 112);
+    let patch = card.strips[card.order[at]];
+    return sdl.update_pixels(card.pixels, 192, 112, card.layout, area, patch, 0);
+}
+
+fn layout(mut Postcard card) -> result<Postcard> {
+    for i in 0..6 { card.pixels = place(card, i)?; }
+    card.board = art.rgba_sprite(192, 112, card.pixels)?;
+    return ok(card);
+}
+
+fn exchange(mut list<int> order, int a, int b) -> list<int> {
+    let save = order[a];
+    order[a] = order[b];
+    order[b] = save;
+    return order;
+}
+
+fn shuffle(mut Postcard card) -> result<Postcard> {
+    // Swap each strip with an earlier one for a single cycle of six.
+    // Every new round can be solved in exactly five moves.
+    let mut order = [0, 1, 2, 3, 4, 5];
+    for i in 0..5 {
+        let die = sdl.roll(card.seed, 5 - i)?;
+        card.seed = die.state;
+        order = exchange(order, 5 - i, die.value);
+    }
+    card.order = order;
+    card.turns = 0;
+    card.history = list<Move>();
+    card.picked = 6;
+    card.drag = 6;
+    card.peek = false;
+    return layout(card);
+}
+
+fn chime(art.Input e, Postcard card, int tone) -> result<unit> {
+    if e.audio { art.play(e, card.bells[tone])?; }
+    return ok(());
+}
+
+// Only update the two changed rectangles. Swapping them again undoes a turn.
+fn swap(mut Postcard card, Move step, art.Input e, bool undo) -> result<Postcard> {
+    card.order = exchange(card.order, step.a, step.b);
+    card.pixels = place(card, step.a)?;
+    card.pixels = place(card, step.b)?;
+    card.board = art.rgba_sprite(192, 112, card.pixels)?;
+    card.picked = 6;
+    card.drag = 6;
+    card.peek = false;
+    if undo {
+        card.turns -= 1;
+    } else {
+        if list_len(card.history) == 32 { card.history = card.history[1..]; }
+        push(card.history, step);
+        card.turns += 1;
+    }
+    let right = matches(card.order);
+    if right == 6 { print("Postcard delivered!"); }
+    chime(e, card, if undo { 0 } else if right == 6 { 3 } else { 2 })?;
+    return ok(card);
+}
+
+fn pick(mut Postcard card, int at, art.Input e) -> result<Postcard> {
+    card.cursor = at;
+    if card.picked == at {
+        card.picked = 6;
+    } else if card.picked < 6 {
+        return swap(card, Move(card.picked, at), e, false);
+    } else {
+        card.picked = at;
+        chime(e, card, 1)?;
+    }
+    return ok(card);
+}
+
+fn key(art.Input e, text button, text pad) -> bool {
+    return art.pressed(e, button) || art.gamepad_pressed(e, pad);
+}
+
+fn strip(art.Input e) -> int {
+    if e.mouse_x < 16.0 || e.mouse_x >= 400.0 || e.mouse_y < 36.0 || e.mouse_y >= 260.0 {
+        return 6;
+    }
+    return math.saturating_int(e.mouse_x - 16.0) / 64;
+}
+
+fn hit(art.Input e, f32 x) -> bool {
+    return e.left_pressed && e.mouse_y >= 274.0 && e.mouse_y < 302.0 &&
+           e.mouse_x >= x && e.mouse_x < x + 72.0;
+}
+
+fn move_strips(mut Postcard card, art.Input e) -> result<Postcard> {
+    if key(e, "N", "Start") || hit(e, 328.0) {
+        chime(e, card, 0)?;
+        return shuffle(card);
+    }
+    if key(e, "Z", "West") || hit(e, 250.0) {
+        if let some(last) = list_pop(card.history) {
+            return swap(card, last, e, true);
+        }
+    }
+    if matches(card.order) == 6 { return ok(card); }
+    if key(e, "P", "North") || hit(e, 172.0) {
+        card.peek = !card.peek;
+        card.drag = 6;
+        chime(e, card, 1)?;
+    }
+    if card.peek { return ok(card); }
+
+    if key(e, "Left", "DpadLeft") { card.cursor = (card.cursor + 5) % 6; }
+    if key(e, "Right", "DpadRight") { card.cursor = (card.cursor + 1) % 6; }
+    if key(e, "Space", "South") || art.pressed(e, "Return") {
+        card.drag = 6;
+        return pick(card, card.cursor, e);
+    }
+    if key(e, "Backspace", "East") {
+        card.picked = 6;
+        card.drag = 6;
+        return ok(card);
+    }
+
+    let at = strip(e);
+    if e.left_pressed { card.drag = at; }
+    if card.drag < 6 {
+        if at < 6 { card.cursor = at; }
+        if e.left_released || !e.left {
+            let start = card.drag;
+            card.drag = 6;
+            if at == start { return pick(card, at, e); }
+            if at < 6 { return swap(card, Move(start, at), e, false); }
+        }
+    }
+    return ok(card);
+}
+
+fn button(art.Frame page, int x, text key_name, text title, bool active) -> result<unit> {
+    let left = math.from_int(x);
+    let bg = if active { 0x303653 } else { 0x20233d };
+    let fg = if active { 0xfff3da } else { 0x8987a1 };
+    art.rounded_rect(page, left, 274.0, 72, 28, 5, bg)?;
+    art.rounded_rect(page, left + 6.0, 280.0, 16, 16, 3, if active { 0x576389 } else { 0x303353 })?;
+    art.text(page, left + 11.0, 284.0, 1, key_name, fg)?;
+    return art.text(page, left + 29.0, 284.0, 1, title, fg);
+}
+
+fn focus(art.Frame page, int index, int color) -> result<unit> {
+    let x = math.from_int(16 + 64 * index);
+    art.outline(page, x, 36.0, 64, 224, color)?;
+    art.outline(page, x + 1.0, 37.0, 62, 222, color)?;
+    for y in [36.0, 256.0] {
+        art.rect(page, x, y, 11, 4, color)?;
+        art.rect(page, x + 53.0, y, 11, 4, color)?;
+    }
+    return ok(());
+}
+
+fn header(art.Frame page, int turns, int right) -> result<unit> {
+    art.clear(page, 0x14162c);
+    let ink = 0xffedc9;
+    let mint = 0x77f2d1;
+    // A tiny airmail envelope and a row of six alignment marks.
+    art.rect(page, 16.0, 11.0, 21, 14, mint)?;
+    art.line(page, 16.0, 11.0, 26.0, 19.0, 0x14162c)?;
+    art.line(page, 26.0, 19.0, 36.0, 11.0, 0x14162c)?;
+    art.text(page, 46.0, 10.0, 2, "AURORA", ink)?;
+    art.text(page, 127.0, 10.0, 2, "POST", mint)?;
+    for i in 0..6 {
+        let fill = if right > i { mint } else { 0x434566 };
+        art.rounded_rect(page, math.from_int(204 + 12 * i), 14.0, 8, 7, 2, fill)?;
+    }
+    let total = text_join([int_text(right), "/6"], "");
+    art.text(page, 282.0, 14.0, 1, total, mint)?;
+    let counter = text_join([int_text(turns), if turns == 1 { "SWAP" } else { "SWAPS" }], " ");
+    let size = art.measure(counter, 1)?;
+    art.text(page, 400.0 - size.x, 14.0, 1, counter, ink)?;
+    art.rect(page, 13.0, 33.0, 390, 230, ink)?;
+    return ok(());
+}
+
+fn paint(art.Frame page, Postcard card) -> result<unit> {
+    let right = matches(card.order);
+    let win = right == 6;
+    header(page, card.turns, right)?;
+    let view = if card.peek { card.original } else { card.board };
+    art.blit(page, view, 16.0, 36.0, 384, 224)?;
+    let chosen = if card.drag < 6 { card.drag } else { card.picked };
+    if !win && !card.peek {
+        for i in 1..6 {
+            let x = math.from_int(16 + i * 64);
+            art.blend_rect(page, x - 1.0, 36.0, 2, 224, 0x090c21, 212)?;
+        }
+        focus(page, card.cursor, 0x77f2d1)?;
+        let mark = math.from_int(16 + 64 * card.cursor);
+        for i in 0..6 {
+            art.rect(page, mark + math.from_int(26 + i), math.from_int(36 + i), 12 - i * 2, 1, 0x77f2d1)?;
+        }
+        if chosen < 6 {
+            focus(page, chosen, 0xffce62)?;
+            let x = math.from_int(16 + 64 * chosen);
+            art.rect(page, x + 12.0, 36.0, 40, 14, 0xffce62)?;
+            art.text(page, x + 18.0, 39.0, 1, "HELD", 0x14162c)?;
+        }
+    }
+    let hint = if win { "DELIVERED!" } else if card.peek { "ORIGINAL" }
+               else if chosen < 6 { "PICK A PARTNER" } else { "SWAP TWO STRIPS" };
+    let help = if win { "N FOR A NEW PUZZLE" } else if card.peek { "P TO RETURN" }
+               else if chosen < 6 { "TAP AGAIN TO CANCEL" } else { "DRAG OR TAP A PAIR" };
+    art.text(page, 16.0, 277.0, 1, hint, if win { 0x77f2d1 } else { 0xffce72 })?;
+    art.text(page, 16.0, 292.0, 1, help, 0xb5b7d6)?;
+    button(page, 172, "P", if card.peek { "BACK" } else { "PEEK" }, !win)?;
+    button(page, 250, "Z", "UNDO", card.turns > 0)?;
+    button(page, 328, "N", "MIX", true)?;
+    return ok(());
+}
+
+fn update(art.Frame page, art.Input e, Postcard card) -> result<option<Postcard>> {
+    if art.pressed(e, "Escape") { return ok(none()); }
+    let next = move_strips(card, e)?;
+    paint(page, next)?;
+    return ok(some(next));
+}
+
+fn main() -> result<unit> {
+    let original = raster.decode(embed_bytes("post/aurora.bmp"))?;
+    if image_width(original) != 192 || image_height(original) != 112 {
+        return err("Use a 192 by 112 postcard.");
+    }
+    let mut strips = list<bytes>();
+    for i in 0..6 {
+        push(strips, image_bytes(raster.crop(original, i * 32, 0, 32, 112)?));
+    }
+    let picture = art.sprite(original);
+    let spec = sdl.pixel_spec("rgba32", "srgb")?;
+    let mut bells = list<art.Sound>();
+    for pitch in ["G4", "C5", "E5"] { push(bells, art.note("bell", pitch, 0.27)?); }
+    push(bells, art.melody("bell", "C5 E5 G5 C6", 360)?);
+
+    // Challenge! Find an order that starts with all six strips in place.
+    let order = [3, 0, 5, 4, 1, 2];
+    let start = Postcard(picture, strips, spec, order, image_bytes(original), picture,
+                         0, 6, 6, false, list<Move>(), 0, 42, bells);
+    let mut window = art.window("Aurora Post", 416, 312);
+    window.audio = list_get(args(), 0) != some(path("--silent"));
+    window.scale = 2;
+    if matches(order) == 6 { print("Postcard delivered!"); }
+    return art.run(window, layout(start)?, update);
+}

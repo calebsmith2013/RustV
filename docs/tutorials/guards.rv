@@ -1,0 +1,15 @@
+enum Job { Copy(int), Move(int), Done }
+
+fn describe(Job item) -> text {
+    return match item {
+        Job::Copy(n) | Job::Move(n) if n > 100 { "large" }
+        Job::Copy(n) | Job::Move(n) { int_text(n) }
+        Job::Done { "finished" }
+    };
+}
+
+fn main() {
+    for job in [Job::Copy(12), Job::Move(100), Job::Move(120), Job::Done] {
+        print(describe(job));
+    }
+}

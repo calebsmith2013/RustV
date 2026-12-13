@@ -1,0 +1,215 @@
+// Jelly Jam. The crowned jelly in the top left leads the choir.
+// Pick a note and every connected singer changes to that color.
+use lantern as art;
+use std grid;
+use std history;
+use std math;
+use std seq;
+
+const VOICE = "bell";   // Try "pluck" for a shorter sound.
+const MOVES = 4;        // Each new reef gives one extra turn.
+const SURFACE = 0x124669;
+const DEEP = 0x201a45;
+
+struct Stage(art.TileGrid reef, art.TileGrid keys, art.Sprite sea,
+             list<art.Sprite> jellies, list<art.Sound> notes);
+struct Choir(int level, history.Timeline<grid.Grid<int>> track,
+             list<grid.Cell> singers, int changed);
+
+fn start(int level) -> result<Choir> {
+    // Each row is a row of tiles, in the same order as the four keys.
+    let rows = if level == 0 {
+        [[0, 0, 1, 2, 2, 2],
+         [0, 0, 1, 2, 2, 3],
+         [0, 1, 1, 2, 3, 3],
+         [1, 1, 2, 3, 3, 3],
+         [1, 2, 2, 3, 3, 3]]
+    } else if level == 1 {
+        [[3, 0, 1, 2, 2, 0],
+         [3, 2, 2, 0, 1, 2],
+         [3, 2, 0, 0, 1, 1],
+         [3, 0, 0, 0, 0, 3],
+         [3, 0, 1, 3, 3, 1]]
+    } else {
+        [[2, 2, 3, 1, 3, 2],
+         [0, 3, 2, 3, 1, 1],
+         [2, 3, 2, 3, 1, 1],
+         [2, 2, 1, 3, 1, 0],
+         [0, 1, 1, 1, 0, 2]]
+    };
+    let board = grid.from_rows(rows)?;
+    ok(Choir(level, history.start(board, MOVES + level), grid.region(board, 0, 0), 0))
+}
+
+fn full(Choir s) -> bool {
+    list_len(s.singers) == list_len(s.track.current.cells)
+}
+
+fn accent(int kind) -> int {
+    [0xff8979, 0xffd565, 0x59e4d3, 0xd4a2ff][kind]
+}
+
+// The four silhouettes stay distinct even when the colors are hard to tell apart.
+fn jelly(int kind) -> result<art.Sprite> {
+    let mut rows = if kind == 0 {
+        ["....00000....", "..001111100..", ".01133311110.", "0113311111110"]
+    } else if kind == 1 {
+        ["..00.....00..", "..010000010..", ".01133311110.", "0113111111110"]
+    } else if kind == 2 {
+        ["......0......", ".....010.....", "...0031100...", ".00331111100."]
+    } else {
+        ["..000000000..", ".03331111110.", ".03111111110.", ".01111111110."]
+    };
+    list_extend(rows, [
+        "0111111111110",
+        "0110011100110",
+        "0110011100110",
+        "0122211122210",
+        ".01111111110.",
+        "..022222220..",
+        "..010101010..",
+        ".010.101.010.",
+        "..0..0.0..0..",
+    ]);
+    let shade = [0xdc486f, 0xef8a47, 0x219bb0, 0x965acc][kind];
+    let sprite = art.pixel_art(rows, [0x211d45, accent(kind), shade, 0xfff6dc])?;
+    ok(art.sprite(sprite))
+}
+
+fn ocean() -> result<art.Sprite> {
+    let p = art.frame(320, 220)?;
+    art.backdrop(p, SURFACE, DEEP)?;
+    for i in 0..62 {
+        let x = math.from_int((i * 177 + 17) % 320);
+        let y = math.from_int((i * 43 + 4) % 220);
+        art.circle(p, x, y, 1.0 + math.from_int(i % 3), 0x23517b)?;
+        art.set(p, x, y - 1.0, 0x5885a5)?;
+    }
+    art.rounded_rect(p, 4.0, 27.0, 192, 164, 13, 0x0e1332)?;
+    art.rounded_rect(p, 4.0, 24.0, 192, 162, 13, 0x1a2249)?;
+    art.rounded_rect(p, 200.0, 27.0, 116, 164, 13, 0x0e1332)?;
+    art.rounded_rect(p, 200.0, 24.0, 116, 162, 13, 0x232853)?;
+    art.text(p, 12.0, 6.0, 2, "JELLY JAM", 0xffefaf)?;
+    art.text(p, 223.0, 33.0, 1, "PICK A NOTE", 0xc1e4f5)?;
+    art.rounded_rect(p, 5.0, 195.0, 310, 20, 8, 0x151839)?;
+    art.freeze(p)
+}
+
+fn draw(art.Frame page, art.Input e, Stage stage, Choir s) -> result<unit> {
+    art.stamp(page, stage.sea, 0.0, 0.0, 1)?;
+    let board = s.track.current;
+    let now = board.cells[0];
+    let count = list_len(s.singers);
+    let left = s.track.limit - list_len(s.track.past);
+    art.text(page, 139.0, 9.0, 1, f"REEF {s.level + 1}/3", 0xb4eaf3)?;
+    art.text(page, 234.0, 9.0, 1, f"{count}/30 IN TUNE", 0xffefaf)?;
+
+    // Glow behind the connected group. A matching color across a gap waits.
+    let flash = if e.frame - s.changed < 6 { 190 } else { 120 };
+    for singer in s.singers {
+        let at = art.tile_origin(stage.reef, art.GridPoint(singer.x, singer.y));
+        art.rounded_rect(page, at.x, at.y, 30, 30, 6, 0x45537b)?;
+        art.blend_rounded_rect(page, at.x, at.y, 30, 30, 6, accent(now), flash)?;
+    }
+    art.draw_grid(page, stage.reef, board, |paper, tile| {
+        let wave = (e.frame / 6 + tile.index * 5) % 8;
+        let bob = [0, 1, 2, 3, 3, 2, 1, 0][wave];
+        art.stamp(paper, stage.jellies[tile.value], tile.origin.x + 2.0, tile.origin.y + 1.0 + math.from_int(bob), 2)
+    })?;
+    // A gold crown marks the starting cell.
+    art.rect(page, 18.0, 30.0, 14, 3, 0xffd14d)?;
+    for i in 0..3 { art.rect(page, 18.0 + math.from_int(i * 6), 27.0, 2, 4, 0xfff4a7)?; }
+    for i, key in ["Q", "W", "A", "S"] {
+        let some(pos) = art.tile_cell(stage.keys, i) else { continue; };
+        let at = art.tile_origin(stage.keys, pos);
+        let edge = if i == now { 0xfff5d6 } else { 0x101735 };
+        art.rounded_rect(page, at.x + 1.0, at.y + 1.0, 51, 41, 9, edge)?;
+        art.rounded_rect(page, at.x + 3.0, at.y + 3.0, 47, 37, 8, 0x344271)?;
+        art.stamp(page, stage.jellies[i], at.x + 10.0, at.y + 8.0, 2)?;
+        art.text(page, at.x + 39.0, at.y + 17.0, 1, key, accent(i))?;
+    }
+    art.text(page, 221.0, 138.0, 1, f"TURNS LEFT {left}", 0xffefaf)?;
+    for i, title in ["UNDO", "REDO"] {
+        let x = 206.0 + math.from_int(i * 53);
+        let active = if i == 0 { history.can_undo(s.track) } else { history.can_redo(s.track) };
+        art.rounded_rect(page, x, 151.0, 51, 29, 7, 0x354574)?;
+        let ink = if active { 0xf6f6ff } else { 0x8c96b6 };
+        art.text(page, x + 14.0, 162.0, 1, title, ink)?;
+    }
+    let hint = if full(s) {
+        if s.level == 2 { "ALL THREE REEFS! TAP TO REPLAY" } else { "IN HARMONY! TAP FOR THE NEXT REEF" }
+    } else if left == 0 { "UNDO A TURN OR TAP THE REEF TO RETRY" }
+    else { "GROW FROM THE CROWN. TAP A COLOR!" };
+    art.caption(page, 201.0, 1, hint, 0xffefaf)
+}
+
+// The four keys, the board and the face buttons all play the same notes.
+fn choice(Stage stage, Choir s, art.Input e) -> result<option<int>> {
+    for i, key in ["Q", "W", "A", "S"] {
+        let button = ["West", "North", "South", "East"][i];
+        if art.action(e, [key, button])?.pressed { return ok(some(i)); }
+    }
+    if e.left_pressed && let some(key) = art.tile_at(stage.keys, art.pointer(e)) {
+        return ok(art.tile_index(stage.keys, key));
+    }
+    if e.left_pressed && let some(tile) = art.pick_tile(stage.reef, s.track.current, art.pointer(e)) {
+        return ok(some(tile.value));
+    }
+    ok(none())
+}
+
+fn update(art.Frame page, art.Input e, Choir state, Stage stage) -> result<option<Choir>> {
+    if art.pressed(e, "Escape") { return ok(none()); }
+    let mut s = state;
+    let tap = e.left_pressed && e.mouse_y >= 151.0 && e.mouse_y < 180.0;
+    let undo = tap && e.mouse_x >= 206.0 && e.mouse_x < 257.0;
+    let redo = tap && e.mouse_x >= 259.0 && e.mouse_x < 310.0;
+    if art.pressed(e, "R") {
+        s = start(s.level)?;
+    } else if undo || art.action(e, ["Z", "LeftShoulder"])?.pressed {
+        s.track = history.undo(s.track);
+    } else if redo || art.action(e, ["Y", "RightShoulder"])?.pressed {
+        s.track = history.redo(s.track);
+    } else if full(s) {
+        if e.left_pressed || art.action(e, ["Space", "Start"])?.pressed {
+            s = start((s.level + 1) % 3)?;
+        }
+    } else if list_len(s.track.past) == s.track.limit {
+        if e.left_pressed && art.tile_at(stage.reef, art.pointer(e)) != none() {
+            s = start(s.level)?;
+        }
+    } else if let some(ink) = choice(stage, s, e)? {
+        // Save one turn for the whole group. Repeating a note costs nothing.
+        let some(board) = grid.flood_fill(s.track.current, 0, 0, ink) else {
+            return err("Missing the crowned jelly");
+        };
+        s.track = history.record_if_changed(s.track, board);
+        if e.audio { art.play(e, stage.notes[ink])?; }
+    }
+    if state.track.current != s.track.current {
+        s.singers = grid.region(s.track.current, 0, 0);
+        s.changed = e.frame;
+        if full(s) {
+            if e.audio { art.play(e, stage.notes[4])?; }
+            if s.level == 2 { print("All three reefs!"); }
+        }
+    }
+    draw(page, e, stage, s)?;
+    ok(some(s))
+}
+
+fn main() -> result<unit> {
+    if MOVES < 1 || MOVES > 9 { return err("Choose 1 through 9 starting turns"); }
+    let mut window = art.window("Jelly Jam", 320, 220);
+    window.scale = 3;
+    window.volume = 0.4;
+    window.audio = list_first(args()) != some(path("--silent"));
+    let notes = if window.audio {
+        seq.try_map(["C4", "E4", "G4", "A4", "C5+E5+G5"], |key| art.note(VOICE, key, 0.32))?
+    } else { list<art.Sound>() };
+    let first = start(0)?;
+    let reef = art.tiles_for(first.track.current, art.Vec2(10.0, 30.0), 30, 30)?;
+    let keys = art.TileGrid(art.Vec2(205.0, 47.0), 2, 2, 53, 43);
+    let stage = Stage(reef, keys, ocean()?, seq.try_map([0, 1, 2, 3], jelly)?, notes);
+    art.run(window, first, |p, e, s| update(p, e, s, stage))
+}

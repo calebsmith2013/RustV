@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Batch adapter for the standard SDK. Work from the same RGBA byte plane
+// on native and web targets, using the RustV-SDL software renderer below.
+use native;
+use std math;
+
+fn ink_mode(native.View name) -> int {
+    if native.equal(name, b"none") { return 0; }
+    if native.equal(name, b"blend") { return 1; }
+    if native.equal(name, b"add") { return 2; }
+    if native.equal(name, b"mod") { return 4; }
+    if native.equal(name, b"mul") { return 8; }
+    if native.equal(name, b"blend-premultiplied") { return 16; }
+    if native.equal(name, b"add-premultiplied") { return 32; }
+    return 255;
+}
+
+// A point has two f32 positions. A rectangle adds two RustV int extents.
+// Convert a scratch copy to SDL's signed 32-bit fields as we validate it.
+// Reading the whole item first makes the in-place compaction safe.
+fn ink_prepare(native.Buffer batch, int kind, SdlRect clip, int limit) -> int {
+    let stride = if kind == 3 { 24 } else { 8 };
+    let n = native.capacity(batch) / stride;
+    if n > 4096 || native.capacity(batch) % stride != 0 || (kind == 2 && n < 2) { return 1; }
+    let source = native.view(batch);
+    let mut work = 0;
+    let mut last_x = 0i64;
+    let mut last_y = 0i64;
+    for i in 0..n {
+        let pos = stride * i;
+        let fx = native.f32(source, pos);
+        let fy = native.f32(source, pos + 4);
+        if !(math.abs(fx) <= 16384.0 && math.abs(fy) <= 16384.0) { return 2; }
+        let x = math.saturating_i64(math.round(fx));
+        let y = math.saturating_i64(math.round(fy));
+        if kind == 3 {
+            let w = native.u64(source, pos + 8);
+            let h = native.u64(source, pos + 16);
+            if w > 16384 || h > 16384 { return 3; }
+            let rect = SdlRect(x, y, math.i64_from_bits(w), math.i64_from_bits(h));
+            let hit = sdl_rect_intersection(clip, rect);
+            if hit.found { work = work + math.i64_bits(hit.value.w * hit.value.h); }
+            native.put_u32(batch, i * 16, math.i64_bits(x));
+            native.put_u32(batch, i * 16 + 4, math.i64_bits(y));
+            native.put_u32(batch, i * 16 + 8, w);
+            native.put_u32(batch, i * 16 + 12, h);
+        } else {
+            if kind == 2 && i != 0 {
+                let line = sdl_rect_line(clip, last_x, last_y, x, y);
+                if line.hit {
+                    let dx = math.magnitude(line.x2 - line.x1);
+                    let dy = math.magnitude(line.y2 - line.y1);
+                    work = work + (if dx >= dy { dx } else { dy }) + 1;
+                }
+            } else if kind == 1 && sides_i(clip, x, y) == 0 { work = work + 1; }
+            last_x = x;
+            last_y = y;
+            native.put_u32(batch, pos, math.i64_bits(x));
+            native.put_u32(batch, pos + 4, math.i64_bits(y));
+        }
+        if work > limit { return 4; }
+    }
+    return 0;
+}
+
+// 0 clears a surface, 1 plots points, 2 draws a strip and 3 fills boxes.
+// No drawing takes place until the entire request fits its budget.
+export fn ink_draw(native.Buffer pixels, SdlPlane to, native.View fmt, native.Buffer batch,
+                   int kind, int color, native.View blend, int limit) -> int {
+    if !valid_plane(to, 4, native.capacity(pixels)) || to.width > 16384 || to.height > 16384 ||
+       to.pitch != to.width * 4 || native.length(fmt) < 32 || kind > 3 { return 7; }
+    if color > 0xffffffff { return 5; }
+    let mode = ink_mode(blend);
+    if mode > 32 { return 6; }
+    if kind == 0 {
+        if to.width * to.height > limit { return 4; }
+        let word = sdl_pack(fmt, color, true);
+        return if native.fill_u32(pixels, 0, to.width * to.height, word) { 0 } else { 7 };
+    }
+    let rect = SdlRect(0i64, 0i64, math.i64_from_bits(to.width), math.i64_from_bits(to.height));
+    let check = ink_prepare(batch, kind, rect, limit);
+    if check != 0 { return check; }
+    // SDL uses its packed drawer for an unblended stroke. In particular,
+    // two identical endpoints paint one pixel in that mode.
+    let packed = mode == 0;
+    let pixel = if packed { sdl_pack(fmt, color, true) } else { color };
+    let ink = SdlInk(pixel, mode, packed);
+    let points = native.view(batch);
+    let mut status = 0;
+    if kind == 1 {
+        status = sdl_draw_points(pixels, to, fmt, rect, points, ink);
+    } else if kind == 2 {
+        status = sdl_draw_lines(pixels, to, fmt, rect, points, ink, true);
+    } else {
+        let boxes = native.slice(points, 0, native.length(points) / 24 * 16);
+        status = sdl_blend_rects(pixels, to, fmt, rect, boxes, ink);
+    }
+    return if status == 0 { 0 } else { 7 };
+}

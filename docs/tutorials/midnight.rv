@@ -1,0 +1,21 @@
+use std sdl;
+use std math;
+
+fn two(int value) -> text {
+    if value < 10 { return "0" + int_text(value); }
+    return int_text(value);
+}
+
+fn main() -> result<unit> {
+    // The recording starts one second before the end of leap day.
+    let mut start = sdl.date(2024i64, 2, 29)?;
+    start.hour = 23;
+    start.minute = 59;
+    start.second = 59;
+    let frames = 96000;
+    let duration = sdl.ticks_ns(0, frames, 48000)?;
+    let finish = sdl.utc(sdl.timestamp(start)? + math.i64_from_bits(duration));
+    print(i64_text(finish.year) + "-" + two(finish.month) + "-" + two(finish.day));
+    print(two(finish.hour) + ":" + two(finish.minute) + ":" + two(finish.second) + " UTC");
+    return ok(());
+}

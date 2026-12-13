@@ -1,0 +1,109 @@
+use lantern;
+use std math;
+
+struct Harbor(lantern.Sprite outbound, lantern.Sprite inbound, lantern.Sound horn,
+              text message, f32 x, f32 time, bool east, f32 echo);
+
+fn skyline(lantern.Frame page, f32 time) -> result<unit> {
+    lantern.gradient(page, 0.0, 0.0, 320, 106, 0x342d68, 0xff956d)?;
+    lantern.circle(page, 241.0, 75.0, 27.0, 0xffb778)?;
+    lantern.circle(page, 241.0, 75.0, 22.0, 0xffea9d)?;
+    for i in 0..40 {
+        let x = math.from_int((53 * i + 27) % 320);
+        let y = math.from_int((13 * i) % 43 + 4);
+        let star = if i % 5 == 2 { 0xfff3b7 } else { 0xd5a2c6 };
+        lantern.rect(page, x, y, 1, 1, star)?;
+    }
+    for i in 0..19 {
+        let x = math.from_int(i * 19) - 15.0;
+        let y = 88.0 + math.from_int((i * i * 5 + 2) % 11);
+        lantern.circle(page, x, y, 14.0, 0x775185)?;
+    }
+    // Windows turn on in a different pattern along the waterfront.
+    for i in 0..20 {
+        let x = math.from_int(i * 16);
+        let h = 14 + (i * 53 % 13);
+        let top = 106.0 - math.from_int(h);
+        lantern.rect(page, x, top, 16, h, 0x3f3764)?;
+        lantern.rect(page, x + 3.0, top - 3.0, 5, 3, 0x3f3764)?;
+        for j in 0..3 {
+            if (i + j * i) % 3 != 1 {
+                lantern.rect(page, x + math.from_int(j * 5 + 1), top + 3.0, 2, 3, 0xffc777)?;
+            }
+        }
+    }
+    lantern.rect(page, 61.0, 52.0, 4, 54, 0x332d55)?;
+    lantern.rect(page, 57.0, 62.0, 12, 9, 0x332d55)?;
+    lantern.rect(page, 58.0, 64.0, 10, 4, 0xffcf8e)?;
+    lantern.circle(page, 63.0, 51.0, 1.5, 0xff9988)?;
+    lantern.gradient(page, 0.0, 106.0, 320, 74, 0x436697, 0x1c264c)?;
+    for i in 0..16 {
+        let w = math.from_int(38 - i * 2);
+        let x = 241.0 - w / 2.0 + 6.0 * math.sin(time + math.from_int(i));
+        let y = 106.0 + math.from_int(i * 4);
+        lantern.line(page, x, y, x + w, y, if i < 8 { 0xffb57b } else { 0xb37c90 })?;
+    }
+    for i in 0..50 {
+        let x = math.from_int((i * 79) % 320) + 4.0 * math.sin(time + math.from_int(i));
+        let y = math.from_int(109 + (i * 19) % 67);
+        lantern.rect(page, x, y, i % 7 + 3, 1, 0x6785ae)?;
+    }
+    return ok(());
+}
+
+fn update(lantern.Frame page, lantern.Input input, Harbor state) -> result<option<Harbor>> {
+    if lantern.pressed(input, "Escape") { return ok(none()); }
+    let mut next = state;
+    next.time += input.dt;
+    next.echo = math.max(0.0, state.echo - input.dt);
+    let horn = lantern.action(input, ["Space", "South", "Tap"])?;
+    let tap = horn.pressed;
+    if tap || state.x < 43.0 || state.x > 277.0 {
+        next.east = if state.x < 43.0 { true } else { state.x <= 277.0 && !state.east };
+        if tap {
+            next.echo = 0.8;
+            if input.audio {
+                let mut call = state.horn;
+                call.pan = (state.x - 160.0) / 160.0;
+                lantern.play(input, call)?;
+            }
+        }
+    }
+    next.x += if next.east { 35.0 * input.dt } else { -35.0 * input.dt };
+    skyline(page, next.time)?;
+    let y = 111.0 + 2.0 * math.sin(3.0 * next.time);
+    let offset = if next.east { -15.0 } else { 15.0 };
+    let ferry = if next.east { state.outbound } else { state.inbound };
+    for i in 0..3 {
+        let t = math.from_int(i) + (next.time - math.floor(next.time));
+        lantern.circle(page, next.x + offset * (1.0 + 0.3 * t), y - 9.0 - t * 6.0,
+                       2.0 + t, 0xfbd7b6)?;
+    }
+    lantern.rect(page, next.x - 27.0, y + 14.0, 54, 2, 0x97e3df)?;
+    lantern.rect(page, next.x - 18.0 + offset, y + 17.0, 36, 1, 0x74bdcf)?;
+    lantern.blit(page, ferry, next.x - 42.0, y - 28.0, 84, 45)?;
+    if next.echo > 0.0 {
+        let y1 = y - 35.0 - (0.8 - next.echo) * 18.0;
+        lantern.text(page, next.x - 14.0, y1, 1, "TOOT!", 0xfff1b8)?;
+    }
+    let mut label = lantern.typeface("pixel", 2);
+    label.shadow = some(0x3c2553);
+    label.width = 320;
+    label.align = "center";
+    lantern.label(page, 0.0, 18.0, state.message, 0xfff2bc, label)?;
+    lantern.text(page, 92.0, 160.0, 1, "TAP TO TURN THE FERRY", 0xffedca)?;
+    return ok(some(next));
+}
+
+fn main() -> result<unit> {
+    let boat = lantern.decode_sprite(embed_bytes("ferry/boat.png"))?;
+    let back = lantern.flip_sprite(boat, true, false);
+    let call = lantern.sound(embed_bytes("ferry/horn.wav"))?;
+    let title = embed_text("ferry/greeting.txt");
+    let mut window = lantern.window("Star Ferry", 320, 180);
+    window.scale = 3;
+    window.audio = list_get(args(), 0) != some(path("--silent"));
+    let start = 150;
+    print(int_text(start));
+    return lantern.run(window, Harbor(boat, back, call, title, math.from_int(start), 0.0, true, 0.0), update);
+}

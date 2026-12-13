@@ -1,0 +1,17 @@
+struct Reading(text station, option<int> humidity);
+
+fn describe(Reading reading) -> text {
+    return match reading {
+        Reading::{humidity: none(), ..} { "no reading" }
+        Reading::{station, humidity: some(0..=100)} { station }
+        _ { "out of range" }
+    };
+}
+
+fn main() {
+    let station = "hill";
+    let first = Reading::{station, humidity: none()};
+    let next = Reading::{humidity: some(101), ..first};
+    print(describe(first));
+    print(describe(next));
+}

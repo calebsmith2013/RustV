@@ -1,0 +1,502 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! A side table for diagnostics from the native and WebAssembly backends.
+//! Never annotate generated code. Emitted modules, cache keys and executable
+//! contents must be independent of compiler diagnostics.
+use super::json;
+use std::io::{BufRead, BufReader, Write};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+
+struct Span {
+    generated: Range<usize>,
+    tokens: Range<usize>,
+}
+
+struct Fragment {
+    rendered: String,
+    spans: Vec<Span>,
+}
+
+#[derive(Default)]
+pub(super) struct Trace {
+    pending: Vec<Fragment>,
+}
+
+impl Trace {
+    // The parser finishes expressions from the inside out. Relocate each
+    // child once inside the string its parent actually produced. Match in
+    // source order, so identical arguments refer to different occurrences.
+    // If lowering rewrites a child, retain the enclosing range as fallback.
+    pub(super) fn record(&mut self, tokens: Range<usize>, text: &str) {
+        if text.is_empty() || tokens.is_empty() {
+            return;
+        }
+        let first = self
+            .pending
+            .partition_point(|part| part.spans.last().unwrap().tokens.start < tokens.start);
+        let mut spans = Vec::new();
+        let mut cursor = 0;
+        for part in self.pending.drain(first..) {
+            if let Some(offset) = text[cursor..].find(&part.rendered) {
+                let base = cursor + offset;
+                for mut span in part.spans {
+                    span.generated = base + span.generated.start..base + span.generated.end;
+                    spans.push(span);
+                }
+                cursor = base + part.rendered.len();
+            }
+        }
+        spans.push(Span {
+            generated: 0..text.len(),
+            tokens,
+        });
+        self.pending.push(Fragment {
+            rendered: text.to_owned(),
+            spans,
+        });
+    }
+}
+
+struct File {
+    path: PathBuf,
+    source: String,
+    starts: Vec<usize>,
+    unit: Fragment,
+    offset: OnceLock<Option<usize>>,
+}
+
+#[derive(Default)]
+pub(super) struct Sources {
+    files: Vec<File>,
+}
+
+impl Sources {
+    pub(super) fn enabled() -> Option<Self> {
+        (std::env::var_os("RUSTV_RAW_ERRORS").as_deref() != Some(std::ffi::OsStr::new("1")))
+            .then(Self::default)
+    }
+
+    pub(super) fn add(
+        &mut self,
+        path: &Path,
+        source: &str,
+        starts: Vec<usize>,
+        mut trace: Trace,
+        code: &str,
+    ) {
+        trace.record(0..starts.len(), code);
+        if let Some(unit) = trace.pending.pop() {
+            self.files.push(File {
+                path: path.to_owned(),
+                source: source.into(),
+                starts,
+                unit,
+                offset: OnceLock::new(),
+            });
+        }
+    }
+
+    // Locate the complete translation units after the driver has wrapped
+    // them in the selected runtime and appended assets. Only needed on errors.
+    // Portable backends share the exact same translation. Cache the offsets
+    // on first use, even when several targets emit diagnostics concurrently.
+    fn locate(&self, code: &str) {
+        let mut cursor = 0;
+        for file in &self.files {
+            let unit = &file.unit.rendered;
+            let offset = file.offset.get_or_init(|| code[cursor..].find(unit).map(|n| cursor + n));
+            if let Some(base) = *offset {
+                cursor = base + unit.len();
+            }
+        }
+    }
+
+    fn origin(&self, start: usize, end: usize) -> Option<(&File, &Span, &str)> {
+        self.files.iter().find_map(|file| {
+            let offset = (*file.offset.get()?)?;
+            let start = start.checked_sub(offset)?;
+            let end = end.checked_sub(offset)?;
+            let token = file.unit.rendered.get(start..end)?;
+            let span = file
+                .unit
+                .spans
+                .iter()
+                .find(|span| span.generated.contains(&start) && span.generated.end >= end)?;
+            Some((file, span, token))
+        })
+    }
+
+    // Single-source emit-sync. The Cargo adapter reads these half-open
+    // byte ranges only on a diagnostic. Keep the most specific match first
+    // and leave the emitted Rust bytes and Cargo fingerprints unchanged.
+    pub(super) fn write_map(&mut self, code: &str) -> super::Result<()> {
+        self.locate(code);
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        for file in &self.files {
+            let Some(&Some(base)) = file.offset.get() else { continue };
+            for span in &file.unit.spans {
+                let Some(start) = file.starts.get(span.tokens.start) else { continue };
+                let end = file.starts.get(span.tokens.end).copied().unwrap_or(file.source.len());
+                writeln!(out, "{} {} {start} {end}", base + span.generated.start,
+                         base + span.generated.end).map_err(|e| e.to_string())?;
+            }
+        }
+        out.flush().map_err(|e| e.to_string())
+    }
+
+    pub(super) fn compile(
+        &self,
+        backend: &mut Command,
+        code: &str,
+        file: Option<&Path>,
+    ) -> super::Result<bool> {
+        let mut child = backend
+            .arg("--error-format=json")
+            .stderr(Stdio::piped())
+            .stdin(if file.is_none() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let stderr = child.stderr.take().unwrap();
+        let mut located = false;
+        let mut mapped = false;
+        let input = child.stdin.take();
+        // Drain stderr while feeding stdin, including when a toolchain fails
+        // before consuming all of a large generated program.
+        std::thread::scope(|scope| {
+            let writer = input.map(|mut data| scope.spawn(move || data.write_all(code.as_bytes())));
+            let mut read_error = None;
+            let mut previous = None;
+            for line in BufReader::new(stderr).split(b'\n') {
+                let line = match line {
+                    Ok(line) => line,
+                    Err(error) => {
+                        read_error = Some(error);
+                        break;
+                    }
+                };
+                if !located {
+                    self.locate(code);
+                    located = true;
+                }
+                let Ok(message) = json::parse(&line) else {
+                    eprintln!("{}", String::from_utf8_lossy(&line));
+                    continue;
+                };
+                if let Some(text) = self.render(&message, file) {
+                    mapped = true;
+                    // A single operator can fail both a trait check and the
+                    // resulting type projection at the same source location.
+                    if previous.as_ref() != Some(&text) {
+                        eprintln!("{text}");
+                        previous = Some(text);
+                    }
+                } else if let Some(text) = field(&message, "rendered") {
+                    // Preserve backend diagnostics for SDK files, host Rust,
+                    // linker failures and other unattributed errors.
+                    if !(mapped && (field(&message, "level") == Some("failure-note")
+                        || field(&message, "message").is_some_and(|s| s.starts_with("aborting due to ")))) {
+                        eprint!("{text}");
+                        previous = None;
+                    }
+                } else {
+                    eprintln!("{}", String::from_utf8_lossy(&line));
+                }
+            }
+            let status = child.wait().map_err(|e| e.to_string())?;
+            if let Some(error) = read_error {
+                return Err(error.to_string());
+            }
+            if let Some(writer) = writer {
+                let sent = writer.join().map_err(|_| "backend input failed")?;
+                if status.success() {
+                    sent.map_err(|e| e.to_string())?;
+                }
+            }
+            Ok(status.success())
+        })
+    }
+
+    fn render(&self, message: &json::Value, web: Option<&Path>) -> Option<String> {
+        let spans = message.field("spans").ok()?.list().ok()?;
+        let lookup = |s: &json::Value| {
+            let path = field(s, "file_name")?;
+            let ours = match web {
+                None => matches!(path, "<anon>" | "<stdin>"),
+                Some(name) => path == "rustv/game.rs" || name == Path::new(path),
+            };
+            if !ours {
+                return None;
+            }
+            self.origin(
+                s.field("byte_start").ok()?.uint().ok()?,
+                s.field("byte_end").ok()?.uint().ok()?,
+            )
+        };
+        let (file, span, word, diagnostic) = spans.iter().find_map(|s| {
+            if !matches!(s.field("is_primary"), Ok(json::Value::Bool(true))) {
+                return None;
+            }
+            let (f, span, word) = lookup(s)?;
+            Some((f, span, word, s))
+        })?;
+        let label = field(diagnostic, "label").unwrap_or_default();
+        let level = field(message, "level")?;
+        let id = message.field("code").ok().and_then(|c| field(c, "code"));
+        let description = field(message, "message")?;
+        let mut title = pretty(description);
+        // The full engine and the check-only interface have different private
+        // fields. Neither name is part of the RustV API.
+        if id == Some("E0451") && title.contains("of struct `Window`") {
+            title = "Window has private fields. Create a mutable window with lantern.window and assign its public fields".into();
+        } else if id == Some("E0451") && title.contains("of struct `Input`") {
+            title = "Input has private fields. Use the input supplied by lantern.run or lantern.sketch".into();
+        } else if let Some(ty) = title.strip_prefix("the trait bound `")
+            .and_then(|s| s.strip_suffix(": Ord` is not satisfied"))
+        {
+            title = format!("expected a totally ordered type, received `{ty}`");
+        } else if id == Some("E0599") && description.contains("`rv_plus`") {
+            title = "`+` expects two text values or two numbers of the same type".into();
+        } else if id == Some("E0277") && description.contains("RvAdd") {
+            title = "`+=` expects two text values or two numbers of the same type".into();
+        } else if !label.is_empty() {
+            if id == Some("E0308") {
+                title = pretty(label);
+            } else if label != "unknown field" && label != title {
+                title.push_str(" (");
+                title.push_str(&pretty(label));
+                title.push(')');
+            }
+        }
+        let code = id.map(|id| format!("[{id}]")).unwrap_or_default();
+        let (at, excerpt) = file.excerpt(span, word)?;
+        let mut output = format!("{at}: {level}{code}: {title}\n{excerpt}");
+        for other in spans {
+            let Some(label) = field(other, "label") else {
+                continue;
+            };
+            if std::ptr::eq(other, diagnostic)
+                || !(label.starts_with("expected `")
+                    || label.starts_with("argument #")
+                    || label.starts_with("unexpected argument")
+                    || label.starts_with("previous definition")
+                    || label.starts_with("previous import"))
+            {
+                continue;
+            }
+            if let Some((f, part, word)) = lookup(other) {
+                if let Some((position, _)) = f.excerpt(part, word) {
+                    output.push_str(&format!("\n  = {position}: {}", pretty(label)));
+                }
+            }
+        }
+        if let Some(kind) = title
+            .strip_prefix("expected `text`, found `")
+            .and_then(|s| s.strip_suffix('`'))
+        {
+            if matches!(kind, "int" | "i64" | "f32") {
+                output.push_str(&format!(
+                    "\n  = use `{kind}_text(value)` to format a number"
+                ));
+            }
+        }
+        for child in message.field("children").ok()?.list().ok()? {
+            let text = field(child, "message").unwrap_or_default();
+            if text == "function defined here" {
+                if let Some((f, part, word)) = child
+                    .field("spans")
+                    .ok()?
+                    .list()
+                    .ok()?
+                    .iter()
+                    .find_map(lookup)
+                {
+                    if let Some((position, _)) = f.excerpt(part, word) {
+                        output.push_str(&format!("\n  = function defined at {position}"));
+                    }
+                }
+            }
+            if let Some(names) = text.strip_prefix("available fields are: ") {
+                output.push_str(&format!("\n  = available fields include {}", pretty(names)));
+            }
+            if field(child, "level") != Some("help") {
+                continue;
+            }
+            for action in child.field("spans").ok()?.list().ok()? {
+                let Some(fix) = field(action, "suggested_replacement") else {
+                    continue;
+                };
+                if fix.is_empty() && id == Some("E0308") && text.contains("semicolon") {
+                    if let Some((file, span, ";")) = lookup(action) {
+                        if let Some((position, _)) = file.excerpt(span, ";") {
+                            output.push_str(&format!(
+                                "\n  = {position}: remove this semicolon to return the value"
+                            ));
+                        }
+                    }
+                    continue;
+                }
+                let subject = text.split('`').nth(1).unwrap_or_default();
+                if let Some(parameter) = subject
+                    .strip_prefix("rv_")
+                    .filter(|_| text.contains("type parameter"))
+                {
+                    let bound = match fix {
+                        " + std::cmp::PartialEq" | " + std::cmp::Eq" => "eq",
+                        " + std::cmp::PartialOrd" | " + std::cmp::Ord" => "ord",
+                        _ => continue,
+                    };
+                    output.push_str(&format!(
+                        "\n  = declare `{parameter}: {bound}` in the function's type parameters"
+                    ));
+                } else if let Some(name) = subject
+                    .strip_prefix("p_")
+                    .filter(|_| matches!(id, Some("E0282" | "E0283")) && fix.starts_with(": "))
+                {
+                    output.push_str(&format!(
+                        "\n  = give `{name}` a concrete type after the binding name"
+                    ));
+                } else if fix.starts_with("#[derive(PartialEq)]") && subject.starts_with("rv_") {
+                    output.push_str(&format!(
+                        "\n  = add `eq` before the declaration of `{}` to enable equality",
+                        spelling(subject)
+                    ));
+                } else if fix == "?" && label.contains("Result<") {
+                    output.push_str("\n  = add `?` after this expression to propagate an error, or handle both outcomes with `match`");
+                } else if let Some(name) =
+                    fix.strip_prefix("rv_").or_else(|| fix.strip_prefix("p_"))
+                {
+                    if !name.is_empty()
+                        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                    {
+                        output.push_str(&format!("\n  = did you mean `{name}`?"));
+                    }
+                }
+            }
+        }
+        Some(output)
+    }
+}
+
+impl File {
+    fn excerpt(&self, span: &Span, word: &str) -> Option<(String, String)> {
+        let starts = self.starts.get(span.tokens.clone())?;
+        let mut offset = *starts.first()?;
+        if word == ";" {
+            // Only suggest edits to a real source terminator. Generated
+            // statements can have extra semicolons inside them.
+            offset = *starts.last()?;
+            self.source.get(offset..)?.strip_prefix(';')?;
+        }
+        // A field or function diagnostic can be narrower than its expression.
+        // Point to the actual source identifier, including after a dot.
+        let name = word.strip_prefix("p_").or_else(|| word.strip_prefix("rv_"));
+        if let Some(name) = name.filter(|n| !n.is_empty()) {
+            if let Some(found) = starts.iter().find(|&&at| {
+                self.source[at..].strip_prefix(name).is_some_and(|rest| {
+                    !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                })
+            }) {
+                offset = *found;
+            }
+        }
+        let prefix = self.source.get(..offset)?;
+        let line = 1 + prefix.bytes().filter(|&b| b == b'\n').count();
+        let before = prefix.rsplit('\n').next()?;
+        let col = 1 + before.chars().count();
+        let after = self.source[offset..].split(['\n', '\r']).next()?;
+        let skip = (col - 1).saturating_sub(78);
+        let visible = |c: char| {
+            if c != '\t' && c.is_control() {
+                '�'
+            } else {
+                c
+            }
+        };
+        let left: String = before.chars().skip(skip).map(visible).collect();
+        let right: String = after.chars().take(100).map(visible).collect();
+        let display = format!("{}:{line}:{col}", self.path.display());
+        // A Unicode scalar is not necessarily one terminal column. Mark
+        // the expression inline if there could be wide or combining text.
+        if !left.is_ascii() {
+            return Some((display, format!("  | {left}▶{right}")));
+        }
+        let indent: String = left
+            .chars()
+            .map(|c| if c == '\t' { '\t' } else { ' ' })
+            .collect();
+        Some((display, format!("  | {left}{right}\n  | {indent}^")))
+    }
+}
+
+fn field<'a>(obj: &'a json::Value, key: &str) -> Option<&'a str> {
+    obj.field(key).ok()?.text().ok()
+}
+
+fn pretty(text: &str) -> String {
+    text.split('`')
+        .enumerate()
+        .map(|(i, piece)| {
+            if i % 2 == 0 {
+                piece.to_owned()
+            } else {
+                format!("`{}`", spelling(piece))
+            }
+        })
+        .collect()
+}
+
+fn spelling(rust: &str) -> String {
+    // Cloning a local introduces a reference only in generated Rust.
+    let rust = rust.strip_prefix('&').unwrap_or(rust);
+    if let Some(result) = rust
+        .strip_prefix("Result<")
+        .and_then(|s| s.strip_suffix(", String>"))
+    {
+        return format!("result<{}>", spelling(result));
+    }
+    if rust == "str" {
+        return "text".into();
+    }
+    if rust == "()" {
+        return "unit".into();
+    }
+    let mut out = String::new();
+    let mut rest = rust;
+    while !rest.is_empty() {
+        if let Some(tail) = rest.strip_prefix("rustv_std::").or_else(|| rest.strip_prefix("rustv_modules::")) {
+            rest = tail;
+            continue;
+        }
+        let size = rest
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .unwrap_or(rest.len());
+        if size == 0 {
+            let c = rest.chars().next().unwrap();
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+            continue;
+        }
+        let (word, tail) = rest.split_at(size);
+        out.push_str(match word {
+            "String" => "text",
+            "u64" => "int",
+            "RvList" => "list",
+            "RvMap" => "map",
+            "RvSet" => "set",
+            "Option" => "option",
+            "Result" => "result",
+            _ => word
+                .strip_prefix("rv_")
+                .or_else(|| word.strip_prefix("p_"))
+                .unwrap_or(word),
+        });
+        rest = tail;
+    }
+    out
+}

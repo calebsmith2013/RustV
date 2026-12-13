@@ -1,0 +1,111 @@
+use std cli;
+use std color;
+use std math;
+use std text;
+
+fn palette_test() -> result<unit> {
+    let red = color.rgb(255, 0, 0);
+    let blue = color.from_rgb(0x0000ff);
+    if color.hex(color.rgb(~0, 0, 0)) != "#ff0000" { return err("clamping"); }
+    let translucent = color.parse("#ee118844")?;
+    if color.packed_rgba(translucent) != 0xee118844 ||
+        color.from_rgba(0xee118844) != translucent ||
+        color.packed(translucent) != 0xee1188 ||
+        color.hex(translucent) != "#ee118844" {
+        return err("packed RGBA");
+    }
+    if color.parse("RED")? != red || color.complement(red) != color.parse("cyan")? ||
+        color.make("hsl", 0.0f64, 1.0f64, 0.5f64, 1.0f64)? != red ||
+        color.grayscale(color.rgb(0, 0, 0)) != color.gray(0.0f64) {
+        return err("primaries");
+    }
+    let back = color.gray(1.0f64);
+    if color.hex(color.text_color(back)) != "#000000" ||
+        color.contrast(back, color.gray(0.0f64)) != 21.0f64 ||
+        color.hex(color.composite(back, color.parse("#ff000080")?)) != "#ff7f7f" {
+        return err("contrast");
+    }
+    if color.rotate(red, 120.0f64) != color.rgb(0, 255, 0) ||
+        color.hex(color.mix(red, blue, 0.5f64, "RGB")?) != "#800080" {
+        return err("transforms");
+    }
+    for space in ["rgb", "hsl", "lab", "lch", "oklab", "oklch"] {
+        let ramp = color.gradient([red, back, blue], space)?;
+        if color.sample(ramp, -1.0f64)? != red ||
+            color.sample(ramp, 0.5f64)? != back ||
+            color.sample(ramp, 2.0f64)? != blue ||
+            color.sample(ramp, 0.125f64)? != color.mix(red, back, 0.25f64, space)? {
+            return err(text_join(["gradient ", space], ""));
+        }
+    }
+    for name in ["teal", "coral", "navy", "pink"] {
+        let value = color.parse(name)?;
+        if color.nearest(value, 1)[0].name != name { return err("nearest"); }
+    }
+    let table = color.named();
+    if list_len(table) != 148 || list_len(color.nearest(red, 0)) != 0 { return err("named palette"); }
+    for sample in table {
+        if color.parse(sample.name)? != sample.value { return err(sample.name); }
+    }
+    for metric in ["CIE76", "CIEDE2000"] {
+        let palette = color.distinct(2, metric, [red, blue], true)?;
+        if palette.minimum != color.distance(red, blue, metric)? || list_len(palette.history) != 0 {
+            return err("fixed colors");
+        }
+    }
+    for method in ["rgb", "gray", "vivid", "lch_hue"] {
+        let random = color.random(method)?;
+        if color.parse(color.hex(random))? != random { return err(method); }
+    }
+    return ok(());
+}
+
+fn invalid_inputs() -> result<unit> {
+    let value = color.gray(0.5f64);
+    let nan = 0.0f64 / 0.0f64;
+    let ramp = color.gradient([value, value], "rgb")?;
+    if let ok(n) = color.parse("not-a-color") { return err("bad color"); }
+    if let ok(n) = color.sample(ramp, nan) { return err("bad position"); }
+    if let ok(n) = color.gradient([value], "hsl") { return err("short gradient"); }
+    if let ok(n) = color.gradient([value, value], "bogus") { return err("bad gradient"); }
+    if let ok(n) = color.random("anything") { return err("bad strategy"); }
+    if let ok(n) = color.distinct(257, "CIE76", [value], false) { return err("oversized palette"); }
+    if let ok(n) = color.distinct(2, "bad", [value], false) { return err("bad metric"); }
+    if let ok(n) = color.make("lab", nan, 0.0f64, 0.0f64, 0.5f64) { return err("bad coordinates"); }
+    if let ok(n) = color.simulate(value, "x") { return err("bad simulation"); }
+    if let ok(n) = color.paint("x", none(), none(), "bad", false, false, false) { return err("bad mode"); }
+    if text.parse_f64("NaN") != none() || text.parse_f64("-inf") != none() ||
+       text.parse_f64("1e900") != none() || text.parse_f64("-25e-1") != some(-2.5f64) ||
+       text.fixed(2.5f64, 0)? != "2" || text.fixed(math.pow64(2.0f64, 3.0f64), 2)? != "8.00" {
+       return err("decimal numbers");
+    }
+    if let ok(n) = text.fixed(1.0f64, 21) { return err("unbounded decimal places"); }
+    if let ok(n) = text.fixed(nan, 1) { return err("non-finite decimal"); }
+    return ok(());
+}
+
+fn command_test() -> result<unit> {
+    let arg = cli.positional("color", "COLOR", "Select a color");
+    let select = cli.hide_choices(cli.hide_default(cli.default_value(cli.choices(arg, ["red", "blue"]), "red")));
+    let child = cli.command_alias(cli.command("color", "", "Pick a color", [select]), "colour");
+    let spec = cli.alphabetical(cli.command("paint", "", "Colors", list<cli.Argument>()));
+    let app = cli.subcommand(spec, cli.long_about(child, "Long explanation"));
+    let ok(flags) = cli.parse(app, [path("colour")]) else { return err("command alias"); };
+    let args = option_ok_or(cli.child(flags, "color"), "child")?;
+    if cli.selected(flags) != some("color") || cli.get(args, "color") != some("red") { return err("defaults"); }
+    let err(info) = cli.parse(app, [path("color"), path("--help")]) else { return err("usage"); };
+    if !text_contains(info.message, "Long explanation") || text_contains(info.message, "default:") ||
+        text_contains(info.message, "possible values") { return err("long help"); }
+    if let ok(valid) = cli.parse(app, [path("colour"), path("green")]) { return err("validation"); }
+    let bad = cli.subcommand(app, cli.command("colour", "", "", list<cli.Argument>()));
+    if let ok(valid) = cli.parse(bad, [path("color")]) { return err("duplicate name"); }
+    let reserved = cli.subcommand(spec, cli.command_alias(child, "help"));
+    if let ok(valid) = cli.parse(reserved, [path("color")]) { return err("reserved alias"); }
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    palette_test()?;
+    invalid_inputs()?;
+    return command_test();
+}

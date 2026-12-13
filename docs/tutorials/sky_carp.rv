@@ -1,0 +1,212 @@
+// Sky Carp. The same fabric can ripple, bend and shrink without redrawing it.
+// Press M to see how two triangles join each pair of ribs.
+use lantern;
+use std math;
+use std sdl;
+
+struct Art(lantern.Sprite hills, lantern.Sprite coral, lantern.Sprite indigo,
+           lantern.Sprite lemon, list<int> seams);
+struct Wind(Art art, f32 clock, f32 strength, bool mesh, f32 gust, bool festival);
+
+fn p(f32 x, f32 y) -> lantern.Vec2 { return lantern.Vec2(x, y); }
+
+fn carp(int rim, int shade, int silk) -> result<lantern.Sprite> {
+    let f = lantern.frame(96, 32)?;
+    lantern.transparent(f);
+    let white = 0xfff5d2;
+    // Pointed fins with a transparent notch between them.
+    lantern.triangle(f, p(66.0, 15.0), p(95.0, 1.0), p(86.0, 18.0), rim)?;
+    lantern.triangle(f, p(66.0, 16.0), p(95.0, 31.0), p(86.0, 14.0), rim)?;
+    lantern.triangle(f, p(69.0, 15.0), p(91.0, 5.0), p(84.0, 17.0), silk)?;
+    lantern.triangle(f, p(69.0, 16.0), p(91.0, 27.0), p(84.0, 15.0), silk)?;
+    lantern.line(f, 78.0, 14.0, 87.0, 10.0, white)?;
+    lantern.line(f, 78.0, 18.0, 87.0, 22.0, white)?;
+    lantern.rounded_rect(f, 3.0, 2.0, 71, 28, 13, rim)?;
+    lantern.rounded_rect(f, 4.0, 3.0, 68, 25, 12, shade)?;
+    lantern.rounded_rect(f, 5.0, 3.0, 64, 22, 10, silk)?;
+    // Paint the scales from tail to nose. The next column covers the join.
+    for i in 0..7 {
+        let x = 66.0 - 6.0 * math.from_int(i);
+        for y in [9.0, 16.0, 23.0] {
+            let ink = if i % 3 == 0 { white } else { rim };
+            lantern.circle(f, x, y, 4.0, ink)?;
+            lantern.circle(f, x - 1.0, y, 3.0, if y == 23.0 { shade } else { silk })?;
+        }
+    }
+    lantern.circle(f, 20.0, 15.0, 13.0, white)?;
+    lantern.circle(f, 18.0, 15.0, 13.0, silk)?;
+    lantern.circle(f, 17.0, 13.0, 8.0, rim)?;
+    lantern.circle(f, 17.0, 13.0, 7.0, white)?;
+    lantern.circle(f, 16.0, 13.0, 5.0, 0x18233d)?;
+    lantern.circle(f, 15.0, 11.0, 1.8, 0xfffdf0)?;
+    lantern.triangle(f, p(23.0, 23.0), p(43.0, 29.0), p(36.0, 19.0), rim)?;
+    lantern.line(f, 27.0, 23.0, 37.0, 26.0, white)?;
+    lantern.rect(f, 1.0, 4.0, 6, 24, rim)?;
+    lantern.rect(f, 2.0, 4.0, 3, 24, white)?;
+    return lantern.freeze(f);
+}
+
+fn landscape() -> result<lantern.Sprite> {
+    let f = lantern.frame(320, 180)?;
+    lantern.gradient(f, 0.0, 0.0, 320, 157, 0x3d93dd, 0xffe6be)?;
+    lantern.circle(f, 235.0, 53.0, 31.0, 0xffcd8e)?;
+    lantern.circle(f, 235.0, 53.0, 29.0, 0xffecae)?;
+    for i in 0..8 {
+        let x = math.from_int(i * 93 % 304);
+        let y = math.from_int(18 + i * 73 % 82);
+        let cream = 0xffefd5;
+        lantern.circle(f, x, y, 7.0, cream)?;
+        lantern.circle(f, x + 9.0, y + 2.0, 5.0, cream)?;
+        lantern.rounded_rect(f, x - 19.0, y + 1.0, 44, 6, 3, cream)?;
+        lantern.rect(f, x + 11.0, y + 9.0, 23, 1, cream)?;
+    }
+    lantern.triangle(f, p(110.0, 144.0), p(222.0, 74.0), p(328.0, 144.0), 0x686da3)?;
+    lantern.triangle(f, p(110.0, 144.0), p(222.0, 74.0), p(194.0, 144.0), 0x8898cb)?;
+    lantern.triangle(f, p(190.0, 94.0), p(222.0, 74.0), p(251.0, 94.0), 0xfff8e4)?;
+    lantern.triangle(f, p(199.0, 93.0), p(222.0, 85.0), p(191.0, 108.0), 0xfff8e4)?;
+    lantern.triangle(f, p(213.0, 90.0), p(227.0, 87.0), p(223.0, 102.0), 0xfff8e4)?;
+    for i in 0..14 {
+        let x = math.from_int(i * 25);
+        let y = 123.0 + math.sin(x * 0.037) * 8.0;
+        lantern.circle(f, x, y + 22.0, 24.0, 0x39799a)?;
+    }
+    lantern.gradient(f, 0.0, 141.0, 320, 39, 0x76cdce, 0x227698)?;
+    for i in 0..74 {
+        let color = if i % 3 == 0 { 0xafe3da } else { 0x569eb1 };
+        lantern.rect(f, math.from_int(i * 181 % 320), math.from_int(144 + i * 17 % 35), i % 17 + 2, 1, color)?;
+    }
+    for i in 0..11 {
+        let x = math.from_int(213 + i * 12);
+        let y = 159.0 - math.from_int(i) * 2.3;
+        lantern.circle(f, x, y + 17.0, 21.0, 0x193f59)?;
+        lantern.triangle(f, p(x - 10.0, y), p(x, y - math.from_int(6 + i * 7 % 22)),
+                         p(x + 10.0, y), 0x193f59)?;
+    }
+    lantern.rect(f, 24.0, 10.0, 5, 170, 0x6c3944)?;
+    lantern.rect(f, 25.0, 10.0, 2, 170, 0xffb876)?;
+    lantern.circle(f, 26.0, 11.0, 6.0, 0x8c4846)?;
+    lantern.circle(f, 26.0, 10.0, 5.0, 0xffb043)?;
+    lantern.circle(f, 24.0, 8.0, 2.0, 0xffedaf)?;
+    return lantern.freeze(f);
+}
+
+// Each vertical rib contributes a top and bottom vertex. Consecutive
+// columns share the same two points, including during a gust.
+fn weave() -> list<int> {
+    let mut triangles = list<int>();
+    for i in 0..12 {
+        let a = 2 * i;
+        list_extend(triangles, [a, a + 2, a + 3, a, a + 3, a + 1]);
+    }
+    return triangles;
+}
+
+fn wave(lantern.Frame page, lantern.Sprite fish, Wind sky, f32 y, f32 length, f32 phase) -> result<unit> {
+    let mut points = list<sdl.Vertex>();
+    let height = length / 3.4;
+    let speed = sky.strength;
+    for column in 0..13 {
+        let u = math.from_int(column) / 12.0;
+        let x = 51.0 + length * (0.7 + 0.3 * speed) * u;
+        let bend = math.sin(7.4 * u - sky.clock + phase);
+        let drop = (1.0 - speed) * 23.0 * u * u;
+        let center = y + drop + (3.0 + 9.0 * speed) * bend * u;
+        let half = height * (0.47 + 0.05 * bend);
+        let level = math.saturating_int(223.0 + 32.0 * math.cos(7.4 * u - sky.clock + phase));
+        let tint = level * 0x01010100 + 255;
+        push(points, sdl.vertex(x, center - half, u, 0.0, tint));
+        push(points, sdl.vertex(x, center + half, u, 1.0, tint));
+        if column == 0 {
+            lantern.line(page, 28.0, y - 2.0, x + 3.0, center - half * 0.7, 0xfff0c8)?;
+            lantern.line(page, 28.0, y - 2.0, x + 3.0, center + half * 0.7, 0xfff0c8)?;
+            lantern.circle(page, 27.0, y - 2.0, 3.0, 0xffcd6a)?;
+        }
+    }
+    lantern.draw_mesh(page, fish, points, sky.art.seams)?;
+    if sky.mesh {
+        for col in 0..13 {
+            let a = points[2 * col];
+            let b = points[2 * col + 1];
+            lantern.line(page, a.x, a.y, b.x, b.y, 0xffed94)?;
+            if col > 0 {
+                let c = points[2 * col - 2];
+                let d = points[2 * col - 1];
+                lantern.line(page, c.x, c.y, a.x, a.y, 0xffed94)?;
+                lantern.line(page, c.x, c.y, b.x, b.y, 0xffed94)?;
+                lantern.line(page, d.x, d.y, b.x, b.y, 0xffed94)?;
+            }
+        }
+    }
+    return ok(());
+}
+
+fn instrument(lantern.Frame f, Wind s) -> result<unit> {
+    lantern.rounded_rect(f, 258.0, 8.0, 55, 132, 9, 0x27415e)?;
+    lantern.rounded_rect(f, 258.0, 6.0, 55, 131, 9, 0xfff1d1)?;
+    lantern.text(f, 268.0, 14.0, 2, "SKY", 0xc9453f)?;
+    lantern.text(f, 262.0, 31.0, 2, "CARP", 0x20395b)?;
+    lantern.text(f, 274.0, 54.0, 1, "WIND", 0x3b5377)?;
+    for i in 0..8 {
+        let lit = s.strength * 8.0 > math.from_int(i);
+        let color = if !lit { 0xe5cdab } else if i < 6 { 0x189f9f } else { 0xf65943 };
+        lantern.rounded_rect(f, 268.0, 103.0 - math.from_int(5 * i), 35, 4, 1, color)?;
+    }
+    let ink = if s.mesh { 0x137566 } else { 0x25496b };
+    lantern.rounded_rect(f, 264.0, 114.0, 43, 17, 4, ink)?;
+    lantern.text(f, 274.0, 119.0, 1, "MESH", 0xffefbd)?;
+    if s.festival {
+        lantern.rounded_rect(f, 254.0, 155.0, 61, 17, 5, 0xffedbd)?;
+        lantern.text(f, 261.0, 160.0, 1, "TAILWIND", 0xb53934)?;
+    }
+    lantern.rounded_rect(f, 43.0, 155.0, 198, 17, 5, 0x163451)?;
+    return lantern.text(f, 52.0, 160.0, 1, "DRAG WIND  M MESH  SPACE GUST", 0xfff0d5);
+}
+
+fn update(lantern.Frame f, lantern.Input event, Wind state) -> result<option<Wind>> {
+    if lantern.pressed(event, "Escape") { return ok(none()); }
+    let mut s = state;
+    let dt = math.min(event.dt, 0.05);
+    let mut toggle = lantern.action(event, ["M", "West"])?.pressed;
+    if event.mouse_x >= 250.0 && event.mouse_y >= 111.0 {
+        if event.left_pressed { toggle = true; }
+    } else if event.left || event.left_pressed {
+        s.strength = clamp((110.0 - event.mouse_y) / 45.0, 0.0, 1.0);
+    }
+    if toggle { s.mesh = !s.mesh; }
+    let stick = lantern.movement(event);
+    s.strength = clamp(s.strength + dt * (stick.x - stick.y) + event.wheel * 0.08, 0.0, 1.0);
+    if lantern.action(event, ["Space", "South"])?.down { s.strength = 1.0; }
+    if s.strength > 0.97 { s.gust = s.gust + dt; } else { s.gust = 0.0; }
+    if !s.festival && s.gust > 1.0 {
+        s.festival = true;
+        if event.audio { lantern.tone(event, 660.0, 0.24, 0.12)?; }
+        print("Tailwind!");
+    }
+    if lantern.pressed(event, "R") { s = initial(s.art); }
+    s.clock = s.clock + dt * (1.0 + 5.0 * s.strength);
+    lantern.blit(f, s.art.hills, 0.0, 0.0, 320, 180)?;
+    wave(f, s.art.coral, s, 38.0, 188.0, 0.0)?;
+    wave(f, s.art.indigo, s, 86.0, 144.0, 1.0)?;
+    wave(f, s.art.lemon, s, 123.0, 110.0, 2.1)?;
+    if s.festival {
+        for i in 0..16 {
+            let t = math.from_int(i * 73) + s.clock * 17.0;
+            let x = math.rem_euclid(t, 238.0) + 17.0;
+            let y = 14.0 + math.from_int(i * 53 % 120) + math.sin(t * 0.075) * 7.0;
+            lantern.line(f, x, y, x + 2.0, y + 1.0, 0xffcec3)?;
+            lantern.set(f, x + 1.0, y, 0xfffcdf)?;
+        }
+    }
+    instrument(f, s)?;
+    return ok(some(s));
+}
+
+fn initial(Art art) -> Wind { return Wind(art, 0.5, 0.81, false, 0.0, false); }
+
+fn main() -> result<unit> {
+    let mut window = lantern.window("Sky Carp", 320, 180);
+    window.scale = 3;
+    let art = Art(landscape()?, carp(0x922b44, 0xd64043, 0xff6740)?,
+                  carp(0x23385f, 0x24508c, 0x1999d3)?, carp(0xb95c29, 0xf59429, 0xffd552)?, weave());
+    return lantern.run(window, initial(art), update);
+}

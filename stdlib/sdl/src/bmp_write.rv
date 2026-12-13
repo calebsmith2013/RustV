@@ -1,0 +1,105 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+use std math;
+
+// Compute all offsets before the first write. The stream can be a pipe.
+copy struct SdlBmpSave(int header, int pixels, int row, int pitch, int size);
+
+export fn sdl_bmp_save_plan(int w, int h, int bits, int colors, bool legacy) -> SdlBmpSave {
+    let bad = SdlBmpSave(0, 0, 0, 0, 0);
+    if w == 0 || h == 0 || w > 2147483647 || h > 2147483647 { return bad; }
+    if bits == 1 || bits == 2 || bits == 4 || bits == 8 {
+        if colors == 0 || colors > (1 << bits) { return bad; }
+    } else if (bits != 24 && bits != 32) || colors != 0 { return bad; }
+    let header = if bits == 32 && !legacy { 138 } else { 54 };
+    let pixels = header + 4 * colors;
+    let row = (w * bits + 7) / 8;
+    let pitch = (row + 3) / 4 * 4;
+    if pitch > 2147483647 || pitch * h > 0xffffffff - pixels { return bad; }
+    return SdlBmpSave(header, pixels, row, pitch, pixels + h * pitch);
+}
+
+fn bmp_put32(native.Buffer data, int at, int value) {
+    native.put_u32(data, at, if native.little_endian() { value } else { math.swap_bytes32(value) });
+}
+
+export fn sdl_bmp_write_header(int w, int h, int bits, int colors, bool legacy,
+                               native.Buffer data) -> bool {
+    let plan = sdl_bmp_save_plan(w, h, bits, colors, legacy);
+    if plan.header == 0 || !native.fill_u8(data, 0, plan.header, 0) { return false; }
+    native.put_u8(data, 0, 66);
+    native.put_u8(data, 1, 77);
+    bmp_put32(data, 2, plan.size);
+    bmp_put32(data, 10, plan.pixels);
+    bmp_put32(data, 14, plan.header - 14);
+    bmp_put32(data, 18, w);
+    bmp_put32(data, 22, h);
+    native.put_u8(data, 26, 1);
+    native.put_u8(data, 28, bits);
+    bmp_put32(data, 34, h * plan.pitch);
+    bmp_put32(data, 46, colors);
+    if plan.header == 138 {
+        bmp_put32(data, 30, 3);
+        bmp_put32(data, 54, 0xff0000);
+        bmp_put32(data, 58, 0xff00);
+        bmp_put32(data, 62, 0xff);
+        bmp_put32(data, 66, 0xff000000);
+        bmp_put32(data, 70, 0x73524742);
+        bmp_put32(data, 122, 2);
+    }
+    return true;
+}
+
+// Pack the most significant pixel first. Omit host row padding and
+// clear unused bits at the end so no adjacent memory goes into the file.
+export fn sdl_bmp_write_row(int w, int bits, int colors, bool low_first,
+                            native.View src, native.Buffer dst) -> bool {
+    let plan = sdl_bmp_save_plan(w, 1, bits, colors, false);
+    if plan.header == 0 || native.length(src) < plan.row || native.capacity(dst) < plan.pitch {
+        return false;
+    }
+    if bits >= 24 || (bits == 8 && colors == 256) {
+        native.copy(dst, 0, src, 0, plan.row);
+    } else {
+        let index = SdlBitmap(bits, low_first, 0);
+        let mut byte = 0;
+        for x in 0..w {
+            let color = bitmap_index(src, 0, x, index);
+            if color >= colors { return false; }
+            let shift = 8 - bits - (x * bits & 7);
+            byte = byte | (color << shift);
+            if shift == 0 || x + 1 == w {
+                native.put_u8(dst, x * bits / 8, byte);
+                byte = 0;
+            }
+        }
+    }
+    return native.fill_u8(dst, plan.row, plan.pitch - plan.row, 0);
+}
+
+// SDK images are owned RGBA bytes. Always describe their alpha explicitly
+// so that transparent artwork also survives an all-zero alpha channel.
+export fn sdl_bmp_encode(int w, int h, native.View rgba, native.Buffer data) -> bool {
+    let plan = sdl_bmp_save_plan(w, h, 32, 0, false);
+    if plan.header == 0 || native.length(rgba) != plan.pitch * h ||
+       native.capacity(data) < plan.size { return false; }
+    if !sdl_bmp_write_header(w, h, 32, 0, false, data) { return false; }
+    for y in 0..h {
+        let src = sdl_bmp_line(h, false, y) * plan.pitch;
+        let dst = plan.pixels + y * plan.pitch;
+        for x in 0..w {
+            let at = src + x * 4;
+            let out = dst + x * 4;
+            native.put_u8(data, out, native.u8(rgba, at + 2));
+            native.put_u8(data, out + 1, native.u8(rgba, at + 1));
+            native.put_u8(data, out + 2, native.u8(rgba, at));
+            native.put_u8(data, out + 3, native.u8(rgba, at + 3));
+        }
+    }
+    return true;
+}

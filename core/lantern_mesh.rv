@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Triangle lists may be indexed or contain three consecutive vertices per
+// face. Incomplete trailing triples and references outside the vertex buffer
+// are never selectable.
+use std math;
+
+copy struct MeshTriangle(int a, int b, int c);
+
+fn mesh_triangle_count(int vertices, int indices) -> int {
+    return if indices == 0 { vertices / 3 } else { indices / 3 };
+}
+
+fn mesh_triangle(int vertices, list<int> indices, int face) -> option<MeshTriangle> {
+    let count = list_len(indices);
+    if face >= mesh_triangle_count(vertices, count) { return none(); }
+    let i = face * 3;
+    if count == 0 { return some(MeshTriangle(i, i + 1, i + 2)); }
+    let triangle = MeshTriangle(indices[i], indices[i + 1], indices[i + 2]);
+    if triangle.a >= vertices || triangle.b >= vertices || triangle.c >= vertices {
+        return none();
+    }
+    return some(triangle);
+}
+
+// Return faces joined by at least one common vertex, in ascending order.
+// Consume each adjacency list once. Walking a fan of n faces around a hub
+// must not enqueue the same n neighbors for each of those n faces.
+fn mesh_island(int vertices, list<int> indices, int seed) -> list<int> {
+    let count = mesh_triangle_count(vertices, list_len(indices));
+    if mesh_triangle(vertices, indices, seed) == none() { return list<int>(); }
+    if list_len(indices) == 0 { return [seed]; }
+    let mut adjacency = map<int,list<int>>();
+    for face in 0..count {
+        let some(triangle) = mesh_triangle(vertices, indices, face) else { continue; };
+        for v in [triangle.a, triangle.b, triangle.c] {
+            let mut faces = option_unwrap_or(map_take(adjacency, v), list<int>());
+            push(faces, face);
+            put(adjacency, v, faces);
+        }
+    }
+    let mut queue = [seed];
+    let mut seen = [false; count];
+    seen[seed] = true;
+    let mut head = 0;
+    while head < list_len(queue) {
+        let start = queue[head] * 3;
+        head += 1;
+        for i in start..start + 3 {
+            let some(neighbors) = map_take(adjacency, indices[i]) else { continue; };
+            for face in neighbors {
+                if !seen[face] {
+                    seen[face] = true;
+                    push(queue, face);
+                }
+            }
+        }
+    }
+    list_sort_unstable(queue);
+    return queue;
+}
+
+// A shared vertex is moved only once, even if several selected faces use it.
+fn mesh_vertices(int vertices, list<int> indices, list<int> selection) -> list<int> {
+    let mut selected = set<int>();
+    for face in selection {
+        let some(triangle) = mesh_triangle(vertices, indices, face) else { continue; };
+        set_insert(selected, triangle.a);
+        set_insert(selected, triangle.b);
+        set_insert(selected, triangle.c);
+    }
+    return set_values(selected);
+}
+
+fn mesh_selection(int count, list<int> faces) -> list<int> {
+    let mut unique = set<int>();
+    for face in faces {
+        if face < count { set_insert(unique, face); }
+    }
+    return set_values(unique);
+}
+
+// Solve the hit against homogeneous positions. A vertex behind the eye
+// can contribute to a visible triangle, and its W may even be zero.
+copy struct ClipPoint(f32 x, f32 y, f32 z, f32 w);
+copy struct ScreenPick(f64 x, f64 y);
+copy struct ProjectedTriangleHit(f32 depth, Vec3 weights);
+
+fn screen_pick(Vec2 point, Vec2 viewport) -> option<ScreenPick> {
+    if !math.finite(point.x) || !math.finite(point.y) ||
+       !math.finite(viewport.x) || !math.finite(viewport.y) ||
+       point.x < 0.0 || point.y < 0.0 || point.x >= viewport.x || point.y >= viewport.y {
+        return none();
+    }
+    return some(ScreenPick(
+        2.0f64 * math.widen(point.x) / math.widen(viewport.x) - 1.0f64,
+        1.0f64 - 2.0f64 * math.widen(point.y) / math.widen(viewport.y)));
+}
+
+fn projected_triangle(ScreenPick sample, ClipPoint a, ClipPoint b, ClipPoint c) -> option<ProjectedTriangleHit> {
+    if !(sample.x >= -1.0f64 && sample.x <= 1.0f64 &&
+         sample.y >= -1.0f64 && sample.y <= 1.0f64) { return none(); }
+    let aw = math.widen(a.w);
+    let bw = math.widen(b.w);
+    let cw = math.widen(c.w);
+    let ax = math.widen(a.x) - sample.x * aw;
+    let ay = math.widen(a.y) - sample.y * aw;
+    let bx = math.widen(b.x) - sample.x * bw;
+    let by = math.widen(b.y) - sample.y * bw;
+    let cx = math.widen(c.x) - sample.x * cw;
+    let cy = math.widen(c.y) - sample.y * cw;
+    let u = bx * cy - by * cx;
+    let v = cx * ay - cy * ax;
+    let w = ax * by - ay * bx;
+    let det = u + v + w;
+    if !math.finite64(det) || det == 0.0f64 ||
+       ((u < 0.0f64 || v < 0.0f64 || w < 0.0f64) &&
+        (u > 0.0f64 || v > 0.0f64 || w > 0.0f64)) { return none(); }
+    let divisor = u * aw + v * bw + w * cw;
+    let z = u * math.widen(a.z) + v * math.widen(b.z) + w * math.widen(c.z);
+    if !math.finite64(divisor) || !math.finite64(z) || divisor == 0.0f64 ||
+       (divisor < 0.0f64) != (det < 0.0f64) || math.abs64(z) > math.abs64(divisor) {
+        return none();
+    }
+    return some(ProjectedTriangleHit(math.narrow(z / divisor),
+        Vec3(math.narrow(u / det), math.narrow(v / det), math.narrow(w / det))));
+}

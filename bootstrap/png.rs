@@ -336,3 +336,7 @@ pub async fn rv_load_png(path: String) -> Image {
 pub async fn rv_encode_png(image: Image) -> Arc<[u8]> {
     worker(move || Arc::from(png::encode(&image))).await
 }
+
+pub async fn rv_decode_png(data: Arc<[u8]>) -> Result<Image, String> {
+    worker(move || png::decode(&data).map_err(str::to_owned)).await
+}

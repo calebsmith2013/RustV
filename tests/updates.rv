@@ -108,5 +108,67 @@ fn main() -> int {
     put(flags, 2, some(8));
     if map_values(flags) != [none(), some(8), none()] { return 35; }
     if map_values(map<int,text>()) != list<text>() { return 36; }
+    let mut queue = Scene(Inventory([0, 2, 3], map<text,int>()));
+    let original = queue;
+    list_insert(queue.inventory.slots, 1, queue.inventory.slots[0] + 1);
+    list_insert(queue.inventory.slots, list_len(queue.inventory.slots), 4);
+    if list_remove(queue.inventory.slots, 1) != 1 || queue.inventory.slots != [0,2,3,4] { return 37; }
+    if list_swap_remove(queue.inventory.slots, 0) != 0 || queue.inventory.slots != [4,2,3] { return 38; }
+    if original.inventory.slots != [0,2,3] { return 39; }
+    let shared = queue.inventory.slots;
+    let mut tail = list_split_off(queue.inventory.slots, 1);
+    if tail != [2,3] || shared != [4,2,3] || queue.inventory.slots != [4] { return 40; }
+    if list_swap_remove(tail, 1) != 3 || list_split_off(tail, 1) != list<int>() { return 41; }
+    if list_split_off(tail, 0) != [2] || list_split_off(tail, 0) != list<int>() { return 42; }
+    list_insert(tail, 0, 7);
+    if tail != [7] || shared != [4,2,3] { return 43; }
+    let mut indices = [0,1,2];
+    list_insert(indices, list_remove(indices, 0), list_remove(indices, 0));
+    if indices != [1,2] { return 44; }
+    let mut index = map<text,int>();
+    if map_set(index, "z", 1) != none() { return 45; }
+    if map_set(index, "z", map_len(index) + 1) != some(1) { return 46; }
+    put(index, "a", 2);
+    let saved_keys: map_key_view<text,int> = map_iter_keys(index);
+    let saved_values: map_value_view<text,int> = map_iter_values(index);
+    let mut seen = list<text>();
+    for i, label in saved_keys {
+        if i != list_len(seen) { return 47; }
+        push(seen, label);
+        map_take(index, label);
+    }
+    if seen != ["a", "z"] || map_len(index) != 0 { return 48; }
+    let mut numbers = list<int>();
+    for count in saved_values { push(numbers, count); }
+    if numbers != [2, 2] { return 49; }
+    for k in map_iter_keys(index) { return 50; }
+    if map_set(scene.inventory.counts, "ore", 8) != none() { return 51; }
+    if map_set(flags, 1, some(8)) != some(none()) { return 52; }
+    let saved_counts = scene.inventory.counts;
+    map_clear(scene.inventory.counts);
+    map_clear(scene.inventory.counts);
+    if map_len(scene.inventory.counts) != 0 || map_get(saved_counts, "ore") != some(8) { return 53; }
+    let mut reordered = Scene(Inventory([0,1,2,3], map<text,int>()));
+    let saved_order = reordered;
+    list_reverse(reordered.inventory.slots);
+    list_swap(reordered.inventory.slots, 0, list_len(reordered.inventory.slots) - 2);
+    list_swap(reordered.inventory.slots, 1, 1);
+    if reordered.inventory.slots != [1,2,3,0] || saved_order.inventory.slots != [0,1,2,3] { return 54; }
+    let mut small = list<text>();
+    list_reverse(small);
+    push(small, "only");
+    list_reverse(small);
+    if small != ["only"] { return 55; }
+    let mut runs = Scene(Inventory([3,3,2,2,3], map<text,int>()));
+    let all_runs = runs;
+    list_dedup(runs.inventory.slots);
+    if runs.inventory.slots != [3,2,3] || all_runs.inventory.slots != [3,3,2,2,3] { return 56; }
+    list_sort_unstable(runs.inventory.slots);
+    list_dedup(runs.inventory.slots);
+    if runs.inventory.slots != [2,3] { return 57; }
+    let mut empty = list<int>();
+    list_dedup(empty);
+    list_sort_unstable(empty);
+    if list_len(empty) != 0 { return 58; }
     return 0;
 }

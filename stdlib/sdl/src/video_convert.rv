@@ -1,0 +1,116 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+
+// The native P010 words store ten significant bits at the high end.
+// Keep the high eight bits aligned when changing depths. A same-depth copy
+// preserves the low bits too, including on a partially padded last row.
+fn video_sample(native.View src, int at, bool deep) -> int {
+    return if deep { native.u16(src, at) } else { native.u8(src, at) << 8 };
+}
+
+fn video_put(native.Buffer dst, int at, bool deep, int word) {
+    if deep { native.put_u16(dst, at, word); }
+    else { native.put_u8(dst, at, word >> 8); }
+}
+
+fn video_step(int kind) -> int {
+    return if kind == 1 { 1 } else if kind == 2 { 2 } else { 4 };
+}
+
+// Planar and semiplanar frames have one chroma sample per 2x2 area.
+// Packed frames share chroma horizontally, preserving both Y slots of
+// the last group even for images with an odd number of visible pixels.
+export fn sdl_video_convert(int src_format, native.View src, SdlPlane from,
+                            int dst_format, native.Buffer dst, SdlPlane to) -> bool {
+    if from.width != to.width || from.height != to.height { return false; }
+    let s = sdl_video_layout(src_format, from);
+    let d = sdl_video_layout(dst_format, to);
+    if s.kind == 0 || d.kind == 0 || native.length(src) < s.length ||
+       native.capacity(dst) < d.length { return false; }
+    let w = from.width;
+    let h = from.height;
+    if w == 0 || h == 0 { return true; }
+    let pairs = (w + 1) / 2;
+    let half = (h + 1) / 2;
+    if src_format == dst_format {
+        if s.kind == 3 {
+            video_rows(src, 0, s.pitch, dst, 0, d.pitch, 0, 0, pairs * 4, h);
+        } else {
+            let bytes = if s.kind == 4 { 2 } else { 1 };
+            video_rows(src, 0, s.pitch, dst, 0, d.pitch, 0, 0, w * bytes, h);
+            let cols = pairs * video_step(s.kind);
+            let rows = if s.kind == 1 { 2 * half } else { half };
+            video_rows(src, h * s.pitch, s.chroma, dst, h * d.pitch, d.chroma, 0, 0, cols, rows);
+        }
+        return true;
+    }
+    if s.kind == 3 && d.kind == 3 {
+        for row in 0..h {
+            for pair in 0..pairs {
+                let a = row * s.pitch + pair * 4;
+                let b = row * d.pitch + pair * 4;
+                native.put_u8(dst, b + d.y, native.u8(src, a + s.y));
+                native.put_u8(dst, b + d.y + 2, native.u8(src, a + s.y + 2));
+                native.put_u8(dst, b + d.u, native.u8(src, a + s.u));
+                native.put_u8(dst, b + d.v, native.u8(src, a + s.v));
+            }
+        }
+        return true;
+    }
+
+    let read = if s.kind >= 3 { 2 } else { 1 };
+    let write = if d.kind >= 3 { 2 } else { 1 };
+    if read == 1 && write == 1 {
+        video_rows(src, 0, s.pitch, dst, 0, d.pitch, 0, 0, w, h);
+        if s.kind == 1 && d.kind == 1 {
+            video_rows(src, s.u, s.chroma, dst, d.u, d.chroma, 0, 0, pairs, half);
+            video_rows(src, s.v, s.chroma, dst, d.v, d.chroma, 0, 0, pairs, half);
+            return true;
+        }
+    } else {
+        for row in 0..h {
+            let a = s.y + row * s.pitch;
+            let b = d.y + row * d.pitch;
+            for x in 0..w {
+                let word = video_sample(src, a + x * read, s.kind == 4);
+                video_put(dst, b + x * write, d.kind == 4, word);
+            }
+            if d.kind == 3 && (w & 1) != 0 {
+                let last = video_sample(src, a + (w - 1) * read, s.kind == 4);
+                native.put_u8(dst, b + w * 2, last >> 8);
+            }
+        }
+    }
+
+    let ss = video_step(s.kind);
+    let ds = video_step(d.kind);
+    for row in 0..half {
+        let top = row * (if s.kind == 3 { 2 } else { 1 }) * s.chroma;
+        let out = row * (if d.kind == 3 { 2 } else { 1 }) * d.chroma;
+        let next = row * 2 + 1 < h;
+        for pair in 0..pairs {
+            let a = top + pair * ss;
+            let b = out + pair * ds;
+            let mut u = video_sample(src, a + s.u, s.kind == 4);
+            let mut v = video_sample(src, a + s.v, s.kind == 4);
+            if s.kind == 3 && next {
+                // Packed input samples are eight-bit. Average before
+                // changing the bit depth and discard the fractional bit.
+                u = ((u + video_sample(src, a + s.chroma + s.u, false)) >> 9) << 8;
+                v = ((v + video_sample(src, a + s.chroma + s.v, false)) >> 9) << 8;
+            }
+            video_put(dst, b + d.u, d.kind == 4, u);
+            video_put(dst, b + d.v, d.kind == 4, v);
+            if d.kind == 3 && next {
+                native.put_u8(dst, b + d.chroma + d.u, u >> 8);
+                native.put_u8(dst, b + d.chroma + d.v, v >> 8);
+            }
+        }
+    }
+    return true;
+}

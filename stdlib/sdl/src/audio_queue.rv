@@ -1,0 +1,168 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// A queue groups chunks with one layout and sample rate until a flush.
+// The host supplies the linked storage. No operation allocates while
+// peeking, consuming bytes, or preserving the next resampler window.
+export fn sdl_queue_count(int total, int head, int tail, int limit) -> int {
+    if total >= limit || head > tail || tail - head >= limit - total { return limit; }
+    return total + (tail - head);
+}
+
+// Check the whole request before consuming a chain. A flush pads only
+// lookahead. It can never supply the missing part of the present.
+// 0 ready, 1 more chunks, 2 incomplete, 3 flushed early, 4 missing lookahead.
+export fn sdl_queue_ready(int available, int present, int future, bool flushed, bool more) -> int {
+    if available >= present && (available - present >= future || flushed) { return 0; }
+    if flushed { return 3; }
+    if more { return 1; }
+    return if available < present { 2 } else { 4 };
+}
+
+export fn sdl_queue_append(native.Buffer dst, int used, bool flushed, native.View input) -> int {
+    let size = native.capacity(dst);
+    if flushed || used >= size { return 0; }
+    let room = size - used;
+    let count = if native.length(input) > room { room } else { native.length(input) };
+    return if native.copy(dst, used, input, 0, count) { count } else { 0 };
+}
+
+fn queue_stride(SdlChannels spec) -> int {
+    if spec.count == 0 || spec.count > 8 { return 0; }
+    return sample_bytes(spec.format) * spec.count;
+}
+
+// SDL scales the nominal rate in single precision and truncates before
+// computing a 32.32 step. An exact 1:1 step can bypass the filter only
+// on a frame boundary, including after changing the playback speed.
+export fn sdl_queue_rate(int from, int to, f32 speed, i64 phase) -> i64 {
+    let frequency = math.trunc_i64(math.widen(math.from_int(from) * speed));
+    let rate = sdl_resample_rate(math.i64_bits(frequency), to);
+    return if rate == 4294967296i64 && phase == 0i64 { 0i64 } else { rate };
+}
+
+// Predict complete output frames without consuming input. Unfinished
+// tracks keep enough real samples for the right side of the filter. A
+// flush permits padding with silence and starts the next track at zero.
+export fn sdl_queue_output(SdlChannels spec, int size, bool flushed, i64 rate,
+                           i64 phase, int padding) -> SdlResampled {
+    if size == 0xffffffffffffffff { return SdlResampled(2147483647i64, 0i64); }
+    let stride = queue_stride(spec);
+    if stride == 0 || size / stride > 0x7fffffffffffffff || padding > 0x7fffffff ||
+       rate < 0i64 { return SdlResampled(0i64, phase); }
+    let frames = math.i64_from_bits(size / stride);
+    if rate == 0i64 { return SdlResampled(frames, if flushed { 0i64 } else { phase }); }
+    let hold = if flushed { 0i64 } else { math.i64_from_bits(padding) };
+    let next = sdl_resample_output(frames - hold, rate, phase);
+    return if flushed { SdlResampled(next.frames, 0i64) } else { next };
+}
+
+// SDL passes a signed frame count to the converter. Reject a negative
+// count (cast to an unsigned word), invalid layout or unaddressable span.
+export fn sdl_queue_history_size(SdlChannels layout, int frames, int limit) -> int {
+    let stride = queue_stride(layout);
+    if stride == 0 || frames > 0x7fffffff || frames > limit / stride {
+        return 0xffffffffffffffff;
+    }
+    return frames * stride;
+}
+
+fn queue_silence(int format) -> int {
+    return if format == 0x0008 { 128 } else { 0 };
+}
+
+export fn sdl_queue_reset(native.Buffer history, int format) -> bool {
+    return sample_bytes(format) != 0 &&
+        native.fill_u8(history, 0, native.capacity(history), queue_silence(format));
+}
+
+// Retain the last history.length bytes, including a suffix of the old
+// history when the chunk is shorter than the interpolation radius.
+export fn sdl_queue_remember(native.Buffer history, native.View chunk) -> bool {
+    let width = native.capacity(history);
+    let length = native.length(chunk);
+    if width == 0 || length == 0 { return true; }
+    if length >= width { return native.copy(history, 0, chunk, length - width, width); }
+    let keep = width - length;
+    return native.copy(history, 0, native.view(history), length, keep) &&
+           native.copy(history, keep, chunk, 0, length);
+}
+
+// Build the past from the previous chunks and the beginning of this one.
+// The peek never advances the playback position.
+export fn sdl_queue_past(native.Buffer dst, native.View history, native.View chunk,
+                         int head) -> bool {
+    let length = native.capacity(dst);
+    if head > native.length(chunk) { return false; }
+    if head >= length { return native.copy(dst, 0, chunk, head - length, length); }
+    let missing = length - head;
+    let width = native.length(history);
+    if missing > width { return false; }
+    return native.copy(dst, 0, history, width - missing, missing) &&
+           native.copy(dst, missing, chunk, 0, head);
+}
+
+// operation 0 returns a direct view, 1 a completed copy, 2 requests
+// the next chunk and 3 rejects the request. The last lookahead after a
+// flush uses silence, even when a new format is already queued.
+copy struct SdlQueuePart(int head, int count, int operation);
+
+export fn sdl_queue_part(native.Buffer dst, native.View chunk, int head, int format,
+                         bool flushed, bool peek, bool direct) -> SdlQueuePart {
+    let length = native.length(chunk);
+    let need = native.capacity(dst);
+    if head > length || sample_bytes(format) == 0 { return SdlQueuePart(head, 0, 3); }
+    let available = length - head;
+    let count = if need < available { need } else { available };
+    let next = if peek { head } else { head + count };
+    if direct && count == need { return SdlQueuePart(next, count, 0); }
+    if count < need && flushed && !peek { return SdlQueuePart(head, 0, 3); }
+    if !native.copy(dst, 0, chunk, head, count) { return SdlQueuePart(head, 0, 3); }
+    if count == need { return SdlQueuePart(next, count, 1); }
+    if !flushed { return SdlQueuePart(next, count, 2); }
+    if !native.fill_u8(dst, count, need - count, queue_silence(format)) {
+        return SdlQueuePart(head, 0, 3);
+    }
+    return SdlQueuePart(head, need, 1);
+}
+
+copy struct SdlQueueFrames(int past, int present, int future);
+
+// past, present and future are input byte counts. left and right are the
+// output offsets of the present and future. Only present is consumed.
+// A zero frame count marks an invalid request.
+copy struct SdlQueueWindow(int frames, int past, int present, int future, int left, int right,
+                           int start, bool direct, bool convert);
+
+export fn sdl_queue_window(SdlChannels from, SdlChannels to, native.View input_map,
+                           native.View output_map, SdlQueueFrames n, int head, int tail,
+                           f32 gain, int limit) -> SdlQueueWindow {
+    let bad = SdlQueueWindow(0, 0, 0, 0, 0, 0, 0, false, false);
+    let src = queue_stride(from);
+    let dst = queue_stride(to);
+    if src == 0 || dst == 0 || head > tail || tail > limit ||
+       n.past > 0x7fffffff || n.present > 0x7fffffff || n.future > 0x7fffffff { return bad; }
+    let frames = n.past + n.present + n.future;
+    let width = if from.count > to.count { from.count } else { to.count };
+    if frames == 0 || frames > 0x7fffffff || frames > limit / (4 * width) { return bad; }
+
+    let input = sdl_channel_map(input_map, from.count);
+    let output = sdl_channel_map(output_map, to.count);
+    if input == 0xffffffff || output == 0xffffffff { return bad; }
+    // A contiguous float buffer still needs its input channel map. Bypassing
+    // that swap would change the sound with the size of a playback request.
+    let convert = from.format != to.format || from.count != to.count ||
+                  input != output || gain != 1.0;
+    let past = n.past * src;
+    let present = n.present * src;
+    let future = n.future * src;
+    let direct = head >= past && tail - head >= present + future;
+    let start = if direct { head - past } else { 0 };
+    return SdlQueueWindow(frames, past, present, future, n.past * dst,
+                          (n.past + n.present) * dst, start, direct, convert);
+}

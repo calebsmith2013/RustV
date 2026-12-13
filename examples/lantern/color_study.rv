@@ -1,0 +1,55 @@
+// Build with the private LanternEngine SDK. Redirect stdout to a PNG file.
+use lantern;
+use std color;
+use std io;
+use std math;
+use std raster;
+
+fn stops() -> result<list<color.Value>> {
+    let inputs = args();
+    if list_len(inputs) == 0 {
+        return ok([color.parse("#153f72")?, color.parse("#32d7b4")?, color.parse("#ff654e")?]);
+    }
+    if list_len(inputs) < 2 { return err("pass two or more colors, or no arguments for the example"); }
+    let mut colors = list<color.Value>();
+    for name in inputs {
+        let value = color.parse(path_text(name)?)?;
+        let ground = color.from_rgb(0x131b23);
+        push(colors, color.composite(ground, value));
+    }
+    return ok(colors);
+}
+
+fn row(lantern.Frame page, f32 y, text space, list<color.Value> colors) -> result<unit> {
+    let ramp = color.gradient(colors, space)?;
+    let mut label = lantern.typeface("comfortable", 1);
+    label.width = 80;
+    label.align = "center";
+    lantern.label(page, 28.0, y + 17.0, space, 0xe9e6df, lantern.typeface("comfortable", 1))?;
+    for i in 0..9 {
+        let fill = color.sample(ramp, math.real(i) / 8.0f64)?;
+        let ink = color.text_color(fill);
+        let x = math.from_int(124 + 82 * i);
+        lantern.rounded_rect(page, x, y, 80, 51, 6, color.packed(fill))?;
+        lantern.label(page, x, y + 17.0, color.hex(fill), color.packed(ink), label)?;
+    }
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    let values = stops()?;
+    let page = lantern.frame(888, 474)?;
+    lantern.clear(page, 0x131b23);
+    lantern.text(page, 28.0, 28.0, 3, "Color study", 0xffecd2)?;
+    let mut caption = lantern.typeface("comfortable", 1);
+    caption.letter_spacing = 1;
+    caption.width = 380;
+    caption.align = "right";
+    lantern.label(page, 480.0, 29.0, "RustV  /  LanternEngine", 0x9aadb8, caption)?;
+    lantern.rect(page, 28.0, 72.0, 832, 1, 0x394654)?;
+    let spaces = ["RGB", "HSL", "Lab", "LCh", "OkLab", "OkLCh"];
+    for i, name in spaces {
+        row(page, math.from_int(96 + i * 60), name, values)?;
+    }
+    return io.write_bytes(raster.encode(lantern.snapshot(page)?, "png")?);
+}

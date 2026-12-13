@@ -1,0 +1,130 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+use std math;
+
+// Palette entries are BGR triples (CORE) or BGR plus a reserved byte.
+// SDL treats palette entries as opaque on input and saves the fourth byte.
+export fn sdl_bmp_colors(native.View src, int count, int entry, native.Buffer dst, bool loading) -> bool {
+    if count > 256 || (entry != 4 && !(entry == 3 && loading)) ||
+       native.length(src) < count * entry || native.capacity(dst) < 4 * count { return false; }
+    for i in 0..count {
+        let s = i * entry;
+        let d = i * 4;
+        native.put_u8(dst, d, native.u8(src, s + 2));
+        native.put_u8(dst, d + 1, native.u8(src, s + 1));
+        native.put_u8(dst, d + 2, native.u8(src, s));
+        native.put_u8(dst, d + 3, if loading { 255 } else { native.u8(src, s + 3) });
+    }
+    return true;
+}
+
+export fn sdl_bmp_line(int h, bool top, int index) -> int {
+    if index >= h { return h; }
+    return if top { index } else { h - 1 - index };
+}
+
+// All-zero alpha in an old unmasked 32-bit bitmap is unused storage.
+// A single nonzero alpha makes every alpha value significant.
+fn bmp_unused_alpha(native.View data, int w, int h, int pitch) -> bool {
+    for y in 0..h {
+        for x in 0..w {
+            if native.u8(data, y * pitch + 4 * x + 3) != 0 { return false; }
+        }
+    }
+    return true;
+}
+
+// SDL has already placed the file rows in memory order. Validate indices
+// in the visible width only. Padding is neither an index nor a color.
+export fn sdl_bmp_finish(SdlBmp file, native.Buffer image, int pitch) -> int {
+    if file.width > 2147483647 || file.height > 2147483647 ||
+       file.bits > 32 || file.bits == 0 || pitch > 2147483647 ||
+       native.capacity(image) < pitch * file.height { return 12; }
+    if file.bits <= 8 {
+        let index = SdlBitmap(file.bits, false, 0);
+        if (file.bits != 8 && file.bits != 4 && file.bits != 2 && file.bits != 1) ||
+           pitch < (file.width * file.bits + 7) / 8 { return 12; }
+        if file.colors < (1 << file.bits) {
+            for y in 0..file.height {
+                for x in 0..file.width {
+                    if bitmap_index(native.view(image), y * pitch, x, index) >= file.colors { return 10; }
+                }
+            }
+        }
+        return 0;
+    }
+    let n = (file.bits + 7) / 8;
+    if pitch < n * file.width { return 12; }
+    let force = n == 4 && file.legacy && bmp_unused_alpha(native.view(image), file.width, file.height, pitch);
+    if !force && (native.little_endian() || n == 3) { return 0; }
+    for y in 0..file.height {
+        for x in 0..file.width {
+            let at = pitch * y + n * x;
+            if n == 2 {
+                native.put_u16(image, at, bmp16(native.view(image), at));
+            } else if n == 4 {
+                let pixel = bmp32(native.view(image), at);
+                native.put_u32(image, at, if force { pixel | 0xff000000 } else { pixel });
+            }
+        }
+    }
+    return 0;
+}
+
+// A file view can also be decoded without creating a surface. Reserve
+// a format record and enough packed storage for compressed index rows.
+export fn sdl_bmp_workspace(SdlBmp file) -> int {
+    if file.error != 0 || file.pitch > 2147483647 || file.height > 2147483647 { return 0; }
+    if file.compression == 1 || file.compression == 2 { return 32 + file.height * file.pitch; }
+    return 32;
+}
+
+export fn sdl_bmp_decode(native.View data, native.Buffer rgba, native.Buffer work) -> int {
+    let file = sdl_bmp_open(data);
+    if file.error != 0 { return file.error; }
+    if sdl_bmp_required(file) > native.length(data) { return 2; }
+    let compressed = file.compression == 1 || file.compression == 2;
+    let raw = file.pitch * file.height;
+    if native.capacity(rgba) < file.width * file.height * 4 ||
+       native.capacity(work) < sdl_bmp_workspace(file) { return 12; }
+    if compressed {
+        let status = bmp_runs(file, data, native.region(work, 32, raw));
+        if status != 0 { return status; }
+    }
+    let rows = if compressed { native.slice(native.view(work), 32, raw) }
+               else { native.slice(data, file.pixels, raw) };
+    let force = file.legacy && bmp_unused_alpha(rows, file.width, file.height, file.pitch);
+    let palette = file.colors > 0;
+    if !palette && !sdl_init_format(work, file.format, sdl_pixel_masks(file.format)) { return 7; }
+    let index = SdlBitmap(file.bits, false, 0);
+    let bytes = (file.bits + 7) / 8;
+    for y in 0..file.height {
+        let row = sdl_bmp_line(file.height, compressed || file.top, y) * file.pitch;
+        for x in 0..file.width {
+            let dst = (file.width * y + x) * 4;
+            if palette {
+                let color = bitmap_index(rows, row, x, index);
+                if color >= file.colors { return 10; }
+                let at = file.palette + color * file.entry;
+                native.put_u8(rgba, dst, native.u8(data, at + 2));
+                native.put_u8(rgba, dst + 1, native.u8(data, at + 1));
+                native.put_u8(rgba, dst + 2, native.u8(data, at));
+                native.put_u8(rgba, dst + 3, 255);
+            } else {
+                let at = row + x * bytes;
+                let word = if bytes == 2 { bmp16(rows, at) } else if bytes == 3 {
+                    native.u24(rows, at)
+                } else { bmp32(rows, at) };
+                let value = sdl_unpack(native.view(work), word);
+                let pixel = if force { value | 255 } else { value };
+                native.put_u32(rgba, dst, if native.little_endian() { math.swap_bytes32(pixel) } else { pixel });
+            }
+        }
+    }
+    return 0;
+}

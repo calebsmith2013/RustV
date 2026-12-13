@@ -1,0 +1,47 @@
+use lantern;
+use std math;
+
+copy struct Camera(lantern.Vec3 eye, f32 focal);
+
+fn project(Camera camera, lantern.Vec3 point) -> lantern.Vec2 {
+    let offset = lantern.sub3(point, camera.eye);
+    let scale = camera.focal / offset.z;
+    return lantern.Vec2(160.0 + scale * offset.x, 82.0 - scale * offset.y);
+}
+
+fn edge(lantern.Frame page, Camera camera, lantern.Vec3 start, lantern.Vec3 end, int ink) -> result<unit> {
+    let a = project(camera, start);
+    let b = project(camera, end);
+    return lantern.line(page, a.x, a.y, b.x, b.y, ink);
+}
+
+fn main() -> result<unit> {
+    let page = lantern.frame(320, 180)?;
+    let camera = Camera(lantern.Vec3(0.0, 2.0, 0.0), 96.0);
+    lantern.clear(page, 0x0d1130);
+    for i in 0..82 {
+        let hue = lantern.rgb(29 + i, 25 + i / 3, 71 + i);
+        lantern.rect(page, 0.0, math.from_int(i), 320, 1, hue)?;
+    }
+    for i in 0..52 {
+        let y = math.from_int(i) - 26.0;
+        let half = math.round(sqrt(676.0 - y * y));
+        if i < 28 || i % 4 != 0 {
+            lantern.line(page, 160.0 - half, y + 54.0, 160.0 + half, y + 54.0,
+                lantern.rgb(255, 213 - i * 2, 100 + i))?;
+        }
+    }
+
+    for i in 0..17 {
+        let x = math.from_int(i) - 8.0;
+        let ink = if math.abs(x) == 2.0 { 0xff9374 } else { 0x4878c5 };
+        edge(page, camera, lantern.Vec3(x, 0.0, 2.0), lantern.Vec3(x, 0.0, 48.0), ink)?;
+    }
+    for i in 2..49 {
+        let z = math.from_int(i);
+        edge(page, camera, lantern.Vec3(-8.0, 0.0, z), lantern.Vec3(8.0, 0.0, z), 0x346397)?;
+    }
+    let near = project(camera, lantern.Vec3(0.0, 0.0, 2.0));
+    print(int_text(math.saturating_int(near.y)));
+    return ok(());
+}

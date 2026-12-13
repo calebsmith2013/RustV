@@ -21,38 +21,36 @@ query errors and usage errors.
   with an out-of-range value mapped to failure.
 * On Linux, `mounts()` returns `result<list<Mount>>` from the current mount
   namespace. Mount records contain id, parent, major, minor, root, target,
-  source and filesystem kind. `space(path)` returns `result<Space>`.
-  Block counts distinguish free and unprivileged-available space, with
-  fragment size in `unit`; inode counts have the same distinction.
-  `space_with_timeout(path, milliseconds)` bounds the caller's wait. A
-  timed-out kernel query retains its worker slot until the syscall returns.
-  Up to eight timed probes can be outstanding.
-* The Linux build uses the system C compiler, archiver and libc headers for
-  a small statvfs adapter. The host SDK includes the compiled adapter.
-  Generated programs link the adapter at build time. Filesystem discovery
-  and space queries on other hosts currently return an unsupported error.
+  source and filesystem kind.
+* On Linux, macOS and Windows, `space(path)` queries the volume of an existing
+  file or directory. Multiply `available` by `unit` for bytes the caller may
+  use. `space_with_timeout(path, milliseconds)` bounds the caller's wait and
+  allows up to eight outstanding probes. A timed-out OS query holds its slot
+  until it returns.
+* Linux and macOS use the native `statvfs` block and inode counters. `unit`
+  is the fragment size. `free` and `available` distinguish volume-wide and
+  caller-available blocks. The SDK includes the compiled C adapter.
+* Windows uses the wide-character `GetDiskFreeSpaceExW` API with a one-byte
+  unit. `blocks` is the caller's total quota, `free` is volume-wide free space
+  and `available` accounts for the caller's quota. The three inode counters
+  are zero on Windows. [Microsoft file API](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdiskfreespaceexw)
 
-### What dysk requires from a language
+## Interpret a space report
 
-The studied dysk CLI manifest identifies version 3.8.2. Its runner reads
-mounts, handles optional per-volume statistics, narrows the list by path or
-filter, sorts it and chooses a writer. The reusable operations above support
-that data flow. [Manifest](https://github.com/Canop/dysk/blob/main/cli/Cargo.toml) ·
-[Runner](https://github.com/Canop/dysk/blob/main/cli/src/lib.rs)
+The [disk-budget example](../examples/space_budget.rv) compares
+`info.available` with a threshold in **blocks**. The last CSV field gives
+the size of one block in bytes. With a size of 4,096, a threshold of 1,000
+asks whether the caller can allocate at least 4,096,000 bytes.
 
-| Upstream dependency | Capability it motivates | RustV coverage |
-| --- | --- | --- |
-| lfs-core | Mount discovery, capacity, device identity, fallible remote probes | Linux mount records and bounded capacity probes. Device labels, richer disk metadata and other OS backends remain open. |
-| clap, clap-help | Typed arguments, validation, usage and styled help | OS arguments, parsing, terminal detection, diagnostic output and exit status. Declarative CLI schemas remain open. |
-| bet | Parse and evaluate caller-supplied boolean filters | Records, lists, recoverable errors and short-circuit operators can support a parser. The expression grammar belongs to the application. |
-| file-size | Parse and format quantities with explicit units | Raw counters and integer conversion. Unit-aware formatting remains open. |
-| serde, serde_json | Structured data output | JSON string escaping and native JSON parsing used by the GLB runtime. The public JSON module supports typed record encoding and decoding. |
-| termimad | Human-readable, terminal-sensitive layout | Terminal detection. Unicode-width table layout and styled help remain open. |
+The program reports `below minimum` as a successful measurement. A script
+can use the exit status to decide whether it obtained a measurement at all.
 
-Stable key sorting is exercised independently of column selection. CSV row
-encoding handles quotes, separators and line breaks. Upstream also uses
-clap_complete, clap_mangen, serde and toml for build-time packaging.
-[Sorting](https://github.com/Canop/dysk/blob/main/cli/src/sorting.rs) ·
-[Filters](https://github.com/Canop/dysk/blob/main/cli/src/filter.rs) ·
-[CSV writer](https://github.com/Canop/dysk/blob/main/cli/src/csv.rs) ·
-[Build script](https://github.com/Canop/dysk/blob/main/build.rs)
+| Exit status | Meaning |
+| --- | --- |
+| `0` | Read the CSV status field to see whether the directory has enough space. |
+| `1` | Read the error on standard error. The number, path or filesystem query failed. |
+| `2` | Supply both a directory and a minimum block count. |
+
+For multiple directories, keep paths in their native form until you
+[format the output](api/fs.md). Use [typed command-line arguments](cli.md)
+to validate the threshold once before starting any queries.

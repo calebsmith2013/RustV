@@ -1,17 +1,33 @@
-#[cfg_attr(
-    feature = "shared-runtime",
-    derive(serde::Serialize, serde::Deserialize)
-)]
-#[derive(Clone, PartialEq, Eq)]
-pub struct RvList<T>(Arc<Vec<T>>);
-
 impl<T> RvList<T> {
     pub fn from_vec(values: Vec<T>) -> Self {
         Self(Arc::new(values))
     }
+
+    /// Borrow a snapshot for read-only SDK algorithms. Comparing a key
+    /// should not require cloning it or its enclosing list.
+    pub fn as_slice(&self) -> &[T] {
+        self.0.as_slice()
+    }
 }
 
 impl<T: Clone> RvList<T> {
+    /// Recover the host vector. A uniquely owned result reuses its allocation.
+    pub fn into_vec(self) -> Vec<T> {
+        Arc::unwrap_or_clone(self.0)
+    }
+
+    pub fn repeat(value: T, count: u64) -> Self {
+        let length = usize::try_from(count).expect("list length exceeds platform size");
+        Self::new(vec![value; length])
+    }
+
+    /// Validate before copying a shared snapshot. Nested writes copy only
+    /// the lists on the path to the selected value.
+    pub fn element_mut(&mut self, index: u64) -> &mut T {
+        let i = self.edit_index(index, false);
+        &mut Arc::make_mut(&mut self.0)[i]
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -73,6 +89,60 @@ impl<T: Clone> RvList<T> {
         Arc::make_mut(&mut self.0).pop()
     }
 
+    fn edit_index(&self, index: u64, allow_end: bool) -> usize {
+        let i = usize::try_from(index).expect("list index exceeds platform size");
+        assert!(
+            i < self.len() || (allow_end && i == self.len()),
+            "list index out of bounds"
+        );
+        i
+    }
+
+    pub fn insert_at(&mut self, index: u64, value: T) {
+        let i = self.edit_index(index, true);
+        Arc::make_mut(&mut self.0).insert(i, value);
+    }
+
+    pub fn remove_at(&mut self, index: u64) -> T {
+        let i = self.edit_index(index, false);
+        Arc::make_mut(&mut self.0).remove(i)
+    }
+
+    pub fn swap(&mut self, first: u64, second: u64) {
+        let first = self.edit_index(first, false);
+        let second = self.edit_index(second, false);
+        if first != second {
+            Arc::make_mut(&mut self.0).swap(first, second);
+        }
+    }
+
+    pub fn reverse(&mut self) {
+        if self.len() > 1 {
+            Arc::make_mut(&mut self.0).reverse();
+        }
+    }
+
+    pub fn swap_remove(&mut self, index: u64) -> T {
+        let i = self.edit_index(index, false);
+        Arc::make_mut(&mut self.0).swap_remove(i)
+    }
+
+    pub fn split_off(&mut self, index: u64) -> Self {
+        let i = self.edit_index(index, true);
+        if i == self.len() {
+            return Self::new(Vec::new());
+        }
+        if i == 0 {
+            return std::mem::replace(self, Self::new(Vec::new()));
+        }
+        if let Some(items) = Arc::get_mut(&mut self.0) {
+            return Self::new(items.split_off(i));
+        }
+        let tail = Self::new(self.0[i..].to_vec());
+        self.0 = Arc::new(self.0[..i].to_vec());
+        tail
+    }
+
     pub fn replace_at(&mut self, index: u64, value: T) -> Option<T> {
         let i = usize::try_from(index).ok()?;
         if i >= self.0.len() {
@@ -83,6 +153,26 @@ impl<T: Clone> RvList<T> {
 
     pub fn elements(&self) -> impl Iterator<Item = T> + '_ {
         self.0.iter().cloned()
+    }
+}
+
+impl<T: Clone + PartialEq> RvList<T> {
+    pub fn dedup(&mut self) {
+        if let Some(items) = Arc::get_mut(&mut self.0) {
+            items.dedup();
+            return;
+        }
+        // Keep shared storage until the first duplicate. Copy only run leaders.
+        let Some(first) = self.0.windows(2).position(|pair| pair[1] == pair[0]) else {
+            return;
+        };
+        let mut kept = self.0[..=first].to_vec();
+        for item in &self.0[first + 2..] {
+            if Some(item) != kept.last() {
+                kept.push(item.clone());
+            }
+        }
+        self.0 = Arc::new(kept);
     }
 }
 
@@ -126,6 +216,10 @@ impl RvSequence for str {
 
 pub async fn rv_list_len<T>(values: RvList<T>) -> u64 {
     values.0.len() as u64
+}
+
+pub async fn rv_list_first<T: Clone>(values: RvList<T>) -> Option<T> {
+    values.0.first().cloned()
 }
 
 pub async fn rv_list_last<T: Clone>(values: RvList<T>) -> Option<T> {

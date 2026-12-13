@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A camera maps its world target to an anchor in frame pixels. Keeping the
+// two spaces explicit also lets a minimap and the main view share a world.
+use std math;
+
+copy struct Camera2(Vec2 target, Vec2 anchor, f32 zoom, f32 angle);
+
+fn camera_valid(Camera2 view) -> bool {
+    return view.zoom > 0.0 && math.finite(view.zoom) && math.finite(view.angle) &&
+        math.finite(view.target.x) && math.finite(view.target.y) &&
+        math.finite(view.anchor.x) && math.finite(view.anchor.y);
+}
+
+fn fit_camera(Rect2 world, Rect2 screen) -> option<Camera2> {
+    if !rect_valid(world) || !rect_valid(screen) { return none(); }
+    let zoom = math.min(screen.width / world.width, screen.height / world.height);
+    let view = Camera2(rect_center(world), rect_center(screen), zoom, 0.0);
+    if !camera_valid(view) { return none(); }
+    return some(view);
+}
+
+// Subtract before scaling, in f64. The difference of two finite world
+// coordinates may exceed the f32 range even when the pixel is on screen.
+fn world_to_screen(Camera2 view, Vec2 world) -> Vec2 {
+    if !camera_valid(view) { return world; }
+    let dx = math.widen(world.x) - math.widen(view.target.x);
+    let dy = math.widen(world.y) - math.widen(view.target.y);
+    let angle = math.widen(view.angle);
+    let c = math.cos64(angle) * math.widen(view.zoom);
+    let s = math.sin64(angle) * math.widen(view.zoom);
+    return Vec2(math.narrow(math.widen(view.anchor.x) + (dx * c - dy * s)),
+                math.narrow(math.widen(view.anchor.y) + (dx * s + dy * c)));
+}
+
+fn screen_to_world(Camera2 view, Vec2 screen) -> Vec2 {
+    if !camera_valid(view) { return screen; }
+    let dx = math.widen(screen.x) - math.widen(view.anchor.x);
+    let dy = math.widen(screen.y) - math.widen(view.anchor.y);
+    let angle = math.widen(view.angle);
+    let c = math.cos64(angle) / math.widen(view.zoom);
+    let s = math.sin64(angle) / math.widen(view.zoom);
+    return Vec2(math.narrow(math.widen(view.target.x) + (dx * c + dy * s)),
+                math.narrow(math.widen(view.target.y) + (dy * c - dx * s)));
+}
+
+// Drag the image in screen pixels. Inverting about the drag vector avoids
+// losing a small movement when the anchor is a long way from the origin.
+fn pan_camera(Camera2 view, Vec2 drag) -> Camera2 {
+    if !camera_valid(view) || !math.finite(drag.x) || !math.finite(drag.y) { return view; }
+    let shifted = Camera2(view.target, drag, view.zoom, view.angle);
+    let target = screen_to_world(shifted, Vec2(0.0, 0.0));
+    let next = Camera2(target, view.anchor, view.zoom, view.angle);
+    if !camera_valid(next) { return view; }
+    return next;
+}
+
+// First pin the world point under the pointer. Then find the target that
+// puts the anchor back in its original place at the new zoom and angle.
+fn focus_camera(Camera2 view, Vec2 pivot, f32 zoom, f32 angle) -> Camera2 {
+    if !camera_valid(view) || (zoom == view.zoom && angle == view.angle) { return view; }
+    let pinned = Camera2(screen_to_world(view, pivot), pivot, zoom, angle);
+    if !camera_valid(pinned) { return view; }
+    let next = Camera2(screen_to_world(pinned, view.anchor), view.anchor, zoom, angle);
+    if !camera_valid(next) { return view; }
+    return next;
+}
+
+fn zoom_at(Camera2 view, Vec2 pivot, f32 factor) -> Camera2 {
+    return focus_camera(view, pivot, view.zoom * factor, view.angle);
+}
+
+fn turn_at(Camera2 view, Vec2 pivot, f32 radians) -> Camera2 {
+    return focus_camera(view, pivot, view.zoom, view.angle + radians);
+}
+
+// A rotated viewport needs all four corners, including the pair on the
+// other diagonal. Return a broad-phase box for choosing tiles to draw.
+fn camera_bounds(Camera2 view, Rect2 screen) -> option<Rect2> {
+    if !camera_valid(view) || !rect_valid(screen) { return none(); }
+    let right = screen.x + screen.width;
+    let bottom = screen.y + screen.height;
+    let a = screen_to_world(view, Vec2(screen.x, screen.y));
+    let b = screen_to_world(view, Vec2(right, screen.y));
+    let c = screen_to_world(view, Vec2(screen.x, bottom));
+    let d = screen_to_world(view, Vec2(right, bottom));
+    let x = math.min(math.min(a.x, b.x), math.min(c.x, d.x));
+    let y = math.min(math.min(a.y, b.y), math.min(c.y, d.y));
+    let w = math.max(math.max(a.x, b.x), math.max(c.x, d.x)) - x;
+    let h = math.max(math.max(a.y, b.y), math.max(c.y, d.y)) - y;
+    let bounds = Rect2(x, y, w, h);
+    if !rect_valid(bounds) { return none(); }
+    return some(bounds);
+}

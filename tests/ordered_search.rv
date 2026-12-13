@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+
+struct Entry(int beat, text label);
+
+fn count<T: ord>(list<T> items, T needle) -> int {
+    seq.upper_bound(items, needle) - seq.lower_bound(items, needle)
+}
+
+fn main() -> result<unit> {
+    let empty = list<int>();
+    if seq.lower_bound(empty, 9) != 0 || seq.upper_bound(empty, 9) != 0 ||
+       seq.binary_search(empty, 9) != none() ||
+       seq.partition_point(empty, |_| { print("unexpected probe"); false }) != 0 { return err("empty"); }
+    let sorted = [2, 2, 2, 6, 8, 8, ~0];
+    for target in 0..11 {
+        let first = list_len(seq.take_while(sorted, |n| n < target));
+        let end = list_len(seq.take_while(sorted, |n| n <= target));
+        if seq.lower_bound(sorted, target) != first || seq.upper_bound(sorted, target) != end ||
+           seq.binary_search(sorted, target) != seq.position(sorted, |n| n == target) ||
+           seq.partition_point(sorted, |n| n <= target) != end { return err("boundary"); }
+    }
+    if seq.upper_bound(sorted, ~0) != 7 || seq.binary_search(sorted, ~0) != some(6) ||
+       count(sorted, 2) != 3 || count(["é", "雪", "雪", "🙂"], "雪") != 2 ||
+       seq.binary_search([none(), some(1), some(1)], some(1)) != some(1) ||
+       seq.lower_bound([[1], [1, 2], [2]], [1, 1]) != 1 ||
+       seq.partition_point([9, 8, 7, 1], |n| n >= 7) != 3 { return err("ordering"); }
+
+    let mut part = seq.merge([1, 3, 3, 7], [0, 3, 5]);
+    let original = part;
+    list_insert(part, seq.upper_bound(part, 3), 4);
+    if part != [0, 1, 3, 3, 3, 4, 5, 7] || original != [0, 1, 3, 3, 3, 5, 7] ||
+       seq.merge(empty, original) != original || seq.merge(original, empty) != original ||
+       seq.merge([1i64, 2i64], [-1i64]) != [-1i64, 1i64, 2i64] { return err("merge"); }
+
+    let left = [Entry(2, "a"), Entry(2, "b")];
+    let right = [Entry(1, "c"), Entry(2, "d")];
+    let notes = seq.merge_by(left, right, |entry| {
+        print(entry.label);
+        entry.beat
+    });
+    if seq.map(notes, |entry| entry.label) != ["c", "a", "b", "d"] ||
+       seq.partition_point(notes, |entry| entry.beat < 2) != 1 { return err("stable ties"); }
+    let ids = seq.generate(16, |i| i)?;
+    if seq.partition_point(ids, |n| { print(int_text(n)); n < 6 }) != 6 {
+        return err("midpoints");
+    }
+    ok(())
+}

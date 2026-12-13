@@ -1,0 +1,278 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+use std math;
+
+// A packed ink is already a destination pixel. A blended ink holds
+// 0xRRGGBBAA and one SDL_BlendMode. Resolve the format once per batch.
+copy struct SdlInk(int color, int mode, bool packed);
+copy struct SdlBrush(int bytes, int format, int color, int mode, int layout,
+                     bool supported, bool wide, int keep);
+
+fn draw_pack(native.View fmt, int id, int layout, int color) -> int {
+    // The line renderer treats two-byte targets as RGB even if the format
+    // has an alpha lane. The RGB555 specialization writes just 15 bits.
+    if layout == 1 { return sdl_pack(fmt, color, false); }
+    if layout == 555 { return sdl_pack(fmt, color, true) & 0x7fff; }
+    if layout == 565 { return blit_pack565(color); }
+    return blit_pack(fmt, id, color, false);
+}
+
+fn draw_unpack(native.View fmt, SdlBrush brush, int pixel) -> int {
+    if brush.layout == 565 { return blit_unpack565(pixel); }
+    return blit_unpack(fmt, brush.format, pixel, false);
+}
+
+// Four 8-bit channels in separate 16-bit lanes. A product is at most
+// 65025 and a sum at most 510, so no carry reaches an adjacent lane.
+fn draw_lanes(int word) -> int {
+    return (word & 0x00ff00ff) | ((word & 0xff00ff00) << 24);
+}
+
+fn draw_wide(int pixel, int source, int keep) -> int {
+    let mask = 0x00ff00ff00ff00ff;
+    let ones = 0x0001000100010001;
+    let product = draw_lanes(pixel) * (keep & 255);
+    // floor(n / 255) = (n + 1 + floor(n / 256)) >> 8 on 0..65025.
+    let scaled = ((product + ones + ((product >> 8) & mask)) >> 8) & mask;
+    let sum = scaled + (source & mask);
+    let full = ((sum >> 8) & ones) * 255;
+    let value = (sum & mask) | full;
+    return (value & 0x00ff00ff) | ((value >> 24) & 0xff00ff00);
+}
+
+fn draw_brush(native.View fmt, SdlInk ink, bool line) -> SdlBrush {
+    let id = native.u32(fmt, 0);
+    let bytes = native.u8(fmt, 5);
+    if ink.packed {
+        return SdlBrush(bytes, id, ink.color, 0, 0, bytes == 1 || bytes == 2 || bytes == 4, false, 0);
+    }
+    let has_alpha = native.u32(fmt, 20) != 0;
+    // SDL picks RGB565 by the red mask alone. This also selects its
+    // 5/6/5 channel math on RGBA5551, including for individual points.
+    let rgb565 = bytes == 2 && native.u32(fmt, 8) == 0xf800;
+    let supported = bytes == 4 || (bytes == 2 && (line || rgb565 || !has_alpha));
+    let layout = if rgb565 { 565 } else if bytes != 2 || !line { 0 }
+                 else if native.u32(fmt, 8) == 0x7c00 { 555 } else { 1 };
+    let kind = match ink.mode {
+        1 | 16 { 1 }
+        2 | 32 { 2 }
+        4 { 4 }
+        8 { 8 }
+        _ { 0 }
+    };
+    let mut color = ink.color & 0xffffffff;
+    if kind == 0 {
+        color = draw_pack(fmt, id, layout, color);
+    } else if ink.mode == 1 || ink.mode == 2 {
+        let a = color & 255;
+        color = (((color >> 24) * a / 255) << 24) |
+                ((((color >> 16) & 255) * a / 255) << 16) |
+                ((((color >> 8) & 255) * a / 255) << 8) | a;
+    }
+    // Blend in destination byte order for RGBA8 in any layout. Additive
+    // mode leaves the destination alpha intact, so add zero to that lane.
+    if (kind == 1 || kind == 2) && bytes == 4 && native.u32(fmt, 24) == 0x08080808 {
+        let keep = if kind == 1 { 255 - (color & 255) } else { 255 };
+        let rgba = if kind == 1 { color } else { color & 0xffffff00 };
+        let packed = blit_pack(fmt, id, rgba, false);
+        if keep == 0 { return SdlBrush(bytes, id, packed, 0, 0, true, false, 0); }
+        return SdlBrush(bytes, id, draw_lanes(packed), kind, 0, true, true, keep);
+    }
+    return SdlBrush(bytes, id, color, kind, layout, supported, false, 0);
+}
+
+fn draw_channel(int s, int d, int inv, int mode) -> int {
+    let a = s & 255;
+    let b = d & 255;
+    // Each product truncates separately. Combining the terms before
+    // division changes the low bit of translucent strokes.
+    let value = match mode {
+        1 { a + inv * b / 255 }
+        2 { a + b }
+        4 { a * b / 255 }
+        _ { a * b / 255 + inv * b / 255 }
+    };
+    return if value > 255 { 255 } else { value };
+}
+
+fn draw_converted(native.Buffer dst, native.View fmt, int pos, SdlBrush brush) {
+    let src = brush.color;
+    if brush.mode == 0 {
+        blit_put(dst, pos, brush.bytes, src);
+        return;
+    }
+    let pixel = blit_get(native.view(dst), pos, brush.bytes);
+    let d = draw_unpack(fmt, brush, pixel);
+    let inv = 255 - (src & 255);
+    let r = draw_channel(src >> 24, d >> 24, inv, brush.mode);
+    let g = draw_channel(src >> 16, d >> 16, inv, brush.mode);
+    let b = draw_channel(src >> 8, d >> 8, inv, brush.mode);
+    let a = if brush.mode == 1 { (src & 255) + inv * (d & 255) / 255 } else { d & 255 };
+    let rgba = (r << 24) | (g << 16) | (b << 8) | a;
+    blit_put(dst, pos, brush.bytes, draw_pack(fmt, brush.format, brush.layout, rgba));
+}
+
+// Keep the two common 32-bit paths small enough to inline into each loop.
+fn draw_mark(native.Buffer dst, native.View fmt, int pos, SdlBrush brush) {
+    if brush.mode == 0 && brush.bytes == 4 {
+        native.put_u32(dst, pos, brush.color);
+    } else if brush.wide {
+        let d = native.u32(native.view(dst), pos);
+        native.put_u32(dst, pos, draw_wide(d, brush.color, brush.keep));
+    } else {
+        draw_converted(dst, fmt, pos, brush);
+    }
+}
+
+fn draw_span(native.Buffer dst, native.View fmt, int start, int count, SdlBrush brush) {
+    if brush.mode == 0 {
+        paint_line(dst, start, count, brush.bytes, brush.color);
+    } else if brush.wide {
+        let row = native.region(dst, start, count * 4);
+        let old = native.view(row);
+        for i in 0..native.capacity(row) / 4 {
+            let color = draw_wide(native.u32(old, i * 4), brush.color, brush.keep);
+            native.put_u32(row, i * 4, color);
+        }
+    } else {
+        for x in 0..count {
+            draw_converted(dst, fmt, start + x * brush.bytes, brush);
+        }
+    }
+}
+
+fn draw_target(native.Buffer dst, SdlPlane to, native.View fmt, SdlRect clip) -> bool {
+    if native.length(fmt) < 32 || !sdl_rect_safe(clip) || clip.x < 0i64 || clip.y < 0i64 ||
+       clip.w < 0i64 || clip.h < 0i64 { return false; }
+    let bytes = native.u8(fmt, 5);
+    if bytes < 1 || bytes > 16 || to.width > 2147483647 || to.height > 2147483647 { return false; }
+    let row = to.width * bytes;
+    return math.i64_bits(clip.x + clip.w) <= to.width && math.i64_bits(clip.y + clip.h) <= to.height &&
+           row <= to.pitch && holds_rows(native.capacity(dst), to.pitch, row, to.height);
+}
+
+fn draw_at(SdlPlane to, int bytes, i64 x, i64 y) -> int {
+    return math.i64_bits(y) * to.pitch + math.i64_bits(x) * bytes;
+}
+
+// Status 1 means a visible pixel uses an unsupported format. Status 2
+// means the storage or list is invalid. Empty clips are successful no-ops.
+export fn sdl_draw_points(native.Buffer dst, SdlPlane to, native.View fmt, SdlRect clip,
+                          native.View points, SdlInk ink) -> int {
+    if native.length(points) % 8 != 0 { return 2; }
+    if empty_i(clip) || native.length(points) == 0 { return 0; }
+    if !draw_target(dst, to, fmt, clip) { return 2; }
+    let brush = draw_brush(fmt, ink, false);
+    for i in 0..native.length(points) / 8 {
+        let x = native.i32(points, i * 8);
+        let y = native.i32(points, i * 8 + 4);
+        if sides_i(clip, x, y) != 0 { continue; }
+        if !brush.supported { return 1; }
+        draw_mark(dst, fmt, draw_at(to, brush.bytes, x, y), brush);
+    }
+    return 0;
+}
+
+export fn sdl_blend_rects(native.Buffer dst, SdlPlane to, native.View fmt, SdlRect clip,
+                          native.View rects, SdlInk ink) -> int {
+    if native.length(rects) % 16 != 0 { return 2; }
+    if empty_i(clip) || native.length(rects) == 0 { return 0; }
+    if !draw_target(dst, to, fmt, clip) { return 2; }
+    let brush = draw_brush(fmt, ink, false);
+    let mut status = 0;
+    for i in 0..native.length(rects) / 16 {
+        let at = i * 16;
+        let r = SdlRect(native.i32(rects, at), native.i32(rects, at + 4),
+                        native.i32(rects, at + 8), native.i32(rects, at + 12));
+        if !sdl_rect_safe(r) {
+            status = 4;
+            continue;
+        }
+        let hit = sdl_rect_intersection(clip, r);
+        if !hit.found { continue; }
+        if !brush.supported { return 1; }
+        let p = hit.value;
+        let offset = draw_at(to, brush.bytes, p.x, p.y);
+        for y in 0..math.i64_bits(p.h) {
+            draw_span(dst, fmt, offset + y * to.pitch, math.i64_bits(p.w), brush);
+        }
+    }
+    return status;
+}
+
+// The default SDL software renderer uses integer Bresenham steps. When
+// a sample falls exactly halfway both coordinates advance. This
+// matters for half-way pixels in lines drawn in the reverse direction.
+fn draw_segment(native.Buffer dst, SdlPlane to, native.View fmt, SdlLine line,
+                SdlBrush brush, bool last) {
+    let dx = math.magnitude(line.x2 - line.x1);
+    let dy = math.magnitude(line.y2 - line.y1);
+    let major = if dx >= dy { dx } else { dy };
+    let minor = if dx >= dy { dy } else { dx };
+    let count = if last { major + 1 } else { major };
+    if count == 0 { return; }
+    if dy == 0 {
+        let first = if line.x1 <= line.x2 { line.x1 } else if last { line.x2 } else { line.x2 + 1i64 };
+        draw_span(dst, fmt, draw_at(to, brush.bytes, first, line.y1), count, brush);
+        return;
+    }
+    // Step in bytes, with negative strides represented modulo 2^64.
+    // Clipping keeps every sampled offset within the checked plane.
+    let sx = if line.x2 < line.x1 { math.wrapping_sub(0, brush.bytes) } else { brush.bytes };
+    let sy = if line.y2 < line.y1 { math.wrapping_sub(0, to.pitch) } else { to.pitch };
+    let straight = if dx >= dy { sx } else { sy };
+    let diagonal = math.wrapping_add(sx, sy);
+    let mut offset = draw_at(to, brush.bytes, line.x1, line.y1);
+    let mut error = major / 2;
+    for i in 0..count {
+        draw_mark(dst, fmt, offset, brush);
+        // error stays below major, which fits a positive SDL int.
+        let next = error + minor;
+        let both = next >= major;
+        offset = math.wrapping_add(offset, if both { diagonal } else { straight });
+        error = if both { next - major } else { next };
+    }
+}
+
+// A single line always includes the last sample. In a strip the next
+// segment owns the joint, except at the edge of the clip rectangle. Only
+// an open strip needs a final point. Match SDL's distinct zero-length
+// behavior for packed and blended draws.
+export fn sdl_draw_lines(native.Buffer dst, SdlPlane to, native.View fmt, SdlRect clip,
+                         native.View points, SdlInk ink, bool strip) -> int {
+    let n = native.length(points) / 8;
+    if native.length(points) % 8 != 0 || (!strip && n != 2) { return 2; }
+    if empty_i(clip) || n < 2 { return 0; }
+    if !draw_target(dst, to, fmt, clip) { return 2; }
+    let brush = draw_brush(fmt, ink, true);
+    if !brush.supported { return 1; }
+    let first_x = native.i32(points, 0);
+    let first_y = native.i32(points, 4);
+    let mut x = first_x;
+    let mut y = first_y;
+    for i in 1..n {
+        let next_x = native.i32(points, i * 8);
+        let next_y = native.i32(points, i * 8 + 4);
+        let line = sdl_rect_line(clip, x, y, next_x, next_y);
+        if line.hit {
+            let singleton = ink.packed && line.x1 == line.x2 && line.y1 == line.y2;
+            let last = !strip || singleton || line.x2 != next_x || line.y2 != next_y;
+            draw_segment(dst, to, fmt, line, brush, last);
+        }
+        x = next_x;
+        y = next_y;
+    }
+    if strip && (x != first_x || y != first_y) && sides_i(clip, x, y) == 0 {
+        let end = draw_brush(fmt, ink, false);
+        // SDL_BlendLines ignores the return value of SDL_BlendPoint but
+        // its unsupported-format error is still observable by the caller.
+        if !end.supported { return 3; }
+        draw_mark(dst, fmt, draw_at(to, end.bytes, x, y), end);
+    }
+    return 0;
+}

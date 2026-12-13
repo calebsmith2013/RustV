@@ -1,0 +1,254 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+use std math;
+
+// SDL keeps the original allocation while a surface is compressed.
+// The private cache starts with one byte offset per row and an end offset.
+// Each visible run stores its x, count, then its packed pixels. Bit 31
+// of the count marks a translucent run. Empty rows use no payload.
+copy struct RleEncoder(int kind, int bytes, int mask, int key, int shift, ColorShifts from,
+                       ColorShifts to, int solid);
+
+fn rle_layout(native.View df) -> int {
+    let rgb = native.u32(df, 8) | native.u32(df, 12) | native.u32(df, 16);
+    let bytes = native.u8(df, 5);
+    let green = native.u32(df, 12);
+    if bytes == 4 && rgb == 0xffffff && green == 0xff00 { return 2; }
+    if bytes == 2 && rgb == 0xffff && green == 0x07e0 { return 3; }
+    if bytes == 2 && rgb == 0x7fff && green == 0x03e0 { return 4; }
+    return 0;
+}
+
+// 1 stores unmodified pixels between color-key holes. 2, 3 and 4
+// describe alpha sprites prepared for 888, 565 or 555 destinations.
+// Wider colors go through the regular color-space-aware dispatcher.
+export fn sdl_rle_mode(native.View sf, native.View df, int flags, bool identity) -> int {
+    if native.length(sf) < 32 || native.length(df) < 32 { return 0; }
+    let s = blit_format(sf);
+    let d = blit_format(df);
+    if native.u8(sf, 4) < 8 || native.u8(df, 4) < 8 || s.bytes < 1 || s.bytes > 4 ||
+       d.bytes < 1 || d.bytes > 4 || s.ten || d.ten || (s.id & 255) != s.bytes ||
+       (d.id & 255) != d.bytes || flags & 0x0be1 != 0 || (!s.opaque && flags & 2 != 0) {
+        return 0;
+    }
+    if !s.opaque && flags & 16 != 0 {
+        if s.id & 0xff0f00ff != 0x16060004 { return 0; }
+        return rle_layout(df);
+    }
+    if flags & 1024 == 0 || !identity || s.id != d.id { return 0; }
+    return 1;
+}
+
+fn rle_class(int word, RleEncoder plan) -> int {
+    if plan.kind == 1 { return if (word & plan.mask) == plan.key { 0 } else { 1 }; }
+    let a = (word >> plan.shift) & 255;
+    return if a == 0 { 0 } else if a == 255 { 1 } else { 2 };
+}
+
+fn rle_color(int word, RleEncoder p) -> int {
+    let a = (word >> p.shift) & 255;
+    if p.kind == 2 { return (a << 24) | swizzle_pixel(word, p.from, p.to); }
+    let r = (word >> p.from.r) & 255;
+    let g = (word >> p.from.g) & 255;
+    let b = (word >> p.from.b) & 255;
+    let green = if p.kind == 3 { (g >> 2) << 5 } else { (g >> 3) << 5 };
+    return (a << 16) | ((r >> 3) << p.to.r) | green | ((b >> 3) << p.to.b) | p.solid;
+}
+
+fn rle_run(native.View src, int row, int x, int count, int group, RleEncoder p,
+           native.Buffer out, int pos, bool writing) -> int {
+    let bytes = if group == 2 { 4 } else { p.bytes };
+    let end = pos + 8 + count * bytes;
+    if !writing { return end; }
+    if end > native.capacity(out) { return 0; }
+    let code = count | (if group == 2 { 0x80000000 } else { 0 });
+    native.put_u64(out, pos, x | (code << 32));
+    if p.kind == 1 {
+        native.copy(out, pos + 8, src, row + x * bytes, count * bytes);
+    } else {
+        let incoming = native.slice(src, row + 4 * x, count * 4);
+        let target = native.region(out, pos + 8, count * bytes);
+        if bytes == 4 { native.map_words(incoming, 4, target, 4, p, rle_color); }
+        else { native.map_words(incoming, 4, target, 2, p, rle_color); }
+    }
+    return end;
+}
+
+// Call once with an empty buffer for the exact allocation, then again
+// with that many writable bytes and unchanged input. On failure discard
+// the scratch storage. No cached surface is installed until this succeeds.
+export fn sdl_rle_encode(native.View src, SdlRows from, native.View sf, native.View df,
+                         SdlCopy op, bool identity, native.Buffer out) -> int {
+    let kind = sdl_rle_mode(sf, df, op.flags, identity);
+    let bytes = native.u8(sf, 5);
+    if kind == 0 || !blit_valid(from.plane, bytes, native.length(src)) { return 0; }
+    let width = from.plane.width;
+    let height = from.plane.height;
+    let head = (height + 1) * 8;
+    if width * height > (0x7fffffffffffffff - head) / 12 { return 0; }
+    let writing = native.capacity(out) != 0;
+    if writing && native.capacity(out) < head { return 0; }
+    let mask = 0xffffffff ^ native.u32(sf, 20);
+    let s = color_shifts(sf);
+    let d = color_shifts(df);
+    if kind > 1 && (s.r > 24 || s.g > 24 || s.b > 24 || s.a > 24 ||
+                   d.r > 24 || d.g > 24 || d.b > 24) { return 0; }
+    let p = RleEncoder(kind, native.u8(df, 5), mask, op.key & mask, s.a, s, d, native.u32(df, 20));
+    let mut pos = head;
+    for y in 0..height {
+        if writing { native.put_u64(out, y * 8, pos); }
+        let row = blit_row(from, y);
+        let mut start = 0;
+        let mut previous = 0;
+        for x in 0..width + 1 {
+            let next = if x == width { 0 } else { rle_class(blit_get(src, row + x * bytes, bytes), p) };
+            if next != previous {
+                if previous != 0 {
+                    pos = rle_run(src, row, start, x - start, previous, p, out, pos, writing);
+                    if pos == 0 { return 0; }
+                }
+                previous = next;
+                start = x;
+            }
+        }
+    }
+    if writing { native.put_u64(out, height * 8, pos); }
+    return pos;
+}
+
+// RLE uses a denominator of 256 for 8-bit channels. Pack four products
+// into independent lanes and take each high byte without rounding.
+fn rle_factor(int src, int dst, int a) -> int {
+    let value = (draw_lanes(src) * a + draw_lanes(dst) * (256 - a)) >> 8;
+    return (value & 0x00ff00ff) | ((value >> 24) & 0xff00ff00);
+}
+
+fn rle_translucent(int src, int dst, int mode) -> int {
+    if mode == 2 { return rle_factor(src, dst, src >> 24) | 0xff000000; }
+    let mask = if mode == 3 { 0x07e0f81f } else { 0x03e07c1f };
+    return factor_16(src & 65535, dst, (src >> 19) & 31, mask);
+}
+
+fn rle_fade(int src, int dst, int a) -> int {
+    return rle_factor(src, dst, a) & 0xffffff;
+}
+
+fn rle_paint(native.View src, native.Buffer out, native.View df, int bytes,
+             int mode, int alpha, int n) {
+    // SDL has no constant-alpha color-key path for one-byte surfaces.
+    if bytes == 1 { return; }
+    if mode == 2 {
+        native.combine_words(src, 4, out, 4, alpha, rle_fade);
+    } else if mode == 3 || mode == 4 {
+        if alpha == 128 {
+            let half = if mode == 3 { 0xf7de } else { 0xfbde };
+            native.combine_words(src, 2, out, 2, half, halfway_16);
+        } else {
+            let mask = if mode == 3 { 0x07e0f81f } else { 0x03e07c1f };
+            native.combine_words(src, 2, out, 2, Fade16(alpha >> 3, mask), fade_16);
+        }
+    } else {
+        let old = native.view(out);
+        for x in 0..n {
+            let pos = x * bytes;
+            let s = sdl_unpack(df, blit_get(src, pos, bytes));
+            let d = sdl_unpack(df, blit_get(old, pos, bytes));
+            blit_put(out, pos, bytes, sdl_pack(df, rle_factor(s, d, alpha), false));
+        }
+    }
+}
+
+// Validate only the selected rows. Clipping near the bottom never scans
+// the preceding image. Check the complete crop before writing any pixel.
+fn rle_valid(native.View runs, int w, int h, int y, int rows, int mode, int bytes) -> bool {
+    let total = native.length(runs);
+    let data = (h + 1) * 8;
+    if data > total || native.u64(runs, 0) != data || native.u64(runs, h * 8) != total { return false; }
+    let mut pos = native.u64(runs, y * 8);
+    if pos < data { return false; }
+    for row in y..y + rows {
+        let end = native.u64(runs, (row + 1) * 8);
+        if end > total || pos > end { return false; }
+        let mut right = 0;
+        while pos < end {
+            if end - pos < 8 { return false; }
+            let header = native.u64(runs, pos);
+            let x = header & 0xffffffff;
+            let code = header >> 32;
+            let n = code & 0x7fffffff;
+            let partial = code >> 31 != 0;
+            if n == 0 || x < right || x + n > w || (mode == 1 && partial) { return false; }
+            right = x + n;
+            let size = n * (if partial { 4 } else { bytes });
+            if size > end - pos - 8 { return false; }
+            pos += 8 + size;
+        }
+    }
+    return true;
+}
+
+export fn sdl_rle_draw(native.View runs, int width, int height, int mode, SdlRect crop,
+                       native.Buffer dst, SdlRows to, native.View df, int alpha) -> bool {
+    if native.length(df) < 32 || mode < 1 || mode > 4 || alpha > 255 ||
+       width > 2147483647 || height > 2147483647 || crop.x < 0i64 || crop.y < 0i64 ||
+       crop.w <= 0i64 || crop.h <= 0i64 || math.i64_bits(crop.w) != to.plane.width ||
+       math.i64_bits(crop.h) != to.plane.height { return false; }
+    let bytes = native.u8(df, 5);
+    let layout = rle_layout(df);
+    if bytes < 1 || bytes > 4 || (mode != 1 && layout != mode) ||
+       !blit_valid(to.plane, bytes, native.capacity(dst)) { return false; }
+    let left = math.i64_bits(crop.x);
+    let top = math.i64_bits(crop.y);
+    let right = left + to.plane.width;
+    if right > width || top + to.plane.height > height ||
+       !rle_valid(runs, width, height, top, to.plane.height, mode, bytes) { return false; }
+    let fade = if mode == 1 { alpha } else { 255 };
+    let direct = left == 0 && right == width && fade == 255;
+    let mut end = native.u64(runs, top * 8);
+    for y in 0..to.plane.height {
+        let mut pos = end;
+        end = native.u64(runs, 8 * (top + y + 1));
+        if pos == end { continue; }
+        if end > native.length(runs) || pos > end { return false; }
+        let line = if to.bottom_up { to.plane.height - y - 1 } else { y };
+        let row = line * to.plane.pitch;
+        while pos < end {
+            let header = native.u64(runs, pos);
+            let x = header & 0xffffffff;
+            if x >= right { break; }
+            let code = header >> 32;
+            let n = code & 0x7fffffff;
+            let partial = code >> 31 != 0;
+            let stride = if partial { 4 } else { bytes };
+            if direct && !partial {
+                native.copy(dst, row + x * bytes, runs, pos + 8, n * bytes);
+            } else if direct && bytes == 4 {
+                let input = native.slice(runs, pos + 8, n * 4);
+                let output = native.region(dst, row + x * 4, n * 4);
+                native.combine_words(input, 4, output, 4, 2, rle_translucent);
+            } else if x + n > left {
+                let start = if x > left { x } else { left };
+                let stop = if x + n < right { x + n } else { right };
+                let count = stop - start;
+                let at = pos + 8 + (start - x) * stride;
+                let target = row + (start - left) * bytes;
+                if !partial && fade == 255 {
+                    native.copy(dst, target, runs, at, count * bytes);
+                } else {
+                    let input = native.slice(runs, at, count * stride);
+                    let output = native.region(dst, target, count * bytes);
+                    if !partial { rle_paint(input, output, df, bytes, layout, fade, count); }
+                    else if bytes == 4 { native.combine_words(input, 4, output, 4, mode, rle_translucent); }
+                    else { native.combine_words(input, 4, output, 2, mode, rle_translucent); }
+                }
+            }
+            pos += 8 + n * stride;
+        }
+    }
+    return true;
+}

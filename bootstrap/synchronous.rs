@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Synchronous modules for fixed-step engines and other callback hosts. The
+//! generated module needs only Rust's standard library on its target.
+use super::{compile_sources, Libraries, Result};
+use std::{fs, path::Path, process::Command};
+
+// Specialize only the compiler's own value helpers. Application expressions
+// and calls use the normal parser, which emits direct calls in this mode.
+fn support() -> String {
+    let sort = include_str!("sorting.rs")
+        .replace(", F: Future<Output = K>", "")
+        .replace(", F: Future<Output = bool>", "")
+        .replace("Fn(T) -> F", "Fn(T) -> K")
+        .replace("Fn(T, T) -> F", "Fn(T, T) -> bool")
+        .replace(".await", "");
+    [
+        "use std::sync::Arc;\n",
+        // The host may use Rust 2018, where checked conversions are not
+        // part of the prelude. Import traits without binding their names.
+        "use std::convert::{TryFrom as _, TryInto as _};\n",
+        include_str!("scalar.rs"),
+        include_str!("pure.rs"),
+        include_str!("value_types.rs"),
+        "rustv_value_types!(list, map);\n",
+        include_str!("collections.rs"),
+        include_str!("sets.rs"),
+        include_str!("maps.rs"),
+        include_str!("slices.rs"),
+        &sort,
+        "pub fn rv_print(text: String) { println!(\"{text}\"); }\n",
+        "pub fn rv_stderr(text: String) { eprintln!(\"{text}\"); }\n",
+    ]
+    .join("\n")
+    .replace("pub async fn ", "pub fn ")
+}
+
+// Inline the same UTF-8, iterator and decimal implementations as the native
+// library. Generated modules also build outside an SDK tree, where relative
+// #[path] imports and the runtime crate would be unavailable.
+fn text_module() -> String {
+    let segments = include_str!("../stdlib/modules/text_segments.rs")
+        .replace("use rustv_std::", "use super::super::super::");
+    let decimal = include_str!("../stdlib/modules/decimal.rs");
+    include_str!("../stdlib/modules/text.rs")
+        .replace("\r\n", "\n")
+        .replace("use rustv_std::", "use super::super::")
+        .replace(
+            "#[path = \"text_segments.rs\"]\nmod segments;",
+            &format!("mod segments {{\n{segments}\n}}"),
+        )
+        .replace(
+            "#[path = \"decimal.rs\"]\nmod decimal;",
+            &format!("mod decimal {{\n{decimal}\n}}"),
+        )
+        .replace("pub async fn ", "pub fn ")
+}
+
+pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Result<String> {
+    // RustV's explicit returns, expression precedence and decimal notation
+    // survive lowering. Exempt only the generated module from style checks.
+    let mut code = String::from(
+        "#[allow(unused, nonstandard_style)]\n\
+         #[allow(clippy::style, clippy::complexity, clippy::excessive_precision)]\n\
+         #[forbid(unsafe_code)]\npub mod rustv {\n",
+    );
+    code.push_str(&support());
+    code.push_str("\nmod rustv_modules {\n");
+    // No C layout is involved here. Keep the slice implementation and
+    // lifetimes identical to the exported --slices adapters.
+    if libraries.standard.contains("native") {
+        code.push_str("pub mod native {\nuse std::convert::TryFrom as _;\n");
+        code.push_str(include_str!("abi_slices.rs"));
+        code.push_str(include_str!("abi_bytes.rs"));
+        code.push_str(include_str!("abi_arrays.rs"));
+        code.push_str("\n}\n");
+    }
+    for (name, source) in [
+        ("option", include_str!("../stdlib/modules/option.rs")),
+        ("random", include_str!("../stdlib/modules/seeded.rs")),
+        ("result", include_str!("../stdlib/modules/result.rs")),
+        ("seq", include_str!("../stdlib/modules/seq.rs")),
+    ] {
+        // Include dependencies of the embedded RustV modules even when the
+        // application hasn't imported those dependencies itself.
+        let needed = match name {
+            "random" => libraries.lantern,
+            "seq" => libraries.lantern || libraries.standard.contains("grid"),
+            _ => false,
+        };
+        if !libraries.standard.contains(name) && !needed { continue; }
+        code.push_str(&format!("pub mod {name} {{\n"));
+        code.push_str(&source
+            .replace("use rustv_std::", "use super::super::")
+            .replace("async fn ", "fn ")
+            .replace("impl AsyncFn(", "impl Fn(")
+            .replace(".await", ""));
+        // Keep the SDK file's inner documentation at the top of the module.
+        if name == "seq" {
+            code.push_str("\nuse std::convert::TryFrom as _;\n");
+        }
+        code.push_str("\n}\n");
+    }
+    if libraries.standard.contains("text") || libraries.standard.contains("editing") || libraries.standard.contains("music") {
+        code.push_str("use super::RvList;\npub mod text {\n");
+        code.push_str(&text_module());
+        code.push_str("\nuse std::convert::{TryFrom as _, TryInto as _};\n");
+        code.push_str("\n}\n");
+    }
+    let mut needs_math = libraries.lantern || libraries.standard.contains("math");
+    for (name, source, types) in [
+        ("editing", include_str!("../core/editing.rv"), include_str!("../stdlib/modules/editing_types.rs")),
+        ("geo", include_str!("../core/geo.rv"), include_str!("../stdlib/modules/geo_types.rs")),
+        ("grid", include_str!("../core/grid.rv"), include_str!("../stdlib/modules/grid_types.rs")),
+        ("history", include_str!("../core/history.rv"), include_str!("../stdlib/modules/history_types.rs")),
+        ("music", include_str!("../core/music.rv"), include_str!("../stdlib/modules/music_types.rs")),
+        ("pcm", include_str!("../core/pcm.rv"), ""),
+        ("resample", include_str!("../core/resample.rv"), include_str!("../stdlib/modules/resample_types.rs")),
+        ("tween", include_str!("../core/tween.rv"), ""),
+    ] {
+        let needed = libraries.lantern && name == "grid";
+        if !libraries.standard.contains(name) && !needed {
+            continue;
+        }
+        let filename = format!("core/{name}.rv");
+        let mut dependencies = Libraries { synchronous: true, ..Default::default() };
+        let mut inputs = vec![(Path::new(&filename), source)];
+        if name == "music" {
+            inputs.push((Path::new("core/notes.rv"), include_str!("../core/notes.rv")));
+        }
+        let items = compile_sources(&inputs, &mut dependencies)?;
+        needs_math |= dependencies.standard.contains("math");
+        code.push_str(&format!("pub mod {name} {{ use super::super::*;\n"));
+        code.push_str(&items);
+        code.push_str(types);
+        code.push_str("\n}\n");
+    }
+    if needs_math {
+        code.push_str("pub mod math {\n");
+        code.push_str(
+            &include_str!("../stdlib/modules/math.rs").replace("pub async fn ", "pub fn "),
+        );
+        code.push_str("\nuse std::convert::TryFrom as _;\n");
+        code.push_str("\n}\n");
+    }
+    if libraries.standard.contains("host") {
+        code.push_str("pub(super) use super::super::host;\n");
+    }
+    if libraries.standard.contains("engine") {
+        code.push_str("pub use super::engine;\n");
+    }
+    code.push_str("}\n");
+    if libraries.standard.contains("native") {
+        code.push_str("pub use self::rustv_modules::native;\n");
+    }
+    if libraries.lantern {
+        let mut core = Libraries {
+            synchronous: true,
+            ..Default::default()
+        };
+        let math = compile_sources(
+            &[
+                (Path::new("core/lantern_math.rv"), include_str!("../core/lantern_math.rv")),
+                (Path::new("core/lantern_collision.rv"), include_str!("../core/lantern_collision.rv")),
+                (Path::new("core/lantern_rect.rv"), include_str!("../core/lantern_rect.rv")),
+                (Path::new("core/lantern_camera.rv"), include_str!("../core/lantern_camera.rv")),
+                (Path::new("core/lantern_grid.rv"), include_str!("../core/lantern_grid.rv")),
+                (Path::new("core/lantern_mesh.rv"), include_str!("../core/lantern_mesh.rv")),
+                (Path::new("core/lantern_movement.rv"), include_str!("../core/lantern_movement.rv")),
+                (Path::new("core/lantern_clock.rv"), include_str!("../core/lantern_clock.rv")),
+                (Path::new("core/lantern_terrain.rv"), include_str!("../core/lantern_terrain.rv")),
+                (Path::new("core/lantern_rhythm.rv"), include_str!("../core/lantern_rhythm.rv")),
+                (Path::new("core/lantern_burst.rv"), include_str!("../core/lantern_burst.rv")),
+                (Path::new("core/lantern_sparks.rv"), include_str!("../core/lantern_sparks.rv")),
+            ],
+            &mut core,
+        )?;
+        code.push_str("pub mod lantern { use super::*;\n");
+        code.push_str(&math);
+        code.push_str("\n}\n");
+    }
+    if libraries.standard.contains("engine") {
+        code.push_str("pub mod engine {\n");
+        code.push_str(include_str!("../native/engine.rs"));
+        code.push_str(include_str!("../native/canvas.rs"));
+        code.push_str("\n}\n");
+    }
+    code.push_str(items);
+    if executable {
+        code.push_str(include_str!("exit_status.rs"));
+        code.push_str("pub fn entry() -> std::process::ExitCode { rv_main().exit_status() }\n");
+    }
+    code.push_str("\n}\n");
+    Ok(code)
+}
+
+/// Application-owned Rust participates only when the caller explicitly
+/// selects a host source file. The ordinary source importer stays separate.
+pub(super) fn application(host: &Path, module: &str) -> Result<String> {
+    let path = host
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", host.display()))?;
+    let path = path.to_str().ok_or("host source path must be UTF-8")?;
+    Ok(format!(
+        "include!({path:?});\n{module}\nfn main() -> std::process::ExitCode {{ rustv::entry() }}\n"
+    ))
+}
+
+fn library(backend: &mut Command, name: &str, file: &Path) -> Result<()> {
+    if !file.is_file() {
+        return Err(format!("missing native host library {}", file.display()));
+    }
+    let mut argument = std::ffi::OsString::from(format!("{name}="));
+    argument.push(file);
+    backend.arg("--extern").arg(argument);
+    Ok(())
+}
+
+pub(super) fn link(backend: &mut Command, sdk: &Path, tests: bool) -> Result<()> {
+    let visual = sdk.join("lantern-engine");
+    let engine = visual.join("liblantern_engine.rlib");
+    if !engine.is_file() {
+        return Err("--lantern-host requires a private LanternEngine SDK".into());
+    }
+    let revision = fs::read_to_string(visual.join("REVISION"))
+        .map_err(|e| format!("missing LanternEngine revision: {e}"))?;
+    let revision = revision.trim();
+    if revision.len() != 40 || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("invalid LanternEngine revision".into());
+    }
+    backend
+        .arg("--cfg")
+        .arg(format!("rustv_lantern_revision={revision:?}"))
+        .env("RUSTV_LANTERN_REVISION", revision);
+    if tests {
+        backend.arg("--test");
+    }
+    backend.args(["--cfg", "rustv_host"]).arg("-L").arg(&visual);
+    library(backend, "lantern_engine", &engine)?;
+    let libraries = fs::read_to_string(sdk.join("packages/host-libraries.txt"))
+        .map_err(|e| format!("missing native host library manifest: {e}"))?;
+    let mut required = std::collections::BTreeSet::from(["serde", "serde_json", "reqwest"]);
+    for line in libraries.lines() {
+        let (name, file) = line
+            .split_once(' ')
+            .ok_or("invalid native host library manifest")?;
+        if !required.remove(name) || !valid_library(file, name) {
+            return Err(format!("invalid native host library {name}"));
+        }
+        library(backend, name, &sdk.join("stdlib-deps").join(file))?;
+    }
+    if !required.is_empty() {
+        return Err("incomplete native host library manifest".into());
+    }
+    let mut png = None;
+    for entry in fs::read_dir(&visual).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|n| valid_library(n, "png"))
+            && png.replace(entry.path()).is_some()
+        {
+            return Err("ambiguous LanternEngine PNG library".into());
+        }
+    }
+    library(
+        backend,
+        "png",
+        &png.ok_or("missing LanternEngine PNG library")?,
+    )
+}
+
+fn valid_library(file: &str, name: &str) -> bool {
+    file.strip_prefix(&format!("lib{name}-"))
+        .and_then(|n| n.strip_suffix(".rlib"))
+        .is_some_and(|hash| !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+}

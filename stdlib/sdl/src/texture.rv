@@ -1,0 +1,205 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+use std math;
+
+// A contiguous update describes the complete local rectangle in its native
+// pixel order. Split updates supply U and V by name (YV12 included), or a
+// single UV/VU plane already in the destination order. All widths are bytes.
+copy struct SdlUploadPart(SdlRows rows, int offset, int length);
+copy struct SdlUpload(SdlUploadPart y, SdlUploadPart u, SdlUploadPart v);
+
+fn upload_empty() -> SdlUploadPart {
+    return SdlUploadPart(SdlRows(SdlPlane(0, 0, 0), false), 0, 0);
+}
+
+fn upload_part(int width, int height, int pitch, bool reverse, int offset) -> SdlUploadPart {
+    if pitch < width || pitch > 2147483647 || width == 0 || height == 0 ||
+       height > 2147483647 { return upload_empty(); }
+    let rows = SdlRows(SdlPlane(width, height, pitch), reverse);
+    let span = (height - 1) * pitch;
+    // The last row need only contain its active pixels.
+    return SdlUploadPart(rows, if reverse { span } else { offset }, span + width);
+}
+
+fn upload_pitch(i64 step) -> int {
+    if step < -2147483647i64 || step > 2147483647i64 { return 0; }
+    return math.i64_bits(if step < 0i64 { 0i64 - step } else { step });
+}
+
+// Mode 0 is one allocation, 1 is Y + U + V, 2 is Y + UV (or VU).
+// Reject incomplete planes together, before the first destination write.
+export fn sdl_texture_plan(int format, SdlPlane texture, SdlRect box, int mode,
+                           i64 yp, i64 up, i64 vp) -> SdlUpload {
+    let none = upload_empty();
+    let bad = SdlUpload(none, none, none);
+    if !stretch_inside(texture, box) || empty_i(box) { return bad; }
+    let target = sdl_video_layout(format, texture);
+    let kind = target.kind;
+    if kind == 0 || mode > 2 || (mode == 1 && kind != 1) ||
+       (mode == 2 && kind != 2 && kind != 4) { return bad; }
+    let w = math.i64_bits(box.w);
+    let h = math.i64_bits(box.h);
+    let ystep = upload_pitch(yp);
+    if kind == 3 {
+        let packed = upload_part((w + 1) / 2 * 4, h, ystep, yp < 0i64, 0);
+        return SdlUpload(packed, none, none);
+    }
+    let bytes = if kind == 4 { 2 } else { 1 };
+    let y = upload_part(w * bytes, h, ystep, yp < 0i64, 0);
+    if y.length == 0 { return bad; }
+    let count = (h + 1) / 2;
+    let row = (w + 1) / 2 * video_step(kind);
+    let mut u = none;
+    let mut v = none;
+    if mode == 0 {
+        // There is no unambiguous start of chroma with a backwards
+        // contiguous luma plane. Split updates may flip each plane.
+        if yp < 0i64 { return bad; }
+        let local = sdl_video_layout(format, SdlPlane(w, h, ystep));
+        if local.kind == 0 { return bad; }
+        if kind == 1 {
+            u = upload_part(row, count, local.chroma, false, local.u);
+            v = upload_part(row, count, local.chroma, false, local.v);
+        } else {
+            u = upload_part(row, count, local.chroma, false, h * ystep);
+        }
+    } else {
+        u = upload_part(row, count, upload_pitch(up), up < 0i64, 0);
+        if kind == 1 { v = upload_part(row, count, upload_pitch(vp), vp < 0i64, 0); }
+    }
+    if u.length == 0 || (kind == 1 && v.length == 0) { return bad; }
+    return SdlUpload(y, u, v);
+}
+
+// Each chroma value covers a pair of columns. When an even span starts on
+// an odd coordinate, one more destination group is touched than the input
+// contains. Extend the final sample into that group. Apply the same rule
+// vertically for 4:2:0 and leave every luma sample outside the box alone.
+fn texture_rows(native.View src, SdlRows rows, native.Buffer dst, int start, int pitch,
+                int extend, bool last_row) {
+    let line = rows.plane.width;
+    let count = rows.plane.height;
+    if !last_row && extend == 0 && rows.plane.pitch == line && pitch == line && !rows.bottom_up {
+        native.copy(dst, start, src, 0, count * line);
+        return;
+    }
+    let total = if last_row { count + 1 } else { count };
+    for row in 0..total {
+        let at = blit_row(rows, if row == count { row - 1 } else { row });
+        let to = start + pitch * row;
+        native.copy(dst, to, src, at, line);
+        if extend != 0 { native.copy(dst, to + line, src, at + line - extend, extend); }
+    }
+}
+
+fn texture_packed(native.View src, SdlRows rows, native.Buffer dst, SdlVideoLayout layout,
+                  int width, int x, int y, int w) {
+    let first = y * layout.pitch;
+    if (x & 1) == 0 && ((w & 1) == 0 || x + w == width) {
+        texture_rows(src, rows, dst, first + x * 2, layout.pitch, 0, false);
+        return;
+    }
+    let cols = (w + 1) / 2;
+    let groups = ((x & 1) + w + 1) / 2;
+    for row in 0..rows.plane.height {
+        let at = blit_row(rows, row);
+        let to = first + row * layout.pitch;
+        for i in 0..groups {
+            let pair = at + 4 * (if i == cols { i - 1 } else { i });
+            let out = to + 4 * (x / 2 + i);
+            native.put_u8(dst, out + layout.u, native.u8(src, pair + layout.u));
+            native.put_u8(dst, out + layout.v, native.u8(src, pair + layout.v));
+        }
+        for i in 0..w {
+            native.put_u8(dst, to + (x + i) * 2 + layout.y, native.u8(src, at + i * 2 + layout.y));
+        }
+    }
+}
+
+export fn sdl_texture_write(int format, native.Buffer dst, SdlPlane texture, SdlRect box, int mode,
+                            native.View luma, i64 yp, native.View u, i64 up, native.View v, i64 vp) -> bool {
+    let p = sdl_texture_plan(format, texture, box, mode, yp, up, vp);
+    let to = sdl_video_layout(format, texture);
+    if p.y.length == 0 || native.capacity(dst) < to.length || native.length(luma) < p.y.length ||
+       native.length(u) < p.u.length || native.length(v) < p.v.length { return false; }
+    let x = math.i64_bits(box.x);
+    let y = math.i64_bits(box.y);
+    let w = math.i64_bits(box.w);
+    let h = math.i64_bits(box.h);
+    if to.kind == 3 {
+        texture_packed(luma, p.y.rows, dst, to, texture.width, x, y, w);
+        return true;
+    }
+    let bytes = if to.kind == 4 { 2 } else { 1 };
+    texture_rows(luma, p.y.rows, dst, to.pitch * y + x * bytes, to.pitch, 0, false);
+    let stride = video_step(to.kind);
+    let extra = if (x & 1) == 1 && (w & 1) == 0 { stride } else { 0 };
+    let last = (y & 1) == 1 && (h & 1) == 0;
+    let at = y / 2 * to.chroma + x / 2 * stride;
+    if to.kind == 1 {
+        texture_rows(u, p.u.rows, dst, to.u + at, to.chroma, extra, last);
+        texture_rows(v, p.v.rows, dst, to.v + at, to.chroma, extra, last);
+    } else {
+        texture_rows(u, p.u.rows, dst, to.pitch * texture.height + at, to.chroma, extra, last);
+    }
+    return true;
+}
+
+// A whole-frame presentation can decode directly into the display. Crops
+// or size changes go through the RustV stretch implementation.
+export fn sdl_texture_route(SdlPlane texture, SdlRect box, int w, int h) -> int {
+    if !stretch_inside(texture, box) || empty_i(box) || w == 0 || h == 0 ||
+       w > 2147483647 || h > 2147483647 { return 0; }
+    if texture.width == w && texture.height == h &&
+       math.i64_bits(box.w) == w && math.i64_bits(box.h) == h { return 1; }
+    return 2;
+}
+
+// Minimum distance between successive RGB, luma or packed 4:2:2 rows.
+// The SDK also accepts zero on input as shorthand for this pitch.
+export fn sdl_row_bytes(native.View name, int w) -> int {
+    if !pixel_dimensions(w, 1) { return 0; }
+    let rgb = sdl_rgb_format(name);
+    if rgb != 0 { return (rgb & 255) * w; }
+    return sdl_video_layout(sdl_video_format(name), SdlPlane(w, 1, 0)).pitch;
+}
+
+fn upload_fits(native.View data, SdlUploadPart part) -> bool {
+    return part.offset <= native.length(data) && part.length <= native.length(data) - part.offset;
+}
+
+// One contiguous patch from an SDK byte buffer. Keep the allocation and
+// snapshot policy in the caller. Only the affected rows change here.
+export fn sdl_frame_update(native.Buffer dst, int width, int height, native.View name,
+                           SdlRect box, native.View data, int pitch) -> bool {
+    let texture = SdlPlane(width, height, 0);
+    if !stretch_inside(texture, box) || empty_i(box) { return false; }
+    let length = sdl_pixel_bytes(name, width, height);
+    if length == 0 || native.capacity(dst) < length { return false; }
+    let w = math.i64_bits(box.w);
+    let h = math.i64_bits(box.h);
+    let row = sdl_row_bytes(name, w);
+    let step = if pitch == 0 { row } else { pitch };
+    if step < row || step > 2147483647 { return false; }
+    let format = sdl_video_format(name);
+    if format == 0 {
+        let rows = upload_part(row, h, step, false, 0);
+        if !upload_fits(data, rows) { return false; }
+        let full = sdl_row_bytes(name, width);
+        let start = math.i64_bits(box.y) * full + math.i64_bits(box.x) * (row / w);
+        texture_rows(data, rows.rows, dst, start, full, 0, false);
+        return true;
+    }
+    let yp = math.i64_from_bits(step);
+    let p = sdl_texture_plan(format, texture, box, 0, yp, 0i64, 0i64);
+    if p.y.length == 0 || !upload_fits(data, p.y) || !upload_fits(data, p.u) ||
+       !upload_fits(data, p.v) { return false; }
+    return sdl_texture_write(format, dst, texture, box, 0, data, yp,
+                             native.slice(data, p.u.offset, p.u.length), 0i64,
+                             native.slice(data, p.v.offset, p.v.length), 0i64);
+}

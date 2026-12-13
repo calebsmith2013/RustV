@@ -1,0 +1,37 @@
+use lantern as land;
+use std math;
+
+fn main() -> result<unit> {
+    let cell = land.TerrainCell(land.Vec2(0.0, 0.0), land.Vec2(1.0, 1.0), 0.0, 2.0, 2.0, 0.0);
+    let east = land.Vec3(1.0, 0.0, 0.0);
+    let west = land.Vec3(-1.0, 0.0, 0.0);
+    let down = land.Vec3(0.0, -1.0, 0.0);
+    let limit = land.RayInterval(0.0f64, math.from_bits64(0x7ff0000000000000));
+    let start = land.Vec3(-2.0, 1.5, 0.5);
+    let some(near) = land.ray_terrain(cell, start, east, limit) else { return err("no near face"); };
+    let some(back) = land.ray_terrain(cell, land.Vec3(3.0, 1.5, 0.5), west, limit) else { return err("no far face"); };
+    if near.distance != 2.25 || near.surface.triangle != 0 || near.surface.point != land.Vec3(0.25, 1.5, 0.5) ||
+       back.distance != near.distance || back.surface.triangle != 1 || back.surface.point.x != 0.75 {
+        return err("first of two hits");
+    }
+    let brief = land.RayInterval(0.0f64, 2.249f64);
+    if is_some(land.ray_terrain(cell, start, east, brief)) ||
+       is_some(land.ray_terrain(cell, start, down, limit)) ||
+       is_none(land.ray_terrain(cell, start, east, land.RayInterval(0.0f64, 2.25f64))) {
+        return err("closed interval and parallel ray");
+    }
+    let some(top) = land.ray_terrain(cell, land.Vec3(0.5, 5.0, 0.5), down, limit) else { return err("vertical"); };
+    if top.distance != 3.0 || top.surface.normal != land.Vec3(-2.0 / 3.0, 1.0 / 3.0, -2.0 / 3.0) {
+        return err("vertex interpolation and normal");
+    }
+    let some(peak) = land.ray_terrain(cell, land.Vec3(-1.0, 2.0, 0.5), east, limit) else { return err("ridge"); };
+    if peak.surface != top.surface || peak.distance != 1.5 { return err("tangent"); }
+    let bad = land.TerrainCell(cell.min, cell.min, 0.0, 1.0, 0.0, 1.0);
+    let nan = math.from_bits(0x7fc00000);
+    if land.terrain_valid(bad) || is_some(land.terrain_surface(bad, 0.0f64, 0.0f64)) ||
+       is_some(land.clip_ray_axis(limit, 0.0, 1.0, 0.0, nan)) ||
+       is_some(land.ray_terrain(cell, start, land.Vec3(0.0, 0.0, 0.0), limit)) {
+        return err("invalid grid or ray");
+    }
+    return ok(());
+}

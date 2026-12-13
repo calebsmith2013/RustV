@@ -1,0 +1,298 @@
+// Sunskip. Leap through the rings, change the controller legend with P
+// or press R and choose any new jump button. No external art or audio.
+use lantern;
+use std math;
+
+struct Sea(lantern.Sprite sky, lantern.Sprite fish, lantern.Sprite hoop, lantern.Sprite front);
+struct Swim(Sea art, list<text> controls, int model, bool listening, int score,
+            f32 x, f32 y, f32 speed, f32 ring, bool passed, f32 time, f32 sparkle, f32 spray);
+
+fn point(f32 x, f32 y) -> lantern.Vec2 { return lantern.Vec2(x, y); }
+
+fn bay() -> result<lantern.Sprite> {
+    let f = lantern.frame(320, 180)?;
+    lantern.gradient(f, 0.0, 0.0, 320, 80, 0x288ac7, 0x93e4e0)?;
+    lantern.gradient(f, 0.0, 80.0, 320, 30, 0x93e4e0, 0xffecb1)?;
+    lantern.circle(f, 249.0, 52.0, 27.0, 0xffed97)?;
+    lantern.circle(f, 249.0, 52.0, 23.0, 0xfff7cc)?;
+
+    // Two banks of flat-bottomed clouds.
+    for i in 0..8 {
+        let x = math.from_int((i * 167 + 18) % 320);
+        let y = math.from_int((i * 31) % 53 + 27);
+        let r = math.from_int(5 + (i * 3) % 7);
+        let cream = 0xfff8da;
+        lantern.circle(f, x, y, r, cream)?;
+        lantern.circle(f, x + 11.0, y + 2.0, r * 0.78, cream)?;
+        lantern.circle(f, x - 9.0, y + 3.0, r * 0.7, cream)?;
+        lantern.rounded_rect(f, x - 25.0, y + 3.0, 50, 4, 2, cream)?;
+        lantern.line(f, x - 18.0, y + 7.0, x + 20.0, y + 7.0, 0xd1f4e5)?;
+    }
+    for i in 0..11 {
+        let x = math.from_int(i * 34);
+        let y = math.from_int(79 + (i * 17) % 26);
+        lantern.triangle(f, point(x - 44.0, 110.0), point(x, y), point(x + 44.0, 110.0), 0x67b5bc)?;
+        lantern.triangle(f, point(x - 44.0, 110.0), point(x, y), point(x - 6.0, 110.0), 0x92cdc0)?;
+    }
+    for i in 0..7 {
+        let x = math.from_int(i * 42 + 13);
+        let y = math.from_int(87 + i * 31 % 18);
+        lantern.triangle(f, point(x - 35.0, 110.0), point(x, y), point(x + 40.0, 110.0), 0x398495)?;
+        lantern.triangle(f, point(x - 35.0, 110.0), point(x, y), point(x - 5.0, 110.0), 0x50a591)?;
+    }
+    // White fishing cottages with tile roofs across the narrow channel.
+    for i in 0..14 {
+        let x = math.from_int(i * 9 + 169);
+        let y = math.from_int(99 + (i * 13 % 8));
+        lantern.rect(f, x, y, 8, 11, 0xffedb9)?;
+        lantern.rect(f, x + 5.0, y, 3, 11, 0xd69873)?;
+        lantern.rect(f, x - 1.0, y - 1.0, 10, 2, 0xc84d49)?;
+        lantern.rect(f, x + 2.0, y + 2.0, 2, 3, 0x45405e)?;
+    }
+    lantern.gradient(f, 0.0, 110.0, 320, 70, 0x3acfc1, 0x105785)?;
+    lantern.rect(f, 0.0, 110.0, 320, 2, 0xffebbf)?;
+    for i in 0..45 {
+        let x = math.from_int((i * 37) % 62 + 211);
+        let y = math.from_int(113 + (i * 13) % 27);
+        lantern.rect(f, x, y, 3 + i % 14, 1, 0xa0e7cb)?;
+    }
+    return ok(lantern.sprite(lantern.snapshot(f)?));
+}
+
+fn skipper() -> result<lantern.Sprite> {
+    // A tiny flying fish. The fins flap independently of the body.
+    let fish = lantern.pixel_art([
+        "........0000..........",
+        ".......012310000......",
+        "00....01111122310.....",
+        "010.00122333322210....",
+        "011012333333330321000.",
+        ".012233444333000333210",
+        "..0123444443300031000.",
+        ".01014444444444410....",
+        "010.0014444444100.....",
+        "00....000110000.......",
+        "........0110..........",
+        ".........00...........",
+    ], [0x1b315e, 0x356fa5, 0x3bcad2, 0x8ef5d7, 0xfff4d1])?;
+    return ok(lantern.sprite(fish));
+}
+
+fn ring_half() -> result<lantern.Sprite> {
+    // A slim hoop is drawn in two passes so the fish can pass through it.
+    let ring = lantern.pixel_art([
+        "000......",
+        "02100....",
+        "011210...",
+        ".011210..",
+        "..011210.",
+        "...01120.",
+        "...011210",
+        "....01120",
+        "....01120",
+        "....01120",
+        "....01120",
+        "....01120",
+        "....01120",
+        "....01120",
+        "...011210",
+        "...01120.",
+        "..011210.",
+        ".011210..",
+        "011210...",
+        "02100....",
+        "000......",
+    ], [0xa13d39, 0xff9026, 0xffed60])?;
+    return ok(lantern.sprite(ring));
+}
+
+fn glint(lantern.Frame page, f32 x, f32 y, f32 r) -> result<unit> {
+    lantern.line(page, x - r, y, x + r, y, 0xfffcaf)?;
+    lantern.line(page, x, y - r, x, y + r, 0xffffff)?;
+    return ok(());
+}
+
+fn caption(lantern.Frame page, text line, f32 y, int scale) -> result<unit> {
+    let mut style = lantern.typeface("pixel", scale);
+    style.width = 320;
+    style.align = "center";
+    style.shadow = some(0x153054);
+    return lantern.label(page, 0.0, y, line, 0xfff7d4, style);
+}
+
+fn swim(lantern.Frame page, Swim s) -> result<unit> {
+    let x = s.x;
+    let y = s.y;
+    let t = s.time;
+    // Spray and wake stay at water level during the jump.
+    for i in 0..10 {
+        let p = math.from_int(i);
+        let phase = t * 2.5 + p * 0.13;
+        let dx = phase - math.floor(phase);
+        let rise = if s.y < 128.0 { 0.15 } else { 1.0 };
+        let h = (rise + s.spray * 5.0) * (p + 5.0) * (dx - dx * dx) * 4.0;
+        lantern.circle(page, x - 11.0 - 44.0 * dx, 137.0 - h, 1.3 - dx, 0xe5ffdf)?;
+    }
+    lantern.rounded_rect(page, x - 23.0, 138.0, 39, 4, 2, 0x0f6688)?;
+    lantern.rect(page, x - 32.0, 141.0, 32, 1, 0x83eed6)?;
+    let bob = if s.y >= 128.0 { 1.5 * math.sin(8.0 * t) } else { 0.0 };
+    let flap = (math.sin(t * 21.0) + 1.0) * 3.0;
+    lantern.blit(page, s.art.fish, x - 22.0, y - 12.0 + bob, 44, 24)?;
+    // Coral sail fin and a pinpoint reflection in the eye.
+    let v = y + bob;
+    lantern.triangle(page, point(x - 4.0, v), point(x - 19.0, v + 2.0 - flap),
+                    point(x - 13.0, v + 8.0 - flap), 0x1b315e)?;
+    lantern.triangle(page, point(x - 6.0, v + 1.0), point(x - 16.0, v + 3.0 - flap),
+                    point(x - 13.0, v + 6.0 - flap), 0xff735b)?;
+    lantern.circle(page, x + 7.0, v - 1.0, 3.1, 0x142b52)?;
+    lantern.rect(page, x + 6.0, v - 3.0, 2, 2, 0xffffff)?;
+    lantern.rect(page, x + 5.0, v + 3.0, 4, 1, 0xff9075)?;
+    return ok(());
+}
+
+fn draw(lantern.Frame page, Swim s) -> result<unit> {
+    lantern.blit(page, s.art.sky, 0.0, 0.0, 320, 180)?;
+    for i in 0..40 {
+        let p = math.from_int(i);
+        let y = math.from_int(113 + i * 13 % 46);
+        let x = math.rem_euclid(p * 39.0 - s.time * (y - 91.0), 345.0) - 20.0;
+        let ink = if i % 2 == 0 { 0xaaf9da } else { 0x1a83a1 };
+        lantern.rect(page, x, y, i % 13 + 6, 1, ink)?;
+    }
+    let gate = s.ring;
+    if s.score < 5 {
+        lantern.blit(page, s.art.hoop, gate - 1.0, 47.0, 14, 42)?;
+        lantern.rounded_rect(page, gate - 8.0, 133.0, 16, 3, 1, 0x2897a1)?;
+    }
+    swim(page, s)?;
+    if s.score < 5 {
+        lantern.blit(page, s.art.front, gate - 13.0, 47.0, 14, 42)?;
+        glint(page, gate - 8.0, 52.0, 3.0 + 1.5 * math.sin(s.time * 9.0))?;
+        if gate - s.x > 22.0 && gate - s.x < 63.0 && s.y >= 128.0 {
+            lantern.rounded_rect(page, s.x - 17.0, 90.0, 34, 15, 6, 0xc74344)?;
+            lantern.text(page, s.x - 11.0, 94.0, 1, "JUMP", 0xfff5bc)?;
+            lantern.triangle(page, point(s.x - 4.0, 104.0), point(s.x + 4.0, 104.0),
+                            point(s.x, 109.0), 0xc74344)?;
+        }
+    }
+    if s.sparkle > 0.0 {
+        for i in 0..9 {
+            let a = math.from_int(i) * 0.698;
+            let d = 36.0 - s.sparkle * 55.0;
+            glint(page, s.x + d * math.cos(a), 68.0 + d * math.sin(a), 6.0 * s.sparkle)?;
+        }
+    }
+
+    // The prompt is generated from the very controls checked by update.
+    lantern.rounded_rect(page, 8.0, 8.0, 68, 17, 7, 0x183858)?;
+    glint(page, 18.0, 16.0, 4.0)?;
+    lantern.text(page, 27.0, 13.0, 1, "SUNSKIP", 0xffeb95)?;
+    lantern.rounded_rect(page, 238.0, 8.0, 74, 17, 7, 0x183858)?;
+    for i in 0..5 {
+        let x = 249.0 + 13.0 * math.from_int(i);
+        lantern.circle(page, x, 16.0, 4.3, if i < s.score { 0xffb137 } else { 0x597287 })?;
+        if i < s.score { glint(page, x, 16.0, 2.0)?; }
+    }
+    lantern.rounded_rect(page, 7.0, 157.0, 306, 17, 7, 0x183858)?;
+    if s.listening {
+        caption(page, "PRESS A NEW JUMP BUTTON   R TO RESET", 162.0, 1)?;
+    } else {
+        let models = ["standard", "ps5", "switchpro"];
+        let mut line = "JUMP  ";
+        text_append(line, lantern.action_prompt(s.controls, models[s.model])?);
+        lantern.text(page, 16.0, 162.0, 1, line, 0xfff7d4)?;
+        lantern.rect(page, 190.0, 161.0, 1, 9, 0x5a9bad)?;
+        lantern.text(page, 202.0, 162.0, 1, "R BIND", 0xffeb95)?;
+        lantern.rect(page, 253.0, 161.0, 1, 9, 0x5a9bad)?;
+        lantern.text(page, 265.0, 162.0, 1, "P PAD", 0xffeb95)?;
+    }
+    if s.score == 5 {
+        lantern.rounded_rect(page, 76.0, 44.0, 168, 47, 12, 0x183858)?;
+        caption(page, "HIGH FIVE!", 53.0, 2)?;
+        caption(page, "JUMP TO PLAY AGAIN", 76.0, 1)?;
+    }
+    return ok(());
+}
+
+fn start(Sea art, list<text> controls, int model) -> Swim {
+    return Swim(art, controls, model, false, 0, 72.0, 128.0, 0.0, 234.0, false, 0.0, 0.0, 0.0);
+}
+
+fn defaults() -> list<text> { return ["Space", "South", "Tap"]; }
+
+fn update(lantern.Frame page, lantern.Input event, Swim s) -> result<option<Swim>> {
+    if lantern.pressed(event, "Escape") { return ok(none()); }
+    let mut next = s;
+    if s.listening {
+        if let some(key) = lantern.first_pressed(event) {
+            if key == "R" {
+                next.controls = defaults();
+            } else if key != "P" {
+                next.controls = [key];
+            }
+            next.listening = false;
+        }
+    } else if lantern.pressed(event, "R") {
+        next.listening = true;
+    } else {
+        if lantern.pressed(event, "P") { next.model = (s.model + 1) % 3; }
+        let jump = lantern.action(event, s.controls)?;
+        let left = lantern.action(event, ["Left", "A", "DpadLeft"])?;
+        let right = lantern.action(event, ["Right", "D", "DpadRight"])?;
+        let dt = math.min(event.dt, 0.05);
+        next.time += dt;
+        next.sparkle = math.max(0.0, s.sparkle - dt);
+        next.spray = math.max(0.0, s.spray - dt);
+        if s.score == 5 {
+            next.y = math.min(128.0, s.y + 148.0 * dt);
+            if s.y < 128.0 && next.y >= 128.0 { next.spray = 0.4; }
+            if jump.pressed { next = start(s.art, s.controls, next.model); }
+        } else {
+            let dx = lantern.axis(left, right) * 105.0 * dt;
+            next.x = clamp(s.x + dx, 37.0, 158.0);
+
+            // At 90 pixels per second, jump about 45 pixels before a hoop.
+            if jump.pressed && s.y >= 128.0 {
+                next.speed = -250.0;
+                next.spray = 0.22;
+                if event.audio { lantern.tone(event, 493.88, 0.09, 0.13)?; }
+            }
+            next.y += next.speed * dt + 250.0 * dt * dt;
+            next.speed += 500.0 * dt;
+            if next.y >= 128.0 {
+                if s.y < 128.0 { next.spray = 0.32; }
+                next.y = 128.0;
+                next.speed = 0.0;
+            }
+            next.ring -= 90.0 * dt;
+            // A player can swim left faster than a hoop travels.
+            // Only the first crossing of each hoop can score.
+            let crossing = !s.passed && next.ring <= next.x;
+            if crossing { next.passed = true; }
+            if crossing && math.abs(next.y - 68.0) < 15.0 {
+                next.sparkle = 0.48;
+                next.score += 1;
+                if event.audio {
+                    let notes = [659.25, 739.99, 830.61, 987.77, 1318.51];
+                    lantern.tone(event, notes[s.score], 0.36, 0.23)?;
+                }
+                if next.score == 5 { print("High five!"); }
+            }
+            if next.ring < -14.0 {
+                next.ring += 336.0;
+                next.passed = false;
+            }
+        }
+    }
+    draw(page, next)?;
+    return ok(some(next));
+}
+
+fn main() -> result<unit> {
+    let mut window = lantern.window("Sunskip", 320, 180);
+    window.scale = 3;
+    window.audio = list_get(args(), 0) != some(path("--silent"));
+    let back = ring_half()?;
+    let art = Sea(bay()?, skipper()?, back, lantern.flip_sprite(back, true, false));
+    return lantern.run(window, start(art, defaults(), 0), update);
+}

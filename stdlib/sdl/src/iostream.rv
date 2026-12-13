@@ -1,0 +1,134 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// SDL's fixed and growable memory streams share this byte cursor. Use integers
+// even for empty streams. A seek must never create an out-of-range pointer.
+export fn sdl_io_seek(int length, int position, i64 offset, int origin) -> i64 {
+    if length > 0x7fffffffffffffff || position > length || origin > 2 { return -1i64; }
+    let start = if origin == 0 { 0 } else if origin == 1 { position } else { length };
+    let step = math.magnitude(offset);
+    if offset < 0i64 {
+        return if step >= start { 0i64 } else { math.i64_from_bits(start - step) };
+    }
+    if step >= length - start { return math.i64_from_bits(length); }
+    return math.i64_from_bits(start + step);
+}
+
+// Return the size of the backing allocation, not the file length. Grow in
+// whole chunks and leave room for a terminator even for an exact multiple.
+// The caller supplies its allocation ceiling so this also works on wasm32.
+export fn sdl_io_capacity(int capacity, int position, int size, int chunk, int limit) -> int {
+    if position > capacity || capacity > limit || size > limit - position { return 0; }
+    if size <= capacity - position { return capacity; }
+    let block = if chunk == 0 { 1024 } else { chunk };
+    let target = position + size;
+    // Appending a byte at a time still takes a linear amount of copying.
+    // Fall back to the smallest usable multiple near the allocation limit.
+    if capacity / 2 <= limit - capacity {
+        let preferred = capacity + capacity / 2;
+        if preferred > target {
+            let padding = block - preferred % block;
+            if padding <= limit - preferred { return preferred + padding; }
+        }
+    }
+    let extra = block - target % block;
+    if extra > limit - target { return 0; }
+    return target + extra;
+}
+
+// Status uses SDL_IOStatus values READY, ERROR, EOF. A short read returns
+// all available bytes with EOF. A short fixed write still commits its prefix.
+copy struct SdlIoResult(int position, int length, int count, int status);
+
+export fn sdl_io_read(native.Buffer dst, native.View source, int position) -> SdlIoResult {
+    let length = native.length(source);
+    if position > length { return SdlIoResult(position, length, 0, 1); }
+    let available = length - position;
+    let requested = native.capacity(dst);
+    let count = if requested > available { available } else { requested };
+    if !native.copy(dst, 0, source, position, count) { return SdlIoResult(position, length, 0, 1); }
+    return SdlIoResult(position + count, length, count, if count == requested { 0 } else { 2 });
+}
+
+export fn sdl_io_write(native.Buffer dst, int length, int position, native.View source,
+                       bool dynamic) -> SdlIoResult {
+    let capacity = native.capacity(dst);
+    if position > length || length > capacity { return SdlIoResult(position, length, 0, 1); }
+    let available = (if dynamic { capacity } else { length }) - position;
+    let requested = native.length(source);
+    if dynamic && requested > available { return SdlIoResult(position, length, 0, 1); }
+    let count = if requested > available { available } else { requested };
+    if !native.copy(dst, position, source, 0, count) { return SdlIoResult(position, length, 0, 1); }
+    let next = position + count;
+    return SdlIoResult(next, if next > length { next } else { length }, count,
+                       if count == requested { 0 } else { 1 });
+}
+
+// Signed and unsigned streams carry the same bits. The adapter zeroes its
+// scalar buffer before a read so a partial word keeps any bytes received.
+export fn sdl_io_integer(native.View bytes, bool big) -> int {
+    let swap = big == native.little_endian();
+    match native.length(bytes) {
+        1 { return native.u8(bytes, 0); }
+        2 {
+            let value = native.u16(bytes, 0);
+            return if swap { math.swap_bytes16(value) } else { value };
+        }
+        4 {
+            let value = native.u32(bytes, 0);
+            return if swap { math.swap_bytes32(value) } else { value };
+        }
+        8 {
+            let value = native.u64(bytes, 0);
+            return if swap { math.swap_bytes64(value) } else { value };
+        }
+        _ { return 0; }
+    }
+}
+
+export fn sdl_io_put(native.Buffer bytes, int value, bool big) -> bool {
+    let swap = big == native.little_endian();
+    match native.capacity(bytes) {
+        1 { return native.put_u8(bytes, 0, value); }
+        2 { return native.put_u16(bytes, 0, if swap { math.swap_bytes16(value) } else { value }); }
+        4 { return native.put_u32(bytes, 0, if swap { math.swap_bytes32(value) } else { value }); }
+        8 { return native.put_u64(bytes, 0, if swap { math.swap_bytes64(value) } else { value }); }
+        _ { return false; }
+    }
+}
+
+// The SDK accepts explicit byte orders on all targets. Keep a zero width for
+// unknown names and for a signed format used with an unsigned operation.
+copy struct SdlIoWord(int width, bool big);
+
+export fn sdl_io_word(native.View name, bool signed) -> SdlIoWord {
+    let size = native.length(name);
+    if size != 2 && size != 5 { return SdlIoWord(0, false); }
+    let prefix = if signed { 105 } else { 117 };
+    if native.u8(name, 0) != prefix { return SdlIoWord(0, false); }
+    if size == 2 { return SdlIoWord(if native.u8(name, 1) == 56 { 1 } else { 0 }, false); }
+    let order = native.slice(name, 3, 2);
+    let big = native.equal(order, b"be");
+    if !big && !native.equal(order, b"le") { return SdlIoWord(0, false); }
+    let width = native.slice(name, 1, 2);
+    if native.equal(width, b"16") { return SdlIoWord(2, big); }
+    if native.equal(width, b"32") { return SdlIoWord(4, big); }
+    if native.equal(width, b"64") { return SdlIoWord(8, big); }
+    return SdlIoWord(0, false);
+}
+
+// A value fits when this operation reproduces its original 64 bits. This
+// also turns a signed short word read from a file into a full RustV i64.
+export fn sdl_io_extend(int value, int width, bool signed) -> int {
+    if width == 8 { return value; }
+    if width != 1 && width != 2 && width != 4 { return 0; }
+    let mask = 0xffffffffffffffff >> (64 - width * 8);
+    let low = value & mask;
+    if signed && low > mask >> 1 { return low | (0xffffffffffffffff ^ mask); }
+    return low;
+}

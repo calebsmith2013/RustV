@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern;
+use std math;
+
+fn main() -> result<unit> {
+    let page = lantern.frame(197, 123)?;
+    let origin = lantern.center(page);
+    if origin.x != 98.5 || origin.y != 61.5 { return err("center"); }
+    lantern.clear(page, 0x050702);
+    let at = lantern.Vec2(14.0, 22.0);
+    let tile = lantern.frame(3, 2)?;
+    lantern.clear(tile, 0xa0d0bf);
+    let piece = lantern.freeze(tile)?;
+    lantern.clear(tile, 0xffffff);
+    if let ok(_) = lantern.stamp(page, piece, 0.0, 0.0, 0) { return err("zero zoom"); }
+    if let ok(_) = lantern.stamp(page, piece, 0.0, 0.0, ~0) { return err("huge zoom"); }
+    lantern.stamp(page, piece, 1.0, 2.0, 3)?;
+    if lantern.pixel(page, 9, 7) != some(0xa0d0bfff) ||
+       lantern.pixel(page, 10, 7) != some(0x050702ff) { return err("frozen sprite"); }
+    if let ok(_) = lantern.star(page, at, 2, 3.0, 0.0, 0) { return err("tips"); }
+    if let ok(_) = lantern.polygon(page, at, 129, 1.0, 0.0, 0) { return err("sides"); }
+    if let ok(_) = lantern.star(page, at, ~0, 1.0, 0.0, 0) { return err("count"); }
+    if let ok(_) = lantern.polygon(page, at, 3, 4097.0, 0.0, 0) { return err("radius"); }
+    let inf = math.from_bits(0x7f800000);
+    if let ok(_) = lantern.polygon(page, at, 3, 4.0, inf, 0) { return err("angle"); }
+    let invalid = [at, lantern.Vec2(16.0, 14.0), lantern.Vec2(32.0, inf)];
+    if let ok(_) = lantern.stroke(page, invalid, true, 0) { return err("invalid stroke"); }
+    if let ok(_) = lantern.fill_polygon(page, invalid, 0) { return err("invalid outline"); }
+    if let ok(_) = lantern.fill_polygon(page, [at; 129], 0) { return err("too many points"); }
+    if let ok(_) = lantern.fill_polygon(page, [at; 2], 0) { return err("too few points"); }
+    if lantern.pixel(page, 14, 22) != some(0x050702ff) { return err("partial draw"); }
+
+    lantern.backdrop(page, 0x182543, 0x664584)?;
+    let points = [
+        lantern.Vec2(-4.0, 4.5), lantern.Vec2(40.0, 30.25),
+        lantern.Vec2(79.0, 3.0), lantern.Vec2(2.0, 75.0),
+    ];
+    lantern.fill_polygon(page, points, 0xe93b7c)?;
+    lantern.stroke(page, points, true, 0xffc247)?;
+    lantern.star(page, origin, 5, 23.25, -0.7, 0xfff3b2)?;
+    if lantern.pixel(page, 98, 61) != some(0xfff3b2ff) { return err("star"); }
+    for i in 0..16 {
+        let angle = math.from_int(i) * math.pi() * 0.125;
+        let spot = lantern.orbit(origin, 62.0, angle);
+        lantern.polygon(page, spot, 3 + i, 11.25, angle, 0x4fc6c8)?;
+        lantern.star(page, spot, 3 + i, 9.0, -angle, 0x16405f)?;
+    }
+    lantern.caption(page, 86.0, 1, "Star light", 0xfff5c7)?;
+    return ok(());
+}

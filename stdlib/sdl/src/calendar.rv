@@ -1,0 +1,114 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use std math;
+
+// Gregorian civil dates. The March-based eras follow Howard Hinnant's
+// public-domain algorithms, also used by SDL. Widen before adjusting the
+// year so that January of INT_MIN is as well-defined as January of 1970.
+copy struct SdlDay(i64 days, i64 weekday, i64 ordinal, i64 length);
+copy struct SdlDateTime(i64 year, i64 month, i64 day, i64 hour, i64 minute,
+                        i64 second, i64 nanosecond, i64 offset);
+copy struct SdlStamp(i64 nanos, int error);
+copy struct SdlSecond(i64 seconds, i64 fraction);
+
+fn calendar_leap(i64 year) -> bool {
+    return year % 4i64 == 0i64 && (year % 100i64 != 0i64 || year % 400i64 == 0i64);
+}
+
+export fn sdl_month_days(i64 year, i64 month) -> i64 {
+    if month < 1i64 || month > 12i64 { return 0i64; }
+    if month == 2i64 {
+        if calendar_leap(year) { return 29i64; }
+        return 28i64;
+    }
+    if month == 4i64 || month == 6i64 || month == 9i64 || month == 11i64 { return 30i64; }
+    return 31i64;
+}
+
+export fn sdl_civil_day(i64 year, i64 month, i64 day) -> SdlDay {
+    let length = sdl_month_days(year, month);
+    if year < -2147483648i64 || year > 2147483647i64 || day < 1i64 || day > length {
+        return SdlDay(0i64, -1i64, -1i64, length);
+    }
+    let y = if month <= 2i64 { year - 1i64 } else { year };
+    let m = if month <= 2i64 { month + 9i64 } else { month - 3i64 };
+    let era = if y < 0i64 { (y - 399i64) / 400i64 } else { y / 400i64 };
+    let within = y - era * 400i64;
+    let march = (153i64 * m + 2i64) / 5i64 + day - 1i64;
+    let days = era * 146097i64 + within * 365i64 + within / 4i64 -
+               within / 100i64 + march - 719468i64;
+    let weekday = ((days + 4i64) % 7i64 + 7i64) % 7i64;
+    let ordinal = if month <= 2i64 { march - 306i64 }
+                  else if calendar_leap(year) { march + 60i64 } else { march + 59i64 };
+    return SdlDay(days, weekday, ordinal, length);
+}
+
+// Error codes name the invalid field in declaration order. Code 8 is a
+// representable date outside signed nanosecond range. No intermediate
+// product can overflow, even when the seconds alone would underflow.
+export fn sdl_timestamp(SdlDateTime dt) -> SdlStamp {
+    let date = sdl_civil_day(dt.year, dt.month, dt.day);
+    if date.length == 0i64 { return SdlStamp(0i64, 1); }
+    if dt.day < 1i64 || dt.day > date.length { return SdlStamp(0i64, 2); }
+    if dt.hour < 0i64 || dt.hour > 23i64 { return SdlStamp(0i64, 3); }
+    if dt.minute < 0i64 || dt.minute > 59i64 { return SdlStamp(0i64, 4); }
+    if dt.second < 0i64 || dt.second > 60i64 { return SdlStamp(0i64, 5); }
+    let ns = dt.nanosecond;
+    if ns < 0i64 || ns >= 1000000000i64 { return SdlStamp(0i64, 6); }
+    if dt.offset < -2147483648i64 || dt.offset > 2147483647i64 || date.ordinal < 0i64 {
+        return SdlStamp(0i64, 7);
+    }
+    let time = date.days * 86400i64 + dt.hour * 3600i64 +
+               dt.minute * 60i64 + dt.second - dt.offset;
+    if time < -9223372037i64 || (time == -9223372037i64 && ns < 145224192i64) {
+        return SdlStamp(-9223372036854775808i64, 8);
+    }
+    if time > 9223372036i64 || (time == 9223372036i64 && ns > 854775807i64) {
+        return SdlStamp(9223372036854775807i64, 8);
+    }
+    if time < 0i64 {
+        return SdlStamp((time + 1i64) * 1000000000i64 + (ns - 1000000000i64), 0);
+    }
+    return SdlStamp(time * 1000000000i64 + ns, 0);
+}
+
+// SDL_DateTime requires a nonnegative fraction, including before 1970.
+export fn sdl_split_second(i64 nanos) -> SdlSecond {
+    let seconds = nanos / 1000000000i64;
+    let fraction = nanos % 1000000000i64;
+    if fraction < 0i64 { return SdlSecond(seconds - 1i64, fraction + 1000000000i64); }
+    return SdlSecond(seconds, fraction);
+}
+
+// The complete SDL_Time range is within 106752 days of the Unix epoch.
+// Offset the quotient into a positive era before dividing into 400 years.
+export fn sdl_utc(i64 nanos) -> SdlDateTime {
+    let split = sdl_split_second(nanos);
+    let seconds = split.seconds + 719468i64 * 86400i64;
+    let clock = seconds % 86400i64;
+    let days = seconds / 86400i64;
+    let era = days / 146097i64;
+    let rest = days % 146097i64;
+    let y = (rest - rest / 1460i64 + rest / 36524i64 - rest / 146096i64) / 365i64;
+    let march = rest - (365i64 * y + y / 4i64 - y / 100i64);
+    let m = (5i64 * march + 2i64) / 153i64;
+    let day = march - (153i64 * m + 2i64) / 5i64 + 1i64;
+    let month = if m < 10i64 { m + 3i64 } else { m - 9i64 };
+    let year = era * 400i64 + y + (if month <= 2i64 { 1i64 } else { 0i64 });
+    return SdlDateTime(year, month, day, clock / 3600i64, clock / 60i64 % 60i64,
+                       clock % 60i64, split.fraction, 0i64);
+}
+
+// FILETIME uses units of 100 nanoseconds since the start of 1601.
+export fn sdl_to_filetime(i64 nanos) -> int {
+    return math.i64_bits(nanos / 100i64 + 116444736000000000i64);
+}
+
+export fn sdl_from_filetime(int ticks) -> i64 {
+    if ticks < 24211015631452242 { return -9223372036854775800i64; }
+    if ticks > 208678456368547758 { return 9223372036854775800i64; }
+    return (math.i64_from_bits(ticks) - 116444736000000000i64) * 100i64;
+}

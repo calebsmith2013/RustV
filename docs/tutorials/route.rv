@@ -1,0 +1,13 @@
+fn route(bool closed, option<text> detour, int distance) -> text {
+    return if closed { "wait" }
+        else if let some(turn) = detour { turn }
+        else if distance > 80 { "ride" }
+        else { "walk" };
+}
+
+fn main() {
+    print(route(true, some("left"), 120));
+    print(route(false, some("right"), 120));
+    print(route(false, none(), 95));
+    print(route(false, none(), 40));
+}

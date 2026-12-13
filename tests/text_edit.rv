@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as t;
+
+fn main() -> result<unit> {
+    // A combining accent deliberately occupies a separate scalar position.
+    let title = "A雪🌙é";
+    let letters = ["A", "雪", "🌙", "e", "́"];
+    let offsets = [0, 1, 4, 8, 9, 11];
+    for i, byte in offsets {
+        if t.char_offset(title, i) != some(byte) || t.char_index(title, byte) != some(i) ||
+           t.char_at(title, i) != list_get(letters, i) { return err(f"boundary {i}"); }
+        let some(parts) = t.split_at_char(title, i) else { return err("split"); };
+        if parts.first != t.take_chars(title, i) || parts.second != t.drop_chars(title, i) ||
+           f"{parts.first}{parts.second}" != title { return err(f"pieces {i}"); }
+        for j, end in offsets {
+            if j < i {
+                if t.slice_chars(title, i, j) != none() || t.replace_chars(title, i, j, "*") != none() {
+                    return err("reversed range");
+                }
+            } else if t.slice_chars(title, i, j) != some(title[byte..end]) ||
+                     t.replace_chars(title, i, j, "☀️") != some(f"{title[..byte]}☀️{title[end..]}") {
+                return err(f"range {i}..{j}");
+            }
+        }
+    }
+    for bad in [2, 3, 5, 6, 7, 10, 12, ~0] {
+        if t.char_index(title, bad) != none() { return err(f"invalid byte {bad}"); }
+    }
+    for bad in [6, 4294967296, ~0] {
+        if t.take_chars(title, bad) != title || t.drop_chars(title, bad) != "" ||
+           t.char_at(title, bad) != none() || t.split_at_char(title, bad) != none() ||
+           t.slice_chars(title, bad, bad) != none() || t.replace_chars(title, 0, bad, "") != none() ||
+           t.ellipsize(title, bad, "...") != title { return err(f"invalid index {bad}"); }
+    }
+    if t.replace_chars("", 0, 0, title) != some(title) || t.slice_chars("", 0, 0) != some("") ||
+       t.char_index("", 0) != some(0) || t.char_at("", 0) != none() ||
+       t.replace_chars(title, 0, 5, "") != some("") { return err("empty"); }
+    if t.ellipsize(title, 4, "…") != "A雪🌙…" || t.ellipsize(title, 3, "") != "A雪🌙" ||
+       t.ellipsize(title, 5, "...") != title || t.ellipsize(title, 1, "🌷🌲") != "🌷" ||
+       t.ellipsize(title, 0, "...") != "" { return err("label"); }
+    let control = option_unwrap_or(t.from_codepoint(133), "");
+    if t.has_control(title) || !t.has_control(control) || !t.has_control_except("a\tb", "\n") ||
+       t.has_control_except(f"{control}\n", f"{control}\n") ||
+       t.has_control_except(f"{control}\n\n", f"🌷allowed\n{control}") ||
+       !t.has_control_except("\t", f"🌷allowed\n{control}") { return err("controls"); }
+    if t.truncate_utf8(title, 7) != "A雪" || t.truncate_utf8(title, ~0) != title ||
+       t.char_windows(title, 2, 2) != ["A雪", "雪🌙"] ||
+       t.char_windows(title, 2, ~0) != ["A雪", "雪🌙", "🌙e", "é"] ||
+       list_len(t.char_windows(title, ~0, ~0)) != 0 ||
+       list_len(t.char_windows(title, 0, ~0)) != 0 ||
+       list_len(t.char_windows(title, 1, 0)) != 0 { return err("previews"); }
+    if t.contains_any("A", [0x100000041, 0xd800, ~0]) ||
+       !t.contains_any(title, [~0, 0x110000, 1, 2, 3, 0x1f319]) ||
+       t.contains_any("A", [0x100000041, 0xd800, ~0, 0, 42]) { return err("scalar search"); }
+    if t.alphanumeric("🌙東京-42") != "東京42" || t.alnum_count("🌙東京-42") != 4 ||
+       !t.portable_name("東京-42.rv") || t.portable_name("..") || t.portable_name("two words") ||
+       t.identifier_words("HTTPServer2_東") != ["http", "server2", "東"] ||
+       t.strip_extension("data.old.rv") != "data.old" || t.strip_extension(".env") != "" ||
+       t.trim_end_slashes("日///") != "日" { return err("identifiers"); }
+    let separators = "0123456789~!?_─┼🌙";
+    if t.trim_ascii_identifier("(🌙x🌙)", separators) != "🌙x🌙" ||
+       t.split_delimiters("a🌙b　x", separators) != ["a", "🌙", "b", "　", "x"] ||
+       t.clean_lines(" a\r\n \n\nb\0c\x0cd \t", 1) != "a\n\nb c\nd" ||
+       t.debug_literal("\t雪\n") != "\"\\t雪\\n\"" { return err("clean text"); }
+    print("text edits");
+    return ok(());
+}

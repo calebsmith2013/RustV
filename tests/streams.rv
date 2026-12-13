@@ -1,0 +1,59 @@
+use std cli;
+use std encoding;
+use std io;
+use std regex;
+use std text;
+
+fn main() -> result<unit> {
+    let opt = cli.summary(cli.alias(cli.flag("fixed", "F", "longer"), "literal", "s"), "shorter");
+    let spec = cli.help_template(cli.command("swap", "", "", [opt]), "{name}\n{all-args}");
+    for option in ["--literal", "-s", "-F", "--fixed"] {
+        let ok(flags) = cli.parse(spec, [path(option)]) else { return err("alias"); };
+        if !cli.has(flags, "fixed") { return err("alias lookup"); }
+    }
+    let err(short) = cli.parse(spec, [path("-h")]) else { return err("summary"); };
+    let err(long) = cli.parse(spec, [path("--help")]) else { return err("help"); };
+    if !text_contains(short.message, "shorter") || !text_contains(long.message, "longer") {
+        return err("help text");
+    }
+
+    let file = args()[0];
+    let link = args()[1];
+    let other = args()[2];
+    if let ok(unexpected) = io.stage(link) { return err("replaced symlink"); }
+    let scratch = io.stage(other)?;
+    io.write(scratch, b"uncommitted")?;
+    io.discard(scratch)?;
+    if let ok(unexpected) = io.commit(scratch) { return err("committed discarded output"); }
+
+    let abc = regex.compile("(a)(bc)")?;
+    if regex.replace(abc, "abcabc", "$2$1", 1, false) != "bcaabc" { return err("captures"); }
+    if regex.replace(abc, "abc", "$0", 0, true) != "$0" { return err("literal"); }
+    let pat = regex.compile_bytes(regex.escape("A."), true, false, false)?;
+    if regex.replace_bytes(pat, hex"61ff412e", b"x", 0, false) != hex"61ff78" {
+        return err("binary replace");
+    }
+    let failed = io.stage(file)?;
+    io.write(failed, b"incomplete")?;
+    if let ok(count) = regex.replace_records(pat, io.open(file)?, failed, 256, b"#", 0, true) {
+        return err("accepted invalid delimiter");
+    }
+    if let ok(unexpected) = io.commit(failed) { return err("committed partial output"); }
+
+    let cursor = io.open(file)?;
+    let writer = io.stage(file)?;
+    let alias = writer;
+    let records = regex.replace_records(pat, cursor, writer, 0, b"#", 1, true)?;
+    if records != 3 { return err("record count"); }
+    io.write(alias, b"!")?;
+    if io.read_all(io.open(file)?, 100)? != hex"612e612e0000ff412e00" { return err("early publish"); }
+    io.commit(writer)?;
+    if let ok(unexpected) = io.write(alias, b"extra") { return err("write after commit"); }
+    if let ok(unexpected) = io.commit(alias) { return err("commit twice"); }
+    if text.from_codepoint(0xd800) != none() || text.from_codepoint(0x110000) != none()
+        || text.codepoint("ab") != none() || text.codepoint("雪") != some(0x96ea)
+        || text.from_codepoint(0x96ea) != some("雪") { return err("Unicode scalars"); }
+    if text.parse_radix("ff", 16) != some(255) || text.parse_radix("1", 1) != none()
+        || text.parse_radix("0", 37) != none() { return err("radix"); }
+    return ok(());
+}

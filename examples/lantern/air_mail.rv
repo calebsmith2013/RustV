@@ -1,0 +1,296 @@
+// Air Mail. Deliver the three letters in any order.
+// A plane and a windmill use the same RustV-SDL rotation code.
+use lantern;
+use std math;
+
+struct Chart(lantern.Sprite sea, lantern.Sprite plane, lantern.Sprite rotor);
+struct Route(Chart chart, lantern.Vec2 at, lantern.Vec2 target, f32 heading,
+             int delivered, int count, f32 time, f32 distance);
+
+fn point(f32 x, f32 y) -> lantern.Vec2 { return lantern.Vec2(x, y); }
+
+fn destinations() -> list<lantern.Vec2> {
+    return [point(53.0, 74.0), point(183.0, 41.0), point(252.0, 120.0)];
+}
+
+// The nose points right, the zero direction of atan2.
+fn aircraft() -> result<lantern.Sprite> {
+    let body = lantern.pixel_art([
+        ".........................",
+        "............00000........",
+        "...........0333420.......",
+        "...........0111130.......",
+        "..........03333320.......",
+        ".........033333320.......",
+        ".........011111120.......",
+        "...000..0333333420...0...",
+        "..031100333333420...010..",
+        "..0311000000000000..010..",
+        "..001111111333333300010..",
+        ".0321333311556333340000..",
+        ".0422444420550444440000..",
+        "..002222222444444400010..",
+        "..0311000000000000..010..",
+        "..031100333333420...010..",
+        "...000..0333333420...0...",
+        ".........011111120.......",
+        ".........033333320.......",
+        "..........03333320.......",
+        "...........0111130.......",
+        "...........0444420.......",
+        "............00000........",
+        ".........................",
+        ".........................",
+    ], [0x1a334c, 0xfff8de, 0xd6ccb7, 0xff6844, 0xb52e36, 0x28739a, 0xb0fff7])?;
+    return ok(lantern.sprite(body));
+}
+
+fn rotor() -> result<lantern.Sprite> {
+    let blade = lantern.frame(29, 29)?;
+    lantern.transparent(blade);
+    let bar = lantern.sprite(lantern.pixel_art([
+        ".............................",
+        ".............................",
+        "..............00000000000000.",
+        "..............00011111111120.",
+        ".................00000000000.",
+    ], [0x803d39, 0xfff6cd, 0xff9354])?);
+    for i in 0..4 {
+        lantern.draw_rotated(blade, bar, point(14.0, 14.0), math.from_int(i) * 90.0, "nearest")?;
+    }
+    return ok(lantern.sprite(lantern.snapshot(blade)?));
+}
+
+fn hill(lantern.Frame f, f32 x, f32 y, f32 r, int color) -> result<unit> {
+    lantern.circle(f, x, y, r, color)?;
+    lantern.circle(f, x - 21.0, y + 4.0, r * 0.79, color)?;
+    lantern.circle(f, x + 19.0, y - 3.0, r * 0.89, color)?;
+    return lantern.circle(f, x + 32.0, y + 4.0, r * 0.55, color);
+}
+
+fn island(lantern.Frame f, f32 x, f32 y) -> result<unit> {
+    hill(f, x, y + 3.0, 28.0, 0x32b8b8)?;
+    hill(f, x, y + 2.0, 24.5, 0x7de2cd)?;
+    hill(f, x, y + 2.0, 22.0, 0xe2ffdb)?;
+    hill(f, x, y + 2.0, 20.0, 0xe4a162)?;
+    hill(f, x, y, 20.0, 0xffe2a0)?;
+    hill(f, x, y - 2.0, 15.0, 0x468d6b)?;
+    hill(f, x, y - 4.0, 14.0, 0x90c955)?;
+    hill(f, x - 2.0, y - 6.0, 10.0, 0xbce260)?;
+    for i in 0..13 {
+        let u = x - 27.0 + math.from_int((i * 31) % 58);
+        let v = y - 6.0 + math.from_int((i * 13) % 9);
+        lantern.rect(f, u, v, 2, 1, 0xffed97)?;
+    }
+    lantern.rect(f, x + 8.0, y + 9.0, 6, 17, 0x7d5046)?;
+    for i in 0..6 {
+        lantern.rect(f, x + 7.0, y + 9.0 + math.from_int(i * 3), 8, 2, 0xe5955e)?;
+    }
+    return ok(());
+}
+
+fn tree(lantern.Frame f, f32 x, f32 y) -> result<unit> {
+    lantern.rounded_rect(f, x - 2.0, y - 2.0, 9, 4, 2, 0x498b60)?;
+    lantern.rect(f, x - 1.0, y - 5.0, 2, 6, 0x774239)?;
+    lantern.circle(f, x, y - 8.0, 6.0, 0x136b5d)?;
+    lantern.circle(f, x - 1.0, y - 10.0, 5.0, 0x229160)?;
+    return lantern.circle(f, x - 2.0, y - 12.0, 3.0, 0x72c952);
+}
+
+fn house(lantern.Frame f, f32 x, f32 y, int roof) -> result<unit> {
+    lantern.rect(f, x - 6.0, y - 9.0, 13, 10, 0xfff2c7)?;
+    lantern.rect(f, x + 3.0, y - 10.0, 4, 11, 0xf1b477)?;
+    lantern.rect(f, x - 3.0, y - 5.0, 3, 6, 0x753f41)?;
+    lantern.rect(f, x + 2.0, y - 6.0, 2, 3, 0x264560)?;
+    lantern.triangle(f, point(x - 9.0, y - 8.0), point(x, y - 17.0),
+                     point(x + 10.0, y - 8.0), roof)?;
+    return lantern.line(f, x - 8.0, y - 8.0, x + 8.0, y - 8.0, 0x873f40);
+}
+
+fn map() -> result<lantern.Sprite> {
+    let sea = lantern.frame(320, 180)?;
+    lantern.gradient(sea, 0.0, 0.0, 320, 180, 0x218fc1, 0x096a99)?;
+    for i in 0..212 {
+        let x = math.from_int(i * 137 % 321);
+        let y = math.from_int((i * i * 37 + 41 * i + 9) % 181);
+        let foam = if i % 4 == 0 { 0x88deda } else { 0x33a7c1 };
+        lantern.rect(sea, x, y, 2 + i % 7, 1, foam)?;
+    }
+    // A few small reefs along the edge of the map.
+    for p in [point(10.0, 144.0), point(299.0, 54.0), point(155.0, 143.0)] {
+        lantern.circle(sea, p.x, p.y, 11.0, 0x2ab5b4)?;
+        lantern.circle(sea, p.x - 9.0, p.y + 3.0, 7.0, 0x2ab5b4)?;
+        lantern.circle(sea, p.x, p.y, 6.0, 0xffe2a0)?;
+        tree(sea, p.x, p.y)?;
+    }
+    for p in destinations() {
+        island(sea, p.x, p.y + 10.0)?;
+        tree(sea, p.x - 21.0, p.y + 14.0)?;
+        tree(sea, p.x + 24.0, p.y + 14.0)?;
+    }
+    // Mill, striped lighthouse, then two cottages on the last island.
+    house(sea, 66.0, 94.0, 0xf95940)?;
+    lantern.rect(sea, 61.0, 74.0, 10, 15, 0xfff2c7)?;
+    lantern.triangle(sea, point(58.0, 75.0), point(66.0, 67.0),
+                     point(74.0, 75.0), 0xd84034)?;
+    lantern.rect(sea, 193.0, 30.0, 10, 29, 0xffefd0)?;
+    for y in [33.0, 44.0] { lantern.rect(sea, 193.0, y, 10, 5, 0xef5940)?; }
+    lantern.rect(sea, 191.0, 29.0, 14, 3, 0x203558)?;
+    lantern.rect(sea, 194.0, 24.0, 8, 5, 0xffdf60)?;
+    lantern.triangle(sea, point(191.0, 24.0), point(198.0, 18.0),
+                     point(205.0, 24.0), 0xac3b3b)?;
+    house(sea, 176.0, 58.0, 0x306d8a)?;
+    house(sea, 261.0, 133.0, 0xe4533c)?;
+    house(sea, 246.0, 139.0, 0x3a70aa)?;
+    return ok(lantern.sprite(lantern.snapshot(sea)?));
+}
+
+fn sailboat(lantern.Frame f, f32 x, f32 y) -> result<unit> {
+    lantern.rect(f, x - 15.0, y, 25, 1, 0x83ebdc)?;
+    lantern.rect(f, x - 10.0, y + 2.0, 12, 1, 0x43c6ca)?;
+    lantern.rect(f, x - 6.0, y - 2.0, 13, 2, 0x923f47)?;
+    lantern.triangle(f, point(x, y - 16.0), point(x, y - 3.0),
+                     point(x - 7.0, y - 3.0), 0xfff6ce)?;
+    lantern.triangle(f, point(x + 1.0, y - 12.0), point(x + 1.0, y - 3.0),
+                     point(x + 7.0, y - 3.0), 0xff9348)?;
+    return ok(());
+}
+
+fn envelope(lantern.Frame f, f32 x, f32 y, bool delivered) -> result<unit> {
+    let ink = if delivered { 0x157462 } else { 0xe44939 };
+    lantern.triangle(f, point(x - 4.0, y + 6.0), point(x + 4.0, y + 6.0),
+                     point(x, y + 13.0), ink)?;
+    lantern.rounded_rect(f, x - 11.0, y - 9.0, 23, 18, 4, 0x193956)?;
+    lantern.rounded_rect(f, x - 11.0, y - 10.0, 23, 18, 4, 0xfff6cf)?;
+    if delivered {
+        lantern.line(f, x - 5.0, y - 1.0, x - 2.0, y + 2.0, ink)?;
+        lantern.line(f, x - 2.0, y + 2.0, x + 5.0, y - 5.0, ink)?;
+        lantern.line(f, x - 5.0, y, x - 2.0, y + 3.0, ink)?;
+        lantern.line(f, x - 2.0, y + 3.0, x + 5.0, y - 4.0, ink)?;
+    } else {
+        lantern.rect(f, x - 7.0, y - 6.0, 15, 10, ink)?;
+        lantern.line(f, x - 7.0, y - 6.0, x, y, 0xfff6cf)?;
+        lantern.line(f, x + 7.0, y - 6.0, x, y, 0xfff6cf)?;
+    }
+    return ok(());
+}
+
+fn ribbon(lantern.Frame f, text message) -> result<unit> {
+    let size = lantern.measure(message, 1)?;
+    let left = math.round(160.0 - size.x * 0.5);
+    lantern.rounded_rect(f, left - 10.0, 156.0, math.saturating_int(size.x) + 20, 17, 5, 0x173354)?;
+    return lantern.text(f, left, 161.0, 1, message, 0xfff1c6);
+}
+
+fn draw(lantern.Frame f, Route r) -> result<unit> {
+    lantern.blit(f, r.chart.sea, 0.0, 0.0, 320, 180)?;
+    for i in 0..12 {
+        let x = math.from_int((i * 117 + 98) % 320);
+        let y = math.from_int((i * 49 + 35) % 180);
+        let pulse = math.sin(r.time * 3.0 + math.from_int(i) * 4.0);
+        if pulse > 0.0 {
+            lantern.line(f, x - pulse * 2.0, y, x + pulse * 2.0, y, 0xbdfff5)?;
+            lantern.line(f, x, y - pulse * 3.0, x, y + pulse * 3.0, 0xbdfff5)?;
+        }
+    }
+    sailboat(f, 83.0 + math.round(math.sin(r.time * 0.35) * 30.0), 142.0)?;
+    sailboat(f, 252.0 + math.round(math.sin(r.time * 0.23) * 22.0), 79.0)?;
+    lantern.draw_rotated(f, r.chart.rotor, point(66.0, 77.0), r.time * 45.0, "nearest")?;
+    lantern.circle(f, 66.0, 77.0, 2.0, 0xe45639)?;
+    for i, p in destinations() {
+        let done = r.delivered & (1 << i) != 0;
+        let bob = if done { 0.0 } else { math.round(2.0 * math.sin(r.time * 3.8 + math.from_int(i))) };
+        envelope(f, p.x - 6.0, p.y - 10.0 + bob, done)?;
+    }
+    let remaining = lantern.distance(r.at, r.target);
+    if r.count < 3 && remaining > 6.0 {
+        for i in 1..10 {
+            let q = lantern.move_toward(r.at, r.target, math.from_int(i) * remaining / 10.0);
+            lantern.circle(f, q.x, q.y, 1.0, 0xffeca6)?;
+        }
+        lantern.circle(f, r.target.x, r.target.y, 3.0, 0xfff5cb)?;
+        lantern.circle(f, r.target.x, r.target.y, 1.8, 0xef533a)?;
+    }
+
+    // Use the original pixels on every frame. Rotating the last result would
+    // blur the wings and grow the bounding box on each turn.
+    lantern.rounded_rect(f, r.at.x - 3.0, r.at.y + 10.0, 15, 6, 3, 0x145e7b)?;
+    lantern.draw_rotated(f, r.chart.plane, r.at, r.heading, "nearest")?;
+    lantern.rounded_rect(f, 7.0, 6.0, 118, 23, 5, 0x214360)?;
+    lantern.rounded_rect(f, 7.0, 5.0, 118, 22, 5, 0xfff2ce)?;
+    lantern.text(f, 13.0, 9.0, 2, "AIR", 0xc83e31)?;
+    lantern.text(f, 53.0, 9.0, 2, "MAIL", 0x203d64)?;
+    for i in 0..4 {
+        let x = 104.0 + math.from_int(i) * 5.0;
+        lantern.line(f, x, 23.0, x + 3.0, 9.0, if i % 2 == 0 { 0xd95038 } else { 0x1f5788 })?;
+    }
+    lantern.rounded_rect(f, 259.0, 6.0, 54, 21, 5, 0x173354)?;
+    lantern.text(f, 268.0, 13.0, 1, text_join([int_text(r.count), " OF 3"], ""), 0xfff1ce)?;
+    if r.count == 3 {
+        lantern.rounded_rect(f, 69.0, 64.0, 182, 51, 7, 0x1b3e5f)?;
+        lantern.rounded_rect(f, 69.0, 61.0, 182, 51, 7, 0xfff2ce)?;
+        lantern.text(f, 101.0, 71.0, 2, "DELIVERED!", 0xc84030)?;
+        let km = int_text(math.saturating_int(math.round(r.distance)));
+        let rank = if r.distance < 310.0 { "EXPRESS" } else { "AIRMAIL" };
+        lantern.text(f, 113.0, 94.0, 1, text_join([rank, "   ", km, " KM"], ""), 0x203d64)?;
+        ribbon(f, "TAP OR SPACE TO FLY AGAIN")?;
+    } else if r.distance < 1.0 {
+        ribbon(f, "TAP THE LETTERS OR FLY WITH ARROWS")?;
+    }
+    return ok(());
+}
+
+fn start(Chart chart) -> Route {
+    let first = point(134.0, 100.0);
+    return Route(chart, first, first, -22.0, 0, 0, 0.0, 0.0);
+}
+
+fn fly(lantern.Frame f, lantern.Input event, Route state) -> result<option<Route>> {
+    let mut r = state;
+    if lantern.pressed(event, "Escape") { return ok(none()); }
+    let dt = math.min(event.dt, 0.05);
+    r.time = r.time + dt;
+    if lantern.pressed(event, "R") || (r.count == 3 && lantern.action(event, ["Space", "South", "Tap"])?.pressed) {
+        r = start(r.chart);
+    } else if r.count < 3 {
+        let stick = lantern.movement(event);
+        if event.left || event.left_pressed {
+            r.target = point(clamp(event.mouse_x, 12.0, 307.0), clamp(event.mouse_y, 12.0, 167.0));
+            // The marker floats just above the landing point. Include its corners.
+            for p in destinations() {
+                if math.abs(p.x - 6.0 - event.mouse_x) < 13.0 &&
+                   math.abs(p.y - 10.0 - event.mouse_y) < 13.0 {
+                    r.target = p;
+                }
+            }
+        } else if stick.x != 0.0 || stick.y != 0.0 {
+            let next = lantern.add(r.at, lantern.scale(stick, 100.0 * dt));
+            r.target = point(clamp(next.x, 12.0, 307.0), clamp(next.y, 12.0, 167.0));
+        }
+        let next = lantern.move_toward(r.at, r.target, 100.0 * dt);
+        let step = lantern.distance(r.at, next);
+        if step > 0.0 {
+            r.heading = math.degrees(math.atan2(next.y - r.at.y, next.x - r.at.x));
+            r.at = next;
+            r.distance = r.distance + step;
+        }
+        for i, p in destinations() {
+            let bit = 1 << i;
+            if r.delivered & bit == 0 && lantern.distance(r.at, p) < 24.0 {
+                r.delivered = r.delivered | bit;
+                r.count = r.count + 1;
+                if event.audio { lantern.tone(event, 330.0 + math.from_int(r.count) * 110.0, 0.19, 0.12)?; }
+                if r.count == 3 { print("Special delivery!"); }
+            }
+        }
+    }
+    draw(f, r)?;
+    return ok(some(r));
+}
+
+fn main() -> result<unit> {
+    let mut window = lantern.window("Air Mail", 320, 180);
+    window.scale = 3;
+    let chart = Chart(map()?, aircraft()?, rotor()?);
+    return lantern.run(window, start(chart), fly);
+}

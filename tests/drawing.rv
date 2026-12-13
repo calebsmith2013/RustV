@@ -1,0 +1,28 @@
+use lantern;
+use std math;
+
+fn main() -> result<unit> {
+    let page = lantern.frame(176, 96)?;
+    lantern.blend_rect(page, 0.0, 4.0, 68, 79, 0xd947e1, 95)?;
+    lantern.blend_rect(page, 24.0, -4.0, 136, 99, 0xea9305, 115)?;
+    lantern.rect(page, 120.0, 7.0, 96, 50, 0x2a2c78)?;
+    for i in 1..13 {
+        let x = math.from_int(i);
+        let rgb = lantern.rgb(80 + i, 146, 207);
+        lantern.blend_rect(page, 128.0, x, 32, 1, rgb, i * 16)?;
+        lantern.circle(page, x * 12.25, 32.0, 2.31 + x, rgb)?;
+        lantern.line(page, x * 17.0, 90.5, 100.0, x + 30.0, 0xcad7f1)?;
+    }
+    lantern.gradient(page, -7.0, 61.5, 98, 39, 0x20a4ac, 0xfa482a)?;
+    lantern.gradient(page, 0.0, 0.0, 150, 1, 0xae1214, 0x1674cf)?;
+    lantern.rounded_rect(page, 18.0, 68.5, 95, 21, 8, 0x23bfbb)?;
+    lantern.rounded_rect(page, 6.0, 61.0, 14, 16, 500, 0xfee33c)?;
+    lantern.outline(page, 3.0, 4.0, 152, 88, 0x5afaf0)?;
+    let a = lantern.Vec2(123.5, 51.1);
+    let b = lantern.Vec2(109.9, 98.2);
+    let c = lantern.Vec2(195.2, 61.5);
+    lantern.triangle(page, a, b, c, 0xffbe80)?;
+    lantern.triangle(page, c, b, lantern.Vec2(154.0, 86.0), 0xfa452e)?;
+    lantern.triangle(page, c, b, b, 0x00ff00)?;
+    return ok(());
+}

@@ -1,0 +1,61 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// For the four-bit full-surface exception SDL also fills row padding.
+export fn sdl_fill_4bit(native.Buffer pixels, int color) -> bool {
+    let pair = (color & 255) | ((color & 15) << 4);
+    return native.fill_u8(pixels, 0, native.capacity(pixels), pair);
+}
+
+fn paint_line(native.Buffer pixels, int offset, int width, int bytes, int color) -> bool {
+    return match bytes {
+        1 { native.fill_u8(pixels, offset, width, color) }
+        2 { native.fill_u16(pixels, offset, width, color) }
+        3 { native.fill_u24(pixels, offset, width, color) }
+        4 { native.fill_u32(pixels, offset, width, color) }
+        _ { false }
+    };
+}
+
+fn paint_box(native.Buffer pixels, int pitch, int bytes, int color, SdlRect bounds) -> bool {
+    if bounds.x < 0i64 || bounds.y < 0i64 || pitch == 0 { return false; }
+    let start = math.i64_bits(bounds.x);
+    let top = math.i64_bits(bounds.y);
+    let width = math.i64_bits(bounds.w);
+    let height = math.i64_bits(bounds.h);
+    // Width and height come from positive, clipped 32-bit SDL extents.
+    if start + width > pitch / bytes || top + height > native.capacity(pixels) / pitch { return false; }
+    let offset = top * pitch + start * bytes;
+    if width * bytes == pitch {
+        return paint_line(pixels, offset, width * height, bytes, color);
+    }
+    for y in 0..height {
+        if !paint_line(pixels, offset + y * pitch, width, bytes, color) { return false; }
+    }
+    return true;
+}
+
+// Return 0 on success, 1 if any unsafe rectangles were skipped and 2 for
+// invalid storage. An oversized rectangle does not discard the rest.
+export fn sdl_fill_rects(native.Buffer pixels, int pitch, int bytes, int color,
+                         SdlRect clip, native.View rects) -> int {
+    if bytes < 1 || bytes > 4 { return 2; }
+    let mut skipped = 0;
+    for i in 0..native.length(rects) / 16 {
+        let at = i * 16;
+        let src = SdlRect(native.i32(rects, at), native.i32(rects, at + 4),
+                          native.i32(rects, at + 8), native.i32(rects, at + 12));
+        if !sdl_rect_safe(src) || !sdl_rect_safe(clip) {
+            skipped = 1;
+            continue;
+        }
+        let area = sdl_rect_intersection(src, clip);
+        if area.found && !paint_box(pixels, pitch, bytes, color, area.value) { return 2; }
+    }
+    return skipped;
+}

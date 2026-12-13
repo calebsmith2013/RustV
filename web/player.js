@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-3.0-only
+const $ = selector => document.querySelector(selector);
+const icon = name => '<svg class="icon" aria-hidden="true"><use href="#icon-' + name + '"/></svg>';
+const bytes = text => Uint8Array.fromBase64 ? Uint8Array.fromBase64(text) :
+    Uint8Array.from(atob(text), c => c.charCodeAt(0));
+const utf8Text = encoded => new TextDecoder("utf-8", {fatal: true}).decode(bytes(encoded));
+function download(name, data, type = "text/plain") {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([data], {type}));
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+
+function playLantern() {
+    const args = RUSTV_INPUT.args.map(utf8Text);
+    const hint = utf8Text(RUSTV_INPUT.hint || "");
+    const tape = RUSTV_INPUT.replay ? utf8Text(RUSTV_INPUT.replay) : undefined;
+    const source = RUSTV_INPUT.source ? utf8Text(RUSTV_INPUT.source) : undefined;
+    const assets = source && RUSTV_INPUT.files ? projectFiles(RUSTV_INPUT.files) : [];
+    const stdin = utf8Text(RUSTV_INPUT.stdin || "");
+    const canvas = $("#picture"), again = $("#again"), log = $("#output");
+    const toggle = $("#console-toggle");
+    const actions = $("#console-actions"), copyStatus = $("#copy-status"), last = $("#copy-last");
+    async function copyOutput(lastLine) {
+        const content = log.textContent;
+        const start = lastLine ? content.lastIndexOf("\n") + 1 : 0;
+        if (log.hidden || !content) return;
+        try {
+            await navigator.clipboard.writeText(content.slice(start));
+            if (content === log.textContent) copyStatus.textContent = lastLine ? "Last line copied" : "Output copied";
+        } catch {
+            // Local HTML and embedded players can lack clipboard permission.
+            // Select the exact visible text for the browser's Copy command.
+            if (content !== log.textContent || !log.firstChild) return;
+            const selection = getSelection(), range = document.createRange();
+            range.setStart(log.firstChild, start);
+            range.setEnd(log.firstChild, content.length);
+            selection.removeAllRanges();
+            selection.addRange(range);
+            copyStatus.textContent = "Text selected. Use Copy.";
+        }
+    }
+    $("#copy-log").onclick = () => copyOutput(false);
+    last.onclick = () => copyOutput(true);
+    function output(value, error = false) {
+        if (value !== log.textContent) {
+            log.textContent = value;
+            copyStatus.textContent = "";
+            last.hidden = !value.includes("\n");
+        }
+        log.className = error ? "error" : "";
+        if (error) toggle.setAttribute("aria-expanded", "true");
+        toggle.hidden = !value;
+        log.hidden = !value || toggle.getAttribute("aria-expanded") === "false";
+        actions.hidden = log.hidden;
+    }
+    toggle.onclick = () => {
+        toggle.setAttribute("aria-expanded", String(log.hidden));
+        log.hidden = !log.hidden;
+        actions.hidden = log.hidden;
+        if (!log.hidden) log.scrollIntoView({block: "nearest"});
+    };
+    $("#equipment").innerHTML = gameTools();
+    let latestFrame;
+    frameDownload("lantern", message, () => latestFrame);
+    $("#replay-panel").innerHTML = replayPanel();
+    $("#source").hidden = !source;
+    if (assets.length) $("#source").textContent = "Save RustV project";
+    if (source) $("#source").onclick = () => saveProject(source, assets);
+    const lesson = {id: "lantern", exampleReplay: tape};
+    let worker, game, timer;
+    const recordings = replays(lesson, play, held => game?.setVisible(!held));
+    function message(text, type = "") {
+        $("#status").className = type;
+        $("#status").textContent = text.split("  ·  ")[0];
+    }
+    function close() {
+        clearTimeout(timer);
+        worker?.terminate();
+        game?.close();
+        worker = game = null;
+    }
+    function fail(reason) {
+        close();
+        offerOutput($("#save-file"));
+        if (canvas.hidden) $("#title").textContent = "Lantern";
+        output(reason, true);
+        again.hidden = false;
+        message("Could not play the game", "warn");
+    }
+    function send(data) {
+        try {
+            worker.postMessage(data, data.binary ? [data.binary.buffer] : []);
+            timer = setTimeout(() => fail("The game took too long to respond."), data.binary ? 10000 : 3000);
+        } catch (error) { fail(error.message); }
+    }
+    function showDrawing(frame) {
+        close();
+        let name = "Lantern drawing";
+        try {
+            const file = decodeURIComponent(location.pathname.split("/").pop());
+            if (/\.html?$/i.test(file)) name = file.replace(/\.html?$/i, "") || name;
+        } catch { /* A malformed URL still has a usable drawing. */ }
+        const title = RUSTV_INPUT.title ? utf8Text(RUSTV_INPUT.title) :
+            name.replaceAll("_", " ").replace(/(^|\s)[a-z]/g, letter => letter.toUpperCase());
+        document.title = title + " · RustV";
+        $("#title").textContent = title;
+        $("#stage").setAttribute("aria-label", "Drawing");
+        canvas.parentElement.classList.add("still");
+        canvas.setAttribute("aria-label", title);
+        // Filter only when there are fewer display pixels than source pixels.
+        const fit = new ResizeObserver(([entry]) => {
+            const {width, height} = entry.contentRect;
+            const scale = Math.min(width / frame.width, height / frame.height);
+            canvas.style.imageRendering = scale * devicePixelRatio < 1 ? "auto" : "";
+        });
+        fit.observe(canvas);
+        window.addEventListener("pagehide", () => fit.disconnect(), {once: true});
+        $("#caption").hidden = !hint;
+        $("#caption").textContent = hint;
+        $("#drawing-info").textContent = frame.width + " × " + frame.height + " pixels";
+        message("Drawing complete");
+        frameDownload(name, message, () => frame);
+    }
+    function receive(result) {
+        clearTimeout(timer);
+        if (result.error) return fail(result.error);
+        if (!result.frame) return fail("The program ended before drawing a frame.");
+        if (!recordings.add(result, !game)) {
+            close();
+            message("Recording limit reached. Save the recorded portion in Replays.", "warn");
+            again.hidden = false;
+            return;
+        }
+        if (result.status) offerOutput($("#save-file"));
+        else if (result.file) offerOutput($("#save-file"), result.file);
+        const {frame} = result;
+        latestFrame = frame;
+        if (canvas.width !== frame.width) canvas.width = frame.width;
+        if (canvas.height !== frame.height) canvas.height = frame.height;
+        canvas.hidden = false;
+        $("#save-frame").hidden = false;
+        canvas.getContext("2d").putImageData(new ImageData(frame.data, frame.width, frame.height), 0, 0);
+        output((result.stdout + result.stderr).trimEnd(), !!result.stderr);
+        if (result.still) {
+            if (result.status) return fail("Drawing exited with code " + result.status);
+            showDrawing(frame);
+            return;
+        }
+        if (!result.game) {
+            close();
+            again.hidden = false;
+            $("#open-replays").hidden = false;
+            if ($("#title").textContent === "Loading…") $("#title").textContent = "Lantern";
+            message(result.status ? "Game exited with code " + result.status : "Finished", result.status ? "warn" : "");
+            return;
+        }
+        if (!game) {
+            const title = result.game.title || "Lantern";
+            document.title = title + " · RustV";
+            $("#title").textContent = title;
+            $("#open-replays").hidden = false;
+            game = liveGame(result.game, hint, devices => send({type: "step", devices}), () => play(), message);
+            canvas.focus({preventScroll: true});
+        }
+        game.show(result);
+    }
+    function play(options = {}) {
+        close();
+        offerOutput($("#save-file"));
+        message("Starting…");
+        again.hidden = true;
+        output("");
+        $("#open-replays").hidden = true;
+        try {
+            const url = URL.createObjectURL(new Blob([RUSTV_WORKER], {type: "text/javascript"}));
+            try { worker = new Worker(url); } finally { URL.revokeObjectURL(url); }
+            const session = worker;
+            worker.onmessage = event => { if (worker === session) receive(event.data); };
+            worker.onerror = worker.onmessageerror = () => {
+                if (worker === session) fail("The browser could not start the game worker.");
+            };
+            send({binary: bytes(RUSTV_GAME), args, source, assets, stdin, ...options});
+        } catch (error) { fail(error.message); }
+    }
+    again.onclick = () => play();
+    window.addEventListener("pagehide", close, {once: true});
+    play();
+}
+
+try { playLantern(); }
+catch (error) { $("#status").textContent = "Could not start the game. " + error.message; }

@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Swept boxes and finite rays use binary64 intervals. Even a subnormal
+// direction can cross a distant slab, so only an exact zero is parallel.
+use std math;
+
+copy struct Aabb(Vec3 min, Vec3 max);
+copy struct SweepHit(f32 fraction, Vec3 normal);
+
+fn finite3(Vec3 value) -> bool {
+    return math.finite(value.x) && math.finite(value.y) && math.finite(value.z);
+}
+
+fn aabb_valid(Aabb bounds) -> bool {
+    return finite3(bounds.min) && finite3(bounds.max) &&
+        bounds.min.x <= bounds.max.x && bounds.min.y <= bounds.max.y && bounds.min.z <= bounds.max.z;
+}
+
+fn aabb_contains(Aabb bounds, Vec3 point) -> bool {
+    return aabb_valid(bounds) && point.x >= bounds.min.x && point.x <= bounds.max.x &&
+        point.y >= bounds.min.y && point.y <= bounds.max.y &&
+        point.z >= bounds.min.z && point.z <= bounds.max.z;
+}
+
+fn aabb_intersects(Aabb a, Aabb b) -> bool {
+    return aabb_valid(a) && aabb_valid(b) &&
+        a.min.x <= b.max.x && a.max.x >= b.min.x &&
+        a.min.y <= b.max.y && a.max.y >= b.min.y &&
+        a.min.z <= b.max.z && a.max.z >= b.min.z;
+}
+
+fn axis3(Vec3 point, int axis) -> f32 {
+    if axis == 0 { return point.x; }
+    if axis == 1 { return point.y; }
+    return point.z;
+}
+
+fn along_axis3(int axis, f32 amount) -> Vec3 {
+    if axis == 0 { return Vec3(amount, 0.0, 0.0); }
+    if axis == 1 { return Vec3(0.0, amount, 0.0); }
+    return Vec3(0.0, 0.0, amount);
+}
+
+// Return the first t in [0, limit] with origin + direction * t inside
+// the closed box. Pass a unit direction for distance in world units.
+fn ray_aabb(Aabb bounds, Vec3 origin, Vec3 direction, f32 limit) -> option<f32> {
+    if !aabb_valid(bounds) || !finite3(origin) || !finite3(direction) ||
+       limit != limit || limit < 0.0 { return none(); }
+    let mut enter = 0.0f64;
+    let mut leave = math.widen(limit);
+    for axis in 0..3 {
+        let from = math.widen(axis3(origin, axis));
+        let speed = math.widen(axis3(direction, axis));
+        let low = math.widen(axis3(bounds.min, axis)) - from;
+        let high = math.widen(axis3(bounds.max, axis)) - from;
+        if speed == 0.0f64 {
+            if low > 0.0f64 || high < 0.0f64 { return none(); }
+            continue;
+        }
+        let near = if speed > 0.0f64 { low } else { high };
+        let far = if speed > 0.0f64 { high } else { low };
+        let first = near / speed;
+        let last = far / speed;
+        if first > enter { enter = first; }
+        if last < leave { leave = last; }
+        if enter > leave { return none(); }
+    }
+    if enter > math.widen(math.from_bits(0x7f7fffff)) { return none(); }
+    return some(math.narrow(enter));
+}
+
+// Face contact blocks motion into the box, but lets actors slide along
+// or away from it. Resolve ties in X, Y, Z order for deterministic replays.
+fn sweep_aabb(Aabb body, Vec3 delta, Aabb wall) -> option<SweepHit> {
+    if !aabb_valid(body) || !aabb_valid(wall) || !finite3(delta) { return none(); }
+    let zero = Vec3(0.0, 0.0, 0.0);
+    let infinity = math.from_bits64(0x7ff0000000000000);
+    let mut enter = -infinity;
+    let mut leave = infinity;
+    let mut normal = zero;
+    for axis in 0..3 {
+        let speed = math.widen(axis3(delta, axis));
+        let low = math.widen(axis3(wall.min, axis)) - math.widen(axis3(body.max, axis));
+        let high = math.widen(axis3(wall.max, axis)) - math.widen(axis3(body.min, axis));
+        if speed == 0.0f64 {
+            if low >= 0.0f64 || high <= 0.0f64 { return none(); }
+            continue;
+        }
+        let near = if speed > 0.0f64 { low } else { high };
+        let far = if speed > 0.0f64 { high } else { low };
+        let first = near / speed;
+        let last = far / speed;
+        if first > enter {
+            enter = first;
+            normal = along_axis3(axis, if speed > 0.0f64 { -1.0 } else { 1.0 });
+        }
+        if last < leave { leave = last; }
+        if enter >= leave || enter > 1.0f64 || leave <= 0.0f64 { return none(); }
+    }
+    if enter < 0.0f64 { return some(SweepHit(0.0, zero)); }
+    return some(SweepHit(math.narrow(enter), normal));
+}
+
+fn translate_aabb(Aabb bounds, Vec3 offset) -> Aabb {
+    return Aabb(add3(bounds.min, offset), add3(bounds.max, offset));
+}
+
+// Keep a single axis constraint reusable by hosts with borrowed collider
+// slices. Inputs are the original request and the best limit so far.
+fn aabb_axis_limit(Aabb body, Aabb wall, int axis, f32 requested, f32 amount, bool clip) -> f32 {
+    let step = along_axis3(axis, requested);
+    let some(hit) = sweep_aabb(body, step, wall) else { return amount; };
+    if hit.normal == Vec3(0.0, 0.0, 0.0) {
+        if !aabb_intersects(translate_aabb(body, step), wall) { return amount; }
+        return 0.0;
+    }
+    if !clip { return 0.0; }
+    let from = if requested > 0.0 { axis3(body.max, axis) } else { axis3(body.min, axis) };
+    let to = if requested > 0.0 { axis3(wall.min, axis) } else { axis3(wall.max, axis) };
+    let mut gap = to - from;
+    // If adding the gap overshoots, take one representable step toward
+    // zero. Both signs store increasing magnitude in the low 31 bits.
+    if (requested > 0.0 && from + gap > to) || (requested < 0.0 && from + gap < to) {
+        gap = math.from_bits(math.bits(gap) - 1);
+    }
+    return if requested > 0.0 { math.min(amount, gap) } else { math.max(amount, gap) };
+}
+
+// Trace X, then Y, then Z. Use sweep_aabb for a single diagonal segment.
+fn clip_aabb(Aabb body, Vec3 delta, list<Aabb> walls) -> Vec3 {
+    let mut resolved = Vec3(0.0, 0.0, 0.0);
+    if !aabb_valid(body) || !finite3(delta) || !aabb_valid(translate_aabb(body, delta)) {
+        return resolved;
+    }
+    for axis in 0..3 {
+        let requested = axis3(delta, axis);
+        if requested == 0.0 { continue; }
+        let start = translate_aabb(body, resolved);
+        let mut amount = requested;
+        for wall in walls {
+            amount = aabb_axis_limit(start, wall, axis, requested, amount, true);
+            if amount == 0.0 { break; }
+        }
+        resolved = add3(resolved, along_axis3(axis, amount));
+    }
+    return resolved;
+}

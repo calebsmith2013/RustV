@@ -1,16 +1,113 @@
-use super::Result;
-use std::collections::{HashMap, HashSet};
+use super::{
+    abi::Interface,
+    declarations::{Declarations, Fields},
+    Result,
+};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+#[path = "tables.rs"]
+mod tables;
+
+// Keep angle brackets separate in the scanner, since list<list<int>> and
+// similar types need one closing token per argument list. Only an expression
+// with a left operand may combine them into a shift or a >= comparison.
+pub(super) fn binary_operator(words: &[String]) -> Option<&str> {
+    let first = words.first()?.as_str();
+    Some(match (first, words.get(1).map(String::as_str)) {
+        // This separator belongs to a condition, not a binary expression.
+        // Its zero precedence also stops the playground at the same token.
+        ("&&", Some("let")) => "&& let",
+        ("<", Some("<")) => "<<",
+        (">", Some(">")) => ">>",
+        (">", Some("=")) => ">=",
+        _ => first,
+    })
+}
+
+const PREFIX: u8 = 10;
+
+#[cfg(rv_scanner)]
+pub(super) use super::scanner::precedence;
+
+#[cfg(not(rv_scanner))]
+pub(super) fn precedence(op: &str) -> u8 {
+    match op {
+        "||" => 1,
+        "&&" => 2,
+        ">" | "<" | "==" | "!=" | "<=" | ">=" => 3,
+        "|" => 4,
+        "^" => 5,
+        "&" => 6,
+        "<<" | ">>" => 7,
+        "+" | "-" => 8,
+        "*" | "/" | "%" => 9,
+        _ => 0,
+    }
+}
+
+#[path = "operations.rs"]
+mod operations;
 
 #[derive(Clone, Copy)]
 enum Binding {
     Immutable,
     Mutable,
+    Callback { arity: usize, writable: bool },
+    FrozenCallback,
 }
 
 #[derive(Clone, Default)]
 struct Scope {
     bindings: HashMap<String, Binding>,
     in_loop: bool,
+}
+
+impl Scope {
+    // A field path with no evaluation of its own. A value computed by a
+    // function, subscript, or other expression still uses the normal call.
+    fn simple_place(&self, words: &[String]) -> Option<String> {
+        let (root, fields) = words.split_first()?;
+        if !self.bindings.contains_key(root) {
+            return None;
+        }
+        let mut place = format!("p_{root}");
+        let mut fields = match fields {
+            [rest @ .., comma] if comma == "," => rest,
+            _ => fields,
+        };
+        while let [dot, field, rest @ ..] = fields {
+            if dot != "." { return None; }
+            place.push_str(".p_");
+            place.push_str(field);
+            fields = rest;
+        }
+        fields.is_empty().then_some(place)
+    }
+}
+
+#[derive(Default)]
+struct Parameters {
+    params: Vec<String>,
+    external: Vec<(String, String)>,
+    scope: Scope,
+    exported: bool,
+}
+
+// The type declaration and the positional constructor carry the bounds.
+// The constructed type mentions just the parameter names.
+#[derive(Default)]
+struct TypeParameters {
+    bounds: Vec<String>,
+    names: Vec<String>,
+}
+
+impl TypeParameters {
+    fn declaration(&self) -> String {
+        if self.bounds.is_empty() { String::new() } else { format!("<{}>", self.bounds.join(",")) }
+    }
+    fn arguments(&self) -> String {
+        if self.names.is_empty() { String::new() } else { format!("<{}>", self.names.join(",")) }
+    }
 }
 
 pub(super) struct Tokens {
@@ -37,22 +134,79 @@ impl Tokens {
 }
 
 pub(super) struct Parser {
+    pub(super) declarations: Declarations,
+    pub(super) trace: Option<super::diagnostics::Trace>,
+    pub(super) assets: super::assets::Assets,
+    pub(super) playground: Option<super::PlaygroundCalls>,
+    pub(super) asset_source: Option<std::path::PathBuf>,
+    pub(super) synchronous: bool,
     pub(super) spawned: bool,
+    pub(super) game_loop: bool,
+    pub(super) canvas: bool,
     pub(super) exports: Vec<String>,
     pub(super) standard: HashSet<String>,
     pub(super) external: HashSet<String>,
+    pub(super) aliases: BTreeMap<String, String>,
     pub(super) words: Tokens,
 }
 
-fn mutating_builtin(name: &str) -> bool {
-    matches!(
-        name,
-        "push" | "put" | "map_take" | "list_replace" | "list_pop" | "list_extend" | "list_truncate" | "list_sort"
-        | "text_append" | "text_clear"
-    )
+#[path = "mutations.rs"]
+mod mutations;
+#[path = "patterns.rs"]
+mod patterns;
+use mutations::Mutation;
+
+pub(super) fn integer_value(token: &str, negative: bool) -> Result<(i128, bool)> {
+    let signed = token.ends_with("i64");
+    let token = token.strip_suffix("i64").unwrap_or(token);
+    if negative && !signed {
+        return Err("negative integer patterns need an i64 suffix".into());
+    }
+    let (digits, base) = match token.get(..2) {
+        Some("0b") => (&token[2..], 2),
+        Some("0o") => (&token[2..], 8),
+        Some("0x") => (&token[2..], 16),
+        _ => (token, 10),
+    };
+    let normalized;
+    let digits = if digits.contains('_') {
+        if digits.starts_with('_') || digits.ends_with('_') || digits.contains("__") {
+            return Err("invalid digits in integer literal".into());
+        }
+        normalized = digits.replace('_', "");
+        &normalized
+    } else {
+        digits
+    };
+    let value = u64::from_str_radix(digits, base).map_err(|error| match error.kind() {
+        std::num::IntErrorKind::PosOverflow => "int exceeds native range",
+        _ => "invalid digits in integer literal",
+    })?;
+    if signed && value > i64::MAX as u64 + u64::from(negative) {
+        return Err("i64 exceeds native range".into());
+    }
+    let value = i128::from(value);
+    Ok((if negative { -value } else { value }, signed))
+}
+
+fn integer_literal(token: &str, negative: bool) -> Result<String> {
+    let (value, signed) = integer_value(token, negative)?;
+    Ok(format!("{value}{}", if signed { "i64" } else { "u64" }))
 }
 
 impl Parser {
+    fn unknown_value(&self, scope: &Scope, name: &str) -> String {
+        let names = scope.bindings.keys().chain(self.declarations.constants.keys());
+        super::spelling::unknown("value", name, names.map(String::as_str))
+    }
+
+    fn check_binding(&self, name: &str) -> Result<()> {
+        if self.declarations.constants.contains_key(name) {
+            return Err(format!("binding {name} conflicts with a constant"));
+        }
+        Ok(())
+    }
+
     fn take(&mut self) -> Result<String> {
         let word = self
             .words
@@ -70,19 +224,91 @@ impl Parser {
         let got = self.take()?;
         if got == word {
             Ok(())
+        } else if got == "@}" {
+            Err(format!("expected {word} before the end of the interpolation field"))
         } else {
             Err(format!("expected {word}, got {got}"))
         }
+    }
+    // Fixed-arity operations reach here after parsing a nonempty argument
+    // list. Do not accept a leading comma in an empty call or grouping.
+    pub(super) fn end_arguments(&mut self) -> Result<()> {
+        if self.at(",") && self.words.as_slice().get(1).is_some_and(|next| next == ")") {
+            self.take()?;
+        }
+        self.expect(")")
     }
     pub(super) fn name(&mut self) -> Result<String> {
         let name = self.take()?;
         if name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
             Ok(name)
+        } else if name == "@}" {
+            Err("expected an identifier before the end of the interpolation field".into())
         } else {
             Err(format!("expected identifier, got {name}"))
         }
     }
+    fn reserved_name(name: &str) -> bool {
+        matches!(name, "_" | "lantern" | "as" | "use" | "fn" | "mut" | "let" | "const"
+            | "struct" | "enum" | "copy" | "return" | "spawn" | "if" | "else" | "match"
+            | "for" | "in" | "while" | "break" | "continue" | "true" | "false" | "unit")
+    }
+
+    // Keep canonical module identities for SDK selection, ABI checks and
+    // callbacks. Only a name to the left of a module dot has a short form.
+    pub(super) fn import_name(&mut self, module: String) -> Result<()> {
+        if self.aliases.contains_key(&module) {
+            return Err(format!("module {module} conflicts with an earlier alias"));
+        }
+        if self.at("as") {
+            self.take()?;
+            let alias = self.name()?;
+            if Self::reserved_name(&alias)
+                || self.standard.contains(&alias) || self.external.contains(&alias)
+                || self.aliases.contains_key(&alias)
+            {
+                return Err(format!("duplicate or reserved module alias {alias}"));
+            }
+            self.aliases.insert(alias, module);
+        }
+        Ok(())
+    }
+    fn module_name(&self, name: String) -> String {
+        if self.at(".") {
+            if let Some(module) = self.aliases.get(&name) {
+                return module.clone();
+            }
+        }
+        name
+    }
+    fn unknown_module(&self, name: &str) -> String {
+        if super::is_standard_module(name) {
+            return format!("unknown value {name}\n  = add `use std {name};` at the top of this file");
+        }
+        let imports = self.standard.iter().chain(&self.external).chain(self.aliases.keys());
+        super::spelling::unknown("value", name, imports.map(String::as_str))
+    }
+    // Use the selected manual's actual worker operations. Resolve first
+    // so a module alias or named callback gets exactly the same check.
+    fn module_item(&mut self, module: &str) -> Result<String> {
+        self.expect(".")?;
+        let item = self.name()?;
+        if let Some(calls) = &self.playground {
+            let choices = calls.modules.get(module);
+            if !choices.is_some_and(|names| names.contains(&item)) {
+                let mut message = format!("{module}.{item} is unavailable in the playground");
+                if let Some(best) = super::spelling::closest(&item,
+                    choices.into_iter().flatten().map(String::as_str)) {
+                    message.push_str(&format!("\n  = did you mean `{module}.{best}`?"));
+                }
+                return Err(message);
+            }
+        }
+        Ok(item)
+    }
+
     fn qualified(&mut self, first: String) -> Result<String> {
+        let first = self.module_name(first);
         if self.external.contains(&first) && self.at(".") {
             let mut path = format!("::{first}");
             while self.at(".") {
@@ -92,16 +318,16 @@ impl Parser {
             }
             Ok(path)
         } else if self.standard.contains(&first) && self.at(".") {
-            self.take()?;
-            let item = self.name()?;
+            let item = self.module_item(&first)?;
             if matches!(first.as_str(), "audio" | "parquet") {
                 Ok(format!("rustv_{first}::rv_{item}"))
             } else {
                 Ok(format!("rustv_modules::{first}::rv_{item}"))
             }
         } else if first == "lantern" && self.at(".") {
-            self.take()?;
-            Ok(format!("lantern::rv_{}", self.name()?))
+            Ok(format!("lantern::rv_{}", self.module_item(&first)?))
+        } else if self.at(".") {
+            Err(self.unknown_module(&first))
         } else {
             Ok(format!("rv_{first}"))
         }
@@ -116,6 +342,34 @@ impl Parser {
         Ok((key, value))
     }
 
+    // A local may share a constructor name, e.g. `set < limit`. Only
+    // disambiguate when necessary so malformed types keep precise errors.
+    fn starts_collection(&self, name: &str, scope: &Scope) -> bool {
+        if !self.at("<") {
+            return false;
+        }
+        if !scope.bindings.contains_key(name) {
+            return true;
+        }
+        let words = self.words.as_slice();
+        let mut depth = 0;
+        for (i, word) in words.iter().enumerate() {
+            match word.as_str() {
+                "<" => depth += 1,
+                ">" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return matches!(&words[i+1..], [open, close, ..] if open == "(" && close == ")");
+                    }
+                }
+                "," | "." => {}
+                _ if word.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_') => {}
+                _ => break,
+            }
+        }
+        false
+    }
+
     #[cfg(rv_scanner)]
     fn ty(&mut self) -> Result<String> {
         let (next, result) = super::scanner::parse_type(
@@ -123,14 +377,30 @@ impl Parser {
             self.words.pos,
             &self.standard,
             &self.external,
+            &self.aliases,
         );
         self.words.pos = next;
         result
     }
 
     #[cfg(not(rv_scanner))]
+    fn named_type(&mut self, base: String) -> Result<String> {
+        if !self.at("<") { return Ok(base); }
+        self.take()?;
+        let mut types = vec![self.ty()?];
+        while self.at(",") {
+            self.take()?;
+            if self.at(">") { break; }
+            types.push(self.ty()?);
+        }
+        self.expect(">")?;
+        Ok(format!("{base}<{}>", types.join(",")))
+    }
+
+    #[cfg(not(rv_scanner))]
     fn ty(&mut self) -> Result<String> {
         let name = self.name()?;
+        let name = self.module_name(name);
         Ok(match name.as_str() {
             "result" | "option" if self.at("<") => {
                 self.expect("<")?;
@@ -170,30 +440,41 @@ impl Parser {
                 if name == "parquet" {
                     format!("rustv_parquet::{item}")
                 } else {
-                    format!("rustv_modules::{name}::{item}")
+                    self.named_type(format!("rustv_modules::{name}::{item}"))?
                 }
             }
             "path" => "std::path::PathBuf".into(),
             "Mount" => "RvMount".into(),
             "Space" => "RvSpace".into(),
-            "list" if self.at("<") => {
+            "list" | "set" if self.at("<") => {
                 self.expect("<")?;
                 let element = self.ty()?;
                 self.expect(">")?;
-                format!("RvList<{element}>")
+                let base = if name == "set" { "RvSet" } else { "RvList" };
+                format!("{base}<{element}>")
             }
             "text" => "String".into(),
             "image" => "Image".into(),
             "model" => "glb::Handle".into(),
             "bytes" => "std::sync::Arc<[u8]>".into(),
             "int" => "u64".into(),
-            "f32" | "f64" => name.to_owned(),
+            "i64" | "f32" | "f64" => name.to_owned(),
             "bool" => "bool".into(),
+            "lantern" if self.at(".") => {
+                self.take()?;
+                let item = self.name()?;
+                self.named_type(format!("lantern::rv_{item}"))?
+            }
+            _ if self.at("<") => self.named_type(format!("rv_{name}"))?,
             _ => self.qualified(name)?,
         })
     }
 
-    fn record(&mut self, json: bool) -> Result<String> {
+    fn record(&mut self, json: bool, abi: Option<&mut Interface>) -> Result<String> {
+        let sparse = json && self.at("sparse");
+        if sparse {
+            self.take()?;
+        }
         #[cfg(rv_scanner)]
         let layout = {
             let words = self.words.as_slice();
@@ -206,11 +487,20 @@ impl Parser {
         self.expect("struct")?;
         let name = self.name()?;
         self.exports.push(format!("rv_{name}"));
+        if self.at("<") && abi.is_some() {
+            return Err("native record layouts cannot have type parameters".into());
+        }
+        let parameters = self.type_parameters(Some(&name))?;
+        let declaration = parameters.declaration();
+        let applied = parameters.arguments();
         self.expect("(")?;
         let mut fields = Vec::new();
         let mut args = Vec::new();
         let mut init = Vec::new();
+        let mut layout_fields = Vec::new();
+        let mut names = BTreeSet::new();
         while !self.at(")") {
+            let omit = sparse && self.at("option");
             let ty = self.ty()?;
             #[cfg(rv_scanner)]
             if let Some(layout) = &layout {
@@ -218,10 +508,18 @@ impl Parser {
                     return Err("invalid record field declaration".into());
                 }
             }
-            let field = format!("p_{}", self.name()?);
+            let field = self.name()?;
+            if !names.insert(field.clone()) {
+                return Err(format!("duplicate field {field} in {name}"));
+            }
+            let field = format!("p_{field}");
+            if abi.is_some() {
+                layout_fields.push((field.clone(), ty.clone()));
+            }
             args.push(format!("{field}: {ty}"));
             let rename = if json {
-                format!("#[serde(rename = {:?})] ", &field[2..])
+                let skip = if omit { ", skip_serializing_if = \"Option::is_none\"" } else { "" };
+                format!("#[serde(rename = {:?}{skip})] ", &field[2..])
             } else {
                 String::new()
             };
@@ -234,21 +532,27 @@ impl Parser {
         }
         self.expect(")")?;
         self.expect(";")?;
-        let attrs = if json {
+        let attrs = if let Some(abi) = abi {
+            abi.record(&name, layout_fields)?;
+            "#[repr(C)] "
+        } else if json {
             "#[derive(rustv_modules::serde::Serialize,rustv_modules::serde::Deserialize)] #[serde(crate = \"rustv_modules::serde\")] "
         } else {
             ""
         };
+        self.declarations.record(&name, names)?;
         #[cfg(rv_scanner)]
         return Ok(super::scanner::render_record(
             name,
             attrs.into(),
+            declaration,
+            applied,
             fields,
             args,
             init,
         ));
         #[cfg(not(rv_scanner))]
-        Ok(format!("{attrs}#[derive(Clone)] pub struct rv_{name} {{ {} }}\n pub async fn rv_{name}({}) -> rv_{name} {{ rv_{name} {{ {} }} }}\n",
+        Ok(format!("{attrs}#[derive(Clone)] pub struct rv_{name}{declaration} {{ {} }}\n pub async fn rv_{name}{declaration}({}) -> rv_{name}{applied} {{ rv_{name} {{ {} }} }}\n",
             fields.join(","), args.join(","), init.join(",")))
     }
 
@@ -256,19 +560,31 @@ impl Parser {
         self.expect("enum")?;
         let name = self.name()?;
         self.exports.push(format!("rv_{name}"));
+        let declaration = self.type_parameters(Some(&name))?.declaration();
         self.expect("{")?;
         let mut variants = Vec::new();
+        let mut layouts = BTreeMap::new();
         while !self.at("}") {
-            let mut variant = format!("v_{}", self.name()?);
+            let label = self.name()?;
+            if layouts.contains_key(&label) {
+                return Err(format!("duplicate variant {name}::{label}"));
+            }
+            let mut variant = format!("v_{label}");
+            let mut layout = Fields::Unit;
             if self.at("(") || self.at("{") {
                 let named = self.at("{");
                 let close = if named { "}" } else { ")" };
                 self.take()?;
                 let mut fields = Vec::new();
+                let mut names = BTreeSet::new();
                 while !self.at(close) {
                     let ty = self.ty()?;
                     fields.push(if named {
-                        format!("p_{}: {ty}", self.name()?)
+                        let field = self.name()?;
+                        if !names.insert(field.clone()) {
+                            return Err(format!("duplicate field {field} in {name}::{label}"));
+                        }
+                        format!("p_{field}: {ty}")
                     } else {
                         ty
                     });
@@ -278,6 +594,7 @@ impl Parser {
                     self.take()?;
                 }
                 self.expect(close)?;
+                layout = if named { Fields::Named(names) } else { Fields::Positional(fields.len()) };
                 let fields = fields.join(", ");
                 variant.push_str(&if named {
                     format!(" {{ {fields} }}")
@@ -285,6 +602,7 @@ impl Parser {
                     format!("({fields})")
                 });
             }
+            layouts.insert(label, layout);
             variants.push(variant);
             if !self.at(",") {
                 break;
@@ -292,8 +610,9 @@ impl Parser {
             self.take()?;
         }
         self.expect("}")?;
+        self.declarations.enumeration(&name, layouts)?;
         Ok(format!(
-            "#[derive(Clone)] pub enum rv_{name} {{ {} }}\n",
+            "#[derive(Clone)] pub enum rv_{name}{declaration} {{ {} }}\n",
             variants.join(", ")
         ))
     }
@@ -303,128 +622,376 @@ impl Parser {
         self.expect(":")
     }
 
-    fn named_entries<F>(&mut self, mut entry: F) -> Result<String>
-    where
-        F: FnMut(&mut Self) -> Result<String>,
-    {
+    fn named_entries(&mut self, scope: &Scope, target: &str, pos: usize, variant: bool) -> Result<String> {
         self.expect("{")?;
         let mut fields = Vec::new();
+        let mut seen = BTreeMap::new();
+        let mut rest = false;
         while !self.at("}") {
+            if self.at("..") {
+                self.take()?;
+                if variant {
+                    return Err("only records support a base value".into());
+                }
+                rest = true;
+                fields.push(format!("..({})", self.expression(scope, 0)?));
+                if !self.at("}") {
+                    return Err("the base value must be last in a record".into());
+                }
+                break;
+            }
             let name = self.name()?;
-            self.expect(":")?;
-            fields.push(format!("p_{name}: {}", entry(self)?));
+            if seen.insert(name.clone(), self.words.pos - 1).is_some() {
+                return Err(format!("duplicate field {name}"));
+            }
+            let value = if self.at(":") {
+                self.take()?;
+                self.expression(scope, 0)?
+            } else if scope.bindings.contains_key(&name) {
+                format!("Clone::clone(&p_{name})")
+            } else if let Some(value) = self.declarations.constants.get(&name) {
+                value.reference(&name)
+            } else {
+                return Err(self.unknown_value(scope, &name));
+            };
+            fields.push(format!("p_{name}: {value}"));
             if !self.at(",") {
                 break;
             }
             self.take()?;
         }
         self.expect("}")?;
+        self.declarations.value(pos, target, Fields::Named(seen), rest);
         Ok(format!("{{ {} }}", fields.join(", ")))
     }
 
-    fn construct_named_type(&mut self, name: &str, scope: &Scope) -> Result<String> {
+    fn starts_library_type(&self, module: &str) -> bool {
+        let module = self.aliases.get(module).map_or(module, String::as_str);
+        (module == "lantern" || self.standard.contains(module))
+            && self.at(".") && self.words.as_slice().get(2).is_some_and(|t| t == ":")
+    }
+
+    fn construct_named_type(&mut self, mut target: String, scope: &Scope) -> Result<String> {
+        let pos = self.words.pos - 1;
         self.path_separator()?;
-        let mut target = format!("rv_{name}");
-        if !self.at("{") {
+        // A qualified record's generated module path also contains ::.
+        // Only a variant has a name between the type and its payload.
+        let variant = !self.at("{");
+        if variant {
             target.push_str(&format!("::v_{}", self.name()?));
             if self.at("(") {
                 return self.call(&target, scope);
             }
             if !self.at(":") {
+                self.declarations.value(pos, &target, Fields::Unit, false);
                 return Ok(target);
             }
             self.path_separator()?;
         }
-        let fields = self.named_entries(|p| p.expression(scope, 0))?;
-        Ok(format!("{target} {fields}"))
+        let fields = self.named_entries(scope, &target, pos, variant)?;
+        Ok(format!("({target} {fields})"))
+    }
+
+    // The synchronous host may expose native enums. Preserve their actual
+    // type and variant names, including when they appear in match arms.
+    fn imported_variant(&mut self, module: &str) -> Result<String> {
+        self.expect(".")?;
+        let ty = self.name()?;
+        self.path_separator()?;
+        let variant = self.name()?;
+        if self.at("(") {
+            return Err("imported variants cannot take arguments".into());
+        }
+        let module = self.aliases.get(module).map_or(module, String::as_str);
+        Ok(format!("rustv_modules::{module}::{ty}::{variant}"))
+    }
+
+    fn starts_imported_variant(&self, module: &str) -> bool {
+        let module = self.aliases.get(module).map_or(module, String::as_str);
+        self.synchronous && matches!(module, "host" | "engine")
+            && self.standard.contains(module) && self.at(".")
+            && self.words.as_slice().get(2).is_some_and(|t| t == ":")
     }
 
     fn call(&mut self, target: &str, scope: &Scope) -> Result<String> {
         Ok(format!("{target}({})", self.call_arguments(target, scope)?))
     }
 
-    fn call_arguments(&mut self, target: &str, scope: &Scope) -> Result<String> {
-        self.expect("(")?;
-        let callback_arg = match target {
-            "rustv_modules::task::rv_parallel_map" => Some(1),
-            "rustv_modules::task::rv_submit" => Some(2),
-            _ => None,
-        };
-        let mut args = Vec::new();
-        if !self.at(")") {
-            loop {
-                if callback_arg == Some(args.len()) {
-                    args.push(format!("rv_{}", self.name()?));
-                } else {
-                    args.push(self.expression(scope, 0)?);
+    // Each slot specifies whether the callee may advance captured state.
+    // Reborrow a stateful parameter for one call so the owner can reuse it.
+    fn callback_argument(&mut self, scope: &Scope, arity: usize, inline: bool, writable: bool) -> Result<String> {
+        if !self.at("|") && !self.at("||") {
+            let pos = self.words.pos;
+            let name = self.name()?;
+            if matches!(scope.bindings.get(&name), Some(Binding::FrozenCallback)) {
+                return Err(format!("cannot use mutable callback {name} inside a read-only callback"));
+            }
+            if let Some(Binding::Callback { arity: count, writable: stateful }) = scope.bindings.get(&name) {
+                if *count != arity {
+                    return Err(format!(
+                        "callback {name} expects {} but this operation supplies {arity}",
+                        super::declarations::arguments(*count)
+                    ));
                 }
-                if !self.at(",") {
-                    break;
+                if *stateful {
+                    if !writable {
+                        return Err(format!("mutable callback {name} requires a mut fn parameter"));
+                    }
+                    return Ok(format!("&mut p_{name}"));
                 }
-                self.take()?;
+                if !self.synchronous {
+                    // Some runtime calls take Fn(...) -> Future. A borrowed AsyncFn
+                    // alone doesn't implement that trait. Return its future from a
+                    // closure so the same callback also works with those calls.
+                    let args = (0..arity).map(|i| format!("arg{i}")).collect::<Vec<_>>().join(",");
+                    return Ok(format!("|{args}| p_{name}({args})"));
+                }
+                return Ok(format!("&p_{name}"));
+            }
+            let callback = self.qualified(name)?;
+            self.declarations.callback(pos, &callback, arity);
+            return Ok(callback);
+        }
+        if !inline {
+            return Err("this call requires a named callback".into());
+        }
+        let mut inner = scope.clone();
+        inner.in_loop = false;
+        if !writable {
+            for binding in inner.bindings.values_mut() {
+                *binding = match *binding {
+                    Binding::Mutable => Binding::Immutable,
+                    Binding::Callback { writable: true, .. } => Binding::FrozenCallback,
+                    other => other,
+                };
             }
         }
+        let mut params = Vec::new();
+        if self.take()? == "|" {
+            while !self.at("|") {
+                let name = self.name()?;
+                if name == "_" {
+                    params.push(name);
+                } else {
+                    self.check_binding(&name)?;
+                    if inner.bindings.insert(name.clone(), Binding::Immutable).is_some() {
+                        return Err(format!("duplicate binding {name}"));
+                    }
+                    params.push(format!("p_{name}"));
+                }
+                if !self.at(",") { break; }
+                self.take()?;
+            }
+            self.expect("|")?;
+        }
+        if params.len() != arity {
+            let noun = if arity == 1 { "argument" } else { "arguments" };
+            return Err(format!("inline callback must take {arity} {noun}, got {}", params.len()));
+        }
+        // A leading minus can also start an expression such as |n| -n.
+        let result = if self.at("-") && self.words.as_slice().get(1).is_some_and(|word| word == ">") {
+            self.take()?;
+            self.expect(">")?;
+            let result = self.ty()?;
+            if !self.at("{") {
+                return Err("inline callback with a return type needs a block".into());
+            }
+            Some(result)
+        } else {
+            None
+        };
+        let body = if self.at("{") {
+            self.callable_body(inner, result.as_deref())?
+        } else {
+            format!("{{ {} }}", self.expression(&inner, 0)?)
+        };
+        let prefix = if self.synchronous { "" } else { "async " };
+        let annotation = result.map_or_else(String::new, |ty| format!(" -> {ty}"));
+        Ok(format!("{prefix}|{}|{annotation} {body}", params.join(",")))
+    }
+
+    fn call_arguments(&mut self, target: &str, scope: &Scope) -> Result<String> {
+        let pos = self.words.pos - 1;
+        let game = matches!(target, "lantern::rv_run" | "lantern::rv_sketch");
+        self.game_loop |= game;
+        self.canvas |= target == "lantern::rv_frame";
+        if self.synchronous {
+            match target {
+                "rv_await_rust" => return Err("await_rust needs the async runtime".into()),
+                "rv_sleep" => return Err("sleep needs the async runtime".into()),
+                "lantern::rv_run" => return Err("lantern.run needs the async runtime".into()),
+                "lantern::rv_sketch" => return Err("lantern.sketch needs the async runtime".into()),
+                "lantern::rv_pattern" => return Err("lantern.pattern needs the async runtime".into()),
+                "lantern::rv_draw_grid" => return Err("lantern.draw_grid needs the async runtime".into()),
+                _ => {}
+            }
+        }
+        let standard = operations::lookup(target)?;
+        let callback_args: &[(usize, usize)] = match &standard {
+            Some(operation) => operation.callbacks,
+            None => match target {
+                // Each pair is (zero-based argument index, callback arity).
+                "rustv_modules::task::rv_parallel_map" => &[(1, 1)],
+                "rustv_modules::native::rv_map_words" => &[(5, 2)],
+                "rustv_modules::native::rv_combine_words" => &[(5, 3)],
+                "rustv_modules::task::rv_submit" => &[(2, 1)],
+                "rustv_modules::http::rv_serve" => &[(2, 1)],
+                "lantern::rv_run" => &[(2, 3)],
+                "lantern::rv_pattern" => &[(2, 2)],
+                "lantern::rv_routes_for" => &[(2, 1)],
+                "lantern::rv_draw_grid" => &[(3, 2)],
+                "lantern::rv_sketch" => &[(3, 2)],
+                "rustv_modules::engine::rv_move" => &[(6, 2), (7, 2)],
+                _ => &[],
+            },
+        };
+        self.expect("(")?;
+        let mut args = Vec::new();
+        while !self.at(")") {
+            let declared = self.declarations.callback_slot(target, args.len());
+            // Lantern waits for one update to finish before it starts the
+            // next. The draw/update callback can borrow mutable game locals.
+            let writable = game || declared.is_some_and(|slot| slot.writable);
+            let arity = declared.map(|slot| slot.arity).or_else(|| callback_args.iter()
+                .find_map(|&(index, arity)| (index == args.len()).then_some(arity)));
+            if let Some(arity) = arity {
+                if matches!(target, "rustv_modules::task::rv_parallel_map" | "rustv_modules::task::rv_submit")
+                    && matches!(self.words.as_slice().first().and_then(|name| scope.bindings.get(name)), Some(Binding::Callback { .. } | Binding::FrozenCallback))
+                {
+                    self.take()?;
+                    return Err("spawned tasks need a named function instead of a borrowed callback".into());
+                }
+                let inline = standard.is_some() || game || declared.is_some()
+                    || matches!(target, "lantern::rv_pattern" | "lantern::rv_draw_grid" | "lantern::rv_routes_for");
+                let callback = self.callback_argument(scope, arity, inline, writable)?;
+                if declared.is_some() && !self.at(")") && !self.at(",") {
+                    return Err("pass a function by name or use an inline callback".into());
+                }
+                if game && !self.at(")") && !self.at(",") {
+                    return Err("pass the Lantern callback by name, without parentheses".into());
+                }
+                if let Some(op) = &standard {
+                    if !self.at(")") && !self.at(",") {
+                        return Err(format!("pass the callback to {}.{} by name", op.module, op.name));
+                    }
+                }
+                args.push(callback);
+            } else {
+                args.push(self.expression(scope, 0)?);
+            }
+            if !self.at(",") {
+                break;
+            }
+            self.take()?;
+        }
         self.expect(")")?;
+        if target == "lantern::rv_pattern" && args.len() != 3 {
+            return Err("lantern.pattern expects width, height and a color callback".into());
+        }
+        if target == "lantern::rv_routes_for" && args.len() != 3 {
+            return Err("lantern.routes_for expects a grid, goal and a callback that tests for walls".into());
+        }
+        if target == "lantern::rv_draw_grid" && args.len() != 4 {
+            return Err("lantern.draw_grid expects a frame, layout, grid and a drawing callback".into());
+        }
+        if let Some(name) = target.strip_prefix("p_") {
+            if let Some(Binding::Callback { arity: expected, .. }) = scope.bindings.get(name) {
+                if args.len() != *expected {
+                    return Err(format!(
+                        "callback {name} expects {}, got {}",
+                        super::declarations::arguments(*expected),
+                        args.len()
+                    ));
+                }
+            }
+        }
+        if target == "rustv_modules::http::rv_serve" && args.len() != 3 {
+            return Err("http.serve expects a listener, a connection limit and a named request handler".into());
+        }
+        if game && args.len() != callback_args[0].0 + 1 {
+            return Err(if target == "lantern::rv_sketch" {
+                "lantern.sketch expects a title, width, height and a draw callback"
+            } else {
+                "lantern.run expects window settings, initial state and an update callback"
+            }.into());
+        }
+        if let Some(op) = standard {
+            let expected = op.arguments;
+            if args.len() != expected {
+                let hint = if callback_args.is_empty() {
+                    format!("{expected} argument{}", if expected == 1 { "" } else { "s" })
+                } else {
+                    format!("{expected} arguments ending with a callback")
+                };
+                return Err(format!("{}.{} expects {hint}, got {}", op.module, op.name, args.len()));
+            }
+        }
+        self.declarations.value(pos, target, Fields::Positional(args.len()), false);
         Ok(args.join(","))
     }
 
-    fn place(&mut self, scope: &Scope) -> Result<String> {
+    // Evaluate subscript expressions in source order before the RHS. The
+    // generated mutable borrow starts only once all those values are ready.
+    fn place(&mut self, scope: &Scope) -> Result<(String, String)> {
+        let (indices, place, _) = self.place_path(scope, false)?;
+        Ok((indices, place))
+    }
+
+    fn place_path(&mut self, scope: &Scope, assignment: bool) -> Result<(String, String, Option<String>)> {
         let local = self.name()?;
+        if self.declarations.constants.contains_key(&local) {
+            return Err(format!("cannot modify constant {local}"));
+        }
         match scope.bindings.get(&local) {
-            None => return Err(format!("unknown local {local}")),
-            Some(Binding::Immutable) => {
+            None => return Err(super::spelling::unknown("local", &local, scope.bindings.keys().map(String::as_str))),
+            Some(Binding::Immutable | Binding::Callback { .. } | Binding::FrozenCallback) => {
                 return Err(format!("cannot modify immutable binding {local}"))
             }
             Some(Binding::Mutable) => {}
         }
-        self.local_fields(&local)
-    }
-
-    fn local_fields(&mut self, local: &str) -> Result<String> {
         let mut place = format!("p_{local}");
-        while self.at(".") {
-            self.take()?;
-            place.push_str(".p_");
-            place.push_str(&self.name()?);
-        }
-        Ok(place)
-    }
-
-    fn mutate_place(&mut self, op: &str, scope: &Scope) -> Result<String> {
-        self.expect("(")?;
-        let place = self.place(scope)?;
-        let unary = match op {
-            "list_pop" => Some("RvList::pop"),
-            "list_sort" => Some("RvList::sort"),
-            "text_clear" => Some("String::clear"),
-            _ => None,
-        };
-        if let Some(method) = unary {
-            self.expect(")")?;
-            return Ok(format!("{method}(&mut {place})"));
-        }
-        self.expect(",")?;
-        let first = self.expression(scope, 0)?;
-        let update = match op {
-            "text_append" => format!("String::push_str(&mut {place}, &key)"),
-            "push" => format!("{place}.append(key)"),
-            "list_extend" => format!("RvList::extend_list(&mut {place},key)"),
-            "list_truncate" => format!("RvList::truncate(&mut {place},key)"),
-            "map_take" => format!("{place}.take_key(key)"),
-            "put" | "list_replace" => {
-                self.expect(",")?;
-                let value = self.expression(scope, 0)?;
-                let method = if op == "put" { "insert" } else { "replace_at" };
-                format!("let value = {value}; {place}.{method}(key,value)")
+        let mut indices = String::new();
+        while self.at(".") || self.at("[") {
+            if self.take()? == "." {
+                place.push_str(".p_");
+                place.push_str(&self.name()?);
+            } else {
+                let index = format!("index_{}", self.words.pos);
+                if self.at_range() {
+                    return Err("cannot assign to a slice".into());
+                }
+                let expr = self.expression(scope, 0)?;
+                if self.at_range() {
+                    return Err("cannot assign to a slice".into());
+                }
+                self.expect("]")?;
+                indices.push_str(&format!("let {index}: u64 = {expr}; "));
+                if assignment && !self.at(".") && !self.at("[") {
+                    return Ok((indices, place, Some(index)));
+                }
+                place = format!("(*RvList::element_mut(&mut {place},{index}))");
             }
-            _ => unreachable!(),
-        };
-        self.expect(")")?;
-        Ok(format!("{{let key = {first}; {update}}}"))
+        }
+        Ok((indices, place, None))
     }
 
     fn at_range(&self) -> bool {
         self.at("..") || self.at("..=")
+    }
+
+    // Borrow the receiver for common scalar reads. Calls and blocks inside
+    // the subscript may mutate that very list, in which case evaluating a
+    // snapshot first is observable. Slices take ownership of their receiver.
+    fn simple_index(&self) -> bool {
+        if !self.at("[") { return false; }
+        for word in self.words.as_slice().iter().skip(1).take(16) {
+            match word.as_str() {
+                "]" => return true,
+                "(" | "[" | "{" | ".." | "..=" => return false,
+                _ => {}
+            }
+        }
+        false
     }
 
     fn subscript(&mut self, value: &str, scope: &Scope) -> Result<String> {
@@ -448,34 +1015,203 @@ impl Parser {
         Ok(indexed)
     }
 
-    fn sorted_by(&mut self, scope: &Scope) -> Result<String> {
+    fn sorted_by(&mut self, scope: &Scope, comparator: bool) -> Result<String> {
         self.expect("(")?;
         let values = self.expression(scope, 0)?;
         self.expect(",")?;
-        let name = self.name()?;
-        let key = self.qualified(name)?;
-        let call = if self.at(",") {
+        let key = self.callback_argument(scope, if comparator { 2 } else { 1 }, true, false)?;
+        let wait = if self.synchronous { "" } else { ".await" };
+        let call = if comparator {
+            format!("rv_sort_with({values}, {key}){wait}")
+        } else if self.at(",") && self.words.as_slice().get(1).is_none_or(|next| next != ")") {
             self.take()?;
             let limit = self.expression(scope, 0)?;
-            format!("rv_sort_keys_limit({values}, {key}, {limit}).await")
+            // The limit expression can change a local the key reads. Start
+            // borrowing captures only after all argument values are ready.
+            format!("{{let items = {values}; let limit = {limit}; rv_sort_keys_limit(items, {key}, limit){wait}}}")
         } else {
-            format!("rv_sort_keys({values}, {key}).await")
+            format!("rv_sort_keys({values}, {key}){wait}")
         };
-        self.expect(")")?;
+        self.end_arguments()?;
         Ok(call)
+    }
+
+    fn named_call(&mut self, token: String, scope: &Scope, loop_source: bool) -> Result<String> {
+        if matches!(scope.bindings.get(&token), Some(Binding::FrozenCallback)) {
+            return Err(format!("cannot use mutable callback {token} inside a read-only callback"));
+        }
+        if self.at("(") && matches!(scope.bindings.get(&token), Some(Binding::Callback { .. })) {
+            let call = self.call(&format!("p_{token}"), scope)?;
+            return Ok(if self.synchronous { call } else { format!("Box::pin({call}).await") });
+        }
+        if self.at("(") {
+            if matches!(token.as_str(), "sorted_by" | "sorted_with") {
+                return self.sorted_by(scope, token == "sorted_with");
+            }
+            if let Some(mutation) = Mutation::named(&token) {
+                return mutation.parse(self, scope);
+            }
+        }
+        let target = self.qualified(token)?;
+        if let Some(kind) = target.strip_prefix("rustv_modules::native::rv_table_") {
+            return self.native_table(kind);
+        }
+        let start = self.words.pos + 1;
+        let args = self.call_arguments(&target, scope)?;
+        // Inspect fields directly. Cloning a record's text or collection to
+        // test its discriminant would make polling a large result expensive.
+        let inspect = match target.as_str() {
+            "rv_list_len" => Some("RvList::len"),
+            "rv_is_some" => Some("::core::option::Option::is_some"),
+            "rv_is_none" => Some("::core::option::Option::is_none"),
+            "rv_is_ok" => Some("::core::result::Result::is_ok"),
+            "rv_is_err" => Some("::core::result::Result::is_err"),
+            _ => None,
+        };
+        if let Some(inspect) = inspect {
+            if let Some(place) = scope.simple_place(&self.words.all[start..self.words.pos - 1]) {
+                return Ok(if target == "rv_list_len" {
+                    format!("({inspect}(&{place}) as u64)")
+                } else {
+                    format!("{inspect}(&{place})")
+                });
+            }
+        }
+        // Only the complete loop source can use a view. A subscript,
+        // nested call or stored result still needs the ordinary list.
+        let target = if loop_source && self.at("{") {
+            match target.as_str() {
+                "rustv_modules::text::rv_lines" => "rustv_modules::text::rv_iter_lines",
+                "rustv_modules::text::rv_codepoints" => "rustv_modules::text::rv_iter_codepoints",
+                "rustv_modules::bytes::rv_first_lines" => "rustv_modules::bytes::rv_iter_first_lines",
+                "rustv_modules::bytes::rv_line_range" => "rustv_modules::bytes::rv_iter_line_range",
+                _ => &target,
+            }
+        } else {
+            &target
+        };
+        let call = format!("{target}({args})");
+        Ok(if self.synchronous || target.starts_with("::") {
+            call
+        } else {
+            format!("Box::pin({call}).await")
+        })
     }
 
     fn expression(&mut self, scope: &Scope, minimum: u8) -> Result<String> {
         self.expression_in(scope, minimum, false)
     }
 
+    fn list_literal(&mut self, scope: &Scope) -> Result<String> {
+        if self.at("for") {
+            let mut code = String::from("{ let mut __items = RvList::new(Vec::new());\n");
+            self.for_loop(scope, &mut code, true)?;
+            if !self.at("]") {
+                return Err("expected ] after a list comprehension. Use .. to combine lists".into());
+            }
+            self.take()?;
+            code.push_str("__items }");
+            return Ok(code);
+        }
+        let mut values = Vec::new();
+        while !self.at("]") {
+            let spread = self.at("..");
+            if spread {
+                self.take()?;
+                if self.at("]") || self.at(",") || self.at(";") {
+                    return Err("expected a list expression after .. in a list literal".into());
+                }
+            }
+            let value = self.expression(scope, 0)?;
+            if self.at(";") {
+                if spread || !values.is_empty() {
+                    return Err("a repeated list needs one value before ;, as in [value; count]".into());
+                }
+                self.take()?;
+                let count = self.expression(scope, 0)?;
+                self.expect("]")?;
+                return Ok(format!("RvList::repeat({value},{count})"));
+            }
+            values.push((spread, value));
+            if !self.at(",") {
+                break;
+            }
+            self.take()?;
+        }
+        self.expect("]")?;
+        if !values.iter().any(|(spread, _)| *spread) {
+            let items = values.into_iter().map(|(_, v)| v).collect::<Vec<_>>();
+            return Ok(format!("RvList::new(vec![{}])", items.join(",")));
+        }
+        // Evaluate in source order. extend_list can reuse the first list's
+        // allocation and preserves any snapshots when appending to it.
+        let mut code = String::from("{ let mut __items = RvList::new(Vec::new()); ");
+        for (spread, value) in values {
+            let method = if spread { "extend_list" } else { "append" };
+            code.push_str(&format!("RvList::{method}(&mut __items, {value}); "));
+        }
+        code.push_str("__items }");
+        Ok(code)
+    }
+
+    fn interpolated_text(&mut self, scope: &Scope) -> Result<String> {
+        let mut code = String::from("{ let mut output = String::new();");
+        while !self.at("@end") {
+            if self.at("@{") {
+                self.take()?;
+                let field = self.expression(scope, 0)?;
+                if self.words.as_slice().first().is_some_and(|word| word.starts_with("@:")) {
+                    // The scanner supplies a validated, static format. The
+                    // conversion also checks which RustV values support it.
+                    let token = self.take()?;
+                    let spec = &token[2..];
+                    let convert = if spec.contains('.') {
+                        "RvFloatPart::decimal"
+                    } else if spec.ends_with(['x', 'X', 'o', 'b']) {
+                        "RvIntegerPart::integer"
+                    } else {
+                        "RvTextPart::display"
+                    };
+                    code.push_str(&format!(
+                        "{{ use ::std::fmt::Write as _; let part = {convert}({field}); write!(output, \"{{:{spec}}}\", part).unwrap(); }}"
+                    ));
+                } else {
+                    code.push_str(&format!("RvTextPart::append_to({field}, &mut output);"));
+                }
+                if !self.at("@}") {
+                    self.take()?;
+                    return Err("expected one expression per interpolation field".into());
+                }
+                self.take()?;
+            } else {
+                let part = self.take()?;
+                if !part.starts_with('"') {
+                    return Err("expected text or an interpolation field".into());
+                }
+                code.push_str(&format!("output.push_str({part});"));
+            }
+        }
+        self.take()?;
+        code.push_str("output }");
+        Ok(code)
+    }
+
     fn expression_in(&mut self, scope: &Scope, minimum: u8, loop_source: bool) -> Result<String> {
+        let first = self.words.pos;
         let token = self.take()?;
-        let mut lhs = match token.as_str() {
+        if self.synchronous && token == "await_rust" && self.at("(") {
+            return Err("await_rust needs the async runtime".into());
+        }
+        let lhs = match token.as_str() {
+            "@text" => self.interpolated_text(scope)?,
+            "@}" => return Err("expected an expression before the end of the interpolation field".into()),
+            "," | ";" | ")" | "]" | "}" => {
+                return Err(format!("expected an expression before {token}"));
+            }
             "borrow" | "owned" | "rust_result" | "await_rust" if self.at("(") => {
                 self.expect("(")?;
                 let value = self.expression(scope, 0)?;
-                self.expect(")")?;
+                self.end_arguments()?;
                 match token.as_str() {
                     "borrow" => format!("&({value})"),
                     "owned" => format!("({value}).to_owned()"),
@@ -483,14 +1219,12 @@ impl Parser {
                     _ => format!("({value}).map_err(|error| error.to_string())"),
                 }
             }
-            "map" if self.at("<") => {
+            "map" if self.starts_collection(&token, scope) => {
                 let (k, v) = self.map_types()?;
                 self.expect("(")?;
                 self.expect(")")?;
                 format!("RvMap::<{k},{v}>::new()")
             }
-            op if mutating_builtin(op) && self.at("(") => self.mutate_place(&token, scope)?,
-            "sorted_by" if self.at("(") => self.sorted_by(scope)?,
             "none" if self.at("(") => {
                 self.expect("(")?;
                 self.expect(")")?;
@@ -499,7 +1233,7 @@ impl Parser {
             "some" | "ok" | "err" if self.at("(") => {
                 self.expect("(")?;
                 let value = self.expression(scope, 0)?;
-                self.expect(")")?;
+                self.end_arguments()?;
                 let variant = match token.as_str() {
                     "ok" => "Result::Ok",
                     "err" => "Result::Err",
@@ -507,9 +1241,22 @@ impl Parser {
                 };
                 format!("{variant}({value})")
             }
+            "embed_bytes" | "embed_text" if self.at("(") => {
+                self.expect("(")?;
+                let literal = self.take()?;
+                let source = self.asset_source.as_deref()
+                    .ok_or("embedded files require an application or a standard module")?;
+                let value = self.assets.expression(source, &literal, token == "embed_text")?;
+                self.end_arguments()?;
+                value
+            }
             "b" if self.words.as_slice().first().is_some_and(|s| s.starts_with('"')) => {
                 let literal = self.take()?;
-                format!("std::sync::Arc::<[u8]>::from({literal}.as_bytes())")
+                if self.standard.contains("native") {
+                    format!("rustv_modules::native::literal({literal}.as_bytes())")
+                } else {
+                    format!("std::sync::Arc::<[u8]>::from({literal}.as_bytes())")
+                }
             }
             "hex" if self.words.as_slice().first().is_some_and(|s| s.starts_with('"')) => {
                 let literal = self.take()?;
@@ -522,28 +1269,25 @@ impl Parser {
                     escaped.push_str("\\x");
                     escaped.push_str(&digits[i..i + 2]);
                 }
-                format!("std::sync::Arc::<[u8]>::from(&b\"{escaped}\"[..])")
+                if self.standard.contains("native") {
+                    format!("rustv_modules::native::literal(b\"{escaped}\")")
+                } else {
+                    format!("std::sync::Arc::<[u8]>::from(&b\"{escaped}\"[..])")
+                }
             }
-            "list" if self.at("<") => {
+            "list" | "set" if self.starts_collection(&token, scope) => {
                 self.expect("<")?;
                 let element = self.ty()?;
                 self.expect(">")?;
                 self.expect("(")?;
                 self.expect(")")?;
-                format!("RvList::<{element}>::new(Vec::new())")
-            }
-            "[" => {
-                let mut values = Vec::new();
-                while !self.at("]") {
-                    values.push(self.expression(scope, 0)?);
-                    if !self.at(",") {
-                        break;
-                    }
-                    self.take()?;
+                if token == "set" {
+                    format!("RvSet::<{element}>::new()")
+                } else {
+                    format!("RvList::<{element}>::new(Vec::new())")
                 }
-                self.expect("]")?;
-                format!("RvList::new(vec![{}])", values.join(","))
             }
+            "[" => self.list_literal(scope)?,
             "true" | "false" => token,
             "(" if self.at(")") => {
                 self.take()?;
@@ -556,49 +1300,61 @@ impl Parser {
             }
             "!" => format!(
                 "(!{{ let operand: bool = {}; operand }})",
-                self.expression(scope, 6)?
+                self.expression(scope, PREFIX)?
             ),
-            "-" => format!("(-{})", self.expression(scope, 6)?),
-            "match" => format!("({})",self.match_body(scope,true)?),
-            "if" => {
-                let (condition, success) = self.condition(scope)?;
-                self.expect("{")?;
-                let yes = self.expression(success.as_ref().unwrap_or(scope), 0)?;
-                self.expect("}")?;
-                self.expect("else")?;
-                self.expect("{")?;
-                let no = self.expression(scope, 0)?;
-                self.expect("}")?;
-                format!("(if {condition} {{ {yes} }} else {{ {no} }})")
-            }
-            _ if token.starts_with('"') => format!("String::from({token})"),
-            _ if token.starts_with(|c: char| c.is_ascii_digit()) => {
-                if token.contains('.') {
-                    if token.ends_with("f64") { token } else { format!("{token}f32") }
+            "~" => format!("(!RvInteger::bits({}))", self.expression(scope, PREFIX)?),
+            "-" if self.words.as_slice().first().is_some_and(|s| {
+                s.starts_with(|c: char| c.is_ascii_digit()) && s.ends_with("i64")
+            }) => format!("({})", integer_literal(&self.take()?, true)?),
+            "-" => format!("(-{})", self.expression(scope, PREFIX)?),
+            "match" => format!("({})", self.match_body(scope)?),
+            "if" => format!("({})", self.conditional(scope, true)?.0),
+            _ if token.starts_with('"') => {
+                // String and &str support equality in either order. Borrow a
+                // direct literal for that comparison only. Indexing, ordering
+                // and expressions returning text still need an owned String.
+                let before = self.words.pos.checked_sub(2)
+                    .and_then(|i| self.words.all.get(i))
+                    .map(String::as_str);
+                let after = self.words.as_slice().first().map(String::as_str);
+                let left = matches!(after, Some("==" | "!="))
+                    && matches!(before, Some("(" | "{" | "if" | "while" | "return" | "=" | "&&" | "||" | ","));
+                let right = matches!(before, Some("==" | "!="))
+                    && matches!(after, Some(";" | "," | ")" | "]" | "{" | "}" | "&&" | "||"));
+                if self.external.is_empty() && (left || right) {
+                    token
                 } else {
-                    let (digits, base) = match token.get(..2) {
-                        Some("0b") => (&token[2..], 2),
-                        Some("0o") => (&token[2..], 8),
-                        Some("0x") => (&token[2..], 16),
-                        _ => (token.as_str(), 10),
-                    };
-                    let value = u64::from_str_radix(digits, base).map_err(|error| {
-                        match error.kind() {
-                            std::num::IntErrorKind::PosOverflow => "int exceeds native range",
-                            _ => "invalid digits in integer literal",
-                        }
-                    })?;
-                    format!("{value}u64")
+                    format!("String::from({token})")
                 }
             }
-            _ if self.at(":") => self.construct_named_type(&token, scope)?,
+            _ if token.starts_with(|c: char| c.is_ascii_digit()) => {
+                if super::literals::is_float(&token) {
+                    token
+                } else {
+                    integer_literal(&token, false)?
+                }
+            }
+            _ if self.at(":") => self.construct_named_type(format!("rv_{token}"), scope)?,
+            _ if self.starts_imported_variant(&token) => self.imported_variant(&token)?,
+            _ if self.starts_library_type(&token) => {
+                let target = self.qualified(token)?;
+                self.construct_named_type(target, scope)?
+            }
+            _ if self.at(".") && self.aliases.get(&token).is_some_and(|module|
+                self.words.as_slice().get(2).is_some_and(|t| t == "(")
+                || self.external.contains(module) && !scope.bindings.contains_key(&token)) => {
+                self.named_call(token, scope, loop_source)?
+            }
             _ if scope.bindings.contains_key(&token) && !self.at("(") => {
+                if matches!(scope.bindings.get(&token), Some(Binding::Callback { .. } | Binding::FrozenCallback)) {
+                    return Err(format!("call {token} or pass it to a callback parameter"));
+                }
                 let mut place = format!("p_{token}");
                 while self.at(".") && self.words.as_slice().get(2).is_none_or(|next| next != "(") {
                     self.take()?;
                     place.push_str(&format!(".p_{}", self.name()?));
                 }
-                if self.at(".") && !self.external.is_empty() {
+                if (self.at(".") && !self.external.is_empty()) || self.simple_index() {
                     place
                 } else {
                     format!("Clone::clone(&{place})")
@@ -611,29 +1367,22 @@ impl Parser {
                     && self.words.as_slice().get(2).is_some_and(|t| t == "("))
                 && token.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') =>
             {
-                let target = self.qualified(token)?;
-                let args = self.call_arguments(&target, scope)?;
-                // Only the complete loop source can use a view. A subscript,
-                // nested call or stored result still needs the ordinary list.
-                let target = if loop_source && self.at("{") {
-                    match target.as_str() {
-                        "rustv_modules::text::rv_lines" => "rustv_modules::text::rv_iter_lines",
-                        "rustv_modules::bytes::rv_first_lines" => "rustv_modules::bytes::rv_iter_first_lines",
-                        "rustv_modules::bytes::rv_line_range" => "rustv_modules::bytes::rv_iter_line_range",
-                        _ => &target,
-                    }
-                } else {
-                    &target
-                };
-                let call = format!("{target}({args})");
-                if target.starts_with("::") {
-                    call
-                } else {
-                    format!("Box::pin({call}).await")
-                }
+                self.named_call(token, scope, loop_source)?
             }
-            _ => return Err(format!("unknown value {token}")),
+            _ if self.at(".") && self.words.as_slice().get(2).is_some_and(|t| t == "(") => {
+                return Err(self.unknown_module(&token));
+            }
+            _ => match self.declarations.constants.get(&token) {
+                Some(value) => value.reference(&token),
+                None => return Err(self.unknown_value(scope, &token)),
+            },
         };
+        self.finish_expression(scope, first, minimum, lhs)
+    }
+
+    // A branch can be a statement, the last value in a block, or just
+    // the start of a longer expression such as `match ... { ... }?`.
+    fn finish_expression(&mut self, scope: &Scope, first: usize, minimum: u8, mut lhs: String) -> Result<String> {
         loop {
             if self.at(".") {
                 self.take()?;
@@ -647,7 +1396,7 @@ impl Parser {
                 lhs = self.subscript(&lhs, scope)?;
             } else if self.at("?") {
                 self.take()?;
-                lhs = format!("({lhs})?");
+                lhs = self.propagate(lhs);
             } else {
                 break;
             }
@@ -656,14 +1405,15 @@ impl Parser {
         {
             let mut values = Vec::new();
             let mut operators = Vec::new();
-            while let Some(op) = self.words.as_slice().first() {
+            while let Some(op) = binary_operator(self.words.as_slice()) {
                 let level = super::scanner::precedence(op);
                 if level == 0 || level < minimum {
                     break;
                 }
                 values.push(lhs);
-                operators.push(self.take()?);
-                lhs = self.expression(scope, 6)?;
+                operators.push(op.to_owned());
+                self.words.pos += if matches!(op, "<<" | ">>" | ">=") { 2 } else { 1 };
+                lhs = self.expression(scope, PREFIX)?;
             }
             if !operators.is_empty() {
                 values.push(lhs);
@@ -673,54 +1423,107 @@ impl Parser {
         #[cfg(not(rv_scanner))]
         {
             let mut opens = 0;
-            while let Some(op) = self.words.as_slice().first() {
-                let precedence = match op.as_str() {
-                    "||" => 1,
-                    "&&" => 2,
-                    ">" | "<" | "==" | "!=" | "<=" | ">=" => 3,
-                    "+" | "-" => 4,
-                    "*" | "/" | "%" => 5,
-                    _ => break,
-                };
-                if precedence < minimum {
+            while let Some(op) = binary_operator(self.words.as_slice()) {
+                let precedence = precedence(op);
+                if precedence == 0 || precedence < minimum {
                     break;
                 }
-                let op = self.take()?;
+                let op = op.to_owned();
+                self.words.pos += if matches!(op.as_str(), "<<" | ">>" | ">=") { 2 } else { 1 };
                 let rhs = self.expression(scope, precedence + 1)?;
                 opens += 1;
-                lhs.push(' ');
-                lhs.push_str(&op);
-                lhs.push(' ');
-                lhs.push_str(&rhs);
+                if op == "+" {
+                    lhs.push_str(").rv_plus(");
+                } else {
+                    lhs.push(' ');
+                    lhs.push_str(&op);
+                    lhs.push(' ');
+                }
+                match op.as_str() {
+                    "<<" | ">>" => lhs.push_str(&format!("{{ let count: u64 = {rhs}; count & 63u64 }}")),
+                    "&" | "^" | "|" => lhs.push_str(&format!("RvInteger::bits({rhs})")),
+                    _ => lhs.push_str(&rhs),
+                }
                 lhs.push(')');
             }
             if opens > 0 {
                 lhs.insert_str(0, &"(".repeat(opens));
             }
         }
+        if let Some(trace) = &mut self.trace {
+            trace.record(first..self.words.pos, &lhs);
+        }
         Ok(lhs)
     }
 
-    pub(super) fn items(&mut self) -> Result<String> {
+    pub(super) fn items(&mut self, mut abi: Option<&mut Interface>) -> Result<String> {
         let mut out = String::new();
         while self.words.len() > 0 {
-            if self.at("enum") {
-                out.push_str(&self.enumeration()?);
-            } else if self.at("struct") {
-                out.push_str(&self.record(false)?);
+            let first = self.words.pos;
+            let offset = out.len();
+            let copy = self.at("copy");
+            let comparable = self.at("eq");
+            if copy || comparable {
+                let modifier = self.take()?;
+                if !self.at("struct") && !self.at("enum") {
+                    return Err(format!("{modifier} requires a struct or enum declaration"));
+                }
+            }
+            if self.at("@constant") {
+                self.take()?;
+                let name = self.name()?;
+                self.take()?; // canonical literal for the playground
+                self.exports.push(format!("c_{name}"));
+                out.push_str(&self.declarations.constants[&name].declaration(&name));
+            } else if self.at("enum") || self.at("struct") {
+                // Only transform generated declaration headers. In particular,
+                // string literals in function bodies must survive unchanged.
+                let mut decl = if self.at("enum") {
+                    self.enumeration()?
+                } else {
+                    self.record(false, abi.as_deref_mut().filter(|_| copy))?
+                };
+                if self.synchronous {
+                    decl = decl.replacen("pub async fn ", "pub fn ", 1);
+                }
+                if copy {
+                    decl = decl.replacen("#[derive(Clone)]", "#[derive(Clone, Copy, Debug, PartialEq)]", 1);
+                } else if comparable {
+                    decl = decl.replacen("#[derive(Clone)]", "#[derive(Clone, PartialEq)]", 1);
+                }
+                out.push_str(&decl);
             } else if self.at("json") && self.standard.contains("json") {
                 self.take()?;
-                out.push_str(&self.record(true)?);
+                out.push_str(&self.record(true, None)?);
             } else {
-                out.push_str(&self.function()?);
+                let export = self.at("export");
+                if export {
+                    self.take()?;
+                    if !self.synchronous {
+                        return Err("export fn requires build-lib, emit-header or a synchronous module".into());
+                    }
+                }
+                // Ordinary synchronous hosts can borrow slices alongside
+                // collections, text and callbacks. C libraries use raw views.
+                let borrowed = abi.as_deref().map_or_else(
+                    || self.standard.contains("native"), Interface::uses_slices);
+                out.push_str(&self.function(abi.as_deref_mut().filter(|_| export), borrowed)?);
+            }
+            if let Some(trace) = &mut self.trace {
+                trace.record(first..self.words.pos, &out[offset..]);
             }
         }
         Ok(out)
     }
 
-    fn block(&mut self, mut scope: Scope, code: &mut String) -> Result<()> {
+    fn block(&mut self, scope: Scope, code: &mut String) -> Result<()> {
+        self.block_with_prefix(scope, code, "")
+    }
+
+    fn block_with_prefix(&mut self, mut scope: Scope, code: &mut String, prefix: &str) -> Result<()> {
         self.expect("{")?;
         code.push_str("{\n");
+        code.push_str(prefix);
         while !self.at("}") {
             self.statement(&mut scope, code)?;
         }
@@ -729,139 +1532,74 @@ impl Parser {
         Ok(())
     }
 
+    // Each invocation owns its children. In particular, a spawn in a
+    // callback must neither borrow the caller's task list nor cause a
+    // return or ? to bypass the join at the end of this invocation.
+    fn callable_body(&mut self, scope: Scope, result: Option<&str>) -> Result<String> {
+        let caller = std::mem::take(&mut self.spawned);
+        let mut body = String::new();
+        self.block(scope, &mut body)?;
+        if std::mem::replace(&mut self.spawned, caller) {
+            let ty = result.map_or_else(String::new, |ty| format!(": {ty}"));
+            body = format!("{{ let mut tasks = Vec::new(); let result{ty} = async {body}.await; join_tasks(tasks).await; result }}\n");
+        }
+        Ok(body)
+    }
+
+    fn propagate(&self, value: String) -> String {
+        // A Cargo dependency can supply a foreign Try implementation or
+        // error conversion. Keep the backend operator for those files.
+        if !self.external.is_empty() {
+            return format!("({value})?");
+        }
+        format!("(match RvPropagate::branch({value}) {{ Ok(next) => next, Err(exit) => return exit }})")
+    }
+
     fn starts_assignment(&self) -> bool {
         let words = self.words.as_slice();
         let mut next = 1;
-        while words.get(next).is_some_and(|word| word == ".") {
-            next += 2;
+        loop {
+            match words.get(next).map(String::as_str) {
+                Some(".") => next += 2,
+                Some("[") => {
+                    let mut depth = 1;
+                    next += 1;
+                    while depth > 0 {
+                        match words.get(next).map(String::as_str) {
+                            Some("[") => depth += 1,
+                            Some("]") => depth -= 1,
+                            None => return false,
+                            _ => {}
+                        }
+                        next += 1;
+                    }
+                }
+                _ => break,
+            }
         }
         words.get(next).is_some_and(|word| {
             matches!(word.as_str(), "=" | "+=" | "-=" | "*=" | "/=" | "%=")
         })
     }
 
-    fn pattern_binding(&mut self, inner: &mut Scope) -> Result<String> {
-        let binding = self.name()?;
-        if binding == "_" {
-            return Ok(binding);
-        }
-        inner.bindings.insert(binding.clone(), Binding::Immutable);
-        Ok(format!("p_{binding}"))
-    }
-
-    fn variant_pattern(&mut self, name: &str, inner: &mut Scope) -> Result<String> {
-        if name == "_" {
-            return Ok("_".into());
-        }
-        if self.at(":") {
-            self.path_separator()?;
-            if self.at("{") {
-                let fields = self.named_entries(|p| p.pattern_binding(inner))?;
-                return Ok(format!("rv_{name} {fields}"));
-            }
-            let mut variant = format!("rv_{name}::v_{}", self.name()?);
-            if self.at("(") {
-                self.take()?;
-                let mut args = Vec::new();
-                while !self.at(")") {
-                    args.push(self.pattern_binding(inner)?);
-                    if !self.at(",") {
-                        break;
-                    }
-                    self.take()?;
-                }
-                self.expect(")")?;
-                variant.push_str(&format!("({})", args.join(", ")));
-            } else if self.at(":") {
-                self.path_separator()?;
-                variant.push_str(&self.named_entries(|p| p.pattern_binding(inner))?);
-            }
-            return Ok(variant);
-        }
-        let variant = match name {
-            "ok" => "Result::Ok",
-            "err" => "Result::Err",
-            "some" => "Option::Some",
-            "none" => "Option::None",
-            _ => return Err(format!("unknown variant pattern {name}")),
-        };
-        self.expect("(")?;
-        let pattern = if name == "none" {
-            variant.to_owned()
-        } else {
-            format!("{variant}({})", self.pattern_binding(inner)?)
-        };
-        self.expect(")")?;
-        Ok(pattern)
-    }
-
-    fn condition(&mut self, scope: &Scope) -> Result<(String, Option<Scope>)> {
-        if !self.at("let") {
-            return Ok((self.expression(scope, 0)?, None));
-        }
-        self.take()?;
-        let name = self.name()?;
-        let mut inner = scope.clone();
-        let pattern = self.variant_pattern(&name, &mut inner)?;
-        self.expect("=")?;
-        let value = self.expression(scope, 0)?;
-        Ok((format!("let {pattern} = {value}"), Some(inner)))
-    }
-
-    fn match_body(&mut self, scope: &Scope, as_value: bool) -> Result<String> {
-        let value = self.expression(scope, 0)?;
-        self.expect("{")?;
-        let mut code = format!("match {value} {{\n");
-        let mut seen = HashSet::new();
-        let mut named = false;
-        while !self.at("}") {
-            let arm = self.name()?;
-            let mut inner = scope.clone();
-            named |= self.at(":");
-            let pattern = self.variant_pattern(&arm, &mut inner)?;
-            let key = pattern.split(['(', '{']).next().unwrap().trim_end();
-            if seen.contains("_") || !seen.insert(key.to_owned()) {
-                return Err("duplicate or unreachable match arm".into());
-            }
-            code.push_str(&pattern);
-            code.push_str(" => ");
-            if as_value {
-                self.expect("{")?;
-                let expr=self.expression(&inner,0)?;
-                self.expect("}")?;
-                code.push_str(&format!("{{ {expr} }},\n"));
-            } else {
-                self.block(inner, &mut code)?;
-            }
-        }
-        self.expect("}")?;
-        if !named && !seen.contains("_") && !(seen.len() == 2
-            && (seen.contains("Result::Ok") && seen.contains("Result::Err")
-                || seen.contains("Option::Some") && seen.contains("Option::None"))) {
-            return Err("match requires ok/err or some/none arms".into());
-        }
-        code.push_str("}\n");
-        Ok(code)
-    }
-
-    fn for_loop(&mut self, scope: &Scope, code: &mut String) -> Result<()> {
+    fn for_loop(&mut self, scope: &Scope, code: &mut String, collect: bool) -> Result<()> {
         self.expect("for")?;
-        let first = self.name()?;
+        let filter = self.at("let");
+        if filter {
+            self.take()?;
+        }
+        let mut prefix = String::new();
+        let mut inner = scope.clone();
+        inner.in_loop = true;
+        let first = self.loop_pattern(&mut inner, filter, "loop_first", &mut prefix)?;
         let second = if self.at(",") {
             self.take()?;
-            Some(self.name()?)
+            Some(self.loop_pattern(&mut inner, filter, "loop_second", &mut prefix)?)
         } else {
             None
         };
         self.expect("in")?;
         let collection = self.expression_in(scope, 0, true)?;
-        let mut inner = scope.clone();
-        inner.in_loop = true;
-        for name in std::iter::once(&first).chain(second.iter()) {
-            if inner.bindings.insert(name.clone(), Binding::Immutable).is_some() {
-                return Err(format!("duplicate binding {name}"));
-            }
-        }
         if self.at_range() {
             if second.is_some() {
                 return Err("integer range loop takes one binding".into());
@@ -869,36 +1607,76 @@ impl Parser {
             let inclusive = self.take()? == "..=";
             let end = self.expression(scope, 0)?;
             let range = if inclusive {
-                format!("std::ops::RangeInclusive::<u64>::new({collection}, {end})")
+                format!("std::ops::RangeInclusive::new(RvInteger::bits({collection}), {end})")
             } else {
-                format!("(std::ops::Range::<u64> {{start: {collection}, end: {end}}})")
+                format!("(std::ops::Range {{start: RvInteger::bits({collection}), end: {end}}})")
             };
-            code.push_str(&format!("for p_{first} in {range} "));
+            code.push_str(&format!("for {first} in {range} "));
         } else if let Some(value) = second {
             code.push_str(&format!(
-                "for (p_{first},p_{value}) in ({collection}).pairs() "
+                "for ({first},{value}) in ({collection}).pairs() "
             ));
         } else {
-            code.push_str(&format!("for p_{first} in ({collection}).elements() "));
+            code.push_str(&format!("for {first} in ({collection}).elements() "));
         }
-        self.block(inner, code)
+        // Statements and comprehensions share bindings, lazy iteration and
+        // guards. Use a block instead of a callback so ?, return, break and
+        // continue keep their ordinary meaning inside the collected value.
+        let guarded = self.at("if");
+        if !guarded && !collect {
+            return self.block_with_prefix(inner, code, &prefix);
+        }
+        code.push_str("{\n");
+        code.push_str(&prefix);
+        if guarded {
+            self.take()?;
+            let (guard, success) = self.condition(&inner)?;
+            if let Some(scope) = success { inner = scope; }
+            code.push_str(&format!("if {guard} "));
+        }
+        if collect {
+            code.push_str("{ let __item = ");
+            self.block(inner, code)?;
+            code.push_str("; RvList::append(&mut __items, __item); }\n");
+        } else {
+            self.block(inner, code)?;
+        }
+        code.push_str("}\n");
+        Ok(())
     }
 
     fn statement(&mut self, scope: &mut Scope, code: &mut String) -> Result<()> {
-        if self.at("match") {
+        let first = self.words.pos;
+        let offset = code.len();
+        self.statement_inner(scope, code)?;
+        if let Some(trace) = &mut self.trace {
+            trace.record(first..self.words.pos, &code[offset..]);
+        }
+        Ok(())
+    }
+
+    // The final flag says whether an else block completed the chain.
+    fn conditional(&mut self, scope: &Scope, require_else: bool) -> Result<(String, bool)> {
+        let mut code = String::new();
+        loop {
+            let (guard, success) = self.condition(scope)?;
+            code.push_str(&format!("if {guard} "));
+            self.block(success.unwrap_or_else(|| scope.clone()), &mut code)?;
+            if !require_else && !self.at("else") { return Ok((code, false)); }
+            self.expect("else")?;
+            code.push_str("else ");
+            if !self.at("if") {
+                self.block(scope.clone(), &mut code)?;
+                break;
+            }
             self.take()?;
-            code.push_str(&self.match_body(scope, false)?);
-            return Ok(());
         }
+        Ok((code, true))
+    }
+
+    fn statement_inner(&mut self, scope: &mut Scope, code: &mut String) -> Result<()> {
         if self.at("for") {
-            return self.for_loop(scope, code);
-        }
-        if matches!(self.words.as_slice(), [op, open, ..] if open == "(" && mutating_builtin(op)) {
-            let op = self.take()?;
-            let update = self.mutate_place(&op, scope)?;
-            self.expect(";")?;
-            code.push_str(&format!("let _ = {update};\n"));
-            return Ok(());
+            return self.for_loop(scope, code, false);
         }
         if self.at("return") {
             self.take()?;
@@ -910,27 +1688,17 @@ impl Parser {
             }
             return self.expect(";");
         }
-        if self.at("while") || self.at("if") {
-            let keyword = self.take()?;
+        if self.at("while") {
+            self.take()?;
             let (guard, success) = self.condition(scope)?;
-            if keyword == "while" && guard == "true" {
+            if guard == "true" {
                 code.push_str("loop ");
             } else {
-                code.push_str(&format!("{keyword} {guard} "));
+                code.push_str(&format!("while {guard} "));
             }
             let mut body = success.unwrap_or_else(|| scope.clone());
-            body.in_loop |= keyword == "while";
-            self.block(body, code)?;
-            if keyword == "if" && self.at("else") {
-                self.take()?;
-                code.push_str("else ");
-                if self.at("if") {
-                    self.statement(scope, code)?;
-                } else {
-                    self.block(scope.clone(), code)?;
-                }
-            }
-            return Ok(());
+            body.in_loop = true;
+            return self.block(body, code);
         }
         if self.at("break") || self.at("continue") {
             let keyword = self.take()?;
@@ -950,7 +1718,22 @@ impl Parser {
             } else {
                 (Binding::Immutable, "")
             };
-            let local = self.name()?;
+            let local = self.take()?;
+            if matches!(local.as_str(), "true" | "false" | "-" | "[")
+                || self.declarations.constants.contains_key(&local)
+                || local.starts_with(|ch: char| ch.is_ascii_digit() || ch == '"')
+                || (local == "_" && self.at("="))
+                || self.at("(")
+                || self.starts_library_type(&local)
+                || matches!(self.words.as_slice(), [a, b, ..] if a == ":" && b == ":") {
+                if !mutable.is_empty() {
+                    return Err("let-else bindings are immutable".into());
+                }
+                return self.let_pattern(local, scope, code);
+            }
+            if !local.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_') {
+                return Err(format!("expected identifier, got {local}"));
+            }
             let annotation = if self.at(":") {
                 self.take()?;
                 format!(": {}", self.ty()?)
@@ -964,47 +1747,234 @@ impl Parser {
             }
             code.push_str(&format!("let {mutable}p_{local}{annotation} = {value};\n"));
         } else if self.starts_assignment() {
-            let place = self.place(scope)?;
+            let (indices, place, element) = self.place_path(scope, true)?;
             let op = self.take()?;
             let value = self.expression(scope, 0)?;
-            code.push_str(&format!("{place} {op} {value};\n"));
-        } else {
-            let spawn = self.at("spawn");
-            if spawn {
-                self.take()?;
+            if let Some(index) = element {
+                let update = if op == "+=" {
+                    "RvAdd::rv_add_assign(item, rhs)".to_owned()
+                } else {
+                    format!("*item {op} rhs")
+                };
+                code.push_str(&format!(
+                    "{{{indices}let rhs = {value}; RvWriteIndex::update(&mut {place},{index},|item| {update});}}\n"
+                ));
+            } else if op == "+=" {
+                code.push_str(&format!(
+                    "{{{indices}let rhs = {value}; RvAdd::rv_add_assign(&mut {place}, rhs);}}\n"
+                ));
+            } else if indices.is_empty() {
+                code.push_str(&format!("{place} {op} {value};\n"));
+            } else {
+                code.push_str(&format!(
+                    "{{{indices}let rhs = {value}; {place} {op} rhs;}}\n"
+                ));
             }
+        } else if self.at("spawn") {
+            if self.playground.is_some() {
+                self.take()?;
+                return Err("spawn requires the native scheduler".into());
+            }
+            if self.synchronous {
+                return Err("spawn needs the async runtime".into());
+            }
+            self.take()?;
             let target = self.name()?;
             let target = self.qualified(target)?;
             let call = self.call(&target, scope)?;
-            let mut propagation = String::new();
-            while self.at("?") && !spawn {
-                self.take()?;
-                propagation.push('?');
-            }
             if target.starts_with("::") {
-                if spawn {
-                    return Err("wrap a Rust call in a RustV function to spawn it".into());
-                }
-                code.push_str(&format!("{call}{propagation};\n"));
-            } else if spawn {
-                self.spawned = true;
-                code.push_str(&format!(
-                    "{{let child = {call}; tasks.push(schedule(Box::pin(async move {{ child.await; }})));}}\n"
-                ));
-            } else {
-                code.push_str(&format!("Box::pin({call}).await{propagation};\n"));
+                return Err("wrap a Rust call in a RustV function to spawn it".into());
             }
+            self.spawned = true;
+            code.push_str(&format!(
+                "{{let child = {call}; tasks.push(schedule(Box::pin(async move {{ child.await; }})));}}\n"
+            ));
+        } else {
+            let mutation = matches!(self.words.as_slice(),
+                [name, open, ..] if open == "(" && Mutation::named(name).is_some());
+            let value = if self.at("if") || self.at("match") {
+                let first = self.words.pos;
+                let (branch, can_index) = match self.take()?.as_str() {
+                    "if" => self.conditional(scope, false)?,
+                    _ => (self.match_body(scope)?, true),
+                };
+                // An if without else cannot produce a collection. A
+                // comprehension cannot be a subscript of a branch either.
+                // Keep indexing a complete conditional, e.g. if a { x }
+                // else { y }[0], working as before.
+                if self.at("[") && (!can_index || self.words.as_slice().get(1).is_some_and(|w| w == "for")) {
+                    code.push_str(&branch);
+                    return Ok(());
+                }
+                let end = self.words.pos;
+                let value = self.finish_expression(scope, first, 0, branch)?;
+                // A standalone branch needs no semicolon between statements.
+                if self.words.pos == end && !self.at(";") {
+                    code.push_str(&value);
+                    return Ok(());
+                }
+                value
+            } else {
+                self.expression(scope, 0)?
+            };
+            // The final expression supplies the value of this block. An
+            // explicit semicolon discards it, including a mutation's result.
+            if self.at("}") {
+                code.push_str(&value);
+                code.push('\n');
+                return Ok(());
+            }
+            if mutation { code.push_str("let _ = "); }
+            code.push_str(&value);
+            code.push_str(";\n");
         }
         self.expect(";")?;
         Ok(())
     }
 
-    fn function(&mut self) -> Result<String> {
+    #[cfg(not(rv_scanner))]
+    fn callback_type(&mut self, writable: bool) -> Result<(String, Binding)> {
+        self.expect("fn")?;
+        self.expect("(")?;
+        let mut params = Vec::new();
+        while !self.at(")") {
+            params.push(self.ty()?);
+            if !self.at(",") { break; }
+            self.take()?;
+        }
+        self.expect(")")?;
+        self.expect("-")?;
+        self.expect(">")?;
+        let output = self.ty()?;
+        let callable = if self.synchronous { "Fn" } else { "std::ops::AsyncFn" };
+        let suffix = if writable { "Mut" } else { "" };
+        let ty = format!("impl {callable}{suffix}({}) -> {output}", params.join(","));
+        Ok((ty, Binding::Callback { arity: params.len(), writable }))
+    }
+
+    fn parameter(&self, values: &mut Parameters, param: String, ty: String, binding: Binding) -> Result<()> {
+        self.check_binding(&param)?;
+        if values.scope.bindings.insert(param.clone(), binding).is_some() {
+            return Err(format!("duplicate parameter {param}"));
+        }
+        if values.exported {
+            values.external.push((format!("p_{param}"), ty.clone()));
+        }
+        let prefix = if matches!(binding, Binding::Mutable | Binding::Callback { writable: true, .. }) { "mut " } else { "" };
+        values.params.push(format!("{prefix}p_{param}: {ty}"));
+        Ok(())
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn signature(&mut self, values: &mut Parameters) -> Result<String> {
+        self.expect("(")?;
+        while !self.at(")") {
+            let writable = self.at("mut");
+            if writable { self.take()?; }
+            let (ty, binding) = if self.at("fn") {
+                if values.exported {
+                    self.take()?;
+                    return Err("exported native functions cannot take callback parameters".into());
+                }
+                self.callback_type(writable)?
+            } else if writable {
+                (self.ty()?, Binding::Mutable)
+            } else {
+                (self.ty()?, Binding::Immutable)
+            };
+            let param = self.name()?;
+            self.parameter(values, param, ty, binding)?;
+            if !self.at(",") { break; }
+            self.take()?;
+        }
+        self.expect(")")?;
+        if self.at("-") {
+            self.take()?;
+            self.expect(">")?;
+            self.ty()
+        } else {
+            Ok("()".into())
+        }
+    }
+
+    #[cfg(rv_scanner)]
+    fn signature(&mut self, values: &mut Parameters) -> Result<String> {
+        let (params, next, result) = super::scanner::parse_signature(
+            self.words.all.clone(),
+            self.words.pos,
+            &self.standard,
+            &self.external,
+            &self.aliases,
+            self.synchronous,
+            values.exported,
+        );
+        for param in params {
+            self.words.pos = param.p_next as usize;
+            let binding = if param.p_callback {
+                Binding::Callback { arity: param.p_arity as usize, writable: param.p_writable }
+            } else if param.p_writable {
+                Binding::Mutable
+            } else {
+                Binding::Immutable
+            };
+            self.parameter(values, param.p_name, param.p_code, binding)?;
+        }
+        self.words.pos = next;
+        result
+    }
+
+    // An unqualified type T is already rendered as rv_T by both type
+    // parsers. Its declaration gives it scope in fields, function signatures
+    // and bodies, including local annotations and callback types.
+    fn type_parameters(&mut self, owner: Option<&str>) -> Result<TypeParameters> {
+        let mut parameters = TypeParameters::default();
+        if !self.at("<") { return Ok(parameters); }
+        self.expect("<")?;
+        if self.at(">") { return Err("expected a type parameter".into()); }
+        let mut seen = HashSet::new();
+        while !self.at(">") {
+            let name = self.name()?;
+            if owner == Some(&name) {
+                return Err(format!("type parameter {name} hides the enclosing type"));
+            }
+            if Self::reserved_name(&name) || matches!(name.as_str(), "int" | "i64" | "bool"
+                | "f32" | "f64" | "bytes" | "text" | "path" | "image" | "model" | "Space"
+                | "Mount" | "option" | "result" | "list" | "set" | "map" | "map_key_view"
+                | "map_value_view") {
+                return Err(format!("reserved type parameter {name}"));
+            }
+            if !seen.insert(name.clone()) {
+                return Err(format!("duplicate type parameter {name}"));
+            }
+            let bound = if self.at(":") {
+                self.take()?;
+                match self.name()?.as_str() {
+                    "eq" => " + PartialEq",
+                    "ord" => " + Ord",
+                    other => return Err(format!("unknown bound {other} for {name}, expected eq or ord")),
+                }
+            } else {
+                ""
+            };
+            parameters.names.push(format!("rv_{name}"));
+            parameters.bounds.push(format!("rv_{name}: Clone{bound}"));
+            if !self.at(",") { break; }
+            self.take()?;
+        }
+        self.expect(">")?;
+        Ok(parameters)
+    }
+
+    fn function(&mut self, abi: Option<&mut Interface>, borrowed: bool) -> Result<String> {
         self.expect("fn")?;
         let name = self.name()?;
         self.exports.push(format!("rv_{name}"));
-        if mutating_builtin(&name) || [
+        if Mutation::named(&name).is_some() || [
             "list_len",
+            "is_some",
+            "is_none",
+            "is_ok",
+            "is_err",
             "for",
             "print",
             "sleep",
@@ -1020,47 +1990,38 @@ impl Parser {
         {
             return Err("reserved function name".into());
         }
-        self.expect("(")?;
-        let mut params = Vec::new();
-        let mut scope = Scope::default();
-        if !self.at(")") {
-            loop {
-                let ty = self.ty()?;
-                let param = self.name()?;
-                if scope
-                    .bindings
-                    .insert(param.clone(), Binding::Immutable)
-                    .is_some()
-                {
-                    return Err(format!("duplicate parameter {param}"));
-                }
-                params.push(format!("p_{param}: {ty}"));
-                if !self.at(",") {
-                    break;
-                }
-                self.take()?;
+        let mut parameters = if self.at("<") {
+            if name == "main" {
+                return Err("main cannot have type parameters".into());
+            }
+            if abi.is_some() {
+                return Err("exported native functions cannot have type parameters".into());
+            }
+            self.type_parameters(None)?.bounds
+        } else {
+            Vec::new()
+        };
+        let mut values = Parameters { exported: abi.is_some(), ..Default::default() };
+        let mut result = self.signature(&mut values)?;
+        let Parameters { mut params, external: external_params, scope, .. } = values;
+        if let Some(abi) = abi {
+            abi.export(&name, external_params, &result)?;
+        }
+        self.declarations.function(&name, params.len())?;
+        if borrowed {
+            if let Some(lifetime) = Interface::slice_borrows(&mut params, &mut result) {
+                parameters.insert(0, lifetime.into());
             }
         }
-        self.expect(")")?;
-        let result = if self.at("-") {
-            self.take()?;
-            self.expect(">")?;
-            self.ty()?
-        } else {
-            "()".into()
-        };
-        if name == "main" && (!params.is_empty() || !matches!(result.as_str(), "()" | "u64")) {
+        let generics = if parameters.is_empty() { String::new() } else { format!("<{}>", parameters.join(",")) };
+        if name == "main" && (!params.is_empty() || !matches!(result.as_str(),
+            "()" | "u64" | "std::result::Result<(),String>" | "std::result::Result<u64,String>")) {
             return Err("expected fn main()".into());
         }
-        self.spawned = false;
-        let mut body = String::new();
-        self.block(scope, &mut body)?;
-        let mut code = format!("pub async fn rv_{name}({}) -> {result} ", params.join(","));
-        if self.spawned {
-            code.push_str(&format!("{{ let mut tasks = Vec::new(); let result: {result} = async {body}.await; join_tasks(tasks).await; result }}\n"));
-        } else {
-            code.push_str(&body);
-        }
-        Ok(code)
+        let body = self.callable_body(scope, Some(&result))?;
+        // Hosts often call small numerical kernels from a separate crate.
+        // Make the body available there, leaving the cost decision to rustc.
+        let signature = if self.synchronous { "#[inline] pub fn" } else { "pub async fn" };
+        Ok(format!("{signature} rv_{name}{generics}({}) -> {result} {body}", params.join(",")))
     }
 }

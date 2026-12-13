@@ -1,0 +1,263 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// SDL_GamepadBinding, decoded from fixed 32-byte rows. The C adapter
+// verifies each field offset and holds the joystick lock during a read.
+// Source kinds are button (1), axis (2) and hat (3). A hat uses low for
+// its bit mask. The output is either a button (1) or an axis (2).
+copy struct SdlPadBinding(i64 kind, i64 index, i64 low, i64 high,
+                          i64 target, i64 control, i64 first, i64 last);
+copy struct SdlPadEntry(int next, int issue);
+
+fn pad_signed(native.View name) -> bool {
+    let initial = native.u8(name, 0);
+    return initial == 43 || initial == 45;
+}
+
+fn pad_unsigned(native.View name) -> native.View {
+    if !pad_signed(name) { return name; }
+    return native.slice(name, 1, native.length(name) - 1);
+}
+
+// Groups 0, 1 and 2 are the SDL type, axis and button name tables.
+// ASCII is the mapping file alphabet. The C API also handles Unicode
+// spellings through SDL's case folding table on an ASCII miss.
+export fn sdl_pad_name(native.View name, int group) -> i64 {
+    let key = if group == 2 { name } else { pad_unsigned(name) };
+    if group == 0 {
+        if native.equal_ascii_case(key, b"unknown") { return 0i64; }
+        if native.equal_ascii_case(key, b"standard") { return 1i64; }
+        if native.equal_ascii_case(key, b"xbox360") { return 2i64; }
+        if native.equal_ascii_case(key, b"xboxone") { return 3i64; }
+        if native.equal_ascii_case(key, b"ps3") { return 4i64; }
+        if native.equal_ascii_case(key, b"ps4") { return 5i64; }
+        if native.equal_ascii_case(key, b"ps5") { return 6i64; }
+        if native.equal_ascii_case(key, b"switchpro") { return 7i64; }
+        if native.equal_ascii_case(key, b"joyconleft") { return 8i64; }
+        if native.equal_ascii_case(key, b"joyconright") { return 9i64; }
+        if native.equal_ascii_case(key, b"joyconpair") { return 10i64; }
+        if native.equal_ascii_case(key, b"gamecube") { return 11i64; }
+    }
+    if group == 1 {
+        if native.equal_ascii_case(key, b"leftx") { return 0i64; }
+        if native.equal_ascii_case(key, b"lefty") { return 1i64; }
+        if native.equal_ascii_case(key, b"rightx") { return 2i64; }
+        if native.equal_ascii_case(key, b"righty") { return 3i64; }
+        if native.equal_ascii_case(key, b"lefttrigger") { return 4i64; }
+        if native.equal_ascii_case(key, b"righttrigger") { return 5i64; }
+    }
+    if group == 2 {
+        if native.equal_ascii_case(key, b"a") { return 0i64; }
+        if native.equal_ascii_case(key, b"b") { return 1i64; }
+        if native.equal_ascii_case(key, b"x") { return 2i64; }
+        if native.equal_ascii_case(key, b"y") { return 3i64; }
+        if native.equal_ascii_case(key, b"back") { return 4i64; }
+        if native.equal_ascii_case(key, b"guide") { return 5i64; }
+        if native.equal_ascii_case(key, b"start") { return 6i64; }
+        if native.equal_ascii_case(key, b"leftstick") { return 7i64; }
+        if native.equal_ascii_case(key, b"rightstick") { return 8i64; }
+        if native.equal_ascii_case(key, b"leftshoulder") { return 9i64; }
+        if native.equal_ascii_case(key, b"rightshoulder") { return 10i64; }
+        if native.equal_ascii_case(key, b"dpup") { return 11i64; }
+        if native.equal_ascii_case(key, b"dpdown") { return 12i64; }
+        if native.equal_ascii_case(key, b"dpleft") { return 13i64; }
+        if native.equal_ascii_case(key, b"dpright") { return 14i64; }
+        if native.equal_ascii_case(key, b"misc1") { return 15i64; }
+        if native.equal_ascii_case(key, b"paddle1") { return 16i64; }
+        if native.equal_ascii_case(key, b"paddle2") { return 17i64; }
+        if native.equal_ascii_case(key, b"paddle3") { return 18i64; }
+        if native.equal_ascii_case(key, b"paddle4") { return 19i64; }
+        if native.equal_ascii_case(key, b"touchpad") { return 20i64; }
+        if native.equal_ascii_case(key, b"misc2") { return 21i64; }
+        if native.equal_ascii_case(key, b"misc3") { return 22i64; }
+        if native.equal_ascii_case(key, b"misc4") { return 23i64; }
+        if native.equal_ascii_case(key, b"misc5") { return 24i64; }
+        if native.equal_ascii_case(key, b"misc6") { return 25i64; }
+    }
+    return -1i64;
+}
+
+export fn sdl_pad_face(native.View name) -> i64 {
+    if native.equal(name, b"abxy") { return 1i64; }
+    if native.equal(name, b"axby") { return 2i64; }
+    if native.equal(name, b"bayx") { return 3i64; }
+    if native.equal(name, b"sony") { return 4i64; }
+    return 0i64;
+}
+
+export fn sdl_pad_style(i64 model) -> i64 {
+    if model >= 4i64 && model <= 6i64 { return 4i64; }
+    if model >= 7i64 && model <= 10i64 { return 3i64; }
+    if model == 11i64 { return 2i64; }
+    return 1i64;
+}
+
+export fn sdl_pad_remap(i64 button, bool axby, bool bayx) -> i64 {
+    if button < 0i64 || button >= 4i64 { return button; }
+    if axby {
+        if button == 1i64 || button == 2i64 { return 3i64 - button; }
+    } else if bayx {
+        return button ^ 1i64;
+    }
+    return button;
+}
+
+export fn sdl_pad_label(i64 style, i64 button) -> i64 {
+    if button < 0i64 || button >= 4i64 || style < 1i64 || style > 4i64 { return 0i64; }
+    if style == 4i64 { return 5i64 + button; }
+    return 1i64 + sdl_pad_remap(button, style == 2i64, style == 3i64);
+}
+
+// Scan one entry. Preserve space stripping, empty entries and embedded
+// colons in hints. Reserve an extra byte for the C string terminator even
+// at the exact legacy limits (20 and 128 characters).
+export fn sdl_pad_entry(native.View mapping, int offset, native.Buffer control, native.Buffer source) -> SdlPadEntry {
+    let size = native.length(mapping);
+    if native.capacity(control) < 21 || native.capacity(source) < 129 || offset > size {
+        return SdlPadEntry(size, 3);
+    }
+    native.fill_u8(control, 0, 21, 0);
+    native.fill_u8(source, 0, 129, 0);
+    let mut index = 0;
+    let mut reading = false;
+    for i in offset..size {
+        let byte = native.u8(mapping, i);
+        if byte == 44 { return SdlPadEntry(i + 1, 0); }
+        if byte == 58 {
+            index = 0;
+            reading = true;
+        } else if byte != 32 {
+            if reading {
+                if index >= 128 {
+                    native.put_u8(source, 127, 0);
+                    return SdlPadEntry(size, 2);
+                }
+                native.put_u8(source, index, byte);
+            } else {
+                if index >= 20 {
+                    native.put_u8(control, 19, 0);
+                    return SdlPadEntry(size, 1);
+                }
+                native.put_u8(control, index, byte);
+            }
+            index += 1;
+        }
+    }
+    return SdlPadEntry(size, 0);
+}
+
+fn pad_decimal(native.View word, int start) -> i64 {
+    let mut number = 0;
+    for i in start..native.length(word) {
+        let digit = native.u8(word, i);
+        if digit < 48 || digit > 57 { return if i == start { -1i64 } else { math.i64_from_bits(number) }; }
+        number = number * 10 + (digit - 48);
+        if number > 2147483647 { return -1i64; }
+    }
+    return if start >= native.length(word) { -1i64 } else { math.i64_from_bits(number) };
+}
+
+fn pad_empty() -> SdlPadBinding {
+    return SdlPadBinding(0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64);
+}
+
+// raw contains one physical joystick element, e.g. +a4~, b0 or h0.8.
+// Out-of-range decimal indexes cannot be represented by SDL's C int.
+export fn sdl_pad_binding(i64 axis, i64 button, int prefix, native.View raw) -> SdlPadBinding {
+    let mut target = 1i64;
+    let mut control = button;
+    let mut first = 0i64;
+    let mut last = 0i64;
+    if axis >= 0i64 && axis < 6i64 {
+        target = 2i64;
+        control = axis;
+        last = 32767i64;
+        if axis < 4i64 {
+            if prefix == 45 { last = -32768i64; }
+            else if prefix != 43 { first = -32768i64; }
+        }
+    } else if button < 0i64 || button >= 26i64 { return pad_empty(); }
+    let word = pad_unsigned(raw);
+    let index = pad_decimal(word, 1);
+    if index < 0i64 { return pad_empty(); }
+    let kind = native.u8(word, 0);
+    if kind == 97 {
+        let mut low = if pad_signed(raw) { 0i64 } else { -32768i64 };
+        let mut high = if native.u8(raw, 0) == 45 { -32768i64 } else { 32767i64 };
+        if native.u8(word, native.length(word) - 1) == 126 {
+            let old = low;
+            low = high;
+            high = old;
+        }
+        return SdlPadBinding(2i64, index, low, high, target, control, first, last);
+    }
+    if kind == 98 {
+        return SdlPadBinding(1i64, index, 0i64, 0i64, target, control, first, last);
+    }
+    if kind == 104 && native.u8(word, 2) == 46 {
+        let mask = pad_decimal(word, 3);
+        if mask >= 0i64 { return SdlPadBinding(3i64, index, mask, 0i64, target, control, first, last); }
+    }
+    return pad_empty();
+}
+
+fn pad_contains(i64 value, i64 a, i64 b) -> bool {
+    return (value >= a && value <= b) || (value >= b && value <= a);
+}
+
+// Event search follows physical controls. Polling searches by logical
+// output and may need to try another binding if the first one is idle.
+export fn sdl_pad_find(native.View rows, int start, bool event, i64 kind, i64 index, i64 value, i64 previous) -> int {
+    let count = native.length(rows) / 32;
+    let field = if event { 0 } else { 16 };
+    for i in start..count {
+        let at = i * 32 + field;
+        if native.i32(rows, at) == kind && native.i32(rows, at + 4) == index {
+            if !event || kind == 1i64 { return i; }
+            let low = native.i32(rows, at + 8);
+            if kind == 2i64 && pad_contains(value, low, native.i32(rows, at + 12)) { return i; }
+            if kind == 3i64 && ((previous ^ value) & low) != 0i64 { return i; }
+        }
+    }
+    return count;
+}
+
+// The floating point division and truncation before the add are observable
+// for reversed ranges and half axes. The integer midpoint rounds toward zero.
+export fn sdl_pad_value(SdlPadBinding bind, i64 value, bool event) -> i64 {
+    if bind.kind < 1i64 || bind.kind > 3i64 || bind.target < 1i64 || bind.target > 2i64 { return 0i64; }
+    if bind.target == 2i64 && (bind.first < -32768i64 || bind.first > 32767i64 ||
+        bind.last < -32768i64 || bind.last > 32767i64) { return 0i64; }
+    if bind.kind == 2i64 {
+        if bind.low < -32768i64 || bind.low > 32767i64 || bind.high < -32768i64 || bind.high > 32767i64 { return 0i64; }
+        if !pad_contains(value, bind.low, bind.high) || bind.low == bind.high { return 0i64; }
+        if bind.target == 2i64 {
+            if bind.low == bind.first && bind.high == bind.last { return value; }
+            let t = math.from_i64(value - bind.low) / math.from_i64(bind.high - bind.low);
+            let scaled = bind.first + math.saturating_i64(t * math.from_i64(bind.last - bind.first));
+            return if pad_contains(scaled, bind.first, bind.last) { scaled } else { 0i64 };
+        }
+        let threshold = bind.low + (bind.high - bind.low) / 2i64;
+        let down = if bind.high < bind.low { value <= threshold } else { value >= threshold };
+        return if down { 1i64 } else { 0i64 };
+    }
+    let down = (bind.kind == 1i64 && value != 0i64) || (bind.kind == 3i64 && (value & bind.low) != 0i64);
+    if down { return if bind.target == 2i64 { bind.last } else { 1i64 }; }
+    if event && bind.kind == 1i64 && bind.target == 2i64 { return bind.first; }
+    return 0i64;
+}
+
+export fn sdl_pad_sample(native.View rows, int row, i64 value, bool event) -> i64 {
+    if row >= native.length(rows) / 32 { return 0i64; }
+    let at = row * 32;
+    let bind = SdlPadBinding(native.i32(rows, at), native.i32(rows, at + 4),
+        native.i32(rows, at + 8), native.i32(rows, at + 12),
+        native.i32(rows, at + 16), native.i32(rows, at + 20),
+        native.i32(rows, at + 24), native.i32(rows, at + 28));
+    return sdl_pad_value(bind, value, event);
+}

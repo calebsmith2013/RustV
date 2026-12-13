@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Streaming checksums over borrowed chunks. Pass the published value of the
+// previous chunk to resume, including when it ended exactly at a block edge.
+use native;
+
+export fn adler32_append(int previous, native.View data) -> int {
+    let mut a = previous & 0xffff;
+    let mut b = (previous >> 16) & 0xffff;
+    let size = native.length(data);
+    let mut i = 0;
+    while i < size {
+        // Bound both sums and move the division outside the hot loop.
+        let end = if size - i > 5552 { i + 5552 } else { size };
+        while i < end {
+            a += native.u8(data, i);
+            b += a;
+            i += 1;
+        }
+        a = a % 65521;
+        b = b % 65521;
+    }
+    return (b << 16) | a;
+}
+
+export fn adler32(native.View data) -> int {
+    return adler32_append(1, data);
+}
+
+export fn crc32_append(int previous, native.View data) -> int {
+    // Four reflected steps of the IEEE polynomial 0xedb88320 per entry.
+    let table = native.table_u32(
+        0x00000000, 0x1db71064, 0x3b6e20c8, 0x26d930ac,
+        0x76dc4190, 0x6b6b51f4, 0x4db26158, 0x5005713c,
+        0xedb88320, 0xf00f9344, 0xd6d6a3e8, 0xcb61b38c,
+        0x9b64c2b0, 0x86d3d2d4, 0xa00ae278, 0xbdbdf21c
+    );
+    let mut crc = (previous & 0xffffffff) ^ 0xffffffff;
+    for i in 0..native.length(data) {
+        crc = crc ^ native.u8(data, i);
+        crc = (crc >> 4) ^ native.u32(table, (crc & 15) * 4);
+        crc = (crc >> 4) ^ native.u32(table, (crc & 15) * 4);
+    }
+    return crc ^ 0xffffffff;
+}
+
+export fn crc32(native.View data) -> int {
+    return crc32_append(0, data);
+}

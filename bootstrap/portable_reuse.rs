@@ -90,7 +90,12 @@ pub struct Cache {
 }
 
 impl Cache {
-    pub fn open(root: &Path, sources: &[(&Path, String)], output: &Path) -> Option<Self> {
+    pub fn open(
+        root: &Path,
+        sources: &[(&Path, String)],
+        output: &Path,
+        plan: &super::LinkPlan<'_>,
+    ) -> Option<Self> {
         if env::var_os("RUSTV_FORCE_REBUILD").is_some()
             || env::var_os("RUSTV_INCREMENTAL_DIR").is_some_and(|s| !s.is_empty())
         {
@@ -106,6 +111,14 @@ impl Cache {
         let slot = format!("{:x}", hash.clone().finalize());
         for (_, source) in sources {
             field(&mut hash, source.as_bytes());
+        }
+        // The translation and the linker share an immutable snapshot of each
+        // asset. Hash that snapshot even when the source itself is unchanged.
+        field(&mut hash, &[u8::from(plan.optimize)]);
+        field(&mut hash, plan.code.as_bytes());
+        for (file, data) in plan.libraries.assets.inputs() {
+            name(&mut hash, file);
+            field(&mut hash, data);
         }
         let driver = env::current_exe().ok()?;
         name(&mut hash, &driver);

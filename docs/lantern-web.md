@@ -1,0 +1,195 @@
+# Lantern for the web
+
+Turn a drawing or a [Lantern game](lantern.md#start-a-game) into a single HTML file. Open it in a modern browser, even offline. A drawing comes with a PNG download. Games include controls, a replay reader and sound.
+
+[Play Aurora Post](index.html#play/aurora) to try a bitmap puzzle with a recorded solution. To compile it from the SDK root with its picture embedded, run the following command.
+
+```sh
+./rustv1 web docs/tutorials/aurora_post.rv -o postcard.html
+```
+
+For a demonstration that solves the puzzle on its own, add `--replay docs/tutorials/aurora_post.json` before `-o`.
+
+![A kingfisher on a branch above a pond at sunset](assets/kingfisher.png)
+
+[Try Kingfisher Pond](index.html#play/kingfisher). Tap the picture or press Space to change its colors. The bird uses the same [RustV-SDL palette and scaling code](sdl.md#recolor-a-sprite) in the playground, the compiled web game and the native window.
+
+## Share a drawing
+
+Open [Signal Reef](index.html#play/reef). Change the receiver from `nv21` to `nv12` and press **Run**. In the Canvas tab, choose **PNG** for the 472 × 224 image or **HTML** for a copy that redraws the scene offline. The HTML file includes your source, inputs and attachments. Review them before sharing.
+
+To compile your own version, download the RustV source as `reef.rv`. Run these commands with the Lantern Web SDK.
+
+```sh
+rustv1 preview reef.rv -o reef.png
+rustv1 web reef.rv -o reef.html
+```
+
+Open `reef.html` and choose **Save PNG**. The file keeps the original pixel dimensions and transparency even on a narrow screen. **Console** shows any printed text. Use `--controls "A caption"` to put a caption below the drawing.
+
+With the core SDK and an offline manual, use the same drawing with `rustv1 web --playground reef.rv -o reef.html`. That file also includes the RustV source.
+
+The [last canvas you drew on successfully](lantern.md#save-a-drawing-as-a-png) is the picture. You can create other frames for temporary work. If you draw nothing, the first blank frame appears. A still has no replay or input loop. If you call `lantern.run` or `lantern.sketch`, the game takes over.
+
+## Save a game in the playground
+
+1. Open a live lesson such as [Firefly Cove](index.html#play/cove). Edit the program and press **Run**.
+2. Choose **HTML** in the Canvas tab. Describe the controls. If a replay is available, choose **No replay**, **Lesson example** or **My recording**.
+3. Choose **Download HTML**. Open the resulting file and try **Pause**, **Step one frame** and **Replays**.
+
+A playground export includes your editable RustV source, every attachment, arguments, standard input and the [playground interpreter](playground.md#understand-the-browser-target). The player offers **Save RustV source** or **Save RustV project** to get the program back. [Star Ferry](index.html#play/ferry) includes three files. Review the inputs before sharing the file.
+
+To send a solution to [Jelly Jam](index.html#play/jelly), choose **Replays → Record from start**. Solve a reef and press **Stop**. Open **HTML**, choose **My recording** and check the frame count. Your friend can play normally or choose **Replays → Watch example** to see your moves. If you changed the canvas size, record a new playthrough at that size.
+
+**My recording** is off each time you open the dialog. Anyone with a copy of the file can read the recorded input, including key presses and text entered in the game. A shared source link always leaves recordings out.
+
+## Export from the terminal
+
+With the core development SDK and the offline manual, you can make a
+playable HTML file from a starter or your own sketch. Try [Moon
+Garden](index.html#play/garden) and give someone a copy they can remix.
+
+```sh
+rustv1 new --lantern --template garden song
+rustv1 web --playground song -o song.html
+```
+
+Open `song.html` in a browser. Turn on sound and tap a few flowers. Use
+**Save RustV source** to keep the code. To hear the same tune on a
+different instrument, set `INSTRUMENT` to `"pluck"` in `song/main.rv`
+and run the export command again. RustV checks the program before
+replacing the page.
+
+Unedited starters get the controls shown in the gallery. Once you change
+the source, add your own instructions with `--controls "Tap a flower to
+change its note. Space pauses."`. Set `--controls ""` to hide the hint.
+Both options work in the compiled web player too.
+
+The command looks for the matching manual in a folder called `site`
+next to `rustv1`. In a checkout, `make docs` builds it there for
+`build/rustv1`. If you downloaded the manual separately, extract it and
+set `RUSTV_DOCS` to the directory containing `index.html` and `compiled`.
+No server or browser automation is needed to export.
+
+### Include a demo
+
+Choose a game marked `[demo]` in `rustv1 new --lantern --list`. This
+example includes a little recording that solves all three reefs.
+
+```sh
+rustv1 new --lantern --template jelly --with-demo choir
+rustv1 web --playground --replay choir/demo.json choir -o choir.html
+```
+
+Open `choir.html` and choose **Replays** to watch the solution. The
+recording stores inputs, so if you move a jellyfish in `main.rv` the
+same moves may produce a new result. Omit `--replay choir/demo.json` to
+share just the game. RustV never adds a recording simply because one is
+next to the source.
+
+### Take the editor offline
+
+For an offline workshop on x86-64 Linux, run `make docs-toolchain` and
+`make sdk-linux-playground` in a checkout. The resulting
+`build/rustv-linux-playground-sdk.tar.gz` includes the core SDK, tutorials,
+editor and exporter. Extract it on the destination machine and keep
+`site` beside `rustv1`. From that directory you can open `site/index.html`
+or make a game with two commands.
+
+```sh
+./rustv1 new --lantern --template parade harbor
+./rustv1 web --playground harbor -o lights.html
+```
+
+Open `lights.html`, add a few lights and tap **Code**. This bundle supports
+the [playground target](playground.md#understand-the-browser-target).
+Opening a native window or compiling a game with `web` without
+`--playground` requires the corresponding Lantern development SDK.
+
+Use one `.rv` file or a directory containing `main.rv`. The HTML includes
+the source, arguments after `--`, controls and any `--replay FILE.json`.
+Only the assets named by `embed_text` and `embed_bytes` travel with it.
+With assets, the player offers **Save RustV project** to download a ZIP.
+Review the source and any text in the recording before sharing.
+
+Use up to 32 KiB of source and 32 assets of at most 128 KiB each, up to
+1 MiB in total. The [playground's limits](playground.md#understand-the-browser-target)
+still apply at run time. For multiple source files or a standalone
+WebAssembly module, use the compiled target below.
+
+## Compile a game with the SDK
+
+With the Lantern Web SDK on your `PATH`, create a project and compile it.
+
+```sh
+rustv1 new --lantern sky
+rustv1 web sky -o sky.html --controls "Drag to fly or use WASD"
+```
+
+Open `sky.html`. Focus the game for keyboard and controller input. Sound starts muted until you enable it. If your browser prefers reduced motion, press **Resume** to start. Use **Enlarge canvas** for a bigger view. Escape returns to the page when enlarged. The **Console** link appears when the program prints something.
+
+The compiler checks and lowers the project, builds a WebAssembly module with the precompiled LanternEngine libraries, then places that binary in the player. The resulting game contains compiled code, its string constants, [embedded assets](lantern-assets.md), the supplied arguments and any explicitly included replay. Keep private information out of all of these. An existing output survives a failed build.
+
+Build directly from the SDK examples. A project can also be a list of RustV files, each with its own imports.
+
+```sh
+rustv1 web docs/tutorials/kingfisher.rv -o pond.html --controls "Tap to change palettes"
+rustv1 web docs/tutorials/bells.rv -o bells.html -- --silent
+rustv1 web examples/lantern/firefly_cove.rv -o cove.html --replay examples/lantern/cove.json
+```
+
+The last command adds the recorded route to the five sparks. Start the game normally or choose **Replays → Watch example**. To use your own playthrough, record with `rustv1 run --record flight.json sky`, then pass `--replay flight.json` to `rustv1 web`. The file includes button names and typed text. The player checks replay structure and dimensions when you select it.
+
+### Switch tabs during play
+
+[Tea Break](index.html#play/tea) keeps its timer still when you leave the canvas. Try moving the keyboard focus to a button with Tab, then return to the game. A hidden page can miss animation frames. The next update still reports `focus_lost`, even when `focus_gained` is also true. Moving away clears held keys and pointer buttons and cancels active touches. Replays use their recorded input even if you click outside the player.
+
+### What runs in a compiled game
+
+| Area | Available in the Web SDK |
+| --- | --- |
+| Game loop | `use lantern;` with [`lantern.sketch`](lantern-sketch.md) for a drawing or `lantern.run` for a game. Share a state record and callback between the web game and desktop. |
+| Still drawing | `use lantern;` with `lantern.frame`. The player displays the final canvas once. |
+| Drawing | LanternEngine's software framebuffer, shapes, text, labels, pixel art, sprite sheets, [sprite rotation](sdl.md#rotate-an-image), [textured meshes](lantern.md#bend-a-sprite), animations, vectors and snapshots. |
+| Input | [Focus changes](lantern.md#pause-when-the-player-leaves), focused keys, text input, primary pointer, scrolling, [multiple touches and pen pressure](lantern.md#draw-with-touch-or-a-pen) and a standard browser gamepad. Use `lantern.movement` to accept keys, D-pad or stick. |
+| Audio | Enable `window.audio` for tones, noise, [notes, melodies, WAV and PCM clips](lantern-music.md). The engine mixes stereo samples at 44,100 Hz. Web Audio plays the buffers. |
+| Standard modules | `bytes`, `color`, `editing`, `encoding`, `geo`, [`grid`](api/grid.md), [`history`](api/history.md), `math`, [`music`](api/music.md), [`option`](api/option.md), `pcm`, [seeded random draws and noise](api/random.md#replay-any-turn), `raster`, `resample`, [`result`](api/result.md), `sdl`, `seq`, `text`, [`tween`](api/tween.md) and [`url.ip`](api/url.md#read-a-numeric-address). Use PNG, BMP or QOI for browser images, up to 512 pixels on each side in `raster`. |
+| Byte data | [Edit bytes](language.md#edit-an-element) and export a tile with `encoding.hex`. Text, UTF-16, Base64, hexadecimal, SHA-1 and SHA-256 calls work offline. `encoding.open_aes256_gcm` requires the native SDK. |
+| Storage | Use `embed_bytes` and `embed_text` for build-time assets or `lantern.pixel_art` to draw in code. A path in the source cannot load a file from the player's computer. |
+| File output | `write_bytes(name, bytes)` offers a [Save button](playground.md#save-bytes-from-a-program) for the last file, up to 8 MiB in a compiled game. A player chooses whether to download it. |
+| Replays | Save and load the [same JSON format as desktop](lantern.md#write-an-input-sequence). An example can be up to 2 MiB. |
+
+For a desktop-only device, native fullscreen, captured mouse, rumble, a filesystem, background tasks or a host using `use lantern engine;`, build with the [native SDK](lantern.md). The compiled web target uses the browser for presentation and devices. The [native RustV-SDL build](sdl.md) supplies the desktop integration. Portable SDL operations compile from RustV for both.
+
+Each exported application runs in its own worker. RustV's web target caps linear memory at 256 MiB. The player allows up to ten seconds to start the game and three seconds for a single update. If a game fails, check the console, try a native build and use `rustv1 preview` with the same replay to inspect the frame.
+
+## Use the module in a different page
+
+```sh
+rustv1 web sky -o sky.wasm
+```
+
+A raw module has no host imports. You supply the player. The [worker implementation](../web/worker.js) shows how to use the module from JavaScript. Use one instance per run.
+
+1. Encode a JSON object as UTF-8. Start with `{"args":[]}`. Optionally include a `replay` string containing a whole tape or set `record` to true.
+2. Call `reserve(byteLength)` and copy the bytes to that offset in `memory.buffer`. A zero offset means the input was rejected. Get a fresh memory view after allocation.
+3. Call `start()` once. For later updates, reserve and copy a [single input entry](lantern.md#write-an-input-sequence) and call `step()`. Send `{}` for neutral input and the default time step.
+4. Each call returns a byte length. Read the UTF-8 JSON response at `message()`. A nonempty `error` ends the run. A non-null `game` describes a running callback. A completed program returns its exit `status`. For a drawing, `start()` returns `still: true` and `status: 0` in the response. Read the image once and skip `step()`.
+5. When a frame is present, copy `width × height × 4` bytes in RGBA order from `pixels()`. Read `samples` interleaved 32-bit floats from `samples()` for stereo sound. Copy both buffers before the next update. The final response can still contain a drawing.
+6. When `file` is present, it contains a filename and a byte count. Copy that many bytes from `file_bytes()` before the next `reserve`. Keep the latest offer until it is replaced or the program restarts. Download only in response to a user action. Treat the filename as untrusted data.
+
+## Build the Web SDK from source
+
+Use the public [LanternEngine checkout](https://github.com/ktheindifferent/LanternEngine) and the [desktop SDK prerequisites](lantern.md#build-the-development-sdk). If your Rust installation lacks the matching WebAssembly standard library, run `make docs-toolchain` once. It verifies the toolchain archive and installs it under `build/`.
+
+```sh
+export LANTERN_ENGINE_DIR=/path/to/LanternEngine
+make compiler-lantern-web
+build/lantern-local/rustv1 web docs/tutorials/glow.rv -o build/sky.html
+make check-lantern-web
+make sdk-linux-lantern-web
+```
+
+The last command writes `build/rustv-linux-lantern-web-sdk.tar.gz`. This development package contains both targets and a matched compiler and linker. Extract it into its own directory. Game builds from that SDK need no Cargo, Node, network connection or separate WebAssembly installation. Desktop-only builds remain available through `make compiler-lantern`. Rerun `make compiler-lantern-web` after replacing the local installation with a desktop-only build.
+
+To compare compiled games and native pixels, run `python3 tests/web_target.py build/lantern-local`. Use `--compare-playground` after `make docs` to compare every sample and pixel of the music and recording examples. Add `--browser` with Playwright, Chromium and Firefox installed to exercise actual browser controls and audio. Use **Licenses** in the player to save the notices. The player includes the engine revision and its notice from the desktop build. See [engine source and licensing](lantern.md#engine-source-and-licensing) for the terms of the selected revision.

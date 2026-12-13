@@ -1,0 +1,8 @@
+fn main() {
+    let stops = 3;
+    let mut label = "Night Line" + " / " + int_text(stops);
+    let saved = label;
+    label += " stops";
+    print(saved);
+    print(label);
+}

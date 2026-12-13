@@ -1,0 +1,73 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use std math;
+
+// Track just one finger across all devices for mouse compatibility.
+// Full-width identifiers matter, including the reserved mouse and pen IDs.
+copy struct SdlContact(int device, int finger, bool active);
+copy struct SdlTouchPolicy(bool from_mouse, bool from_pen, bool mouse_touch,
+                          bool pen_touch, bool touch_mouse, bool window);
+copy struct SdlTouchPointer(SdlPoint2 position, bool move_pointer,
+                            bool press, bool release, bool track, bool accept);
+copy struct SdlTouchSample(SdlPoint2 position, f32 pressure);
+copy struct SdlFingerChange(SdlTouchSample sample, SdlPoint2 delta, bool send, bool begin, bool cancel);
+
+fn touch_pixel(f32 position, i64 extent) -> f32 {
+    let mut pixel = position * math.narrow(math.real_i64(extent));
+    let last = math.narrow(math.real_i64(extent - 1i64));
+    if pixel < 0.0 { pixel = 0.0; }
+    return if pixel > last { last } else { pixel };
+}
+
+// A contact beginning outside a window still claims the mouse. A second
+// finger never takes over just because the first one is lifted.
+export fn sdl_touch_owner(SdlContact owner, SdlContact input, bool down) -> SdlContact {
+    if down && !owner.active { return input; }
+    if !down && owner.active && owner.device == input.device && owner.finger == input.finger {
+        return SdlContact(owner.device, owner.finger, false);
+    }
+    return owner;
+}
+
+export fn sdl_touch_pointer(SdlContact owner, SdlContact input, SdlTouchPolicy policy,
+                            SdlPoint2 point, i64 width, i64 height, bool down, bool motion) -> SdlTouchPointer {
+    let zero = SdlPoint2(0.0, 0.0);
+    // Synthetic touches never generate another synthetic mouse event.
+    // SDL checks the pen hint on contact transitions and the mouse hint
+    // for both transitions and motion.
+    if policy.from_mouse || policy.from_pen || !policy.touch_mouse {
+        let accept = (!policy.from_mouse || policy.mouse_touch) &&
+                     (motion || !policy.from_pen || policy.pen_touch);
+        return SdlTouchPointer(zero, false, false, false, false, accept);
+    }
+    let tracking = owner.active && owner.device == input.device && owner.finger == input.finger;
+    let press = policy.window && down && !owner.active;
+    let release = policy.window && !down && !motion && tracking;
+    let moves = press || (policy.window && motion && tracking);
+    let position = if moves {
+        SdlPoint2(touch_pixel(point.x, width), touch_pixel(point.y, height))
+    } else { zero };
+    return SdlTouchPointer(position, moves, press, release, !motion, true);
+}
+
+// A motion without a down starts the contact. A repeated down cancels
+// the earlier contact first. An up uses its last known coordinates.
+export fn sdl_touch_change(SdlTouchSample previous, SdlTouchSample sample,
+                           bool known, bool down, bool motion) -> SdlFingerChange {
+    let zero = SdlPoint2(0.0, 0.0);
+    if down || (motion && !known) {
+        return SdlFingerChange(sample, zero, true, true, down && known);
+    }
+    if !motion {
+        let last = SdlTouchSample(previous.position, sample.pressure);
+        return SdlFingerChange(last, zero, known, false, false);
+    }
+    let delta = SdlPoint2(sample.position.x - previous.position.x,
+                          sample.position.y - previous.position.y);
+    let changed = delta.x != 0.0 || delta.y != 0.0 || sample.pressure - previous.pressure != 0.0;
+    return SdlFingerChange(sample, delta, changed, false, false);
+}

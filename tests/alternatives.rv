@@ -1,0 +1,45 @@
+enum Change { Added(int), Removed(int), Renamed { int id, text label }, Skipped }
+
+fn read() -> Change {
+    print("read");
+    return Change::Removed(9);
+}
+
+fn remember(int value) -> bool {
+    print(int_text(value));
+    return value < 5;
+}
+
+fn main() {
+    let change = match read() {
+        Change::Added(number) | Change::Removed(number) if remember(number) { "small" }
+        Change::Added(number) | Change::Removed(number) | Change::Renamed::{id: number, label: _} { int_text(number) }
+        Change::Skipped { "skip" }
+    };
+    print(change);
+    match "yes" {
+        _ if false { print("bad"); }
+        "yes" | "y" | "Y" { print("agree"); }
+        _ { print("bad"); }
+    }
+    match some(4) {
+        some(item) if item > 10 { print("bad"); }
+        some(item) { print(int_text(item)); }
+        none() { print("bad"); }
+    }
+    for value in 0..4 {
+        let choice = match value {
+            1 | 2 | 3 if value < 3 { "first" }
+            2 | 3 { "second" }
+            _ { "other" }
+        };
+        print(choice);
+    }
+    let mut n = 8;
+    match some(2) {
+        some(n) if n == 2 { print(int_text(n)); }
+        some(_) | none() { print("bad"); }
+    }
+    n += 1;
+    print(int_text(n));
+}

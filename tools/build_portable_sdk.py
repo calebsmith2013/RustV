@@ -11,6 +11,9 @@ import subprocess
 import tempfile
 import tomllib
 
+import rustv_sdl
+import vendor_sdk
+
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
@@ -40,21 +43,33 @@ def build_drivers(sdk, target, host, version):
     # Stable paths keep Cargo's tracking of the generated modules useful.
     generated = BUILD / "portable-generated" / host
     generated.mkdir(parents=True, exist_ok=True)
-    for source, modules in [
-        ("compiler", ("scanner", "expressions", "types", "records")),
-        ("core", ("csv", "glob", "time")),
-    ]:
-        for name in modules:
-            output = generated / (name + ".rs")
-            subprocess.run([seed, "emit-module", ROOT / source / (name + ".rv"), "-o", output],
-                           check=True)
-            env["RUSTV_" + name.upper() + "_RS"] = str(output)
+    env["RUSTV_CORE_DIR"] = str(generated)
+
+    def translate(name, sources, *mode):
+        output = generated / (name + ".rs")
+        subprocess.run([seed, *mode, *sources, "-o", output], cwd=ROOT, env=env, check=True)
+        env["RUSTV_" + name.upper() + "_RS"] = str(output)
+
+    for name in ("scanner", "expressions", "types", "records"):
+        translate(name, [ROOT / "compiler" / (name + ".rv")], "emit-module")
+    for name in ("csv", "editing", "geo", "glob", "grid", "history", "music", "pcm",
+                 "resample", "time", "tween"):
+        sources = [ROOT / "core" / (name + ".rv")]
+        if name == "music":
+            sources.append(ROOT / "core/notes.rv")
+        translate(name, sources, "emit-module")
+    translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
+    rustv_sdl.verify()
+    kernels = sorted((rustv_sdl.PORT / "src").glob("*.rv"))
+    kernels.extend(ROOT / "core" / name for name in ("mesh.rv", "ink.rv", "stamp.rv"))
+    translate("sdl_slices", kernels, "emit-sync", "--slices")
     build_driver(sdk / ("rustv1" + SUFFIX), env, host, "--features", "stage1")
     return env
 
 
 def cargo_events(manifest, directory, env, *options):
-    command = ["cargo", "build", "--manifest-path", manifest, "--locked",
+    command = ["cargo", "build", "--manifest-path", manifest, "--locked", "--offline",
+               "--config", BUILD / "vendor.toml",
                "--message-format=json-render-diagnostics", "--target-dir", directory, *options]
     for line in subprocess.check_output(command, cwd=ROOT, env=env, text=True).splitlines():
         yield json.loads(line)
@@ -229,6 +244,7 @@ def main():
         work = Path(directory)
         sdk = work / "sdk"
         sdk.mkdir()
+        vendor_sdk.prepare(BUILD)
         base = build_drivers(sdk, default, host, version)
         install_importer(sdk, host)
         shutil.copy2(ROOT / "LICENSE", sdk)

@@ -1,0 +1,31 @@
+// Drag to steer the stars. Try 7 tips or change the two sky colors.
+use lantern as art;
+use std math;
+
+const TIPS = 5;            // Pick 3 to 64 points.
+const SPEED = 1.0;         // Try a negative speed to reverse the spiral.
+const SKY_TOP = 0x181137;
+const SKY_BOTTOM = 0x704784;
+
+fn draw(art.Frame page, art.Input event) -> result<unit> {
+    if event.frame == 0 { print(f"{TIPS} tips"); }
+    art.backdrop(page, SKY_TOP, SKY_BOTTOM)?;
+    for i in 0..40 {
+        let x = math.from_int(i * 89 % 256);
+        let y = math.from_int(i * i * 7 % 143);
+        art.rect(page, x, y, 1, 1, 0xc1a3da)?;
+    }
+    let home = if event.left { art.pointer(event) } else { art.center(page) };
+    for i in 0..24 {
+        let n = math.from_int(i);
+        let angle = n * 0.36 - event.elapsed * SPEED;
+        let spot = art.orbit(home, 65.0 - n * 2.0, angle);
+        let ink = if i % 2 == 0 { 0xff9069 } else { 0xffe598 };
+        art.star(page, spot, TIPS, 9.0 - n * 0.27, angle, ink)?;
+    }
+    art.star(page, home, TIPS, 13.0, event.elapsed * SPEED, 0xfff5cc)
+}
+
+fn main() -> result<unit> {
+    art.sketch("Star spiral", 256, 144, draw)
+}

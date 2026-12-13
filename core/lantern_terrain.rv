@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each terrain quad consists of triangles ACB and BCD. The saved mesh
+// coordinates are f32. Widen them before solving for a ray parameter.
+use std math;
+
+copy struct TerrainCell(Vec2 min, Vec2 max, f32 a, f32 b, f32 c, f32 d);
+copy struct TerrainSurface(Vec3 point, Vec3 normal, int triangle);
+copy struct TerrainRayHit(f32 distance, TerrainSurface surface);
+copy struct RayInterval(f64 enter, f64 leave);
+
+fn clip_ray_axis(RayInterval span, f32 low, f32 high, f32 origin, f32 direction) -> option<RayInterval> {
+    if !math.finite(low) || !math.finite(high) || low > high ||
+       !math.finite(origin) || !math.finite(direction) ||
+       !(span.enter <= span.leave) { return none(); }
+    if direction == 0.0 {
+        if origin < low || origin > high { return none(); }
+        return some(span);
+    }
+    let a = (math.widen(low) - math.widen(origin)) / math.widen(direction);
+    let b = (math.widen(high) - math.widen(origin)) / math.widen(direction);
+    let near = if direction > 0.0 { a } else { b };
+    let far = if direction > 0.0 { b } else { a };
+    let start = if near > span.enter { near } else { span.enter };
+    let end = if far < span.leave { far } else { span.leave };
+    if end < start { return none(); }
+    return some(RayInterval(start, end));
+}
+
+fn terrain_valid(TerrainCell cell) -> bool {
+    return math.finite(cell.min.x) && math.finite(cell.min.y) &&
+        math.finite(cell.max.x) && math.finite(cell.max.y) &&
+        cell.min.x < cell.max.x && cell.min.y < cell.max.y &&
+        math.finite(cell.a) && math.finite(cell.b) && math.finite(cell.c) && math.finite(cell.d);
+}
+
+fn terrain_height(TerrainCell cell, f64 u, f64 v) -> f64 {
+    if u + v <= 1.0f64 {
+        return math.widen(cell.a) * (1.0f64 - (u + v)) + math.widen(cell.b) * u + math.widen(cell.c) * v;
+    }
+    return math.widen(cell.d) * (u + v - 1.0f64) +
+        math.widen(cell.c) * (1.0f64 - u) + math.widen(cell.b) * (1.0f64 - v);
+}
+
+fn slope_normal(f64 dx, f64 dz) -> Vec3 {
+    let length = math.sqrt64(1.0f64 + dx * dx + dz * dz);
+    return Vec3(math.narrow(-dx / length), math.narrow(1.0f64 / length), math.narrow(-dz / length));
+}
+
+// Values calculated at a cell boundary can lie just beyond a vertex.
+fn terrain_coordinate(f32 low, f32 high, f64 point) -> f64 {
+    if point <= math.widen(low) { return 0.0f64; }
+    if point >= math.widen(high) { return 1.0f64; }
+    return (point - math.widen(low)) / (math.widen(high) - math.widen(low));
+}
+
+fn terrain_surface(TerrainCell cell, f64 x, f64 z) -> option<TerrainSurface> {
+    if !terrain_valid(cell) || !math.finite64(x) || !math.finite64(z) { return none(); }
+    let u = terrain_coordinate(cell.min.x, cell.max.x, x);
+    let v = terrain_coordinate(cell.min.y, cell.max.y, z);
+    let first = u + v <= 1.0f64;
+    let dx = if first { math.widen(cell.b) - math.widen(cell.a) } else { math.widen(cell.d) - math.widen(cell.c) };
+    let dz = if first { math.widen(cell.c) - math.widen(cell.a) } else { math.widen(cell.d) - math.widen(cell.b) };
+    let normal = slope_normal(dx / (math.widen(cell.max.x) - math.widen(cell.min.x)),
+                              dz / (math.widen(cell.max.y) - math.widen(cell.min.y)));
+    let point = Vec3(clamp(math.narrow(x), cell.min.x, cell.max.x),
+                     math.narrow(terrain_height(cell, u, v)),
+                     clamp(math.narrow(z), cell.min.y, cell.max.y));
+    return some(TerrainSurface(point, normal, if first { 0 } else { 1 }));
+}
+
+// The difference between the ray height and the triangle height is linear.
+fn ray_crossing(RayInterval span, f64 a, f64 b) -> option<f64> {
+    if !(span.enter <= span.leave) || !math.finite64(a) || !math.finite64(b) { return none(); }
+    if a == 0.0f64 { return some(span.enter); }
+    if b == 0.0f64 { return some(span.leave); }
+    if (a < 0.0f64) == (b < 0.0f64) { return none(); }
+    return some(span.enter + (span.leave - span.enter) * (a / (a - b)));
+}
+
+fn ray_terrain(TerrainCell cell, Vec3 origin, Vec3 direction, RayInterval span) -> option<TerrainRayHit> {
+    if !terrain_valid(cell) || !finite3(origin) || !finite3(direction) ||
+       direction == Vec3(0.0, 0.0, 0.0) || span.enter < 0.0f64 { return none(); }
+    let maximum = math.widen(math.from_bits(0x7f7fffff));
+    let end = if span.leave > maximum { maximum } else { span.leave };
+    let xs = clip_ray_axis(RayInterval(span.enter, end), cell.min.x, cell.max.x, origin.x, direction.x)?;
+    let times = clip_ray_axis(xs, cell.min.y, cell.max.y, origin.z, direction.z)?;
+    let ox = math.widen(origin.x);
+    let oy = math.widen(origin.y);
+    let oz = math.widen(origin.z);
+    let dx = math.widen(direction.x);
+    let dy = math.widen(direction.y);
+    let dz = math.widen(direction.z);
+    let u0 = terrain_coordinate(cell.min.x, cell.max.x, ox + times.enter * dx);
+    let v0 = terrain_coordinate(cell.min.y, cell.max.y, oz + times.enter * dz);
+    let u1 = terrain_coordinate(cell.min.x, cell.max.x, ox + times.leave * dx);
+    let v1 = terrain_coordinate(cell.min.y, cell.max.y, oz + times.leave * dz);
+    let a = oy + times.enter * dy - terrain_height(cell, u0, v0);
+    let b = oy + times.leave * dy - terrain_height(cell, u1, v1);
+    let side_a = u0 + v0 - 1.0f64;
+    let side_b = u1 + v1 - 1.0f64;
+    let mut hit = ray_crossing(times, a, b);
+    if side_a * side_b < 0.0f64 {
+        // Split at the diagonal so a ridge can produce two contacts even
+        // when the entry and exit points are both above the surface.
+        let mid = times.enter + (times.leave - times.enter) * (side_a / (side_a - side_b));
+        let u = terrain_coordinate(cell.min.x, cell.max.x, ox + mid * dx);
+        let v = terrain_coordinate(cell.min.y, cell.max.y, oz + mid * dz);
+        let center = oy + mid * dy - terrain_height(cell, u, v);
+        hit = ray_crossing(RayInterval(times.enter, mid), a, center);
+        if is_none(hit) { hit = ray_crossing(RayInterval(mid, times.leave), center, b); }
+    }
+    let t = hit?;
+    let surface = terrain_surface(cell, ox + t * dx, oz + t * dz)?;
+    return some(TerrainRayHit(math.narrow(t), surface));
+}

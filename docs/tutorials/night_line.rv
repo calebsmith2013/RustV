@@ -1,0 +1,272 @@
+// NIGHT LINE   /   Collect all five stars on either leg of the trip.
+use lantern;
+use std math;
+use std sdl;
+
+struct City(lantern.Route low, lantern.Route high, lantern.Sprite sky,
+            lantern.Sprite cabin, lantern.Sprite lights);
+struct Trip(City city, f32 clock, f32 progress, bool east, bool high,
+            f32 lift, int stars, int count, f32 flash, f32 sparkle_x, f32 sparkle_y);
+
+fn at(f32 x, f32 y) -> lantern.Vec2 { return lantern.Vec2(x, y); }
+
+fn cable_car() -> result<lantern.Sprite> {
+    let art = lantern.pixel_art([
+        "....0000000000....",
+        "..00222222222200..",
+        ".0233333333333320.",
+        ".0000000000000000.",
+        "015555015550155510",
+        "015554015540155410",
+        "015544015440154410",
+        "014444014440144410",
+        "000000000000000000",
+        "022222222222222220",
+        "033333333333333330",
+        "066663333333366660",
+        ".0222222222222220.",
+        "..00000000000000..",
+    ], [0x190f34, 0xa54251, 0xf4494c, 0xff8863, 0xffbf65, 0xfff4b5, 0xffed96])?;
+    return ok(lantern.sprite(art));
+}
+
+// The left eight columns make a sparkle. The right eight make a soft glow.
+fn atlas() -> result<lantern.Sprite> {
+    let icons = lantern.pixel_art([
+        "...00.....2222..",
+        "...00....211112.",
+        "..1001..21000012",
+        "0100001021000012",
+        "0100001021000012",
+        "..1001..21000012",
+        "...00....211112.",
+        "...00.....2222..",
+    ], [0xffffff, 0x969696, 0x373737])?;
+    return ok(lantern.sprite(icons));
+}
+
+fn tower(lantern.Frame f, f32 x, f32 y) -> result<unit> {
+    lantern.rect(f, x - 4.0, y, 9, 132, 0x201432)?;
+    lantern.rect(f, x - 2.0, y, 1, 127, 0x775079)?;
+    lantern.rect(f, x - 10.0, y + 4.0, 21, 4, 0x1c1333)?;
+    lantern.rect(f, x - 7.0, y + 8.0, 15, 1, 0xff9c75)?;
+    lantern.circle(f, x, y - 1.0, 5.0, 0x201432)?;
+    lantern.circle(f, x, y - 1.0, 2.0, 0xffb962)?;
+    lantern.rect(f, x - 1.0, y - 16.0, 2, 11, 0x201432)?;
+    return lantern.circle(f, x, y - 16.0, 2.0, 0xfe6a78);
+}
+
+
+// Paint the skyline and both cables once. The moving cabin uses exactly
+// the same routes that trace the two lines across the bay.
+fn skyline(lantern.Route low, lantern.Route high) -> result<lantern.Sprite> {
+    let f = lantern.frame(320, 180)?;
+    lantern.gradient(f, 0.0, 0.0, 320, 78, 0x130f36, 0x654592)?;
+    lantern.gradient(f, 0.0, 78.0, 320, 63, 0x664692, 0xff896e)?;
+    for i in 0..83 {
+        let x = math.from_int(i * 149 % 319);
+        let y = math.from_int(i * 47 % 80);
+        if x < 136.0 && y < 29.0 { continue; }
+        let ink = if i % 4 == 0 { 0xd9c2f8 } else { 0x9179c8 };
+        lantern.set(f, x, y, ink)?;
+        if i % 13 == 0 {
+            lantern.line(f, x, y - 2.0, x, y + 2.0, ink)?;
+            lantern.line(f, x - 1.0, y, x + 1.0, y, ink)?;
+        }
+    }
+    lantern.circle(f, 239.0, 36.0, 24.0, 0x8b568c)?;
+    lantern.circle(f, 239.0, 36.0, 22.0, 0xffc974)?;
+    lantern.circle(f, 239.0, 35.0, 21.0, 0xffedac)?;
+    lantern.circle(f, 250.0, 41.0, 4.0, 0xffd989)?;
+    lantern.circle(f, 244.0, 47.0, 2.0, 0xffd989)?;
+    lantern.circle(f, 227.0, 30.0, 3.0, 0xffd989)?;
+    for i in 0..16 {
+        let x = math.from_int(i * 97 % 311);
+        let y = math.from_int(45 + i * 67 % 58);
+        let ink = if i % 3 == 0 { 0xf5a1a0 } else { 0xb66ea2 };
+        lantern.rect(f, x, y, 8 + i * 23 % 31, 1, ink)?;
+        lantern.rect(f, x + 8.0, y - 1.0, 9, 1, ink)?;
+    }
+    for i in 0..10 {
+        let x = math.from_int(i * 37);
+        let y = 87.0 + math.from_int(i * 31 % 32);
+        lantern.triangle(f, at(x - 66.0, 139.0), at(x, y), at(x + 48.0, 139.0), 0x6f457d)?;
+        lantern.triangle(f, at(x + 3.0, 139.0), at(x, y), at(x + 48.0, 139.0), 0x996088)?;
+    }
+    for i in 0..40 {
+        let x = math.from_int(i * 8);
+        let h = 9 + i * 53 % 22;
+        lantern.rect(f, x, 139.0 - math.from_int(h), 9, h, 0x513568)?;
+    }
+    for i in 0..22 {
+        let x = math.from_int(i * 15);
+        let h = 14 + i * 79 % 21;
+        let y = 139.0 - math.from_int(h);
+        let side = if i % 2 == 0 { 0x392a59 } else { 0x251e47 };
+        lantern.rect(f, x, y, 14, h, side)?;
+        lantern.rect(f, x + 2.0, y - 3.0, 5, 3, side)?;
+        if i % 4 == 0 { lantern.rect(f, x + 4.0, y - 11.0, 1, 10, side)?; }
+        for row in 0..h / 5 {
+            for col in 0..3 {
+                let slot = (col * 13 + row * 17 + i * 7) % 11;
+                let light = if slot < 5 { 0x594175 } else if slot < 9 { 0xff9563 } else { 0xffdd90 };
+                lantern.rect(f, x + 2.0 + math.from_int(col * 4), y + 2.0 + math.from_int(row * 5), 2, 2, light)?;
+            }
+        }
+    }
+    lantern.rect(f, 0.0, 137.0, 320, 3, 0x211837)?;
+    lantern.gradient(f, 0.0, 140.0, 320, 40, 0x654180, 0x191637)?;
+    for i in 0..88 {
+        let shade = if i % 4 == 0 { 0xc36186 } else { 0x412860 };
+        lantern.rect(f, math.from_int(i * 31 % 320), math.from_int(141 + i * 37 % 30), i % 11 + 2, 1, shade)?;
+    }
+    lantern.draw_path(f, high, 0x201336)?;
+    lantern.draw_path(f, low, 0x201336)?;
+    tower(f, 12.0, 46.0)?;
+    tower(f, 308.0, 55.0)?;
+    return lantern.freeze(f);
+}
+
+
+fn depart(City city) -> Trip {
+    return Trip(city, 0.0, 0.075, true, false, 0.0, 0, 0, 0.0, 0.0, 0.0);
+}
+
+// Each star has a fixed perch. A missed star stays for the return trip.
+fn marker(City city, int i) -> result<lantern.Vec2> {
+    let track = if i % 2 == 0 { city.high } else { city.low };
+    return lantern.follow(track, 0.18 + 0.16 * math.from_int(i));
+}
+
+fn move_car(Trip prev, lantern.Input event) -> result<Trip> {
+    let mut s = prev;
+    let dt = clamp(event.dt, 0.0, 0.08);
+    s.clock = s.clock + dt;
+    s.flash = clamp(s.flash - dt, 0.0, 0.42);
+    let change = lantern.action(event, ["Space", "South", "Tap"])?.pressed;
+    if lantern.pressed(event, "R") || (change && s.count == 5) { return ok(depart(s.city)); }
+    if change { s.high = !s.high; }
+    let stick = lantern.movement(event);
+    if stick.y < -0.4 { s.high = true; }
+    if stick.y > 0.4 { s.high = false; }
+    let direction = if s.east { 1.0 } else { -1.0 };
+    s.progress = s.progress + direction * dt * 0.108;
+    if s.progress > 0.96 { s.progress = 0.96; s.east = false; }
+    if s.progress < 0.04 { s.progress = 0.04; s.east = true; }
+    let climb = if s.high { 4.5 } else { -4.5 };
+    s.lift = clamp(s.lift + dt * climb, 0.0, 1.0);
+    for i in 0..5 {
+        if (s.stars & (1 << i)) != 0 { continue; }
+        if math.abs(s.progress - (0.18 + 0.16 * math.from_int(i))) > 0.033 { continue; }
+        let ready = if i % 2 == 0 { s.lift >= 0.92 } else { s.lift <= 0.08 };
+        if ready {
+            let point = marker(s.city, i)?;
+            s.stars = s.stars | (1 << i);
+            s.count += 1;
+            s.sparkle_x = point.x;
+            s.sparkle_y = point.y + 17.0;
+            s.flash = 0.42;
+            if event.audio {
+                let notes = [392.0, 493.88, 587.33, 783.99, 987.77];
+                lantern.tone(event, notes[s.count - 1], 0.22, 0.16)?;
+            }
+            if s.count == 5 { print("All five aboard!"); }
+        }
+    }
+    return ok(s);
+}
+
+
+fn spark(lantern.Frame f, lantern.Sprite lights, int tile, f32 x, f32 y, int side, int ink) -> result<unit> {
+    let half = math.from_int(side) * 0.5;
+    return lantern.draw_cell(f, lights, 2, 1, tile, sdl.rect(x - half, y - half, side, side), ink, "add");
+}
+
+fn paint(lantern.Frame f, Trip s) -> result<unit> {
+    lantern.blit(f, s.city.sky, 0.0, 0.0, 320, 180)?;
+    let lights = s.city.lights;
+    for i in 0..11 {
+        let t = math.from_int(i);
+        let x = 233.0 + math.sin(t * 2.7 + s.clock * 2.3) * (5.0 + t * 0.8);
+        let color = if i % 2 == 0 { 0xffbb79 } else { 0xf78184 };
+        lantern.rect(f, x, 141.0 + t * 2.0, 18 - i, 1, color)?;
+    }
+    for i in 0..5 {
+        let point = marker(s.city, i)?;
+        let pulse = math.sin(s.clock * 4.0 + math.from_int(i));
+        let tint = if i % 2 == 0 { 0x70fcfaff } else { 0xffab47ff };
+        let y = point.y + 17.0 + pulse * 1.5;
+        if (s.stars & (1 << i)) == 0 {
+            lantern.line(f, point.x, point.y, point.x, y - 5.0, 0x34204b)?;
+            lantern.circle(f, point.x, y, 7.0, 0x1c1943)?;
+            spark(f, lights, 1, point.x, y, 24, (tint & 0xffffff00) | 84)?;
+            spark(f, lights, 0, point.x, y, math.saturating_int(12.0 + pulse * 1.5), tint)?;
+            lantern.circle(f, point.x, y, 1.0, 0xffffd3)?;
+        } else {
+            spark(f, lights, 0, point.x, point.y, 5, tint)?;
+        }
+    }
+    let low = lantern.follow(s.city.low, s.progress)?;
+    let high = lantern.follow(s.city.high, s.progress)?;
+    let p = lantern.lerp(low, high, s.lift);
+    lantern.circle(f, p.x, p.y, 3.0, 0x1e1236)?;
+    lantern.circle(f, p.x, p.y, 1.0, 0xf6a462)?;
+    lantern.rect(f, p.x - 1.0, p.y + 2.0, 3, 9, 0x1e1236)?;
+    let cabin = sdl.rect(p.x - 18.0, p.y + 8.0, 36, 28);
+    let color = if s.high { 0xe0ffffff } else { 0xffeeeaff };
+    lantern.draw_tinted(f, s.city.cabin, cabin, color, "blend")?;
+    let beam = if s.east { 13.0 } else { -13.0 };
+    spark(f, lights, 1, p.x + beam, p.y + 31.0, 16, 0xffaa5548)?;
+    if s.flash > 0.0 || s.count == 5 {
+        for i in 0..14 {
+            let phase = math.from_int(i);
+            let angle = phase * 2.4 + s.clock;
+            let radius = 9.0 + (0.42 - s.flash) * (42.0 + phase * 2.0);
+            let x = if s.count == 5 { 15.0 + math.from_int(i * 139 % 290) }
+                    else { s.sparkle_x + math.cos(angle) * radius };
+            let y = if s.count == 5 { 11.0 + math.rem_euclid(phase * 41.0 + s.clock * 22.0, 126.0) }
+                    else { s.sparkle_y + math.sin(angle) * radius };
+            spark(f, lights, 0, x, y, 5, 0xffdd78dd)?;
+        }
+    }
+    return ok(());
+}
+
+fn signs(lantern.Frame f, Trip s) -> result<unit> {
+    lantern.text(f, 13.0, 11.0, 2, "NIGHT", 0xffedb5)?;
+    lantern.text(f, 84.0, 11.0, 2, "LINE", 0xfa7975)?;
+    lantern.rounded_rect(f, 263.0, 8.0, 49, 17, 7, 0x251338)?;
+    spark(f, s.city.lights, 0, 274.0, 16.0, 10, 0xffda81ff)?;
+    lantern.text(f, 285.0, 13.0, 1, text_join([int_text(s.count), "/5"], ""), 0xffedb5)?;
+    if s.count == 5 {
+        lantern.rounded_rect(f, 70.0, 151.0, 180, 20, 7, 0xffdc97)?;
+        return lantern.text(f, 81.0, 157.0, 1, "ALL ABOARD!  TAP TO PLAY", 0x301937);
+    }
+    lantern.rounded_rect(f, 88.0, 153.0, 144, 19, 7, 0x171431)?;
+    let ink = if s.high { 0x86fff1 } else { 0xffb569 };
+    let label = if s.high { "HIGH" } else { "LOW" };
+    lantern.rounded_rect(f, 91.0, 156.0, 36, 13, 5, ink)?;
+    let left = if s.high { 97.0 } else { 100.0 };
+    lantern.text(f, left, 159.0, 1, label, 0x201637)?;
+    return lantern.text(f, 139.0, 159.0, 1, "TAP TO SWITCH", 0xffebcb);
+}
+
+fn update(lantern.Frame page, lantern.Input event, Trip prev) -> result<option<Trip>> {
+    if lantern.pressed(event, "Escape") { return ok(none()); }
+    let s = move_car(prev, event)?;
+    paint(page, s)?;
+    signs(page, s)?;
+    return ok(some(s));
+}
+
+fn main() -> result<unit> {
+    let start = at(12.0, 45.0);
+    let end = at(308.0, 54.0);
+    let high = lantern.bezier(start, at(112.0, 65.0), at(222.0, 66.0), end, 48)?;
+    let low = lantern.bezier(start, at(95.0, 127.0), at(236.0, 131.0), end, 48)?;
+    let city = City(low, high, skyline(low, high)?, cable_car()?, atlas()?);
+    let mut window = lantern.window("Night Line", 320, 180);
+    window.scale = 3;
+    window.audio = true;
+    return lantern.run(window, depart(city), update);
+}

@@ -1,7 +1,7 @@
 # Local capacity and CPU counters
 
-Select `--package host_metrics` when preparing a portable SDK and import
-`use sdk host_metrics;` from RustV. The SDK contains the native bindings.
+Import `use sdk host_metrics;` for [memory and CPU counters](api/host_metrics.md).
+The standard SDK includes these bindings. When preparing a [portable SDK](portable-sdk.md), select `--package host_metrics`.
 The application never starts a command or needs a platform-specific import.
 
 | Function | Optional result |

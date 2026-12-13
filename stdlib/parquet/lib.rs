@@ -15,6 +15,9 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+mod browser;
+pub use browser::{rv_inspect, rv_read_page, Column, FileInfo, Page, RowGroup};
+
 pub type Field = Arc<arrow_schema::Field>;
 type Failure = Box<dyn std::error::Error>;
 

@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+use std text;
+
+struct Reading(text station, option<int> humidity);
+
+fn accepted(Reading reading) -> option<text> {
+    if let Reading::{station, humidity: some(0..=100)} = reading {
+        return some(station);
+    }
+    return none();
+}
+
+fn main() {
+    let expected = set_from(["hill", "lake", "pine"]);
+    let readings = [
+        Reading("Pine", some(64)),
+        Reading("lake", some(72)),
+        Reading("pine", some(67)),
+        Reading("hill", none()),
+        Reading("hill", some(101)),
+    ];
+    let names = seq.filter_map(readings, accepted);
+    let counts = seq.count_by(names, text.lower);
+    for name, count in counts {
+        print(text_join([name, int_text(count)], " "));
+    }
+    let missing = set_difference(expected, set_from(map_keys(counts)));
+    for name in missing { print(text_join([name, "missing"], " ")); }
+}

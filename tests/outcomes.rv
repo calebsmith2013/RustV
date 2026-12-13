@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std option as opt;
+use std result as res;
+use std seq;
+
+fn backup() -> int {
+    print("fallback");
+    return 7;
+}
+
+fn advance(int n) -> option<int> {
+    return if n > 0 { some(n + 1) } else { none() };
+}
+
+fn number(text name) -> result<int, int> {
+    return if name == "sun" { ok(3) } else { err(404) };
+}
+
+fn main() -> result<unit> {
+    let empty: option<int> = none();
+    let full = some(6);
+    let mut original = [7];
+    // Only the absent value runs its fallback. Reading a capture preserves
+    // the original, and a named function also works at a zero-argument site.
+    if opt.unwrap_or_else(full, || backup()) != 6 ||
+       opt.unwrap_or_else(empty, backup) != 7 ||
+       opt.unwrap_or_else(empty, || original[0]) != 7 ||
+       opt.or_else(full, || some(backup())) != full ||
+       opt.or_else(empty, || full) != full ||
+       opt.ok_or_else(full, || backup()) != ok(6) ||
+       opt.ok_or_else(empty, || 19) != err(19) { return err("lazy fallback"); }
+    original[0] = 10;
+    if opt.unwrap_or_else(empty, || original[0]) != 10 { return err("stale capture"); }
+    if opt.map(empty, |n| n + backup()) != none() ||
+       opt.map(full, |n| f"{n:02}") != some("06") ||
+       opt.and_then(full, advance) != some(7) ||
+       opt.and_then(some(0), advance) != none() ||
+       opt.filter(full, |n| n > 5) != full || opt.filter(full, |n| n == 5) != empty ||
+       opt.is_some_and(empty, |n| n != backup()) || !opt.is_none_or(empty, |n| n == backup()) ||
+       !opt.is_some_and(full, |n| n == 6) || opt.is_none_or(full, |n| n != 6) ||
+       opt.zip_with(full, some("sun"), |n, s| f"{n} {s}") != some("6 sun") ||
+       opt.zip_with(empty, full, |x, y| x + y + backup()) != none() ||
+       opt.flatten(some(full)) != full || opt.flatten(some(empty)) != empty {
+        return err("options");
+    }
+    let good = number("sun");
+    let bad = number("rain");
+    if is_some(empty) || !is_none(empty) || !is_some(full) || is_none(full) ||
+       !is_ok(good) || is_err(good) || is_ok(bad) || !is_err(bad) ||
+       !is_ok(number("sun")) || !is_none(advance(0)) { return err("outcome tests"); }
+    let mut pending = ["first", "last"];
+    if !is_some(list_pop(pending)) || pending != ["first"] { return err("predicate side effects"); }
+    if res.map(good, |n| n * 2) != ok(6) || res.map(bad, |n| n + backup()) != bad ||
+       res.map_err(good, |e| e + backup()) != good || res.map_err(bad, |e| f"E{e}") != err("E404") ||
+       res.unwrap_or_else(bad, |e| e) != 404 || res.unwrap_or_else(good, |_| backup()) != 3 ||
+       res.ok(good) != some(3) || res.ok(bad) != none() ||
+       res.err(good) != none() || res.err(bad) != some(404) ||
+       !res.is_ok_and(good, |n| n == 3) || res.is_ok_and(bad, |n| n == backup()) ||
+       !res.is_err_and(bad, |e| e == 404) || res.is_err_and(good, |e| e == backup()) ||
+       res.flatten(ok(good)) != good || res.flatten(ok(bad)) != bad {
+        return err("results");
+    }
+    let nested = res.and_then(good, |n| ok(n + number("rain")?));
+    let recovery: result<int> = res.or_else(nested, |e| ok(e + 1));
+    if nested != bad || recovery? != 405 { return err("callback boundary"); }
+    let values: list<result<option<int>, int>> = [ok(some(2)), ok(none()), err(9)];
+    for v in values {
+        if opt.transpose(res.transpose(v)) != v { return err("transpose"); }
+    }
+    let names = [some("sun"), none(), some("rain")];
+    let codes = seq.map(names, |name| opt.transpose(opt.map(name, number)));
+    if codes != [ok(some(3)), ok(none()), err(404)] { return err("nested"); }
+    print("outcomes");
+    return ok(());
+}

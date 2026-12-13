@@ -1,0 +1,416 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A nonempty rectangle in row-major order. The public fields also let a
+// program work directly with sprite maps, numeric samples or generic lists.
+use std math;
+use std seq;
+
+eq struct Grid<T>(int width, int height, list<T> cells);
+copy struct Cell(int x, int y);
+
+fn valid<T>(Grid<T> board) -> bool {
+    let n = list_len(board.cells);
+    board.width != 0 && board.height != 0 &&
+        n / board.width == board.height && n % board.width == 0
+}
+
+fn from_cells<T>(int width, list<T> cells) -> result<Grid<T>> {
+    let n = list_len(cells);
+    if width == 0 || n == 0 || n % width != 0 {
+        return err("grid needs one or more complete rows of positive width");
+    }
+    ok(Grid(width, n / width, cells))
+}
+
+fn from_rows<T>(list<list<T>> rows) -> result<Grid<T>> {
+    let some(first) = list_first(rows) else { return err("grid needs at least one row"); };
+    let width = list_len(first);
+    if width == 0 { return err("grid rows cannot be empty"); }
+    for y, row in rows {
+        if list_len(row) != width { return err(f"grid row {y} needs {width} cells"); }
+    }
+    from_cells(width, seq.flatten(rows))
+}
+
+// Check dimension arithmetic and let seq.generate reserve the complete list
+// before the first call to user code.
+fn generate<T>(int width, int height, fn(int, int) -> T make) -> result<Grid<T>> {
+    if width == 0 || height == 0 { return err("grid dimensions must be positive"); }
+    if height > ~0 / width { return err("grid dimensions overflow"); }
+    let cells = seq.generate(width * height, |i| make(i % width, i / width))?;
+    ok(Grid(width, height, cells))
+}
+
+fn filled<T>(int width, int height, T value) -> result<Grid<T>> {
+    generate(width, height, |_, _| value)
+}
+
+fn index<T>(Grid<T> board, int x, int y) -> option<int> {
+    if x >= board.width || y >= board.height || !valid(board) { return none(); }
+    some(y * board.width + x)
+}
+
+fn cell<T>(Grid<T> board, int i) -> option<Cell> {
+    if i >= list_len(board.cells) || !valid(board) { return none(); }
+    some(Cell(i % board.width, i / board.width))
+}
+
+fn get<T>(Grid<T> board, int x, int y) -> option<T> {
+    let i = index(board, x, y)?;
+    some(board.cells[i])
+}
+
+fn with_cell<T>(mut Grid<T> board, int x, int y, T value) -> option<Grid<T>> {
+    let i = index(board, x, y)?;
+    board.cells[i] = value;
+    some(board)
+}
+
+fn with_cells<T>(Grid<T> board, list<Cell> cells, T value) -> option<Grid<T>> {
+    if !valid(board) { return none(); }
+    for point in cells {
+        if point.x >= board.width || point.y >= board.height { return none(); }
+    }
+    let mut output = board.cells;
+    for point in cells { output[point.y * board.width + point.x] = value; }
+    some(Grid(board.width, board.height, output))
+}
+
+fn find<T>(Grid<T> board, fn(T) -> bool test) -> option<Cell> {
+    if !valid(board) { return none(); }
+    for i, item in board.cells {
+        if test(item) { return some(Cell(i % board.width, i / board.width)); }
+    }
+    none()
+}
+
+fn positions<T>(Grid<T> board, fn(T) -> bool test) -> list<Cell> {
+    if !valid(board) { return list<Cell>(); }
+    [for i, item in board.cells if test(item) { Cell(i % board.width, i / board.width) }]
+}
+
+fn row<T>(Grid<T> board, int y) -> option<list<T>> {
+    let start = index(board, 0, y)?;
+    some(board.cells[start..start + board.width])
+}
+
+fn column<T>(Grid<T> board, int x) -> option<list<T>> {
+    index(board, x, 0)?;
+    some([for y in 0..board.height { board.cells[y * board.width + x] }])
+}
+
+fn rows<T>(Grid<T> board) -> result<list<list<T>>> {
+    if !valid(board) { return err("invalid grid"); }
+    seq.chunks(board.cells, board.width)
+}
+
+fn columns<T>(Grid<T> board) -> result<list<list<T>>> {
+    if !valid(board) { return err("invalid grid"); }
+    ok([for x in 0..board.width {
+        [for y in 0..board.height { board.cells[y * board.width + x] }]
+    }])
+}
+
+// Rasterize between cell centers. Start at the smaller major coordinate
+// so reversing the endpoints takes the same path through half-way ties.
+fn line<T>(Grid<T> board, Cell from, Cell to) -> list<Cell> {
+    if index(board, from.x, from.y) == none() || index(board, to.x, to.y) == none() {
+        return list<Cell>();
+    }
+    let dx = if to.x >= from.x { to.x - from.x } else { from.x - to.x };
+    let dy = if to.y >= from.y { to.y - from.y } else { from.y - to.y };
+    let steep = dy > dx;
+    let reverse = if steep { from.y > to.y } else { from.x > to.x };
+    let start = if reverse { to } else { from };
+    let end = if reverse { from } else { to };
+    let count = if steep { dy } else { dx };
+    let step = if steep { dx } else { dy };
+    let mut minor = if steep { start.x } else { start.y };
+    let limit = if steep { end.x } else { end.y };
+    let mut error = count / 2;
+    let mut path = list<Cell>();
+    for i in 0..=count {
+        let p = if steep { Cell(minor, start.y + i) } else { Cell(start.x + i, minor) };
+        push(path, p);
+        if i == count { break; }
+        // Test the difference before adding, including on very long lines.
+        if error >= count - step {
+            error -= count - step;
+            if minor < limit { minor += 1; } else { minor -= 1; }
+        } else { error += step; }
+    }
+    if reverse { list_reverse(path); }
+    path
+}
+
+// The four edge neighbors use the same tie order as Lantern's grid routes.
+fn neighbors4<T>(Grid<T> board, int x, int y) -> list<Cell> {
+    let mut found = list<Cell>();
+    if index(board, x, y) == none() { return found; }
+    if x + 1 < board.width { push(found, Cell(x + 1, y)); }
+    if x > 0 { push(found, Cell(x - 1, y)); }
+    if y + 1 < board.height { push(found, Cell(x, y + 1)); }
+    if y > 0 { push(found, Cell(x, y - 1)); }
+    found
+}
+
+fn neighbors8<T>(Grid<T> board, int x, int y) -> list<Cell> {
+    let mut found = neighbors4(board, x, y);
+    if list_len(found) < 2 { return found; }
+    if y > 0 {
+        if x > 0 { push(found, Cell(x - 1, y - 1)); }
+        if x + 1 < board.width { push(found, Cell(x + 1, y - 1)); }
+    }
+    if y + 1 < board.height {
+        if x > 0 { push(found, Cell(x - 1, y + 1)); }
+        if x + 1 < board.width { push(found, Cell(x + 1, y + 1)); }
+    }
+    found
+}
+
+// Search once from the destination. Each reachable cell enters the
+// queue once, and every step back to the goal lowers the distance.
+eq struct Routes(Cell goal, Grid<int> distances);
+
+fn routes_for<T>(Grid<T> board, Cell goal, fn(T) -> bool blocked) -> option<Routes> {
+    index(board, goal.x, goal.y)?;
+    routes_to(Grid(board.width, board.height, seq.map(board.cells, blocked)), goal)
+}
+
+fn routes_to(Grid<bool> board, Cell goal) -> option<Routes> {
+    let root = index(board, goal.x, goal.y)?;
+    if board.cells[root] { return none(); }
+    let mut distances = [~0; list_len(board.cells)];
+    distances[root] = 0;
+    let mut queue = [goal];
+    let mut head = 0;
+    while head < list_len(queue) {
+        let current = queue[head];
+        head += 1;
+        let cost = distances[current.y * board.width + current.x] + 1;
+        for next in neighbors4(board, current.x, current.y) {
+            let i = next.y * board.width + next.x;
+            if distances[i] == ~0 && !board.cells[i] {
+                distances[i] = cost;
+                push(queue, next);
+            }
+        }
+    }
+    some(Routes(goal, Grid(board.width, board.height, distances)))
+}
+
+fn distance(Routes routes, Cell start) -> option<int> {
+    let cost = get(routes.distances, start.x, start.y)?;
+    if cost == ~0 { return none(); }
+    some(cost)
+}
+
+// Choose the first minimum in neighbors4 order. A moving obstacle can
+// occupy an actor's square. Let the actor step off it into a clear cell.
+fn next_step(Routes routes, Cell start) -> option<Cell> {
+    let mut cost = get(routes.distances, start.x, start.y)?;
+    if start == routes.goal { return some(start); }
+    let mut best = start;
+    for next in neighbors4(routes.distances, start.x, start.y) {
+        let n = routes.distances.cells[next.y * routes.distances.width + next.x];
+        if n < cost {
+            best = next;
+            cost = n;
+        }
+    }
+    if best == start { return none(); }
+    some(best)
+}
+
+fn path(Routes routes, Cell start) -> option<list<Cell>> {
+    index(routes.distances, start.x, start.y)?;
+    let mut cells = [start];
+    let mut here = start;
+    while here != routes.goal {
+        here = next_step(routes, here)?;
+        push(cells, here);
+    }
+    some(cells)
+}
+
+// Spread one mark to every neighbor of a selected cell. The output is
+// separate so the next generation always sees the same input snapshot.
+fn neighbor_counts<T: eq>(Grid<T> board, T value) -> result<Grid<int>> {
+    if !valid(board) { return err("invalid grid"); }
+    let mut counts = [0; list_len(board.cells)];
+    for i, item in board.cells {
+        if item != value { continue; }
+        for p in neighbors8(board, i % board.width, i / board.width) {
+            counts[p.y * board.width + p.x] += 1;
+        }
+    }
+    ok(Grid(board.width, board.height, counts))
+}
+
+// The result doubles as a queue. Mark a cell when enqueuing it so two
+// fronts arriving together never add it twice. No recursion on long paths.
+fn region<T: eq>(Grid<T> board, int x, int y) -> list<Cell> {
+    let some(start) = index(board, x, y) else { return list<Cell>(); };
+    let value = board.cells[start];
+    let mut seen = set<int>();
+    set_insert(seen, start);
+    let mut found = [Cell(x, y)];
+    let mut cursor = 0;
+    while cursor < list_len(found) {
+        let here = found[cursor];
+        cursor += 1;
+        for next in neighbors4(board, here.x, here.y) {
+            let i = next.y * board.width + next.x;
+            if board.cells[i] == value && set_insert(seen, i) { push(found, next); }
+        }
+    }
+    found
+}
+
+// Seed each component at its first cell in row order. Each region search
+// allocates space for just that group, even on a checkerboard.
+fn regions<T: eq>(Grid<T> board) -> list<list<Cell>> {
+    let mut groups = list<list<Cell>>();
+    if !valid(board) { return groups; }
+    let mut seen = [false; list_len(board.cells)];
+    for i in 0..list_len(board.cells) {
+        if seen[i] { continue; }
+        let group = region(board, i % board.width, i / board.width);
+        for point in group { seen[point.y * board.width + point.x] = true; }
+        push(groups, group);
+    }
+    groups
+}
+
+fn flood_fill<T: eq>(Grid<T> board, int x, int y, T value) -> option<Grid<T>> {
+    if get(board, x, y)? == value { return some(board); }
+    let mut cells = board.cells;
+    for point in region(board, x, y) {
+        cells[point.y * board.width + point.x] = value;
+    }
+    some(Grid(board.width, board.height, cells))
+}
+
+// Check space remaining after the origin, so even an untrusted maximum
+// coordinate or dimension cannot wrap around the opposite edge.
+fn crop<T>(Grid<T> board, int x, int y, int width, int height) -> option<Grid<T>> {
+    if !valid(board) || width == 0 || height == 0 || x >= board.width || y >= board.height
+        || width > board.width - x || height > board.height - y { return none(); }
+    let mut cells = list<T>();
+    for row in y..y + height {
+        let start = row * board.width + x;
+        for i in start..start + width { push(cells, board.cells[i]); }
+    }
+    some(Grid(width, height, cells))
+}
+
+fn paste<T>(Grid<T> board, int x, int y, Grid<T> patch) -> option<Grid<T>> {
+    if !valid(board) || !valid(patch) || x >= board.width || y >= board.height
+        || patch.width > board.width - x || patch.height > board.height - y { return none(); }
+    let mut cells = board.cells;
+    for row in 0..patch.height {
+        let start = (y + row) * board.width + x;
+        let source = row * patch.width;
+        for column in 0..patch.width {
+            cells[start + column] = patch.cells[source + column];
+        }
+    }
+    some(Grid(board.width, board.height, cells))
+}
+
+// Keep the smallest rectangle containing all matching cells, including
+// gaps between them. Scan once and allocate only the result.
+fn trim<T>(Grid<T> board, fn(T) -> bool keep) -> option<Grid<T>> {
+    if !valid(board) { return none(); }
+    let mut left = board.width;
+    let mut top = board.height;
+    let mut right = 0;
+    let mut bottom = 0;
+    for i, value in board.cells if keep(value) {
+        let x = i % board.width;
+        let y = i / board.width;
+        if x < left { left = x; }
+        if x >= right { right = x + 1; }
+        if y < top { top = y; }
+        bottom = y + 1;
+    }
+    if right == 0 { return none(); }
+    crop(board, left, top, right - left, bottom - top)
+}
+
+// Split negative offsets into skips in the patch and positive ones into
+// skips on the board. magnitude accepts even the smallest signed integer.
+// Clip before testing cells. Predicates see only the visible rectangle.
+fn overlay<T>(Grid<T> board, i64 x, i64 y, Grid<T> patch, fn(T) -> bool paint) -> result<Grid<T>> {
+    if !valid(board) || !valid(patch) { return err("invalid grid"); }
+    let sx = if x < 0i64 { math.magnitude(x) } else { 0 };
+    let sy = if y < 0i64 { math.magnitude(y) } else { 0 };
+    let dx = if x > 0i64 { math.magnitude(x) } else { 0 };
+    let dy = if y > 0i64 { math.magnitude(y) } else { 0 };
+    if sx >= patch.width || sy >= patch.height || dx >= board.width || dy >= board.height {
+        return ok(board);
+    }
+    let mut width = patch.width - sx;
+    let mut height = patch.height - sy;
+    if width > board.width - dx { width = board.width - dx; }
+    if height > board.height - dy { height = board.height - dy; }
+    let mut cells = board.cells;
+    for row in 0..height {
+        let source = (sy + row) * patch.width + sx;
+        let target = (dy + row) * board.width + dx;
+        for column in 0..width {
+            let value = patch.cells[source + column];
+            if paint(value) { cells[target + column] = value; }
+        }
+    }
+    ok(Grid(board.width, board.height, cells))
+}
+
+fn map_indexed<T, U>(Grid<T> board, fn(int, int, T) -> U change) -> result<Grid<U>> {
+    if !valid(board) { return err("invalid grid"); }
+    let cells = seq.map_indexed(board.cells, |i, old| change(i % board.width, i / board.width, old));
+    ok(Grid(board.width, board.height, cells))
+}
+
+fn zip_with<T, U, V>(Grid<T> left, Grid<U> right, fn(T, U) -> V combine) -> result<Grid<V>> {
+    if !valid(left) || !valid(right) { return err("invalid grid"); }
+    if left.width != right.width || left.height != right.height {
+        return err("grid.zip_with needs grids of the same shape");
+    }
+    ok(Grid(left.width, left.height, seq.zip_with(left.cells, right.cells, combine)))
+}
+
+// Mirror in either axis without exchanging width and height.
+fn flipped<T>(Grid<T> board, bool horizontal, bool vertical) -> result<Grid<T>> {
+    if !valid(board) { return err("invalid grid"); }
+    if !horizontal && !vertical { return ok(board); }
+    if horizontal && vertical { return rotated(board, 2); }
+    generate(board.width, board.height, |x, y| {
+        let source_x = if horizontal { board.width - 1 - x } else { x };
+        let source_y = if vertical { board.height - 1 - y } else { y };
+        board.cells[source_y * board.width + source_x]
+    })
+}
+
+fn transpose<T>(Grid<T> board) -> result<Grid<T>> {
+    if !valid(board) { return err("invalid grid"); }
+    generate(board.height, board.width, |x, y| board.cells[x * board.width + y])
+}
+
+// Read from the inverse position for each output cell. Even three turns
+// need just one pass, and a whole turn preserves the original snapshot.
+fn rotated<T>(Grid<T> board, int quarter_turns) -> result<Grid<T>> {
+    if !valid(board) { return err("invalid grid"); }
+    let n = quarter_turns % 4;
+    if n == 0 { return ok(board); }
+    let w = board.width;
+    let h = board.height;
+    if n == 2 {
+        let mut cells = board.cells;
+        list_reverse(cells);
+        return ok(Grid(w, h, cells));
+    }
+    generate(h, w, |x, y| {
+        let i = if n == 1 { (h - 1 - x) * w + y } else { x * w + w - 1 - y };
+        board.cells[i]
+    })
+}

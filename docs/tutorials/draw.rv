@@ -1,0 +1,24 @@
+use lantern;
+use std math;
+
+fn main() -> result<unit> {
+    let page = lantern.frame(256, 144)?;
+    lantern.clear(page, 0x19243c);
+    let sun = 0xffb166;
+    lantern.rect(page, 148.0, 25.0, 44, 44, sun)?;
+    for i in 0..16 {
+        let x = math.from_int(i * 16);
+        let h = 20 + (i * i * 3 + 17) % 55;
+        let y = 124.0 - math.from_int(h);
+        lantern.rect(page, x, y, 15, h, 0x41537a)?;
+        for row in 0..h / 7 {
+            let top = y + math.from_int(row * 7) + 3.0;
+            lantern.rect(page, x + 3.0, top, 3, 2, sun)?;
+        }
+    }
+    lantern.rect(page, 0.0, 124.0, 256, 20, 0x101827)?;
+    let pixel = lantern.pixel(page, 160, 32);
+    if pixel == some(0x79efd6ff) { print("mint"); }
+    else { print("sunset"); }
+    return ok(());
+}

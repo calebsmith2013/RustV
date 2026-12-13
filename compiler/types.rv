@@ -31,25 +31,48 @@ fn builtin_type(text name) -> text {
     if name == "model" { return "glb::Handle"; }
     if name == "bytes" { return "std::sync::Arc<[u8]>"; }
     if name == "int" { return "u64"; }
-    if name == "f32" || name == "f64" || name == "bool" { return name; }
+    if name == "i64" || name == "f32" || name == "f64" || name == "bool" { return name; }
     return "";
 }
 
-fn parse_type(list<text> tokens, int start, list<text> standard, list<text> external) -> ParsedType {
+// Parse the arguments after a user type or an SDK type. This runs only in
+// type position, so an expression like value < limit stays a comparison.
+fn named_type(text base, list<text> tokens, int start, list<text> standard,
+              list<text> external, map<text, text> aliases) -> ParsedType {
+    if type_token(tokens, start) != "<" { return ParsedType(base, start, ""); }
+    let mut pos = start + 1;
+    let mut args = list<text>();
+    while true {
+        let arg = parse_type(tokens, pos, standard, external, aliases);
+        if arg.error != "" { return arg; }
+        push(args, arg.code);
+        pos = arg.next;
+        if type_token(tokens, pos) != "," { break; }
+        pos += 1;
+        if type_token(tokens, pos) == ">" { break; }
+    }
+    if type_token(tokens, pos) != ">" { return expected_type_token(tokens, pos, ">"); }
+    return ParsedType(text_join([base, "<", text_join(args, ","), ">"], ""), pos + 1, "");
+}
+
+fn parse_type(list<text> tokens, int start, list<text> standard, list<text> external,
+              map<text, text> aliases) -> ParsedType {
     let first = type_name_at(tokens, start);
     if first.error != "" { return first; }
-    let name = first.code;
     let mut pos = first.next;
     let following = type_token(tokens, pos);
+    let name = if following == "." {
+        option_unwrap_or(map_get(aliases, first.code), first.code)
+    } else { first.code };
     let map_type = name == "map" || name == "map_key_view" || name == "map_value_view";
-    if following == "<" && (name == "list" || map_type || name == "option" || name == "result") {
-        let value = parse_type(tokens, pos + 1, standard, external);
+    if following == "<" && (name == "list" || name == "set" || map_type || name == "option" || name == "result") {
+        let value = parse_type(tokens, pos + 1, standard, external, aliases);
         if value.error != "" { return value; }
         pos = value.next;
         let mut second = "String";
         if map_type || (name == "result" && type_token(tokens, pos) == ",") {
             if type_token(tokens, pos) != "," { return expected_type_token(tokens, pos, ","); }
-            let other = parse_type(tokens, pos + 1, standard, external);
+            let other = parse_type(tokens, pos + 1, standard, external, aliases);
             if other.error != "" { return other; }
             second = other.code;
             pos = other.next;
@@ -62,7 +85,7 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         }
         else if name == "result" { code = text_join(["std::result::Result<", value.code, ",", second, ">"], ""); }
         else {
-            let base = if name == "list" { "RvList" } else { "Option" };
+            let base = if name == "list" { "RvList" } else if name == "set" { "RvSet" } else { "Option" };
             code = text_join([base, "<", value.code, ">"], "");
         }
         return ParsedType(code, pos + 1, "");
@@ -72,13 +95,14 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         if item.error != "" { return item; }
         if name == "task" && (item.code == "Group" || item.code == "Cache" || item.code == "Slot" || item.code == "ReadSlot") {
             if type_token(tokens, item.next) != "<" { return expected_type_token(tokens, item.next, "<"); }
-            let output = parse_type(tokens, item.next + 1, standard, external);
+            let output = parse_type(tokens, item.next + 1, standard, external, aliases);
             if output.error != "" { return output; }
             if type_token(tokens, output.next) != ">" { return expected_type_token(tokens, output.next, ">"); }
             return ParsedType(text_join(["rustv_modules::task::", item.code, "<", output.code, ">"], ""), output.next + 1, "");
         }
         if name == "parquet" {return ParsedType(text_join(["rustv_parquet::", item.code], ""), item.next, "");}
-        return ParsedType(text_join(["rustv_modules::", name, "::", item.code], ""), item.next, "");
+        let base = text_join(["rustv_modules::", name, "::", item.code], "");
+        return named_type(base, tokens, item.next, standard, external, aliases);
     }
     let builtin = builtin_type(name);
     if builtin != "" { return ParsedType(builtin, pos, ""); }
@@ -95,7 +119,134 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
     if following == "." && name == "lantern" {
         let item = type_name_at(tokens, pos + 1);
         if item.error != "" { return item; }
-        return ParsedType(text_join(["lantern::rv_", item.code], ""), item.next, "");
+        return named_type(text_join(["lantern::rv_", item.code], ""), tokens, item.next, standard, external, aliases);
     }
-    return ParsedType(text_join(["rv_", name], ""), pos, "");
+    return named_type(text_join(["rv_", name], ""), tokens, pos, standard, external, aliases);
+}
+
+// A partial signature retains the parameters preceding a syntax error.
+// Check their bindings in source order so an earlier duplicate still wins.
+struct SignatureParameter(text name, text code, bool writable, bool callback, int arity, int next);
+struct ParsedSignature(list<SignatureParameter> params, ParsedType output);
+
+fn parse_signature(list<text> tokens, int start, list<text> standard, list<text> external,
+                   map<text, text> aliases, bool synchronous, bool exported) -> ParsedSignature {
+    let mut params = list<SignatureParameter>();
+    if type_token(tokens, start) != "(" {
+        return ParsedSignature(params, expected_type_token(tokens, start, "("));
+    }
+    let mut pos = start + 1;
+    while type_token(tokens, pos) != ")" {
+        let first = type_token(tokens, pos);
+        let writable = first == "mut";
+        if writable { pos += 1; }
+        let callback = type_token(tokens, pos) == "fn";
+        let mut inputs = list<text>();
+        if callback {
+            if exported {
+                let msg = "exported native functions cannot take callback parameters";
+                return ParsedSignature(params, ParsedType("", pos + 1, msg));
+            }
+            pos += 1;
+            if type_token(tokens, pos) != "(" {
+                return ParsedSignature(params, expected_type_token(tokens, pos, "("));
+            }
+            pos += 1;
+            while type_token(tokens, pos) != ")" {
+                let item = parse_type(tokens, pos, standard, external, aliases);
+                if item.error != "" { return ParsedSignature(params, item); }
+                push(inputs, item.code);
+                pos = item.next;
+                if type_token(tokens, pos) != "," { break; }
+                pos += 1;
+            }
+            if type_token(tokens, pos) != ")" {
+                return ParsedSignature(params, expected_type_token(tokens, pos, ")"));
+            }
+            pos += 1;
+            if type_token(tokens, pos) != "-" {
+                return ParsedSignature(params, expected_type_token(tokens, pos, "-"));
+            }
+            pos += 1;
+            if type_token(tokens, pos) != ">" {
+                return ParsedSignature(params, expected_type_token(tokens, pos, ">"));
+            }
+            pos += 1;
+        }
+        let item = parse_type(tokens, pos, standard, external, aliases);
+        if item.error != "" { return ParsedSignature(params, item); }
+        let name = type_name_at(tokens, item.next);
+        if name.error != "" { return ParsedSignature(params, name); }
+        let mut code = item.code;
+        if callback {
+            let trait_name = if synchronous { "Fn" } else { "std::ops::AsyncFn" };
+            let suffix = if writable { "Mut" } else { "" };
+            code = text_join(["impl ", trait_name, suffix, "(", text_join(inputs, ","), ") -> ", code], "");
+        }
+        pos = name.next;
+        push(params, SignatureParameter(name.code, code, writable, callback, list_len(inputs), pos));
+        if type_token(tokens, pos) != "," { break; }
+        pos += 1;
+    }
+    if type_token(tokens, pos) != ")" {
+        return ParsedSignature(params, expected_type_token(tokens, pos, ")"));
+    }
+    pos += 1;
+    if type_token(tokens, pos) != "-" {
+        return ParsedSignature(params, ParsedType("()", pos, ""));
+    }
+    if type_token(tokens, pos + 1) != ">" {
+        return ParsedSignature(params, expected_type_token(tokens, pos + 1, ">"));
+    }
+    return ParsedSignature(params, parse_type(tokens, pos + 2, standard, external, aliases));
+}
+
+// Calls may precede declarations or live in another source file. Discover
+// the callback slots, arities and capture permissions before resolving imports or values.
+// The full signature parser owns all diagnostics, including missing tokens.
+struct CallbackSlot(int position, int arity, bool writable);
+struct SignatureLayout(int count, list<CallbackSlot> slots);
+
+fn signature_layout(list<text> tokens) -> SignatureLayout {
+    let mut slots = list<CallbackSlot>();
+    let mut count = 0;
+    let mut inputs = 0;
+    let mut angle = 0;
+    let mut inside = false;
+    let mut writable = false;
+    let mut first = true;
+    let mut pos = 0;
+    while pos < list_len(tokens) {
+        let t = tokens[pos];
+        pos += 1;
+        if t == "{" || t == "}" || t == ";" { break; }
+        if t == "<" { angle += 1; continue; }
+        if t == ">" && angle != 0 { angle -= 1; continue; }
+        if angle != 0 { continue; }
+        if t == ")" {
+            if !inside { break; }
+            push(slots, CallbackSlot(count - 1, inputs, writable));
+            inside = false;
+            first = false;
+        } else if t == "," {
+            first = true;
+        } else if first {
+            first = false;
+            if inside {
+                inputs += 1;
+            } else {
+                count += 1;
+                writable = t == "mut";
+                let function = t == "fn" || (writable && type_token(tokens, pos) == "fn");
+                if writable && function { pos += 1; }
+                if function && type_token(tokens, pos) == "(" {
+                    pos += 1;
+                    inputs = 0;
+                    inside = true;
+                    first = true;
+                }
+            }
+        }
+    }
+    return SignatureLayout(count, slots);
 }

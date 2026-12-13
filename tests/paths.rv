@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern;
+use std math;
+
+fn check(lantern.Route track, f32 t, f32 x, f32 y) -> result<unit> {
+    let here = lantern.follow(track, t)?;
+    if math.abs(here.x - x) > 0.0001 || math.abs(here.y - y) > 0.0001 {
+        return err("route position");
+    }
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    let a = lantern.Vec2(8.0, 12.0);
+    let b = lantern.Vec2(20.0, 12.0);
+    let c = lantern.Vec2(20.0, 48.0);
+    let d = lantern.Vec2(8.0, 48.0);
+    let turn = lantern.route([a, a, b, b, c, c])?;
+    if turn.length != 48.0 || turn.stops[2] != 12.0 { return err("path measurements"); }
+    check(turn, -0.1, 8.0, 12.0)?;
+    check(turn, 0.0, 8.0, 12.0)?;
+    check(turn, 0.125, 14.0, 12.0)?;
+    check(turn, 0.25, 20.0, 12.0)?;
+    check(turn, 0.5, 20.0, 24.0)?;
+    check(turn, 1.5, 20.0, 48.0)?;
+    check(lantern.route([d,d,d])?, 0.2, 8.0, 48.0)?;
+    let curve = lantern.bezier(a,b,c,d,16)?;
+    if list_len(curve.points) != 17 { return err("missing endpoints"); }
+    check(curve, 0.0, 8.0, 12.0)?;
+    check(curve, 0.5, 17.0, 30.0)?;
+    check(curve, 1.0, 8.0, 48.0)?;
+    check(lantern.bezier(a,b,c,d,1)?, 0.5, 8.0, 30.0)?;
+    let invalid = math.from_bits(0x7fc00000);
+    if let ok(no) = lantern.route([a]) { return err("one point"); }
+    if let ok(no) = lantern.bezier(a,b,c,d,0) { return err("zero segments"); }
+    if let ok(no) = lantern.bezier(a,b,c,d,1025) { return err("too many segments"); }
+    if let ok(no) = lantern.bezier(a,lantern.Vec2(0.0,invalid),b,c,1) { return err("bad handle"); }
+    if let ok(no) = lantern.follow(turn,invalid) { return err("nan progress"); }
+    let mut broken = turn;
+    broken.stops = list<f32>();
+    if let ok(no) = lantern.follow(broken,0.3) { return err("missing stops"); }
+    let page = lantern.frame(64, 56)?;
+    lantern.clear(page,0x152136);
+    let before = image_bytes(lantern.snapshot(page)?);
+    let cached = lantern.freeze(page)?;
+    lantern.clear(page,0x020304);
+    lantern.blit(page,cached,0.0,0.0,64,56)?;
+    if image_bytes(lantern.snapshot(page)?) != before { return err("mutable backdrop"); }
+    broken.points = [a,b,lantern.Vec2(16385.0,0.0)];
+    if let ok(no) = lantern.draw_path(page,broken,0x00ffffff) { return err("invalid line"); }
+    if image_bytes(lantern.snapshot(page)?) != before { return err("partial path"); }
+    lantern.draw_path(page,turn,0xf68063)?;
+    lantern.draw_path(page,curve,0x67f2cb)?;
+    return ok(());
+}

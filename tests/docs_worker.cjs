@@ -1,0 +1,1252 @@
+"use strict";
+const path = require("node:path");
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const build = path.join(__dirname, "../build");
+const {execute, createRunner, CanvasFrame} = require(path.join(build, "worker.cjs"));
+const bytes = fs.readFileSync(path.join(build, "rustv-frontend.wasm"));
+const binary = new WebAssembly.Module(bytes);
+assert.deepEqual(WebAssembly.Module.imports(binary), []);
+assert.equal(execute({binary: bytes, source: 'fn main() { print("ok"); }', args: [], stdin: ""}).stdout, "ok\n");
+
+const run = (source, args = [], stdin = "") => execute({binary, source, args, stdin});
+{
+    const session = createRunner();
+    const source = 'use lantern as a; fn main() -> result<unit> { a.sketch("Silent", 8, 8, |_, _| ok(())) }';
+    assert.ok(session({binary, source, args: [], stdin: ""}).game);
+    const preview = {type: "melody", binary, voice: "pluck", pattern: "C4+E4 ~ | . G3", bpm: 480};
+    const clip = session(preview);
+    assert.equal(clip.rate, 44100, clip.error);
+    assert.ok(clip.samples instanceof Float32Array);
+    assert.equal(clip.samples.length, 44100);
+    assert.ok(clip.samples.some(n => n > 0));
+    assert.ok(clip.samples.slice(22050, 33074).every(n => n === 0), "silent third beat");
+    const wav = session({...preview, wav: true});
+    const exported = run('use lantern; fn main() -> result<unit> { ' +
+        'let cue = lantern.melody("pluck", "C4+E4 ~ | . G3", 480)?; ' +
+        'write_bytes("cue.wav", lantern.sound_wav(cue)?); ok(()) }');
+    assert.ok(exported.file, exported.error || exported.stderr);
+    assert.deepEqual(wav.samples, exported.file.data, wav.error);
+    assert.match(session({...preview, pattern: "A4 G9"}).error, /Beat 2/);
+    assert.match(session({...preview, bpm: 29}).error, /30 to 480/);
+    assert.ok(session({type: "step", devices: {}}).game, "preview left the paused project intact");
+}
+{
+    const scalars = run(`use std text as t;
+        fn main() -> int {
+            let mut cells = ["A", ""];
+            let points: t.Codepoints = t.iter_codepoints("雪🙂");
+            for i, value in points { text_push_codepoint(cells[i], value); }
+            for ch in t.codepoints(cells[1]) { text_push_codepoint(cells[0], ch); }
+            if text_push_codepoint(cells[1], 0xd800) ||
+               text_push_codepoint(cells[1], 0x100000041) { return 1; }
+            print(cells[0]);
+            print(cells[1]);
+            return 0;
+        }`);
+    assert.equal(scalars.status, 0, scalars.error || scalars.stderr);
+    assert.equal(scalars.stdout, "A雪🙂\n🙂\n");
+    const edits = run(fs.readFileSync(path.join(__dirname, "text_edit.rv"), "utf8"));
+    assert.equal(edits.stdout, "text edits\n", edits.error || edits.stderr);
+    const values = run(fs.readFileSync(path.join(__dirname, "block_values.rv"), "utf8"));
+    assert.equal(values.stdout, "total 6\n", values.error || values.stderr);
+    const records = run(fs.readFileSync(path.join(__dirname, "qualified_updates.rv"), "utf8"));
+    assert.equal(records.status, 0, records.error || records.stderr);
+    assert.equal(records.stdout, "y\nx\nmove\nbase\n");
+    const windowSource = 'use lantern as art; fn main() { let mut w = art.window("✨", 2, 3);\n    ';
+    for (const line of ["let i = w.heigth;", "w.heigth = 100;", "let art.Window::{heigth: n, ..} = w;",
+        "let r = art.Rect2(0.0, 1.0, 2.0, 3.0); let next = art.Rect2::{heigth: 1.0, ..r};",
+        "let mut queue = [w]; queue[0].heigth = 100;"]) {
+        const source = windowSource + line + "\n}";
+        const col = 5 + line.indexOf("heigth");
+        assert.equal(run(source).error,
+            "main.rv:2:" + col + ": unknown field heigth\n  = did you mean `height`?");
+        assert.equal(run(source.replace("heigth", "height")).status, 0, line);
+    }
+    assert.match(run(windowSource + "let a = art.Window::{height: 1, ..w}; }").error,
+        /with .*window.* and assign its public fields/);
+    assert.doesNotMatch(run(windowSource + "let i = w.mouse_x; }").error, /did you mean/);
+    const renamed = 'struct Star(int height, text name);\nfn main() { let s = Star::{name: "✨", heigth: 2}; }';
+    assert.equal(run(renamed).error, "main.rv:2:39: unknown field heigth in Star\n  = did you mean `height`?");
+    assert.equal(run(renamed.replace("heigth", "height")).status, 0);
+    assert.doesNotMatch(run(renamed.replace('name: "✨"', 'height: 1')).error, /did you mean/);
+    const sparks = run(fs.readFileSync(path.join(__dirname, "burst.rv"), "utf8"));
+    assert.equal(sparks.status, 0, sparks.error || sparks.stderr);
+    const sorted = run(fs.readFileSync(path.join(__dirname, "ordered_search.rv"), "utf8"));
+    assert.equal(sorted.status, 0, sorted.error || sorted.stderr);
+    assert.equal(sorted.stdout, "a\nb\nc\nd\n8\n4\n6\n5\n");
+    assert.match(run('fn total(int n) -> int {\n    n + 1;\n}\nfn main() { total(3); }').error,
+        /2:10: remove this semicolon to return the value/);
+    assert.match(run("use std seq; fn main() { seq.map([1], |n| -> int { n + 1; }); }").error,
+        /remove this semicolon/);
+    for (const file of ["byte_runs.rv", "byte_segments.rv", "text_segments.rv", "byte_search.rv", "integer_fields.rv", "sparks.rv"]) {
+        const program = run(fs.readFileSync(path.join(__dirname, file), "utf8"));
+        assert.equal(program.status, 0, program.error || program.stderr || file);
+    }
+    // Stopping early must not allocate a list of every line or overlapping window.
+    const views = run('use std bytes; use std encoding; use std text; fn main() -> int {' +
+        ' let data = encoding.bytes(text.repeat("x", 32768));' +
+        ' let view: bytes.Windows = bytes.windows(data, 16384);' +
+        ' for row in view { if bytes.len(row) != 16384 { return 1; } break; }' +
+        ' let large = text.repeat("a\\n", 17000);' +
+        ' for item in text.lines(large) { print(item); break; }' +
+        ' for part in bytes.first_lines(encoding.bytes(large), ~0) { print(encoding.hex(part)); break; }' +
+        ' return 0; }');
+    assert.equal(views.status, 0, views.error || views.stderr);
+    assert.equal(views.stdout, "a\n610a\n"); // bytes.first_lines keeps the newline.
+    for (const [expression, expected] of [
+        ['chunks(b"", 0)', /non-zero/],
+        ['windows(b"abc", 0)', /non-zero/],
+        ['contains_window(b"a", 0, b"")', /non-zero/],
+        ['index(b"abc", ~0)', /byte index out of bounds/],
+        ['index_range(b"a", 0, none(), true)', /byte range out of bounds/],
+    ]) assert.match(run("use std bytes; fn main() { bytes." + expression + "; }").error, expected);
+    for (const [width, count] of [[2048, 1024], [1, 16385]]) {
+        const tooMany = "use std text; fn main() { text.char_windows(text.repeat(\"x\", 32768), " +
+            width + ", " + count + "); }";
+        assert.match(run(tooMany).error, /text.char_windows exceeds the playground limit/);
+    }
+}
+{
+    const outcomes = run(fs.readFileSync(path.join(__dirname, "outcomes.rv"), "utf8"));
+    assert.equal(outcomes.status, 0, outcomes.error || outcomes.stderr);
+    assert.equal(outcomes.stdout, "fallback\noutcomes\n");
+    assert.match(run("fn main() { is_none(ok(4)); }").error, /expected option/);
+    assert.match(run("fn main() { is_err(some(false)); }").error, /expected result/);
+}
+{
+    const ordered = run(`use std math;
+        fn main() {
+            if math.total_less(math.from_bits(0x80000000), 0.0) &&
+               !math.total_less(2.0, 2.0) && math.total_less64(-3.0f64, -1.0f64) &&
+               math.total_less64(1.0f64, math.from_bits64(0x7ff8000000000000)) {
+                print("ordered");
+            }
+        }`);
+    assert.equal(ordered.stdout, "ordered\n", ordered.error || ordered.stderr);
+    const roots = run(`use std math;
+        fn main() {
+            if math.isqrt(0) == 0 && math.isqrt(1) == 1 &&
+               math.isqrt(15) == 3 && math.isqrt(16) == 4 &&
+               math.isqrt(~0) == 0xffffffff && math.hypot_int(640, 480) == some(800) &&
+               math.hypot_int(~0, 1) == some(~0) && math.hypot_int(~0, ~0) == none() {
+                print("roots");
+            }
+        }`);
+    assert.equal(roots.stdout, "roots\n", roots.error || roots.stderr);
+    const short = run(`use std math;
+        fn main() {
+            if math.half_bits(-0.0) == 0x8000 && math.bits(math.from_half_bits(0x18000)) == 0x80000000 &&
+               math.half_bits(math.from_bits(0x33000000)) == 0 && math.half_bits(math.from_bits(0x33000001)) == 1 &&
+               math.half_bits(math.from_bits(0x387fe000)) == 0x400 && math.half_bits(65520.0) == 0x7c00 &&
+               math.from_half_bits(0x7bff) == 65504.0 && math.from_half_bits(1) == math.from_bits(0x33800000) &&
+               math.bfloat_bits(math.from_bits(0x3f808000)) == 0x3f80 &&
+               math.bfloat_bits(math.from_bits(0x3f818000)) == 0x3f82 &&
+               math.from_bfloat_bits(0x1c000) == -2.0 { print("short"); }
+        }`);
+    assert.equal(short.stdout, "short\n", short.error || short.stderr);
+    const signed = run(`use std math;
+        fn main() {
+            let low = -9223372036854775808i64;
+            if math.div_euclid_i64(-7i64, -3i64) == some(3i64) &&
+               math.rem_euclid_i64(-7i64, -3i64) == some(2i64) &&
+               math.rem_euclid_i64(-1i64, low) == some(9223372036854775807i64) &&
+               math.div_euclid_i64(low, -1i64) == none() && math.rem_euclid_i64(low, -1i64) == none() &&
+               math.div_euclid_i64(low, 0i64) == none() && math.floor_multiple_i64(low, 60i64) == none() &&
+               math.floor_multiple_i64(low, 8i64) == some(low) && math.floor_multiple_i64(7i64, -1i64) == none() &&
+               math.floor_multiple_i64(-1i64, 60i64) == some(-60i64) { print("euclidean"); }
+        }`);
+    assert.equal(signed.stdout, "euclidean\n", signed.error || signed.stderr);
+    const precision = run(`use std math;
+        fn main() {
+            let tiny = 1e-20f64;
+            let nan = math.sqrt64(-1f64);
+            if math.exp_m1_64(math.ln_1p64(tiny)) == tiny &&
+               math.exp_m1(math.ln_1p(1e-9)) == 1e-9 &&
+               math.saturating_int64(nan) == 0 && math.saturating_int64(1e30f64) == ~0 &&
+               math.saturating_int64(-2f64) == 0 && math.saturating_int64(12.75f64) == 12 &&
+               math.min64(5f64, nan) == 5f64 && math.max64(nan, 6f64) == 6f64 &&
+               math.bits64(math.clamp64(-0f64, 0f64, 2f64)) == 0x8000000000000000 &&
+               math.bits(clamp(-0.0, 0.0, 2.0)) == 0x80000000 &&
+               math.bits64(math.abs64(-0f64)) == 0 && math.exp64(0f64) == 1f64 &&
+               math.ln(1.0) == 0.0 && math.log2(8.0) == 3.0 && math.log10(100.0) == 2.0 {
+                print("precision");
+            }
+        }`);
+    assert.equal(precision.stdout, "precision\n", precision.error || precision.stderr);
+    assert.match(run("use std math; fn main() { math.clamp64(1f64, 3f64, 0f64); }").error,
+                 /invalid clamp bounds/);
+}
+{
+    for (const file of ["world_clock.rv", "rhythm.rv", "terrain.rv", "editing.rv", "geo.rv", "projected.rv"]) {
+        const result = run(fs.readFileSync(path.join(__dirname, file), "utf8"));
+        assert.equal(result.status, 0, result.error || result.stderr);
+    }
+}
+{
+    const callbacks = run(fs.readFileSync(path.join(__dirname, "callback_parameters.rv"), "utf8"));
+    assert.equal(callbacks.status, 0, callbacks.error || callbacks.stderr);
+    const resample = run(fs.readFileSync(path.join(__dirname, "resample.rv"), "utf8"));
+    assert.equal(resample.status, 0, resample.error || resample.stderr);
+    const wrong = run("fn accept(fn(int) -> bool f) -> bool { return f(1); } fn main() { accept(|n| n); }");
+    assert.match(wrong.error, /expected bool/);
+    const generic = run(fs.readFileSync(path.join(__dirname, "generic_functions.rv"), "utf8"));
+    assert.equal(generic.stdout, "Rose & Bronze\n", generic.error || generic.stderr);
+    assert.equal(generic.status, 0, generic.error || generic.stderr);
+    const data = run(fs.readFileSync(path.join(__dirname, "generic_records.rv"), "utf8"));
+    assert.equal(data.status, 0, data.error || data.stderr);
+    assert.equal(data.stdout, "ember 15\n");
+    const changes = run(fs.readFileSync(path.join(__dirname, "history.rv"), "utf8"));
+    assert.equal(changes.status, 0, changes.error || changes.stderr);
+    assert.equal(changes.stdout, "two 16\n");
+    for (const [name, stdout] of [
+        ["grid", "6 cells, 3 islands\n"],
+        ["music", "G4+B4 ~ | . ~ F4\n"],
+        ["filter_loops", "once\n2 Pip / 4 Rae\n"],
+        ["list_patterns", "7 8\nonce\nguard 1\nguard 2\npairs\n"],
+        ["list_spread", "one 0\npair 1\none 3\npair 4\none 6\n"],
+        ["let_chains", "read 1\nread 2\nread 3\nread end\nlit\nbool\nor\nread 5\nready\n"],
+    ]) {
+        const result = run(fs.readFileSync(path.join(__dirname, name + ".rv"), "utf8"));
+        assert.equal(result.status, 0, result.error || result.stderr);
+        assert.equal(result.stdout, stdout);
+    }
+    for (const [source, message] of [
+        ["[1, ..]", /expected a list expression after/],
+        ["[..[1]; 2]", /repeated list needs one value/],
+        ["[1, ..2]", /expected list, received int/],
+        ['[..[some(1)], none(), ..[some("x")]]', /expected int, received text/],
+        ["[..[0; 16384], 1]", /collection is too large/],
+    ]) assert.match(run("fn main() { let row = " + source + "; }").error, message, source);
+    const wrappers = "struct Duo<T>(T a, T b); enum Slot<T> { Empty, Full(T) } ";
+    for (const body of [
+        'let d = Duo(2, "one");',
+        'let d: Duo<int> = Duo("one", "two");',
+        'let mut d = Duo(some(1), none()); d.b = some("one");',
+        'let mut d: Slot<int> = Slot::Empty; d = Slot::Full("one");',
+        'let slots: list<Slot<int>> = [Slot::Empty, Slot::Full("one")];',
+        'let d = Duo(Slot::Full(1), Slot::Full("one"));'
+    ]) assert.match(run(wrappers + "fn main() {" + body + "}").error, /expected int, received text/, body);
+    assert.match(run(wrappers + "fn main() { let d: Duo<int,text> = Duo(1,2); }").error,
+        /Duo expects 1 type argument/);
+    assert.match(run("struct Rank<T: ord>(T key); fn main() { Rank(0.5); }").error, /totally ordered/);
+}
+{
+    // The preview follows drawing, including writes to an earlier frame.
+    // A read, failed operation or new helper frame should not replace it.
+    const preview = run(`
+        use lantern;
+        fn main() -> result<unit> {
+            let page = lantern.frame(2, 1)?;
+            let tile = lantern.frame(1, 1)?;
+            lantern.clear(page, 0x112233);
+            lantern.clear(tile, 0x334455);
+            lantern.set(page, 1.0, 0.0, 0xabcdef)?;
+            let scratch = lantern.frame(3, 1)?;
+            let image = lantern.snapshot(tile)?;
+            if let ok(_) = lantern.set(tile, 99999.0, 0.0, 0) { return err("coordinate"); }
+            return ok(());
+        }`);
+    assert.equal(preview.status, 0, preview.error || preview.stderr);
+    assert.deepEqual([preview.frame.width, preview.frame.height], [2, 1]);
+    assert.deepEqual([...preview.frame.data], [17, 34, 51, 255, 171, 205, 239, 255]);
+    const second = run('use lantern; fn main() -> result<unit> { let a = lantern.frame(3, 1)?; ' +
+        'let b = lantern.frame(4, 2)?; lantern.clear(b, 0); return ok(()); }');
+    assert.equal(second.frame?.width, 4, second.error || second.stderr);
+}
+{
+    // Repainting a tile should never exhaust the image handle table. A
+    // frozen background can also span the full width of a landscape frame.
+    const cached = run(`
+        use lantern as art;
+        fn main() -> result<unit> {
+            let p = art.frame(1, 1)?;
+            for i in 0..4100 { let tile = art.freeze(p)?; }
+            let page = art.frame(640, 1)?;
+            art.clear(page, 0x87cdea);
+            let bg = art.freeze(page)?;
+            art.clear(page, 0);
+            return art.stamp(page, bg, 0.0, 0.0, 1);
+        }`);
+    assert.equal(cached.status, 0, cached.error || cached.stderr);
+    assert.equal(cached.frame.width, 640);
+    assert.deepEqual([...cached.frame.data.slice(-4)], [135, 205, 234, 255]);
+}
+{
+    const reply = run('fn main() { write_bytes("first", b"a"); write_bytes("next", hex"0080ff"); }');
+    assert.deepEqual(reply.file, {name: "next", data: Uint8Array.of(0, 128, 255)}, reply.error);
+    assert.equal(run('fn main() { write_bytes("empty", b""); }').file.data.length, 0);
+    assert.equal(run("fn main() {}").file, undefined);
+    const session = createRunner();
+    const source = `
+use lantern;
+fn redraw(lantern.Frame screen, lantern.Input event, bytes buf) -> result<option<bytes>> {
+    lantern.clear(screen, 0x110022);
+    if event.frame != 1 { write_bytes("frame.bin", buf); }
+    return ok(some(buf));
+}
+fn main() -> result<unit> {
+    return lantern.run(lantern.window("Test", 2, 2), hex"ff00", redraw);
+}`;
+    const initial = session({binary, source, args: [], stdin: ""});
+    assert.deepEqual(initial.file?.data, Uint8Array.of(255, 0), initial.error);
+    structuredClone(initial.file, {transfer: [initial.file.data.buffer]});
+    assert.equal(session({type: "step", devices: {}}).file, undefined);
+    const next = session({type: "step", devices: {}});
+    assert.deepEqual(next.file?.data, Uint8Array.of(255, 0), next.error);
+}
+{
+    // Compare solid spans and subsequent blends with individual pixels.
+    // Include clipped rectangles, complete rows and widths around the cutoff.
+    const actual = new CanvasFrame(41, 23), expected = new CanvasFrame(41, 23);
+    let seed = 11;
+    const pick = n => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n;
+    for (let i = 0; i < 512; i++) {
+        const x = pick(70) - 14, y = pick(42) - 10;
+        const w = [7, 8, 9, pick(80)][i % 4], h = pick(32);
+        const color = pick(0x1000000), alpha = i % 3 ? 255 : pick(256);
+        actual.rect(x, y, w, h, color, alpha);
+        for (let j = y; j < y + h; j++) {
+            for (let k = x; k < x + w; k++) expected.paint(k, j, color, alpha);
+        }
+        assert.deepEqual(actual.data, expected.data, "rectangle " + i);
+    }
+}
+{
+    const source = 'fn main() { print(embed_text("art/name",),); if embed_bytes("icon.png",) != hex"00ff" { print("bad"); } }';
+    const assets = [["art/name", Buffer.from("開く")], ["icon.png", Buffer.from([0, 255])]];
+    const session = createRunner();
+    const reply = session({binary, source, args: [], stdin: "", assets});
+    assert.equal(reply.stdout, "開く\n", reply.error);
+    assert.match(reply.rust, /include_bytes!\("icon\.png"\)/);
+    assert.match(session({binary, source, args: [], stdin: ""}).error, /attach "art\/name"/);
+    assert.match(run('fn main() { print(embed_text("../outside")); }').error, /relative asset path/);
+    assert.match(run('fn main() { let f = "file"; print(embed_text(f)); }').error, /literal asset path/);
+    const invalid = items => session({binary, source, args: [], stdin: "", assets: items}).error;
+    assert.match(invalid([["art/name", Buffer.from([255])]]), /UTF-8/);
+    assert.match(invalid([...assets, assets[0]]), /unique/);
+    assert.match(invalid([["x", Buffer.alloc(131073)]]), /128 KiB/);
+}
+
+{
+    // Consecutive appends can share backing storage only until a read.
+    const r = run(`
+        struct Log(list<int> values);
+        fn main() {
+            let mut items = list<int>();
+            for i in 0..10000 { push(items, i); }
+            let saved = Log(items);
+            push(items, 10);
+            let copy = items;
+            list_extend(items, [1, 2, 3]);
+            items = saved.values;
+            push(items, 12);
+            let mut small = [1, 2];
+            push(small, 3);
+            for n in small { push(small, n + 3); }
+            list_extend(small, small);
+            print(int_text(list_len(saved.values)));
+            print(int_text(list_len(copy)));
+            print(int_text(copy[10000]));
+            print(int_text(items[10000]));
+            print(int_text(list_len(small)));
+            print(int_text(small[11]));
+        }
+    `);
+    assert.equal(r.stdout, "10000\n10001\n10\n12\n12\n6\n", r.error);
+}
+{
+    // Byte ranges live beside the request header and expire at the next
+    // request. The first SDK call must also work with a zero-length buffer.
+    const wasm = new WebAssembly.Instance(binary).exports;
+    function request(args, input = []) {
+        const header = Buffer.from(JSON.stringify(args));
+        const ptr = wasm.sdk_request(header.length);
+        new Uint8Array(wasm.memory.buffer, ptr, header.length).set(header);
+        if (input.length) {
+            const start = wasm.sdk_octets(input.length);
+            new Uint8Array(wasm.memory.buffer, start, input.length).set(input);
+        }
+        const size = wasm.sdk_run();
+        return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.sdk_response(), size)));
+    }
+    assert.equal(wasm.sdk_octets(262145), 0);
+    assert.equal(request(["sdl.crc32", "0", [0, 0]]).Ok, 0);
+    assert.equal(request(["sdl.crc32", "0", [0, 9]], Buffer.from("123456789")).Ok, 0xcbf43926);
+    assert.match(request(["sdl.crc32", "0", [0, 1]]).Err, /byte range/);
+    for (const r of [[4, 3], [-1, 0], [1], [0, 4294967296], {}, null]) {
+        assert.match(request(["sdl.crc32", "0", r], [1, 2, 3, 4]).Err, /byte range|128 KiB/);
+    }
+    const rgb = ["rgb24", "srgb"];
+    function update(input) {
+        const answer = request(["sdl.update_pixels", [0, 6], "2", "1", rgb,
+            ["1", "0", "1", "1"], [6, 9], "0"], input);
+        assert.equal(answer.Ok, 6, answer.Err);
+        const ptr = wasm.sdk_octets(answer.Ok);
+        return new Uint8Array(wasm.memory.buffer, ptr, answer.Ok).slice();
+    }
+    const stored = update([5, 4, 3, 2, 1, 0, 9, 8, 7]);
+    assert.deepEqual([...update([8, 9, 0, 1, 2, 3, 5, 4, 3])], [8, 9, 0, 5, 4, 3]);
+    assert.deepEqual([...stored], [5, 4, 3, 9, 8, 7]);
+    // The editor must reject expanded PCM before advancing the stream.
+    const source = ["u8", "1", "8000"];
+    const surround = ["f32le", "8", "192000"];
+    const audio = request(["sdl.audio_stream", source, surround]).Ok;
+    const pcm = [0, 128, 255];
+    assert.equal(request(["sdl.push_audio", audio, [0, 3]], pcm).Ok, 0);
+    assert.match(request(["sdl.push_audio", audio, [0, 4096]], Buffer.alloc(4096)).Err, /131072 bytes/);
+    const finish = request(["sdl.finish_audio", audio]);
+    assert.equal(finish.Ok, 72 * 32, finish.Err);
+    const samples = Buffer.from(new Uint8Array(wasm.memory.buffer, wasm.sdk_octets(finish.Ok), finish.Ok));
+    assert.equal(request(["sdl.convert_audio", [0, 3], source, surround], pcm).Ok, finish.Ok);
+    assert.deepEqual(samples, Buffer.from(new Uint8Array(wasm.memory.buffer, wasm.sdk_octets(finish.Ok), finish.Ok)));
+    assert.equal(request(["sdl.finish_audio", audio]).Ok, 0);
+    const expand = request(["sdl.audio_stream", source, ["s16be", "2", "8000"]]).Ok;
+    assert.equal(request(["sdl.push_audio", expand, [0, 32768]], Buffer.alloc(32768)).Ok, 131072);
+    assert.match(request(["sdl.push_audio", expand, [0, 32769]], Buffer.alloc(32769)).Err, /131072 bytes/);
+    // The editor caps a single stream at the byte transfer limit, including
+    // data built one integer at a time. A failed growth preserves position.
+    const file = request(["sdl.writer"]).Ok;
+    const full = Buffer.alloc(131072, 0x5a);
+    assert.equal(request(["sdl.write_bytes", file, [0, full.length]], full).Ok, full.length);
+    assert.match(request(["sdl.write_uint", file, "u8", "2"]).Err, /131072 bytes/);
+    assert.equal(request(["sdl.tell", file]).Ok, full.length);
+    assert.equal(request(["sdl.seek", file, "-2", "end"]).Ok, full.length - 2);
+    assert.equal(request(["sdl.read_uint", file, "u16be"]).Ok, "23130");
+    assert.match(request(["sdl.tell", 50000]).Err, /unknown SDK handle/);
+    for (let n = 1; n < 192; n++) {
+        const next = request(["sdl.memory", [0, full.length], "read"], full);
+        assert.equal(next.Ok, file + n, next.Err);
+    }
+    assert.match(request(["sdl.memory", [0, 1], "grow"], [1]).Err, /24 MiB/);
+    assert.equal(request(["sdl.stream_size", file]).Ok, full.length);
+}
+{
+    // A sprite retains exactly one copy of its source, with no persistent
+    // image handles. Exercise more edits than the global image handle limit.
+    const result = run(`
+        use lantern as art;
+        fn main() -> result<unit> {
+            let mut pixels = hex"010203ff1743efff";
+            let mark = art.rgba_sprite(2, 1, pixels)?;
+            pixels[0] = 99;
+            for i in 0..4100 {
+                let other = art.rgba_sprite(2, 1, pixels)?;
+            }
+            let err(a) = art.rgba_sprite(1, 1, pixels) else { return err("trailing pixels"); };
+            let err(b) = art.rgba_sprite(3, 1, pixels) else { return err("short row"); };
+            let err(c) = art.rgba_sprite(4294967298, 1, pixels) else { return err("truncated dimension"); };
+            let page = art.frame(2, 1)?;
+            return art.blit(page, mark, 0.0, 0.0, 2, 1);
+        }
+    `);
+    assert.equal(result.status, 0, result.error || result.stderr);
+    assert.deepEqual([...result.frame.data], [1, 2, 3, 255, 23, 67, 239, 255]);
+}
+{
+    // The worker's pixel bridge uses zero as a valid image ID. Test the
+    // binary calls directly, including stale views after memory growth.
+    const wasm = new WebAssembly.Instance(binary).exports;
+    const upload = (w, h, pixels) => {
+        const ptr = wasm.sdk_request(pixels.length);
+        new Uint8Array(wasm.memory.buffer, ptr, pixels.length).set(pixels);
+        return wasm.image_upload(w, h);
+    };
+    const checkError = (size, message) => {
+        assert.ok(size < 0);
+        const bytes = new Uint8Array(wasm.memory.buffer, wasm.sdk_response(), -size);
+        assert.match(JSON.parse(new TextDecoder().decode(bytes)), message);
+    };
+    const pair = Uint8Array.of(11, 12, 13, 0, 40, 8, 0, 199);
+    checkError(upload(1, 1, pair), /four bytes/);
+    checkError(upload(0, 1, []), /dimensions/);
+    checkError(upload(513, 1, []), /dimensions/);
+    checkError(wasm.image_download(0), /unknown SDK handle/);
+    const sprite = (w, h, bits, order, colors, data) => {
+        const ptr = wasm.sdk_request(data.length);
+        new Uint8Array(wasm.memory.buffer, ptr, data.length).set(data);
+        return wasm.sprite_indexed(w, h, bits, order, colors);
+    };
+    checkError(sprite(0, 1, 1, 0, 2, pair), /dimensions/);
+    checkError(sprite(1, 1, 1, 2, 2, pair), /order/);
+    checkError(sprite(1, 1, 5, 0, 2, pair), /bits/);
+    checkError(sprite(1, 1, 1, 0, 257, pair), /palette/);
+    checkError(sprite(2, 1, 1, 0, 2, pair), /expected 1 byte/);
+    checkError(sprite(2, 1, 2, 0, 2, [...pair, 0x30]), /missing palette/);
+    for (const order of [0, 1]) {
+        assert.equal(sprite(2, 1, 1, order, 2, [...pair, order ? 2 : 64]), 8);
+        assert.deepEqual(new Uint8Array(wasm.memory.buffer, wasm.sdk_response(), 8), pair);
+    }
+    assert.equal(upload(2, 1, pair), 0);
+    const full = Uint8Array.from({length: 512 * 512 * 4}, (_, i) => (i * 47 + (i >>> 8)) & 255);
+    assert.equal(upload(512, 512, full), 1);
+    for (const [id, dims, expected] of [[1, 512 << 16 | 512, full], [0, 2 << 16 | 1, pair]]) {
+        assert.equal(wasm.image_download(id), dims);
+        const out = new Uint8Array(wasm.memory.buffer, wasm.sdk_response(), expected.length);
+        assert.deepEqual(out, expected);
+    }
+    for (let i = 2; i < 4096; i++) assert.equal(upload(2, 1, pair), i);
+    checkError(upload(2, 1, pair), /object limit/);
+    assert.equal(sprite(2, 1, 1, 0, 2, [...pair, 64]), 8);
+    const decode = data => {
+        const ptr = wasm.sdk_request(data.length);
+        new Uint8Array(wasm.memory.buffer, ptr, data.length).set(data);
+        return wasm.sprite_decode();
+    };
+    checkError(decode(Buffer.from("BM")), /Incomplete BMP/);
+    const bmp = Buffer.from("424d52000000000000004600000028000000050000000200000001000400020000000c0000000000000000000000040000000000000038220c6344c3ff63cfe52063543dfa6305120000000501232fee0001", "hex");
+    assert.equal(decode(bmp), 5 << 16 | 2);
+    assert.equal(Buffer.from(wasm.memory.buffer, wasm.sdk_response(), 40).toString("hex"),
+        "0c2238ffffc344ff20e5cffffa3d54ff20e5cfffffc344ff20e5cfffffc344ff20e5cfffffc344ff");
+    bmp.writeUInt32LE(513, 18);
+    checkError(decode(bmp), /dimensions/);
+    assert.equal(wasm.image_download(0), 2 << 16 | 1);
+}
+{
+    // The preview follows drawing, including writes to an earlier frame.
+    // A read, failed operation or new helper frame should not replace it.
+    const preview = run(`
+        use lantern;
+        fn main() -> result<unit> {
+            let page = lantern.frame(2, 1)?;
+            let tile = lantern.frame(1, 1)?;
+            lantern.clear(page, 0x112233);
+            lantern.clear(tile, 0x334455);
+            lantern.set(page, 1.0, 0.0, 0xabcdef)?;
+            let scratch = lantern.frame(3, 1)?;
+            let image = lantern.snapshot(tile)?;
+            if let ok(_) = lantern.set(tile, 99999.0, 0.0, 0) { return err("coordinate"); }
+            return ok(());
+        }`);
+    assert.equal(preview.status, 0, preview.error || preview.stderr);
+    assert.deepEqual([preview.frame.width, preview.frame.height], [2, 1]);
+    assert.deepEqual([...preview.frame.data], [17, 34, 51, 255, 171, 205, 239, 255]);
+    const second = run('use lantern; fn main() -> result<unit> { let a = lantern.frame(3, 1)?; ' +
+        'let b = lantern.frame(4, 2)?; lantern.clear(b, 0); return ok(()); }');
+    assert.equal(second.frame?.width, 4, second.error || second.stderr);
+}
+{
+    const r = run(`
+        use lantern;
+        use std sdl;
+        fn main() -> result<unit> {
+            let data = hex"e2dd4000e1d557b4";
+            if let ok(bad) = image_rgba(4294967298, 1, data) { return err("width wrapped"); }
+            if let ok(bad) = image_rgba(1, 1, data) { return err("trailing bytes"); }
+            let picture = image_rgba(2, 1, data)?;
+            let kept = image_bytes(picture);
+            let wide = lantern.frame(1024, 2)?;
+            lantern.clear(wide, 0x265781);
+            if let ok(bad) = lantern.snapshot(wide) { return err("oversized snapshot"); }
+            let strip = lantern.freeze(wide)?;
+            let turned = lantern.rotate_sprite(strip, 90.0, "nearest")?;
+            let size = lantern.sprite_size(turned);
+            if size.x != 2.0 || size.y != 1024.0 { return err("rotation size"); }
+            lantern.clear(wide, 0);
+            let page = lantern.frame(4, 2)?;
+            lantern.draw_tinted(page, strip, sdl.rect(0.0, 0.0, 2, 2), 0xffffffff, "none")?;
+            lantern.draw_quad(page, strip, lantern.Vec2(2.0, 0.0), lantern.Vec2(4.0, 0.0),
+                              lantern.Vec2(4.0, 2.0), lantern.Vec2(2.0, 2.0))?;
+            let painted = lantern.snapshot(page)?;
+            if image_bytes(painted) != image_bytes(sdl.surface(4, 2, 0x265781ff)?) { return err("sprite changed"); }
+            if kept != data || image_bytes(picture) != data { return err("transfer shared memory"); }
+            return ok(());
+        }
+    `);
+    assert.equal(r.status, 0, r.error || r.stderr);
+}
+const failures = [
+    ["const FIRST = 3; const LAST = FRIST;", "did you mean `FIRST`?"],
+    ["const LIVES = 3; fn main() { LIVES -= 1; }", "cannot modify constant LIVES"],
+    ["const A = B; const B = A;", "cyclic definition"],
+    ["const X = ~0 + 1;", "int overflow"],
+    ["use std option; fn main() { option.or_else(some(3), |x| some(x)); }", "inline callback must take 0 arguments"],
+    ["use std result; fn main() { result.map(ok(3), || 0); }", "inline callback must take 1 argument"],
+    ["use std option; fn main() { option.flatten(some(1)); }", "expected option"],
+    ["use std result; fn main() { result.and_then(ok(1), |n| n); }", "expected result"],
+    ["use std option; fn main() { option.or_else(none(), || 1); }", "expected option"],
+    ["use std result; fn main() { result.is_err_and(err(3), |e| e); }", "expected bool"],
+    ["use std seq; fn main() { seq.map([1], |x, y| x); }", "inline callback must take 1 argument"],
+    ["use std seq; fn main() { seq.map([1], |x| -> int x); }", "inline callback with a return type needs a block"],
+    ['use std seq; fn main() { seq.map([1], |x| -> int { return "bad"; }); }', "expected int"],
+    ["use std seq; fn main() { seq.map([1], |x| -> int { return list_get([], x)?; }); }", "expected int"],
+    ["use std seq; fn main() { let mut a = [2]; seq.map(a, |n| list_pop(a)); }", "immutable binding a"],
+    ["use std seq; fn main() { seq.map([1], |x| x); print(x); }", "unknown value x"],
+    ["fn main() { if true && let some(x) = some(1) {} else { print(x); } }", "unknown value x"],
+    ["fn main() { if let some(n) = some(1) && n > 0 || n < 10 {} }", "put || in parentheses"],
+    ["use std seq; fn main() { seq.filter([1], |x| x); }", "expected bool"],
+    ['fn main() { print("one",,); }', "expected an expression before ,"],
+    ['fn main() { let x = (3,); }', "expected ), got ,"],
+    ['fn main() { let n = some(1,,); }', "expected ), got ,"],
+    ['fn main() { let s = f"{[1, 2]}"; }', "interpolation requires"],
+    ['fn main() { let s = f"{true:.2}"; }', "precision needs f32 or f64"],
+    ['fn main() { let s = f"{0.0:X}"; }', "formats need int or i64"],
+    ['fn main() { let s = f"{7:4096}"; }', "width must be between"],
+    ['fn main() { let s = f"{7:4$}"; }', "invalid interpolation format"],
+    ['fn main() { let s = f"☀ {unknown}"; }', "unknown value unknown"],
+    ['fn main() { let s = f"{}"; }', "expected an expression"],
+    ['fn main() { let s = f"{1+}"; }', "before the end of the interpolation field"],
+    ['use std text as m; use std math as m; fn main() {}', "duplicate or reserved module alias"],
+    ['use lantern as gfx; fn main() { gfx.sketch(1); }', "lantern.sketch expects"],
+    ['use lantern; fn draw(lantern.Frame p, lantern.Input e) -> int { return 7; } fn main() -> result<unit> { return lantern.sketch("x", 10, 10, draw); }', "expected fn draw"],
+    ['fn main() { let mut xs = [0]; list_swap(xs, 1, 1); }', "list index out of bounds"],
+    ['fn main() { let mut xs = [0]; list_split_off(xs, ~0); }', "list index out of bounds"],
+    ['fn main() { let mut xs = [[0; 2]; 2]; xs[0][2] += 1; }', "list index out of bounds"],
+    ['fn main() { let xs = [true; 2]; xs[0] = false; }', "immutable"],
+    ['fn main() { let xs = [true; 16385]; }', "collection is too large"],
+    ['fn main() { let xs = [true; 1.0]; }', "expected int"],
+    ['fn main() { let s = set_from([1.0]); }', "totally ordered"],
+    ['fn main() { let s = set<option<f64>>(); }', "totally ordered"],
+    ['fn main() { let m = map<list<f32>, text>(); }', "totally ordered"],
+    ['fn main() { let m: set<f32> = set_from(list<f32>()); }', "totally ordered"],
+    ['fn main() { let mut xs = [1.0]; list_sort(xs); }', "totally ordered"],
+    ['use std seq; fn main() { let n = seq.map(list<int>(), text_join); }', "must take 1 argument"],
+    ['use std seq; fn main() { if false { seq.map([1], add); } } fn add(int n, int x) -> int { return n+x; }',
+        "callback add must take 1 argument"],
+    ['fn main() { match Job::Done { Job::Done {} } } enum Job { Done, Pending(int) }',
+        "match needs an unconditional arm for Job::Pending"],
+    ['fn main() { match some(Flag::On) { some(Flag::On) {} none() {} } } enum Flag { On, Off }',
+        "match needs an unconditional arm for Flag::Off"],
+    ['struct Row(int hits); fn main() { let r = Row(2); if false { let a = Row::{hit: 1, ..r}; } }',
+        "unknown field hit in Row"],
+    ['struct Row(int hits); fn main() { let r = none(); if let some(Row::{hit}) = r {} }',
+        "unknown field hit in Row"],
+    ['use std seq; fn main() { let n = seq.any([1], int_text); }', "expected bool"],
+    ['use std seq; fn main() { let n = seq.find_map([1], int_text); }', "expected option"],
+    ['use std seq; fn main() { let n = seq.chunks([1], true); }', "expected int"],
+    ['use std seq; fn main() { seq.reduce([3, 1], |a, b| a < b); }', "expected int"],
+    ['use std seq; fn main() { seq.rotated([3, 1], 1); }', "expected i64"],
+    ['use std seq; fn main() { seq.intersperse([1], "bad"); }', "expected int"],
+    ['use std seq; fn main() { seq.lower_bound([1], "bad"); }', "expected int"],
+    ['use std seq; fn main() { seq.binary_search([1.0], 1.0); }', "totally ordered"],
+    ['use std seq; fn main() { seq.partition_point([1], |n| n); }', "expected bool"],
+    ['use std seq; fn main() { seq.merge([1], ["a"]); }', "expected int"],
+    ['use std seq; fn main() { seq.merge_by([1], [2], |_| 1.0); }', "totally ordered"],
+    ['fn pick<T>(T a, T b) -> T { return a; } fn main() { pick(1, "oops"); }', "expected int"],
+    ['fn pick<T>(T a, T b) -> T { return a; } fn main() { pick([some(1)], [some("oops")]); }', "expected int"],
+    ['fn bad<T>(T a) -> T { return true; } fn main() { bad(1); }', "expected int"],
+    ['fn bad<T>(T a) { let b: T = true; } fn main() { bad(1); }', "expected int"],
+    ['fn read<T>(T a, fn() -> T f) -> T { return f(); } fn main() { read(1, || true); }', "expected int"],
+    ['fn ord_value<T: ord>(T a) -> T { return a; } fn main() { ord_value(1.0); }', "expected a totally ordered type"],
+    // A cached list check must bind each new generic type, including bounds.
+    ['fn check<T: ord>(list<T> a) {} fn main() { let a: list<f32> = [1.0, 2.0]; check(a); }', "totally ordered"],
+    ['fn check(list<int> a) {} fn main() { let a: list<text> = ["a", "b"]; check(a); }', "expected int"],
+    ['fn check<T>(list<T> a, T b) {} fn main() { let a: list<int> = [1, 2]; check(a, "b"); }', "expected int"],
+    ['fn check(list<option<int>> a) {} fn main() { let a: list<option<text>> = [none(), some("a")]; check(a); }', "expected int"],
+    ['use std grid; fn main() { let b = grid.Grid(8, 8, [true; 64]); grid.flood_fill(b, 0, 0, 1); }', "expected bool"],
+    ['use std grid; fn main() { let b = grid.Grid(1, 1, [0]); grid.zip_with(b, b, |x| x); }', "must take 2 arguments"],
+    ['use std grid; fn main() { let b = grid.Grid(8, 8, [true; 64]); grid.neighbor_counts(b, 1); }', "expected bool"],
+    ['use std grid; fn main() { let b = grid.Grid(8, 8, [1; 64]); grid.routes_to(b, grid.Cell(0, 0)); }', "expected bool"],
+    ['use std grid; fn main() { let b = grid.Grid(8, 8, [1; 64]); grid.routes_for(b, grid.Cell(0, 0), |x| x); }', "expected bool"],
+    ['use lantern as a; use std grid; fn main() { a.routes_for(grid.Grid(1, 1, [1]), a.GridPoint(0, 0), |x, y| true); }', "must take 1 argument"],
+    ['struct X(int a); fn test<T: eq>(T a) -> bool { return a == a; } fn main() { test(X(2)); }', "needs an eq or copy"],
+    ['use std seq; fn main() { seq.interleave([1], ["bad"]); }', "expected int"],
+    ['use std seq; fn main() { seq.windows([1; 6000], 3000); }', "execution limit"],
+    ['use std seq; fn main() { seq.generate(5, |a, b| a); }', "must take 1 argument"],
+    ['use std seq; fn main() { let n = seq.map_indexed([1], int_text); }', "must take 2 arguments"],
+    ['use std seq; fn main() { seq.try_map_indexed([1], |i| i); }', "must take 2 arguments"],
+    ['use std seq; fn main() { seq.try_filter([2], |n| n); }', "expected result"],
+    ['use std seq; fn main() { seq.try_find([2], |n| ok(n)); }', "expected bool"],
+    ['use std seq; fn main() { seq.try_find_map([2], |n| ok(n)); }', "expected option"],
+    ['use std seq; fn main() { seq.try_for_each([2], |n| ok(n)); }', "expected unit"],
+    ['use std seq; fn main() { let n = seq.map([1], missing); }', "named function"],
+    ['use std seq; fn many(int i) -> list<int> { let mut r = [i]; for j in 0..13 { list_extend(r, r); } return r; } fn main() { let n = seq.flat_map([1,2,3], many); }', "too large"],
+    ['fn main() { let mut a = list<int>(); for i in 0..16385 { push(a, i); } }', "collection is too large"],
+    ['fn main() { let mut a = list<int>(); push(a, "oops"); }', "expected int"],
+    ['fn main() { let mut a = list<int>(); push(a, 5); list_extend(a, ["oops"]); }', "expected int"],
+    ['fn main() { let mut a = list<list<int>>(); push(a, [2]); push(a, ["oops"]); }', "expected int"],
+    ['fn main() { let x = 0; x += 1; }', "cannot modify immutable binding x"],
+    ['fn main() { let x = missing; }', "unknown value missing"],
+    ['fn main() { while true {} }', "execution limit"],
+    ['fn main() { print(int_text(5 / 0)); }', "division by zero"],
+    ['fn main() { print(int_text(0 - 1)); }', "integer overflow"],
+    ['fn main() { print(int_text(18446744073709551615 + 1)); }', "integer overflow"],
+    ['fn main() { let data = ["ok"]; print(data[2]); }', "index out of bounds"],
+    ['fn main() { let data = "雪"; print(data[1..]); }', "UTF-8 boundary"],
+    ['fn main() { let text = "雪"; print(text[1..1]); }', "UTF-8 boundary"],
+    ['fn main() { main(); }', "call depth"],
+    ['use std text; fn main() { print(text.repeat("A", 65536)); }', "output limit"],
+    ['use std text; fn main() { print(text.repeat("a", 18446744073709551615)); }', "too large"],
+    ['fn main() { print(3); }', "expected text"],
+    ['fn main() { let n = "level " + 5; }', "expected text"],
+    ['fn main() { let mut n = "level"; n += 5; }', "expected text"],
+    ['fn main() { let n = true + false; }', "`+` expects two text values"],
+    ['fn main() { let mut n = true; n += false; }', "`+=` expects two text values"],
+    ['fn main() { let mut n = "ab"; for i in 0..17 { n += n; } }', "too large"],
+    ['fn main() { let mask = true | false; }', "expected int"],
+    ['fn main() { let mask = ~1.0; }', "expected int"],
+    ['fn main() { let n = 9223372036854775807i64 + 1i64; }', "i64 overflow"],
+    ['fn main() { let n = -9223372036854775808i64 % -1i64; }', "i64 overflow"],
+    ['fn main() { let n = 1i64 + 1; }', "expected i64"],
+    ['fn main() { let n = -1i64 << 1i64; }', "expected int"],
+    ['use std csv; fn main() { csv.encode_rows([["x"]], csv.dialect()); }', "expected bytes"],
+    ['use std docopt; fn main() { docopt.parse("Usage: x", [1], false, none()); }', "expected text"],
+    ['use std sdl; fn main() { sdl.tell(b"file"); }', "expected sdl.Stream"],
+    ['use std sdl; fn main() { sdl.finish_audio(sdl.writer()); }', "expected sdl.AudioStream"],
+    ['use std sdl; fn main() -> result<unit> { let a = sdl.audio_spec("u8", 1, 8000)?; sdl.remap_audio(b"x", a, [0]); return ok(()); }', "expected i64"],
+    ['use std sdl; fn main() { sdl.seek(sdl.writer(), 1, "start"); }', "expected i64"],
+    ['use std stats; fn main() { stats.median([1, 2]); }', "expected f64"],
+    ['use lantern; fn main() -> result<unit> { let p = lantern.frame(3, 2)?; let s = lantern.sprite(lantern.snapshot(p)?); return lantern.draw_mesh(p, s, [1, 2, 3], [0, 1, 2]); }', "expected sdl.Vertex"],
+    ['use std sdl; fn main() -> result<unit> { let p = image_from_pixels(1, 1, [0])?; let v = sdl.vertex(0.0, 0.0, 0.0, 0.0, 0); let x = sdl.geometry(p, p, [v, v, v], ["0"])?; return ok(()); }', "expected int"],
+    ['use std sdl; fn main() -> result<unit> { let p = sdl.surface(2, 2, 0)?; let x = sdl.draw_lines(p, [sdl.rect(0.0, 0.0, 1, 1)], 0, "blend")?; return ok(()); }', "expected sdl.Point"],
+    ['use std sdl; fn main() -> result<unit> { let p = sdl.surface(2, 2, 0)?; let x = sdl.fill_rects(p, [sdl.point(0.0, 0.0)], 0, "blend")?; return ok(()); }', "expected sdl.Rect"],
+    ['use std sdl; fn main() -> result<unit> { let p = sdl.surface(2, 2, 0)?; let x = sdl.blit(p, p, sdl.point(0.0, 0.0), 0, "none")?; return ok(()); }', "expected sdl.Rect"],
+    ['use lantern; use std sdl; fn main() -> result<unit> { let p = lantern.frame(2, 2)?; let s = lantern.sprite(lantern.snapshot(p)?); let r = sdl.rect(0.0, 0.0, 1, 1); return lantern.draw_region(p, s, r, r, 0.0, "add"); }', "expected int"],
+    ['use std sdl; fn main() -> result<unit> { let s = sdl.audio_spec("u8", 1, 44100)?; sdl.pixel_bytes(1, 1, s); return ok(()); }', "expected sdl.PixelSpec"],
+    ['use std sdl; fn main() -> result<unit> { let mut s = sdl.pixel_spec("rgb24", "srgb")?; s.space = 3; sdl.decode_pixels(b"abc", 1, 1, s); return ok(()); }', "expected text"],
+    ['use lantern; fn main() { lantern.decode_sprite("a.bmp"); }', "expected bytes"],
+    ['use std sdl; fn main() -> result<unit> { let s = sdl.pixel_spec("rgb24", "srgb")?; sdl.index_bytes(1, 1, s); return ok(()); }', "expected sdl.IndexSpec"],
+    ['use std sdl; fn main() -> result<unit> { let s = sdl.audio_spec("u8", 1, 44100)?; sdl.pixel_pitch(1, s); return ok(()); }', "expected sdl.PixelSpec"],
+    ['use std sdl; fn main() -> result<unit> { let s = sdl.pixel_spec("rgb24", "srgb")?; sdl.pack_rows("abc", 1, 1, 3, s); return ok(()); }', "expected bytes"],
+    ['use std sdl; fn main() -> result<unit> { let s = sdl.pixel_spec("rgb24", "srgb")?; sdl.update_pixels(b"abc", 1, 1, s, sdl.point(0.0, 0.0), b"abc", 0); return ok(()); }', "expected sdl.Rect"],
+    ['use std sdl; fn main() -> result<unit> { let mut s = sdl.index_spec(1, "lsb")?; s.bits = "2"; sdl.index_bytes(1, 1, s); return ok(()); }', "expected int"],
+    ['fn main() { let b = b"A"; b[0] = 0; }', "immutable binding"],
+    ['fn main() { let mut b = b""; b[0] = 0; }', "byte index out of bounds"],
+    ['fn main() { let mut b = hex"ff"; b[0] += 1; }', "byte value outside 0..=255"],
+    ['fn main() { let mut b = b"x"; b[0] = true; }', "expected int"],
+    ['fn main() { let mut b = b"x"; b[0..1] = b"y"; }', "cannot assign to a slice"],
+    ['use std fs; fn main() { fs.exists(path("hello")); }', "native SDK"],
+    ['use rust sample; fn main() {}', "native installation"],
+    ['fn main() { spawn print("hi"); }', "scheduler"],
+    ['fn main() { constructor(); }', "unknown function constructor"],
+    ['fn main() { pritn(7); }', "did you mean `print`?"],
+    ['fn glow() {} fn main() { golw(); }', "did you mean `glow`?"],
+    ['use lantern as art; fn main() { art.circel(1); }', "did you mean `art.circle`?"],
+    ['use lantern; fn main() { lantern.stmap(1); }', "did you mean `lantern.stamp`?"],
+    ['use std random as rng; fn main() { rng.int(); }', "rng.int is unavailable in the playground. Use the native SDK."],
+    ['fn main() { let players = 2; print(player); }', "did you mean `players`?"],
+    ['fn main() { let n = math.sin(0.0); }', "add `use std math;`"],
+    ['fn main() { lantern.star(7); }', "add `use lantern;`"],
+    ['fn main() { let answer: bool = 1; }', "expected bool"],
+    ['use std cli; fn main() { cli.command("tool", "", "", [1]); }', "expected cli.Argument"],
+    ['use std cli; fn main() { cli.choices(cli.flag("a","",""), [path("hello")]); }', "expected text"],
+    ['use std qr; fn main() { qr.level("bad"); }', "expected qr.Code"],
+    ['use std color; fn main() { color.gradient([1], "rgb"); }', "expected color.Value"],
+    ['use std color; fn main() { color.paint("x", some(1), none(), "off", false, false, false); }', "expected color.Value"],
+    ['use std color; fn main() { color.random("rgb"); }', "native SDK"],
+    ['use std hash; fn main() { hash.digest(b"test"); }', "expected hash.Blake3"],
+    ['use std hash; fn main() { for i in 0..4100 { hash.blake3(); } }', "object limit"],
+    ['use lantern; fn main() { lantern.pixel_art(["0"], ["red"]); }', "expected int"],
+    ['use lantern; fn main() { lantern.pixel_art([0], [0]); }', "expected text"],
+    ['use lantern; fn main() { lantern.animate(["x"], 1.0, 2.0); }', "expected lantern.Sprite"],
+    [" ".repeat(32769), "32 KiB"],
+];
+for (const [source, expected] of failures) {
+    const actual = run(source);
+    assert.ok(actual.error?.includes(expected), [source.slice(0, 200), actual.error, expected].join(" "));
+}
+
+// A session owns the current game until termination, disposal, failure or
+// loading the next program. Keep input and effects tied to one callback.
+function testLivePrograms() {
+    const captured = createRunner();
+    const source = fs.readFileSync(path.join(__dirname, "lantern_captures.rv"), "utf8");
+    require("./lantern_captures.cjs")(args => {
+        const first = captured({binary, source, args, stdin: ""});
+        return {first, step: devices => captured({type: "step", devices})};
+    });
+    require("./lantern_history.cjs")((name, args) => {
+        const run = createRunner();
+        const file = name === "pocket" ? "docs/tutorials/pocket_pixels.rv" : "examples/lantern/parade.rv";
+        const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+        const first = run({binary, source, args, stdin: ""});
+        assert.ok(first.game, first.error || first.stderr);
+        return {step: devices => run({type: "step", devices})};
+    });
+    {
+        const garden = createRunner();
+        const source = fs.readFileSync(path.join(__dirname, "../examples/lantern/terrarium.rv"), "utf8");
+        const first = garden({binary, source, args: [], stdin: ""});
+        require("./terrarium.cjs")({first, step: devices => garden({type: "step", devices})});
+    }
+    for (const flags of [[], ["--silent"]]) {
+        const parade = fs.readFileSync(path.join(__dirname, "../examples/lantern/parade.rv"), "utf8");
+        const invalid = run(parade, [...flags, "80D8", "41A2"]);
+        assert.equal(invalid.status, 1, invalid.error);
+        assert.match(invalid.stderr, /Choose just one postcard code/);
+    }
+    const session = createRunner();
+    const start = source => session({binary, source, args: [], stdin: ""});
+    const step = devices => session({type: "step", devices});
+    const generic = start(`
+        use lantern;
+        struct Seed(text name);
+        fn draw<State>(lantern.Frame page, lantern.Input event, State value) -> result<option<State>> {
+            if event.frame == 1 { print("two frames"); }
+            lantern.clear(page, 0xff2077);
+            return ok(some(value));
+        }
+        fn main() -> result<unit> {
+            return lantern.run(lantern.window("Generic", 16, 12), Seed("rain"), draw);
+        }`);
+    assert.ok(generic.game, generic.error || generic.stderr);
+    assert.equal(step({}).stdout, "two frames\n");
+    // Hold the playhead still so the frame depends only on the melody.
+    // A right shift by touch must undo a left shift from the keyboard.
+    const garden = start(fs.readFileSync(path.join(__dirname, "../docs/tutorials/garden.rv"), "utf8"));
+    assert.equal(garden.stdout, "240\n", garden.error || garden.stderr);
+    const pixels = devices => {
+        const result = step(devices);
+        assert.ok(result.game, result.error || result.stderr);
+        return Buffer.from(result.frame.data);
+    };
+    const paused = pixels({keys: ["Space"]});
+    const left = pixels({keys: ["Q"]});
+    assert.ok(!paused.equals(left));
+    assert.ok(paused.equals(pixels({leftPressed: true, x: 246, y: 163})));
+    assert.ok(left.equals(pixels({leftPressed: true, x: 219, y: 163})));
+    assert.ok(paused.equals(pixels({keys: ["E"]})));
+    const game = (body, options = "w.audio = true;", initial = "0") => `
+        use lantern;
+        fn update(lantern.Frame page, lantern.Input event, int score) -> result<option<int>> {
+            ${body}
+            return ok(some(score + 1));
+        }
+        fn main() -> result<unit> {
+            let mut w = lantern.window("Test", 16, 12);
+            ${options}
+            return lantern.run(w, ${initial}, update);
+        }`;
+    const bindings = "use lantern; struct Button(int custom); fn action() -> int { return 4; } " +
+        game(`
+            if action() != Button(4).custom { return err("application namespace"); }
+            let boost = lantern.action(event, ["Space", "South", "Tap"])?;
+            let stop = lantern.action(event, ["S", "MouseRight"])?;
+            if boost.pressed { print("start"); }
+            if boost.released { print("end"); }
+            if lantern.axis(stop, boost) > 0.0 { print("forward"); }
+            if let some(name) = lantern.first_pressed(event) { print(name); }
+            if score == 0 {
+                print(lantern.action_prompt(["Space", "South", "Tap"], "ps5")?);
+                let err(bad) = lantern.action(event, ["Spcae"]) else { return err("bad key"); };
+                let empty = list<text>();
+                let err(blank) = lantern.action(event, empty) else { return err("empty"); };
+            }
+        `).replace("use lantern;", "");
+    const prompt = "Space / Cross / Tap\n";
+    assert.equal(start(bindings).stdout, prompt);
+    const key = prompt + "start\nforward\nSpace\n";
+    assert.equal(step({keys: ["Space"]}).stdout, key);
+    const both = key + "forward\nSouth\n";
+    assert.equal(step({keys: ["Space"], pad: {buttons: [true]}}).stdout, both);
+    assert.equal(step({pad: {buttons: [true]}}).stdout, both + "forward\n");
+    const noneHeld = both + "forward\nend\n";
+    assert.equal(step({}).stdout, noneHeld);
+    const quickTap = noneHeld + "start\nend\nTap\n";
+    assert.equal(step({leftPressed: true, leftReleased: true}).stdout, quickTap);
+    assert.equal(step({keys: ["Space", "S"], left: true}).stdout, quickTap + "start\nS\n");
+    assert.match(start('fn main() { lantern.Button(false, false, false); }').error, /import|expected|lantern/);
+    assert.match(start('use lantern; fn main() { sdl.gamepad_label("ps5", "South"); }').error,
+        /import|expected|sdl/);
+    const program = game(`
+        if event.frame != score { return err("state"); }
+        if event.frame == 0 { lantern.set_text_input(event, true)?; }
+        if lantern.pressed(event, "A") { print("pressed"); }
+        if lantern.released(event, "A") { print("released"); }
+        if event.text != "" { print(event.text); }
+        if event.left_pressed { print("down"); }
+        if event.left_released { print("up"); }
+        if event.clicked && event.mouse_x == 3.0 { print("click"); }
+        if lantern.gamepad_pressed(event, "South") { print("button"); }
+        if lantern.gamepad_released(event, "South") { print("disconnect"); }
+        if lantern.gamepad_pressed(event, "LeftStickRight") { print("stick"); }
+        if lantern.gamepad_pressed(event, "RightTrigger") { print("trigger"); }
+        if lantern.movement(event).x == 1.0 { print("right"); }
+        if event.gamepad {
+            lantern.tone(event, 440.0, 0.25, 0.125)?;
+            lantern.noise(event, 0.125, 0.25, 4294967299)?;
+        }
+        if lantern.pressed(event, "Escape") { return ok(none()); }
+    `);
+    const first = start(program);
+    assert.equal(first.game?.number, 0, first.error);
+    assert.equal(first.game.text, true);
+    assert.deepEqual(first.effects, [{kind: "text", enabled: true}]);
+    const pad = {buttons: [true], axes: [1, 0, 0, 0, -1, 0.8]};
+    const a = step({pad, keys: ["A"], text: "雪", left: true});
+    assert.equal(a.stdout, "pressed\n雪\ndown\nbutton\nstick\ntrigger\n");
+    assert.equal(a.effects.length, 1);
+    const burst = a.effects[0];
+    assert.equal(burst.kind, "stereo");
+    assert.equal(burst.segment, 0);
+    assert.equal(burst.data.length, 22050);
+    assert.ok(burst.data.every((value, i) => value === burst.data[i ^ 1]));
+    // The first tone sample is zero. The noise seed wraps to 3.
+    const sample = Math.fround((24675 / 32768 - 1) * 0.25 * Math.fround(0.7));
+    assert.equal(burst.data[0], sample);
+    assert.ok(burst.data.slice(14000).some(value => Math.abs(value) > 0.01));
+    assert.equal(step({pad, keys: ["A"], left: true}).stdout, a.stdout);
+    const b = step({pad, clicked: true, x: 3});
+    assert.equal(b.stdout, a.stdout + "released\nup\nclick\nright\n");
+    assert.equal(step({}).stdout, b.stdout + "disconnect\n");
+    const tap = step({pressed: ["A"], released: ["A"], leftPressed: true, leftReleased: true});
+    assert.equal(tap.stdout, b.stdout + "disconnect\npressed\nreleased\ndown\nup\n");
+    const exit = step({keys: ["Escape"]});
+    assert.equal(exit.game, undefined);
+    assert.equal(exit.status, 0);
+    assert.match(step({}).error, /stopped/);
+    assert.equal(start(program).stdout, "");
+    assert.equal(start('fn main() { print("reset"); }').stdout, "reset\n");
+    assert.match(step({}).error, /stopped/);
+    assert.equal(start(program).game.number, 0);
+    session({type: "dispose"});
+    assert.match(step({}).error, /stopped/);
+    const failed = (source, message) => {
+        const result = start(source);
+        assert.equal(result.game, undefined, message);
+        assert.match(result.error || result.stderr, message);
+        assert.match(step({}).error, /stopped/);
+    };
+    const sketch = `use lantern as pen;
+        fn draw(pen.Frame page, pen.Input event) -> result<unit> {
+            print(f"{event.frame} {event.elapsed}");
+            return pen.backdrop(page, 0x804020, 0xffeef0);
+        }
+        fn main() -> result<unit> { return pen.sketch("Postcard", 16, 12, draw); }`;
+    const postcard = start(sketch);
+    assert.equal(postcard.stdout, "0 0.0\n", postcard.error);
+    assert.equal(postcard.game.title, "Postcard");
+    const escaped = step({pressed: ["Escape"]});
+    assert.equal(escaped.stdout, postcard.stdout);
+    assert.deepEqual(escaped.frame, postcard.frame);
+    assert.equal(escaped.game, undefined);
+    const chooseSketch = sketch.replace(/return pen.sketch.*;/, `
+        if false { err("no window") } else if true {
+            match some("Postcard") {
+                some(title) { pen.sketch(title, 16, 12, draw) }
+                none() { ok(()) }
+            }
+        } else { ok(()) }`);
+    const chosen = start(chooseSketch);
+    assert.equal(chosen.game?.title, "Postcard", chosen.error);
+    assert.deepEqual(chosen.frame, postcard.frame);
+    failed(sketch.replace(/return (pen.sketch.*);/, 'let result = if true { let x = 1; $1 } else { ok(()) }; result'),
+        /last expression in main/);
+    const ticks = JSON.stringify({version: 1, frames: [{dt: 0.25}, {dt: 0.125}, {}]});
+    assert.equal(session({binary, source: sketch, args: [], stdin: "", replay: ticks}).stdout, "0 0.0\n");
+    assert.equal(step({}).stdout, "0 0.0\n1 0.25\n");
+    assert.equal(step({}).stdout, "0 0.0\n1 0.25\n2 0.375\n");
+    session({binary, source: sketch, args: [], stdin: "", record: true});
+    assert.equal(step({dt: 0.25}).recorded.dt, 0.25);
+    assert.equal(step({dt: 0.125}).recorded.dt, 0.125);
+    assert.match(step({dt: 0.75}).stdout, /3 0.391666/);
+    assert.equal(step({dt: 70}).recorded.dt, 60);
+    assert.equal(step({dt: -2}).recorded.dt, 0);
+    assert.equal(start(sketch).stdout, "0 0.0\n");
+    failed(sketch.replace(/return pen.backdrop.*;/, 'return err("out of paint");'), /out of paint/);
+    const brush = `use lantern as pen;
+        fn main() -> result<unit> {
+            let inks = [0x804020, 0xffeef0];
+            return pen.sketch("Brush", 16, 12, |paper, e| pen.backdrop(paper, inks[e.frame % 2], inks[1]));
+        }`;
+    const painted = start(brush);
+    assert.equal(painted.game?.title, "Brush", painted.error);
+    assert.deepEqual(painted.frame, postcard.frame);
+    assert.notDeepEqual(step({}).frame, painted.frame);
+    assert.deepEqual(step({}).frame, painted.frame);
+    failed(brush.replace(/pen.backdrop.*?\]\)/, "ok(42)"), /expected unit/);
+    failed(brush.replace("|paper, e|", "|paper|"), /inline callback must take 2 arguments/);
+    const countdown = `use lantern;
+        fn main() -> result<unit> {
+            let stop = 2;
+            return lantern.run(lantern.window("Watch", 8, 8), 0,
+                |_, _, n| if n < stop { ok(some(n + 1)) } else { ok(none()) });
+        }`;
+    assert.equal(start(countdown).game?.number, 0);
+    assert.equal(step({}).game?.number, 1);
+    assert.equal(step({}).game, undefined);
+    failed(countdown.replace("some(n + 1)", 'some("bad")'), /expected int/);
+    const chooseGame = countdown.replace(/return (lantern.run[^;]*);/, 'return if true { $1 } else { ok(()) };');
+    assert.equal(start(chooseGame).game?.number, 0);
+    assert.equal(step({}).game?.number, 1);
+    assert.equal(step({}).game, undefined);
+    failed(game('lantern.tone(event, 440.0, 0.2, 0.1)?;', ""), /window.audio/);
+    const clip = 'let clip = lantern.note("sine", "D5", 0.02)?; ';
+    failed(game(clip + "lantern.play(event, clip)?;", ""), /window.audio/);
+    failed(game(clip + "for i in 0..33 { lantern.play(event, clip)?; }"), /32 simultaneous voices/);
+    failed(game('lantern.melody("bell", "A3 B9", 120)?;'), /Beat 2/);
+    failed(game('lantern.pcm(hex"0000c07f", "f32le", 1, 44100)?;'), /non-finite/);
+    failed(game('lantern.sound(b"not a wave")?;'), /WAVE/);
+    failed(game('lantern.measure_label("!", lantern.typeface("missing", 1))?;'), /unknown Lantern font/);
+    // Two mono samples per clip, +0.5 then -0.5. Exercise every WAVE
+    // encoding, channel duplication and loop boundaries without an audio device.
+    function wave(bits, real, hex) {
+        const data = Buffer.from(hex, "hex");
+        const h = Buffer.alloc(44);
+        h.write("RIFF");
+        h.writeUInt32LE(36 + data.length, 4);
+        h.write("WAVEfmt ", 8);
+        h.writeUInt32LE(16, 16);
+        h.writeUInt16LE(real ? 3 : 1, 20);
+        h.writeUInt16LE(1, 22);
+        h.writeUInt32LE(44100, 24);
+        h.writeUInt32LE(44100 * bits / 8, 28);
+        h.writeUInt16LE(bits / 8, 32);
+        h.writeUInt16LE(bits, 34);
+        h.write("data", 36);
+        h.writeUInt32LE(data.length, 40);
+        return 'let mut sample = lantern.sound(hex"' + h.toString("hex") + hex + '")?; ' +
+            'sample.looping = true; lantern.play(event, sample)?;';
+    }
+    const edits = run(`
+        use lantern;
+        fn main() -> result<unit> {
+            let base = lantern.note("bell", "A3", 1.0)?;
+            for i in 0..4250 {
+                let cut = lantern.sound_slice(base, i, i + 2)?;
+            }
+            let err(e) = lantern.sound_wav(base) else { return err("accepted a long WAV"); };
+            let edge = lantern.sound_slice(base, 0, 32757)?;
+            write_bytes("edge.wav", lantern.sound_wav(edge)?);
+            return ok(());
+        }`);
+    assert.equal(edits.status, 0, edits.error || edits.stderr);
+    assert.equal(edits.file.data.length, 131072);
+    // A slice of a slice keeps its start and wraps at its own end.
+    const nested = start(game(`
+        let source = lantern.pcm(hex"000000100020004000c00060", "s16le", 1, 44100)?;
+        let inner = lantern.sound_slice(source, 1, 5)?;
+        let mut cut = lantern.sound_slice(inner, 2, 4)?;
+        cut.looping = true;
+        lantern.play(event, cut)?;`, "w.audio = true; w.volume = 1.0;"));
+    assert.equal(nested.game?.number, 0, nested.error);
+    const track = nested.effects.find(e => e.kind === "stereo").data;
+    assert.ok(track.length > 16 && track.every((v, i) => v === (i % 4 < 2 ? 0.5 : -0.5)));
+    for (const source of [wave(8, false, "c040"), wave(16, false, "004000c0"), wave(24, false, "0000400000c0"),
+        wave(32, false, "00000040000000c0"), wave(32, true, "0000003f000000bf")]) {
+        const result = start(game(source, "w.audio = true; w.volume = 1.0;"));
+        assert.equal(result.game?.number, 0, result.error);
+        const stereo = result.effects.find(e => e.kind === "stereo");
+        assert.ok(stereo.data.length > 16);
+        assert.ok(stereo.data.every((value, i) => value === (i % 4 < 2 ? 0.5 : -0.5)));
+    }
+    failed(game(wave(32, true, "0000c07f")), /non-finite/);
+    failed(game("lantern.tone(event, 0.0, 1.0, 1.0)?;"), /frequency/);
+    failed(game("lantern.noise(event, 3.0, 0.1, 7)?;"), /seconds/);
+    failed(game("for i in 0..65 { lantern.tone(event, 400.0, 1.0, 1.0)?; }"), /64 effects/);
+    failed(game("while true {}"), /execution limit/);
+    failed(game("", "w.fps = 0;"), /fps/);
+    failed(game("", "w.capture_mouse = true;"), /native/);
+    failed(game("", "w.volume = 1.5;"), /volume/);
+    failed(game("", "", "false"), /expected int/);
+    failed(game("").replace("0, update", "0, main"), /callback main must take 3 arguments, got 0/);
+    failed(game("").replace("lantern.Frame page", "int page"), /expected fn update/);
+    failed(game("").replace("return lantern.run", "let answer = lantern.run"), /use return lantern.run/);
+    assert.equal(start(`
+        use lantern;
+        fn step(lantern.Frame page, lantern.Input event, option<lantern.Input> old)
+                -> result<option<option<lantern.Input>>> {
+            if let some(previous) = old { lantern.set_text_input(previous, true)?; }
+            return ok(some(some(event)));
+        }
+        fn main() -> result<unit> {
+            return lantern.run(lantern.window("Input", 16, 16), none(), step);
+        }
+    `).game?.number, 0);
+    assert.match(step({}).stderr, /finished frame/);
+}
+testLivePrograms();
+
+for (const name of ["contacts", "focus"]) {
+    require("./" + name + ".cjs")(options => {
+        const session = createRunner();
+        const source = fs.readFileSync(path.join(__dirname, name + ".rv"), "utf8");
+        const first = session({binary, source, args: [], stdin: "", ...options});
+        return {first, step: devices => session({type: "step", devices})};
+    });
+}
+
+function replayTests() {
+    const session = createRunner();
+    const source = fs.readFileSync(path.join(__dirname, "replay.rv"), "utf8");
+    const tape = fs.readFileSync(path.join(__dirname, "replay.json"), "utf8");
+    const play = replay => session({binary, source, replay, args: [], stdin: ""});
+    for (const [bad, problem] of [
+        ["{", /invalid Lantern replay/],
+        [tape.replace('"version": 1', '"version": 9'), /version/],
+        [tape.replace('"width": 32', '"width": 10'), /dimensions/],
+        [tape.replace("ticks", "tickz"), /unknown field/],
+        [tape.replace('"ticks": 2', '"ticks": 0'), /ticks/],
+        [tape.replace('"ticks": 2', '"ticks": 36000'), /36000/],
+        [tape.replace('"W"', '"Foo"'), /unknown key/],
+        [tape.replace('"W"', '"W", "W"'), /duplicate key/],
+        [tape.replace('"Backspace"', '"Backspace", "Backspace"'), /duplicate key/],
+        [tape.replace('"clicked": true', '"clicked": false'), /clickedAt/],
+        [tape.replace("0.75", "1.75"), /axes/],
+        [tape.replace("0.25", "-0.25"), /seconds/],
+    ]) {
+        assert.match(play(bad).error, problem);
+    }
+    const result = play(tape);
+    assert.equal(result.game?.replay, 4, result.error || result.stderr);
+    // Held device input is ignored throughout playback.
+    for (let i = 1; i < 4; i++) {
+        const reply = session({type: "step", devices: {keys: ["Escape"]}});
+        assert.equal(reply.game?.number, i === 3 ? undefined : i);
+        assert.equal(reply.stdout, i === 3 ? "recorded input\n" : "");
+        assert.equal(reply.stderr, "");
+    }
+    const glow = fs.readFileSync(path.join(__dirname, "../docs/tutorials/glow.rv"), "utf8");
+    const record = session({binary, source: glow, args: [], stdin: "", record: true});
+    const next = session({type: "step", devices: {keys: ["Right"], text: "ignored", dt: 0.05}});
+    assert.equal(next.recorded.text, undefined);
+    assert.deepEqual(next.recorded.keys, ["Right"]);
+    const replay = JSON.stringify({version: 1, frames: [record.recorded, next.recorded]});
+    session({binary, source: glow, args: [], stdin: "", replay});
+    assert.deepEqual(session({type: "step"}).frame, next.frame);
+}
+replayTests();
+
+function jumpCourse(session, item, previews) {
+    let reply = session({binary, source: item.source, args: [], stdin: "", replay: item.exampleReplay});
+    assert.equal(reply.game?.replay, 1026, reply.error || reply.stderr);
+    const sounds = [];
+    for (let index = 0; index < 1026; index++) {
+        if (index) reply = session({type: "step"});
+        assert.equal(reply.status, 0, reply.error || reply.stderr);
+        if (reply.effects.length) sounds.push(index);
+        if ([72, 124, 608, 1025].includes(index)) {
+            const {data, width, height} = reply.frame;
+            previews.push({index, width, height, rgba: Buffer.from(data).toString("base64"),
+                replay: item.exampleReplay, stdout: reply.stdout});
+        }
+    }
+    // After the first jump the fish swims back across the same hoop.
+    // No second point or note should be awarded on the way forward.
+    assert.deepEqual(sounds, [78, 107, 302, 331, 526, 555, 753, 782, 977, 1006]);
+    assert.equal(reply.stdout, item.goal);
+    assert.equal(reply.game, undefined);
+}
+
+function playExample(session, item, previews) {
+    let reply = session({binary, source: item.source, args: [], stdin: "", replay: item.exampleReplay});
+    const cues = [];
+    assert.equal(reply.game?.replay, 268, reply.error || reply.stderr);
+    for (let index = 0; index < 268; index++) {
+        if (index) reply = session({type: "step", devices: {keys: ["Escape"]}});
+        assert.equal(reply.status, 0, reply.error || reply.stderr);
+        if (reply.effects.length) cues.push([index, reply.effects.length]);
+        if ([8, 42, 171, 214, 267].includes(index)) {
+            const {data, width, height} = reply.frame;
+            previews.push({index, width, height, rgba: Buffer.from(data).toString("base64"),
+                replay: item.exampleReplay, stdout: reply.stdout});
+        }
+    }
+    // The three final notes share one stereo output.
+    assert.deepEqual(cues, [[8, 1], [42, 1], [83, 1], [118, 1], [171, 1], [214, 1]]);
+    assert.equal(reply.game, undefined);
+    assert.equal(reply.stdout, item.goal);
+    // Play to the end again, then start over with Return.
+    const longer = JSON.parse(item.exampleReplay);
+    longer.frames.push({keys: ["Return"]});
+    session({binary, source: item.source, args: [], stdin: "", replay: JSON.stringify(longer)});
+    for (let n = 1; n <= 268; n++) reply = session({type: "step"});
+    const {data, width, height} = reply.frame;
+    const center = (13 * width + 15) * 4;
+    assert.deepEqual(Array.from(data.subarray(center, center + 4)), [32, 31, 67, 255]);
+    previews.push({index: 268, width, height, rgba: Buffer.from(data).toString("base64"),
+        replay: JSON.stringify(longer), stdout: reply.stdout});
+}
+
+const results = JSON.parse(fs.readFileSync(0, "utf8")).map(item => {
+    const assets = (item.files || []).map(([name, data]) =>
+        [Buffer.from(name, "base64").toString(), Buffer.from(data, "base64")]);
+    if (item.live) {
+        const session = createRunner();
+        const output = session({binary, source: item.source, assets, args: item.args || [], stdin: item.stdin || ""});
+        const previews = [];
+        let result = output;
+        for (let index = 0; index <= 42; index++) {
+            if (index) result = session({type: "step", devices: {}});
+            assert.equal(result.game?.number, index, item.id + " " + (result.error || result.stderr));
+            const {data, width, height} = result.frame;
+            if ([0, 17, 42].includes(index)) {
+                previews.push({index, width, height, rgba: Buffer.from(data).toString("base64")});
+            }
+            // Simulate the browser transfer list, including detachment.
+            structuredClone(data, {transfer: [data.buffer]});
+        }
+        if (item.id === "loop") {
+            require("./loop_lab.cjs")({first: output, step: devices => session({type: "step", devices})});
+        }
+        if (item.id === "aurora") {
+            const play = createRunner();
+            const first = play({binary, source: item.source, assets, args: ["--silent"], stdin: ""});
+            require("./aurora.cjs")({first, step: devices => play({type: "step", devices})});
+        }
+        if (item.id === "cove") playExample(session, item, previews);
+        if (item.id === "sunskip") jumpCourse(session, item, previews);
+        const checkpoints = {
+            rose: [36, 52, 75, 93, 123, 160, 178],
+            mail: [32, 47, 88, 109, 168, 209, 225],
+            carp: [21, 34, 49, 66, 67, 115, 131],
+            stack: [14, 20, 53, 81, 121, 139, 146],
+            honey: [12, 28, 44, 64, 71, 97, 128, 142, 169],
+            peaks: [15, 24, 33, 48, 58, 72, 96],
+            parade: [10, 17, 27, 38, 55, 56, 63, 68, 78],
+            jelly: [10, 19, 28, 46, 59, 79, 108, 117, 128, 164, 173],
+            terrarium: [7, 16, 18, 24, 25, 35, 44, 53, 62, 78],
+            lily: [16, 21, 24, 33, 44, 48, 74, 88, 115, 122],
+            lens: [13, 16, 22, 29, 49, 57, 68, 96, 102, 122],
+            night: [7, 13, 33, 42, 64, 102, 125, 131],
+            tea: [18, 19, 35, 36, 49, 72, 73, 81, 103, 154],
+            aurora: [7, 23, 32, 35, 43, 50, 58, 85, 95, 101, 111, 114],
+            loop: [5, 13, 25, 30, 48, 55, 66, 69, 82],
+            pocket: [16, 25, 32, 39, 45, 57],
+        };
+        if (Object.hasOwn(checkpoints, item.id)) {
+            const replay = item.exampleReplay;
+            let shot = session({binary, source: item.source, assets, args: [], stdin: "", replay});
+            const count = shot.game?.replay;
+            const selected = checkpoints[item.id];
+            assert.ok(count > selected.at(-1), shot.error || shot.stderr);
+            for (let index = 0; index < count; index++) {
+                if (index) shot = session({type: "step"});
+                assert.ok(shot.frame, shot.error || shot.stderr);
+                if (item.id === "loop") assert.equal(!!shot.file, index === 82);
+                if (index === count - 1 || selected.includes(index)) {
+                    const {data, width, height} = shot.frame;
+                    previews.push({index, width, height, stdout: shot.stdout, replay, rgba: Buffer.from(data).toString("base64")});
+                }
+            }
+            assert.equal(shot.stdout, item.goal);
+            assert.equal(shot.game, undefined);
+            if (item.id === "pocket") {
+                const pixel = index => {
+                    const sample = previews.find(p => p.index === index);
+                    return Buffer.from(sample.rgba, "base64").readUInt32BE((110 * sample.width + 100) * 4);
+                };
+                assert.deepEqual([0,16,25,32,39,45].map(pixel),
+                    [0xff764bff,0xffefbdff,0xff764bff,0xffefbdff,0xff764bff,0x26cbbaff]);
+                const icon = run("use lantern; use std sdl; fn main() -> result<unit> {" + shot.stdout +
+                    "let page = lantern.frame(16,16)?; lantern.clear(page,0x112233);" +
+                    "lantern.blit(page,icon,0.0,0.0,16,16)?; return ok(()); }");
+                assert.ok(icon.frame, icon.error || icon.stderr);
+                assert.deepEqual([...icon.frame.data.slice(0,8)], [17,34,51,255,21,54,74,255]);
+            }
+        }
+        if (item.id === "kingfisher") {
+            const frames = [{}, {keys: ["Space"]}, {left: true}, {pad: {buttons: ["South"]}}];
+            const replay = JSON.stringify({version: 1, frames});
+            const inks = [[255,235,180], [255,216,162], [255,241,197], [255,235,180]];
+            for (let index = 0; index < frames.length; index++) {
+                const reply = index ? session({type: "step"}) : session({binary, source: item.source, replay, args: [], stdin: ""});
+                assert.ok(reply.frame, reply.error || reply.stderr);
+                const {data, width, height} = reply.frame;
+                const sample = (50 * width + 110) * 4;
+                assert.deepEqual([...data.slice(sample, sample + 3)], inks[index]);
+                if (index) previews.push({index, width, height, replay, rgba: Buffer.from(data).toString("base64")});
+            }
+        }
+        return {...output, frame: undefined, previews};
+    }
+    const result = execute({binary, source: item.source, assets, args: item.args || [], stdin: item.stdin || ""});
+    if (result.error) throw Error(item.id + " failed: " + result.error);
+    if (result.frame) {
+        const {width, height, data} = result.frame;
+        result.previews = [{index: 0, width, height, rgba: Buffer.from(data).toString("base64")}];
+        delete result.frame;
+    }
+    return result;
+});
+process.stdout.write(JSON.stringify(results));

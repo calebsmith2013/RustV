@@ -1,0 +1,47 @@
+use lantern;
+use std math;
+
+struct Flight(list<lantern.Sprite> poses, f32 seconds);
+
+fn wings() -> result<list<lantern.Sprite>> {
+    // Two 13 × 9 poses in a single image.
+    let art = lantern.pixel_art([
+        "011.......110.............",
+        "0121.....1210...01...10...",
+        "01121.0.12110...0210120...",
+        ".01110001110....0100010...",
+        "..021030120......10301....",
+        "...0002000.......00200....",
+        "..022030220.....0203020...",
+        "..010.0.010......0.0.0....",
+        "...0.....0................",
+    ], [0x2c2248, 0xff754a, 0xffce65, 0xfff1c1])?;
+    return lantern.sheet(lantern.sprite(art), 2, 1);
+}
+
+fn fly(lantern.Frame page, lantern.Input event, Flight state) -> result<option<Flight>> {
+    let rate = 6;
+    if event.frame == 0 { print(int_text(rate)); }
+    if lantern.pressed(event, "Escape") { return ok(none()); }
+    let time = state.seconds + event.dt;
+    let pose = lantern.animate(state.poses, time, math.from_int(rate))?;
+
+    lantern.gradient(page, 0.0, 0.0, 160, 90, 0x519cae, 0xffedbc)?;
+    for i in 0..11 {
+        let x = math.from_int(i * 16);
+        let y = 93.0 + math.from_int(i * 11 % 15);
+        lantern.circle(page, x, y, 24.0, 0x407e80)?;
+        lantern.circle(page, x + 3.0, y + 8.0, 24.0, 0x20455e)?;
+        lantern.circle(page, x, y - 16.0, 3.5, 0xffcb77)?;
+    }
+    let x = 80.0 + 42.0 * math.sin(time * 1.4);
+    let y = 36.0 + 9.0 * math.sin(time * 2.8);
+    lantern.blit(page, pose, x - 19.0, y - 13.0, 39, 27)?;
+    return ok(some(Flight(state.poses, time)));
+}
+
+fn main() -> result<unit> {
+    let mut window = lantern.window("Butterfly", 160, 90);
+    window.scale = 5;
+    return lantern.run(window, Flight(wings()?, 0.0), fly);
+}

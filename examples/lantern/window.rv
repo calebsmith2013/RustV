@@ -1,0 +1,34 @@
+use lantern;
+
+struct Cursor(f32 x, f32 y, bool smoke);
+
+fn paint(lantern.Frame frame, lantern.Input event, Cursor cursor) -> result<option<Cursor>> {
+    if lantern.pressed(event, "Escape") { return ok(none()); }
+    let mut next = cursor;
+    let step = lantern.scale(lantern.movement(event), event.dt * 160.0);
+    next.x += step.x;
+    next.y += step.y;
+    if event.left {
+        next.x = event.mouse_x;
+        next.y = event.mouse_y;
+    }
+    next.x = clamp(next.x, 20.0, 460.0);
+    next.y = clamp(next.y, 64.0, 250.0);
+    lantern.clear(frame, 0x151d32);
+    lantern.rounded_rect(frame, 10.0, 10.0, 460, 34, 6, 0x293853)?;
+    lantern.text(frame, 22.0, 20.0, 1, "Drag / WASD / arrows / stick    Esc to close", 0xfdebd8)?;
+    lantern.line(frame, 240.0, 155.0, next.x, next.y, 0x7d90ae)?;
+    lantern.circle(frame, next.x, next.y, 15.0, 0xffb06e)?;
+    if next.smoke && event.frame == 3 {
+        print("four frames");
+        return ok(none());
+    }
+    return ok(some(next));
+}
+
+fn main() -> result<unit> {
+    let smoke = list_get(args(), 0) == some(path("--smoke"));
+    let mut settings = lantern.window("RustV / Lantern", 480, 270);
+    settings.scale = 2;
+    return lantern.run(settings, Cursor(320.0, 175.0, smoke), paint);
+}

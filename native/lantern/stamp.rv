@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern;
+use std math;
+use std sdl;
+
+// A zero-based cell runs across a row first, starting at the top left.
+// Keep a single sheet and take a rectangle without slicing the sprite.
+fn cell(lantern.Sprite sheet, int columns, int rows, int index) -> result<sdl.Rect> {
+    if columns == 0 || rows == 0 || columns > 4096 || rows > 4096 || columns * rows > 4096 {
+        return err("a Lantern sheet must have 1 to 4096 cells");
+    }
+    if index >= columns * rows { return err("cell index outside the sprite sheet"); }
+    let size = lantern.sprite_size(sheet);
+    let width = math.saturating_int(size.x);
+    let height = math.saturating_int(size.y);
+    if width % columns != 0 || height % rows != 0 {
+        return err("the grid must divide the sprite into equal cells");
+    }
+    let w = width / columns;
+    let h = height / rows;
+    return ok(sdl.rect(math.from_int(index % columns * w), math.from_int(index / columns * h), w, h));
+}
+
+fn draw_tinted(lantern.Frame page, lantern.Sprite sprite, sdl.Rect target,
+               int tint, text mode) -> result<unit> {
+    return lantern.draw_region(page, sprite, cell(sprite, 1, 1, 0)?, target, tint, mode);
+}
+
+fn draw_cell(lantern.Frame page, lantern.Sprite sheet, int columns, int rows, int index,
+             sdl.Rect target, int tint, text mode) -> result<unit> {
+    return lantern.draw_region(page, sheet, cell(sheet, columns, rows, index)?, target, tint, mode);
+}

@@ -1,0 +1,73 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use std math;
+
+// Whole-stream transfers are driven by the SDL callbacks. Operation 0 means
+// finished, 1 requests another block, 2 waits for a nonblocking stream and
+// 3 rejects an invalid size, short write without progress or callback error.
+// capacity excludes the extra zero byte on the end of a loaded file.
+copy struct SdlIoFlow(int total, int capacity, int request, int limit,
+                      bool writing, bool streaming, int operation);
+
+export fn sdl_io_load(i64 length, int limit) -> SdlIoFlow {
+    let unknown = length < 0i64;
+    let block = if limit < 1024 { limit } else { 1024 };
+    let size = if unknown { block } else { math.i64_bits(length) };
+    if size > limit || (unknown && size == 0) {
+        return SdlIoFlow(0, 0, 0, limit, false, unknown, 3);
+    }
+    return SdlIoFlow(0, size, size, limit, false, unknown, if size == 0 { 0 } else { 1 });
+}
+
+export fn sdl_io_save(int length) -> SdlIoFlow {
+    return SdlIoFlow(0, length, length, length, true, false, if length == 0 { 0 } else { 1 });
+}
+
+fn io_finish(mut SdlIoFlow state, int operation) -> SdlIoFlow {
+    state.operation = operation;
+    state.request = 0;
+    return state;
+}
+
+export fn sdl_io_step(mut SdlIoFlow state, int count, int status) -> SdlIoFlow {
+    if (state.operation != 1 && state.operation != 2) || state.total > state.capacity ||
+       state.capacity > state.limit || state.request == 0 ||
+       state.request > state.capacity - state.total || count > state.request ||
+       (state.writing && state.streaming) { return io_finish(state, 3); }
+
+    if count == 0 {
+        if status == 3 {
+            state.operation = 2;
+            return state;
+        }
+        if state.writing || (status != 0 && status != 2) { return io_finish(state, 3); }
+        return io_finish(state, 0);
+    }
+
+    // Advance by this callback's count, retaining the cumulative offset
+    // through any number of short writes and "try again" responses.
+    state.total = state.total + count;
+    if status == 1 || status >= 4 { return io_finish(state, 3); }
+    state.operation = 1;
+    if !state.streaming {
+        state.request = state.capacity - state.total;
+        if state.request == 0 { return io_finish(state, 0); }
+        return state;
+    }
+
+    // Keep SDL's 1024-byte callback requests. Reserve room geometrically
+    // so a one-byte reader doesn't resize the allocation after every byte.
+    let remaining = state.limit - state.total;
+    if remaining == 0 { return io_finish(state, 3); }
+    state.request = if remaining < 1024 { remaining } else { 1024 };
+    if state.request > state.capacity - state.total {
+        let need = state.total + state.request;
+        let room = state.limit - state.capacity;
+        let doubled = if state.capacity <= room { state.capacity * 2 } else { state.limit };
+        state.capacity = if doubled < need { need } else { doubled };
+    }
+    return state;
+}

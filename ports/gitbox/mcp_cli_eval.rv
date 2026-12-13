@@ -51,7 +51,9 @@ fn mcp_eval_summary(list<McpSearchHit> hits) -> list<McpEvalResult> {
     let mut out=list<McpEvalResult>();for hit in hits {push(out,McpEvalResult(hit.repository,hit.path,hit.start_line,mcp_round_score(hit.score)));}return out;
 }
 fn mcp_eval_latency(list<int> samples) -> McpLatency {
-    let n=list_len(samples);let mut ordered=samples;list_sort(ordered);
+    let n = list_len(samples);
+    let mut ordered = samples;
+    list_sort_unstable(ordered);
     return McpLatency(ordered[(n*50+99)/100-1],ordered[(n*95+99)/100-1],ordered[n-1]);
 }
 fn mcp_eval_fraction(int a,int b) -> f64 {return math.real(a)/math.real(if b==0 {1} else {b});}

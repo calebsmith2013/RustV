@@ -3,14 +3,38 @@ use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::{path::PathBuf, sync::Arc};
 
 pub use serde;
+pub mod cli;
+pub mod color;
+pub mod docopt;
+pub mod geo;
+pub mod grid;
+pub mod hash;
+pub mod ids;
+pub mod music;
+pub mod pcm;
+pub mod qr;
+pub mod raster;
+pub mod resample;
+pub mod sdl;
+pub mod seq;
+pub mod option;
+pub mod result;
+pub mod stats;
+pub mod terminal;
 #[path = "../output_file.rs"]
 mod output_file;
 pub mod toml;
+pub mod tween;
+pub mod editing;
+pub mod history;
+pub mod uuid;
 pub mod math;
 #[cfg(feature = "full")]
 pub mod syntax;
 mod path_pattern;
+mod replace;
 pub mod regex {
+    pub use super::replace::*;
     use super::{Arc, RvList};
 
     pub type Pattern = Arc<::regex::Regex>;
@@ -184,26 +208,11 @@ pub mod json {
         value.as_u64()
     }
 }
+mod ip;
 pub mod url {
     pub type Value = ::url::Url;
 
-    #[derive(Clone)]
-    pub struct Ip {
-        pub p_text: String,
-        pub p_version: u64,
-        pub p_octets: std::sync::Arc<[u8]>,
-    }
-
-    /// Parse only an address literal. No URL guessing or DNS resolution.
-    pub async fn rv_ip(value: String) -> Option<Ip> {
-        use std::net::IpAddr;
-        let addr = value.parse::<IpAddr>().ok()?;
-        let (version, octets) = match addr {
-            IpAddr::V4(a) => (4, a.octets().into()),
-            IpAddr::V6(a) => (6, a.octets().into()),
-        };
-        Some(Ip { p_text: addr.to_string(), p_version: version, p_octets: octets })
-    }
+    pub use super::ip::{rv_ip, Ip};
 
     /// Decode a URI component, preserving literal plus signs and requiring valid escapes.
     pub async fn rv_decode_segment(segment: String) -> Result<String, String> {
@@ -274,7 +283,11 @@ pub mod url {
 }
 #[cfg(feature = "full")]
 pub mod http;
+mod csv_format;
+mod csv_stream;
 pub mod csv {
+    pub use super::csv_format::*;
+    pub use super::csv_stream::*;
     pub type Reader = Arc<std::sync::Mutex<::csv::Reader<std::fs::File>>>;
     pub fn rv_open(path: PathBuf) -> TaskFuture<Result<Reader, String>> {
         Box::pin(async move { open_reader(path, false).await })
@@ -519,181 +532,21 @@ pub mod wav {
         })
     }
 }
-pub mod encoding {
-    use super::*;
-    use ::base64::{engine::general_purpose::STANDARD, Engine};
-    pub async fn rv_base64(bytes: Arc<[u8]>) -> String {
-        STANDARD.encode(bytes)
-    }
-    pub async fn rv_decode64(text: String) -> Result<Arc<[u8]>, String> {
-        STANDARD
-            .decode(text)
-            .map(Arc::from)
-            .map_err(|e| e.to_string())
-    }
-    pub async fn rv_bytes(text: String) -> Arc<[u8]> {
-        Arc::from(text.into_bytes())
-    }
-    pub async fn rv_text(bytes: Arc<[u8]>) -> Result<String, String> {
-        String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())
-    }
-    /// Decode complete code units in the specified byte order. A BOM is data.
-    pub async fn rv_decode_utf16(data: Arc<[u8]>, little: bool, limit: u64) -> Option<String> {
-        let (pairs, remainder) = data.as_chunks::<2>();
-        if !remainder.is_empty() {
-            return None;
-        }
-        let units = pairs.iter().map(|&pair| {
-            if little { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) }
-        });
-        let mut text = String::new();
-        for scalar in char::decode_utf16(units) {
-            let ch = scalar.ok()?;
-            if ch.len_utf8() as u64 > limit - text.len() as u64 {
-                return None;
-            }
-            text.push(ch);
-        }
-        Some(text)
-    }
-    pub async fn rv_hex(bytes: Arc<[u8]>) -> String {
-        const DIGITS: &[u8; 16] = b"0123456789abcdef";
-        let mut encoded = String::with_capacity(bytes.len().saturating_mul(2));
-        for byte in bytes.iter().copied() {
-            encoded.push(char::from(DIGITS[usize::from(byte >> 4)]));
-            encoded.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-        }
-        encoded
-    }
-    pub async fn rv_hex_int(value: u64) -> String {
-        format!("{value:x}")
-    }
-    pub async fn rv_unhex(value: String) -> Result<Arc<[u8]>, String> {
-        if !value.len().is_multiple_of(2) {
-            return Err("hex value had odd length".into());
-        }
-        let nibble = |byte| char::from(byte).to_digit(16).ok_or_else(|| "invalid hex digit".to_owned());
-        value.as_bytes().chunks_exact(2).map(|pair| {
-            Ok(((nibble(pair[0])? << 4) | nibble(pair[1])?) as u8)
-        }).collect::<Result<Vec<_>, _>>().map(Arc::from)
-    }
-    #[cfg(feature = "full")]
-    /// Open an AES-GCM message whose 16-byte authentication tag follows its ciphertext.
-    pub fn rv_open_aes256_gcm(
-        key: Arc<[u8]>, nonce: Arc<[u8]>, sealed: Arc<[u8]>, associated: Arc<[u8]>,
-    ) -> TaskFuture<Result<Arc<[u8]>, String>> {
-        Box::pin(worker(move || {
-            if key.len() != 32 || nonce.len() != 12 || sealed.len() < 16 {
-                return Err("invalid AES-256-GCM key, nonce or tag length".into());
-            }
-            let (ciphertext, tag) = sealed.split_at(sealed.len() - 16);
-            openssl::symm::decrypt_aead(openssl::symm::Cipher::aes_256_gcm(), &key, Some(&nonce), &associated, ciphertext, tag)
-                .map(Arc::from).map_err(|_| "AES-256-GCM authentication failed".into())
-        }))
-    }
-    pub async fn rv_sha1(bytes: Arc<[u8]>) -> String {
-        use sha1::Digest;
-        format!("{:x}", sha1::Sha1::digest(bytes))
-    }
-    pub async fn rv_sha1_parts(parts: super::RvList<Arc<[u8]>>) -> String {
-        use sha1::{Digest, Sha1};
-        let mut digest = Sha1::new();
-        for part in parts.elements() { digest.update(part); }
-        format!("{:x}", digest.finalize())
-    }
-    pub async fn rv_u64_le(value: u64) -> Arc<[u8]> {
-        Arc::from(value.to_le_bytes())
-    }
-    /// First two digest bytes in network order, reduced to a caller-selected dimension.
-    pub async fn rv_sha1_bucket(value: String, dimensions: u64) -> u64 {
-        use sha1::Digest;
-        let hash = sha1::Sha1::digest(value.as_bytes());
-        u64::from(u16::from_be_bytes([hash[0], hash[1]])).checked_rem(dimensions).unwrap_or(0)
-    }
-    pub async fn rv_sha256(bytes: Arc<[u8]>) -> String {
-        use sha2::Digest;
-        format!("{:x}", sha2::Sha256::digest(bytes))
-    }
-}
-pub mod time {
-    pub use rustv_std::rv_sleep;
-    #[allow(unused)]
-    mod clock {
-        use super::{rv_format_rfc3339, rv_unix_ms};
-        include!(env!("RUSTV_TIME_RS"));
-    }
-    pub use clock::rv_now_rfc3339;
-
-    pub async fn rv_format_rfc3339(unix_ms: u64) -> Result<String, String> {
-        let instant = i64::try_from(unix_ms)
-            .ok()
-            .and_then(chrono::DateTime::from_timestamp_millis)
-            .filter(|time| chrono::Datelike::year(time) <= 9999)
-            .ok_or("time outside RFC 3339 year range")?;
-        Ok(instant.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
-    }
-
-    pub async fn rv_parse_rfc3339(text: String) -> Result<u64, String> {
-        let instant = chrono::DateTime::parse_from_rfc3339(&text).map_err(|e| e.to_string())?;
-        if instant.timestamp_subsec_nanos() >= 1_000_000_000 {
-            return Err("Unix milliseconds cannot represent a leap second".into());
-        }
-        let ms = instant.timestamp_millis();
-        if chrono::Datelike::year(&instant.to_utc()) > 9999 {
-            return Err("time outside RFC 3339 year range".into());
-        }
-        u64::try_from(ms).map_err(|_| "time precedes Unix epoch".into())
-    }
-
-    pub async fn rv_monotonic_ms() -> u64 {
-        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        START
-            .get_or_init(std::time::Instant::now)
-            .elapsed()
-            .as_millis() as u64
-    }
-    pub async fn rv_unix_nanos_le() -> std::sync::Arc<[u8]> {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default().as_nanos();
-        std::sync::Arc::from(nanos.to_le_bytes().as_slice())
-    }
-    pub async fn rv_unix_ms() -> Result<u64, String> {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|e| e.to_string())?
-            .as_millis()
-            .try_into()
-            .map_err(|_| "timestamp overflow".into())
-    }
-}
-pub mod random {
-    pub async fn rv_int() -> u64 {
-        rand::random()
-    }
-}
-pub mod log {
-    async fn write(level: &str, message: String) {
-        let task = tokio::task::try_id().map_or_else(|| "main".into(), |id| id.to_string());
-        rustv_std::rv_stderr(format!("{level} [task={task}] {message}")).await;
-    }
-    pub async fn rv_info(message: String) {
-        write("INFO", message).await;
-    }
-    pub async fn rv_error(message: String) {
-        write("ERROR", message).await;
-    }
-    pub async fn rv_warn(message: String) {
-        write("WARN", message).await;
-    }
-    pub async fn rv_debug(message: String) {
-        write("DEBUG", message).await;
-    }
-}
+pub mod encoding;
+pub mod log;
+mod random_stream;
+mod seeded;
+pub mod random;
+pub mod time;
 mod task_cache;
 pub mod task {
     pub use super::task_cache::*;
     use super::*;
     use tokio::sync::mpsc;
+
+    pub async fn rv_cpu_count() -> u64 {
+        num_cpus::get() as u64
+    }
 
     pub type Signals = Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>;
     pub async fn rv_signals() -> Signals {
@@ -868,7 +721,9 @@ pub mod lfs;
 pub mod io;
 #[cfg(unix)]
 mod local_socket;
-#[cfg(not(unix))]
+#[cfg(windows)]
+mod local_socket_windows;
+#[cfg(not(any(unix, windows)))]
 mod local_socket_unavailable;
 #[cfg(feature = "full")]
 pub mod process;
@@ -1243,6 +1098,10 @@ pub mod fs {
     }
 }
 pub mod env {
+    pub async fn rv_temp_dir() -> std::path::PathBuf {
+        std::env::temp_dir()
+    }
+
     pub async fn rv_process_id() -> u64 {
         u64::from(std::process::id())
     }
@@ -1259,17 +1118,23 @@ pub mod env {
     }
 }
 
-#[cfg(all(feature = "full", target_os = "linux"))]
+#[cfg(all(feature = "full", unix))]
 mod private_state;
-#[cfg(all(feature = "full", target_os = "linux"))]
+#[cfg(all(feature = "full", windows))]
+#[path = "private_state_windows.rs"]
+mod private_state;
+#[cfg(all(feature = "full", any(unix, windows)))]
 pub mod service;
-#[cfg(all(feature = "full", target_os = "linux"))]
+#[cfg(all(feature = "full", any(unix, windows)))]
 pub mod vault;
 
 #[cfg(feature = "full")]
 pub mod desktop;
 
-#[cfg(all(feature = "full", not(target_os = "linux")))]
+#[cfg(all(feature = "full", not(any(unix, windows))))]
 mod admin_unavailable;
-#[cfg(all(feature = "full", not(target_os = "linux")))]
+#[cfg(all(feature = "full", not(any(unix, windows))))]
 pub use admin_unavailable::{service,vault};
+
+#[cfg(windows)]
+mod windows_private;

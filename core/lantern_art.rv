@@ -1,0 +1,41 @@
+// Write a small, editable sprite inside a program. A dot or space is clear.
+// The other marks address the RGB palette with one hexadecimal digit.
+fn pixel_art(list<text> rows, list<int> palette) -> result<image> {
+    let height = list_len(rows);
+    let colors = list_len(palette);
+    if height == 0 || height > 512 { return err("pixel_art requires 1 to 512 rows"); }
+    if colors == 0 || colors > 16 { return err("pixel_art requires 1 to 16 RGB colors"); }
+
+    let mut ink = map<text, int>();
+    let upper = ["0", "1", "2", "3", "4", "5", "6", "7",
+                 "8", "9", "A", "B", "C", "D", "E", "F"];
+    let lower = ["a", "b", "c", "d", "e", "f"];
+    put(ink, ".", 0);
+    put(ink, " ", 0);
+    for slot in 0..colors {
+        let rgb = palette[slot];
+        if rgb > 0xffffff { return err("pixel_art expects colors in 0xRRGGBB form"); }
+        let rgba = (rgb << 8) | 255;
+        put(ink, upper[slot], rgba);
+        if slot >= 10 { put(ink, lower[slot - 10], rgba); }
+    }
+
+    let mut pixels = list<int>();
+    let mut width = 0;
+    for row in rows {
+        let mut length = 0;
+        for mark in row {
+            let some(rgba) = map_get(ink, mark) else {
+                return err("pixel_art found a mark outside the palette");
+            };
+            length += 1;
+            if length > 512 { return err("pixel_art rows may have at most 512 pixels"); }
+            push(pixels, rgba);
+        }
+        if width == 0 { width = length; }
+        if width == 0 || width != length {
+            return err("pixel_art rows must all have the same nonzero width");
+        }
+    }
+    return image_from_pixels(width, height, pixels);
+}

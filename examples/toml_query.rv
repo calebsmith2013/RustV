@@ -1,0 +1,11 @@
+use std io;
+use std toml;
+
+fn main() -> result<unit> {
+    let doc = toml.document("# settings\n[app]\nname = \"demo\" # shown in the window\n")?;
+    let key = toml.query("app.name")?;
+    let current = option_ok_or(toml.get_text(doc, key), "missing application name")?;
+    print(current);
+    let edited = toml.set_text(doc, key, "Lantern")?;
+    return io.write_text(toml.render(edited));
+}

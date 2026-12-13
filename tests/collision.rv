@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern;
+use std math;
+
+fn main() -> result<unit> {
+    let zero = lantern.Vec3(0.0, 0.0, 0.0);
+    let one = lantern.Vec3(1.0, 1.0, 1.0);
+    let x = lantern.Vec3(1.0, 0.0, 0.0);
+    let y = lantern.Vec3(0.0, 1.0, 0.0);
+    let cube = lantern.Aabb(zero, one);
+    let side = lantern.Aabb(x, lantern.Vec3(2.0, 1.0, 1.0));
+    let neg = lantern.Vec3(-1.0, 0.0, 0.0);
+    let wall = lantern.Aabb(lantern.Vec3(3.0, 0.0, -5.0), lantern.Vec3(3.01, 2.0, 5.0));
+    let corner = lantern.Aabb(lantern.Vec3(2.0, 2.0, 0.0), lantern.Vec3(3.0, 3.0, 1.0));
+    if !lantern.aabb_intersects(cube, side) || !lantern.aabb_contains(cube, one) ||
+       lantern.aabb_intersects(cube, wall) || lantern.aabb_valid(lantern.Aabb(one, zero)) {
+        return err("box bounds");
+    }
+    if lantern.sweep_aabb(cube, lantern.Vec3(8.0, 0.0, 1.0), wall) != some(lantern.SweepHit(0.25, neg)) ||
+       lantern.sweep_aabb(cube, y, side) != none() || lantern.sweep_aabb(cube, neg, side) != none() ||
+       lantern.sweep_aabb(cube, x, side) != some(lantern.SweepHit(0.0, neg)) ||
+       lantern.sweep_aabb(cube, zero, cube) != some(lantern.SweepHit(0.0, zero)) ||
+       lantern.sweep_aabb(cube, lantern.Vec3(1.0, 1.0, 0.0), corner) != some(lantern.SweepHit(1.0, neg)) ||
+       lantern.sweep_aabb(cube, lantern.Vec3(1.0, 3.0, 0.0), corner) != none() {
+        return err("swept contacts");
+    }
+    let floor = lantern.Aabb(lantern.Vec3(-5.0, -3.0, -5.0), lantern.Vec3(5.0, -2.0, 5.0));
+    let movement = lantern.Vec3(100.0, -6.0, 3.0);
+    if lantern.clip_aabb(cube, movement, [floor, wall]) != lantern.Vec3(2.0, -2.0, 3.0) ||
+       lantern.clip_aabb(cube, movement, [wall, floor]) != lantern.Vec3(2.0, -2.0, 3.0) ||
+       lantern.clip_aabb(cube, y, [side]) != y {
+        return err("slide against a corner");
+    }
+    let distant = lantern.Aabb(lantern.Vec3(0.5, -1.0, 1000000.0), lantern.Vec3(1.5, 1.0, 1000001.0));
+    let shallow = lantern.Vec3(0.000001, 0.0, 1.0);
+    let infinity = math.from_bits(0x7f800000);
+    let nan = math.from_bits(0x7fc00000);
+    let small = math.from_bits(1);
+    let tiny = lantern.Vec3(small, 0.0, 0.0);
+    if lantern.ray_aabb(distant, zero, shallow, infinity) != some(1000000.0) ||
+       lantern.ray_aabb(distant, zero, shallow, 999999.0) != none() ||
+       lantern.ray_aabb(cube, zero, zero, 0.0) != some(0.0) ||
+       lantern.ray_aabb(cube, neg, zero, infinity) != none() ||
+       lantern.ray_aabb(cube, zero, zero, nan) != none() ||
+       lantern.ray_aabb(cube, zero, x, -1.0) != none() ||
+       lantern.ray_aabb(side, zero, tiny, infinity) != none() ||
+       lantern.ray_aabb(lantern.Aabb(tiny, one), zero, tiny, 1.0) != some(1.0) ||
+       lantern.sweep_aabb(cube, lantern.Vec3(nan, 0.0, 0.0), side) != none() {
+        return err("ray interval");
+    }
+    return ok(());
+}

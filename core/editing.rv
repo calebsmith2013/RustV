@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The caret is the moving endpoint. Both indices count Unicode scalars,
+// independent of the host's storage and the font used to draw a field.
+use std text;
+
+struct Line(text value, int anchor, int caret);
+copy enum Motion { Start, End, Left, Right, WordLeft, WordRight }
+
+fn select(text value, int anchor, int caret) -> Line {
+    let count = text.char_count(value);
+    return Line(value, if anchor > count { count } else { anchor },
+                       if caret > count { count } else { caret });
+}
+
+fn ordered(Line line) -> Line {
+    if line.caret < line.anchor { return select(line.value, line.caret, line.anchor); }
+    return select(line.value, line.anchor, line.caret);
+}
+
+fn selected(Line line) -> text {
+    let range = ordered(line);
+    return option_unwrap_or(text.slice_chars(line.value, range.anchor, range.caret), "");
+}
+
+// Find the start of the previous or next run of non-whitespace scalars.
+// Preserve punctuation within a word, including filenames and URLs.
+fn word_boundary(text value, int caret, bool backwards) -> int {
+    let mut position = 0;
+    let mut previous = 0;
+    let mut was_space = true;
+    for point in text.codepoints(value) {
+        if backwards && position >= caret { break; }
+        let space = text.is_whitespace(point);
+        if !space && was_space {
+            if !backwards && position > caret { return position; }
+            previous = position;
+        }
+        was_space = space;
+        position += 1;
+    }
+    return if backwards { previous } else { position };
+}
+
+fn navigate(Line input, Motion motion, bool extend) -> Line {
+    let line = select(input.value, input.anchor, input.caret);
+    let count = text.char_count(line.value);
+    let mut caret = line.caret;
+    if !extend && line.anchor != line.caret && (motion == Motion::Left || motion == Motion::Right) {
+        let range = ordered(line);
+        caret = if motion == Motion::Left { range.anchor } else { range.caret };
+    } else {
+        caret = match motion {
+            Motion::Start { 0 }
+            Motion::End { count }
+            Motion::Left { if caret == 0 { 0 } else { caret - 1 } }
+            Motion::Right { if caret >= count { count } else { caret + 1 } }
+            Motion::WordLeft { word_boundary(line.value, caret, true) }
+            Motion::WordRight { word_boundary(line.value, caret, false) }
+        };
+    }
+    return Line(line.value, if extend { line.anchor } else { caret }, caret);
+}
+
+fn erase(Line input, bool backwards, bool word) -> Line {
+    let line = select(input.value, input.anchor, input.caret);
+    let mut range = ordered(line);
+    if range.anchor == range.caret {
+        let left = if word { Motion::WordLeft } else { Motion::Left };
+        let right = if word { Motion::WordRight } else { Motion::Right };
+        range = ordered(navigate(line, if backwards { left } else { right }, true));
+    }
+    if range.anchor == range.caret { return line; }
+    let next = option_unwrap_or(text.replace_chars(line.value, range.anchor, range.caret, ""), line.value);
+    return Line(next, range.anchor, range.anchor);
+}
+
+fn insert(Line input, text committed, int limit) -> Line {
+    let line = select(input.value, input.anchor, input.caret);
+    let range = ordered(line);
+    let kept = text.char_count(line.value) - (range.caret - range.anchor);
+    if kept >= limit { return line; }
+    let mut added = 0;
+    let mut clean = "";
+    for code in text.codepoints(committed) {
+        // Skip controls and Unicode line and paragraph separators. In
+        // particular, pasting a trailing newline never submits a form.
+        if code < 32 || (code >= 127 && code <= 159) || code == 0x2028 || code == 0x2029 { continue; }
+        text_push_codepoint(clean, code);
+        added += 1;
+        if added >= limit - kept { break; }
+    }
+    if added == 0 { return line; }
+    let value = option_unwrap_or(text.replace_chars(line.value, range.anchor, range.caret, clean), line.value);
+    let caret = range.anchor + added;
+    return Line(value, caret, caret);
+}

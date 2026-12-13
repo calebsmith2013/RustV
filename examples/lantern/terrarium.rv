@@ -1,0 +1,171 @@
+// Tiny Terrarium. Paint a few lights, then let them grow together.
+use lantern as art;
+use std grid;
+use std history;
+use std math;
+use std random as rng;
+
+const INTERVAL = 0.24;   // Seconds between generations.
+const LEAF = 0xabef84;
+const BLOOM = 0xffab66;
+const WATER = 0x50e0d0;
+
+struct Plot(grid.Grid<int> bed, int age);
+struct Brush(grid.Cell last, int ink);
+
+// Change the rule and watch how the same three seeds grow.
+fn grow(int plant, int nearby) -> int {
+    if nearby == 3 || (plant == 1 && nearby == 2) { 1 } else { 0 }
+}
+
+fn advance(Plot plot) -> result<Plot> {
+    let counts = grid.neighbor_counts(plot.bed, 1)?;
+    let next = grid.zip_with(plot.bed, counts, grow)?;
+    ok(Plot(next, plot.age + 1))
+}
+
+// grid.positions visits cells in row order. Leave room for the next turn.
+fn blinker(grid.Grid<int> bed) -> bool {
+    let [a, b, c] = grid.positions(bed, |n| n == 1) else { return false; };
+    if a.y == c.y { return c.x == a.x + 2 && a.y > 0 && a.y + 1 < bed.height; }
+    a.x == b.x && b.x == c.x && c.y == a.y + 2 && a.x > 0 && a.x + 1 < bed.width
+}
+
+fn pulse(int a, int b) -> bool {
+    let stripe = (a >= 2 && a <= 4) || (a >= 8 && a <= 10);
+    stripe && (b == 0 || b == 5 || b == 7 || b == 12)
+}
+
+fn seed(int number) -> result<Plot> {
+    let bed = grid.generate(48, 18, |x, y| {
+        if number == 0 {
+            // Three flower heads. Each one returns to its shape in three steps.
+            let u = (x + 15) % 16;
+            let v = (y + 16) % 18;
+            if pulse(u, v) || pulse(v, u) { 1 } else { 0 }
+        } else if rng.below_at(number, y * 48 + x, 4) == some(0) {
+            1
+        } else { 0 }
+    })?;
+    ok(Plot(bed, 0))
+}
+
+// A newborn is orange for one generation. Leave the faintest trace where
+// a cell has just disappeared. Each pixel in the sprite becomes one tile.
+fn picture(Plot now, Plot previous) -> result<art.Sprite> {
+    let colors = grid.zip_with(now.bed, previous.bed, |a, b| {
+        if a == 0 { b * 3 } else if b == 0 { 2 } else { 1 }
+    })?;
+    art.palette_sprite(colors, [0x13353dff, (LEAF << 8) | 255, (BLOOM << 8) | 255, 0x2d6663ff])
+}
+
+fn cabinet() -> result<art.Sprite> {
+    let page = art.frame(320, 180)?;
+    art.backdrop(page, 0x196062, 0x102d42)?;
+    art.rounded_rect(page, 7.0, 5.0, 306, 170, 11, 0x092637)?;
+    art.rounded_rect(page, 7.0, 3.0, 306, 169, 11, 0xffdd93)?;
+    art.rounded_rect(page, 10.0, 26.0, 300, 119, 8, 0xe5a467)?;
+    art.rounded_rect(page, 11.0, 28.0, 298, 116, 7, 0x092637)?;
+    let leaves = art.sprite(art.pixel_art([
+        "......11", "00...111", "000.111.", ".0011...",
+        "...1....", "..2222..", "..2222..", "...22..."
+    ], [0x159769, 0x176550, 0xc85537])?);
+    art.stamp(page, leaves, 16.0, 7.0, 2)?;
+    art.text(page, 38.0, 8.0, 2, "TINY TERRARIUM", 0x123746)?;
+    art.rounded_rect(page, 225.0, 7.0, 78, 16, 7, 0x193e49)?;
+    art.freeze(page)
+}
+
+fn draw(art.Frame page, art.Sprite shell, art.Sprite plants, int age, bool playing) -> result<unit> {
+    art.stamp(page, shell, 0.0, 0.0, 1)?;
+    art.stamp(page, plants, 16.0, 32.0, 6)?;
+    for x in 0..48 { art.rect(page, 21.0 + math.from_int(x * 6), 32.0, 1, 108, 0x0c2934)?; }
+    for y in 0..18 { art.rect(page, 16.0, 37.0 + math.from_int(y * 6), 288, 1, 0x0c2934)?; }
+    let led = if playing { LEAF } else { BLOOM };
+    art.circle(page, 234.0, 15.0, 2.5, led)?;
+    art.text(page, 243.0, 11.0, 1, f"GEN {age % 10000:04}", 0xfff4d7)?;
+    let action = if playing { "PAUSE" } else { "GROW" };
+    for i, title in [action, "STEP", "BACK", "SEED", "CLEAR"] {
+        let x = 12.0 + math.from_int(i * 60);
+        let color = if i == 0 { WATER } else if i == 3 { LEAF } else { 0xfff1ce };
+        art.rounded_rect(page, x, 150.0, 56, 18, 5, 0xbf724d)?;
+        art.rounded_rect(page, x, 148.0, 56, 18, 5, color)?;
+        let pad = if i == 4 || (i == 0 && playing) { 13.0 } else { 16.0 };
+        art.text(page, x + pad, 153.0, 1, title, 0x173745)?;
+    }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let start = seed(0)?;
+    let shelf = cabinet()?;
+    let bed = art.tiles_for(start.bed, art.Vec2(16.0, 32.0), 6, 6)?;
+    let buttons = art.TileGrid(art.Vec2(10.0, 147.0), 5, 1, 60, 22);
+    let mut log = history.start(start, 20);
+    let mut plants = picture(start, start)?;
+    let mut playing = true;
+    let mut elapsed = 0.0;
+    let mut number = 0;
+    let mut brush: option<Brush> = none();
+    let mut discovered = false;
+    art.sketch("Tiny Terrarium", 320, 180, |page, e| {
+        let prior = log.current;
+        let mut changed = false;
+        let mut drawing = false;
+        let tap = if e.left_pressed { art.tile_at(buttons, art.pointer(e)) } else { none() };
+        let button = if let some(p) = tap { p.x } else { 5 };
+        let step = button == 1 || art.action(e, ["N", "Right", "DpadRight"])?.pressed;
+        if button == 0 || art.action(e, ["Space", "South"])?.pressed {
+            playing = !playing;
+            elapsed = 0.0;
+        } else if button == 2 || art.action(e, ["Z", "Left", "DpadLeft"])?.pressed {
+            playing = false;
+            log = history.undo(log);
+            changed = true;
+        } else if art.pressed(e, "Y") {
+            playing = false;
+            log = history.redo(log);
+            changed = true;
+        } else if button == 3 || art.pressed(e, "R") {
+            number += 1;
+            log = history.record(log, seed(number)?);
+            elapsed = 0.0;
+            changed = true;
+        } else if button == 4 || art.pressed(e, "C") {
+            playing = false;
+            log = history.record(log, Plot(grid.filled(48, 18, 0)?, 0));
+            changed = true;
+        } else if (e.left_pressed || e.left || e.left_released)
+            && let some(tile) = art.pick_tile(bed, prior.bed, art.pointer(e)) {
+            drawing = true;
+            let here = grid.Cell(tile.x, tile.y);
+            if e.left_pressed { brush = some(Brush(here, 1 - tile.value)); }
+            if let some(pen) = brush && (e.left_pressed || here != pen.last)
+                && let some(painted) = grid.with_cells(prior.bed, grid.line(prior.bed, pen.last, here), pen.ink) {
+                playing = false;
+                brush = some(Brush(here, pen.ink));
+                let edit = Plot(painted, prior.age);
+                // A whole stroke uses one history entry.
+                if e.left_pressed { log = history.record(log, edit); }
+                else { log.current = edit; }
+                changed = true;
+            }
+        }
+        if !e.left || !drawing || step { brush = none(); }
+        if step { playing = false; }
+        if playing { elapsed += e.dt; }
+        if step || (playing && elapsed >= INTERVAL) {
+            let before = log.current;
+            if step && !discovered && blinker(before.bed) {
+                print("It blinks!");
+                discovered = true;
+            }
+            log = history.record(log, advance(before)?);
+            elapsed = if step { 0.0 } else { elapsed - INTERVAL };
+            plants = picture(log.current, before)?;
+        } else if changed {
+            plants = picture(log.current, log.current)?;
+        }
+        draw(page, shelf, plants, log.current.age, playing)
+    })
+}

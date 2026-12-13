@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern;
+use std math;
+
+fn main() -> result<unit> {
+    let page = lantern.frame(112, 96)?;
+    lantern.clear(page, 0x18213d);
+    let center = lantern.Vec2(56.0, 40.0);
+    let original = lantern.burst(center, 0xffbd63, ~0);
+    let mut fan = original;
+    fan.count = 24;
+    fan.gravity = 100.0;
+    fan.spread = 1.5;
+    fan.duration = 1.0;
+    if list_len(lantern.sparks(fan, -1.0)?) != 0 ||
+       list_len(lantern.sparks(fan, 1.0)?) != 0 ||
+       list_len(lantern.sparks(fan, 0.0)?) != fan.count {
+        return err("lifetime");
+    }
+    let now = lantern.sparks(fan, 0.35)?;
+    let next = lantern.sparks(fan, 0.36)?;
+    if now != lantern.sparks(fan, 0.35)? || now == next || original.count != 18 {
+        return err("rewind");
+    }
+    for i, point in now {
+        if point.radius <= next[i].radius || point.position.y >= center.y {
+            return err("direction or size");
+        }
+    }
+    let mut falling = fan;
+    falling.speed = 0.0;
+    falling.count = 1;
+    let drop = lantern.sparks(falling, 0.5)?[0];
+    if drop.position.x != center.x || drop.position.y != 52.5 ||
+       drop.tail.y >= drop.position.y || drop.radius <= 0.0 {
+        return err("gravity or trail");
+    }
+    falling.count = 0;
+    if list_len(lantern.sparks(falling, 0.2)?) != 0 { return err("zero count"); }
+    let invalid = math.from_bits(0x7fc00000);
+    for bad in [lantern.Burst::{ count: 257, ..fan }, lantern.Burst::{ speed: -1.0, ..fan },
+                lantern.Burst::{ gravity: invalid, ..fan }, lantern.Burst::{ spread: 6.4, ..fan },
+                lantern.Burst::{ radius: 0.0, ..fan }, lantern.Burst::{ duration: 0.0, ..fan },
+                lantern.Burst::{ direction: invalid, ..fan }, lantern.Burst::{ speed: 1000000.0, ..fan }] {
+        if is_ok(lantern.draw_burst(page, bad, 0.35)) { return err("invalid settings"); }
+    }
+    if is_ok(lantern.sparks(original, invalid)) { return err("invalid age"); }
+    lantern.draw_burst(page, fan, 1.0)?;
+    for row in 0..96 {
+        if lantern.pixel(page, 56, row) != some(0x18213dff) { return err("unexpected drawing"); }
+    }
+    lantern.draw_burst(page, original, 0.41)?;
+    lantern.draw_burst(page, fan, 0.26)?;
+    lantern.draw_burst(page, original, 0.0)?;
+    if lantern.pixel(page, 56, 40) != some(0xffbd63ff) { return err("origin pixel"); }
+    ok(())
+}

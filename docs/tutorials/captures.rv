@@ -1,0 +1,9 @@
+use std regex;
+
+fn main() -> result<unit> {
+    let tag = regex.compile("#(?P<number>[0-9]+)")?;
+    let line = "Review #17 and #23";
+    let changed = regex.replace(tag, line, "issue $number", 1, false);
+    print(changed);
+    return ok(());
+}

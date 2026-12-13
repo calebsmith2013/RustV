@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Interpolation and easing for motion, meters and time series. There is no
+// global clock. A caller decides whether to pass live time or a replay tick.
+use std math;
+
+// Widen first so that the distance between opposite finite f32 limits is
+// representable, and so a key at either endpoint survives exactly.
+fn lerp(f32 start_value, f32 end_value, f32 amount) -> f32 {
+    let t = math.widen(amount);
+    return math.narrow((1.0f64 - t) * math.widen(start_value) + t * math.widen(end_value));
+}
+
+fn progress(f32 start, f32 end, f32 value) -> f32 {
+    if start == end { return if value < start { 0.0 } else { 1.0 }; }
+    let a = math.widen(start);
+    let b = math.widen(end);
+    return clamp(math.narrow((math.widen(value) - a) / (b - a)), 0.0, 1.0);
+}
+
+fn remap(f32 value, f32 low, f32 high, f32 start, f32 end) -> f32 {
+    return lerp(start, end, progress(low, high, value));
+}
+
+fn repeat(f32 phase) -> f32 {
+    let fraction = math.rem_euclid(phase, 1.0);
+    // Negative values extremely close to zero can round up to one.
+    return if fraction >= 1.0 { 0.0 } else { fraction };
+}
+
+fn ping_pong(f32 phase) -> f32 {
+    return 1.0 - math.abs(math.rem_euclid(phase, 2.0) - 1.0);
+}
+
+fn smooth(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+fn smoother(f32 amount) -> f32 {
+    let t = math.widen(clamp(amount, 0.0, 1.0));
+    return math.narrow(t * t * t * (t * (6.0f64 * t - 15.0f64) + 10.0f64));
+}
+
+fn ease_in(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    return t * t * t;
+}
+
+fn ease_out(f32 amount) -> f32 {
+    let t = 1.0 - clamp(amount, 0.0, 1.0);
+    return 1.0 - t * t * t;
+}
+
+fn back_out(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0) - 1.0;
+    return 1.0 + t * t * (2.5 * t + 1.5);
+}
+
+// Three successively smaller rebounds after the first impact.
+fn bounce_out(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    if t == 1.0 { return 1.0; }
+    if t < 4.0 / 11.0 { return 7.5625 * t * t; }
+    if t < 8.0 / 11.0 {
+        let d = t - 6.0 / 11.0;
+        return 7.5625 * d * d + 0.75;
+    }
+    if t < 10.0 / 11.0 {
+        let d = t - 9.0 / 11.0;
+        return 7.5625 * d * d + 0.9375;
+    }
+    let d = t - 10.5 / 11.0;
+    return 7.5625 * d * d + 0.984375;
+}
+
+// De Casteljau interpolation. Sample x and y separately for a curved path.
+fn cubic(f32 start, f32 control_a, f32 control_b, f32 end, f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    let a = lerp(start, control_a, t);
+    let b = lerp(control_a, control_b, t);
+    let c = lerp(control_b, end, t);
+    return lerp(lerp(a, b, t), lerp(b, c, t), t);
+}
+
+fn keyframes(list<f32> values, f32 amount) -> option<f32> {
+    let count = list_len(values);
+    if count == 0 || !math.finite(amount) { return none(); }
+    if count == 1 || amount <= 0.0 { return some(values[0]); }
+    if amount >= 1.0 { return some(values[count - 1]); }
+    let position = math.widen(amount) * math.real(count - 1);
+    let index = math.floor_int(position)?;
+    if index >= count - 1 { return some(values[count - 1]); }
+    let t = math.narrow(position - math.real(index));
+    return some(lerp(values[index], values[index + 1], t));
+}
+
+fn approach(f32 value, f32 target, f32 step) -> f32 {
+    if step <= 0.0 { return value; }
+    if value < target { return math.min(value + step, target); }
+    return math.max(value - step, target);
+}
+
+fn follow(f32 value, f32 target, f32 half_life, f32 dt) -> f32 {
+    if dt <= 0.0 { return value; }
+    if half_life <= 0.0 { return target; }
+    return lerp(value, target, 1.0 - math.pow(0.5, dt / half_life));
+}
+
+// Keep the result on the branch nearest start. In screen coordinates
+// increasing angles point clockwise. An exact half turn goes clockwise.
+fn angle(f32 start, f32 end, f32 amount) -> f32 {
+    let pi = math.pi();
+    let turn = pi * 2.0;
+    let difference = math.rem_euclid(end, turn) - math.rem_euclid(start, turn);
+    let delta = if difference > pi { difference - turn } else {
+        if difference <= -pi { difference + turn } else { difference }
+    };
+    return start + delta * clamp(amount, 0.0, 1.0);
+}

@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+
+const WIDTH: int = CELLS * STEP;
+const CELLS = 3;
+const MID = WIDTH / 2 + 1;
+const FIRST = 0;
+const LAST = CELLS - 1;
+const COLOR = RED << 16 | 0x22 << 8 | 0xcc;
+const RED = 0b1111_1111;
+const MASK = ~0;
+const SHIFT = 1 << 65;
+const LOW = -9i64;
+const HIGH = -LOW;
+const HALF = -1.0 / 2.0;
+const RATE: f64 = 0.5f64 * 3.0f64;
+const MIN: i64 = -9223372036854775808i64;
+const NOTE: text = "Pond \u{1f438}";
+const TITLE = NOTE;
+const VISIBLE: bool = WIDTH >= 24 && !false;
+const SKIP = (false && 2 / FIRST == 0) || (true || 0 - 1 == 0);
+const EMPTY = "";
+eq struct Badge(text TITLE, int COLOR);
+
+fn name(int i) -> text {
+    return match i {
+        FIRST..LAST { f"{TITLE} {i}" }
+        LAST { "finish" }
+        _ { EMPTY }
+    };
+}
+
+fn main() -> result<unit> {
+    if WIDTH != 24 || MID != 13 || COLOR != 0xff22cc || !SKIP || !VISIBLE ||
+       MASK != 18446744073709551615 || SHIFT != 2 || HIGH != 9i64 ||
+       HALF != -0.5 || RATE != 1.5f64 || MIN != -9223372036854775808i64 {
+        return err("constant values");
+    }
+    if !match -3i64 { LOW..=HIGH { true } _ { false } } { return err("constant range"); }
+    let labels = seq.map([0, 1, 2, 3], name);
+    if labels != ["Pond 🐸 0", "Pond 🐸 1", "finish", ""] { return err("text and range"); }
+    let badge = Badge::{ TITLE, COLOR };
+    let Badge::{ TITLE, COLOR } = badge else { return err("field patterns"); };
+    if !match true { VISIBLE { true } false { false } } { return err("bool pattern"); }
+    let TITLE = "Pond 🐸" else { return err("text pattern"); };
+    let scaled = seq.map([FIRST, LAST], |i| i * STEP);
+    if scaled != [0, 16] { return err("capture"); }
+    let mut label = TITLE;
+    text_append(label, "!");
+    if label == TITLE { return err("text copy"); }
+    print(f"{TITLE} {WIDTH} {COLOR:06X}");
+    return ok(());
+}
+
+// Forward references use the same value in function bodies and constants.
+const STEP = 8;

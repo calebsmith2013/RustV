@@ -3,8 +3,9 @@ use rustv_std::RvSlice;
 #[path = "text_segments.rs"]
 mod segments;
 pub use segments::{
-    rv_identifier_words, rv_iter_lines, rv_iter_split, rv_iter_words, rv_lines,
-    rv_split_delimiters, Lines, Split, Words,
+    rv_identifier_words, rv_iter_codepoints, rv_iter_lines, rv_iter_lowercase, rv_iter_split,
+    rv_iter_uppercase, rv_iter_words, rv_lines, rv_split_delimiters, Codepoints, Lines, Lowercase,
+    Split, Uppercase, Words,
 };
 
 pub async fn rv_debug_literal(value: String) -> String {
@@ -30,7 +31,7 @@ pub async fn rv_escape_html(value: String) -> String {
     escaped
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SplitPair {
     pub p_first: String,
     pub p_second: String,
@@ -77,14 +78,24 @@ pub async fn rv_has_control(value: String) -> bool {
     value.chars().any(char::is_control)
 }
 pub async fn rv_has_control_except(value: String, allowed: String) -> bool {
-    value.chars().any(|ch| ch.is_control() && !allowed.contains(ch))
+    // Usually the exception list is just a tab or newline. A long list
+    // should still take linear time even when every character is allowed.
+    if allowed.len() <= 8 {
+        return value.chars().any(|ch| ch.is_control() && !allowed.contains(ch));
+    }
+    let mut exceptions = [false; 0xa0]; // C0, DEL and C1
+    for ch in allowed.chars().filter(|c| c.is_control()) {
+        exceptions[ch as usize] = true;
+    }
+    value.chars().any(|ch| ch.is_control() && !exceptions[ch as usize])
 }
 pub async fn rv_trim_end(value: String) -> String {
     value.trim_end().to_owned()
 }
 pub async fn rv_trim_ascii_identifier(value: String, extra: String) -> String {
+    let keep = segments::characters(&extra);
     value
-        .trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && !extra.contains(ch))
+        .trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && !keep(ch))
         .to_owned()
 }
 pub async fn rv_truncate_utf8(mut value: String, bytes: u64) -> String {
@@ -117,7 +128,7 @@ pub async fn rv_byte_len(value: String) -> u64 {
 pub async fn rv_char_windows(value: String, width: u64, limit: u64) -> super::RvList<String> {
     let width = usize::try_from(width).unwrap_or(usize::MAX);
     let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-    if width == 0 || width > value.len() {
+    if limit == 0 || width == 0 || width > value.len() {
         return super::RvList::new(Vec::new());
     }
     let chars: Vec<char> = value
@@ -141,10 +152,12 @@ pub async fn rv_ascii_digits(value: String) -> bool {
 }
 
 pub async fn rv_contains_any(value: String, codepoints: super::RvList<u64>) -> bool {
-    codepoints
-        .elements()
-        .filter_map(|n| u32::try_from(n).ok().and_then(char::from_u32))
-        .any(|c| value.contains(c))
+    let mut wanted = codepoints.elements().filter_map(scalar);
+    if codepoints.len() <= 4 {
+        return wanted.any(|ch| value.contains(ch));
+    }
+    let lookup: std::collections::HashSet<_> = wanted.collect();
+    value.chars().any(|ch| lookup.contains(&ch))
 }
 pub async fn rv_ascii_lower(value: String) -> String {
     value.to_ascii_lowercase()
@@ -214,14 +227,9 @@ pub async fn rv_strip_suffix(value: String, suffix: String) -> Option<String> {
 pub async fn rv_parse_u64(value: String) -> Option<u64> {
     value.parse().ok()
 }
-/// Parse directly at the requested precision. Reject overflow and IEEE
-/// non-finite spellings so the result can be serialized as a JSON number.
-pub async fn rv_parse_f32(value: String) -> Option<f32> {
-    value.parse::<f32>().ok().filter(|n| n.is_finite())
-}
-pub async fn rv_parse_f64(value: String) -> Option<f64> {
-    value.parse::<f64>().ok().filter(|n| n.is_finite())
-}
+#[path = "decimal.rs"]
+mod decimal;
+pub use decimal::{rv_decimal, rv_fixed, rv_parse_f32, rv_parse_f64, rv_scientific};
 pub async fn rv_strip_edges(
     value: String,
     prefix: String,
@@ -250,6 +258,155 @@ pub async fn rv_trim(value: String) -> String {
 pub async fn rv_lower(value: String) -> String {
     value.to_lowercase()
 }
+pub async fn rv_upper(value: String) -> String {
+    value.to_uppercase()
+}
 pub async fn rv_alphanumeric(value: String) -> String {
     value.chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// Convert an unsigned integer to a single Unicode scalar.
+pub async fn rv_from_codepoint(value: u64) -> Option<String> {
+    char::from_u32(value.try_into().ok()?).map(|ch| ch.to_string())
+}
+
+pub async fn rv_codepoint(value: String) -> Option<u64> {
+    let mut chars = value.chars();
+    let ch = chars.next()?;
+    chars.next().is_none().then_some(ch as u64)
+}
+
+// Include the caret after the last scalar. Check before converting a RustV
+// int to usize, including on the 32-bit WebAssembly target.
+fn boundary(value: &str, index: u64) -> Option<usize> {
+    if index > value.len() as u64 {
+        return None;
+    }
+    value
+        .char_indices()
+        .map(|(offset, _)| offset)
+        .chain(std::iter::once(value.len()))
+        .nth(index as usize)
+}
+
+fn scalar_range(value: &str, start: u64, end: u64) -> Option<std::ops::Range<usize>> {
+    let count = end.checked_sub(start)?;
+    let first = boundary(value, start)?;
+    let rest = boundary(&value[first..], count)?;
+    Some(first..first + rest)
+}
+
+pub async fn rv_char_offset(value: String, index: u64) -> Option<u64> {
+    boundary(&value, index).map(|offset| offset as u64)
+}
+
+pub async fn rv_char_index(value: String, byte: u64) -> Option<u64> {
+    let prefix = value.get(..usize::try_from(byte).ok()?)?;
+    Some(prefix.chars().count() as u64)
+}
+
+pub async fn rv_char_at(value: String, index: u64) -> Option<String> {
+    let start = boundary(&value, index)?;
+    Some(value[start..].chars().next()?.to_string())
+}
+
+pub async fn rv_slice_chars(value: String, start: u64, end: u64) -> Option<String> {
+    Some(value[scalar_range(&value, start, end)?].to_owned())
+}
+
+pub async fn rv_replace_chars(
+    mut value: String,
+    start: u64,
+    end: u64,
+    replacement: String,
+) -> Option<String> {
+    let range = scalar_range(&value, start, end)?;
+    value.replace_range(range, &replacement);
+    Some(value)
+}
+
+pub async fn rv_split_at_char(mut value: String, index: u64) -> Option<SplitPair> {
+    let at = boundary(&value, index)?;
+    let second = value.split_off(at);
+    Some(SplitPair {
+        p_first: value,
+        p_second: second,
+    })
+}
+
+pub async fn rv_take_chars(mut value: String, count: u64) -> String {
+    if let Some(at) = boundary(&value, count) {
+        value.truncate(at);
+    }
+    value
+}
+
+pub async fn rv_drop_chars(mut value: String, count: u64) -> String {
+    if count == 0 {
+        return value;
+    }
+    match boundary(&value, count) {
+        Some(at) => value.split_off(at),
+        None => String::new(),
+    }
+}
+
+pub async fn rv_ellipsize(mut value: String, width: u64, mut marker: String) -> String {
+    // Avoid counting the entire input for a short label.
+    if boundary(&value, width).is_none_or(|end| end == value.len()) {
+        return value;
+    }
+    if let Some(at) = boundary(&marker, width) {
+        marker.truncate(at);
+        return marker;
+    }
+    let keep = width - marker.chars().count() as u64;
+    value.truncate(boundary(&value, keep).unwrap());
+    value.push_str(&marker);
+    value
+}
+
+pub async fn rv_codepoints(value: String) -> super::RvList<u64> {
+    super::RvList::from_vec(value.chars().map(u64::from).collect())
+}
+
+fn scalar(value: u64) -> Option<char> {
+    char::from_u32(value.try_into().ok()?)
+}
+
+pub async fn rv_from_codepoints(values: super::RvList<u64>) -> Option<String> {
+    values.elements().map(scalar).collect()
+}
+
+pub async fn rv_is_whitespace(value: u64) -> bool {
+    scalar(value).is_some_and(char::is_whitespace)
+}
+
+pub async fn rv_is_alphanumeric(value: u64) -> bool {
+    scalar(value).is_some_and(char::is_alphanumeric)
+}
+
+pub async fn rv_parse_radix(value: String, radix: u64) -> Option<u64> {
+    if !(2..=36).contains(&radix) {
+        return None;
+    }
+    u64::from_str_radix(&value, radix as u32).ok()
+}
+
+/// Format an unsigned value with zero padding, keeping all significant digits.
+pub async fn rv_radix(mut value: u64, base: u64, width: u64, upper: bool) -> Result<String, String> {
+    if !(2..=36).contains(&base) || width > 4096 {
+        return Err("expected a base from 2 to 36 and a width up to 4096".into());
+    }
+    let alphabet = if upper { b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" }
+                   else { b"0123456789abcdefghijklmnopqrstuvwxyz" };
+    let mut digits = Vec::with_capacity((width as usize).max(16));
+    loop {
+        digits.push(alphabet[(value % base) as usize]);
+        value /= base;
+        if value == 0 { break; }
+    }
+    digits.resize(digits.len().max(width as usize), b'0');
+    digits.reverse();
+    Ok(String::from_utf8(digits).expect("digits are ASCII"))
 }

@@ -1,0 +1,8 @@
+fn main() {
+    let names = ["Mina", "Ada"];
+    let mut sorted = names;
+    push(sorted, "Lee");
+    list_sort(sorted);
+    print(text_join(sorted[..2], " / "));
+    print(int_text(list_len(names)));
+}

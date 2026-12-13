@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "width": 320,
+  "height": 180,
+  "frames": [
+    {"ticks": 22},
+    {"ticks": 12, "contacts": [
+      {"id": 1, "x": 63, "y": 90, "pressed": true},
+      {"id": 2, "x": 141, "y": 90, "pressed": true}
+    ]},
+    {"ticks": 7, "contacts": [
+      {"id": 1, "x": 67, "y": 85, "dx": 4, "dy": -5},
+      {"id": 2, "x": 137, "y": 95, "dx": -4, "dy": 5}
+    ]},
+    {"ticks": 7, "contacts": [
+      {"id": 1, "x": 73, "y": 80, "dx": 6, "dy": -5},
+      {"id": 2, "x": 131, "y": 100, "dx": -6, "dy": 5}
+    ]},
+    {"ticks": 7, "contacts": [
+      {"id": 1, "x": 78, "y": 75, "dx": 5, "dy": -5},
+      {"id": 2, "x": 126, "y": 105, "dx": -5, "dy": 5}
+    ]},
+    {"ticks": 14, "contacts": [
+      {"id": 1, "x": 78, "y": 75, "released": true},
+      {"id": 2, "x": 126, "y": 105, "released": true}
+    ]},
+    {"ticks": 17, "contacts": [
+      {"id": 3, "kind": "pen", "x": 149, "y": 90, "pressure": 0.2, "pressed": true}
+    ]},
+    {"ticks": 17, "contacts": [
+      {"id": 3, "kind": "pen", "x": 155, "y": 98, "dx": 6, "dy": 8, "pressure": 0.6}
+    ]},
+    {"ticks": 18, "contacts": [
+      {"id": 3, "kind": "pen", "x": 162, "y": 112, "dx": 7, "dy": 14, "pressure": 0.95}
+    ]},
+    {"contacts": [{"id": 3, "kind": "pen", "x": 162, "y": 112, "released": true}]},
+    {"ticks": 17, "contacts": [{"id": 4, "x": 285, "y": 94, "pressed": true, "released": true}]},
+    {"ticks": 16, "x": 250, "y": 118, "leftPressed": true, "leftReleased": true},
+    {"ticks": 16, "pressed": ["P"]},
+    {"ticks": 92, "pressed": ["Space"]}
+  ]
+}

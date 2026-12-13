@@ -1,0 +1,65 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+// A read is a count, a peek or a removal. The host traverses the linked
+// list under SDL's mutex and remains responsible for event-owned memory.
+copy struct SdlEventQuery(int first, int last, bool buffer, bool take, bool polling);
+copy struct SdlEventRead(bool write, bool cut, bool count, int skipped);
+
+export fn sdl_event_read(SdlEventQuery query, int kind, int pending, int skipped) -> SdlEventRead {
+    if kind < query.first || kind > query.last {
+        return SdlEventRead(false, false, false, skipped);
+    }
+    let cut = query.buffer && query.take;
+    if kind != 0x7f00 {
+        return SdlEventRead(query.buffer, cut, true, skipped);
+    }
+    // SDL_PeepEvents never counts poll boundaries. Internal polling stops
+    // at the latest boundary only. The host supplies the pre-cut count.
+    if !query.polling { return SdlEventRead(query.buffer, cut, false, skipped); }
+    let final = pending <= skipped || pending - skipped <= 1;
+    let next = if cut || skipped >= 65535 { skipped } else { skipped + 1 };
+    return SdlEventRead(query.buffer, cut, final, next);
+}
+
+// Disabled events sit in a sparse 256 by 256 bit table. Absent pages
+// stand for zero bits, so enabling a default event allocates nothing.
+copy struct SdlEventBit(int page, int word, int mask);
+
+export fn sdl_event_bit(int kind) -> SdlEventBit {
+    return SdlEventBit((kind >> 8) & 255, (kind >> 5) & 7, 1 << (kind & 31));
+}
+
+// Each bit selects the corresponding joystick source starting at 0x600.
+// Enabling a gamepad axis/button needs axes, hats and both button edges.
+fn event_dependencies(int kind) -> int {
+    if kind >= 0x650 && kind <= 0x652 { return 0x01d; }
+    return match kind {
+        0x653 { 0x020 }
+        0x654 { 0x040 }
+        0x65a { 0x100 }
+        _ { 0 }
+    };
+}
+
+copy struct SdlEventToggle(int bits, int sources, bool changed, bool flush, bool drag);
+
+export fn sdl_event_toggle(int kind, int bits, bool enabled) -> SdlEventToggle {
+    let mask = sdl_event_bit(kind).mask;
+    if (bits & mask == 0) == enabled {
+        return SdlEventToggle(bits, 0, false, false, false);
+    }
+    let sources = if enabled { event_dependencies(kind) } else { 0 };
+    let drag = kind == 0x1000 || kind == 0x1001;
+    return SdlEventToggle(bits ^ mask, sources, true, !enabled, drag);
+}
+
+// The whole reservation must fit in SDL_EVENT_USER..=SDL_EVENT_LAST.
+// Subtract before adding so an invalid request can never wrap the counter.
+export fn sdl_event_base(int used, int count) -> int {
+    if count == 0 || used >= 0x8000 || count > 0x8000 - used { return 0; }
+    return 0x8000 + used;
+}

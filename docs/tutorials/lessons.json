@@ -1,0 +1,960 @@
+[
+  {
+    "id": "hello",
+    "title": "Your first program",
+    "description": "Every program starts at main. Bind text with let, join the pieces and print one line.",
+    "path": "docs/tutorials/hello.rv",
+    "output": "Hello, RustV\n",
+    "challenge": "Change the name so the program greets Lantern.",
+    "goal": "Hello, Lantern\n"
+  },
+  {
+    "id": "sign",
+    "title": "Build a station sign",
+    "description": "Join two text values with +. Use += to extend a mutable label and keep the earlier copy. Convert the number with int_text.",
+    "path": "docs/tutorials/sign.rv",
+    "output": "Night Line / 3\nNight Line / 3 stops\n",
+    "challenge": "Make the last stop read 1 stop. Keep both versions of the label.",
+    "goal": "Night Line / 1\nNight Line / 1 stop\n"
+  },
+  {
+    "id": "ranges",
+    "title": "Count with a loop",
+    "description": "A half-open range stops before its upper bound. The two dots followed by an equals sign include the last integer.",
+    "path": "docs/tutorials/ranges.rv",
+    "output": "15\n",
+    "challenge": "Extend the range to include all the integers from 1 to 10.",
+    "goal": "55\n"
+  },
+  {
+    "id": "choices",
+    "title": "Choose a branch",
+    "description": "An if expression returns one value. Both branches must produce the same type.",
+    "path": "docs/tutorials/choices.rv",
+    "output": "adult\n",
+    "challenge": "Pass an age under twelve and check the result.",
+    "goal": "child\n"
+  },
+  {
+    "id": "records",
+    "title": "Make a record",
+    "description": "A record groups fields under one type. Assigning an existing record to a new local preserves the original value.",
+    "path": "docs/tutorials/records.rv",
+    "output": "3 km\n5 km\n",
+    "challenge": "Keep the starting distance and change the final distance to 10 km.",
+    "goal": "3 km\n10 km\n"
+  },
+  {
+    "id": "collections",
+    "title": "Work with lists",
+    "description": "A mutable list can grow. Sort a copy, then use a half-open slice to keep the first two entries.",
+    "path": "docs/tutorials/collections.rv",
+    "output": "Ada / Lee\n2\n",
+    "challenge": "Print all three sorted names while keeping the original list unchanged.",
+    "goal": "Ada / Lee / Mina\n2\n"
+  },
+  {
+    "id": "unicode",
+    "title": "Explore Unicode text",
+    "description": "RustV stores text as UTF-8. Each loop iteration gives a byte offset and one Unicode scalar value.",
+    "path": "docs/tutorials/unicode.rv",
+    "output": "0 a\n1 雪\n4\n",
+    "challenge": "Append a question mark to the text and find its byte offset.",
+    "goal": "0 a\n1 雪\n4 ?\n5\n"
+  },
+  {
+    "id": "args",
+    "title": "Read arguments",
+    "description": "Each argument is a native path. An optional value handles a missing argument. The question mark propagates a conversion error.",
+    "path": "docs/tutorials/args.rv",
+    "output": "many\n",
+    "challenge": "Set the first argument to 1. Then try a non-number to see how failure reaches main.",
+    "goal": "one\n",
+    "args": [
+      "3"
+    ]
+  },
+  {
+    "id": "stdin",
+    "title": "Process standard input",
+    "description": "Each read gives a result containing an optional line. End of input ends the loop. Empty lines are present values.",
+    "path": "docs/tutorials/stdin.rv",
+    "output": "2\n",
+    "challenge": "Add another non-empty line to standard input.",
+    "goal": "3\n",
+    "stdin": "tea\n\ncoffee\n"
+  },
+  {
+    "id": "errors",
+    "title": "Handle a failure",
+    "description": "Match on ok and err to handle both paths. The input parser returns an unsigned 64-bit integer on success.",
+    "path": "docs/tutorials/errors.rv",
+    "output": "invalid digit found in string\n",
+    "challenge": "Pass a numeric string whose square is 49.",
+    "goal": "49\n"
+  },
+  {
+    "id": "guest",
+    "title": "Welcome a second player",
+    "description": "Look up the second name in a list. A missing or empty name calls guest_name. Watch the output to see when it runs.",
+    "path": "docs/tutorials/guest.rv",
+    "output": "Making a guest name\nWelcome, Pip!\n",
+    "challenge": "Add \"Sol\" after \"Fern\" in the list. Greet Sol without making a guest name.",
+    "goal": "Welcome, Sol!\n"
+  },
+  {
+    "id": "enums",
+    "title": "Match an enum",
+    "description": "Variants can carry values. Each arm handles a different shape of data.",
+    "path": "docs/tutorials/enums.rv",
+    "output": "42\n",
+    "challenge": "Construct the Waiting variant in main.",
+    "goal": "waiting\n"
+  },
+  {
+    "id": "ordered-sets",
+    "title": "Track unique stations",
+    "description": "Insert each station into a set. The first visit prints its name. A difference finds the stations that never reported.",
+    "path": "docs/tutorials/ordered-sets.rv",
+    "output": "pine\nlake\nmissing 1\nhill\n",
+    "challenge": "Append \"hill\" to the list of visits. Leave the repeated visit to pine in place.",
+    "goal": "pine\nlake\nhill\nmissing 0\n"
+  },
+  {
+    "id": "readings",
+    "title": "Check a reading",
+    "description": "Update a copy of a record. Match a range inside an optional field to accept humidity from zero through one hundred percent.",
+    "path": "docs/tutorials/readings.rv",
+    "output": "no reading\nout of range\n",
+    "challenge": "Change only the second measurement to the largest valid humidity.",
+    "goal": "no reading\nhill\n"
+  },
+  {
+    "id": "station-report",
+    "title": "Report missing stations",
+    "description": "Keep the station names from valid readings and count them by lowercase spelling. Compare the keys with the expected stations.",
+    "path": "examples/station_report.rv",
+    "output": "lake 1\npine 2\nhill missing\n",
+    "challenge": "Give hill one valid reading by replacing its missing value with some(70).",
+    "goal": "hill 1\nlake 1\npine 2\n"
+  },
+  {
+    "id": "podium",
+    "title": "Score the team",
+    "description": "Call one generic function twice. Each rider has a name and a score. The callback decides whether project returns a list of text or a list of numbers.",
+    "path": "docs/tutorials/podium.rv",
+    "output": "Pip / Mai / Sol\nTotal 30\n",
+    "challenge": "Give each rider two bonus points by changing the score callback. Keep the original riders and the sum as they are.",
+    "goal": "Pip / Mai / Sol\nTotal 36\n"
+  },
+  {
+    "id": "bytes",
+    "title": "Encode bytes",
+    "description": "A byte buffer can include zero and non-text values. Hexadecimal represents each byte with two digits.",
+    "path": "docs/tutorials/bytes.rv",
+    "output": "00AF347F\n",
+    "challenge": "Use the lowercase encoder while preserving the round trip.",
+    "goal": "00af347f\n"
+  },
+  {
+    "id": "midnight",
+    "title": "Time a recording across midnight",
+    "description": "A recording starts one second before the end of leap day. Convert 48 kHz audio frames to nanoseconds and find its finish time in UTC.",
+    "path": "docs/tutorials/midnight.rv",
+    "output": "2024-03-01\n00:00:01 UTC\n",
+    "challenge": "Change frames to 48000 so the recording ends exactly at midnight.",
+    "goal": "2024-03-01\n00:00:00 UTC\n"
+  },
+  {
+    "id": "checkpoint",
+    "title": "Save a checkpoint",
+    "description": "Write a seven-byte save file and read it back. The first two bytes mark the file as RV. The score goes high byte first, while the signed offset goes low byte first. Choose Save checkpoint.bin to keep the file.",
+    "path": "docs/tutorials/checkpoint.rv",
+    "output": "52560304d2faff\nLevel 3\nScore 1234\nOffset -6\n",
+    "challenge": "Change the score to 2048. Check that only its two bytes change, from 04d2 to 0800.",
+    "goal": "5256030800faff\nLevel 3\nScore 2048\nOffset -6\n"
+  },
+  {
+    "id": "masks",
+    "title": "Read bit fields",
+    "description": "A mask keeps selected bits. A right shift brings the high four bits into the low four positions.",
+    "path": "docs/tutorials/masks.rv",
+    "output": "11\n4\n",
+    "challenge": "Change only packet so the version is 3 and the flags are 9.",
+    "goal": "3\n9\n"
+  },
+  {
+    "id": "words",
+    "title": "Build a word counter",
+    "description": "Maps keep keys ordered. This complete command-line example counts repeated words and emits a CSV row per entry.",
+    "path": "examples/word_count.rv",
+    "output": "apple,1\npear,2\n",
+    "challenge": "Pass one quoted argument containing the words lime plum lime plum.",
+    "goal": "lime,2\nplum,2\n",
+    "args": [
+      "pear apple pear"
+    ]
+  },
+  {
+    "id": "motion",
+    "title": "Move a point",
+    "description": "Lantern vectors store single-precision coordinates. Scale velocity by elapsed seconds to get displacement.",
+    "path": "examples/movement.rv",
+    "output": "3.0\n2.0\n",
+    "challenge": "Advance the actor by one whole second instead of half a second.",
+    "goal": "6.0\n3.0\n"
+  },
+  {
+    "id": "draw",
+    "title": "Paint with Lantern",
+    "description": "Build a low-resolution skyline with a shared frame. The preview shows the latest canvas. Run the same source with an engine-enabled SDK and capture a snapshot to export an image.",
+    "path": "docs/tutorials/draw.rv",
+    "output": "sunset\n",
+    "challenge": "Change the sun and lit windows to mint using the RGB color 0x79efd6.",
+    "goal": "mint\n",
+    "visual": true
+  },
+  {
+    "id": "loom",
+    "title": "Weave a tile with a callback",
+    "description": "Give Lantern a function that chooses one color for each pixel. Fold the coordinates to make a symmetric tile, then reuse one sprite across the cloth.",
+    "path": "docs/tutorials/loom.rv",
+    "output": "ember\n",
+    "challenge": "Replace ember with lagoon in the call to lantern.pattern. Try changing the rings inside thread to design a new motif.",
+    "goal": "lagoon\n",
+    "visual": true
+  },
+  {
+    "id": "checksum",
+    "title": "Hash in two parts",
+    "description": "A BLAKE3 state remembers every byte it has seen. Keep a prefix and finish it with another chunk. Ask for the first four digest bytes.",
+    "path": "docs/tutorials/checksum.rv",
+    "output": "6437b3ac\n",
+    "challenge": "Read eight digest bytes from the same offset.",
+    "goal": "6437b3ac38465133\n"
+  },
+  {
+    "id": "flags",
+    "title": "Design a CLI",
+    "description": "Give a command a required name and an optional count. Edit the argument field below the editor, or pass --help to inspect the generated usage text.",
+    "path": "docs/tutorials/flags.rv",
+    "output": "Hello Sam\nHello Sam\n",
+    "challenge": "Change the arguments to greet Ada three times. Try --times 3 Ada.",
+    "goal": "Hello Ada\nHello Ada\nHello Ada\n",
+    "args": [
+      "-n2",
+      "Sam"
+    ]
+  },
+  {
+    "id": "captures",
+    "title": "Replace named captures",
+    "description": "Compile a pattern once and use it for several replacements. The fourth argument sets a replacement limit. Zero means every match.",
+    "path": "docs/tutorials/captures.rv",
+    "output": "Review issue 17 and #23\n",
+    "challenge": "Expand both references in the sentence.",
+    "goal": "Review issue 17 and issue 23\n"
+  },
+  {
+    "id": "csv",
+    "title": "Total a CSV column",
+    "description": "A comma inside a quoted field belongs to the field. Parse the table, skip its header and convert each price to an integer.",
+    "path": "docs/tutorials/csv.rv",
+    "output": "Ink, black\nPaper\n9\n",
+    "challenge": "Multiply each price by the count in the last column before adding it.",
+    "goal": "Ink, black\nPaper\n23\n"
+  },
+  {
+    "id": "json",
+    "title": "Read a JSON pointer",
+    "description": "Use a JSON pointer to select a value inside a nested array. A RustV int keeps every bit of a 64-bit identifier, even in a browser.",
+    "path": "docs/tutorials/json.rv",
+    "output": "9007199254740993\n",
+    "challenge": "Select the second identifier by changing the pointer.",
+    "goal": "18446744073709551615\n"
+  },
+  {
+    "id": "config",
+    "title": "Edit TOML in place",
+    "description": "Read an application setting and keep its comment when changing the value. The original document stays available as a separate value.",
+    "path": "examples/toml_query.rv",
+    "output": "demo\n# settings\n[app]\nname = \"Lantern\" # shown in the window\n",
+    "challenge": "Use RustV as the new application name and keep the comment.",
+    "goal": "demo\n# settings\n[app]\nname = \"RustV\" # shown in the window\n"
+  },
+  {
+    "id": "symbol",
+    "title": "Scan your drawing",
+    "description": "Encode a message into a QR code with four blank modules on each edge. Paint it onto a Lantern frame and scan the snapshot to recover the message.",
+    "path": "docs/tutorials/symbol.rv",
+    "output": "Hello, RustV\n",
+    "challenge": "Make a code that reads Meet at noon. Scan it with your camera or check the output tab.",
+    "goal": "Meet at noon\n",
+    "visual": true
+  },
+  {
+    "id": "salt",
+    "title": "Salt Flats",
+    "description": "Compare two desert sunsets. One uses four bytes per pixel. The other travels through a one-byte storage format. Watch what happens to the sky.",
+    "path": "docs/tutorials/salt_flats.rv",
+    "output": "6912\n",
+    "challenge": "In main, change rgb332 to rgb565. How many bytes does the right postcard need now? Compare the bands in the sky.",
+    "goal": "13824\n",
+    "visual": true
+  },
+  {
+    "id": "reef",
+    "title": "Signal Reef",
+    "description": "Two screens read the same video frame. One receiver swaps U and V, the channels that carry color. Watch the fish and the water trade colors.",
+    "path": "docs/tutorials/signal_reef.rv",
+    "output": "SWAPPED\n",
+    "challenge": "Change the receiver format from nv21 to nv12 to lock the two screens together. Try yv12 for a third way to read the same number of bytes.",
+    "goal": "LOCKED\n",
+    "visual": true
+  },
+  {
+    "id": "lightkeeper",
+    "title": "Lightkeeper",
+    "description": "Paint a seaside postcard with RustV-SDL. Each column of the lighthouse beam adds warm light to the sky. The stars stay visible underneath.",
+    "path": "docs/tutorials/lightkeeper.rv",
+    "output": "255\n",
+    "challenge": "In main, pass \"none\" to light to replace the sky inside the beam. Read the new opacity, then try \"blend\" to bring the sky back.",
+    "goal": "96\n",
+    "visual": true
+  },
+  {
+    "id": "guards",
+    "title": "Combine match arms",
+    "description": "Use | for alternatives and if for an extra condition. RustV evaluates the input once. When the condition fails, matching continues with the next arm.",
+    "path": "docs/tutorials/guards.rv",
+    "output": "12\n100\nlarge\nfinished\n",
+    "challenge": "Count jobs with exactly 100 items as large too.",
+    "goal": "12\nlarge\nlarge\nfinished\n"
+  },
+  {
+    "id": "names",
+    "title": "Derive a stable UUID",
+    "description": "A namespace and an exact sequence of bytes determine a version 5 UUID. Change one byte and watch the identifier change. Parse its text form to confirm the round trip.",
+    "path": "docs/tutorials/names.rv",
+    "output": "cfbff0d1-9375-5685-968c-48ce8b15ae17\n",
+    "challenge": "Keep the same UUID, but print it without hyphens using uuid.simple.",
+    "goal": "cfbff0d193755685968c48ce8b15ae17\n"
+  },
+  {
+    "id": "sparse",
+    "title": "Choose how to encode missing fields",
+    "description": "A sparse JSON record leaves out optional fields with no value. Give the field a value to include it in the object.",
+    "path": "docs/tutorials/sparse.rv",
+    "output": "{\"name\":\"Pencil\"}\n",
+    "challenge": "Replace none() with some(12) and check the new object.",
+    "goal": "{\"name\":\"Pencil\",\"count\":12}\n"
+  },
+  {
+    "id": "contrast",
+    "title": "Check color contrast",
+    "description": "Choose a readable foreground for an HTML color. Format the calculated ratio with two digits after the decimal point.",
+    "path": "docs/tutorials/contrast.rv",
+    "output": "#000000\n21.00\n",
+    "challenge": "Use black as the background. The chosen foreground should become white.",
+    "goal": "#ffffff\n21.00\n"
+  },
+  {
+    "id": "swatches",
+    "title": "Compare gradients",
+    "description": "Draw three palettes from the same stops. Each row uses a different interpolation space. The small bars use a readable foreground for their swatch.",
+    "path": "docs/tutorials/swatches.rv",
+    "output": "#32d7b4\n",
+    "challenge": "Change the middle stop to gold and check the new rows.",
+    "goal": "#ffd700\n",
+    "visual": true
+  },
+  {
+    "id": "changes",
+    "title": "Order signed changes",
+    "description": "Sort readings by the size of the change. When two readings tie, the stable comparison preserves their arrival order.",
+    "path": "docs/tutorials/changes.rv",
+    "output": "hill -4\nbay 2\nlake 2\nnet 0\n",
+    "challenge": "Reverse the comparison in earlier. Keep the order of the two tied readings.",
+    "goal": "bay 2\nlake 2\nhill -4\nnet 0\n"
+  },
+  {
+    "id": "csv-columns",
+    "title": "Read a quoted field",
+    "description": "Parse rows as bytes. Decode the place names as UTF-8 after the reader has handled quotes and delimiters.",
+    "path": "docs/tutorials/csv-columns.rv",
+    "output": "Lima, PE\nOslo\n",
+    "challenge": "Print the points column using the same loop.",
+    "goal": "73\n68\n"
+  },
+  {
+    "id": "measurements",
+    "title": "Compare mean and median",
+    "description": "Summarize four observations. Compare how a long delay affects two ways of reporting a typical value.",
+    "path": "docs/tutorials/measurements.rv",
+    "output": "13\n5\n",
+    "challenge": "Replace the 40 ms delay with 8 ms. Compare both values.",
+    "goal": "5\n5\n"
+  },
+  {
+    "id": "docopt",
+    "title": "Turn usage text into a parser",
+    "description": "Declare a repeatable short option and a required name. Pass arguments in the box below and inspect the parsed options.",
+    "path": "docs/tutorials/docopt.rv",
+    "output": "Luna\nLuna\n",
+    "challenge": "Pass -v and Sol as the two arguments. Print the name once.",
+    "goal": "Sol\n",
+    "args": [
+      "-vv",
+      "Luna"
+    ]
+  },
+  {
+    "id": "perspective",
+    "title": "Project a 3D grid",
+    "description": "Project points from a road onto a 320 × 180 frame. Dividing by depth makes parallel lines converge. Moving the eye changes the near edge.",
+    "path": "docs/tutorials/perspective.rv",
+    "output": "178\n",
+    "challenge": "Lower the camera by changing the eye’s y coordinate to 1.0. Find the new row of the closest grid line.",
+    "goal": "130\n",
+    "visual": true
+  },
+  {
+    "id": "route",
+    "title": "Pick the first available route",
+    "description": "Use an else if expression to choose a direction. A successful pattern makes its value available inside that branch. Later branches stay idle.",
+    "path": "docs/tutorials/route.rv",
+    "output": "wait\nright\nride\nwalk\n",
+    "challenge": "Raise the riding threshold to 100. Which route changes?",
+    "goal": "wait\nright\nwalk\nwalk\n"
+  },
+  {
+    "id": "glow",
+    "gallery": {
+      "groups": ["first"],
+      "rank": 7,
+      "title": "Paper Lantern",
+      "topic": "Movement",
+      "line": "Fly a paper lantern with keys, a joystick or your fingertip.",
+      "frame": 42
+    },
+    "title": "Fly a paper lantern",
+    "description": "Move a paper lantern through a night sky. The callback receives a frame, an input snapshot and the position you returned on the previous tick. Follow the speed value from the source to the Console tab.",
+    "path": "docs/tutorials/glow.rv",
+    "output": "80\n",
+    "challenge": "Change speed to 140. Run again and check the Console tab to see the new speed.",
+    "goal": "140\n",
+    "visual": true,
+    "live": true,
+    "controls": "Drag or focus the sky and use the arrows, WASD or a stick."
+  },
+  {
+    "id": "bells",
+    "gallery": {
+      "groups": ["first", "music"],
+      "rank": 6,
+      "title": "Pocket Bells",
+      "topic": "Audio",
+      "line": "Play a little keyboard and see each note light up.",
+      "frame": 0
+    },
+    "title": "Build a pocket instrument",
+    "description": "Four bells share one sound routine. Each new press plays a pitch and a quieter octave. Enable sound in the canvas toolbar, then try the keys or drag across the bells.",
+    "path": "docs/tutorials/bells.rv",
+    "output": "440\n",
+    "challenge": "Set tuning to 330. The four pitch ratios stay the same. Compare the lower notes with the original chord.",
+    "goal": "330\n",
+    "visual": true,
+    "live": true,
+    "controls": "Enable sound, then drag across the bells or use A S D F."
+  },
+  {
+    "id": "flutter",
+    "gallery": {
+      "groups": ["first"],
+      "rank": 5,
+      "title": "Butterfly",
+      "topic": "Animation",
+      "line": "Draw two wing poses and set their rhythm as the butterfly flies.",
+      "frame": 17
+    },
+    "title": "Animate a butterfly",
+    "description": "Draw two wing positions with a tiny palette. Slice the picture into frames once, then let elapsed seconds choose a pose. Each dot in the pattern is transparent.",
+    "path": "docs/tutorials/flutter.rv",
+    "output": "6\n",
+    "challenge": "Slow the wing animation to 4 frames per second. Try changing the first two palette entries to make another species.",
+    "goal": "4\n",
+    "visual": true,
+    "live": true,
+    "controls": "Pause and step through the two wing positions."
+  },
+  {
+    "id": "cove",
+    "gallery": {
+      "groups": ["games"],
+      "rank": 1,
+      "title": "Firefly Cove",
+      "topic": "Game loops",
+      "line": "Find five golden sparks, collect a melody and light the lighthouse.",
+      "frame": 171
+    },
+    "title": "Light up Firefly Cove",
+    "description": "Guide a moth to five golden sparks. Each adds a note to the melody. Return to the striped lighthouse to turn on the beam. The entire game uses one RustV file, from the scenery to the music.",
+    "path": "examples/lantern/firefly_cove.rv",
+    "output": "",
+    "challenge": "Collect every spark and reach the window. Watch for the Lit sign, then try a faster wingbeat or write your own five-note tune.",
+    "goal": "The cove is lit!\n",
+    "visual": true,
+    "live": true,
+    "controls": "Collect 5 sparks, then fly home. Drag or use WASD. Space boosts. Tap or Enter replays.",
+    "replay": "examples/lantern/cove.json"
+  },
+  {
+    "id": "tea",
+    "gallery": {
+      "groups": ["games"],
+      "rank": 0.0078125,
+      "title": "Tea Break",
+      "topic": "Window focus",
+      "line": "Brew three cups for a sleepy cat. The clock waits when you go.",
+      "frame": 45
+    },
+    "title": "Pause the clock in Tea Break",
+    "description": "Start brewing, then stop the diamond in the gold band. Switch tabs in the middle of a cup. The timer waits for you to come back and press a button. Find the pause rules in update.",
+    "path": "docs/tutorials/tea.rv",
+    "output": "",
+    "challenge": "Serve three cups. Try the replay, then change 0.4 to 0.3 in the timer to give yourself a little more time.",
+    "goal": "Tea is served!\n",
+    "visual": true,
+    "live": true,
+    "controls": "Tap, Space or the south button starts and stops a brew. P pauses. Tap or press Space to resume.",
+    "replay": "docs/tutorials/tea.json"
+  },
+  {
+    "id": "aurora",
+    "gallery": {
+      "groups": ["games"],
+      "rank": 0.03125,
+      "title": "Aurora Post",
+      "generator": "aurora_asset.rv",
+      "topic": "Pixel updates",
+      "line": "Piece a mountain sunset back together and send the postcard.",
+      "frame": 0
+    },
+    "title": "Deliver a postcard in Aurora Post",
+    "description": "Swap strips until the cabin, peaks and reflection line up. The picture comes from a BMP drawn in RustV. Open Files to see the original, or read place to see how RustV-SDL changes just two rectangles per turn.",
+    "path": "docs/tutorials/aurora_post.rv",
+    "output": "",
+    "challenge": "Deliver the first postcard in four swaps. Then try a new mix in five, or change the six numbers in order to build your own puzzle.",
+    "goal": "Postcard delivered!\n",
+    "visual": true,
+    "live": true,
+    "controls": "Tap two strips or drag between them. Use Left and Right with Space, or the D-pad and south button. P peeks, Z undoes and N mixes.",
+    "assets": [
+      "post/aurora.bmp"
+    ],
+    "replay": "docs/tutorials/aurora_post.json"
+  },
+  {
+    "id": "pocket",
+    "title": "Draw a tile in Pocket Pixels",
+    "description": "Paint a 16 by 16 fox and try three palettes. A single byte buffer holds the drawing. Read stroke to see how editable bytes and saved copies make undo work.",
+    "path": "docs/tutorials/pocket_pixels.rv",
+    "output": "",
+    "challenge": "Choose Lagoon, keep the original fox and press Export code. The console should show a sprite call with 64 packed bytes. To edit your own drawing, try Clear, drag a line, then undo it.",
+    "goal": "let icon = lantern.indexed_sprite(hex\"14000014190000641a4001a41b9556e41beaabe41baaaae41aaaaaa46a9aa6a96a9aa6a97eabeabd1ff55ff407fd7fd0017ffd40005ff5000005500000000000\", 16, 16, sdl.index_spec(2, \"msb\")?, [0, 0x15364aff, 0x26cbbaff, 0xd5ffd7ff])?;\n",
+    "visual": true,
+    "live": true,
+    "controls": "Drag across the grid or use the arrows and Space. B cycles inks. P changes palettes. Z and Y undo and redo. E prints code in Console. On a gamepad use the D-pad, South to paint and West to switch inks.",
+    "replay": "docs/tutorials/pocket_pixels.json"
+  },
+  {
+    "id": "kingfisher",
+    "gallery": {
+      "groups": ["art"],
+      "rank": 4,
+      "title": "Kingfisher Pond",
+      "topic": "Palettes",
+      "line": "Paint a tiny bird with three palettes and scale it with RustV-SDL.",
+      "frame": 8
+    },
+    "title": "Recolor a kingfisher",
+    "description": "Give one sprite three looks. RustV-SDL picks the nearest RGBA color for each pixel. Resize the tiny drawing once, then let Lantern animate the pond.",
+    "path": "docs/tutorials/kingfisher.rv",
+    "output": "76\n",
+    "challenge": "Change size in paint from 4 to 3. The kingfisher should be 57 pixels wide. Try replacing an ink in the dusk palette.",
+    "goal": "57\n",
+    "visual": true,
+    "live": true,
+    "controls": "Click, tap or press Space to change the palette. Escape closes the pond."
+  },
+  {
+    "id": "loop",
+    "gallery": {
+      "groups": ["music"],
+      "rank": 0.015625,
+      "title": "Loop Lab",
+      "topic": "Audio editing",
+      "line": "Cut a loop from a cassette, watch its waveform and save the sound as a WAV.",
+      "frame": 13
+    },
+    "title": "Cut a sample in Loop Lab",
+    "description": "Enable sound, then press Play. Drag over the numbered beats to hear a new loop. The meters show peak and RMS level. The two orange marks show which samples will go into the file.",
+    "path": "docs/tutorials/loop_lab.rv",
+    "output": "",
+    "challenge": "Choose tape 02, drag from beat 06 back to 05 and press Save WAV. Choose Save loop-2-5-6.wav below the game to download the two beats.",
+    "goal": "loop-2-5-6.wav\n",
+    "visual": true,
+    "live": true,
+    "controls": "Drag across 1–4 beats. Left and Right move the cut, Up and Down resize it. Space plays or stops, N changes tapes and S prepares a WAV. On a gamepad use the D-pad, South, West and North.",
+    "replay": "docs/tutorials/loop_lab.json"
+  },
+  {
+    "id": "garden",
+    "gallery": {
+      "groups": ["music"],
+      "rank": 2,
+      "title": "Moon Garden",
+      "topic": "Music",
+      "line": "Grow a looping tune by planting flowers on an eight-beat grid.",
+      "frame": 24
+    },
+    "title": "Compose in Moon Garden",
+    "description": "Plant a flower on each beat you want to hear. A column can play five notes together. An eight-beat plucked bass loop plays underneath.",
+    "path": "docs/tutorials/garden.rv",
+    "output": "240\n",
+    "challenge": "Set TEMPO to 180 in Tune. Try shifting the flowers one beat against the bass. Replace bell with triangle to change the instrument.",
+    "goal": "180\n",
+    "visual": true,
+    "live": true,
+    "controls": "Enable sound. Tap a cell or use arrows and Enter. Slide the tune with the gold arrows or Q and E. Space pauses, B toggles bass, C clears, R resets."
+  },
+  {
+    "id": "harbor",
+    "title": "Send a sound across the harbor",
+    "description": "Stream the Star Ferry horn in small blocks, then play it once on each side of a stereo file. Choose Save harbor.wav and listen with headphones.",
+    "path": "docs/tutorials/harbor.rv",
+    "assets": ["ferry/horn.wav"],
+    "output": "Left then right\n32000 stereo frames\n",
+    "challenge": "Set reverse to true. Run again and save the new WAV to hear the horn start on the right.",
+    "goal": "Right then left\n32000 stereo frames\n"
+  },
+  {
+    "id": "ferry",
+    "gallery": {
+      "groups": ["art"],
+      "rank": 3,
+      "title": "Star Ferry",
+      "generator": "ferry_assets.rv",
+      "topic": "Project files",
+      "line": "Turn the boat around and give it your own sign or whistle.",
+      "frame": 0
+    },
+    "title": "Take the Star Ferry",
+    "description": "Sail past a waterfront at dusk. Open Files to inspect the boat, whistle and title that travel with this RustV program.",
+    "path": "docs/tutorials/ferry.rv",
+    "output": "150\n",
+    "challenge": "Move the start to 80. Change the ferry’s title by replacing the greeting with your own text.",
+    "goal": "80\n",
+    "visual": true,
+    "live": true,
+    "controls": "Enable sound. Tap, press Space or use the south button to sound the horn and turn around.",
+    "assets": [
+      "ferry/boat.png",
+      "ferry/horn.wav",
+      "ferry/greeting.txt"
+    ]
+  },
+  {
+    "id": "sunskip",
+    "gallery": {
+      "groups": ["games"],
+      "rank": 0,
+      "title": "Sunskip",
+      "topic": "Input mapping",
+      "line": "Steer a flying fish through five hoops, then choose your own jump button.",
+      "frame": 108
+    },
+    "title": "Catch five rings in Sunskip",
+    "description": "Teach a flying fish to leap between islands. Bind a jump to a key, a controller button or a tap. The hint on the water updates when you change your controls.",
+    "path": "examples/lantern/sunskip.rv",
+    "output": "",
+    "challenge": "Jump as the red cue appears to collect five rings. Press R and pick another jump button. Can you finish the course with your new binding?",
+    "goal": "High five!\n",
+    "visual": true,
+    "live": true,
+    "controls": "Jump with Space, the bottom pad button or a tap. Steer with arrows or A/D. R rebinds, R twice resets. P changes the pad labels.",
+    "replay": "examples/lantern/sunskip.json"
+  },
+  {
+    "id": "night",
+    "gallery": {
+      "groups": ["games"],
+      "rank": 0.0625,
+      "title": "Night Line",
+      "topic": "Curves and sprite sheets",
+      "line": "Hop between two cables above the bay and bring five stars aboard.",
+      "frame": 0
+    },
+    "title": "Ride the Night Line",
+    "description": "Two Bézier curves carry a cable car above the city. Follow each curve by distance and switch between them. The glow and the stars share a tiny sprite sheet.",
+    "path": "docs/tutorials/night_line.rv",
+    "output": "",
+    "challenge": "Collect all five stars. Then change the low cable’s control points in main. Both the car and its stars will follow the new curve.",
+    "goal": "All five aboard!\n",
+    "visual": true,
+    "live": true,
+    "controls": "Tap or press Space or the south gamepad button to switch. Up and Down pick a line directly. Ride back for missed stars. R restarts.",
+    "replay": "docs/tutorials/night_line.json"
+  },
+  {
+    "id": "carp",
+    "gallery": {
+      "groups": ["art"],
+      "rank": 0.125,
+      "title": "Sky Carp",
+      "topic": "Textured meshes",
+      "line": "Raise the wind on three flying carp. Switch on the mesh to see how the fabric bends.",
+      "frame": 0
+    },
+    "title": "Make fabric ripple in Sky Carp",
+    "description": "Each streamer starts as a flat sprite. The wave function moves 13 pairs of points and passes the same triangle indices to lantern.draw_mesh each frame.",
+    "path": "docs/tutorials/sky_carp.rv",
+    "output": "",
+    "challenge": "Hold full wind for one second to start the festival. Turn on Mesh, then change the bend in wave and watch the tail.",
+    "goal": "Tailwind!\n",
+    "visual": true,
+    "live": true,
+    "controls": "Drag up or down, use the arrows or the left stick. Tap Mesh or press M. Space or the south gamepad button gives full wind. R resets.",
+    "replay": "docs/tutorials/sky_carp.json"
+  },
+  {
+    "id": "mail",
+    "gallery": {
+      "groups": ["games"],
+      "rank": 0.25,
+      "title": "Air Mail",
+      "topic": "Sprite rotation",
+      "line": "Deliver three letters by plane. Plot a short island route and watch the windmill turn.",
+      "frame": 0
+    },
+    "title": "Deliver letters in Air Mail",
+    "description": "Tap a letter to fly there. The plane points along its path and a windmill spins at a steady rate. Find the two calls to lantern.draw_rotated to see how their angles differ.",
+    "path": "examples/lantern/air_mail.rv",
+    "output": "",
+    "challenge": "Deliver the three letters in any order. Earn EXPRESS by flying under 310 km, then change the rotor speed or swap nearest for linear on the wings.",
+    "goal": "Special delivery!\n",
+    "visual": true,
+    "live": true,
+    "controls": "Tap each letter or steer with the arrows, WASD or a gamepad. Try all three islands. R resets. Tap or press Space to fly again.",
+    "replay": "examples/lantern/air_mail.json"
+  },
+  {
+    "id": "stars",
+    "gallery": {
+      "groups": ["first"],
+      "rank": 1.5,
+      "title": "Star Spiral",
+      "topic": "First sketch",
+      "line": "Spin a trail of tiny stars around your finger. Change one number to give them new points.",
+      "frame": 16
+    },
+    "title": "Spin a star spiral",
+    "description": "Draw with one function. Each star has a radius, an angle and a color. Drag to move their shared center. The clock in event.elapsed keeps them turning.",
+    "path": "docs/tutorials/stars.rv",
+    "output": "5 tips\n",
+    "challenge": "Open Tune, change TIPS from 5 to 7 and choose Apply & run. Then try a negative SPEED.",
+    "goal": "7 tips\n",
+    "visual": true,
+    "live": true,
+    "controls": "Drag anywhere to move the spiral. Let go to center it."
+  },
+  {
+    "id": "stack",
+    "gallery": {
+      "groups": ["games"],
+      "rank": 0.1875,
+      "title": "Pancake Club",
+      "topic": "One-button game",
+      "line": "Drop a pancake onto the plate. Stack five for a pat of butter and a happy breakfast.",
+      "frame": 146
+    },
+    "title": "Serve a stack in Pancake Club",
+    "description": "Time a drop as the pancake glides past the plate. The tween module handles the glide and fall. A hit adds one position to the stack and plays the next note.",
+    "path": "examples/lantern/stack.rv",
+    "output": "",
+    "challenge": "Stack five pancakes. Open Tune and lower GLIDE_SPEED to slow the pancake down, or use Sprites to give the kitten a new coat.",
+    "goal": "Breakfast is served!\n",
+    "visual": true,
+    "live": true,
+    "controls": "Tap, press Space or use the bottom gamepad button to drop. A miss keeps your stack. R starts over. Tap after serving to play again.",
+    "replay": "examples/lantern/stack.json"
+  },
+  {
+    "id": "honey",
+    "gallery": {
+      "groups": ["games"],
+      "rank": 0.75,
+      "title": "Honey Trail",
+      "topic": "Route puzzle",
+      "line": "Trim one bush to guide a bee to its flower. Can you solve all three gardens?",
+      "frame": 44
+    },
+    "title": "Find a shortcut in Honey Trail",
+    "description": "The mint trail shows the bee’s shortest route. Trim one bush to reach the goal in the top right. Picking another bush restores the last one.",
+    "path": "examples/lantern/honey.rv",
+    "output": "",
+    "challenge": "Visit all three flowers. Paint a new bee in Sprites or edit hedge to move a bush in the first garden.",
+    "goal": "Three flowers!\n",
+    "visual": true,
+    "live": true,
+    "controls": "Tap a bush or select with Left and Right and trim with Space. The D-pad and bottom gamepad button work too. After landing, tap or press Space to continue. R resets the garden.",
+    "replay": "examples/lantern/honey.json"
+  },
+  {
+    "id": "peaks",
+    "gallery": {
+      "groups": ["art"],
+      "rank": 0.875,
+      "title": "Pocket Peaks",
+      "topic": "Generative art",
+      "line": "Visit a mountain lake at sunset, dawn and midnight. Every view has a number you can share.",
+      "frame": 54
+    },
+    "title": "Send a postcard from Pocket Peaks",
+    "description": "Each seed draws a different mountain range and campsite. Tap to travel and keep the four digits of your favorite view.",
+    "path": "examples/lantern/peaks.rv",
+    "output": "Postcard 0042\n",
+    "challenge": "From sunset at 0042, tap twice to reach the moon at 0044. Go back one view with Left and press R to return to camp.",
+    "goal": "Postcard 0042\nPostcard 0043\nPostcard 0044\nPostcard 0043\nPostcard 0042\n",
+    "visual": true,
+    "live": true,
+    "controls": "Tap, Space, Right or the bottom gamepad button advances. Left goes back. R returns to the starting seed. Use the D-pad to travel either way. Enter a seed in Command arguments to start there.",
+    "replay": "examples/lantern/peaks.json"
+  },
+  {
+    "id": "parade",
+    "gallery": {
+      "groups": ["art"],
+      "rank": 1.75,
+      "title": "Sky Parade",
+      "topic": "Particles and codes",
+      "line": "Fill a harbor sky with trails of light. Trade four digits per burst to replay a friend's show.",
+      "frame": 4
+    },
+    "title": "Share a light show in Sky Parade",
+    "description": "Each light remembers its position and color in two bytes. Tap the sky to add one. Keep your six favorites on a loop, or change SPARKS and SPEED in Tune.",
+    "path": "examples/lantern/parade.rv",
+    "output": "",
+    "challenge": "Choose New, press Space and choose Code to make a single gold light. Then draw your own show and paste its code into POSTCARD in Tune.",
+    "goal": "80D8\n",
+    "visual": true,
+    "live": true,
+    "controls": "Tap a color, then the sky. Tap the water to hide or show controls. Left and Right pick colors. Space places a light in the center. Z or Backspace undoes. Y redoes. N starts over and P shows the code.",
+    "replay": "examples/lantern/parade.json"
+  },
+  {
+    "id": "jelly",
+    "gallery": {
+      "groups": ["games"],
+      "rank": 0.3125,
+      "title": "Jelly Jam",
+      "topic": "Grids and undo",
+      "line": "Play four notes to bring a choir of jellyfish into harmony. Find a short route through three reefs.",
+      "frame": 12
+    },
+    "title": "Bring a reef into tune in Jelly Jam",
+    "description": "The gold crown leads the choir. Pick a color to change the singers and bring in neighbors of that color. They can join across an edge or along a chain. Diagonal neighbors wait.",
+    "path": "examples/lantern/jelly.rv",
+    "output": "",
+    "challenge": "Unite the first reef in three turns, then finish all three reefs. Try changing VOICE to pluck or giving yourself an extra turn with MOVES.",
+    "goal": "All three reefs!\n",
+    "visual": true,
+    "live": true,
+    "controls": "Tap a jelly, pick a note with Q W A S or use the four gamepad face buttons. Undo and redo with Z and Y or the shoulders. R restarts the reef. After a win, tap or press Space or Start.",
+    "replay": "examples/lantern/jelly.json"
+  },
+  {
+    "id": "terrarium",
+    "gallery": {
+      "groups": ["art"],
+      "rank": 0.35,
+      "title": "Tiny Terrarium",
+      "topic": "Cellular patterns",
+      "line": "Paint a garden of lights. Step forward and back to see how one rule makes flowers pulse.",
+      "frame": 16
+    },
+    "title": "Grow a pattern in Tiny Terrarium",
+    "description": "Orange cells have just sprouted. A new cell grows with exactly three living neighbors. Green cells survive with two or three. The eight neighbors include the diagonals.",
+    "path": "examples/lantern/terrarium.rv",
+    "output": "",
+    "challenge": "Choose Clear, draw just three touching cells in a straight horizontal row near the middle, then choose Step. Step again to see them turn back. Try changing the rule in grow.",
+    "goal": "It blinks!\n",
+    "visual": true,
+    "live": true,
+    "controls": "Tap or drag to plant or erase. Space plays or pauses. N or Right steps once. Z or Left goes back, Y goes forward, R scatters seeds and C clears the garden.",
+    "replay": "examples/lantern/terrarium.json"
+  },
+  {
+    "id": "lily",
+    "gallery": {
+      "groups": ["games"],
+      "rank": 0.375,
+      "title": "Lily Lights",
+      "topic": "Motion and sound",
+      "line": "Hop between lily pads and catch five fireflies. Each light adds a note to your song.",
+      "frame": 24
+    },
+    "title": "Hop across the pond in Lily Lights",
+    "description": "A firefly floats over one of three lily pads. Tap its lane to jump there. The frog lands on the pad even when a single step crosses its surface.",
+    "path": "examples/lantern/lily.rv",
+    "output": "",
+    "challenge": "Collect all five lights. Then use Sprites to paint a new scarf or change the notes in song. Try changing the order of the pads in light.",
+    "goal": "Five lights!\n",
+    "visual": true,
+    "live": true,
+    "controls": "Tap a lane or press A, S or D for left, middle or right. Left, Down and Right work on a keyboard or D-pad. Space or the bottom gamepad button picks the middle. R starts over.",
+    "replay": "examples/lantern/lily.json"
+  },
+  {
+    "id": "lens",
+    "gallery": {
+      "groups": ["games"],
+      "rank": 0.625,
+      "title": "Moon Lens",
+      "topic": "Camera and sprites",
+      "line": "Line up three little moons in your telescope and zoom in to fill a photo album.",
+      "frame": 0
+    },
+    "title": "Take three photos in Moon Lens",
+    "description": "Drag the named moon into the crosshair, then zoom in. The little gold dot points toward the next moon, even if it has slipped out of sight.",
+    "path": "examples/lantern/lens.rv",
+    "output": "",
+    "challenge": "Photograph Amber, Tide and Plum. Then try a closer look by changing MAGNIFY to 3.0 in Tune, or use Sprites to give Plum new craters.",
+    "goal": "Photo of AMBER\nPhoto of TIDE\nPhoto of PLUM\n",
+    "visual": true,
+    "live": true,
+    "controls": "Drag, use the arrows or the D-pad to move the moons. Tap Zoom, press Space or the bottom gamepad button to switch magnification. Pinch and turn with two fingers or zoom with the wheel. R resets the album.",
+    "replay": "examples/lantern/lens.json"
+  },
+  {
+    "id": "rose",
+    "gallery": {
+      "groups": ["art"],
+      "rank": 0.5,
+      "title": "Rose Window",
+      "topic": "Touch and pen",
+      "line": "Turn a stained-glass flower with a fingertip. Pinch to grow it or press a pen to widen its petals.",
+      "frame": 0
+    },
+    "title": "Shape stained glass in Rose Window",
+    "description": "A petal starts as four triangles. Trace a circle to turn the glass. Watch how lantern.contacts reports pressure and lantern.gesture turns two touches into one movement.",
+    "path": "docs/tutorials/rose.rv",
+    "output": "",
+    "challenge": "Choose the blue tint on the right, set twelve petals and start the wheel spinning. Find glass in the source and change the colors.",
+    "goal": "Starlight\n",
+    "visual": true,
+    "live": true,
+    "controls": "Drag the petals, pinch and twist, or use the arrows. Tap the panel or use C for tint, P for petals and Space to spin. R resets.",
+    "replay": "docs/tutorials/rose.json"
+  }
+]

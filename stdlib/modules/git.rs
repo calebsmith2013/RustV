@@ -250,11 +250,19 @@ fn credentials(auth: TransportAuth) -> git2::RemoteCallbacks<'static> {
 }
 
 pub(crate) fn selected_ssh_identity() -> Result<Option<PathBuf>, String> {
-    use std::os::unix::fs::MetadataExt;
     let Some(file) = std::env::var_os("RUSTV_SSH_IDENTITY_FILE") else {return Ok(None)};
     let path = std::fs::canonicalize(file).map_err(|e| format!("cannot open selected SSH identity: {e}"))?;
     let metadata = path.metadata().map_err(|e| e.to_string())?;
-    if !metadata.is_file() || metadata.uid() != rustix::process::geteuid().as_raw() || metadata.mode() & 0o077 != 0 {
+    #[cfg(unix)]
+    let private = {
+        use std::os::unix::fs::MetadataExt;
+        metadata.uid() == rustix::process::geteuid().as_raw() && metadata.mode() & 0o077 == 0
+    };
+    #[cfg(windows)]
+    let private = super::windows_private::owner_only(&path).map_err(|e| e.to_string())?;
+    #[cfg(not(any(unix, windows)))]
+    let private = false;
+    if !metadata.is_file() || !private {
         return Err("the selected SSH identity must be an owner-only regular file".into());
     }
     Ok(Some(path))
@@ -351,7 +359,7 @@ fn clone_repository(
         } else {
             builtin().map_err(|e|e.to_string())?;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os="linux", target_os="macos"))]
         rustix::fs::renameat_with(
             rustix::fs::CWD,
             &checkout,
@@ -360,8 +368,19 @@ fn clone_repository(
             rustix::fs::RenameFlags::NOREPLACE,
         )
         .map_err(|e| e.to_string())?;
-        #[cfg(not(target_os = "linux"))]
-        return Err("atomic checkout publication currently requires Linux".into());
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+            let from:Vec<_>=checkout.as_os_str().encode_wide().chain([0]).collect();
+            let to:Vec<_>=destination.as_os_str().encode_wide().chain([0]).collect();
+            // No REPLACE_EXISTING flag: a concurrent publisher retains its checkout.
+            if unsafe {MoveFileExW(from.as_ptr(),to.as_ptr(),MOVEFILE_WRITE_THROUGH)}==0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+        }
+        #[cfg(not(any(target_os="linux",target_os="macos",windows)))]
+        return Err("atomic checkout publication is unavailable on this target".into());
         Ok(())
     }))
 }

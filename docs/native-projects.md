@@ -1,0 +1,232 @@
+# Porting a Cargo project
+
+Use `rustv1 project` to migrate a Cargo tree incrementally. Each module can
+use ordinary synchronous RustV or the explicit native profile. This workflow
+keeps Cargo dependencies, platform bindings, build scripts and the existing
+test suite available while you move algorithms into portable RustV.
+
+## Import and verify
+
+The SDK's `rustv1` and `rustv-import` executables belong together. The
+following commands assume both are installed and `rustv1` is on your path.
+Choose an input containing the whole workspace. For local dependencies in
+neighboring folders, import each one separately and list it in `RustV.toml`.
+
+```sh
+rustv1 project import original -o port
+rustv1 project verify port
+rustv1 project emit port -o generated
+rustv1 project test port -- --offline --locked
+```
+
+Import translates UTF-8 `.rs` files to editable `.rv` sources. It parses the
+syntax before changing a type, parameter, pattern or call. Each imported
+module must lower back to its input bytes, including comments and line
+endings. A syntax error or ambiguous rewrite stops the import.
+
+Both import and emit require a new output directory. They copy supporting
+files, preserve executable permissions and skip `.git`, `.rustv`, `target`,
+`node_modules` and `__pycache__`. A symlink or a collision between paired
+source names is an error. Check the input for private data before sharing
+an output tree. Use `project emit port -o generated --modules-only` to
+generate just the source modules without copying assets.
+
+`verify` exercises lowering without running Cargo. It checks source syntax
+and conversion, while `check`, `test`, `build` and `run` invoke real Cargo
+commands. As with Cargo itself, use these commands with trusted projects.
+Arguments after the first `--` go to Cargo. The cache is in `port/.rustv/target`.
+To choose a different cache, pass Cargo an absolute `--target-dir`. The
+driver scopes this option to the outer build, so a test that builds another
+project can use that project's own cache.
+The executable launched by `run` sees the original port directory as its
+working directory. By default the emitted sources live in a temporary tree.
+
+## Local dependencies and stable build paths
+
+Suppose `Game/Cargo.toml` imports an adjacent `Renderer` through
+`path = "../Renderer"`. Add this file to `Game/RustV.toml`.
+
+```toml
+[workspace]
+siblings = ["Renderer"]
+```
+
+If the manifest instead uses `path = "renderer_api"`, place the adjacent
+project inside the generated game directory with this mapping.
+
+```toml
+[workspace.mounts]
+renderer_api = "Renderer"
+```
+
+Each name identifies one directory. Use immediate neighbors containing
+`Cargo.toml` and RustV sources. List every required neighbor explicitly.
+The driver does not recursively load their `RustV.toml` files. A mount
+cannot replace a directory already in the project. Symlinks and paths
+containing separators are rejected.
+
+```sh
+rustv1 project stage Game
+rustv1 project check Game -- --offline
+rustv1 project test Game -- --offline --locked
+```
+
+`stage` prints the path to the generated Cargo package. It works without
+configuration too. With `RustV.toml`, each check, test, build or run refreshes
+`Game/.rustv/generated/Game` before starting Cargo. A file containing just
+`[workspace]` enables stable paths for a standalone project. This also lets
+programs use `CARGO_MANIFEST_DIR` to find assets after a build. The generated
+top-level packages each have an explicit Cargo workspace boundary.
+
+Keep `.rustv/` out of version control. Edit source files and assets only in
+the original directories. A successful refresh replaces the generated tree,
+removes stale outputs and preserves timestamps for unchanged files. A failed
+translation leaves the previous snapshot available. A simultaneous build of
+the same project reports a busy workspace. A source `Cargo.lock` always wins.
+If Cargo created a lockfile in the generated tree, the driver keeps it while
+the generated manifest stays unchanged. Copy that lockfile to the source
+project to pin those versions permanently.
+
+For a dependency still written in Rust, leave its path out of the sibling
+and mount lists. A relative dependency outside the staged packages in a
+top-level `Cargo.toml` is resolved against its original directory. This also
+works for target dependencies and workspace dependency tables. Source
+manifests stay unchanged. Cargo runs from the original project so relative
+paths in its `.cargo/config.toml` still refer to local files.
+
+## Show editor locations
+
+Use Cargo's short format for one-based file, line and column locations.
+
+```sh
+rustv1 project check Game -- --offline --message-format=short
+```
+
+For a diagnosed module in the current project, the driver regenerates its
+source map on demand. Native profile positions follow the declarations and
+calls through translation. For an ordinary RustV module, the driver reports
+the innermost matching expression or identifier. If the file has changed
+since the build, the reported location may still refer to the generated
+`.rs` file. The same applies to dependencies outside the current project
+and code without a source location. Set `RUSTV_RAW_ERRORS=1` to see the
+original compiler output. Cargo's human and JSON formats are unchanged.
+
+## Replace a module
+
+Suppose the imported binary is a small game. Replace `src/score.rv` with
+ordinary RustV. The compiler processes each such file independently with
+[`emit-sync`](embedded.md), including its own runtime and types.
+
+```rustv
+fn score(int points) -> int {
+    let mut turns = [points; 2];
+    turns[1] += turns[0];
+    return turns[1];
+}
+```
+
+Keep the Cargo entry point in `src/main.rv`. This file uses the native
+profile, selected by the exact first line `use rust native;`. The
+declaration `mod score;` loads the ordinary module generated above.
+
+```text
+use rust native;
+mod score;
+
+fn read(list<int> values) -> option<int> {
+    values.into_iter().next()
+}
+
+fn main() {
+    let points = unwrap_or(read(list![7]), 0);
+    println!("{}", score::rustv::rv_score(points));
+}
+```
+
+Run `rustv1 project run port -- --offline --quiet` to print `14`.
+Ordinary functions and records appear under `rustv` with an `rv_` prefix.
+Fields have a `p_` prefix. Use `rustv1 project lower port/src/score.rv`
+to inspect an interface. For a single Rust file, run
+`rustv1 project translate original/src/main.rs` to preview its translation.
+
+## Work with borrowed bytes
+
+A synchronous RustV file with a `use native;` import and an explicit
+`export fn` selects the slice backend in a Cargo project. This lets the caller lend a file
+buffer or image to a function without copying it into a RustV collection.
+For example, save this as `src/scan.rv`.
+
+```rustv
+use native;
+
+export fn count_zeros(native.View data) -> int {
+    let mut count = 0;
+    for i in 0..native.length(data) {
+        if native.u8(data, i) == 0 { count += 1; }
+    }
+    return count;
+}
+```
+
+Add `mod scan;` to the native-profile entry point and call
+`scan::rustv::rv_count_zeros(&bytes)`. The generated wrapper accepts a
+`&[u8]` and returns a `u64`. To change a caller's bytes, declare a
+`native.Buffer` argument and pass a mutable slice. Only exported functions
+cross this boundary. You can also generate an individual module with
+`rustv1 emit-sync --slices src/scan.rv -o scan.rs`.
+
+The zero counter also works in a `#![no_std]` crate. The slice backend
+automatically leaves out unused hosted math routines. See the
+[native interface](native.md#call-from-a-safe-rust-host) for the limits.
+
+### Combine borrowed input with text and callbacks
+
+For a Rust caller that needs strings, collections, callbacks or other
+RustV values, use ordinary functions throughout the file. The generated
+module exposes the safe window types under `rustv::native`. This example
+reads one scalar from a borrowed byte slice and returns an owned label.
+
+```rustv
+use native;
+use std text;
+
+fn initial(native.View bytes, fn(int) -> bool accept) -> option<text> {
+    let some(code) = native.utf8_codepoint(bytes, 0) else { return none(); };
+    if !accept(code) { return none(); }
+    let mut out = "";
+    text_push_codepoint(out, code);
+    return some(text.upper(out));
+}
+```
+
+With the source in `src/label.rv`, the native caller can write
+`let input = label::rustv::native::View::Read(name.as_bytes());` and then
+`let key = label::rustv::rv_initial(input, |c| c != 32);`. Wrap mutable
+bytes with `native::Buffer::new(&mut bytes)` inside the generated
+namespace. Numeric windows use the corresponding `F32View`, `F64View`
+or `U32View` and buffer types. Rust checks the lifetime of the original
+slice. A returned window cannot outlive its input.
+
+You can also generate this version with plain `rustv1 emit-sync`.
+Keep functions for C or `--slices` in a separate module with exportable
+signatures. The C interface still accepts its fixed set of value types.
+
+## Native profile
+
+Native functions use type-first parameters and fields wherever supported.
+Type aliases include `int` for `u64`, `text` for `String`, `list<T>` for
+`Vec<T>`, `map<K,V>` for `BTreeMap<K,V>`, `set<T>` for `BTreeSet<T>`,
+`option<T>` for `Option<T>` and `result<T,E>` for `Result<T,E>`.
+Calls include `len(items)`, `push(items, value)`, `some(value)`, `none()`,
+`ok(value)`, `err(error)` and `await_rust(future)`. Macro tokens keep
+their original syntax. Raw identifiers protect names such as `r#len`
+that refer to user functions.
+
+The native profile preserves Rust ownership, borrowing, trait dispatch,
+unsafe blocks, platform conditions and procedural macros. It depends on
+Rust and Cargo. Native modules may require target-specific tools and are
+outside the portable interpreter and Web SDK. Ordinary RustV files use
+their usual value semantics. Move a module at a time, keep its boundary
+small, and compare observable behavior with the original tests. For
+standalone functions in the portable subset, use the
+[function importer](rust-import.md#porting-functions-from-a-larger-module).

@@ -67,6 +67,10 @@ fn sdk_inputs(sdk: &Path) -> io::Result<Hash> {
     for file in root_libs {
         scan(&mut hash, &file)?;
     }
+    let visual = sdk.join("lantern-engine");
+    if visual.try_exists()? {
+        scan(&mut hash, &visual)?;
+    }
     for name in [
         "rustv1",
         "sdk.version",
@@ -98,7 +102,9 @@ pub fn replaceable_output(path: &Path) -> bool {
 }
 
 impl BuildKey {
-    pub fn capture(sources: &[(&Path, String)], output: &Path) -> Option<Self> {
+    pub fn capture(
+        sources: &[(&Path, String)], output: &Path, optimize: bool, assets: &super::assets::Assets,
+    ) -> Option<Self> {
         if env::var_os("RUSTV_FORCE_REBUILD").is_some()
             || env::var_os("RUSTV_INCREMENTAL_DIR").is_some()
         {
@@ -114,6 +120,7 @@ impl BuildKey {
         }
         let mut hash = Sha256::new();
         field(&mut hash, b"RustV bundled build v1");
+        field(&mut hash, &[u8::from(optimize)]);
         stamp(&mut hash, &driver, &fs::metadata("/proc/self/exe").ok()?);
         field(&mut hash, env::current_dir().ok()?.as_os_str().as_bytes());
         field(&mut hash, output.as_os_str().as_bytes());
@@ -157,9 +164,17 @@ impl BuildKey {
             field(&mut hash, name);
             field(&mut hash, v.as_bytes());
         }
+        hash.update((sources.len() as u64).to_le_bytes());
         for (path, source) in sources {
             field(&mut hash, path.as_os_str().as_bytes());
             field(&mut hash, source.as_bytes());
+        }
+        if !assets.is_empty() {
+            field(&mut hash, b"RustV embedded files v1");
+            for (file, data) in assets.inputs() {
+                field(&mut hash, file.as_os_str().as_bytes());
+                field(&mut hash, data);
+            }
         }
         let sdk_hash = sdk_inputs(&sdk).ok()?;
         hash.update(sdk_hash);

@@ -1,0 +1,68 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use std math;
+
+// Enabled paths correspond to SDL_HAVE_BLIT_0, 1, A, N, AUTO. They are
+// supplied by the adapter so a lean build can still use the fallback.
+copy struct SdlTransfer(int source, int target, bool identity, bool same_space,
+                        bool palette, bool colors, bool alpha, int enabled);
+
+fn transfer_indexed(int id) -> bool {
+    let kind = id >> 24;
+    return kind == 0x11 || kind == 0x12 || kind == 0x13 || kind == 0x1c;
+}
+
+fn transfer_integer(int id, bool palette) -> bool {
+    if id >> 28 != 1 { return false; }
+    return !transfer_indexed(id) || (id == 0x13000801 && palette);
+}
+
+// 0 rejects the destination before RLE. 8 reports that no kernel is
+// available after RLE. The other tags select functions in rv_blit.c.
+export fn sdl_blit_route(SdlTransfer job, int flags, int a) -> int {
+    let s = job.source;
+    let d = job.target;
+    let bits = (s >> 8) & 255;
+    let depth = (d >> 8) & 255;
+    if d >> 28 != 1 || depth < 8 { return 0; }
+    if !job.same_space || (s >> 28 == 1 && (s & 255) > 4) || (d & 255) > 4 { return 1; }
+    if job.identity && flags & ~0x1000 == 0 { return 2; }
+    if s & 0xff0f0000 == 0x16070000 || d & 0xff0f0000 == 0x16070000 { return 3; }
+    if transfer_indexed(s) {
+        let feature = if bits < 8 { 1 } else { 2 };
+        if job.enabled & feature != 0 && sdl_index_mode(bits, d & 255, flags, a) != 0 { return 4; }
+    } else if flags & 16 != 0 {
+        if job.enabled & 4 != 0 && sdl_alpha_mode(flags, job.alpha) { return 5; }
+    } else if job.enabled & 8 != 0 && sdl_packed_mode(depth, flags) { return 6; }
+    if job.enabled & 16 != 0 && sdl_generated_mode(s, d, flags) != 0 { return 7; }
+    if transfer_integer(s, job.palette) && transfer_integer(d, job.colors) { return 3; }
+    return 8;
+}
+
+copy struct SdlBlitOrigin(bool valid, i64 offset, i64 skip, int leading);
+
+// SDL rectangles are already clipped. Widen before multiplying so row
+// offsets above two GiB and negative pitches retain their correct sign.
+// Sub-byte crops retain a pixel offset within the first byte of each row.
+export fn sdl_blit_origin(SdlRect rect, int width, int height, i64 pitch,
+                          int bits, int bytes) -> SdlBlitOrigin {
+    let bad = SdlBlitOrigin(false, 0i64, 0i64, 0);
+    if width > 2147483647 || height > 2147483647 || pitch < -2147483648i64 || pitch > 2147483647i64 ||
+       rect.x < 0i64 || rect.y < 0i64 || rect.w < 0i64 || rect.h < 0i64 ||
+       math.i64_bits(rect.x) > width || math.i64_bits(rect.y) > height ||
+       math.i64_bits(rect.w) > width - math.i64_bits(rect.x) ||
+       math.i64_bits(rect.h) > height - math.i64_bits(rect.y) { return bad; }
+    if bits < 8 {
+        if (bits != 1 && bits != 2 && bits != 4) || bytes > 1 { return bad; }
+    } else if bytes == 0 || bytes > 16 || bits > bytes * 8 { return bad; }
+    let skip = pitch - rect.w * math.i64_from_bits(bytes);
+    if skip < -2147483648i64 || skip > 2147483647i64 { return bad; }
+    let x = math.i64_bits(rect.x);
+    let start = if bits < 8 { (x * bits) / 8 } else { x * bytes };
+    let extra = if bits < 8 { x % (8 / bits) } else { 0 };
+    return SdlBlitOrigin(true, rect.y * pitch + math.i64_from_bits(start), skip, extra);
+}

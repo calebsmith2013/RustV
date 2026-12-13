@@ -1,0 +1,12 @@
+{
+    "version": 1,
+    "width": 16,
+    "height": 10,
+    "frames": [
+        {},
+        {"keys": ["W"], "left": true},
+        {"focused": false, "ticks": 2},
+        {"ticks": 2},
+        {"focusLost": true, "focusGained": true, "ticks": 2}
+    ]
+}

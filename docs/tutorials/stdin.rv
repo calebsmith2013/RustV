@@ -1,0 +1,12 @@
+use std io;
+use std text;
+
+fn main() -> result<unit> {
+    let mut count = 0;
+    while let some(line) = io.read_line()? {
+        if text.trim(line) == "" { continue; }
+        count += 1;
+    }
+    print(int_text(count));
+    return ok(());
+}

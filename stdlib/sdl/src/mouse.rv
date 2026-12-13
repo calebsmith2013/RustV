@@ -1,0 +1,107 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use std math;
+
+copy struct SdlPointerState(SdlPoint2 position, SdlPoint2 last, SdlPoint2 accumulated,
+                            SdlPoint2 residual, f64 travel_x, f64 travel_y, bool known);
+copy struct SdlPointerEvent(SdlPointerState state, SdlPoint2 delta, bool send);
+copy struct SdlWheel(SdlPoint2 residual, SdlPoint2 steps, SdlPoint2 amount);
+
+export fn sdl_pointer_inside(SdlPoint2 point, SdlPoint2 size, bool captured) -> bool {
+    return captured || !(point.x < 0.0 || point.y < 0.0 || point.x >= size.x || point.y >= size.y);
+}
+
+fn pointer_whole(f32 x) -> f32 {
+    return if x < 0.0 { math.ceil(x) } else { math.floor(x) };
+}
+
+fn pointer_residual(f32 x, f32 whole) -> f32 {
+    // Like modff, keep the sign of an exact negative step, including at infinity.
+    let sign = math.bits(x) & 0x80000000;
+    if x == whole { return math.from_bits(sign); }
+    return x - whole;
+}
+
+fn pointer_add(SdlPoint2 a, SdlPoint2 b) -> SdlPoint2 {
+    return SdlPoint2(a.x + b.x, a.y + b.y);
+}
+
+fn pointer_integral(SdlPoint2 point) -> SdlPoint2 {
+    return SdlPoint2(pointer_whole(point.x), pointer_whole(point.y));
+}
+
+// Wheel ticks and relative motion accumulate subpixel input independently.
+// Wheel events always report whole steps, even in smooth scrolling mode.
+export fn sdl_wheel(SdlPoint2 residual, SdlPoint2 increment, bool integer) -> SdlWheel {
+    let sum = pointer_add(residual, increment);
+    let steps = pointer_integral(sum);
+    let rest = SdlPoint2(pointer_residual(sum.x, steps.x), pointer_residual(sum.y, steps.y));
+    return SdlWheel(rest, steps, if integer { steps } else { increment });
+}
+
+fn pointer_limit(f32 value, f32 last, i64 start, i64 size) -> f32 {
+    let low = math.narrow(math.real_i64(start));
+    let end = math.narrow(math.real_i64(start + size));
+    let mut pos = value;
+    if pos >= end {
+        // Repeated motion against a boundary must not move a fractional
+        // position on its final pixel backwards.
+        let high = math.narrow(math.real_i64(start + size - 1i64));
+        pos = if high > last { high } else { last };
+    }
+    return if pos < low { low } else { pos };
+}
+
+fn pointer_clip(SdlPoint2 point, SdlPoint2 last, bool clip, SdlRect area) -> SdlPoint2 {
+    if !clip { return point; }
+    return SdlPoint2(pointer_limit(point.x, last.x, area.x, area.w),
+                     pointer_limit(point.y, last.y, area.y, area.h));
+}
+
+export fn sdl_pointer_motion(SdlPointerState state, SdlPoint2 motion, f32 gain, bool relative,
+                             bool integer, bool first_touch, bool clip, SdlRect area) -> SdlPointerEvent {
+    let zero = SdlPoint2(0.0, 0.0);
+    let mut next = state;
+    let mut delta = zero;
+    let mut point = motion;
+    if relative {
+        delta = SdlPoint2(motion.x * gain, motion.y * gain);
+        if integer {
+            let parts = sdl_wheel(state.residual, delta, true);
+            next.residual = parts.residual;
+            delta = parts.steps;
+        }
+        point = pointer_add(state.last, delta);
+    } else if integer {
+        point = pointer_integral(point);
+    }
+    point = pointer_clip(point, state.last, clip, area);
+    if !relative && state.known { delta = SdlPoint2(point.x - state.last.x, point.y - state.last.y); }
+    if state.known && delta.x == 0.0 && delta.y == 0.0 {
+        return SdlPointerEvent(next, delta, false);
+    }
+
+    if first_touch { delta = zero; }
+    next.accumulated = pointer_add(state.accumulated, delta);
+    if relative && state.known {
+        point = pointer_clip(pointer_add(state.position, delta), state.last, clip, area);
+    }
+    next.position = point;
+    next.last = point;
+    next.travel_x = state.travel_x + math.widen(delta.x);
+    next.travel_y = state.travel_y + math.widen(delta.y);
+    next.known = true;
+    return SdlPointerEvent(next, delta, true);
+}
+
+export fn sdl_pointer_clicks(int now, int last, int limit, int count,
+                             f64 dx, f64 dy, i64 radius) -> int {
+    let bound = math.real_i64(radius);
+    if now >= math.wrapping_add(last, limit) || dx > bound || -dx > bound ||
+        dy > bound || -dy > bound { return 1; }
+    return if count < 255 { count + 1 } else { 255 };
+}

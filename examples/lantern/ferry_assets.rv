@@ -1,0 +1,47 @@
+// Run from a fresh folder. This writes boat.png, horn.wav and greeting.txt.
+use lantern;
+use std math;
+use std wav;
+
+fn make_boat() -> result<image> {
+    // 0 outline, 1 ivory, 2 coral, 3 gold, 4 glass, 5 hull, 6 shadow.
+    return lantern.pixel_art([
+        ".............0..............",
+        ".............03333..........",
+        ".............0222...........",
+        ".............0..............",
+        "........00000000000.........",
+        "........02222222220.........",
+        ".........011111110..........",
+        "....00...040044040..........",
+        "....02...040044040..........",
+        "....00...011111110...000000.",
+        ".0000000000000000000011110..",
+        "..01111331111111133111110...",
+        "..0555555555555555555550....",
+        "...06666666666666666660.....",
+        "....000000000000000000......",
+    ], [0x24223c, 0xffedbf, 0xef655b, 0xffb848, 0x5ad2ce, 0x34779c, 0x304369]);
+}
+
+fn whistle() -> result<bytes> {
+    let mut samples = list<f32>();
+    for i in 0..11025 {
+        let t = math.from_int(i) / 22050.0;
+        let envelope = math.min(1.0, math.min(t * 20.0, (0.5 - t) * 6.0));
+        let phase = 2.0 * math.pi() * t;
+        let first = 0.42 * math.sin(phase * 329.63);
+        let upper = 0.22 * math.sin(phase * 493.88);
+        let air = 0.09 * math.sin(phase * 662.0);
+        push(samples, envelope * (first + upper + air));
+    }
+    return wav.encode_pcm16(22050, 1, samples);
+}
+
+fn main() -> result<unit> {
+    let boat = make_boat()?;
+    write_bytes("boat.png", lantern.texture_encode_png(boat));
+    write_bytes("horn.wav", whistle()?);
+    write_bytes("greeting.txt", b"STAR FERRY");
+    return ok(());
+}

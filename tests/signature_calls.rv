@@ -1,0 +1,52 @@
+fn main() {
+    let mut seen = 0;
+    let total = feed(3, |n| { seen += n; return seen; });
+    print(int_text(total));
+    print(int_text(seen));
+    let levels = [8, 3, 5];
+    let flipped = transform(levels, twice,);
+    print(int_text(levels[0]));
+    print(int_text(flipped[0]));
+    print(int_text(again(twice)));
+    print(int_text(build_score(seed, add, 9)));
+    let ordered = arrange(levels, twice);
+    print(int_text(ordered[0]));
+    deliver(show, 42);
+    print(int_text(route(map<text, list<int>>(), pair, seed)));
+}
+fn show(int n) { print(int_text(n)); }
+fn twice(int x) -> int { return 2 * x; }
+fn add(int a, int b) -> int { return a + b; }
+fn seed() -> int { return 33; }
+
+fn pair(map<text, list<int>> values, result<int, text> value) -> int {
+    return 7;
+}
+
+// Helpers in a second source file during bootstrap testing.
+fn pass(int x, mut fn(int) -> int increment) -> int { return increment(x); }
+fn feed(int x, mut fn(int) -> int increment) -> int {
+    return pass(x, increment) + increment(2) + pass(1, increment);
+}
+fn transform(mut list<int> row, fn(int) -> int f,) -> list<int> {
+    for x in 0..list_len(row) { row[x] = f(row[x]); }
+    return row;
+}
+fn apply(fn(int) -> int op, int x) -> int { return op(x); }
+fn again(fn(int) -> int op) -> int {
+    return apply(op, 4) + apply(op, 5);
+}
+fn build_score(fn() -> int start, fn(int, int,) -> int plus, mut int inc) -> int {
+    inc = plus(inc, start());
+    return inc;
+}
+fn arrange(list<int> items, fn(int) -> int key) -> list<int> {
+    return sorted_by(items, key);
+}
+fn deliver(fn(int) -> unit sink, int value) { sink(value); }
+
+fn route(map<text, list<int>> values,
+         fn(map<text, list<int>>, result<int, text>,) -> int select,
+         fn() -> int fallback,) -> int {
+    return select(values, ok(fallback()));
+}

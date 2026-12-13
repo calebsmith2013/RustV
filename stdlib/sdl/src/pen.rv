@@ -1,0 +1,97 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+// SDL stylus input. Operation codes are shared with RV_PenKind in the
+// adapter. Positions are window pixels. A pressure update may produce
+// touch motion even if the tip itself has not moved.
+copy struct SdlPenCommand(int kind, int index, SdlPoint2 position, f32 value,
+                          bool down, bool eraser, bool immediate);
+copy struct SdlPenChange(int flags, SdlPoint2 position, f32 value, bool send,
+                         bool pending, bool enter);
+copy struct SdlPenRoute(SdlPoint2 normalized, int mouse_button, bool move_pointer,
+                        bool touch, bool touch_motion);
+
+export fn sdl_pen_capability(int axis) -> int {
+    // SDL 3.4 only maps pressure through slider to capabilities here.
+    return if axis <= 5 { 1 << axis } else { 0 };
+}
+
+fn pen_flag(int flags, int mask, bool enabled) -> int {
+    return if enabled { flags | mask } else { flags & ~mask };
+}
+
+export fn sdl_pen_change(int flags, SdlPoint2 position, f32 before, bool pending,
+                         SdlPenCommand input) -> SdlPenChange {
+    let mut next = SdlPenChange(flags, position, before, false, pending, false);
+    // 0 tip, 1 axis, 2 motion, 3 barrel button, 4 tablet proximity.
+    if input.kind == 0 {
+        let contact = pen_flag(flags, 1, input.down);
+        next.flags = pen_flag(contact, 0x40000000, input.eraser);
+        next.send = next.flags != flags;
+    } else if input.kind == 1 {
+        next.send = input.index < 7 && before != input.value;
+        if next.send { next.value = input.value; }
+    } else if input.kind == 2 || input.kind == 3 {
+        if input.kind == 3 && (input.index == 0 || input.index > 5) { return next; }
+        // Motion or a button cancels a pending departure. Synthesize a
+        // proximity event before reporting input from a newly seen pen.
+        next.pending = false;
+        if !pending && (flags & 0x80000000) == 0 {
+            next.flags = flags | 0x80000000;
+            next.enter = true;
+        }
+        if input.kind == 2 {
+            next.send = position.x != input.position.x || position.y != input.position.y;
+            if next.send { next.position = input.position; }
+        } else {
+            let updated = pen_flag(next.flags, 1 << input.index, input.down);
+            next.send = updated != next.flags;
+            next.flags = updated;
+        }
+    } else if input.kind == 4 {
+        next.pending = !input.down && !input.immediate;
+        if !next.pending {
+            next.flags = pen_flag(flags, 0x80000000, input.down);
+            next.send = next.flags != flags;
+        }
+    }
+    return next;
+}
+
+export fn sdl_pen_owner(int owner, int pen, bool down) -> int {
+    if down && owner == 0 { return pen; }
+    if !down && owner == pen { return 0; }
+    return owner;
+}
+
+// Only the active pen emits touch input. Hovering can still drive the
+// mouse when no pen is touching. SDL buttons 1 and 2 map to right and
+// middle, followed by the two auxiliary mouse buttons.
+export fn sdl_pen_route(int owner, int pen, SdlPenCommand input, SdlPoint2 position,
+                        SdlPoint2 size, bool mouse_events, bool touch_events) -> SdlPenRoute {
+    let mut route = SdlPenRoute(SdlPoint2(0.0, 0.0), 0, false, false, false);
+    if owner != 0 && owner != pen { return route; }
+    if input.kind == 0 {
+        route.move_pointer = mouse_events && input.down && owner == 0;
+        if route.move_pointer || (mouse_events && !input.down && owner == pen) {
+            route.mouse_button = 1;
+        }
+        route.touch = touch_events;
+    } else if input.kind == 1 {
+        route.touch_motion = touch_events && owner == pen && input.index == 0;
+    } else if input.kind == 2 {
+        route.move_pointer = mouse_events;
+        route.touch_motion = touch_events && owner == pen;
+    } else if input.kind == 3 && mouse_events {
+        if input.index == 1 { route.mouse_button = 3; }
+        if input.index == 2 { route.mouse_button = 2; }
+        if input.index == 3 || input.index == 4 { route.mouse_button = input.index + 1; }
+    }
+    if route.touch || route.touch_motion {
+        route.normalized = SdlPoint2(position.x / size.x, position.y / size.y);
+    }
+    return route;
+}

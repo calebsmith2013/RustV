@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Linear latitude/longitude viewports and separate Web Mercator XYZ tiles.
+// Geographic coordinates are degrees. Pixel coordinates start at top left.
+use std math;
+
+copy struct Point(f64 lat, f64 lon);
+copy struct Pixel(f64 x, f64 y);
+copy struct View(Point center, f64 span_lat);
+copy struct Bounds(f64 south, f64 west, f64 north, f64 east);
+copy struct Tile(int x, int y, int zoom);
+
+// Use the short longitude difference. Near an antipode the usual
+// haversine rounds to 1. Measure the small remaining angle directly.
+fn great_circle(Point start, Point finish, f64 radius) -> option<f64> {
+    if !math.finite64(radius) || radius < 0f64 ||
+       !math.finite64(start.lat) || !math.finite64(start.lon) ||
+       !math.finite64(finish.lat) || !math.finite64(finish.lon) ||
+       math.abs64(start.lat) > 90f64 || math.abs64(finish.lat) > 90f64 {
+        return none();
+    }
+    let mut delta = math.abs64(finish.lon - start.lon);
+    if delta > 360f64 {
+        delta = math.abs64(math.rem_euclid64(finish.lon, 360f64) -
+                           math.rem_euclid64(start.lon, 360f64));
+    }
+    if delta > 180f64 { delta = 360f64 - delta; }
+    let poles = math.abs64(start.lat) == 90f64 || math.abs64(finish.lat) == 90f64;
+    let factor = if poles { 0f64 }
+                 else { math.cos64(math.radians64(start.lat)) * math.cos64(math.radians64(finish.lat)) };
+    let y = math.sin64(math.radians64(finish.lat - start.lat) * 0.5f64);
+    let x = math.sin64(math.radians64(delta) * 0.5f64);
+    let a = y * y + factor * (x * x);
+    let angle = if a > 0.99f64 {
+        let dy = math.sin64(math.radians64(finish.lat + start.lat) * 0.5f64);
+        let dx = math.sin64(math.radians64(180f64 - delta) * 0.5f64);
+        math.pi64() - 2f64 * math.asin64(math.sqrt64(dy * dy + factor * (dx * dx)))
+    } else {
+        2f64 * math.asin64(math.sqrt64(a))
+    };
+    let distance = radius * angle;
+    return if math.finite64(distance) { some(distance) } else { none() };
+}
+
+fn bounds(View view, int width, int height) -> Bounds {
+    let p = view.center;
+    if width == 0 || height == 0 { return Bounds(p.lat, p.lon, p.lat, p.lon); }
+    let horizontal = view.span_lat * math.real(width) / math.real(height) * 0.5f64;
+    let vertical = view.span_lat * 0.5f64;
+    return Bounds(p.lat - vertical, p.lon - horizontal, p.lat + vertical, p.lon + horizontal);
+}
+
+fn project(View view, Point point, int width, int height) -> Pixel {
+    let area = bounds(view, width, height);
+    if area.east == area.west || area.north == area.south { return Pixel(0f64, 0f64); }
+    return Pixel((point.lon - area.west) / (area.east - area.west) * math.real(width),
+                 (area.north - point.lat) / (area.north - area.south) * math.real(height));
+}
+
+fn unproject(View view, Pixel pixel, int width, int height) -> Point {
+    if width == 0 || height == 0 { return view.center; }
+    let area = bounds(view, width, height);
+    return Point(area.north - pixel.y / math.real(height) * (area.north - area.south),
+                 area.west + pixel.x / math.real(width) * (area.east - area.west));
+}
+
+fn pan(View view, Pixel drag, int width, int height) -> View {
+    if width == 0 || height == 0 || !math.finite64(drag.x) || !math.finite64(drag.y) {
+        return view;
+    }
+    let span = view.span_lat * math.real(width) / math.real(height);
+    let center = Point(view.center.lat + drag.y / math.real(height) * view.span_lat,
+                       view.center.lon - drag.x / math.real(width) * span);
+    return View(center, view.span_lat);
+}
+
+fn zoom_at(View view, Pixel anchor, f64 factor, int width, int height) -> View {
+    if width == 0 || height == 0 || !math.finite64(factor) ||
+       !math.finite64(anchor.x) || !math.finite64(anchor.y) { return view; }
+    let before = unproject(view, anchor, width, height);
+    let mut span = view.span_lat * factor;
+    if span < 0.003f64 { span = 0.003f64; }
+    if span > 180f64 { span = 180f64; }
+    let after = unproject(View(view.center, span), anchor, width, height);
+    return View(Point(view.center.lat + (before.lat - after.lat),
+                      view.center.lon + (before.lon - after.lon)), span);
+}
+
+// Web Mercator has a finite north/south extent. Clamp to that extent
+// before computing a logarithm so both poles land on the correct edge.
+fn tile(Point point, int zoom) -> option<Tile> {
+    if zoom > 31 || !math.finite64(point.lat) || !math.finite64(point.lon) { return none(); }
+    let n = 1 << zoom;
+    let mut lat = point.lat;
+    if lat > 85.0511287798066f64 { lat = 85.0511287798066f64; }
+    if lat < -85.0511287798066f64 { lat = -85.0511287798066f64; }
+    let radians = math.radians64(lat);
+    let mercator = math.ln64(math.tan64(radians) + 1f64 / math.cos64(radians));
+    let x = (point.lon + 180f64) / 360f64 * math.real(n);
+    let y = (1f64 - mercator / math.pi64()) / 2f64 * math.real(n);
+    let mut xi = 0;
+    let mut yi = 0;
+    if x >= math.real(n) { xi = n - 1; } else if x > 0f64 { xi = math.floor_int(x)?; }
+    if y >= math.real(n) { yi = n - 1; } else if y > 0f64 { yi = math.floor_int(y)?; }
+    return some(Tile(xi, yi, zoom));
+}
+
+fn tile_bounds(Tile cell) -> option<Bounds> {
+    if cell.zoom > 31 { return none(); }
+    let n = 1 << cell.zoom;
+    if cell.x >= n || cell.y >= n { return none(); }
+    let width = math.real(n);
+    let north = math.pi64() * (1f64 - 2f64 * math.real(cell.y) / width);
+    let south = math.pi64() * (1f64 - 2f64 * math.real(cell.y + 1) / width);
+    return some(Bounds(math.degrees64(math.atan2_64(math.sinh64(south), 1f64)),
+                       math.real(cell.x) / width * 360f64 - 180f64,
+                       math.degrees64(math.atan2_64(math.sinh64(north), 1f64)),
+                       math.real(cell.x + 1) / width * 360f64 - 180f64));
+}

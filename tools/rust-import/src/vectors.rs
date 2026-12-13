@@ -27,7 +27,7 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                     let syn::GenericArgument::Type(ty) = &params.args[0] else {
                         return None;
                     };
-                    Some(rust_type(ty).map(|element| Value {
+                    Some(rust_type(ty, &b.registry.imports).map(|element| Value {
                         code: format!("list<{}>()", element.rv()),
                         ty: Ty::Vec(Box::new(element)),
                     }))
@@ -36,6 +36,24 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
             }
         }
         Expr::Macro(m) if m.attrs.is_empty() && m.mac.path.is_ident("vec") => Some((|| {
+            // Only a top-level semicolon separates the repeated element
+            // from its count. Nested vec! and block tokens stay intact.
+            if m.mac.tokens.clone().into_iter().any(
+                |token| matches!(token, proc_macro2::TokenTree::Punct(p) if p.as_char() == ';'),
+            ) {
+                let repeat = |input: syn::parse::ParseStream<'_>| -> Result<(Expr, Expr)> {
+                    let element = input.parse()?;
+                    input.parse::<Token![;]>()?;
+                    Ok((element, input.parse()?))
+                };
+                let (element, count) = repeat.parse2(m.mac.tokens.clone())?;
+                let value = b.expr(&element)?;
+                let length = b.expected(&count, &Ty::Usize)?;
+                return Ok(Value {
+                    code: format!("[{}; {}]", value.code, length.code),
+                    ty: Ty::Vec(Box::new(value.ty)),
+                });
+            }
             let args =
                 Punctuated::<Expr, Token![,]>::parse_terminated.parse2(m.mac.tokens.clone())?;
             let values = args.iter().map(|a| b.expr(a)).collect::<Result<Vec<_>>>()?;
@@ -60,6 +78,30 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
             })
         })()),
         Expr::MethodCall(m) if m.attrs.is_empty() && m.turbofish.is_none() => {
+            if (m.method == "copied" || m.method == "cloned") && m.args.is_empty() {
+                let read = method(&m.receiver, "first", 0)
+                    .or_else(|| method(&m.receiver, "last", 0))
+                    .or_else(|| method(&m.receiver, "get", 1))?;
+                let list = b.expr(&read.receiver).ok()?;
+                let Ty::Vec(element) = list.ty else {
+                    return None;
+                };
+                return Some((|| {
+                    if m.method == "copied" && !element.copy_scalar() {
+                        return fail(m, "vector copied() requires a scalar element");
+                    }
+                    let code = if read.method == "get" {
+                        let index = b.expected(&read.args[0], &Ty::Usize)?;
+                        format!("list_get({}, {})", list.code, index.code)
+                    } else {
+                        format!("list_{}({})", read.method, list.code)
+                    };
+                    Ok(Value {
+                        code,
+                        ty: Ty::Option(element),
+                    })
+                })());
+            }
             let method = m.method.to_string();
             if method == "to_vec" && m.args.is_empty() {
                 let Expr::Index(i) = &*m.receiver else {
@@ -83,25 +125,22 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                     })
                 })());
             }
-            if !matches!(
-                method.as_str(),
-                "len"
-                    | "is_empty"
-                    | "push"
-                    | "pop"
-                    | "contains"
-                    | "extend"
-                    | "truncate"
-                    | "clear"
-                    | "sort"
-                    | "is_sorted"
-            ) {
-                return None;
-            }
+            let mutates = match method.as_str() {
+                "len" | "is_empty" | "contains" | "is_sorted" => false,
+                "push" | "pop" | "insert" | "remove" | "swap" | "reverse" | "swap_remove"
+                | "split_off" | "extend" | "truncate" | "clear" | "sort" | "sort_unstable"
+                | "dedup" => true,
+                _ => return None,
+            };
             let receiver = b.expr(&m.receiver).ok()?;
             let Ty::Vec(element) = receiver.ty else {
                 return None;
             };
+            if mutates {
+                if let Err(error) = require_mutable_vector(b, m, &element) {
+                    return Some(Err(error));
+                }
+            }
             Some(vector_method(b, m, &method, &receiver.code, element))
         }
         _ => None,
@@ -118,12 +157,13 @@ fn vector_method(
     let (code, ty) = match (method, m.args.len()) {
         ("len", 0) => (format!("list_len({list})"), Ty::Usize),
         ("is_empty", 0) => (format!("(list_len({list}) == 0)"), Ty::Bool),
-        ("sort" | "is_sorted", 0) => {
+        ("sort" | "sort_unstable" | "is_sorted", 0) => {
             if !matches!(
                 *element,
                 Ty::Bool
                     | Ty::Byte
                     | Ty::Usize
+                    | Ty::I64
                     | Ty::Int
                     | Ty::IntLiteral
                     | Ty::Text
@@ -132,12 +172,18 @@ fn vector_method(
             ) {
                 return fail(m, "vector ordering requires integers, booleans or strings");
             }
-            if method == "sort" {
-                require_mutable_vector(b, m, &element)?;
-                (format!("list_sort({list})"), Ty::Unit)
+            let result = if method == "is_sorted" {
+                Ty::Bool
             } else {
-                (format!("list_is_sorted({list})"), Ty::Bool)
+                Ty::Unit
+            };
+            (format!("list_{method}({list})"), result)
+        }
+        ("dedup", 0) => {
+            if !element.comparable() {
+                return fail(m, "vector dedup requires elements that support equality");
             }
+            (format!("list_dedup({list})"), Ty::Unit)
         }
         ("contains", 1) if element.comparable() => {
             let Expr::Reference(item) = &m.args[0] else {
@@ -149,16 +195,35 @@ fn vector_method(
             let value = b.expected(&item.expr, &element)?;
             (format!("list_contains({list}, {})", value.code), Ty::Bool)
         }
-        ("pop", 0) => {
-            require_mutable_vector(b, m, &element)?;
-            (format!("list_pop({list})"), Ty::Option(element))
+        ("pop", 0) => (format!("list_pop({list})"), Ty::Option(element)),
+        ("insert", 2) => {
+            let index = b.expected(&m.args[0], &Ty::Usize)?;
+            let value = b.expected(&m.args[1], &element)?;
+            (
+                format!("list_insert({list}, {}, {})", index.code, value.code),
+                Ty::Unit,
+            )
         }
-        ("clear", 0) => {
-            require_mutable_vector(b, m, &element)?;
-            (format!("list_truncate({list}, 0)"), Ty::Unit)
+        ("remove" | "swap_remove" | "split_off", 1) => {
+            let index = b.expected(&m.args[0], &Ty::Usize)?;
+            let result = if method == "split_off" {
+                Ty::Vec(element)
+            } else {
+                *element
+            };
+            (format!("list_{method}({list}, {})", index.code), result)
         }
+        ("swap", 2) => {
+            let first = b.expected(&m.args[0], &Ty::Usize)?;
+            let second = b.expected(&m.args[1], &Ty::Usize)?;
+            (
+                format!("list_swap({list}, {}, {})", first.code, second.code),
+                Ty::Unit,
+            )
+        }
+        ("reverse", 0) => (format!("list_reverse({list})"), Ty::Unit),
+        ("clear", 0) => (format!("list_truncate({list}, 0)"), Ty::Unit),
         ("push" | "extend" | "truncate", 1) => {
-            require_mutable_vector(b, m, &element)?;
             let (operation, expected) = match method {
                 "extend" => ("list_extend", Ty::Vec(element)),
                 "truncate" => ("list_truncate", Ty::Usize),

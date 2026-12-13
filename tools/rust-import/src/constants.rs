@@ -108,6 +108,19 @@ fn value(item: &syn::ItemConst) -> Result<Value> {
     {
         return fail(item, "unsupported constant declaration");
     }
+    if let Type::Path(ty) = &*item.ty {
+        let kind = match path_name(&ty.path).as_str() {
+            "f32" => Ty::F32,
+            "f64" => Ty::F64,
+            "i64" => Ty::I64,
+            _ => return fail(&item.ty, "expected a supported scalar or string constant"),
+        };
+        let Some(value) = numeric::literal(&item.expr, Some(&kind)) else {
+            return fail(&item.expr, "expected a numeric literal constant");
+        };
+        let code = value?.check(&kind, &item.expr)?;
+        return Ok(Value { code, ty: kind });
+    }
     // A borrowed string literal in a constant has static storage.
     let Type::Reference(r) = &*item.ty else {
         return fail(&item.ty, "expected a string constant");

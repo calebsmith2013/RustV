@@ -38,7 +38,7 @@ fn word_span(bytes source, int start) -> Span {
 
 fn digits_end(bytes source, int start) -> int {
     let mut pos = start;
-    while digit(byte_at(source, pos)) { pos += 1; }
+    while digit(byte_at(source, pos)) || byte_at(source, pos) == 95 { pos += 1; }
     return pos;
 }
 
@@ -49,15 +49,31 @@ fn number_span(bytes source, int start) -> Span {
     if byte_at(source, start) == 48 && (prefix == 98 || prefix == 111 || prefix == 120) {
         return word_span(source, start);
     }
-    let end = digits_end(source, start);
-    if byte_at(source,end)!=46 {return Span(2,end);}
-    if byte_at(source,end+1)==46 {return Span(2,end);}
-    if !digit(byte_at(source,end+1)) {return Span(3,end);}
-    let frac=digits_end(source,end+1);
-    if byte_at(source,frac)==102 && byte_at(source,frac+1)==54 && byte_at(source,frac+2)==52 {
-        return Span(2,frac+3);
+    let mut end = digits_end(source, start);
+    if byte_at(source, end) == 105 && byte_at(source, end + 1) == 54 && byte_at(source, end + 2) == 52 {
+        return Span(2, end + 3);
     }
-    return Span(2,frac);
+    // A single dot starts a fraction. Two dots start a range.
+    if byte_at(source, end) == 46 && byte_at(source, end + 1) != 46 {
+        if !digit(byte_at(source, end + 1)) { return Span(3, end); }
+        end = digits_end(source, end + 1);
+    }
+    // e or E, optional sign and decimal exponent digits.
+    let marker = byte_at(source, end);
+    if marker == 101 || marker == 69 {
+        end += 1;
+        let sign = byte_at(source, end);
+        if sign == 43 || sign == 45 { end += 1; }
+        end = digits_end(source, end);
+    }
+    if byte_at(source, end) == 102 {
+        let tens = byte_at(source, end + 1);
+        let ones = byte_at(source, end + 2);
+        if tens == 51 && ones == 50 || tens == 54 && ones == 52 {
+            end += 3;
+        }
+    }
+    return Span(2, end);
 }
 
 fn comment_span(bytes source, int start) -> Span {
@@ -69,7 +85,9 @@ fn comment_span(bytes source, int start) -> Span {
 }
 
 fn operator_end(int c, int next, int start) -> int {
-    let comparison = c == 60 || c == 61 || c == 62 || c == 33;
+    // In an annotation like list<int>=items the > closes a type. The
+    // expression parser combines it with = when comparing two operands.
+    let comparison = c == 60 || c == 61 || c == 33;
     let arithmetic = c == 43 || c == 45 || c == 42 || c == 47 || c == 37;
     return if (comparison || arithmetic) && next == 61 || (c == 38 || c == 124) && next == c { start + 2 } else { start + 1 };
 }

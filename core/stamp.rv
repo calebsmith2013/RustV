@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Plan one nearest-neighbor sprite copy before accessing any pixel data.
+// The two hosts use this plan to borrow RGBA rows or gather an ARGB tile.
+use native;
+use std math;
+
+copy struct StampRect(f32 x, f32 y, int width, int height);
+copy struct StampPlan(int error, SdlRect crop, SdlRect visible, SdlBlitWindow window, SdlCopy op);
+
+fn stamp_box(StampRect r) -> SdlRect {
+    return SdlRect(math.saturating_i64(math.round(r.x)), math.saturating_i64(math.round(r.y)),
+                   math.i64_from_bits(r.width), math.i64_from_bits(r.height));
+}
+
+fn stamp_valid(StampRect r) -> bool {
+    return math.abs(r.x) <= 16384.0 && math.abs(r.y) <= 16384.0 &&
+           r.width >= 1 && r.width <= 16384 && r.height >= 1 && r.height <= 16384;
+}
+
+fn stamp_error(int code) -> StampPlan {
+    let empty = SdlRect(0i64, 0i64, 0i64, 0i64);
+    return StampPlan(code, empty, empty, SdlBlitWindow(0, 0, 0, 0), SdlCopy(0, 0, 0));
+}
+
+export fn stamp_plan(int sw, int sh, int width, int height, StampRect from, StampRect to,
+                     int rgba, native.View blend, int limit) -> StampPlan {
+    if sw == 0 || sh == 0 || sw > 16384 || sh > 16384 || width == 0 || height == 0 ||
+       width > 16384 || height > 16384 || sw * sh > 67108864 || width * height > 67108864 {
+        return stamp_error(1);
+    }
+    if !stamp_valid(from) || !stamp_valid(to) { return stamp_error(2); }
+    if rgba > 0xffffffff { return stamp_error(3); }
+    let flag = match ink_mode(blend) {
+        0 { 0 }
+        1 { 16 }
+        2 { 64 }
+        4 { 256 }
+        8 { 512 }
+        16 { 32 }
+        32 { 128 }
+        _ { 255 }
+    };
+    if flag == 255 { return stamp_error(4); }
+    let crop = stamp_box(from);
+    if crop.x < 0i64 || crop.y < 0i64 || crop.x + crop.w > math.i64_from_bits(sw) ||
+       crop.y + crop.h > math.i64_from_bits(sh) { return stamp_error(5); }
+    let target = stamp_box(to);
+    let frame = SdlRect(0i64, 0i64, math.i64_from_bits(width), math.i64_from_bits(height));
+    let hit = sdl_rect_intersection(frame, target);
+    if !hit.found { return stamp_error(0); }
+    let visible = hit.value;
+    if math.i64_bits(visible.w * visible.h) > limit { return stamp_error(6); }
+    let window = SdlBlitWindow(to.width, to.height, math.i64_bits(visible.x - target.x),
+                               math.i64_bits(visible.y - target.y));
+    return StampPlan(0, crop, visible, window, SdlCopy(flag | 3, rgba, 0));
+}

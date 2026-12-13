@@ -1,0 +1,36 @@
+// Print one short row, optionally showing offsets and colors.
+use std cli;
+use std io;
+use std terminal;
+use std text;
+
+fn run(cli.Matches options) -> result<unit> {
+    let start = option_unwrap_or(cli.get_int(options, "offset"), 0);
+    let count = option_unwrap_or(cli.get_int(options, "length"), 16);
+    let input = if let some(file) = cli.get_path(options, "file") { io.open(file)? } else { io.stdin() };
+    let offset = io.skip(input, start)?;
+    if count > 256 { return err("at most 256 bytes per row"); }
+    let data = io.read_up_to(input, count)?;
+    let color = terminal.stdout_colors().basic;
+    let prefix = if color { option_unwrap_or(terminal.foreground("cyan"), "") } else { "" };
+    let suffix = if color { terminal.reset_foreground() } else { "" };
+    let mut row = text_join([prefix, text.radix(offset, 16, 8, false)?, suffix], "");
+    for value in data {
+        text_append(row, " ");
+        text_append(row, text.radix(value, 16, 2, true)?);
+    }
+    return io.write_line(row);
+}
+
+fn main() -> result<int> {
+    let length = cli.nonzero(cli.number("length", "n", "N", "Read up to N bytes"));
+    let spec = cli.command("byte-view", "", "Display one row of bytes", [
+        cli.visible_alias(length, "bytes", "c"),
+        cli.number("offset", "s", "N", "Skip N bytes"),
+        cli.operand("file", "FILE", "Read a file instead of stdin")
+    ]);
+    match cli.parse_args(spec) {
+        ok(options) { run(options)?; return ok(0); }
+        err(issue) { return ok(cli.report(issue)); }
+    }
+}

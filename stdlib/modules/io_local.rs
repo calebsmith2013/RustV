@@ -56,7 +56,9 @@ pub fn rv_write_text(value: String) -> TaskFuture<Result<(), String>> {
 
 #[cfg(unix)]
 pub use super::local_socket::*;
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub use super::local_socket_windows::*;
+#[cfg(not(any(unix, windows)))]
 pub use super::local_socket_unavailable::*;
 
 pub fn rv_read_stdin(limit: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
@@ -70,4 +72,8 @@ pub fn rv_read_stdin(limit: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
 pub async fn rv_stdout_terminal() -> bool {
     use std::io::IsTerminal;
     io::stdout().is_terminal()
+}
+pub async fn rv_stderr_terminal() -> bool {
+    use std::io::IsTerminal;
+    std::io::stderr().is_terminal()
 }

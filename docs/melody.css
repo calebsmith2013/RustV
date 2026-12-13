@@ -1,0 +1,93 @@
+/* The piano roll stays dark in both reader themes. Every note also
+   has a keyboard label, an accessible name and a visible held state. */
+#melody-panel {
+    width:min(740px,calc(100% - 24px));max-height:94dvh;margin:auto;padding:16px 22px 0;
+    overflow:auto;overscroll-behavior:contain;font-size:14px;color:var(--ink);
+}
+#melody-panel :is(h2,p) {margin:0}
+#melody-panel :is(header,h2,footer,.melody-controls,.melody-transport,.melody-meter,.melody-tools,.melody-tools>div,label) {
+    display:flex;align-items:center;gap:8px;
+}
+#melody-panel h2 {font-size:22px;letter-spacing:-.025em}
+#melody-panel h2 .icon {color:var(--brand);width:22px;height:22px}
+#melody-panel :is(button,label) {font-size:13px;font-weight:700}
+#melody-panel :is(input:not([type=checkbox]),select) {
+    font:13px/1.4 var(--mono);min-width:0;min-height:34px;padding:5px 8px;
+    border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);
+}
+#melody-panel button:disabled {opacity:.45;cursor:default}
+#melody-panel header {justify-content:space-between;gap:14px}
+#melody-choose {flex:1;max-width:320px}
+#melody-panel .melody-controls {justify-content:space-between;flex-wrap:wrap;gap:8px 16px;margin:12px 0}
+#melody-bpm {width:72px}
+#melody-panel .melody-transport {gap:14px;flex-wrap:wrap}
+#melody-panel .melody-transport input {accent-color:var(--brand)}
+#melody-panel :is(.melody-transport,.melody-tools,.melody-meter) button {
+    display:inline-flex;justify-content:center;align-items:center;min-height:34px;
+    border-radius:6px;padding:5px 10px;gap:5px;color:var(--blue);
+}
+#melody-panel button .icon {width:16px;height:16px}
+#melody-panel :is(.melody-tools,.melody-transport) button:enabled:hover {background:var(--subtle)}
+#melody-panel .melody-transport #melody-play {background:var(--teal);color:var(--raised);min-width:83px}
+#melody-panel .melody-transport #melody-play:hover {filter:brightness(1.12)}
+.melody-instrument {overflow:hidden;color:#e2ecfa;background:#152338;border-radius:12px;padding:4px 7px 7px}
+#melody-panel .melody-meter {font:13px var(--mono);gap:12px}
+#melody-panel .melody-meter button {color:#c7d9f5}
+#melody-panel .melody-meter button:enabled:hover {background:#283955}
+#melody-position {text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#melody-duration {margin-left:auto;color:#9eb3ce;white-space:nowrap}
+#melody-roll {position:relative;overflow-y:auto;height:clamp(196px,40dvh,350px);overscroll-behavior:contain;
+    scrollbar-width:thin;scrollbar-color:#7083a1 #132138;border-radius:6px;scroll-padding-top:30px}
+#melody-roll[inert] {opacity:.45}
+#melody-roll [role=row] {display:grid;grid-template-columns:42px repeat(8,minmax(0,1fr));gap:2px;margin-bottom:2px}
+#melody-roll .beat-labels {position:sticky;top:0;z-index:2;background:#152338}
+#melody-roll :is([role=rowheader],[role=columnheader]) {
+    font:12px var(--mono);display:grid;place-items:center;min-height:21px;background:#d7e3ef;color:#25334b;border-radius:3px;
+}
+#melody-roll .sharp [role=rowheader] {color:#c0cfe3;background:#101a2a}
+#melody-roll .beat-labels :is(span,button) {height:26px;background:#1f304c;color:#c1d7f4}
+#melody-roll .beat-labels .bar {box-shadow:inset 3px 0 #61cfbb}
+#melody-roll [role=gridcell] {height:23px;border-radius:4px;background:#304563;position:relative}
+#melody-roll .sharp [role=gridcell] {background:#22334e}
+#melody-roll [role=gridcell]:nth-child(6) {border-left:2px solid #58728c}
+#melody-roll .cursor {box-shadow:inset 0 0 0 1px #87b8cb}
+#melody-roll .beat-labels .cursor {background:#d6e7fb;color:#14233a}
+#melody-roll [role=gridcell][aria-selected=true] {background:#76e1bf;border-left:none;box-shadow:inset 0 -3px #44b39b}
+#melody-roll [role=gridcell].held {background:#347571;box-shadow:inset 0 0 0 2px #76e1bf}
+#melody-roll .held::before {content:"";width:53%;height:2px;background:#9bffe1;position:absolute;left:0;top:50%}
+#melody-roll [role=gridcell].sounding {box-shadow:inset 0 0 0 2px #ffbc5980}
+#melody-roll .beat-labels .sounding,#melody-roll [role=gridcell][aria-selected=true].sounding {
+    background:#ffd17e;box-shadow:inset 0 -3px #e8a349;color:#14233a;
+}
+#melody-roll button:enabled:hover {filter:brightness(1.28)}
+#melody-roll button:focus-visible {outline:3px solid #fff;outline-offset:-2px;z-index:1}
+#melody-panel .melody-tools {justify-content:space-between;flex-wrap:wrap;margin-top:10px;gap:6px}
+#melody-panel .melody-tools>div {border:1px solid var(--line);border-radius:7px;gap:0}
+#melody-panel .melody-tools button+button {border-left:1px solid var(--line)}
+#melody-panel .melody-line {gap:12px}
+#melody-score {flex:1}
+#melody-panel [aria-invalid=true] {outline:1px solid var(--red)}
+#melody-panel :is(#melody-help,#melody-feedback) {font:13px/1.45 var(--font);color:var(--muted);margin:8px 0}
+#melody-panel #melody-feedback.error {color:var(--red)}
+#melody-panel footer {justify-content:flex-end;padding:12px 0 16px;position:sticky;bottom:0;background:var(--raised);border-top:1px solid var(--line);z-index:3}
+#melody-cancel {margin-right:auto}
+.editor-foot:has(#open-melody:not([hidden])) .editor-shortcut {display:none}
+@media (max-width:640px) {
+    #melody-panel {width:calc(100% - 12px);max-height:97dvh;padding:10px 10px 0}
+    #melody-panel header {gap:6px}
+    #melody-panel h2 {font-size:18px}
+    #melody-panel h2 .icon {display:none}
+    #melody-panel .melody-meter {font-size:11px;gap:5px}
+    #melody-panel .melody-controls {gap:7px;margin:7px 0}
+    #melody-panel .melody-transport {justify-content:space-between;flex:1 0 100%;gap:5px}
+    #melody-panel :is(button,label) {font-size:12px;gap:4px}
+    #melody-panel :is(input:not([type=checkbox]),select) {padding:5px;font-size:12px}
+    #melody-panel .melody-tools {display:grid;grid-template-columns:1fr 1fr}
+    #melody-panel .melody-tools button {flex:1;padding:4px;white-space:nowrap}
+    #melody-panel footer {padding:8px 0;gap:5px}
+    #melody-panel footer .button {min-height:38px;padding:8px 10px}
+    #melody-panel :is(#melody-help,#melody-feedback) {font-size:12px}
+    #melody-roll [role=row] {grid-template-columns:32px repeat(8,minmax(0,1fr))}
+    #melody-roll [role=gridcell] {height:27px}
+    #melody-roll :is([role=rowheader],[role=columnheader]) {font-size:11px}
+}

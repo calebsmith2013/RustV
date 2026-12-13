@@ -1,0 +1,12 @@
+{
+  "version": 1, "width": 320, "height": 180,
+  "frames": [
+    {"ticks": 20},
+    {"ticks": 14, "left": true, "x": 284, "y": 103},
+    {"keys": ["M"]},
+    {"ticks": 32, "keys": ["Up"]},
+    {"pad": {"buttons": ["West"]}},
+    {"ticks": 75, "keys": ["Space"]},
+    {"ticks": 36}
+  ]
+}

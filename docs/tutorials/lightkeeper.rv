@@ -1,0 +1,106 @@
+// Lightkeeper. All colors here use 0xRRGGBBAA, including the last two digits.
+use lantern;
+use std math;
+use std sdl;
+
+fn coast() -> result<image> {
+    let mut sky = sdl.surface(128, 80, 0x142051ff)?;
+    // Lay down overlapping strips. The upper sky keeps its original color.
+    let mut dusk = list<sdl.Rect>();
+    for i in 0..12 {
+        push(dusk, sdl.rect(0.0, math.from_int(4 + 4 * i), 128, 56));
+    }
+    sky = sdl.fill_rects(sky, dusk, 0x130505ff, "add")?;
+    let haze = [sdl.rect(0.0, 40.0, 128, 12), sdl.rect(0.0, 45.0, 128, 7),
+                sdl.rect(0.0, 49.0, 128, 3), sdl.rect(6.0, 38.0, 22, 1),
+                sdl.rect(0.0, 39.0, 51, 1), sdl.rect(103.0, 35.0, 26, 2)];
+    sky = sdl.fill_rects(sky, haze, 0xff801f42, "add")?;
+
+    let mut stars = list<sdl.Point>();
+    let mut seed = 42;
+    for i in 0..45 {
+        let x = sdl.roll(seed, 128)?;
+        let y = sdl.roll(x.state, 35)?;
+        seed = y.state;
+        push(stars, sdl.point(math.from_int(x.value), math.from_int(y.value)));
+    }
+    sky = sdl.draw_points(sky, stars, 0xffebaac0, "blend")?;
+    let moon = [sdl.rect(19.0, 8.0, 5, 11), sdl.rect(17.0, 9.0, 9, 9),
+                sdl.rect(16.0, 11.0, 11, 5)];
+    sky = sdl.fill_rects(sky, moon, 0xffe7b1ff, "none")?;
+
+    let birds = [sdl.point(40.0, 30.0), sdl.point(43.0, 31.0), sdl.point(44.0, 33.0),
+                 sdl.point(45.0, 31.0), sdl.point(49.0, 29.0)];
+    sky = sdl.draw_lines(sky, birds, 0x301d45ff, "none")?;
+    let distant = [sdl.rect(0.0, 47.0, 8, 5), sdl.rect(8.0, 49.0, 4, 3),
+                   sdl.rect(12.0, 51.0, 6, 1), sdl.rect(64.0, 50.0, 9, 2),
+                   sdl.rect(73.0, 48.0, 41, 4), sdl.rect(114.0, 46.0, 14, 6)];
+    sky = sdl.fill_rects(sky, distant, 0x6a4067ff, "none")?;
+    let sea = sdl.fill_rects(sky, [sdl.rect(0.0, 52.0, 128, 28)], 0x1e3c6cff, "none")?;
+    let mut ripples = list<sdl.Rect>();
+    let mut glints = list<sdl.Rect>();
+    for i in 0..76 {
+        let roll = sdl.roll(seed, 128 * 28)?;
+        seed = roll.state;
+        let x = math.from_int(roll.value % 128);
+        let y = math.from_int(52 + roll.value / 128);
+        push(ripples, sdl.rect(x, y, i % 7 + 2, 1));
+        if i < 26 {
+            let shimmer = 14.0 + math.from_int(roll.value % 11);
+            push(glints, sdl.rect(shimmer, 52.0 + math.from_int(i), i % 9 + 1, 1));
+        }
+    }
+    let water = sdl.fill_rects(sea, ripples, 0x337c8b80, "add")?;
+    return sdl.fill_rects(water, glints, 0xff914cba, "blend");
+}
+
+fn light(image sky, text mode) -> result<image> {
+    // Each column widens the beam by a fraction of a pixel.
+    let mut beam = list<sdl.Rect>();
+    for i in 0..91 {
+        let x = math.from_int(i);
+        push(beam, sdl.rect(90.0 - x, 20.0 - x * 0.14, 1, 5 + i / 4));
+    }
+    let glow = sdl.fill_rects(sky, beam, 0xffcb6260, mode)?;
+    let rim = [sdl.point(-1.0, 7.0), sdl.point(90.0, 20.0),
+               sdl.point(90.0, 24.0), sdl.point(-1.0, 34.0)];
+    return sdl.draw_lines(glow, rim, 0xffed8f66, "add");
+}
+
+fn tower(image coast) -> result<image> {
+    let navy = 0x101731ff;
+    let rock = [sdl.rect(44.0, 76.0, 84, 4), sdl.rect(52.0, 73.0, 58, 4),
+                sdl.rect(62.0, 68.0, 70, 12), sdl.rect(72.0, 63.0, 56, 8),
+                sdl.rect(80.0, 57.0, 35, 8), sdl.rect(107.0, 59.0, 19, 8),
+                sdl.rect(104.0, 50.0, 12, 8), sdl.rect(106.0, 48.0, 8, 2),
+                sdl.rect(108.0, 46.0, 4, 3), sdl.rect(113.0, 45.0, 2, 6)];
+    let base = sdl.fill_rects(coast, rock, navy, "none")?;
+    let walls = [sdl.rect(88.0, 26.0, 9, 31), sdl.rect(87.0, 34.0, 11, 23),
+                 sdl.rect(86.0, 43.0, 13, 14), sdl.rect(85.0, 52.0, 15, 5)];
+    let wall = sdl.fill_rects(base, walls, 0xffefc6ff, "none")?;
+    let trim = [sdl.rect(87.0, 34.0, 11, 6), sdl.rect(86.0, 46.0, 13, 6),
+                sdl.rect(87.0, 16.0, 11, 2), sdl.rect(89.0, 14.0, 7, 2)];
+    let red = sdl.fill_rects(wall, trim, 0xf25246ff, "none")?;
+    let shaded = sdl.fill_rects(red, [sdl.rect(94.0, 26.0, 3, 31)], 0x744b87a0, "blend")?;
+    let rails = [sdl.rect(92.0, 10.0, 1, 4), sdl.rect(86.0, 18.0, 13, 1),
+                 sdl.rect(88.0, 19.0, 9, 6), sdl.rect(84.0, 25.0, 17, 2),
+                 sdl.rect(90.0, 29.0, 2, 3), sdl.rect(90.0, 41.0, 2, 3),
+                 sdl.rect(91.0, 52.0, 3, 5)];
+    let dark = sdl.fill_rects(shaded, rails, navy, "none")?;
+    let halo = [sdl.rect(84.0, 17.0, 16, 10), sdl.rect(86.0, 18.0, 12, 8)];
+    let warm = sdl.fill_rects(dark, halo, 0xff8d3929, "add")?;
+    let lamps = [sdl.rect(89.0, 19.0, 4, 6), sdl.rect(94.0, 19.0, 2, 6),
+                 sdl.rect(106.0, 52.0, 2, 3), sdl.rect(110.0, 52.0, 2, 3)];
+    return sdl.fill_rects(warm, lamps, 0xfff38dff, "none");
+}
+
+fn main() -> result<unit> {
+    let sky = coast()?;
+    let lit = light(sky, "add")?;
+    let card = tower(lit)?;
+    let page = lantern.frame(384, 240)?;
+    lantern.blit(page, lantern.sprite(card), 0.0, 0.0, 384, 240)?;
+    // How opaque is the beam over the sea air?
+    print(int_text(image_pixel(lit, 38, 23) & 255));
+    return ok(());
+}

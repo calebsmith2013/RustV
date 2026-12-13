@@ -85,4 +85,21 @@ if __name__=="__main__":
         if args.reference:
             expected=run(args.reference.resolve(),ws,root/"reference",None)
             assert got==expected,(got,expected)
+
+        # The Rust reference selects among equally ranked, byte-identical comments
+        # differently across processes. Check the returned lines and continuation
+        # for each server independently on that corpus.
+        tied = root / "tied"
+        tied.mkdir()
+        fixture(tied, "demo", {"src/route.py": "def routing():\n" + "    # routing table and request forwarding\n" * 200})
+        programs = [(args.binary.resolve(), args.sdk.resolve() if args.sdk else None)]
+        if args.reference:
+            programs.append((args.reference.resolve(), None))
+        for i, (program, sdk) in enumerate(programs):
+            first, second, _ = run(program, tied, root / f"tied-home-{i}", sdk)
+            assert first[0][2:4] == (1, 1) and second
+            spans = [(r[2], r[3]) for r in first + second]
+            assert len(spans) == len(set(spans))
+            for _, _, start, end, text in first[1:] + second:
+                assert 2 <= start == end <= 201 and text.endswith("    # routing table and request forwarding")
     print("Context budgets, continuation, persisted citations and lifecycle events passed.")

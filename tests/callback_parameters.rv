@@ -1,0 +1,77 @@
+use std seq;
+
+fn main() -> result<unit> {
+    let mut cursor = 0;
+    let mut seen = list<int>();
+    let sum = sample_twice(|| {
+        cursor += 1;
+        push(seen, cursor);
+        return cursor;
+    });
+    if sum != 10 || cursor != 4 || seen != [1, 2, 3, 4] || sample_pair(start) != 4 {
+        return err("mutable callbacks share their current position with the caller");
+    }
+    if sample_twice(|| sample_pair(|| { cursor += 1; return cursor; })) != 68 || cursor != 12 {
+        return err("nested mutable capture");
+    }
+    let values = [2, 4, 6];
+    let offset = 3;
+    let selected = update(values, |a, b| a + b + offset, || -> int { return 1; });
+    if selected != [6, 8, 10] || values != [2, 4, 6] {
+        return err("captured values and parameter snapshots");
+    }
+    if update(values, add, start) != [4, 6, 8] ||
+       twice(add_one, 4) != 6 ||
+       forwarded(values, |n| n * offset) != [6, 12, 18] {
+        return err("named and forwarded callbacks");
+    }
+    let mut scores = map<text, int>();
+    put(scores, "row", 7);
+    if lookup(scores, |rows, name| map_get(rows, name)) != some(7) {
+        return err("commas inside generic types");
+    }
+    if choose(4, |n| some(n + 10), || 90) != 14 ||
+       choose(1, |_| none(), || offset) != offset {
+        return err("optional callback result");
+    }
+    return ok(());
+}
+
+fn sample_pair(mut fn() -> int next) -> int {
+    return next() + next();
+}
+
+fn sample_twice(mut fn() -> int next) -> int {
+    return sample_pair(next) + sample_pair(next);
+}
+
+fn start() -> int { return 2; }
+fn add(int a, int b) -> int { return a + b; }
+fn add_one(int a) -> int { return a + 1; }
+
+fn update(mut list<int> values, fn(int, int) -> int combine, fn() -> int seed) -> list<int> {
+    let initial = seed();
+    for i in 0..list_len(values) { values[i] = combine(values[i], initial); }
+    return values;
+}
+
+fn apply(fn(int) -> int step, int value) -> int {
+    return step(value);
+}
+
+fn twice(fn(int) -> int step, int value) -> int {
+    return apply(step, apply(step, value));
+}
+
+fn forwarded(list<int> input, fn(int) -> int transform) -> list<int> {
+    return seq.map(input, transform);
+}
+
+fn lookup(map<text, int> scores, fn(map<text, int>, text,) -> option<int> read) -> option<int> {
+    return read(scores, "row");
+}
+
+fn choose(int n, fn(int) -> option<int> parse, fn() -> int fallback) -> int {
+    if let some(value) = parse(n) { return value; }
+    return fallback();
+}

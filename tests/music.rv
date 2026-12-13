@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std music as m;
+use std math;
+
+fn main() -> result<unit> {
+    for n in 11..=120 {
+        let some(label) = m.name(n) else { return err("spelling"); };
+        if m.key(label) != some(n) { return err(f"key {n}"); }
+    }
+    if m.key("Cb0") != some(11) || m.key("B#8") != some(120) || m.key("A4") != some(69) ||
+        m.key("bb3") != m.key("A#3") || m.name(10) != none() || m.name(~0) != none() {
+        return err("note names");
+    }
+    for bad in ["", "a", "Z4", "C+3", "D##4", "C9", "A-1", "B 4", "é4", "♭", "4C"] {
+        if let some(_) = m.key(bad) { return err(f"accepted {bad}"); }
+    }
+    let some(c) = m.frequency(60) else { return err("middle C"); };
+    if math.abs(c - 261.62555) > 0.001 || m.frequency(69) != some(440.0) ||
+        m.frequency(128) != none() || m.frequency(~0) != none() { return err("frequency"); }
+    if m.chord("C4+E4+G4")? != [60, 64, 67] { return err("triad"); }
+    let tune = "  C4+E4 ~ | . ~\nBb3  ";
+    let notes = m.parse(tune)?;
+    if notes != [m.Step([60, 64], 2), m.Step(list<int>(), 2), m.Step([58], 1)] ||
+        m.format(notes)? != "C4+E4 ~ . ~ A#3" || m.parse(m.format(notes)?)? != notes {
+        return err("score round trip");
+    }
+    if m.beats(notes) != some(5) || m.keys_at(notes, 1) != some([60, 64]) ||
+        m.keys_at(notes, 3) != some(list<int>()) || m.keys_at(notes, 4) != some([58]) ||
+        m.keys_at(notes, 5) != none() || m.keys_at(notes, ~0) != none() { return err("held notes"); }
+    if m.transpose(tune, -2i64)? != "A#3+D4 ~ | . ~ G#3" ||
+        m.transpose("Cb0 B7", 1i64)? != "C0 C8" { return err("shift down and up"); }
+    for bad in ["", " | | ", "~", "| ~ A4", "C4+", "+A4", "C4++D4", "A0+B1+C2+D3+E4+F5+G6", "A4|C4"] {
+        if let ok(_) = m.parse(bad) { return err(f"accepted {bad}"); }
+    }
+    if m.parse("C4 ~ | A9") != err("Beat 3. Expected a pitch such as C4, F#4 or Bb3") {
+        return err("beat location");
+    }
+    for delta in [-9223372036854775808i64, -1i64, 1i64, 9223372036854775807i64] {
+        if let ok(_) = m.transpose("Cb0 B#8", delta) { return err("shifted past range"); }
+    }
+    let rest = m.Step(list<int>(), 1);
+    let long = m.Step([60], ~0);
+    let zero = m.Step([60], 0);
+    let full = m.Step([60, 62, 64, 65, 67, 69, 71], 1);
+    if m.beats([long, rest]) != none() || m.beats([zero]) != none() ||
+        m.keys_at([long, rest], ~0) != some(list<int>()) { return err("duration overflow"); }
+    for score in [list<m.Step>(), [long], [zero], [full], [m.Step([~0], 1)]] {
+        if let ok(_) = m.format(score) { return err("invalid step"); }
+    }
+    print(m.transpose(tune, 7i64)?);
+    ok(())
+}

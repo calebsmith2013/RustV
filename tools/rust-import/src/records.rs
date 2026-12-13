@@ -11,13 +11,13 @@ enum Payload {
 }
 
 impl Payload {
-    fn read(fields: &Fields) -> Result<Self> {
+    fn read(fields: &Fields, imports: &Imports) -> Result<Self> {
         let mut names = BTreeSet::new();
         let mut named = Vec::new();
         let mut tuple = Vec::new();
         for field in fields {
             check_attrs(&field.attrs, false)?;
-            let ty = rust_type(&field.ty)?;
+            let ty = rust_type(&field.ty, imports)?;
             if ty.has_named_ref() {
                 return fail(field, "borrowed named types are unsupported in fields");
             }
@@ -131,15 +131,15 @@ fn plain_type(id: &Ident, attrs: &[Attribute], generics: &Generics) -> Result<()
     check_attrs(attrs, true)
 }
 
-fn read_struct(s: &syn::ItemStruct) -> Result<Definition> {
+fn read_struct(s: &syn::ItemStruct, imports: &Imports) -> Result<Definition> {
     plain_type(&s.ident, &s.attrs, &s.generics)?;
-    match Payload::read(&s.fields)? {
+    match Payload::read(&s.fields, imports)? {
         Payload::Named(fields) => Ok(Definition::Struct(fields)),
         _ => fail(s, "expected a struct with named fields"),
     }
 }
 
-fn read_enum(e: &syn::ItemEnum) -> Result<Definition> {
+fn read_enum(e: &syn::ItemEnum, imports: &Imports) -> Result<Definition> {
     plain_type(&e.ident, &e.attrs, &e.generics)?;
     let mut variants = Vec::new();
     for v in &e.variants {
@@ -151,22 +151,24 @@ fn read_enum(e: &syn::ItemEnum) -> Result<Definition> {
         if variants.iter().any(|(n, _)| n == &id) {
             return fail(v, "duplicate enum variant");
         }
-        variants.push((id, Payload::read(&v.fields)?));
+        variants.push((id, Payload::read(&v.fields, imports)?));
     }
     Ok(Definition::Enum(variants))
 }
 
 pub(super) struct Registry {
+    pub(super) imports: Imports,
     defs: BTreeMap<String, Result<Definition>>,
 }
 
 impl Registry {
     pub(super) fn collect(file: &syn::File) -> Result<Self> {
+        let imports = Imports::collect(file);
         let mut defs = BTreeMap::new();
         for item in &file.items {
             let (id, def) = match item {
-                Item::Struct(s) => (&s.ident, read_struct(s)),
-                Item::Enum(e) => (&e.ident, read_enum(e)),
+                Item::Struct(s) => (&s.ident, read_struct(s, &imports)),
+                Item::Enum(e) => (&e.ident, read_enum(e, &imports)),
                 _ => continue,
             };
             let entry = defs.entry(id.to_string());
@@ -198,7 +200,7 @@ impl Registry {
                 }
             }
         }
-        Ok(Self { defs })
+        Ok(Self { defs, imports })
     }
 
     pub(super) fn type_named(&self, name: &str) -> bool {
@@ -244,8 +246,8 @@ impl Registry {
                 Ty::Named(n) | Ty::NamedRef(n) => {
                     names.insert(n.clone());
                 }
-                Ty::Vec(t) | Ty::Option(t) => visit_ty(t, names),
-                Ty::Result(a, b) => {
+                Ty::Vec(t) | Ty::Set(t) | Ty::Option(t) => visit_ty(t, names),
+                Ty::Map(a, b) | Ty::Result(a, b) => {
                     visit_ty(a, names);
                     visit_ty(b, names);
                 }
@@ -421,7 +423,15 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                 if borrowed
                     && !matches!(
                         ty,
-                        Ty::Bool | Ty::Int | Ty::Byte | Ty::Usize | Ty::StaticText | Ty::Unit
+                        Ty::Bool
+                            | Ty::Int
+                            | Ty::Byte
+                            | Ty::Usize
+                            | Ty::I64
+                            | Ty::F32
+                            | Ty::F64
+                            | Ty::StaticText
+                            | Ty::Unit
                     )
                 {
                     return fail(

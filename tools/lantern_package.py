@@ -1,0 +1,86 @@
+"""Match Lantern SDK notices and sources to the engine that was compiled."""
+import hashlib
+from pathlib import Path
+import re
+import shutil
+import tomllib
+
+GPL = "GPL-3.0-only"
+LICENSE = Path(__file__).resolve().parents[1] / "LICENSE"
+
+
+def source_manifest(tree):
+    """Hash the staged Git export, including any RustV adapters."""
+    if tree.is_symlink() or not tree.is_dir():
+        raise ValueError(f"expected a staged LanternEngine directory: {tree}")
+    lines = []
+    for path in sorted(tree.rglob("*")):
+        name = path.relative_to(tree).as_posix()
+        if path.is_symlink() or any(c in name for c in "\r\n\\"):
+            raise ValueError(f"unexpected LanternEngine source path: {name!r}")
+        if path.is_dir():
+            continue
+        if not path.is_file():
+            raise ValueError(f"expected a regular file: {name}")
+        lines.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {name}\n")
+    return "".join(lines).encode()
+
+
+def metadata(tree, revision):
+    if not re.fullmatch("[a-f0-9]{40}", revision):
+        raise ValueError("expected a full LanternEngine commit ID")
+    manifest = tomllib.loads((tree / "Cargo.toml").read_text())
+    package = manifest["package"]
+    if package["name"] != "lantern_engine":
+        raise ValueError("expected the lantern_engine package")
+    license_id = package.get("license")
+    licensed = license_id == GPL
+    lines = [f"LanternEngine {revision}"]
+    if licensed:
+        lines.extend([f"SPDX-License-Identifier: {GPL}",
+                      "See the matching RustV SDK for engine source and notices."])
+    else:
+        lines.extend([license_id or "See the engine checkout for license terms.",
+                      "Local development build. Keep the engine and compiled games for local testing."])
+    if "rustv" in manifest.get("features", {}):
+        lines.append("The engine was compiled with the rustv feature and this SDK's compiler.")
+    if (tree / "src/rustv_contacts.rs").is_file():
+        lines.append("RustV adds a Linux input observer to the staged engine.")
+    lines.append("The web target adapts engine storage and audio for a worker.")
+    return licensed, ("\n".join(lines) + "\n").encode()
+
+
+def stamp(folder, tree, revision, before):
+    if source_manifest(tree) != before:
+        raise ValueError("LanternEngine sources changed during compilation")
+    licensed, notice = metadata(tree, revision)
+    (folder / "REVISION").write_bytes((revision + "\n").encode())
+    (folder / "NOTICE").write_bytes(notice)
+    (folder / "SOURCES.sha256").write_bytes(before)
+    if licensed:
+        shutil.copyfile(LICENSE, folder / "LICENSE")
+
+
+def verify(folder, tree):
+    if (folder / "SOURCES.sha256").read_bytes() != source_manifest(tree):
+        raise ValueError("LanternEngine sources differ from the build. Rebuild the Lantern SDK.")
+    revision = (folder / "REVISION").read_text().strip()
+    licensed, notice = metadata(tree, revision)
+    if (folder / "NOTICE").read_bytes() != notice:
+        raise ValueError("LanternEngine revision or license differs from the build")
+    if licensed:
+        if (folder / "LICENSE").read_bytes() != LICENSE.read_bytes():
+            raise ValueError("wrong LanternEngine license text")
+    elif (folder / "LICENSE").exists():
+        raise ValueError("unexpected license on a local engine build")
+    return licensed
+
+
+def include_sources(files, folder, tree, name):
+    """Only collect sources for a revision declaring the intended license."""
+    if not verify(folder, tree):
+        return False
+    for path in sorted(tree.rglob("*")):
+        if path.is_file():
+            files[f"sources/{name}/{path.relative_to(tree).as_posix()}"] = path
+    return True

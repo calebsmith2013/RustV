@@ -1,0 +1,15 @@
+enum Event {
+    Waiting,
+    Reading(int),
+}
+
+fn show(Event event) -> text {
+    return match event {
+        Event::Waiting { "waiting" }
+        Event::Reading(value) { int_text(value) }
+    };
+}
+
+fn main() {
+    print(show(Event::Reading(42)));
+}

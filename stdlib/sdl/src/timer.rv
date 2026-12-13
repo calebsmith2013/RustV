@@ -1,0 +1,59 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use std math;
+
+copy struct SdlTickRate(int numerator, int denominator);
+copy struct SdlWait(int nanos, bool tail);
+
+// Reduce once when the performance counter starts. The optional SDL
+// fixed-point build truncates its scale to 32 fractional bits instead.
+export fn sdl_tick_rate(int frequency, bool milliseconds, bool fixed) -> SdlTickRate {
+    if frequency == 0 || frequency > 0xffffffff { return SdlTickRate(0, 1); }
+    let units = if milliseconds { 1000 } else { 1000000000 };
+    if fixed { return SdlTickRate((units << 32) / frequency, 0x100000000); }
+    let mut a = units;
+    let mut b = frequency;
+    while b > 0 {
+        let remainder = a % b;
+        a = b;
+        b = remainder;
+    }
+    return SdlTickRate(units / a, frequency / a);
+}
+
+// A counter can roll over. Scale whole periods and then only the
+// remainder, so a wide intermediate never drops low-order time.
+export fn sdl_ticks(int start, int now, SdlTickRate rate) -> int {
+    let delta = math.wrapping_sub(now, start);
+    let n = rate.numerator;
+    let d = rate.denominator;
+    if d == 1 { return math.wrapping_mul(delta, n); }
+    if d == 0x100000000 {
+        let low = delta & 0xffffffff;
+        let whole = math.wrapping_mul(delta >> 32, n);
+        let part = low * (n >> 32) + ((low * (n & 0xffffffff)) >> 32);
+        return math.wrapping_add(whole, part);
+    }
+    if d == 0 || d > 0xffffffff || n > 1000000000 { return 0; }
+    return math.wrapping_add(math.wrapping_mul(delta / d, n), ((delta % d) * n) / d);
+}
+
+// Keep sleeping for one millisecond while the worst observed sleep
+// fits. Compensate once for its overshoot, then allow short sleeps
+// before the final spin. A zero request means only the spin remains.
+export fn sdl_precise_wait(int remaining, int longest, bool tail) -> SdlWait {
+    let short = 1000000;
+    if tail {
+        if remaining > short { return SdlWait(short, true); }
+        return SdlWait(0, true);
+    }
+    if longest < short { return SdlWait(0, true); }
+    if remaining > longest { return SdlWait(short, false); }
+    let overshoot = longest - short;
+    if remaining > overshoot { return SdlWait(remaining - overshoot, true); }
+    if remaining > short { return SdlWait(short, true); }
+    return SdlWait(0, true);
+}

@@ -27,16 +27,9 @@ def prepare(root, build):
     sources.mkdir(parents=True, exist_ok=True)
     archive = sources / (name + ".crate")
     if not archive.is_file():
-        cache = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "registry/cache"
-        matches = list(cache.glob("*/" + archive.name))
-        if not matches:
-            host, = [line[6:] for line in (build / "toolchain.id").read_text().splitlines() if line.startswith("host: ")]
-            subprocess.run(["cargo", "fetch", "--locked", "--target", host,
-                            "--manifest-path", root / "stdlib/Cargo.toml"], check=True)
-            matches = list(cache.glob("*/" + archive.name))
-        original = next((p for p in matches if digest(p) == package["checksum"]), None)
-        if original is None:
-            raise ValueError(f"missing {name} archive with the SDK's locked SHA-256 in {cache}")
+        original = root / "stdlib/vendor" / archive.name
+        if digest(original) != package["checksum"]:
+            raise ValueError(f"{original} differs from the locked checksum")
         with tempfile.NamedTemporaryFile(dir=sources, delete=False) as output, original.open("rb") as source:
             shutil.copyfileobj(source, output)
         os.replace(output.name, archive)

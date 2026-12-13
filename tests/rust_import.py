@@ -48,17 +48,19 @@ def compare(importer, compiler, upstream=None):
     program = FIXTURE.read_text() + """
 fn in_range(n: u64) -> bool { !(n < 2 || n >= 0xff_ffu64) }
 fn literal() -> &'static str { r#"quotes " and slash \\"# }
+fn control() -> &'static str { "\\0\\x1b\\u{85}\\u{1f980}" }
 fn main() {
 """ + "\n".join(printed) + """
     println!("{}", in_range(3));
     println!("{}", in_range(65535));
     println!("{}", 0xffff_ffff_ffff_ffffu64);
     println!("{}", literal());
+    println!("{}", control());
     println!("done");
 }
 """
     expected = "\n".join([*cases.values(), "true", "false", str(2**64 - 1),
-                          'quotes " and slash \\', "done", ""]).encode()
+                          'quotes " and slash \\', "\0\x1b\u0085🦀", "done", ""]).encode()
     with tempfile.TemporaryDirectory(prefix="rustv-import-") as tmp:
         work = Path(tmp)
         rust = work / "program.rs"
@@ -89,7 +91,7 @@ fn main() {
             source.read_text(),
             '#![cfg(test)]\nfn main() {}',
             'fn ok() -> bool { true }\n#[cfg(test)] fn wrong() -> bool { false }',
-            'fn bad() -> i64 { -1 }',
+            'fn bad() -> i32 { -1 }',
             'fn bad(s: &str) -> &\'static str { s }',
             'fn bad(s: &str) -> bool { s.is_ascii() }',
             'fn bad(n: u64) -> u64 { !n }',
@@ -106,7 +108,7 @@ fn main() {
             'fn bad() -> bool { true; }',
             'fn bad() -> bool { true == "x" }',
             'fn main() { println!("{:x}", 42); }',
-            'fn bad() -> &\'static str { "\\0" }',
+            'fn bad() -> &\'static str { "unrecognized"suffix }',
             'fn main() { println!("before"); todo!(); }',
             'fn main() { loop {} }',
             'fn broken( {',

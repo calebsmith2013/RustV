@@ -1,0 +1,16 @@
+use host;
+use lantern;
+
+copy struct Body(lantern.Vec3 position, lantern.Vec3 velocity);
+
+fn step(Body body, f32 dt) -> Body {
+    let delta = lantern.scale3(body.velocity, dt);
+    return Body(lantern.add3(body.position, delta), body.velocity);
+}
+
+fn main() -> result<unit> {
+    let actor = Body(lantern.Vec3(1.0, 5.0, 0.0), lantern.Vec3(4.0, 0.0, 0.0));
+    let next = step(actor, host.delta());
+    print(f32_text(next.position.x));
+    return ok(());
+}

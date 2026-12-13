@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std parquet;
+
+fn main() -> result<unit> {
+    let file = path("build/browser-page.parquet");
+    let fields = [parquet.utf8("name", false), parquet.int64("value", true)];
+    parquet.write(file, fields, [
+        "{\"name\":\"ice\\nfield\",\"value\":1}",
+        "{\"name\":\"雪\",\"value\":null}",
+        "{\"name\":\"three\",\"value\":3}"
+    ])?;
+    let info: parquet.FileInfo = parquet.inspect(file)?;
+    if info.rows != 3 || list_len(info.groups) != 1 || info.groups[0].rows != 3 ||
+       info.groups[0].start != 0 || info.columns[1].name != "value" ||
+       !info.columns[1].nullable || info.columns[0].nullable { return err("metadata"); }
+    let first: parquet.Page = parquet.read_page(file, 0, 2, ["value"])?;
+    if first.offset != 0 || first.total != 3 || first.previous != none() ||
+       first.next != some(2) || first.rows != ["{\"value\":1}", "{\"value\":null}"] {
+        return err("projection or nulls");
+    }
+    let last = parquet.read_page(file, 2, 2, list<text>())?;
+    if last.next != none() || last.previous != some(0) || list_len(last.rows) != 1 ||
+       !text_contains(last.rows[0], "three") { return err("partial last page"); }
+    let beyond = parquet.read_page(file, ~0, ~0, list<text>())?;
+    if beyond.offset != 3 || list_len(beyond.rows) != 0 { return err("clamped offset"); }
+    let all = parquet.read_page(file, 0, ~0, ["name"])?;
+    if list_len(all.rows) != 3 || !text_contains(all.rows[0], "ice\\nfield") ||
+       !text_contains(all.rows[1], "雪") { return err("UTF-8 or line breaks"); }
+    if let ok(page) = parquet.read_page(file, 0, 0, ["name"]) { return err("empty request"); }
+    if let ok(page) = parquet.read_page(file, 0, 1, ["name", "name"]) { return err("duplicate name"); }
+    if let ok(page) = parquet.read_page(file, 8, 1, ["other"]) { return err("unknown name"); }
+    return ok(());
+}

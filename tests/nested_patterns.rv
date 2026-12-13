@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct Row(text label, option<int> points, bool active);
+enum Action { Add(Row), Update { Row row, text source }, Pair(text, text), Skip }
+enum Empty { Fields {}, Tuple(), Unit }
+
+fn empty_label(Empty shape) -> text {
+    return match shape {
+        Empty::Fields::{} { "fields" }
+        Empty::Tuple() { "tuple" }
+        Empty::Unit { "unit" }
+    };
+}
+
+fn read(Row value) -> result<option<Row>> {
+    print("read");
+    return ok(some(value));
+}
+
+fn grade(result<option<Row>> entry) -> text {
+    return match entry {
+        ok(some(Row::{active: false, ..})) { "paused" }
+        ok(some(Row::{points: some(0..10), ..})) { "small" }
+        ok(some(Row::{label, points: some(n), ..})) if n >= 10 { label }
+        ok(some(_)) | ok(none()) { "missing" }
+        err("offline") | err("timeout") { "retry" }
+        err(reason) { reason }
+    };
+}
+
+fn describe(Action action) -> text {
+    return match action {
+        Action::Add(Row::{label, ..}) | Action::Update::{row: Row::{label, ..}, source: "test"} { label }
+        Action::Pair("left", value) | Action::Pair(value, "right") { value }
+        _ { "skip" }
+    };
+}
+
+fn selected(Action action) -> text {
+    let Action::Pair(name, "right") = action else { return "other"; };
+    return name;
+}
+
+fn prefer(text value) -> bool {
+    print(value);
+    return value == "left";
+}
+
+fn retry(Action action) -> text {
+    return match action {
+        Action::Pair("left", value) | Action::Pair(value, "right") if prefer(value) { value }
+        _ { "other" }
+    };
+}
+
+fn second(Action action) -> text {
+    return match action {
+        Action::Pair(item, _) | Action::Pair(_, item) if item == "second" { item }
+        _ { "other" }
+    };
+}
+
+fn half(int n) -> int {
+    // Deliberately list the upper interval first.
+    return match n {
+        0x8000_0000_0000_0000..=0xffff_ffff_ffff_ffff { 1 }
+        0..0x8000_0000_0000_0000 { 0 }
+    };
+}
+
+fn sign(option<i64> value) -> text {
+    return match value {
+        some(-9223372036854775808i64..0i64) { "negative" }
+        some(1i64..=9223372036854775807i64) { "positive" }
+        some(0i64) { "zero" }
+        none() { "missing" }
+    };
+}
+
+fn check_header(text tag, int count) -> bool {
+    let "rows" = tag else { return false; };
+    let 1..=4 = count else { return false; };
+    let true = count != 3 else { return false; };
+    return true;
+}
+
+fn wait(text name, text value) -> text {
+    print(name);
+    return value;
+}
+
+fn original(Row row) -> Row {
+    print("base");
+    return row;
+}
+
+fn main() -> result<unit> {
+    if empty_label(Empty::Fields::{}) != "fields" || empty_label(Empty::Tuple()) != "tuple" ||
+       empty_label(Empty::Unit) != "unit" { return err("empty variant shapes"); }
+    let label = "雪";
+    let points = some(10);
+    let row = Row::{label, points, active: true};
+    let Row::{points: saved, active, ..} = row;
+    let changed = Row::{label: wait("label", "blue"), ..original(row)};
+    if !active || saved != some(10) || row.label != "雪" || changed.label != "blue" ||
+       changed.points != points || !changed.active { return err("fields"); }
+    if grade(read(row)) != "雪" || grade(ok(some(Row::{points: some(9), ..row}))) != "small" ||
+       grade(ok(some(Row::{active: false, ..row}))) != "paused" || grade(ok(none())) != "missing" ||
+       grade(err("timeout")) != "retry" || grade(err("custom")) != "custom" { return err("classify"); }
+    if describe(Action::Add(row)) != "雪" || describe(Action::Update::{row, source: "test"}) != "雪" ||
+       describe(Action::Update::{source: "ignore", row}) != "skip" { return err("alternative fields"); }
+    let action = Action::Pair("a", "right");
+    if describe(action) != "a" || selected(action) != "a" || selected(Action::Pair("a", "b")) != "other" {
+        return err("text payloads");
+    }
+    let ok(some(Row::{label: "雪", points: some(n), ..})) = read(row) else { return err("let"); };
+    if n != 10 { return err("payload"); }
+    let answer = if let ok(some(Row::{label: "青", ..})) = read(row) { 0 }
+        else if let some(10..=20) = saved { 42 } else { 1 };
+    if answer != 42 { return err("if let"); }
+    if let "雪" = row.label { print("snow"); }
+    let mut stack = [some("stop"), some("go"), some("go")];
+    let mut steps = 0;
+    while let some(some("go")) = list_pop(stack) { steps += 1; }
+    if steps != 2 || list_len(stack) != 0 { return err("while let"); }
+    let category = match -2i64 {
+        -0x8i64..=-3i64 { "low" }
+        -2i64..0i64 { "negative" }
+        _ { "other" }
+    };
+    if category != "negative" { return err("signed ranges"); }
+    if !check_header("rows", 4) || check_header("unknown", 1) ||
+       check_header("rows", 0) || check_header("rows", 3) { return err("literal let"); }
+    let mut samples = [row, changed];
+    let mut log = list<text>();
+    for i, Row::{label: title, ..} in samples {
+        list_truncate(samples, 0);
+        push(log, text_join([int_text(i), title], " "));
+    }
+    if log != ["0 雪", "1 blue"] { return err("loop pattern snapshot"); }
+    let mut table = map<text, Row>();
+    put(table, "key", row);
+    for _, Row::{points: level, ..} in table {
+        if level != some(10) { return err("map pattern"); }
+    }
+    for Row::{label: name, ..} in map_iter_values(table) {
+        if name != "雪" { return err("view pattern"); }
+    }
+    for _ in 0..1 { for _, _ in table { let _ = row; let _ = changed; } }
+    if retry(Action::Pair("left", "right")) != "left" ||
+       retry(Action::Pair("skip", "skip")) != "other" { return err("guard retry"); }
+    if second(Action::Pair("first", "second")) != "second" ||
+       second(Action::Skip) != "other" { return err("guarded field binding"); }
+    if half(0) != 0 || half(0x8000_0000_0000_0000) != 1 || half(~0) != 1 ||
+       sign(some(-9223372036854775808i64)) != "negative" || sign(some(0i64)) != "zero" ||
+       sign(some(9223372036854775807i64)) != "positive" || sign(none()) != "missing" {
+        return err("complete integer intervals");
+    }
+    let fallback = match 4 {
+        0..5 if false { 1 }
+        3..=7 { 2 }
+        _ { 3 }
+    };
+    if fallback != 2 { return err("guarded range"); }
+    match Action::Pair("tag", "ok") {
+        Action::Pair("tag", text) | Action::Add(Row::{label: text, ..}) {
+            if text != "ok" { return err("mixed alternatives"); }
+        }
+        _ { return err("mixed fallback"); }
+    }
+    match some(some(true)) {
+        some(some(true)) { print("ready"); }
+        some(some(false)) | some(none()) | none() { return err("coverage"); }
+    }
+    return ok(());
+}

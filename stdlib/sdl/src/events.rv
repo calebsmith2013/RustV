@@ -1,0 +1,82 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+// SDL_EventCategory values are part of the internal event ABI of 3.4.14.
+// An unknown type returns zero. Only the host sets the thread's SDL error.
+export fn sdl_event_category(int kind) -> int {
+    if kind >= 0x8000 && kind <= 0xffff { return 28; } // user
+    if kind >= 0x151 && kind <= 0x158 { return 2; } // display
+    if kind >= 0x202 && kind <= 0x21a { return 3; } // window
+    if kind >= 0x101 && kind <= 0x108 { return 1; } // application
+    if kind >= 0x700 && kind <= 0x703 { return 29; } // touch
+    if kind >= 0x1000 && kind <= 0x1004 { return 35; } // drop
+    if kind >= 0x1100 && kind <= 0x1102 { return 24; } // audio
+    if kind >= 0x1400 && kind <= 0x1403 { return 25; } // camera
+    if kind >= 0x2000 && kind <= 0x2002 { return 37; } // render
+    return match kind {
+        0x100 { 27 } // quit
+        0x300 { 5 }  // key
+        0x301 { 5 }
+        0x302 { 6 }  // editing
+        0x303 { 8 }  // text input
+        0x304 { 1 }  // keymap
+        0x305 { 4 }  // keyboard device
+        0x306 { 4 }
+        0x307 { 7 }  // editing candidates
+        0x400 { 10 } // mouse motion
+        0x401 { 11 } // mouse button
+        0x402 { 11 }
+        0x403 { 12 } // wheel
+        0x404 { 9 }  // mouse device
+        0x405 { 9 }
+        0x600 { 14 } // joystick axis
+        0x601 { 15 } // ball
+        0x602 { 16 } // hat
+        0x603 { 17 } // button
+        0x604 { 17 }
+        0x605 { 13 } // device
+        0x606 { 13 }
+        0x607 { 18 } // battery
+        0x608 { 13 }
+        0x650 { 20 } // gamepad axis
+        0x651 { 21 } // button
+        0x652 { 21 }
+        0x653 { 19 } // device
+        0x654 { 19 }
+        0x655 { 19 }
+        0x656 { 22 } // touchpad
+        0x657 { 22 }
+        0x658 { 22 }
+        0x659 { 23 } // gamepad sensor
+        0x65a { 19 }
+        0x65b { 19 }
+        0x900 { 36 } // clipboard
+        0x1200 { 26 } // sensor
+        0x1300 { 30 } // pen proximity
+        0x1301 { 30 }
+        0x1302 { 31 } // pen touch
+        0x1303 { 31 }
+        0x1304 { 33 } // pen button
+        0x1305 { 33 }
+        0x1306 { 32 } // pen motion
+        0x1307 { 34 } // pen axis
+        _ { 0 }
+    };
+}
+
+// The adapter checks the common location against each SDL union member.
+// Finger and pinch events have separate layouts. Pinches carry a window
+// even though this revision of SDL has no category for them.
+// 0 no window, 1 common field, 2 finger, 3 pinch, 4 unknown event.
+export fn sdl_event_window(int kind) -> int {
+    if kind >= 0x710 && kind <= 0x712 { return 3; }
+    let group = sdl_event_category(kind);
+    if group == 0 { return 4; }
+    if group == 29 { return 2; }
+    if group == 3 || (group >= 5 && group <= 8) || (group >= 10 && group <= 12) ||
+       group == 28 || (group >= 30 && group <= 35) || group == 37 { return 1; }
+    return 0;
+}

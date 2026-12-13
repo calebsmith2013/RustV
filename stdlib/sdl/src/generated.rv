@@ -1,0 +1,128 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+
+// SDL 3.4.14 generates seven copies of each of 24 format pairs.
+// Describe a match with the same three choices the table encodes.
+// Bit 0 scales the source, bit 1 modulates it, bit 2 reads the destination.
+fn generated_target(int format) -> bool {
+    return format == 0x16161804 || format == 0x16561804 ||
+           format == 0x16362004 || format == 0x16762004;
+}
+
+export fn sdl_generated_mode(int src, int dst, int flags) -> int {
+    if !generated_target(dst) || flags & 1024 != 0 ||
+       (!generated_target(src) && src != 0x16462004 && src != 0x16862004) { return 0; }
+    let modulate = if flags & 3 != 0 { 2 } else { 0 };
+    let blend = if flags & 0x3f0 != 0 { 4 } else { 0 };
+    // With no relevant flags, the first matching entry is plain scale.
+    let scale = if flags & 2048 != 0 || (modulate | blend) == 0 { 1 } else { 0 };
+    return scale | modulate | blend;
+}
+
+// Rotate any low alpha byte to the top and align R and B with the
+// destination. Carry both the source alpha and the masked tint as AABBGGRR
+// or AARRGGBB for the rest of the operation, regardless of host byte order.
+copy struct GeneratedPlan(bool direct, bool low, Exchange exchange, int mask, int tint, int blend);
+
+fn generated_blue(int format) -> bool {
+    return format == 0x16561804 || format == 0x16762004 || format == 0x16862004;
+}
+
+fn generated_plan(int source, int target, SdlCopy op, int mode) -> GeneratedPlan {
+    let low = source == 0x16462004 || source == 0x16862004;
+    let alpha = source == 0x16161804 || source == 0x16561804;
+    let mask = if target == 0x16161804 || target == 0x16561804 { 0xffffff } else { 0xffffffff };
+    let swap = if generated_blue(source) == generated_blue(target) { 0 } else { 255 };
+    let exchange = Exchange(swap, 0xffffffff, if alpha { 0xff000000 } else { 0 });
+    let rgb = if op.flags & 1 == 0 { 0xffffff00 } else { op.tint & 0xffffff00 };
+    let a = if op.flags & 2 == 0 { 255 } else { op.tint & 255 };
+    let tint = (a << 24) | ((if generated_blue(target) { blit_swap(rgb) } else { rgb }) >> 8);
+    return GeneratedPlan(mode == 1 && source == target, low, exchange, mask, tint, op.flags & 0x3f0);
+}
+
+fn generated_color(int src, GeneratedPlan op) -> int {
+    let rotate = if op.low { (src >> 8) | ((src & 255) << 24) } else { src };
+    let word = exchange_rgb(rotate, op.exchange);
+    if op.tint == 0xffffffff { return word; }
+    let a = (word >> 24) * (op.tint >> 24) / 255;
+    let x = ((word >> 16) & 255) * ((op.tint >> 16) & 255) / 255;
+    let y = ((word >> 8) & 255) * ((op.tint >> 8) & 255) / 255;
+    let z = (word & 255) * (op.tint & 255) / 255;
+    return (a << 24) | (x << 16) | (y << 8) | z;
+}
+
+fn generated_copy(int src, GeneratedPlan op) -> int {
+    if op.direct { return src; }
+    return generated_color(src, op) & op.mask;
+}
+
+fn generated_lane(int src, int dst, int a, int blend) -> int {
+    let s = src & 255;
+    let d = dst & 255;
+    let rest = d * (255 - a) / 255;
+    let value = match blend {
+        16 { (s * a / 255) + rest }
+        32 { s + rest }
+        64 { (s * a / 255) + d }
+        128 { s + d }
+        256 { (s * d / 255) }
+        // SDL's generated MUL path truncates each product separately.
+        // The slow blit instead divides the sum of the two products.
+        512 { (s * d / 255) + rest }
+        _ { d }
+    };
+    return if value > 255 { 255 } else { value };
+}
+
+fn generated_mix(int src, int dst, GeneratedPlan op) -> int {
+    let color = generated_color(src, op);
+    let a = color >> 24;
+    let old = dst >> 24;
+    let out = if op.blend == 16 || op.blend == 32 { a + (255 - a) * old / 255 } else { old };
+    let x = generated_lane(color >> 16, dst >> 16, a, op.blend);
+    let y = generated_lane(color >> 8, dst >> 8, a, op.blend);
+    let z = generated_lane(color, dst, a, op.blend);
+    return ((out << 24) | (x << 16) | (y << 8) | z) & op.mask;
+}
+
+// Nearest-neighbor sampling uses the midpoint of each fixed-point step.
+// Pitches may run in either direction. A non-blending copy must never
+// read the old destination. Unscaled rows use a single bounds check.
+export fn sdl_blit_generated(native.View src, SdlRows from, int sf,
+                             native.Buffer dst, SdlRows to, int df, SdlCopy op) -> bool {
+    let mode = sdl_generated_mode(sf, df, op.flags);
+    if mode == 0 || !blit_valid(from.plane, 4, native.length(src)) ||
+       !blit_valid(to.plane, 4, native.capacity(dst)) { return false; }
+    let w = to.plane.width;
+    let h = to.plane.height;
+    if mode & 1 == 0 && (from.plane.width != w || from.plane.height != h) { return false; }
+    let plan = generated_plan(sf, df, op, mode);
+    let mix = mode & 4 != 0;
+    let dx = (from.plane.width << 16) / w;
+    let dy = (from.plane.height << 16) / h;
+    let before = native.view(dst);
+    for y in 0..h {
+        let row = blit_row(from, (dy / 2 + dy * y) >> 16);
+        let target = blit_row(to, y);
+        if from.plane.width == w {
+            let input = native.slice(src, row, w * 4);
+            let output = native.region(dst, target, w * 4);
+            if mix { native.combine_words(input, 4, output, 4, plan, generated_mix); }
+            else { native.map_words(input, 4, output, 4, plan, generated_copy); }
+            continue;
+        }
+        for x in 0..w {
+            let word = native.u32(src, row + (((dx / 2 + dx * x) >> 16) * 4));
+            let pos = target + 4 * x;
+            let value = if mix { generated_mix(word, native.u32(before, pos), plan) }
+                        else { generated_copy(word, plan) };
+            native.put_u32(dst, pos, value);
+        }
+    }
+    return true;
+}

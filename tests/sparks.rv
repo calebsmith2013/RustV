@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The portable sampler needs no graphics, sound or system resources.
+use lantern as art;
+use std math;
+
+fn main() -> result<unit> {
+    let start = art.Vec2(7.0, 19.0);
+    let base = art.burst(start, 0xff8a6c, ~0);
+    let rays = art.Burst::{ count: 256, gravity: 0.0, direction: 0.0, spread: 0.0, ..base };
+    let first = art.sparks(rays, 0.0)?;
+    let points = art.sparks(rays, 0.25)?;
+    if list_len(first) != 256 || list_len(points) != 256 { return err("count"); }
+    for i, point in points {
+        if first[i].position != start || first[i].tail != start || point.position.y != start.y ||
+           point.position.x <= point.tail.x || point.tail.x <= start.x ||
+           point.radius <= 0.0 || point.radius >= first[i].radius {
+            return err("particle motion");
+        }
+    }
+    let low = art.Burst::{ seed: 0xffffffff, ..rays };
+    if points == art.sparks(low, 0.25)? || points != art.sparks(rays, 0.25)? {
+        return err("seed bits");
+    }
+    let bad = math.from_bits(0x7f800000);
+    if is_ok(art.sparks(art.Burst::{ count: 0x100000000, ..rays }, 0.0)) ||
+       is_ok(art.sparks(art.Burst::{ gravity: bad, ..rays }, 0.25)) ||
+       is_ok(art.sparks(art.Burst::{ direction: bad, ..rays }, 0.25)) ||
+       is_ok(art.sparks(art.Burst::{ origin: art.Vec2(bad, 8.0), ..rays }, 0.25)) ||
+       is_ok(art.sparks(rays, bad)) { return err("invalid input"); }
+    if list_len(art.sparks(rays, base.duration)?) != 0 { return err("lifetime"); }
+    ok(())
+}

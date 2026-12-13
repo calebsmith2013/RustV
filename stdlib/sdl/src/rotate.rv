@@ -1,0 +1,178 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+// Altered rotation routines derived from SDL_rotate.c and SDL_gfx.
+// Copyright (C) 2001-2011 Andreas Schiffler. See ../LICENSE.rotate.txt.
+
+use native;
+use std math;
+
+// The logical rectangle can extend left and above the original picture.
+// Its two factors map destination pixel centers back into the input.
+copy struct SdlRotation(SdlRect bounds, f64 cosine, f64 sine, i64 quarter);
+
+export fn sdl_quadrant(f64 angle) -> i64 {
+    let turns = angle / 90.0f64;
+    let n = math.trunc_i64(turns);
+    return if math.real_i64(n) == turns { n & 3i64 } else { -1i64 };
+}
+
+export fn sdl_rotation(int width, int height, f64 angle, SdlPoint2 center) -> SdlRotation {
+    if width == 0 || height == 0 || width > 2147483647 || height > 2147483647 ||
+       !math.finite64(angle) || !(math.abs(center.x) <= 2147483647.0 && math.abs(center.y) <= 2147483647.0) {
+        return SdlRotation(SdlRect(0i64, 0i64, 0i64, 0i64), 0.0f64, 0.0f64, -1i64);
+    }
+    let radians = math.radians64(angle);
+    let mut sine = math.sin64(radians);
+    let mut cosine = math.cos64(radians);
+    let cx = math.widen(center.x);
+    let cy = math.widen(center.y);
+
+    // Rotate the four pixel centers. Round outward without first reducing
+    // the transformed point to f32. Fractional pivots affect the origin.
+    let mut left = 9223372036854775807i64;
+    let mut top = left;
+    let mut right = -left;
+    let mut bottom = -top;
+    for i in 0..4 {
+        let sx = (if i & 1 == 0 { 0.5f64 } else { math.real(width) - 0.5f64 }) - cx;
+        let sy = (if i & 2 == 0 { 0.5f64 } else { math.real(height) - 0.5f64 }) - cy;
+        let x = cosine * sx - sine * sy + cx;
+        let y = sine * sx + cosine * sy + cy;
+        left = low_i(left, math.trunc_i64(math.floor64(x)));
+        right = high_i(right, math.trunc_i64(math.ceil64(x)));
+        top = low_i(top, math.trunc_i64(math.floor64(y)));
+        bottom = high_i(bottom, math.trunc_i64(math.ceil64(y)));
+    }
+    let mut w = right - left;
+    let mut h = bottom - top;
+    let turn = sdl_quadrant(angle);
+    sine = -sine;
+    if turn >= 0i64 {
+        let swap = turn & 1i64 != 0i64;
+        w = math.i64_from_bits(if swap { height } else { width });
+        h = math.i64_from_bits(if swap { width } else { height });
+        if swap {
+            cosine = 0.0f64;
+            sine = if turn == 1i64 { -1.0f64 } else { 1.0f64 };
+        } else {
+            cosine = if turn == 0i64 { 1.0f64 } else { -1.0f64 };
+            sine = 0.0f64;
+        }
+    }
+    return SdlRotation(SdlRect(left, top, w, h), cosine, sine, turn);
+}
+
+fn rotate_quarter(native.View src, SdlPlane from, native.Buffer dst, SdlPlane to,
+                  int bytes, i64 turn, bool flip_x, bool flip_y) -> bool {
+    let transpose = turn & 1i64 != 0i64;
+    let reverse_x = flip_x != (turn == 2i64 || turn == 3i64);
+    let reverse_y = flip_y != (turn == 1i64 || turn == 2i64);
+    if transpose {
+        if to.width != from.height || to.height != from.width { return false; }
+    } else if to.width != from.width || to.height != from.height { return false; }
+    for y in 0..to.height {
+        let row = y * to.pitch;
+        if !transpose && !reverse_x {
+            let sy = if reverse_y { from.height - 1 - y } else { y };
+            native.copy(dst, row, src, sy * from.pitch, to.width * bytes);
+        } else {
+            for x in 0..to.width {
+                let u = if transpose { y } else { x };
+                let v = if transpose { x } else { y };
+                let sx = if reverse_x { from.width - 1 - u } else { u };
+                let sy = if reverse_y { from.height - 1 - v } else { v };
+                let pos = sy * from.pitch + sx * bytes;
+                if bytes == 4 {
+                    native.put_u32(dst, row + x * 4, native.u32(src, pos));
+                } else {
+                    native.put_u8(dst, row + x, native.u8(src, pos));
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// Two independent 8-bit channels in 32-bit lanes. Positive integer weights
+// give exactly floor(a + (b - a) * fraction) even on a descending ramp.
+fn turn_pair(int a, int b, int t) -> int {
+    let start = (a & 255) | ((a & 0xff0000) << 16);
+    let end = (b & 255) | ((b & 0xff0000) << 16);
+    let mixed = (start * (65536 - t) + end * t) >> 16;
+    return (mixed & 255) | ((mixed >> 16) & 0xff0000);
+}
+
+fn turn_lerp(int a, int b, int t) -> int {
+    return turn_pair(a, b, t) | (turn_pair(a >> 8, b >> 8, t) << 8);
+}
+
+fn turn_sample(native.View src, int offset, int pitch, int u, int v, bool flip_x, bool flip_y) -> int {
+    let x = if flip_x { 65536 - u } else { u };
+    let y = if flip_y { 65536 - v } else { v };
+    let next = offset + pitch;
+    let top = turn_lerp(native.u32(src, offset), native.u32(src, offset + 4), x);
+    let bottom = turn_lerp(native.u32(src, next), native.u32(src, next + 4), x);
+    return turn_lerp(top, bottom, y);
+}
+
+// Match the signed 16.16 accumulator in the SDL software renderer.
+// Read the low 32 bits of each step without overflowing a signed value.
+fn turn_fixed(f64 value) -> i64 {
+    if value < -2147483648.0f64 || value >= 2147483648.0f64 { return -2147483648i64; }
+    return math.trunc_i64(value);
+}
+
+export fn sdl_rotate(native.View src, SdlPlane from, native.Buffer dst, SdlPlane to, int bytes,
+                     SdlRotation rotation, SdlPoint2 center, bool flip_x, bool flip_y, bool smooth) -> bool {
+    if bytes != 1 && bytes != 4 { return false; }
+    if !valid_plane(from, bytes, native.length(src)) || !valid_plane(to, bytes, native.capacity(dst)) { return false; }
+    let bounds = rotation.bounds;
+    if math.i64_bits(bounds.w) != to.width || math.i64_bits(bounds.h) != to.height { return false; }
+    if rotation.quarter >= 0i64 && rotation.quarter <= 3i64 {
+        return rotate_quarter(src, from, dst, to, bytes, rotation.quarter, flip_x, flip_y);
+    }
+    if rotation.quarter != -1i64 || !math.finite(center.x) || !math.finite(center.y) ||
+       !(rotation.cosine <= 1.0f64 && rotation.cosine >= -1.0f64) ||
+       !(rotation.sine <= 1.0f64 && rotation.sine >= -1.0f64) { return false; }
+    let linear = smooth && bytes == 4;
+    let sin = math.trunc_i64(rotation.sine * 65536.0f64);
+    let cos = math.trunc_i64(rotation.cosine * 65536.0f64);
+    let fx = math.widen(center.x);
+    let fy = math.widen(center.y);
+    let cx = math.real_i64(turn_fixed(fx * 65536.0f64));
+    let cy = math.real_i64(turn_fixed(fy * 65536.0f64));
+    let start = math.real_i64(bounds.x) + 0.5f64 - fx;
+    for y in 0..to.height {
+        let row = y * to.pitch;
+        let offset = math.real_i64(bounds.y) + math.real(y) + 0.5f64 - fy;
+        let a = math.real_i64(cos) * start - math.real_i64(sin) * offset;
+        let b = math.real_i64(sin) * start + math.real_i64(cos) * offset;
+        let mut u = turn_fixed(a + cx - 32768.0f64);
+        let mut v = turn_fixed(b + cy - 32768.0f64);
+        for x in 0..to.width {
+            let us = math.i64_bits(u);
+            let vs = math.i64_bits(v);
+            u = u + cos;
+            v = v + sin;
+            let px = (us >> 16) & 65535;
+            let py = (vs >> 16) & 65535;
+            if px >= from.width || py >= from.height || (px | py) >= 32768 { continue; }
+            let sx = if flip_x { from.width - 1 - px } else { px };
+            let sy = if flip_y { from.height - 1 - py } else { py };
+            let pos = sy * from.pitch + sx * bytes;
+            if linear {
+                if sx + 1 >= from.width || sy + 1 >= from.height { continue; }
+                let color = turn_sample(src, pos, from.pitch, us & 65535, vs & 65535, flip_x, flip_y);
+                native.put_u32(dst, row + x * 4, color);
+            } else if bytes == 4 {
+                native.put_u32(dst, row + x * 4, native.u32(src, pos));
+            } else {
+                native.put_u8(dst, row + x, native.u8(src, pos));
+            }
+        }
+    }
+    return true;
+}

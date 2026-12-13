@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from prepare_libgit2 import prepare
+import vendor_sdk
 
 def install_library(source, destination):
     # A concurrent rustc process may have the previous rlib memory mapped.
@@ -38,11 +39,16 @@ build = root / "build"
 deps = build / "stdlib-deps"
 deps.mkdir(parents=True, exist_ok=True)
 libgit2_source, source_files = prepare(root, build)
+bindings = vendor_sdk.bindings(build)
+source_files.extend(vendor_sdk.bundled(build))
 command = [
     "cargo",
     "build",
     "--workspace",
     "--locked",
+    "--offline",
+    "--config",
+    str(build / "vendor.toml"),
     "--config",
     "paths=" + json.dumps([str(libgit2_source)]),
     "--manifest-path",
@@ -53,7 +59,9 @@ command = [
 ]
 env = {
     **os.environ,
+    "RUSTV_CORE_DIR": str(build),
     "RUSTV_CSV_RS": str(build / "csv.rs"),
+    "RUSTV_SDL_SLICES_RS": str(build / "sdl_slices.rs"),
     "RUSTV_GLOB_RS": str(build / "glob.rs"),
     "RUSTV_TIME_RS": str(build / "time.rs"),
     "RUSTV_GITBOX_RESEARCH_RS": str(build / "gitbox_research.rs"),
@@ -66,17 +74,35 @@ env = {
 env.pop("LIBGIT2_NO_VENDOR", None)
 artifacts = [str(path.relative_to(build)) for path in source_files]
 saw_libgit2 = False
+compiled = set()
+# Cargo may build the same library for a build script with different features.
+# Record the actual artifacts exposed to native host code. Do not use a glob
+# in the installed SDK, which can contain older compiler builds.
+host_features = {"serde": {"derive", "rc"}, "serde_json": {"raw_value"},
+                 "reqwest": {"rustls", "blocking", "json"}}
+host_artifacts = {}
+binding_paths = {path: name for name, path in bindings.items()}
 for line in subprocess.check_output(command, text=True, env=env).splitlines():
     event = json.loads(line)
     if event["reason"] == "compiler-artifact":
+        manifest = Path(event["manifest_path"]).resolve()
+        if manifest.parent in binding_paths and "lib" in event["target"]["kind"]:
+            compiled.add(binding_paths[manifest.parent])
+        if manifest.parent != libgit2_source and manifest.parent.parent != build / "registry":
+            if not (manifest.is_relative_to(root / "stdlib") or manifest == root / "native/Cargo.toml"):
+                raise RuntimeError(f"unexpected SDK dependency source: {manifest}")
         if event["target"]["name"] == "libgit2_sys":
             if Path(event["target"]["src_path"]).resolve() != libgit2_source / "lib.rs":
                 raise RuntimeError("Cargo compiled libgit2-sys outside the patched SDK source")
             saw_libgit2 = True
         for file in map(Path, event["filenames"]):
-            name = event["target"]["name"]
-            if name in {"gitbox_storage", "sqlite"} and file.suffix == ".rlib":
-                dest = build / "packages" / f"lib{name}.rlib"
+            target = event["target"]["name"]
+            if (file.suffix == ".rlib" and target in host_features
+                    and host_features[target].issubset(event["features"])):
+                if host_artifacts.setdefault(target, file.name) != file.name:
+                    raise RuntimeError(f"ambiguous native host library {target}")
+            if target in {"gitbox_storage", "sqlite", "local_http", "host_metrics"} and file.suffix == ".rlib":
+                dest = build / "packages" / f"lib{target}.rlib"
                 dest.parent.mkdir(exist_ok=True)
                 install_library(file, dest)
                 artifacts.append(str(dest.relative_to(build)))
@@ -93,11 +119,23 @@ for line in subprocess.check_output(command, text=True, env=env).splitlines():
                     install_library(file, dest)
 if not saw_libgit2:
     raise RuntimeError("Cargo did not report the patched libgit2-sys artifact")
+if missing := bindings.keys() - compiled:
+    raise RuntimeError(f"missing SDK crate artifacts: {sorted(missing)}")
 for name in ["rustv_std", "rustv_modules", "rustv_audio", "rustv_parquet"]:
     install_library(build / f"cargo/debug/lib{name}.rlib", build / f"lib{name}.rlib")
 
 manifest = build / "packages/gitbox_storage.sha256"
 storage_manifest(root / "ports/gitbox", manifest)
+artifacts.append(str(manifest.relative_to(build)))
+
+if missing := host_features.keys() - host_artifacts.keys():
+    raise RuntimeError(f"missing native host libraries: {sorted(missing)}")
+manifest = build / "packages/host-libraries.txt"
+with tempfile.NamedTemporaryFile(mode="w", dir=manifest.parent, delete=False) as out:
+    for name, library in sorted(host_artifacts.items()):
+        out.write(f"{name} {library}\n")
+Path(out.name).chmod(0o644)
+Path(out.name).replace(manifest)
 artifacts.append(str(manifest.relative_to(build)))
 
 with tempfile.NamedTemporaryFile(mode="w", dir=build, delete=False) as out:

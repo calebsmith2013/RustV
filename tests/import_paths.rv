@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std text as words;
+use std math as m;
+use std sdl as pixels;
+
+struct Route(list<option<art.Vec2>> trail, text art);
+
+fn twice(art.Vec2 a) -> lantern.Vec2 { return art.scale(a, 2.0); }
+fn transform(text title, fn(text) -> text edit) -> text { return edit(title); }
+
+fn main() -> result<unit> {
+    let start = art.Vec2(3.0, 4.0);
+    let route = Route([some(twice(start))], "art.Vec2");
+    let some(finish) = route.trail[0] else { return err("missing station"); };
+    let rect: pixels.Rect = pixels.rect(0.0, 0.0, 3, 4);
+    let m = start;
+    if m.x != 3.0 || m.abs(-2.0) != 2.0 || lantern.length(finish) != 10.0 ||
+       rect.height != 4 || words.lower("SKY") != text.lower("SKY") {
+        return err("module or field");
+    }
+    print(text_join([route.art, transform("NORTH", words.lower)], " "));
+    return ok(());
+}

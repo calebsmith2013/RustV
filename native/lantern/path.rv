@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build a path once. Reuse its cumulative pixel distances for each rider,
+// even when several riders share a route or a segment has zero length.
+use lantern;
+use std math;
+
+struct Route(list<lantern.Vec2> points, list<f32> stops, f32 length);
+
+fn route(list<lantern.Vec2> points) -> result<Route> {
+    if list_len(points) < 2 || list_len(points) > 1025 {
+        return err("a route needs 2 to 1025 points");
+    }
+    let mut stops = list<f32>();
+    let mut distance = 0.0;
+    let mut last = points[0];
+    for point in points {
+        if !(math.abs(point.x) <= 16384.0 && math.abs(point.y) <= 16384.0) {
+            return err("route points must be finite and within ±16384 pixels");
+        }
+        distance = distance + lantern.distance(last, point);
+        push(stops, distance);
+        last = point;
+    }
+    return ok(Route(points, stops, distance));
+}
+
+// De Casteljau evaluation. Keep the original endpoints exactly, including
+// the final point when a control point is many pixels away from it.
+fn bezier(lantern.Vec2 start, lantern.Vec2 a, lantern.Vec2 b, lantern.Vec2 end,
+          int segments) -> result<Route> {
+    if segments == 0 || segments > 1024 { return err("use 1 to 1024 curve segments"); }
+    for handle in [a, b] {
+        if !(math.abs(handle.x) <= 16384.0 && math.abs(handle.y) <= 16384.0) {
+            return err("curve handles must be finite and within ±16384 pixels");
+        }
+    }
+    let mut points = [start];
+    for i in 1..segments {
+        let t = math.from_int(i) / math.from_int(segments);
+        let left = lantern.lerp(start, a, t);
+        let mid = lantern.lerp(a, b, t);
+        let right = lantern.lerp(b, end, t);
+        push(points, lantern.lerp(lantern.lerp(left, mid, t), lantern.lerp(mid, right, t), t));
+    }
+    push(points, end);
+    return route(points);
+}
+
+// Progress is a fraction of the travelled distance. A linear change in
+// progress moves at a steady speed, even through a tight bend.
+fn follow(Route path, f32 progress) -> result<lantern.Vec2> {
+    let n = list_len(path.points);
+    if n < 2 || n > 1025 || list_len(path.stops) != n ||
+       !math.finite(path.length) || path.length < 0.0 ||
+       path.stops[0] != 0.0 || path.stops[n - 1] != path.length {
+        return err("invalid route, rebuild it with lantern.route");
+    }
+    if !math.finite(progress) { return err("route progress must be finite"); }
+    if progress <= 0.0 || path.length == 0.0 { return ok(path.points[0]); }
+    if progress >= 1.0 { return ok(path.points[n - 1]); }
+    let target = path.length * progress;
+    let mut lo = 0;
+    let mut hi = n - 1;
+    while hi > lo + 1 {
+        let mid = (lo + hi) / 2;
+        if path.stops[mid] <= target { lo = mid; } else { hi = mid; }
+    }
+    let span = path.stops[hi] - path.stops[lo];
+    if span == 0.0 { return ok(path.points[hi]); }
+    let t = (target - path.stops[lo]) / span;
+    if !(t >= 0.0 && t <= 1.0) { return err("invalid route distances"); }
+    return ok(lantern.lerp(path.points[lo], path.points[hi], t));
+}
+
+fn draw_path(lantern.Frame page, Route path, int rgb) -> result<unit> {
+    let n = list_len(path.points);
+    if n < 2 || n > 1025 { return err("a route needs 2 to 1025 points"); }
+    for p in path.points {
+        if !(math.abs(p.x) <= 16384.0 && math.abs(p.y) <= 16384.0) {
+            return err("route points must be finite and within ±16384 pixels");
+        }
+    }
+    let mut last = path.points[0];
+    for i in 1..n {
+        let next = path.points[i];
+        lantern.line(page, last.x, last.y, next.x, next.y, rgb)?;
+        last = next;
+    }
+    return ok(());
+}

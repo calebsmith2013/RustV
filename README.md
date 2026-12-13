@@ -2,11 +2,48 @@
 
 RustV is an experimental async-first programming language with a first-party core library. Its native compiler builds native executables from one or more `.rv` files. Every function can suspend. A plain call waits for its result, and `spawn` starts a child task that the enclosing function joins on normal return.
 
-This branch develops compiler and SDK version `0.0.2-dev`. The latest tagged release is `0.0.1`. Run `rustv1 --version` to identify an installed compiler. RustV's original compiler and SDK code are licensed under GPL-3.0-only. The Gitbox port retains its upstream license, and bundled third-party components retain their respective licenses. [License](LICENSE)
+This development branch targets `0.0.2-dev`. The published SDK is `0.0.1`. Run `rustv1 --version` to identify an installed compiler. RustV's original compiler and SDK code are licensed under GPL-3.0-only. Bundled third-party components retain their respective licenses. [License](LICENSE)
+
+## Development documentation
+
+Start with [your first program](docs/getting-started.md) and the [design principles](docs/principles.md). Run `make docs-toolchain` and `make docs` to build the [offline guides and browser playground](docs/README.md). Open `build/site/index.html` to try the lessons. The [CLI walkthrough](docs/cli.md) uses typed arguments, byte streams and hashing. The [LanternEngine guide](docs/lantern.md) covers the optional engine build, rendering and window callbacks.
+
+Browse the [API guides by task](docs/api.md) and look up [types and fields](docs/api-types.md). In the built manual, choose **API index** and search for `archive.create` to [write a compressed archive](docs/api/archive.md), or search for `type:archive.Writer` to find every call that uses the writer.
+
+In `0.0.2-dev`, [work through a station report](docs/collections.md) to try ordered sets, nested patterns, record updates and the [`seq` module](docs/standard.md#working-with-sequences). Use the development compiler or the matching playground for these examples.
+
+For an offline copy, extract `build/rustv-docs.zip`. Open `index.html` to
+run examples, or `read/index.html` to [browse and print the manual](docs/README.md#read-and-print-offline)
+with JavaScript disabled. Both editions include the API guides.
+
+Try [a Lantern sketch](docs/lantern-sketch.md), [tune its colors and speed](docs/playground.md#tune-a-program)
+or [animate a crab](docs/lantern-sketch.md#animate-a-pair-of-claws) in the sprite editor. Run `make lantern-starters` to build an
+[offline game pack](docs/README.md#build-an-offline-game-pack) with the
+playground, RustV sources, assets and sample replays.
+
+With `make compiler docs` complete, [make a playable HTML game](docs/lantern-web.md#export-from-the-terminal)
+with the core development SDK. Open `song.html` in your browser, enable sound
+and tap the flowers to compose a loop.
+
+```sh
+build/rustv1 new --lantern --template garden song
+build/rustv1 web --playground song -o song.html
+```
+
+Every gallery project has a [starter](docs/lantern-sketch.md#pick-a-starter).
+Run `build/rustv1 new --lantern --list` to pick one. For a game marked
+`[demo]`, use [`--with-demo`](docs/lantern-web.md#include-a-demo) to get a
+recording that you can replay after making changes.
+
+To take both the compiler and the offline editor to another x86-64 Linux
+machine, run `make sdk-linux-playground` after `make docs-toolchain`.
+Extract `build/rustv-linux-playground-sdk.tar.gz` into one directory.
+Open `site/index.html` to start drawing, or run the included `rustv1`
+to [export a game from the terminal](docs/lantern-web.md#export-from-the-terminal).
 
 ## Install the Linux SDK
 
-Download `rustv-linux-full-sdk.tar.gz` and `SHA256SUMS` from the 0.0.1 release. The full x86-64 Linux SDK includes the RustV compiler, backend, linker, runtime and Gitbox engines. Application builds can run with an empty `PATH`. [Release downloads](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.1)
+Download `rustv-linux-full-sdk.tar.gz` and `SHA256SUMS` from **Releases** under `v0.0.1`. The full x86-64 Linux SDK includes the RustV compiler, backend, linker, runtime and the native tools for desktop, document and repository operations. Application builds can run with an empty `PATH`.
 
 ```sh
 sha256sum --ignore-missing --check SHA256SUMS
@@ -14,13 +51,14 @@ export RUSTV_SDK="$HOME/.local/share/rustv/0.0.1"
 mkdir -p "$RUSTV_SDK"
 tar -xzf rustv-linux-full-sdk.tar.gz -C "$RUSTV_SDK"
 "$RUSTV_SDK/rustv1" --version
-"$RUSTV_SDK/rustv1" build "$RUSTV_SDK"/ports/gitbox/*.rv -o gitbox
-./gitbox --help
+printf '%s\n' 'fn main() { print("Hello, RustV!"); }' > hello.rv
+"$RUSTV_SDK/rustv1" build hello.rv -o hello
+./hello
 ```
 
 Keep the SDK at its installation path while using the resulting executable. Multiple applications can share one installation. The smaller `rustv-linux-sdk.tar.gz` contains the compiler and precompiled standard library. Document conversion, desktop and bundled Git operations use the full SDK.
 
-The [Gitbox port on this branch](docs/gitbox.md) uses APIs introduced after 0.0.1. For these sources, build the development SDK with `make sdk-linux-full` and extract it into a separate directory. [Build prerequisites](docs/toolchain.md#multi-file-applications-and-the-linux-sdk)
+For the examples in this working tree, build the development SDK with `make sdk-linux-full` and extract it into a separate directory. See the [build prerequisites](docs/toolchain.md#multi-file-applications-and-the-linux-sdk).
 
 ## Syntax highlighting in Visual Studio Code
 
@@ -53,26 +91,13 @@ apple,1
 pear,2
 ```
 
-The example uses a typed map, matches on missing values, and writes rows in key order. The first SDK build downloads pinned Rust dependencies. Once installed, the compiler builds standard-only applications offline by linking the precompiled host libraries.
+The example uses a typed map, matches on missing values, and writes rows in key order. The SDK uses a [local mirror](stdlib/vendor/README.md) of pinned Rust dependencies. Once installed, the compiler builds standard-only applications offline by linking the precompiled host libraries.
 
-`rustv1 build main.rs -o app` also accepts a subset of Rust, including `Option`, `Result`, native paths, byte slices, named structs and enums with payloads. For an incremental port, `rustv-import --function NAME file.rs` emits editable RustV with the selected function and its data types. Gitbox uses imported functions for provider defaults, document classification, training-text and Git LFS detection, and export manifest paths. [Supported Rust, examples and differential tests](docs/rust-import.md)
+`rustv1 build main.rs -o app` also accepts a subset of Rust, including `Option`, `Result`, native paths, byte slices, named structs and enums with payloads. For an incremental port, `rustv-import --function NAME file.rs` emits editable RustV with the selected function and its data types. [Supported Rust and translation examples](docs/rust-import.md)
 
 To require precompiled dependencies, use `rustv1 build --sdk-only main.rv -o app`.
 The compiler reports the location of any import that would switch the build to
 Cargo. [SDK-only builds](docs/toolchain.md#requiring-precompiled-dependencies)
-
-## Build Gitbox with the Linux SDK
-
-`make sdk-linux-full` packages the Rust backend, linker, native libraries, Gitbox sources, Git LFS, desktop and document engines together. After extracting the archive, this command builds the port offline on x86-64 Linux with no host Cargo, Rust compiler or linker:
-
-```sh
-"$sdk/rustv1" build "$sdk"/ports/gitbox/*.rv -o gitbox
-./gitbox --help
-```
-
-Set `sdk` to the absolute installation directory. Repeating this build with the same inputs lets the bundled driver verify the existing executable and skip compilation and linking. Applications share the installed runtime libraries. [Linux SDK build behavior](docs/toolchain.md#multi-file-applications-and-the-linux-sdk)
-
-Run `gitbox --help` for the pinned upstream command reference and `gitbox help` for RustV-specific commands and differences. The port supports repository discovery and sync, archive and Parquet export, research filtering, verified shard storage, a private desktop display, scheduled syncs and an encrypted credential store. On a repeat external sync, Gitbox can check up to eight missing checkouts' remote HEADs concurrently and reuse verified exports. The SDK precompiles the research classifier, binary summaries and checkout discovery from RustV. The CLI verifies filtered receipts and batches row removals from shared shards. Gitbox’s 41 MCP tools use a RustV implementation of incremental indexing, code and document retrieval, graph traversal, context assembly and project memory. The Gitbox guide identifies the upstream revision and current coverage. [Gitbox build instructions and compatibility](docs/gitbox.md)
 
 ## Try another example
 
@@ -85,27 +110,44 @@ Run `gitbox --help` for the pinned upstream command reference and `gitbox help` 
 | [External URL crate](examples/rust_url/main.rv) | Call Rust directly with Cargo dependencies | `make check-interop` |
 | [WAV inventory](examples/wav_inventory.rv) | Report audio metadata for matching files | `build/wav_inventory "*.wav"` |
 | [Movement](examples/movement.rv) | Advance an actor by half a second using Lantern vectors and record field assignment | `build/movement` |
-| [Geometry](ports/geometry.rv) | Lantern vectors and a MrWane distance calculation | `build/geometry` |
+| [Station report](examples/station_report.rv) | Filter readings, group stations and find missing entries | `build/station_report` |
 
-Use the same build command for each example, replacing the source and output paths. The geometry example runs without game assets. The texture and model examples under `ports/` use assets from a local MrWane checkout as their working directory.
+Use the same build command for each example, replacing the source and output paths. See the [command-line recipes](docs/ports.md) for pipelines that combine several RustV programs.
 
 ## Language and core library
 
+* [Data processing](docs/data.md) covers CSV dialects, streaming, random access, statistics and usage strings.
+* [Command-line tools](docs/cli.md) explains typed arguments, streaming byte I/O and BLAKE3 in the development SDK.
+* [Color and palettes](docs/color.md) covers conversion, contrast, terminal swatches and LanternEngine gradients.
+* [Identifiers](docs/identifiers.md) covers UUIDs, ULIDs, MongoDB ObjectIds, CUIDs and NanoIDs.
+* [QR codes and images](docs/qr.md) demonstrates rendering, scanning and bitmap conversion.
 * [Standard API](docs/standard.md) covers async tasks, channels, JSON, CSV, HTTP, URLs, XML, filesystem globs, logging, error chains, encoding and audio.
-* [Gitbox port](docs/gitbox.md) covers forge discovery, checkout synchronization, archive and Parquet interoperability, bundled converters and differential tests.
+* [SQLite snapshots](docs/sqlite.md) and [loopback HTTP](docs/local-http.md) use precompiled SDK packages.
 * [Native toolchain and Rust imports](docs/toolchain.md) covers SDK packaging, Cargo interoperability, bootstrap stages and benchmarks.
-* [Language guide](docs/language.md) covers control flow, typed collections and optional values.
-* [System utilities](docs/system.md) covers recoverable errors, CLI arguments, filesystem statistics, and the dysk capability study.
-* [Lantern module](docs/lantern.md) covers the native geometry, texture and GLB APIs.
+* [Language guide](docs/language.md) covers control flow, typed collections, optional values, [callbacks](docs/language.md#inline-callbacks), [generic functions](docs/language.md#generic-functions) and [generic records and enums](docs/language.md#generic-records-and-enums).
+* [Undo and redo](docs/api/history.md) shows how to keep a bounded history of a drawing or any other RustV value.
+* [System utilities](docs/system.md) covers recoverable errors, CLI arguments, filesystem statistics and exit codes.
+* [RustV-SDL](docs/sdl.md) explains the RustV input, geometry, renderer, surface, rotation, color and audio code in the Lantern SDK.
+* [Lantern gallery](docs/README.md#build-an-offline-game-pack) shows how to run the games beside editable RustV source and how to build the offline pack.
+* [Sky Parade](docs/lantern-sketch.md#send-a-light-show) packs a light show into a short code. Try `rustv1 new --lantern --template parade harbor` and `rustv1 web --playground harbor -o harbor.html`.
+* [Tiny Terrarium](docs/lantern-sketch.md#grow-a-tiny-terrarium) uses [grids](docs/api/grid.md) and undo to make a garden you can draw on. Start with `rustv1 new --lantern --template terrarium sprout`.
+* [Art and project files](docs/lantern-assets.md) shows how to bundle graphics and sound with `embed_bytes` and load UTF-8 text with `embed_text`. Try the Star Ferry lesson or download its project ZIP.
+* [Paint a melody](docs/lantern-music.md#paint-a-melody) in the playground, hear it in Moon Garden and save it as a WAV. Start a local copy with `rustv1 new --lantern --template garden song` or use [`std music`](docs/api/music.md) to transpose your own score.
+* [Your first Lantern sketch](docs/lantern-sketch.md) starts with a moving star and a pixel editor. Choose a project with `rustv1 new --lantern --list` or make [Pancake Club](examples/lantern/stack.rv) with `rustv1 new --lantern --template stack cafe`.
+* [Pocket Peaks](docs/lantern-sketch.md#send-a-mountain-postcard) turns numbered draws from [`std random`](docs/api/random.md) into mountain postcards. Try `rustv1 new --lantern --template peaks camp` and `rustv1 preview camp -o moon.png -- 0044` with the Lantern SDK.
+* [Moon Lens](docs/lantern-sketch.md#aim-a-telescope) uses a 2D camera to pan, turn and zoom a telescope. Try `rustv1 new --lantern --template lens sky` and `rustv1 check sky` with the core development SDK. Play `sky/main.rv` in the HTML playground or use `rustv1 run sky` with the Lantern SDK.
+* [Lantern for the web](docs/lantern-web.md) shows how to compile a game or drawing with `rustv1 web sky -o sky.html` and how to export HTML and PNG files from the playground.
+* [LanternEngine](docs/lantern.md) covers geometry, textures, pixel art, animation, input, sound, game replays and the engine SDK. Try `rustv1 new --lantern sky`, `rustv1 run sky` and `rustv1 preview sky -o sky.png`. [Firefly Cove](examples/lantern/firefly_cove.rv) is a complete game in one file.
+* [Embedding RustV](docs/embedded.md) explains synchronous callbacks, sharing types with a Rust host and building games with the engine-enabled SDK.
 
 ## Compiler and tests
 
 RustV owns its standard API. Implementations can start in Rust and move into RustV while callers keep the same source. The CSV encoder, glob collector, RFC 3339 clock helper and Lantern library compile from RustV during the SDK build. The SDK also precompiles the matching and date libraries behind `use std regex;` and `use std time;`. [Standard API](docs/standard.md)
 
-`make bootstrap` builds the Rust seed. `make compiler` builds stage one with a RustV scanner, record parser and renderer, binary-expression parser, and type parser. `make check-bootstrap` rebuilds the next compiler, checks regenerated code, and runs an application with it. Primary expressions, statements, scope checks and the backend driver still use Rust. Whole-compiler self-hosting, Rust-style ownership checking, and full LanternEngine and MrWane execution remain in development.
+`make bootstrap` builds the Rust seed. `make compiler` builds stage one with a RustV scanner, record parser and renderer, binary-expression parser, type parser and function signature parser. `make check-bootstrap` rebuilds the next compiler, checks regenerated code, and runs an application with it. Primary expressions, statements, scope checks and the backend driver still use Rust. Whole-compiler self-hosting, Rust-style ownership checking, and further LanternEngine integration remain in development.
 
-Scanner and parser errors include the RustV file path, line, and column. Type errors reported by `rustc` currently refer to the generated Rust.
+Scanner, parser and mapped backend errors include the RustV file path, line and column. [Read a compiler error](docs/language.md#read-a-compiler-error) to see type hints, multi-file locations and how to inspect the backend output.
 
-Run `make check` for the bootstrap comparison, language tests and runnable examples. The Linux Gitbox MCP tests use the bundled Git engine. Set `RUSTV_SDK` to an installed full SDK, or Make will build the full archive using Docker and extract its engines for the tests. The test harness uses Python 3. Build products go in `build/`. Use `make sdk` to package the compiler and its matched precompiled libraries. `make bench` measures native build latency and task scheduling.
+Run `make check` for the bootstrap comparison, language tests and runnable examples. The Linux repository tests use the bundled Git engine. Set `RUSTV_SDK` to an installed full SDK, or Make will build the full archive using Docker and extract its engines for the tests. The test harness uses Python 3. Build products go in `build/`. Use `make sdk` to package the compiler and its matched precompiled libraries. `make bench` measures native build latency and task scheduling.
 
 The earlier Python prototype is available through `./rustv` with Python 3.11+. Its `check`, `run`, and `build` commands use the prototype language subset. [The HTTP server](examples/server.rv) runs with `./rustv run examples/server.rv` and listens on loopback port 8080.

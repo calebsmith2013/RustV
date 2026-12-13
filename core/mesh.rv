@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Lantern uses straight alpha on transparent frames. Reuse RustV-SDL's
+// coverage, texture coordinates and vertex weights with that compositing rule.
+use native;
+use std math;
+
+copy struct MeshPlan(SdlRect bounds, int faces, int work, int error);
+
+fn mesh_index(native.View indices, int i) -> int {
+    if native.length(indices) == 0 { return i; }
+    return native.u64(indices, i * 8);
+}
+
+// Each vertex holds x, y, u and v as f32 followed by the packed RGBA value.
+// Keep the full RustV int until validation so an oversized tint can't wrap.
+fn mesh_vertex(native.View vertices, int index, int width, int height) -> SdlCorner {
+    let at = index * 24;
+    let x = math.saturating_i64(math.round(native.f32(vertices, at))) * 2i64;
+    let y = math.saturating_i64(math.round(native.f32(vertices, at + 4))) * 2i64;
+    let u = math.saturating_i64(native.f32(vertices, at + 8) * math.from_int(width));
+    let v = math.saturating_i64(native.f32(vertices, at + 12) * math.from_int(height));
+    return SdlCorner(x, y, u, v, native.u64(vertices, at + 16));
+}
+
+fn mesh_face(native.View vertices, native.View indices, int i, int width, int height) -> SdlFace {
+    let a = mesh_vertex(vertices, mesh_index(indices, i * 3), width, height);
+    let b = mesh_vertex(vertices, mesh_index(indices, i * 3 + 1), width, height);
+    let c = mesh_vertex(vertices, mesh_index(indices, i * 3 + 2), width, height);
+    return SdlFace(a, b, c);
+}
+
+// Decide the touched region before copying pixels or painting. Invalid late
+// vertices, indices or oversized batches leave the destination unchanged.
+export fn mesh_plan(native.View vertices, native.View indices, int width, int height, int limit) -> MeshPlan {
+    let empty = SdlRect(0i64, 0i64, 0i64, 0i64);
+    let count = native.length(vertices) / 24;
+    let n = if native.length(indices) == 0 { count } else { native.length(indices) / 8 };
+    if native.length(vertices) % 24 != 0 || native.length(indices) % 8 != 0 ||
+       count < 3 || count > 4096 || n < 3 || n > 12288 || n % 3 != 0 ||
+       width == 0 || width > 16384 || height == 0 || height > 16384 {
+        return MeshPlan(empty, 0, 0, 1);
+    }
+    for i in 0..count {
+        let at = i * 24;
+        let x = native.f32(vertices, at);
+        let y = native.f32(vertices, at + 4);
+        let u = native.f32(vertices, at + 8);
+        let v = native.f32(vertices, at + 12);
+        if !(math.abs(x) <= 16384.0 && math.abs(y) <= 16384.0) { return MeshPlan(empty, 0, 0, 2); }
+        if !(u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0) { return MeshPlan(empty, 0, 0, 3); }
+        if native.u64(vertices, at + 16) > 0xffffffff { return MeshPlan(empty, 0, 0, 4); }
+    }
+    for i in 0..n {
+        if mesh_index(indices, i) >= count { return MeshPlan(empty, 0, 0, 5); }
+    }
+    let page = SdlRect(0i64, 0i64, math.i64_from_bits(width), math.i64_from_bits(height));
+    let mut bounds = empty;
+    let mut work = 0;
+    for i in 0..n / 3 {
+        let face = sdl_triangle_bounds(mesh_face(vertices, indices, i, 1, 1));
+        if face.area == 0i64 { continue; }
+        let hit = sdl_rect_intersection(page, face.box);
+        if !hit.found { continue; }
+        work = work + math.i64_bits(hit.value.w * hit.value.h);
+        if work > limit { return MeshPlan(empty, 0, 0, 6); }
+        bounds = sdl_rect_union(bounds, hit.value);
+    }
+    return MeshPlan(bounds, n / 3, work, 0);
+}
+
+fn mesh_channel(int front, int back, int opacity, int prior, int numerator) -> int {
+    let a = front & 255;
+    let b = back & 255;
+    if prior == 255 {
+        // Lantern truncates after the f32 lerp on an opaque destination.
+        let amount = math.from_int(opacity) / 255.0;
+        let value = math.from_int(b) + (math.from_int(a) - math.from_int(b)) * amount;
+        return math.saturating_int(clamp(value, 0.0, 255.0));
+    }
+    return (a * opacity * 255 + b * prior * (255 - opacity) + numerator / 2) / numerator;
+}
+
+fn mesh_over(int front, int back) -> int {
+    let opacity = front & 255;
+    if opacity == 0 { return back; }
+    let prior = back & 255;
+    if opacity == 255 || prior == 0 { return front; }
+    let total = opacity * 255 + prior * (255 - opacity);
+    let r = mesh_channel(front >> 24, back >> 24, opacity, prior, total);
+    let g = mesh_channel(front >> 16, back >> 16, opacity, prior, total);
+    let b = mesh_channel(front >> 8, back >> 8, opacity, prior, total);
+    return (r << 24) | (g << 16) | (b << 8) | ((total + 127) / 255);
+}
+
+fn mesh_word(int word) -> int {
+    return if native.little_endian() { math.swap_bytes32(word) } else { word };
+}
+
+// out covers a rectangle of the original canvas starting at (left, top).
+// This lets a game copy back only the affected part of its engine frame.
+export fn mesh_paint(native.View vertices, native.View indices, native.View pixels, SdlPlane from,
+                     native.Buffer out, SdlPlane to, int left, int top, int limit) -> bool {
+    if !valid_plane(from, 4, native.length(pixels)) || !valid_plane(to, 4, native.capacity(out)) ||
+       left > 16384 || top > 16384 { return false; }
+    let plan = mesh_plan(vertices, indices, left + to.width, top + to.height, limit);
+    if plan.error != 0 { return false; }
+    let frame = native.view(out);
+    let clip = SdlRect(math.i64_from_bits(left), math.i64_from_bits(top),
+                       math.i64_from_bits(to.width), math.i64_from_bits(to.height));
+    for i in 0..plan.faces {
+        let t = mesh_face(vertices, indices, i, from.width, from.height);
+        let shape = sdl_triangle_bounds(t);
+        if shape.area == 0i64 { continue; }
+        let hit = sdl_rect_intersection(clip, shape.box);
+        if !hit.found { continue; }
+        let r = hit.value;
+        let e = sdl_triangle_edges(t, shape.area, r.x, r.y);
+        let uniform = t.a.rgba == t.b.rgba && t.a.rgba == t.c.rgba;
+        let offset = math.i64_bits(r.y - clip.y) * to.pitch + math.i64_bits(r.x - clip.x) * 4;
+        let mut row = e.row;
+        for y in 0..math.i64_bits(r.h) {
+            let span = face_span(row, e, math.i64_bits(r.w));
+            if span.first < span.end {
+                let start = offset + y * to.pitch + math.i64_bits(span.first) * 4;
+                let mut w = advance_weights(row, e.right, span.first);
+                for x in 0..math.i64_bits(span.end - span.first) {
+                    let u = (w.a * t.a.u + w.b * t.b.u + w.c * t.c.u) / e.area;
+                    let v = (w.a * t.a.v + w.b * t.b.v + w.c * t.c.v) / e.area;
+                    let src = texel(v, from.height, false) * from.pitch + texel(u, from.width, false) * 4;
+                    let rgba = mesh_word(native.u32(pixels, src));
+                    let tint = if uniform { t.a.rgba } else { face_color(t, w, math.i64_bits(e.area)) };
+                    let color = if tint == 0xffffffff { rgba } else { face_blend(rgba, 0, tint, 0) };
+                    let at = start + x * 4;
+                    let prior = mesh_word(native.u32(frame, at));
+                    native.put_u32(out, at, mesh_word(mesh_over(color, prior)));
+                    w = advance_weights(w, e.right, 1i64);
+                }
+            }
+            row = advance_weights(row, e.down, 1i64);
+        }
+    }
+    return true;
+}

@@ -1,0 +1,9 @@
+use std json;
+
+json sparse struct Item(text name, option<int> count);
+
+fn main() -> result<unit> {
+    let item = Item("Pencil", none());
+    print(json.encode_record(item)?);
+    return ok(());
+}

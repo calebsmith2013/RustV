@@ -127,16 +127,7 @@ impl Body<'_> {
                         }
                         ("is_some" | "is_none", Ty::Option(_), 0)
                         | ("is_ok" | "is_err", Ty::Result(_, _), 0) => {
-                            let p = match method.as_str() {
-                                "is_some" => "some(_)",
-                                "is_none" => "none()",
-                                "is_ok" => "ok(_)",
-                                _ => "err(_)",
-                            };
-                            make(
-                                format!("if let {p} = {} {{ true }} else {{ false }}", v.code),
-                                Ty::Bool,
-                            )
+                            make(format!("{method}({})", v.code), Ty::Bool)
                         }
                         _ => fail(m, "unsupported receiver or argument count for method"),
                     }
@@ -270,7 +261,9 @@ impl Body<'_> {
                         return fail(l, "let-else unsupported");
                     }
                     let (p, annot) = match &l.pat {
-                        Pat::Type(p) if p.attrs.is_empty() => (&*p.pat, Some(rust_type(&p.ty)?)),
+                        Pat::Type(p) if p.attrs.is_empty() => {
+                            (&*p.pat, Some(rust_type(&p.ty, &self.registry.imports)?))
+                        }
                         _ => (&l.pat, None),
                     };
                     let val = if let Some(t) = &annot {
@@ -458,6 +451,9 @@ impl Body<'_> {
     }
 
     fn assign(&self, left: &Expr, right: &Expr, op: &str, indent: &str) -> Result<String> {
+        if matches!(left, Expr::Index(_)) {
+            return self.assign_element(left, right, op, indent);
+        }
         let id = simple_id(left)
             .ok_or_else(|| Error::new(left.span(), "only direct local assignment is supported"))?;
         let local = self
@@ -468,11 +464,51 @@ impl Body<'_> {
             let part = strings::suffix(self, right)?;
             return Ok(format!("{indent}text_append({}, {part});\n", local.code));
         }
-        if !local.mutable || op != "=" && !matches!(local.ty, Ty::Int | Ty::Usize) {
+        if !local.mutable || op != "=" && !local.ty.arithmetic() {
             return fail(id, "unsupported assignment target");
         }
         let value = self.expected(right, &local.ty)?;
         Ok(format!("{indent}{} {op} {};\n", local.code, value.code))
+    }
+
+    fn assign_element(&self, left: &Expr, right: &Expr, op: &str, indent: &str) -> Result<String> {
+        let mut base = left;
+        let mut indices = Vec::new();
+        while let Expr::Index(index) = base {
+            if !index.attrs.is_empty() {
+                return fail(index, "attributes on a vector update are unsupported");
+            }
+            indices.push(&index.index);
+            base = &index.expr;
+        }
+        let id = simple_id(base)
+            .ok_or_else(|| Error::new(base.span(), "expected a mutable local vector"))?;
+        let local = self
+            .vars
+            .get(&name(id)?)
+            .filter(|local| local.mutable)
+            .ok_or_else(|| Error::new(id.span(), "vector updates require a mutable local"))?;
+        let mut place = local.code.clone();
+        let mut ty = &local.ty;
+        for index in indices.into_iter().rev() {
+            let Ty::Vec(element) = ty else {
+                return fail(index, "indexed assignment requires a vector");
+            };
+            ty = element;
+            let slot = self.expected(index, &Ty::Usize)?;
+            place.push_str(&format!("[{}]", slot.code));
+        }
+        if *ty == Ty::Unknown || op != "=" && !ty.arithmetic() && *ty != Ty::IntLiteral {
+            return fail(left, "unsupported vector element assignment");
+        }
+        // Rust assignment and primitive compound assignment evaluate
+        // the right operand before the place. RustV computes indices first.
+        let value = self.expected(right, ty)?;
+        let tmp = self.fresh();
+        Ok(format!(
+            "{indent}let {tmp} = {};\n{indent}{place} {op} {tmp};\n",
+            value.code
+        ))
     }
 
     fn match_value(&self, m: &syn::ExprMatch) -> Result<Value> {

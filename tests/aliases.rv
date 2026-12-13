@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std seq as items;
+use std text as strings;
+use std math as m;
+
+struct Palette(list<option<art.Vec2>> points, text art);
+
+fn scale(art.Vec2 point) -> lantern.Vec2 { return art.scale(point, 2.0); }
+
+fn main() {
+    let home = art.Vec2(3.0, 4.0);
+    let p = Palette([some(scale(home))], "art.Vec2");
+    let some(position) = p.points[0] else { return; };
+    let values = items.map([1, 2, 3], m.from_int);
+    let names = items.map(["Ink", "SKY"], strings.lower);
+    // An alias has meaning only in module paths, including a named callback.
+    let m = home;
+    if m.x == values[2] && art.length(position) == 10.0 && m.abs(-1.0) == values[0] {
+        print(text_join([p.art, names[0], names[1]], " "));
+    }
+}

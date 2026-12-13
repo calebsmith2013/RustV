@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory(prefix="rustv-sdk-release-") as temp:
     assert subprocess.check_output([sdk / "rustv1", "--version"], text=True) == f"rustv {version}\n"
     subprocess.run([sys.executable, tests / "linux_sdk.py", sdk], check=True)
     subprocess.run([sys.executable, tests / "build_reuse.py", sdk], check=True)
+    subprocess.run([sys.executable, tests / "assets.py", sdk / "rustv1"], check=True)
     binary = sdk / "gitbox"
     subprocess.run(
         [

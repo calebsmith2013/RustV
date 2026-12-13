@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A screen rectangle starts at the top left, just like lantern.rect.
+use std math;
+
+copy struct Rect2(f32 x, f32 y, f32 width, f32 height);
+copy struct SweepHit2(f32 fraction, Vec2 normal);
+
+// Require each edge to be representable and distinct from its opposite.
+fn rect_valid(Rect2 area) -> bool {
+    let right = area.x + area.width;
+    let bottom = area.y + area.height;
+    return math.finite(area.x) && math.finite(area.y) && math.finite(right) &&
+        math.finite(bottom) && area.x < right && area.y < bottom;
+}
+
+fn rect_center(Rect2 area) -> Vec2 {
+    return Vec2(area.x + area.width * 0.5, area.y + area.height * 0.5);
+}
+
+fn translate_rect(Rect2 area, Vec2 offset) -> Rect2 {
+    return Rect2(area.x + offset.x, area.y + offset.y, area.width, area.height);
+}
+
+// A click on the seam between two adjacent buttons can select only one.
+fn rect_contains(Rect2 area, Vec2 point) -> bool {
+    return rect_valid(area) && point.x >= area.x && point.x < area.x + area.width &&
+        point.y >= area.y && point.y < area.y + area.height;
+}
+
+fn rect_overlap(Rect2 a, Rect2 b) -> option<Rect2> {
+    if !rect_valid(a) || !rect_valid(b) { return none(); }
+    let x = math.max(a.x, b.x);
+    let y = math.max(a.y, b.y);
+    let right = math.min(a.x + a.width, b.x + b.width);
+    let bottom = math.min(a.y + a.height, b.y + b.height);
+    if x >= right || y >= bottom { return none(); }
+    return some(Rect2(x, y, right - x, bottom - y));
+}
+
+// Unlike picking, touching any of the four sides counts as contact.
+fn circle_touches_rect(Vec2 center, f32 radius, Rect2 area) -> bool {
+    if !rect_valid(area) || !math.finite(radius) || radius < 0.0 ||
+       !math.finite(center.x) || !math.finite(center.y) { return false; }
+    let x = clamp(center.x, area.x, area.x + area.width);
+    let y = clamp(center.y, area.y, area.y + area.height);
+    let dx = math.widen(center.x) - math.widen(x);
+    let dy = math.widen(center.y) - math.widen(y);
+    let r = math.widen(radius);
+    return dx * dx + dy * dy <= r * r;
+}
+
+fn extrude_rect(Rect2 area, f32 z, f32 depth) -> Aabb {
+    return Aabb(Vec3(area.x, area.y, z), Vec3(area.x + area.width, area.y + area.height, z + depth));
+}
+
+// Give the rectangles a shared, positive depth so stationary Z slabs
+// always overlap. This preserves the 3D sweep's corner and contact rules.
+fn sweep_rect(Rect2 body, Vec2 delta, Rect2 wall) -> option<SweepHit2> {
+    if !rect_valid(body) || !rect_valid(wall) { return none(); }
+    let step = Vec3(delta.x, delta.y, 0.0);
+    let some(hit) = sweep_aabb(extrude_rect(body, 0.0, 1.0), step,
+                               extrude_rect(wall, 0.0, 1.0)) else { return none(); };
+    return some(SweepHit2(hit.fraction, Vec2(hit.normal.x, hit.normal.y)));
+}
+
+// Like clip_aabb, return the allowed displacement, resolving X before Y.
+fn clip_rect(Rect2 body, Vec2 delta, list<Rect2> walls) -> Vec2 {
+    if !rect_valid(body) { return Vec2(0.0, 0.0); }
+    let mut solids = list<Aabb>();
+    for wall in walls {
+        if rect_valid(wall) { push(solids, extrude_rect(wall, 0.0, 1.0)); }
+    }
+    let step = clip_aabb(extrude_rect(body, 0.0, 1.0), Vec3(delta.x, delta.y, 0.0), solids);
+    return Vec2(step.x, step.y);
+}
+
+// Widen before squaring. A very short or very long normal still describes
+// the same surface. A zero or invalid normal has no direction to reflect in.
+fn reflect(Vec2 velocity, Vec2 normal) -> Vec2 {
+    if !math.finite(normal.x) || !math.finite(normal.y) { return velocity; }
+    let nx = math.widen(normal.x);
+    let ny = math.widen(normal.y);
+    let length2 = nx * nx + ny * ny;
+    if length2 == 0.0f64 { return velocity; }
+    let x = math.widen(velocity.x);
+    let y = math.widen(velocity.y);
+    let k = 2.0f64 * (x * nx + y * ny) / length2;
+    return Vec2(math.narrow(x - k * nx), math.narrow(y - k * ny));
+}

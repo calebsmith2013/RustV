@@ -1,22 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-use syn::{ItemUse, UseTree};
-
-pub(super) fn supported_use(item: &ItemUse) -> bool {
-    fn supported(tree: &UseTree, prefix: &str) -> bool {
-        match tree {
-            UseTree::Path(p) => supported(&p.tree, &format!("{prefix}{}::", p.ident)),
-            UseTree::Group(g) => g.items.iter().all(|item| supported(item, prefix)),
-            UseTree::Name(n) => matches!(
-                format!("{prefix}{}", n.ident).as_str(),
-                "std::path::Path" | "std::path::PathBuf" | "std::ffi::OsStr" | "std::ffi::OsString"
-            ),
-            _ => false,
-        }
-    }
-    item.attrs.is_empty() && supported(&item.tree, "")
-}
-
 pub(super) fn rust_type(t: &Type) -> Option<Result<Ty>> {
     let (typ, borrowed) = match t {
         Type::Reference(r) if r.mutability.is_none() && r.lifetime.is_none() => (&*r.elem, true),

@@ -1,0 +1,15 @@
+use std docopt;
+
+fn main() -> result<unit> {
+    let spec = "Usage: greet [-v...] NAME\n";
+    let mut argv = list<text>();
+    for arg in args() { push(argv, path_text(arg)?); }
+    let ok(options) = docopt.parse(spec, argv, false, none()) else {
+        return err(spec);
+    };
+    let name = option_ok_or(docopt.value(options, "NAME"), "missing name")?;
+    for i in 0..docopt.count(options, "-v") {
+        print(name);
+    }
+    return ok(());
+}

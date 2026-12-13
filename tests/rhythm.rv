@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as music;
+use std math;
+
+fn main() -> result<unit> {
+    let start = music.metronome(120)?;
+    if start.beat != 0 || start.pulses != 1 || start.phase != 0.0f64 {
+        return err("beat zero");
+    }
+    let silent = music.advance_beats(start, 0.0)?;
+    let half = music.advance_beats(silent, 0.25)?;
+    if silent.pulses != 0 || half.pulses != 0 || half.phase != 0.5f64 {
+        return err("wait for the next pulse");
+    }
+    let after = music.advance_beats(half, 1.25)?;
+    if after.beat != 3 || after.pulses != 3 || after.phase != 0.0f64 {
+        return err("multiple beats");
+    }
+    let distant = music.BeatClock(120, 9007199254740992, 0.25f64, 0);
+    let moved = music.advance_beats(distant, 0.5)?;
+    if moved.beat != 9007199254740993 || moved.phase != 0.25f64 {
+        return err("large counter");
+    }
+    let long = music.advance_beats(half, 1048576.0)?;
+    if long.beat != 2097152 || long.phase != half.phase { return err("long pause"); }
+    let mut clock = music.metronome(120)?;
+    for i in 0..60 { clock = music.advance_beats(clock, 1.0 / 60.0)?; }
+    if clock.beat != 2 || clock.phase > 0.000001f64 { return err("sixty frames"); }
+    let mut slow = music.metronome(12)?;
+    for i in 0..10 { slow = music.advance_beats(slow, 0.5)?; }
+    if slow.beat != 1 || slow.pulses != 1 { return err("exact beat boundary"); }
+    if is_ok(music.metronome(0)) || is_ok(music.advance_beats(start, -0.5)) ||
+       is_ok(music.advance_beats(start, math.from_bits(0x7fc00000))) ||
+       is_ok(music.advance_beats(start, math.from_bits(0x7f7fffff))) ||
+       is_ok(music.advance_beats(music.BeatClock(0, 1, 0.0f64, 0), 0.0)) ||
+       is_ok(music.advance_beats(music.BeatClock(90, 0, 1.0f64, 0), 0.0)) ||
+       is_ok(music.advance_beats(music.BeatClock(120, ~0, 0.5f64, 0), 0.25)) {
+        return err("invalid clock or delta");
+    }
+    return ok(());
+}

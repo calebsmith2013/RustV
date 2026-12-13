@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct Label(text name);
+fn post(text value) -> text { return "[" + value + "]"; }
+fn at() -> int { print("index"); return 1; }
+fn suffix() -> text { print("suffix"); return "!"; }
+fn main() {
+    let mut word = "雨";
+    let old = word;
+    word += word;
+    let count = 7;
+    let heading = post(word + " " + int_text(count + 2 * 3)) + if count == 7 { " swaps" } else { "" };
+    let mut labels = [Label("left"), Label(heading)];
+    let saved = labels;
+    labels[at()].name += suffix();
+    let mut values = [old, word];
+    values[1] += values[0];
+    if "post" + "card" == "postcard" && (2 + 6) * 3 + 1 == 25 {
+        print(old);
+        print(saved[1].name);
+        print(labels[1].name);
+        print(values[1]);
+    }
+}

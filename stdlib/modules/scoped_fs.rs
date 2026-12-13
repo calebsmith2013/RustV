@@ -14,7 +14,7 @@ fn confined_file(root: &Path, relative: &str) -> io::Result<File> {
     {
         return Err(io::Error::other("expected a repository-relative path"));
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         use rustix::fs::{open, openat, Mode, OFlags};
         let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
@@ -34,7 +34,7 @@ fn confined_file(root: &Path, relative: &str) -> io::Result<File> {
         }
         Ok(file)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         let root = root.canonicalize()?;
         let expected = root.join(path);

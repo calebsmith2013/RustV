@@ -1,0 +1,31 @@
+use std sdl;
+
+fn main() -> result<unit> {
+    let reverse = false;
+    let horn = sdl.load_wav(embed_bytes("ferry/horn.wav"))?;
+    let source = sdl.memory(horn.samples, "read")?;
+    let stereo = sdl.audio_spec("s16le", 2, 32000)?;
+    let converter = sdl.audio_stream(horn.spec, stereo)?;
+
+    // Read whole mono samples. Keep the same filter across all blocks.
+    let track = sdl.writer();
+    while sdl.tell(source) < sdl.stream_size(source) {
+        let block = sdl.read_bytes(source, 2048);
+        sdl.write_bytes(track, sdl.push_audio(converter, block)?)?;
+    }
+    sdl.write_bytes(track, sdl.finish_audio(converter)?)?;
+    let call = sdl.contents(track);
+
+    // A channel number copies a sample. A -1 leaves that speaker quiet.
+    let left = sdl.remap_audio(call, stereo, [0i64, -1i64])?;
+    let right = sdl.remap_audio(call, stereo, [-1i64, 1i64])?;
+    let answer = sdl.writer();
+    sdl.write_bytes(answer, if reverse { right } else { left })?;
+    sdl.write_bytes(answer, if reverse { left } else { right })?;
+
+    let samples = sdl.contents(answer);
+    write_bytes("harbor.wav", sdl.save_wav(samples, stereo)?);
+    print(if reverse { "Right then left" } else { "Left then right" });
+    print(int_text(sdl.audio_frames(samples, stereo)?) + " stereo frames");
+    return ok(());
+}

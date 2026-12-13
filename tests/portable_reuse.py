@@ -32,10 +32,12 @@ def exercise(sdk, stage, work, host, other):
     def exe(target):
         return output / target / ("demo.exe" if "-windows-" in target else "demo")
 
-    def build(expected, *, failure=None, **extra):
+    def build(expected, *, optimize=False, failure=None, **extra):
         args = [driver, "build", "--sdk-root", packs, "--cache-dir", cache,
                 "--all-targets", "--out-dir", output, "--jobs", "1" if failure else "2",
                 source, label, "-o", "demo"]
+        if optimize:
+            args.insert(2, "-O")
         run = subprocess.run(args, cwd=work, env={**env, **extra}, capture_output=True,
                              timeout=180, text=True)
         if failure is None:
@@ -57,6 +59,24 @@ def exercise(sdk, stage, work, host, other):
     build(targets)
     assert original == snapshot()
     assert subprocess.check_output([exe(host)], text=True, timeout=15) == "one\n"
+
+    build(set(), optimize=True)
+    build(targets, optimize=True)
+    build(set())
+    asset = work / "message.txt"
+    asset.write_text("cat", encoding="utf-8")
+    label.write_text('fn label() -> text { return embed_text("message.txt"); }\n', encoding="utf-8")
+    build(set())
+    build(targets)
+    assert subprocess.check_output([exe(host)], text=True, timeout=15) == "cat\n"
+    stamp = asset.stat().st_mtime_ns
+    asset.write_text("dog", encoding="utf-8")
+    os.utime(asset, ns=(stamp, stamp))
+    build(set())
+    assert subprocess.check_output([exe(host)], text=True, timeout=15) == "dog\n"
+    build(targets)
+    label.write_text('fn label() -> text { return "one"; }\n', encoding="utf-8")
+    build(set())
 
     # No size or mtime shortcut on source changes.
     original_time = label.stat().st_mtime_ns

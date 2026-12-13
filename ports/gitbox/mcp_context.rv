@@ -193,7 +193,7 @@ fn mcp_record_context(McpWorkspace ws,text id,option<text> session,text identity
 fn mcp_unseen_hit(McpSearchHit original,list<McpCitation> previous) -> option<McpSearchHit> {
     let mut hit=original;
     while hit.start_line<=hit.end_line {
-        let mut delivered=0;let lines=text.lines(hit.content);
+        let mut delivered=0;let mut lines=text.lines(hit.content);
         for citation in previous {
             if citation.repository!=hit.repository || citation.path!=hit.path || citation.start_line!=hit.start_line || citation.end_line>hit.end_line || citation.end_line<hit.start_line {continue;}
             let mut prefix=list<text>();
@@ -204,8 +204,7 @@ fn mcp_unseen_hit(McpSearchHit original,list<McpCitation> previous) -> option<Mc
         if delivered==hit.end_line {return none();}
         let skip=delivered-hit.start_line+1;
         let length=list_len(lines);
-        let first=if skip<length {skip} else {length};
-        let rest=lines[first..];
+        let rest=list_split_off(lines,if skip<length {skip} else {length});
         hit.start_line=delivered+1;hit.content=text_join(rest,"\n");
     }
     return none();

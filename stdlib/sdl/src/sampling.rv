@@ -1,0 +1,45 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+// A fixed-point sample has 16 fractional bits. Bilinear filtering uses the
+// top seven, which keeps the per-channel weights in the range 0 through 128.
+copy struct SdlSample(int first, int second, int weight);
+
+fn sdl_sample(int index, int step, int limit) -> SdlSample {
+    // Match the signed step of SDL 3.4.14 for a large image reduced to 1.
+    if step > 0x7fffffff { return SdlSample(0, 0, 0); }
+    let center = (step + 1) / 2 + index * step;
+    if center <= 32768 { return SdlSample(0, 0, 0); }
+    let at = center - 32768;
+    let left = at >> 16;
+    if left >= limit - 1 { return SdlSample(limit - 1, limit - 1, 0); }
+    return SdlSample(left, left + 1, (at >> 9) & 127);
+}
+
+// Four bytes become four 16-bit lanes in one word. Multiplying the
+// channels by weights that sum to 128 cannot carry between lanes.
+fn spread(int word) -> int {
+    let pairs = (word & 0xffff) | ((word & 0xffff0000) << 16);
+    return (pairs | (pairs << 8)) & 0x00ff00ff00ff00ff;
+}
+
+fn sdl_vertical(int top, int bottom, int weight, bool precise) -> int {
+    let y = weight & 127;
+    let mixed = spread(top) * (128 - y) + spread(bottom) * y;
+    // The scalar path drops fractions after the vertical pass. SSE2
+    // and NEON preserve them through the horizontal pass.
+    return if precise { mixed } else { mixed & 0x7f807f807f807f80 };
+}
+
+fn sdl_horizontal(int left, int right, int weight) -> int {
+    let x = weight & 127;
+    let mask = 0x00007fff00007fff;
+    // The second multiply uses 22 bits. Mix pairs of channels in 32-bit
+    // lanes, then shift the 14 fractional bits away and reunite the bytes.
+    let even = (left & mask) * (128 - x) + (right & mask) * x;
+    let odd = ((left >> 16) & mask) * (128 - x) + ((right >> 16) & mask) * x;
+    let pairs = ((even >> 14) & 0x000000ff000000ff) | ((odd >> 6) & 0x0000ff000000ff00);
+    return (pairs & 0xffff) | ((pairs >> 16) & 0xffff0000);
+}

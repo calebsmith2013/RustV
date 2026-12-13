@@ -1,0 +1,16 @@
+use std seq;
+
+struct Rider(text name, int score);
+
+fn project<T, U>(list<T> items, fn(T) -> U read) -> list<U> {
+    return seq.map(items, read);
+}
+
+fn main() {
+    let riders = [Rider("Pip", 8), Rider("Mai", 12), Rider("Sol", 10)];
+    let names = project(riders, |r| r.name);
+    let scores = project(riders, |r| r.score);
+    let total = seq.fold(scores, 0, |a, b| a + b);
+    print(text_join(names, " / "));
+    print(f"Total {total}");
+}

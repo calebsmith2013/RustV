@@ -1,0 +1,28 @@
+// Measure the display fonts through the same API as a Lantern game.
+// The worker consumes glyph coverage, independent of host fonts or zoom.
+use lantern;
+use std text;
+use std math;
+use std encoding;
+
+fn main() -> result<unit> {
+    let icons = ["•", "✓", "◻"];
+    for name in ["pixel", "ui", "readable", "comfortable"] {
+        let mut style = lantern.typeface(name, 1);
+        style.letter_spacing = 0;
+        style.line_spacing = 0;
+        let size = lantern.measure_label("M", style)?;
+        let width = math.saturating_int(size.x);
+        let height = math.saturating_int(size.y);
+        let sheet = lantern.frame(width * 98, height)?;
+        lantern.transparent(sheet);
+        for i in 0..98 {
+            let glyph = if i < 95 { option_unwrap_or(text.from_codepoint(32 + i), "?") }
+                        else { icons[i - 95] };
+            lantern.label(sheet, math.from_int(i * width), 0.0, glyph, 0xffffff, style)?;
+        }
+        let rgba = image_bytes(lantern.snapshot(sheet)?);
+        print(text_join([name, int_text(width), int_text(height), encoding.base64(rgba)], " "));
+    }
+    return ok(());
+}

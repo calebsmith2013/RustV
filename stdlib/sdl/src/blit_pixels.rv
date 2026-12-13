@@ -1,0 +1,97 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// Shared native-endian access for triangles, drawing and surface copies.
+fn blit_get(native.View data, int pos, int bytes) -> int {
+    return match bytes {
+        1 { native.u8(data, pos) }
+        2 { native.u16(data, pos) }
+        3 { native.u24(data, pos) }
+        _ { native.u32(data, pos) }
+    };
+}
+
+fn blit_put(native.Buffer data, int pos, int bytes, int value) {
+    if bytes == 4 { native.put_u32(data, pos, value); }
+    else if bytes == 3 { native.put_u24(data, pos, value); }
+    else if bytes == 2 { native.put_u16(data, pos, value); }
+    else { native.put_u8(data, pos, value); }
+}
+
+fn blit_component(int src, int dst, int factor, int alpha, int blend) -> int {
+    let value = ((src & 255) * (factor & 255)) / 255;
+    let before = dst & 255;
+    let scaled = (value * alpha) / 255;
+    let after = match blend {
+        16 { scaled + (255 - alpha) * before / 255 }
+        32 { value + (255 - alpha) * before / 255 }
+        64 { scaled + before }
+        128 { value + before }
+        256 { value * before / 255 }
+        512 { (value + 255 - alpha) * before / 255 }
+        _ { value }
+    };
+    return if after > 255 { 255 } else { after };
+}
+
+// The caller selects the SDL_COPY blend mask. Surface copies support
+// both premultiplied modes. SDL triangles use the four classic modes.
+fn blit_rgba(int src, int dst, int modulate, int blend) -> int {
+    if modulate == 0xffffffff {
+        if blend == 0 || (blend == 16 && (src & 255) == 255) { return src; }
+        if blend == 16 && (src & 255) == 0 { return dst; }
+    }
+    let opacity = (src & 255) * (modulate & 255) / 255;
+    let alpha = if blend == 16 || blend == 32 { opacity + ((255 - opacity) * (dst & 255)) / 255 }
+                else if blend != 0 { dst & 255 } else { opacity };
+    let r = blit_component(src >> 24, dst >> 24, modulate >> 24, opacity, blend);
+    let g = blit_component(src >> 16, dst >> 16, modulate >> 16, opacity, blend);
+    let b = blit_component(src >> 8, dst >> 8, modulate >> 8, opacity, blend);
+    return (r << 24) | (g << 16) | (b << 8) | alpha;
+}
+
+// This blitter expands each nonzero byte by setting its two low bits, unlike
+// SDL_MapRGBA's nearest 10-bit encoding. Alpha is truncated after scaling.
+fn blit_ten(int value) -> int {
+    return if value & 255 == 0 { 0 } else { ((value & 255) << 2) | 3 };
+}
+
+fn blit_pack565(int rgba) -> int {
+    return ((rgba >> 16) & 0xf800) | ((rgba >> 13) & 0x07e0) | ((rgba >> 11) & 0x001f);
+}
+
+fn blit_unpack565(int word) -> int {
+    return (wide_byte(word >> 11, 5) << 24) | (wide_byte((word >> 5) & 63, 6) << 16) |
+           (wide_byte(word & 31, 5) << 8) | 255;
+}
+
+// Common 8:8:8:8 layouts are byte permutations. Select them without
+// consulting the masks, shifts and bit counts for every individual channel.
+fn blit_pack(native.View fmt, int id, int rgba, bool wide) -> int {
+    if id == 0x16362004 { return ((rgba & 255) << 24) | (rgba >> 8); }
+    if id == 0x16462004 { return rgba; }
+    if id == 0x16762004 { return math.swap_bytes32(rgba); }
+    if id == 0x16862004 { return math.swap_bytes32(((rgba & 255) << 24) | (rgba >> 8)); }
+    if id == 0x15151002 { return blit_pack565(rgba); }
+    if id == 0x15551002 { return blit_pack565(blit_swap(rgba)); }
+    if !wide { return sdl_pack(fmt, rgba, true); }
+    return (((rgba & 255) * 3 / 255) << 30) | (blit_ten(rgba >> 24) << 20) |
+           (blit_ten(rgba >> 16) << 10) | blit_ten(rgba >> 8);
+}
+
+fn blit_unpack(native.View fmt, int id, int pixel, bool wide) -> int {
+    if id == 0x16362004 { return ((pixel & 0xffffff) << 8) | (pixel >> 24); }
+    if id == 0x16462004 { return pixel; }
+    if id == 0x16762004 { return math.swap_bytes32(pixel); }
+    if id == 0x16862004 { return math.swap_bytes32(((pixel & 255) << 24) | (pixel >> 8)); }
+    if id == 0x15151002 { return blit_unpack565(pixel); }
+    if id == 0x15551002 { return blit_swap(blit_unpack565(pixel)); }
+    if !wide { return sdl_unpack(fmt, pixel); }
+    return (((pixel >> 22) & 255) << 24) | (((pixel >> 12) & 255) << 16) |
+           (((pixel >> 2) & 255) << 8) | ((pixel >> 30) * 85);
+}

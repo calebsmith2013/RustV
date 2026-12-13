@@ -1,0 +1,47 @@
+/* The source panel uses the same ink and dark surface in both site themes. */
+#open-calls{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--code-ink);border-radius:6px;padding:5px 9px}
+#open-calls .icon{width:16px;height:16px;color:#ffa889}
+#open-calls:is(:hover,:focus-visible,[aria-expanded=true]){background:var(--code-border)}
+#call-tips{
+    position:absolute;inset:auto 10px 8px 10px;z-index:2;isolation:isolate;display:flex;
+    max-height:calc(50% - 22px);border:1px solid #5e7796;border-radius:9px;overflow:hidden;
+    background:#1e3049;color:var(--code-ink);box-shadow:0 5px 20px #06122466;
+    font:12px/1.55 var(--mono);font-variant-ligatures:none;
+}
+#call-tips.above{top:8px;bottom:auto}
+#call-options,.call-info{position:relative;overflow:auto;overscroll-behavior:contain;scrollbar-color:#67829d transparent}
+#call-options{flex:0 0 min(42%,242px);border-right:1px solid #465e7a}
+#call-options [role=option]{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:31px;cursor:pointer;padding:5px 10px;overflow-wrap:anywhere}
+#call-options [role=option] span{color:#ffb091}
+#call-options [role=option]:hover{background:#2b4567}
+#call-options [aria-selected=true],#call-options [aria-selected=true]:hover{background:#365982;box-shadow:inset 3px 0 #ffb091;color:white}
+.call-info{flex:1;min-width:0;padding:8px 36px 10px 12px;overflow-wrap:anywhere}
+.call-info b,.call-import{color:#ffb091}
+.call-info span{color:#abd6ff}
+.call-info p{margin:4px 0;color:#d8e4f4;font:13px/1.45 var(--font)}
+.call-info mark{background:#ffdaa0;color:#17243a;border-radius:3px}
+.call-info mark span{color:inherit}
+#call-guide,#call-definition{color:#a7e3cc;font:12px var(--font);text-decoration:underline;text-underline-offset:3px}
+#call-definition{padding:0;background:none;border:0}
+#close-calls{position:absolute;right:8px;top:4px;display:grid;place-items:center;width:26px;height:26px;border-radius:5px}
+#close-calls:hover{background:var(--code-border)}
+#close-calls .icon{height:15px;width:15px}
+#call-tips :focus-visible{outline:2px solid white;outline-offset:1px}
+@media(max-width:1110px){.editor-shortcut{display:none}}
+@media(max-width:610px){
+    #call-tips{flex-direction:column}
+    #call-options{display:flex;flex:none;max-width:calc(100% - 36px);border:0;border-bottom:1px solid #465e7a}
+    #call-options [role=option]{flex:none;white-space:nowrap;min-height:34px}
+    #call-options [aria-selected=true],#call-options [aria-selected=true]:hover{box-shadow:inset 0 -3px #ffb091}
+    #call-options:not([hidden])+.call-info{padding-right:8px}
+}
+@media(max-width:510px){
+    .editor-foot{gap:2px;padding-inline:6px}
+    .editor-foot :is(#open-calls,#open-files,#open-sprites,#open-tune){padding:6px 4px;font-size:11px;gap:3px}
+    #call-tips{left:5px;right:5px;font-size:11px}
+    #call-options [role=option]{padding:7px}
+    .call-info{padding:7px 26px 7px 8px}
+    #close-calls{right:3px}
+}
+@media(max-width:370px){.editor-foot button .icon{display:none}}
+@media(forced-colors:active){#call-options [aria-selected=true]{outline:2px solid Highlight;outline-offset:-2px}}

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Sample a short particle effect from its start time. No particle list or
+// random generator needs to survive between frames, even during a replay.
+use std math;
+
+copy struct Burst(Vec2 origin, int color, int seed, int count,
+                  f32 duration, f32 speed, f32 gravity, f32 direction, f32 spread, f32 radius);
+copy struct Spark(Vec2 position, Vec2 tail, f32 radius);
+
+fn burst(Vec2 origin, int color, int seed) -> Burst {
+    Burst(origin, color, seed, 18, 0.8, 90.0, 100.0, -math.pi() * 0.5, math.pi() * 2.0, 2.5)
+}

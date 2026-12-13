@@ -4,11 +4,20 @@
   "patterns": [
     { "include": "#comment" },
     {
+      "name": "string.interpolated.rustv",
+      "begin": "\\bf\"",
+      "end": "\"|$",
+      "patterns": [
+        { "name": "constant.character.escape.rustv", "match": "\\{\\{|\\}\\}|\\\\(?:u\\{[0-9a-fA-F_]+\\}|x[0-9a-fA-F]{2}|.)" },
+        { "include": "#field" }
+      ]
+    },
+    {
       "name": "string.quoted.double.rustv",
       "begin": "\"",
       "end": "\"|$",
       "patterns": [
-        { "name": "constant.character.escape.rustv", "match": "\\\\." }
+        { "name": "constant.character.escape.rustv", "match": "\\\\(?:u\\{[0-9a-fA-F_]+\\}|x[0-9a-fA-F]{2}|.)" }
       ]
     },
     {
@@ -18,7 +27,7 @@
       "end": ";",
       "patterns": [
         { "include": "#comment" },
-        { "name": "keyword.control.import.rustv", "match": "\\b(?:std|rust|sdk)\\b" },
+        { "name": "keyword.control.import.rustv", "match": "\\b(?:std|rust|sdk|as)\\b" },
         { "name": "entity.name.namespace.rustv", "match": "[A-Za-z_][A-Za-z0-9_]*" }
       ]
     },
@@ -36,18 +45,38 @@
         "2": { "name": "entity.name.type.struct.rustv" }
       }
     },
-    { "name": "storage.type.rustv", "match": "\\b(?:fn|struct|let)\\b" },
-    { "name": "storage.modifier.rustv", "match": "\\bmut\\b" },
+    {
+      "match": "\\b(const)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "storage.type.rustv" },
+        "2": { "name": "variable.other.constant.rustv" }
+      }
+    },
+    { "name": "storage.type.rustv", "match": "\\b(?:fn|struct|let|const)\\b" },
+    { "name": "storage.modifier.rustv", "match": "\\b(?:mut|copy|sparse(?=\\s+struct)|json(?=\\s+(?:sparse\\s+)?struct))\\b" },
     { "name": "keyword.control.rustv", "match": "\\b(?:if|else|while|for|in|match|break|continue|return|spawn)\\b" },
     { "name": "constant.language.boolean.rustv", "match": "\\b(?:true|false)\\b" },
-    { "name": "support.type.rustv", "match": "\\b(?:unit|bool|int|f32|text|bytes|path|image|model|Mount|Space|list|map|option|result)\\b" },
-    { "name": "support.function.rustv", "match": "\\b(?:some|none|ok|err|borrow|owned|rust_result|await_rust)(?=\\s*\\()" },
-    { "name": "constant.numeric.rustv", "match": "\\b(?:0b[01]+|0o[0-7]+|0x[0-9a-fA-F]+|[0-9]+(?:\\.[0-9]+)?)\\b" },
+    { "name": "support.type.rustv", "match": "\\b(?:unit|bool|int|i64|f32|f64|text|bytes|path|image|model|Mount|Space|list|map|set|map_key_view|map_value_view|option|result)\\b" },
+    { "name": "support.function.rustv", "match": "\\b(?:some|none|ok|err|borrow|owned|rust_result|await_rust|sorted_by|sorted_with|parse_i64|i64_text|to_i64|to_int)(?=\\s*\\()" },
+    { "name": "constant.numeric.rustv", "match": "\\b(?:(?:0b[01_]+|0o[0-7_]+|0x[0-9a-fA-F_]+)(?:i64)?|[0-9][0-9_]*i64|[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[Ee][+-]?[0-9][0-9_]*)?(?:f32|f64)?)\\b" },
     { "name": "entity.name.type.rustv", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" },
     { "name": "entity.name.function.rustv", "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()" },
-    { "name": "keyword.operator.rustv", "match": "->|&&|\\|\\||[+*/%!=<>-]=?|\\?" }
+    { "name": "keyword.operator.rustv", "match": "->|&&|\\|\\||<<|>>|[+*/%!=<>-]=?|[~&|^?]" }
   ],
   "repository": {
+    "field": {
+      "name": "meta.interpolation.rustv",
+      "begin": "\\{",
+      "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.rustv" } },
+      "end": "\\}|$",
+      "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.rustv" } },
+      "patterns": [
+        { "name": "constant.numeric.format.rustv", "match": ":(?:[<>^]?\\d+)?(?:\\.\\d+[feE]?|[boxX])?(?=\\})" },
+        { "name": "string.quoted.double.rustv", "begin": "\\\\\"", "end": "\\\\\"|$" },
+        { "include": "#field" },
+        { "include": "$self" }
+      ]
+    },
     "comment": { "name": "comment.line.double-slash.rustv", "match": "//.*$" }
   }
 }

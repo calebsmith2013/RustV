@@ -1,0 +1,75 @@
+use std csv;
+use std docopt;
+use std encoding;
+use std regex;
+use std stats;
+use std text;
+
+fn parser_test() -> result<unit> {
+    let spec = "Usage: cat [-v...] [--limit=N] [FILE...]\n\nOptions:\n  -v           Verbose.\n  --limit=N    Show N lines. [default: 5]\n";
+    let ok(args) = docopt.parse(spec, ["-vv", "one", "two"], false, none()) else { return err("usage"); };
+    if docopt.count(args, "-v") != 2 || docopt.number(args, "--limit")? != some(5) ||
+        docopt.values(args, "FILE") != ["one", "two"] || !docopt.flag(args, "-v") ||
+        docopt.value(args, "--unknown") != none() { return err("option values"); }
+    let err(problem) = docopt.parse(spec, ["--bad"], false, none()) else { return err("unknown option"); };
+    if problem.status != 1 || !problem.stderr { return err("usage diagnostic"); }
+    let version = "Usage: tool [--version]\n";
+    let err(reply) = docopt.parse(version, ["--version"], false, some("3.4")) else { return err("version"); };
+    if reply.status != 0 || reply.stderr || reply.message != "3.4\n" { return err("version reply"); }
+    return ok(());
+}
+
+fn rows_test() -> result<unit> {
+    let mut format = csv.dialect();
+    format.headers = false;
+    format.delimiter = 9;
+    format.crlf = true;
+    let rows = [[b"a", b"b"], [hex"ff", b"two\tfields"], [b"a\"b", b"c"]];
+    let data = csv.encode_rows(rows, format)?;
+    if encoding.hex(data) != "6109620d0aff092274776f096669656c6473220d0a22612222622209630d0a" { return err("quoted TSV"); }
+    if csv.decode_rows(data, format)? != rows { return err("binary rows"); }
+    format.headers = true;
+    if csv.decode_rows(data, format)? != rows[1..] { return err("headers"); }
+    format.delimiter = 256;
+    if let ok(data) = csv.encode_rows(rows, format) { return err("oversized byte"); }
+    format.delimiter = 31;
+    format.record_end = some(30);
+    format.headers = false;
+    format.escape = some(92);
+    format.double_quote = false;
+    format.quote_style = "always";
+    if csv.decode_rows(csv.encode_rows(rows, format)?, format)? != rows { return err("escaped quotes"); }
+    format.quote_style = "bogus";
+    if let ok(data) = csv.encode_rows(rows, format) { return err("unsupported style"); }
+    if csv.align_tabs(b"a\tx\nlong\ty\n", 2, 1)? != b"a    x\nlong y\n" { return err("tabs"); }
+    let pattern = regex.compile_bytes("(?-u)\\xFF", false, false, false)?;
+    if !regex.matches_bytes(pattern, rows[1][0]) { return err("binary filter"); }
+    return ok(());
+}
+
+fn observations_test() -> result<unit> {
+    let empty = stats.series();
+    let a = stats.add(stats.add(empty, 1.0f64)?, 3.0f64)?;
+    let b = stats.add(empty, 5.0f64)?;
+    let combined = stats.combine(a, b)?;
+    let summary = option_ok_or(stats.summary(combined), "missing summary")?;
+    if let some(r) = stats.summary(empty) { return err("mutated snapshot"); }
+    if summary.count != 3 || summary.mean != 3.0f64 || summary.minimum != 1.0f64 || summary.maximum != 5.0f64 ||
+        summary.variance != 8.0f64 / 3.0f64 { return err("merge"); }
+    let again = stats.summarize([1.0f64, 3.0f64, 5.0f64])?;
+    if again.stddev != summary.stddev || stats.median([7.0f64, -3.0f64, 1.0f64, 3.0f64])? != 2.0f64 {
+        return err("summary");
+    }
+    if let ok(value) = stats.median(list<f64>()) { return err("empty median"); }
+    if let ok(value) = stats.summarize(list<f64>()) { return err("empty summary"); }
+    if let ok(value) = stats.add(a, 0.0f64 / 0.0f64) { return err("NaN"); }
+    print(text.decimal(summary.mean));
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    parser_test()?;
+    rows_test()?;
+    observations_test()?;
+    return ok(());
+}

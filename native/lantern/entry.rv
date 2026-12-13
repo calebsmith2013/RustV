@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// An entry stores the caret as a scalar index, independent of UTF-8 byte
+// lengths and of the browser's UTF-16 representation.
+use lantern;
+use std text;
+use std editing;
+
+struct TextEntry(text value, int cursor);
+
+// Selection-aware equivalent of the engine's LineEdit. Fields own their
+// input only while focused. Tab, Escape and Return stay with the caller.
+fn edit_line(lantern.Input event, editing.Line previous, int limit) -> result<editing.Line> {
+    let mut line = previous;
+    let extend = lantern.down(event, "LeftShift") || lantern.down(event, "RightShift");
+    let shortcut = (lantern.down(event, "LeftCtrl") || lantern.down(event, "RightCtrl") ||
+                    lantern.down(event, "LeftGui") || lantern.down(event, "RightGui")) &&
+                   !lantern.down(event, "LeftAlt") && !lantern.down(event, "RightAlt");
+    if shortcut && lantern.pressed(event, "A") { return ok(editing.select(line.value, 0, ~0)); }
+    if shortcut && (lantern.pressed(event, "C") || lantern.pressed(event, "X")) {
+        let sent = lantern.copy_selection(event, editing.selected(line))?;
+        if sent && lantern.pressed(event, "X") { line = editing.erase(line, false, false); }
+        return ok(line);
+    }
+    if lantern.pressed(event, "Home") || lantern.repeated(event, "Home") {
+        line = editing.navigate(line, editing.Motion::Start, extend);
+    } else if lantern.pressed(event, "End") || lantern.repeated(event, "End") {
+        line = editing.navigate(line, editing.Motion::End, extend);
+    } else if lantern.pressed(event, "Left") || lantern.repeated(event, "Left") {
+        let movement = if shortcut { editing.Motion::WordLeft } else { editing.Motion::Left };
+        line = editing.navigate(line, movement, extend);
+    } else if lantern.pressed(event, "Right") || lantern.repeated(event, "Right") {
+        let movement = if shortcut { editing.Motion::WordRight } else { editing.Motion::Right };
+        line = editing.navigate(line, movement, extend);
+    }
+    if lantern.pressed(event, "Backspace") || lantern.repeated(event, "Backspace") {
+        line = editing.erase(line, true, shortcut);
+    } else if lantern.pressed(event, "Delete") || lantern.repeated(event, "Delete") {
+        line = editing.erase(line, false, shortcut);
+    }
+    if event.text != "" && (!shortcut || lantern.pressed(event, "V") || lantern.repeated(event, "V")) {
+        line = editing.insert(line, event.text, limit);
+    }
+    return ok(line);
+}
+
+fn edit_text(lantern.Input event, TextEntry entry, int limit) -> TextEntry {
+    let mut value = text.take_chars(entry.value, limit);
+    let mut count = text.char_count(value);
+    let mut cursor = if entry.cursor > count { count } else { entry.cursor };
+    if lantern.pressed(event, "Home") {
+        cursor = 0;
+    } else if lantern.pressed(event, "End") {
+        cursor = count;
+    } else if lantern.pressed(event, "Left") || lantern.repeated(event, "Left") {
+        if cursor > 0 { cursor -= 1; }
+    } else if lantern.pressed(event, "Right") || lantern.repeated(event, "Right") {
+        if cursor < count { cursor += 1; }
+    }
+
+    if lantern.pressed(event, "Backspace") || lantern.repeated(event, "Backspace") {
+        if cursor > 0 {
+            value = option_unwrap_or(text.replace_chars(value, cursor - 1, cursor, ""), value);
+            cursor -= 1;
+            count -= 1;
+        }
+    } else if lantern.pressed(event, "Delete") || lantern.repeated(event, "Delete") {
+        if cursor < count {
+            value = option_unwrap_or(text.replace_chars(value, cursor, cursor + 1, ""), value);
+            count -= 1;
+        }
+    }
+
+    // A single update can carry a whole committed word. Keep its printable
+    // scalars together and never discard the existing suffix to make room.
+    if event.text != "" && count < limit {
+        let mut incoming = "";
+        for ch in event.text {
+            if !text.has_control(ch) { text_append(incoming, ch); }
+        }
+        let insert = text.take_chars(incoming, limit - count);
+        value = option_unwrap_or(text.replace_chars(value, cursor, cursor, insert), value);
+        cursor += text.char_count(insert);
+    }
+    return TextEntry(value, cursor);
+}

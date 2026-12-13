@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std text;
+
+fn main() -> result<unit> {
+    let mut w = art.window("Entry", 160, 48);
+    w.text_input = true;
+    return art.run(w, art.TextEntry("ab", ~0), |p, e, previous| {
+        if art.pressed(e, "Escape") { return ok(none()); }
+        let next = art.edit_text(e, previous, 5);
+        let empty = art.edit_text(e, previous, 0);
+        if empty.cursor != 0 || empty.value != "" { return err("zero limit"); }
+        print(f"{next.value}@{next.cursor}");
+        art.clear(p, 0x121d38);
+        art.text(p, 8.0, 8.0, 1, next.value, 0xffdf8c)?;
+        let left = text.take_chars(next.value, next.cursor);
+        let size = art.measure(left, 1)?;
+        art.line(p, 8.0 + size.x, 8.0, 8.0 + size.x, 16.0, 0x82ebc3)?;
+        return ok(some(next));
+    });
+}

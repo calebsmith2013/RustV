@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+
+fn apply<T, U>(T value, fn(T) -> U action) -> U { action(value) }
+
+fn score(option<int> bonus, int base) -> int {
+    if let some(points) = bonus {
+        let twice = points * 2;
+        base + twice
+    } else if base == 0 {
+        1
+    } else {
+        base
+    }
+}
+
+fn last(mut list<int> values) -> option<int> { list_pop(values) }
+
+fn level(option<int> input) -> option<int> {
+    let next = match input {
+        some(0) { return none(); }
+        some(n) {
+            let index = n - 1;
+            list_get([11, 22], index)?
+        }
+        none() { 5 }
+    };
+    match next {
+        11 | 22 {
+            let extra = if next == 11 { 1 } else { 2 };
+            some(next + extra)
+        }
+        _ { some(next) }
+    }
+}
+
+fn lookup(bool first) -> option<int> {
+    let points = if first {
+        match first { true { some(4) } false { none() } }? + 2
+    } else {
+        let choices = [1, 2, 3];
+        if first { choices } else { [7] }[0]
+    };
+    some(points)
+}
+
+fn main() -> result<unit> {
+    let original = [3, 7];
+    if score(some(4), 1) != 9 || score(none(), 0) != 1 || score(none(), 2) != 2 ||
+       last(original) != some(7) || original != [3, 7] { return err("tail"); }
+    if level(some(0)) != none() || level(some(1)) != some(12) ||
+       level(some(2)) != some(24) || level(some(3)) != none() || level(none()) != some(5) ||
+       lookup(true) != some(6) || lookup(false) != some(7) { return err("branch"); }
+    let mut total = 0;
+    for item in 0..6 {
+        let add = match item {
+            0 { continue; }
+            4 { break; }
+            _ { item }
+        };
+        total += add;
+    }
+    let result = apply(3, |n| {
+        let mut local = [n];
+        push(local, total);
+        local
+    });
+    let selected = seq.filter_map(result, |n| -> option<int> {
+        if n == 3 { return none(); }
+        let bonus = score(some(n), 1);
+        some(bonus)
+    });
+    if selected != [13] { return err("callback"); }
+    let bonus = 0;
+    let value = if total == 6 {
+        let private = 1;
+        total + private
+    } else {
+        return err("skipped branch");
+    };
+    let private = 4;
+    if value + private + bonus != 11 { return err("scope"); }
+    print(f"total {total}");
+    ok(())
+}

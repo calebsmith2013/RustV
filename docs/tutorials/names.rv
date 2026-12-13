@@ -1,0 +1,10 @@
+use std uuid;
+
+fn main() -> result<unit> {
+    let namespace = uuid.namespace("DNS")?;
+    let value = uuid.v5(namespace, b"example.com");
+    let printed = uuid.hyphenated(value);
+    if uuid.parse(printed)? != value { return err("round trip failed"); }
+    print(printed);
+    return ok(());
+}

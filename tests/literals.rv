@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+
+fn main() -> result<unit> {
+    let city = "\u{96ea}\u{1_F980}";
+    if city != "雪🦀" || "\x41\u{42}\u{000043}" != "ABC" {
+        return err("escaped text");
+    }
+    if b"\0\x01\t\n\r\x1b\x7f\u{80}\u{10ffff}" != hex"0001090a0d1b7fc280f48fbfbf" {
+        return err("escaped UTF-8 bytes");
+    }
+    if "\'\"\\n" != "'\x22\x5cn" { return err("quotes"); }
+    let some("\u{96ea}🦀") = some(city) else { return err("escaped pattern"); };
+    if 0x1e3 != 483 || 0xff64 != 65380 || 0xff32 != 65330 {
+        return err("hexadecimal digits");
+    }
+    let mut total = 0f64;
+    for n in 0..3 { total += 1_2.5_0E-1f64; }
+    if total != 3.75f64 || 1e+0_3 != 1000f32 || 1.25e-2f32 != 0.0125 {
+        return err("decimal exponents");
+    }
+    if math.bits(1.40129846e-45) != 1 || math.bits64(5e-324f64) != 1 ||
+        math.bits64(-0E+2f64) != 0x8000_0000_0000_0000 {
+        return err("subnormal or signed zero");
+    }
+    // A double conversion to f64, then f32, would round down to 1.
+    if math.bits(1.00000005960464477539062500000001) != 0x3f800001 {
+        return err("single precision rounding");
+    }
+    print(city);
+    return ok(());
+}

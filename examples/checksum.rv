@@ -1,0 +1,34 @@
+// Print one BLAKE3 digest per file. A dash means the standard input stream.
+use std cli;
+use std hash;
+use std encoding;
+use std io;
+use std fs;
+
+fn checksum(path file) -> result<text> {
+    let reader = if file == path("-") { io.stdin() } else { io.open(file)? };
+    let state = hash.read(hash.blake3(), reader)?;
+    return ok(encoding.hex(hash.digest(state)));
+}
+
+fn run(cli.Matches flags) -> result<int> {
+    let mut files = cli.paths(flags, "file");
+    if list_len(files) == 0 { push(files, path("-")); }
+    for file in files {
+        let value = checksum(file)?;
+        if cli.has(flags, "bare") { print(value); }
+        else { print(text_join([value, fs.display(file)], "  ")); }
+    }
+    return ok(0);
+}
+
+fn main() -> result<int> {
+    let app = cli.command("checksum", "", "Print BLAKE3 checksums", [
+        cli.flag("bare", "b", "Hide filenames"),
+        cli.repeat(cli.operand("file", "FILE", "Read files or - for stdin"))
+    ]);
+    match cli.parse_args(app) {
+        ok(flags) { return run(flags); }
+        err(issue) { return ok(cli.report(issue)); }
+    }
+}

@@ -1,0 +1,13 @@
+use std option;
+
+fn guest_name() -> text {
+    print("Making a guest name");
+    return "Pip";
+}
+
+fn main() {
+    let names = ["Fern"];
+    let second = option.filter(list_get(names, 1), |name| name != "");
+    let player = option.unwrap_or_else(second, guest_name);
+    print(f"Welcome, {player}!");
+}

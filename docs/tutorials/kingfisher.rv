@@ -1,0 +1,96 @@
+use lantern;
+use std sdl;
+use std math;
+
+struct Pond(list<lantern.Sprite> birds, int look);
+
+fn kingfisher() -> result<image> {
+    // Each dot is clear. Marks 0 through 4 are RGB palette entries.
+    return lantern.pixel_art([
+        ".......000000......",
+        "......01122210.....",
+        ".....0121222110....",
+        ".....0111004010....",
+        ".....00200400100000",
+        ".....034440000000..",
+        "....0103344430.....",
+        "...01110443330.....",
+        "..012121033330.....",
+        "..01121003330......",
+        ".00111003330.......",
+        ".0110000000........",
+        "0110..3..3.........",
+        "000..033033........",
+    ], [0x182844, 0x257ca1, 0x52cecc, 0xfa8a40, 0xffebb4]);
+}
+
+fn paint(image bird, list<int> inks) -> result<lantern.Sprite> {
+    // SDL palettes include alpha. Keep transparent black as the first ink.
+    let size = 4;
+    let color = sdl.quantize(bird, inks)?;
+    let big = sdl.resize(color, 19 * size, 14 * size, "nearest")?;
+    return ok(lantern.sprite(big));
+}
+
+fn pond(lantern.Frame page, lantern.Input event, Pond scene) -> result<option<Pond>> {
+    if lantern.pressed(event, "Escape") { return ok(none()); }
+    let mut look = scene.look;
+    if event.left_pressed || lantern.pressed(event, "Space") ||
+       lantern.gamepad_pressed(event, "South") { look = (look + 1) % 3; }
+
+    lantern.gradient(page, 0.0, 0.0, 224, 88, 0x6065a1, 0xffb882)?;
+    lantern.circle(page, 138.0, 48.0, 31.0, 0xffe5ac)?;
+    for i in 0..14 {
+        let x = math.from_int(i * 18);
+        let y = 77.0 + math.from_int(21 * i % 13);
+        lantern.circle(page, x, y, 17.0, 0x555283)?;
+    }
+    lantern.gradient(page, 0.0, 78.0, 224, 48, 0x5697a6, 0x1e405c)?;
+    for i in 0..34 {
+        let time = math.from_int(event.frame) * 0.018 + math.from_int(i);
+        let x = math.from_int(i * 51 % 226) + 6.0 * math.sin(time);
+        let y = math.from_int(79 + (i * 11) % 45);
+        let light = if x > 110.0 && x < 156.0 { 0xffc786 } else { 0x85c2bf };
+        lantern.rect(page, x, y, 6 + i % 14, 1, light)?;
+    }
+    // Perch and reeds.
+    for i in 0..22 {
+        let x = math.from_int(i * 4);
+        let y = 100.0 - math.from_int(i * 3 / 4);
+        lantern.rect(page, x, y, 6, 6, 0x17283b)?;
+        if i < 14 && i % 3 == 0 {
+            lantern.line(page, x, y, x - 3.0, y - 9.0, 0x17283b)?;
+            lantern.circle(page, x - 6.0, y - 9.0, 4.0, 0x193c4d)?;
+            lantern.circle(page, x, y - 12.0, 3.5, 0x215266)?;
+            lantern.circle(page, x, y - 7.0, 1.5, 0xfa8854)?;
+        }
+    }
+    lantern.rect(page, 82.0, 84.0, 56, 4, 0x17283b)?;
+    lantern.rect(page, 95.0, 84.0, 40, 1, 0x8a503d)?;
+    for i in 0..9 {
+        let x = math.from_int(185 + i * 6);
+        let y = math.from_int(116 - i * 13 % 26);
+        lantern.line(page, x, 126.0, x - 6.0, y, 0x17364d)?;
+        lantern.line(page, x + 1.0, 126.0, x + 4.0, y + 4.0, 0x275468)?;
+        if i % 2 == 0 { lantern.rounded_rect(page, x - 8.0, y - 8.0, 4, 9, 2, 0x17283b)?; }
+    }
+    let pose = scene.birds[look];
+    let size = lantern.sprite_size(pose);
+    if event.frame == 0 { print(int_text(math.saturating_int(size.x))); }
+    lantern.draw_centered(page, pose, lantern.Vec2(110.0, 84.0 - size.y / 2.0))?;
+    for i in 0..3 {
+        let ink = if look == i { 0xffe5ac } else { 0x86a3ab };
+        lantern.circle(page, 103.0 + math.from_int(i * 9), 116.0, 2.0, ink)?;
+    }
+    return ok(some(Pond(scene.birds, look)));
+}
+
+fn main() -> result<unit> {
+    let art = kingfisher()?;
+    let day = paint(art, [0, 0x182844ff, 0x257ca1ff, 0x52ceccff, 0xfa8a40ff, 0xffebb4ff])?;
+    let dusk = paint(art, [0, 0x31203fff, 0x7465adff, 0xc7a6deff, 0xef5d69ff, 0xffd8a2ff])?;
+    let ink = paint(art, [0, 0x1c2137ff, 0x789eadff, 0xfff1c5ff])?;
+    let mut window = lantern.window("Kingfisher pond", 224, 126);
+    window.scale = 4;
+    return lantern.run(window, Pond([day, dusk, ink], 0), pond);
+}

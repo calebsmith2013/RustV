@@ -1,0 +1,292 @@
+// Loop Lab · Make a tiny sample in eight beats. Drag, listen and save.
+// Draw the case once. Keep each recording and its waveform together.
+use lantern as ui;
+use std math;
+
+struct Tape(text name, ui.Sound master, int frames, list<f32> bars);
+struct Deck(ui.Sprite panel, list<Tape> tapes, int tape, int first, int end, int anchor,
+            ui.Sound looped, ui.SoundInfo info, option<ui.Voice> voice,
+            bool running, f32 elapsed, f32 spin, f32 saved);
+
+fn p(f32 x, f32 y) -> ui.Vec2 { return ui.Vec2(x, y); }
+
+fn cross(ui.Frame f, f32 x, f32 y, int color) -> result<unit> {
+    ui.rect(f, x, y - 2.0, 1, 5, color)?;
+    return ui.rect(f, x - 2.0, y, 5, 1, color);
+}
+
+fn label(ui.Frame f, f32 x, f32 y, text name, int size, int ink) -> result<unit> {
+    let width = ui.measure(name, size)?.x;
+    return ui.text(f, math.floor(x - width / 2.0), y, size, name, ink);
+}
+
+fn panel() -> result<ui.Sprite> {
+    let f = ui.frame(416, 256)?;
+    ui.gradient(f, 0.0, 0.0, 416, 256, 0x402956, 0x151732)?;
+    for i in 0..84 {
+        let x = math.from_int((i * 359 + 6) % 416);
+        let y = math.from_int((i * 31 + 24) % 256);
+        if i % 8 == 0 { cross(f, x, y, 0xf49c9a)?; }
+        else { ui.rect(f, x, y, 1, 1, 0xb6a2fa)?; }
+    }
+    // Rounded enamel, with a shadow and a lip below the keyboard.
+    ui.rounded_rect(f, 11.0, 13.0, 394, 239, 22, 0x14152d)?;
+    ui.rounded_rect(f, 13.0, 8.0, 390, 238, 20, 0xad7993)?;
+    ui.rounded_rect(f, 13.0, 7.0, 390, 235, 20, 0xdfac9e)?;
+    ui.rounded_rect(f, 13.0, 7.0, 390, 231, 20, 0xfff8da)?;
+    ui.rounded_rect(f, 15.0, 10.0, 386, 228, 18, 0xffe8c5)?;
+    let ink = 0x2c2140;
+    for i in 0..4 {
+        let x = math.from_int(31 + i * 5);
+        let h = [8, 16, 12, 6][i];
+        ui.rounded_rect(f, x, 26.0 - math.from_int(h) / 2.0, 3, h, 1, ink)?;
+    }
+    ui.text(f, 58.0, 19.0, 2, "LOOP LAB", ink)?;
+    ui.text(f, 173.0, 23.0, 1, "STEREO", 0x6e4861)?;
+    for i in 0..4 {
+        let colors = [0xfa6a65, 0xff9b51, 0xffc954, 0x29b9b3];
+        let x = math.from_int(232 + i * 15);
+        for j in 0..14 {
+            ui.rect(f, x + math.from_int((14 - j) / 2), 19.0 + math.from_int(j), 14, 1, colors[i])?;
+        }
+    }
+    for i in 0..10 {
+        let x = math.from_int(311 + 7 * i);
+        ui.rounded_rect(f, x, 19.0, 4, 16, 2, 0xfff6db)?;
+        ui.rounded_rect(f, x, 17.0, 4, 16, 2, 0x92667a)?;
+        ui.rounded_rect(f, x, 17.0, 4, 13, 2, ink)?;
+    }
+    // Cassette label. The reels and moving tape are added on top.
+    ui.rounded_rect(f, 28.0, 42.0, 236, 77, 10, 0xfff9df)?;
+    ui.rounded_rect(f, 28.0, 40.0, 236, 77, 10, ink)?;
+    ui.rounded_rect(f, 31.0, 43.0, 230, 71, 8, 0x7453a3)?;
+    ui.gradient(f, 32.0, 50.0, 228, 57, 0x734eab, 0xff927f)?;
+    ui.circle(f, 146.0, 79.0, 22.0, 0xffdc86)?;
+    for i in 0..4 {
+        ui.rect(f, 123.0, 78.0 + math.from_int(i * 4), 46, i + 1, 0xf78487)?;
+    }
+    cross(f, 114.0, 60.0, 0xffedde)?;
+    cross(f, 167.0, 53.0, 0xffecae)?;
+    for i in 0..20 {
+        ui.rect(f, 36.0 + math.from_int(i * 29 % 218), 48.0 + math.from_int(i * 37 % 21), 1, 1, 0xfff7d3)?;
+    }
+    ui.triangle(f, p(67.0, 98.0), p(109.0, 73.0), p(158.0, 98.0), 0x804886)?;
+    ui.triangle(f, p(136.0, 98.0), p(185.0, 68.0), p(226.0, 98.0), 0x713f79)?;
+    ui.triangle(f, p(85.0, 99.0), p(117.0, 85.0), p(155.0, 99.0), 0x473369)?;
+    ui.rect(f, 32.0, 97.0, 228, 10, 0x483065)?;
+    ui.line(f, 77.0, 104.0, 215.0, 104.0, ink)?;
+    ui.line(f, 77.0, 105.0, 215.0, 105.0, 0xff9c83)?;
+    for i in 0..2 {
+        let x = 39.0 + math.from_int(i * 214);
+        ui.circle(f, x, 51.0, 3.0, 0x463162)?;
+        ui.line(f, x - 1.0, 50.0, x + 1.0, 52.0, 0xd7a3c2)?;
+        ui.circle(f, x, 105.0, 3.0, 0x463162)?;
+        ui.line(f, x - 1.0, 106.0, x + 1.0, 104.0, 0xd7a3c2)?;
+    }
+    ui.rounded_rect(f, 272.0, 42.0, 116, 77, 10, 0xfff9df)?;
+    ui.rounded_rect(f, 272.0, 40.0, 116, 77, 10, ink)?;
+    ui.rounded_rect(f, 275.0, 43.0, 110, 71, 8, 0x1b243e)?;
+    ui.rounded_rect(f, 28.0, 125.0, 360, 71, 10, 0xfff9df)?;
+    ui.rounded_rect(f, 28.0, 123.0, 360, 71, 10, ink)?;
+    ui.rounded_rect(f, 31.0, 126.0, 354, 65, 8, 0x1b243e)?;
+    return ui.freeze(f);
+}
+
+fn reel(ui.Frame f, f32 x, f32 spin) -> result<unit> {
+    let y = 78.0;
+    ui.circle(f, x, y + 1.0, 28.0, 0x251932)?;
+    ui.circle(f, x, y, 26.0, 0x543555)?;
+    ui.circle(f, x, y, 24.0, 0x231d36)?;
+    ui.circle(f, x, y, 19.0, 0x392944)?;
+    ui.circle(f, x, y, 17.0, 0xf0bba1)?;
+    ui.circle(f, x, y, 15.0, 0xfff2cb)?;
+    for i in 0..6 {
+        let angle = spin + math.from_int(i) * math.pi() / 3.0;
+        let dx = math.cos(angle);
+        let dy = math.sin(angle);
+        ui.circle(f, x + 11.0 * dx, y + 11.0 * dy, 2.8, 0x49334d)?;
+        if i == 0 { ui.circle(f, x + 21.0 * dx, y + 21.0 * dy, 1.5, 0xff966a)?; }
+    }
+    ui.circle(f, x, y, 7.0, 0x241e36)?;
+    ui.circle(f, x, y, 4.0, 0x83566e)?;
+    return ui.circle(f, x - 1.0, y - 1.0, 2.0, 0xffbc8d);
+}
+
+fn meter(ui.Frame f, f32 y, text name, f32 level) -> result<unit> {
+    ui.text(f, 283.0, y, 1, name, 0xf7dbb8)?;
+    for i in 0..10 {
+        let color = if i < 6 { 0x56dec6 } else if i < 8 { 0xffda72 } else { 0xff726b };
+        let lit = level * 10.0 > math.from_int(i);
+        ui.rect(f, math.from_int(317 + i * 6), y, 4, 7, if lit { color } else { 0x3c3f5d })?;
+    }
+    return ok(());
+}
+
+fn track(ui.Frame f, Deck d) -> result<unit> {
+    let tape = d.tapes[d.tape];
+    let start = 40.0 + math.from_int(d.first * 42);
+    let width = (d.end - d.first) * 42;
+    let finish = start + math.from_int(width);
+    let mark = start + math.from_int(width) * d.elapsed / d.info.seconds;
+    ui.rect(f, start, 142.0, width, 42, 0x274156)?;
+    for i in 0..8 {
+        let x = 40.0 + math.from_int(i * 42);
+        let ink = if i >= d.first && i < d.end { 0x87f9da } else { 0x969bbe };
+        label(f, x + 21.0, 131.0, "0" + int_text(i + 1), 1, ink)?;
+        for j in 0..10 { ui.rect(f, x, 144.0 + math.from_int(j * 4), 1, 2, 0x505777)?; }
+    }
+    ui.rect(f, 40.0, 163.0, 336, 1, 0x5f6283)?;
+    for i in 0..112 {
+        let x = math.from_int(41 + i * 3);
+        let h = math.saturating_int(27.0 * tape.bars[i]);
+        let ink = if x < start || x >= finish { 0x888bb0 }
+                  else if d.running && x <= mark { 0xffcb77 } else { 0x66f0d4 };
+        ui.rect(f, x, 163.0 - math.from_int(h), 2, h * 2 + 1, ink)?;
+    }
+    for x in [start, finish] {
+        ui.rect(f, x - 1.0, 139.0, 2, 46, 0xffaa73)?;
+        ui.rounded_rect(f, x - 4.0, 137.0, 8, 6, 2, 0xffaa73)?;
+        ui.rounded_rect(f, x - 4.0, 182.0, 8, 5, 2, 0xffaa73)?;
+    }
+    if d.running {
+        ui.rect(f, mark, 141.0, 1, 44, 0xfff8da)?;
+        ui.circle(f, mark, 142.0, 2.0, 0xfff8da)?;
+    }
+    return ok(());
+}
+
+fn cap(ui.Frame f, f32 x, text title, int ink, int base, int top) -> result<unit> {
+    ui.rounded_rect(f, x, 200.0, 114, 31, 7, 0x663b56)?;
+    ui.rounded_rect(f, x, 199.0, 114, 30, 7, base)?;
+    ui.rounded_rect(f, x, 199.0, 114, 26, 7, top)?;
+    ui.blend_rect(f, x + 6.0, 200.0, 102, 1, 0xffffff, 100)?;
+    return label(f, x + 62.0, 209.0, title, 1, ink);
+}
+
+fn draw(ui.Frame f, Deck d) -> result<unit> {
+    ui.blit(f, d.panel, 0.0, 0.0, 416, 256)?;
+    reel(f, 77.0, d.spin)?;
+    reel(f, 215.0, d.spin)?;
+    let tape = d.tapes[d.tape];
+    let ink = 0x2c2140;
+    ui.text(f, 284.0, 51.0, 1, "0" + int_text(d.tape + 1) + " / " + tape.name, 0x79f5d4)?;
+    let ms = (d.info.frames * 1000 + d.info.sample_rate / 2) / d.info.sample_rate;
+    ui.text(f, 284.0, 65.0, 2, int_text(ms) + " MS", 0xffcc7d)?;
+    meter(f, 86.0, "PEAK", d.info.peak)?;
+    meter(f, 99.0, "RMS", d.info.rms)?;
+    track(f, d)?;
+    cap(f, 28.0, if d.running { "STOP" } else { "PLAY" }, ink, 0x3da699, 0x72e0c3)?;
+    if d.running {
+        ui.rect(f, 48.0, 207.0, 10, 10, ink)?;
+    } else {
+        ui.triangle(f, p(49.0, 207.0), p(58.0, 212.0), p(49.0, 218.0), ink)?;
+    }
+    cap(f, 151.0, "NEXT TAPE", ink, 0xe69a51, 0xffce78)?;
+    ui.triangle(f, p(166.0, 207.0), p(173.0, 212.0), p(166.0, 218.0), ink)?;
+    ui.rect(f, 174.0, 207.0, 2, 11, ink)?;
+    cap(f, 274.0, if d.saved > 0.0 { "WAV READY" } else { "SAVE WAV" }, ink, 0xd55e60, 0xff9180)?;
+    ui.rect(f, 293.0, 206.0, 3, 8, ink)?;
+    ui.triangle(f, p(289.0, 211.0), p(299.0, 211.0), p(294.0, 217.0), ink)?;
+    return ui.rect(f, 289.0, 218.0, 11, 2, ink);
+}
+
+fn tape(text name, ui.Sound master) -> result<Tape> {
+    let info = ui.sound_info(master);
+    return ok(Tape(name, master, info.frames, ui.waveform(master, 112)?));
+}
+
+// Beat numbers are zero based. The end beat is always just past the cut.
+fn select(Tape t, int first, int end) -> result<ui.Sound> {
+    let mut clip = ui.sound_slice(t.master, first * t.frames / 8, end * t.frames / 8)?;
+    clip.looping = true;
+    clip.gain = 0.55;
+    return ok(clip);
+}
+
+fn key(ui.Input e, text name, text pad) -> bool {
+    return ui.pressed(e, name) || ui.gamepad_pressed(e, pad);
+}
+
+fn hit(ui.Input e, f32 x) -> bool {
+    return e.left_pressed && e.mouse_x >= x && e.mouse_x < x + 114.0 &&
+           e.mouse_y >= 199.0 && e.mouse_y < 231.0;
+}
+
+fn choose(ui.Input e, mut Deck d) -> Deck {
+    if hit(e, 151.0) || key(e, "N", "West") { d.tape = (d.tape + 1) % list_len(d.tapes); }
+    if key(e, "Left", "DpadLeft") && d.first > 0 {
+        d.first = d.first - 1;
+        d.end = d.end - 1;
+    }
+    if key(e, "Right", "DpadRight") && d.end < 8 {
+        d.first += 1;
+        d.end += 1;
+    }
+    if key(e, "Up", "DpadUp") && d.end - d.first < 4 {
+        if d.end < 8 { d.end += 1; } else { d.first = d.first - 1; }
+    }
+    if key(e, "Down", "DpadDown") && d.end - d.first > 1 { d.end = d.end - 1; }
+
+    // A tap picks one beat. While held, grow in either direction.
+    let beat = math.saturating_int(clamp(e.mouse_x - 40.0, 0.0, 335.0)) / 42;
+    if e.left_pressed && e.mouse_x >= 28.0 && e.mouse_x < 388.0 &&
+       e.mouse_y >= 123.0 && e.mouse_y < 195.0 { d.anchor = beat; }
+    if d.anchor < 8 {
+        if beat < d.anchor {
+            d.end = d.anchor + 1;
+            d.first = if d.anchor - beat > 3 { d.anchor - 3 } else { beat };
+        } else {
+            d.first = d.anchor;
+            d.end = if beat - d.anchor > 3 { d.anchor + 4 } else { beat + 1 };
+        }
+        if e.left_released || !e.left { d.anchor = 8; }
+    }
+    return d;
+}
+
+fn update(ui.Frame page, ui.Input e, Deck old) -> result<option<Deck>> {
+    if ui.pressed(e, "Escape") { return ok(none()); }
+    let mut d = choose(e, old);
+    let changed = d.tape != old.tape || d.first != old.first || d.end != old.end;
+    if changed {
+        d.looped = select(d.tapes[d.tape], d.first, d.end)?;
+        d.info = ui.sound_info(d.looped);
+        d.saved = 0.0;
+    }
+    if hit(e, 28.0) || key(e, "Space", "South") { d.running = !d.running; }
+    // Only restart on a new selection or a transport change.
+    if changed || d.running != old.running {
+        if let some(active) = old.voice { ui.stop(active); }
+        d.voice = none();
+        d.elapsed = 0.0;
+        if e.audio && d.running { d.voice = some(ui.play(e, d.looped)?); }
+    } else if d.running {
+        d.elapsed += e.dt;
+        d.elapsed = d.elapsed - math.floor(d.elapsed / d.info.seconds) * d.info.seconds;
+        d.spin += e.dt * 3.0;
+        if d.spin >= 2.0 * math.pi() { d.spin = d.spin - 2.0 * math.pi(); }
+    }
+    d.saved = math.max(d.saved - e.dt, 0.0);
+    if hit(e, 274.0) || key(e, "S", "North") {
+        let name = "loop-" + int_text(d.tape + 1) + "-" + int_text(d.first + 1) + "-" + int_text(d.end) + ".wav";
+        write_bytes(name, ui.sound_wav(d.looped)?);
+        print(name);
+        d.saved = 1.4;
+    }
+    draw(page, d)?;
+    return ok(some(d));
+}
+
+fn main() -> result<unit> {
+    let tapes = [
+        tape("PLUCK", ui.melody("pluck", "D4+A4 ~ C5 E5+A4 | G4+D4 ~ E4 G3+D4", 360)?)?,
+        tape("BELL", ui.melody("bell", "A5 E5 C5 G4 | D5+A5 F5 E5 C5", 360)?)?,
+        tape("BASS", ui.melody("triangle", "D3 . D3 F3 | A2 A3 G3 E3", 360)?)?
+    ];
+    let clip = select(tapes[0], 2, 6)?;
+    let deck = Deck(panel()?, tapes, 0, 2, 6, 8, clip, ui.sound_info(clip), none(), false, 0.0, 0.0, 0.0);
+    let mut window = ui.window("Loop Lab", 416, 256);
+    window.scale = 3;
+    window.audio = list_get(args(), 0) != some(path("--silent"));
+    return ui.run(window, deck, update);
+}

@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+
+// Constructors, type annotations and matches can precede their declarations.
+fn main() -> result<unit> {
+    let left = Pair("ember", 7);
+    let right = Pair::{right: "moon", left: 2};
+    if flip(left) != Pair(7, "ember") || flip(right) != Pair("moon", 2) {
+        return err("independent inference");
+    }
+    let newer: Pair<text, int,> = Pair::{right: 8, ..left};
+    let Pair::{left: name, right: value} = newer;
+    if left.right != 7 || name != "ember" || value != 8 { return err("fields"); }
+    let mut table: list<Pair<text, list<int>>> = [Pair("a", [1, 2])];
+    let before = table;
+    table[0].right[1] = 8;
+    if before[0].right[1] != 2 || table[0].right[1] != 8 { return err("snapshots"); }
+    let empty: Signal<Pair<text, int>> = Signal::Quiet;
+    let events = [empty, Signal::Move(left), Signal::Change::{from: left, to: newer}];
+    if latest(events[0]) != none() || latest(events[2]) != some(newer) {
+        return err("nested enum");
+    }
+    let mut total = 0;
+    for event in events {
+        match event {
+            Signal::Quiet {}
+            Signal::Move(Pair::{right: n, ..}) { total += n; }
+            Signal::Change::{to: Pair::{right: n, ..}, ..} { total += n; }
+        }
+    }
+    let points = seq.map([1, 4], |n| Pair(n, n * 2));
+    if total != 15 || seq.map(points, flip) != [Pair(2, 1), Pair(8, 4)] {
+        return err("generic callback");
+    }
+    let card: Card<int> = Card(44);
+    let marker: Signal<text> = Signal::Move("here");
+    if card != Card(44) || latest(marker) != some("here") || lower(Bounds(4, 8)) != 4 {
+        return err("concrete types");
+    }
+    let limit = 16;
+    if total < limit { print(f"{name} {total}"); }
+    ok(())
+}
+
+eq struct Pair<A, B,>(A left, B right);
+copy struct Card<T>(T id);
+eq struct Bounds<T: ord>(T a, T b);
+eq enum Signal<T> { Quiet, Move(T), Change { T from, T to } }
+
+fn lower<T: ord>(Bounds<T> range) -> T {
+    if range.a < range.b { range.a } else { range.b }
+}
+
+fn flip<A, B>(Pair<A, B> pair) -> Pair<B, A> {
+    Pair(pair.right, pair.left)
+}
+
+fn latest<Item>(Signal<Item> event) -> option<Item> {
+    match event {
+        Signal::Quiet { none() }
+        Signal::Move(value) | Signal::Change::{to: value, ..} { some(value) }
+    }
+}

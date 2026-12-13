@@ -1,0 +1,10 @@
+use std encoding;
+
+fn main() -> result<unit> {
+    let payload = hex"00af347f";
+    let hex_text = encoding.hex_upper(payload);
+    print(hex_text);
+    let again = encoding.unhex(hex_text)?;
+    if again != payload { return err("byte mismatch"); }
+    return ok(());
+}

@@ -1,0 +1,10 @@
+use std stats;
+use std text;
+
+fn main() -> result<unit> {
+    let delays = [2.0f64, 4.0f64, 6.0f64, 40.0f64];
+    let report = stats.summarize(delays)?;
+    print(text.decimal(report.mean));
+    print(text.decimal(stats.median(delays)?));
+    return ok(());
+}

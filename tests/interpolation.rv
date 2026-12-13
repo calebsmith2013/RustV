@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as fmt;
+
+struct Team(text name, int points);
+
+fn mark(int i) -> int {
+    print(f"mark {i}");
+    return i * 2;
+}
+
+fn main() -> result<unit> {
+    let output = Team("雪", 7);
+    let ranks = [9, 3];
+    let line = f"{{{output.name}}} {output.points + 1}/{ranks[0]}";
+    if line != "{雪} 8/9" || f"" != "" || f"{{}}" != "{}" { return err("braces"); }
+    if f"\x7b\u{7d}\t{2}\n☀" != "{}\t2\n☀" || f"\\{true}{false}" != "\\truefalse" {
+        return err("escaping");
+    }
+    let score = f"{if output.points > 3 { 2 } else { 4 }} {match ranks[1] { 3 { 0 } _ { 1 } }}";
+    if score != "2 0" || f"{fmt.lower(\"LIGHT\")}" != "light" { return err("expression"); }
+    if f"{f\"{score}pts\"}" != "2 0pts" || f"{\"}\"}" != "}" { return err("nested text"); }
+    if f"{~0} {-9223372036854775808i64}" != "18446744073709551615 -9223372036854775808" {
+        return err("integers");
+    }
+    if f"{-0.0} {3.5} {0.25f64} {fmt.fixed(1.2f64, 2)?}" != "-0.0 3.5 0.25 1.20" {
+        return err("floats");
+    }
+    if f"{output.points:04} {-6i64:04} {ranks[1]:>4} {12345:3}" != "0007 -006    3 12345" {
+        return err("padding");
+    }
+    if f"#{0x8ace:06X} {255:x} {5:08b} {64:o} {-2i64:x}" != "#008ACE ff 00000101 100 fffffffffffffffe" {
+        return err("radix");
+    }
+    if f"|{output.name:<3}|{\"🐝\":^4}|{false:>6}|{2.0:5}|" != "|雪  | 🐝  | false|  2.0|" {
+        return err("scalar width");
+    }
+    if f"{1.25:.1} {2.5f64:.0} {3.5:.0f} {-0.0:06.2} {0.00125f64:.3e}" != "1.2 2 4 -00.00 1.250e-3" {
+        return err("decimal places");
+    }
+    if f"{1e22f64:.1E} {1e22f64:.0} {option_unwrap_or(fmt.parse_f64(\"0.125\"), 0f64):.2}" !=
+       "1.0E22 10000000000000000000000 0.12" {
+        return err("large float");
+    }
+    if f"{Team::{name: \"a:b\", points: 8}.points:02} {f\"{5:02}\":>4}" != "08   05" {
+        return err("nested formatting");
+    }
+    let mut values = [3, 5, 7];
+    let result = f"{option_unwrap_or(list_pop(values), 0)} {list_len(values)}";
+    if result != "7 2" { return err("order"); }
+    print(f"{line} {mark(2)} {mark(3)}");
+    return ok(());
+}

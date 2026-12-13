@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern;
+use std grid as boards;
+use std math;
+
+fn draw_value(lantern.Frame page, lantern.Tile<int> tile) -> result<unit> {
+    if tile.index != tile.y * 3 + tile.x { return err("tile index"); }
+    lantern.set(page, tile.center.x, tile.center.y, tile.value)
+}
+
+fn paths(lantern.TileGrid layout) -> result<unit> {
+    let gate = lantern.GridPoint(2, 0);
+    let start = lantern.GridPoint(0, 0);
+    let board = boards.from_rows([[".", "#", "."], [".", ".", "."]])?;
+    let some(routes) = lantern.routes_for(board, gate, |s| s == "#") else { return err("gate"); };
+    let some(walk) = lantern.tile_path(layout, routes, start) else { return err("detour"); };
+    let some(mask) = lantern.routes_to(3, [false, true, false, false, false, false], gate) else {
+        return err("mask");
+    };
+    if mask.distances != routes.distances || list_len(walk) != 5 ||
+        lantern.tile_path(layout, routes, gate) != some([lantern.tile_center(layout, gate)]) {
+        return err("path lengths");
+    }
+    for i, n in [0, 3, 4, 5, 2] {
+        let some(tile) = lantern.grid_tile(layout, board, n) else { return err("tile"); };
+        if walk[i] != tile.center { return err("path missed the tile center"); }
+    }
+    let wrong = lantern.TileGrid(layout.origin, 2, 3, 7, 5);
+    let bad = lantern.TileGrid(layout.origin, 3, 2, 7, 0);
+    if lantern.tile_path(wrong, routes, start) != none() || lantern.tile_path(bad, routes, start) != none() ||
+       lantern.tile_path(layout, routes, lantern.GridPoint(3, 0)) != none() { return err("bad path"); }
+    if let some(_) = lantern.routes_for(board, gate, |s| s == ".") { return err("blocked goal"); }
+    let divided = boards.from_rows([[0, 1, 0], [0, 1, 0]])?;
+    let some(island) = lantern.routes_for(divided, gate, |n| n == 1) else { return err("island"); };
+    if lantern.tile_path(layout, island, start) != none() { return err("isolated"); }
+    ok(())
+}
+
+fn sprites(lantern.Frame page) -> result<unit> {
+    let bad = boards.Grid(~0, 2, [0]);
+    if let ok(_) = lantern.grid_image(bad) { return err("invalid pixel grid"); }
+    if let ok(_) = lantern.grid_image(boards.filled(1, 1, ~0)?) { return err("invalid RGBA"); }
+    let data = hex"1234560077a5c980010203ffbce557ff";
+    let image = image_rgba(2, 2, data)?;
+    let mut editable = lantern.pixel_grid(image)?;
+    if editable.cells != [0x12345600, 0x77a5c980, 0x010203ff, 0xbce557ff] ||
+        image_bytes(lantern.grid_image(editable)?) != data { return err("pixel round trip"); }
+    editable.cells[0] = 0xaaaabbff;
+    if image_pixel(image, 0, 0) != 0x12345600 ||
+        image_pixel(lantern.grid_image(editable)?, 0, 0) != 0xaaaabbff { return err("pixel snapshot"); }
+    if let ok(_) = lantern.grid_sprite(bad) { return err("invalid shape"); }
+    if let ok(_) = lantern.palette_sprite(bad, [0]) { return err("invalid indices"); }
+    if let ok(_) = lantern.grid_sprite(boards.filled(1, 1, ~0)?) { return err("oversized color"); }
+    if let ok(_) = lantern.palette_sprite(boards.filled(1, 1, 256)?, [0]) { return err("large index"); }
+    if let ok(_) = lantern.palette_sprite(boards.filled(1, 1, 2)?, [0, 0]) { return err("missing color"); }
+    let indices = boards.from_rows([[0, 1, 2], [2, 0, 1]])?;
+    let inks = [0, 0x41dc93ff, 0xffbc74ff];
+    let pixels = boards.map_indexed(indices, |_, _, i| inks[i])?;
+    let warm = lantern.palette_sprite(indices, inks)?;
+    let cool = lantern.grid_sprite(pixels)?;
+    lantern.stamp(page, warm, 0.0, 0.0, 3)?;
+    lantern.stamp(page, cool, 10.0, 0.0, 3)?;
+    for i, ink in pixels.cells {
+        let x = 1 + i % 3 * 3;
+        let y = 1 + i / 3 * 3;
+        let color = if ink == 0 { 0x213044ff } else { ink };
+        if lantern.pixel(page, x, y) != some(color) || lantern.pixel(page, x + 10, y) != some(color) {
+            return err("sprite pixels");
+        }
+    }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let page = lantern.frame(19, 14)?;
+    lantern.clear(page, 0x213044);
+    sprites(page)?;
+    lantern.clear(page, 0x213044);
+    let grid = lantern.TileGrid(lantern.Vec2(-1.5, 1.5), 3, 2, 7, 5);
+    paths(grid)?;
+    for i in 0..6 {
+        let cell = lantern.GridPoint(i % 3, i / 3);
+        let origin = lantern.tile_origin(grid, cell);
+        let center = lantern.tile_center(grid, cell);
+        if lantern.tile_index(grid, cell) != some(i) || lantern.tile_cell(grid, i) != some(cell) ||
+           lantern.tile_at(grid, origin) != some(cell) || lantern.tile_at(grid, center) != some(cell) ||
+           center.x != origin.x + 3.5 || center.y != origin.y + 2.5 {
+            return err(f"tile {i}");
+        }
+    }
+    let nan = math.from_bits(0x7fc00000);
+    if lantern.tile_at(grid, lantern.Vec2(4.999, 6.999)) != some(lantern.GridPoint(0, 0)) ||
+       lantern.tile_at(grid, lantern.Vec2(5.0, 7.0)) != some(lantern.GridPoint(1, 1)) ||
+       lantern.tile_at(grid, lantern.Vec2(-2.01, 2.0)) != none() ||
+       lantern.tile_at(grid, lantern.Vec2(19.0, 3.0)) != none() ||
+       lantern.tile_at(grid, lantern.Vec2(3.0, 12.0)) != none() ||
+       lantern.tile_at(grid, lantern.Vec2(nan, 3.0)) != none() ||
+       lantern.tile_cell(grid, 6) != none() || lantern.tile_index(grid, lantern.GridPoint(3, 0)) != none() {
+        return err("edges");
+    }
+    let zero = lantern.TileGrid(grid.origin, 0, 1, 0, 1);
+    let huge = lantern.TileGrid(grid.origin, ~0, 3, 1, 1);
+    if lantern.tile_cell(zero, 0) != none() || lantern.tile_at(zero, grid.origin) != none() ||
+       lantern.tile_index(huge, lantern.GridPoint(1, 1)) != none() ||
+       lantern.tile_index(huge, lantern.GridPoint(0, 2)) != none() { return err("size"); }
+    let stamp = lantern.sprite(lantern.pixel_art(["01", ".0"], [0x72bd89, 0xeab061])?);
+    let tiles = [stamp];
+    if let ok(_) = lantern.draw_tiles(page, grid, tiles, [1; 5]) { return err("shape"); }
+    if let ok(_) = lantern.draw_tiles(page, grid, tiles, [1, 1, 1, 0, 0, 2]) { return err("ID"); }
+    if let ok(_) = lantern.draw_tiles(page, huge, tiles, [1]) { return err("count overflow"); }
+    let far = lantern.TileGrid(lantern.Vec2(0.0, 1.0), 4, 1, 8192, 1);
+    if let ok(_) = lantern.draw_tiles(page, far, tiles, [1; 4]) { return err("position"); }
+    if lantern.pixel(page, 2, 2) != some(0x213044ff) { return err("partial drawing"); }
+    lantern.draw_tiles(page, grid, tiles, [1, 0, 1, 0, 1, 0])?;
+    if lantern.pixel(page, 5, 7) != some(0x72bd89ff) ||
+       lantern.pixel(page, 8, 5) != some(0x213044ff) ||
+       lantern.pixel(page, 18, 2) != some(0xeab061ff) {
+        return err("painting");
+    }
+    let board = boards.from_rows([[1, 2, 3], [4, 5, 6]])?;
+    let layout = lantern.tiles_for(board, grid.origin, 7, 5)?;
+    if layout != grid || lantern.tile_bounds(layout)? != lantern.Rect2(-2.0, 2.0, 21.0, 10.0) {
+        return err("tile bounds");
+    }
+    if let ok(_) = lantern.tiles_for(board, grid.origin, 0, 5) { return err("zero width"); }
+    if let ok(_) = lantern.tile_bounds(far) { return err("unreachable edge"); }
+    if let ok(_) = lantern.tiles_for(board, lantern.Vec2(nan, 0.0), 1, 2) { return err("nonfinite"); }
+    let names = boards.map_indexed(board, |x, y, value| f"{x}/{y}={value}")?;
+    for i in 0..6 {
+        let some(tile) = lantern.grid_tile(layout, names, i) else { return err("lookup"); };
+        let some(pick) = lantern.pick_tile(layout, board, tile.center) else { return err("pointer"); };
+        if tile.index != i || pick.index != i || pick.value != i + 1 ||
+            tile.value != f"{pick.x}/{pick.y}={pick.value}" ||
+            tile.origin != lantern.tile_origin(layout, lantern.GridPoint(pick.x, pick.y)) {
+            return err("pick and draw disagree");
+        }
+    }
+    if let some(_) = lantern.grid_tile(layout, names, ~0) { return err("outside index"); }
+    if let some(_) = lantern.pick_tile(layout, board, lantern.Vec2(19.0, 3.0)) { return err("outside x"); }
+    if let some(_) = lantern.pick_tile(layout, boards.transpose(board)?, grid.origin) { return err("wrong shape"); }
+    lantern.clear(page, 0x151535);
+    if let ok(_) = lantern.draw_grid(page, layout, boards.transpose(board)?, draw_value) {
+        return err("transposed layout");
+    }
+    if lantern.pixel(page, 2, 5) != some(0x151535ff) { return err("drew before validation"); }
+    let result = lantern.draw_grid(page, layout, board, |p, tile| {
+        if tile.index == 1 { return err("stop drawing"); }
+        lantern.set(p, math.from_int(tile.index), 0.0, tile.value)
+    });
+    if result != err("stop drawing") || lantern.pixel(page, 0, 0) != some(0x000001ff) ||
+        lantern.pixel(page, 2, 0) != some(0x151535ff) { return err("callback error"); }
+    lantern.draw_grid(page, layout, board, draw_value)?;
+    if lantern.pixel(page, 2, 5) != some(0x000001ff) || lantern.pixel(page, 16, 10) != some(0x000006ff) {
+        return err("tile centers");
+    }
+    lantern.draw_grid(page, layout, names, |_, tile| {
+        let some(pick) = lantern.pick_tile(layout, names, tile.center) else { return err("miss"); };
+        if tile.origin != pick.origin || tile.center != pick.center || tile.value != pick.value ||
+            tile.index != pick.index || tile.x != pick.x || tile.y != pick.y {
+            return err("inconsistent tile");
+        }
+        ok(())
+    })?;
+    return ok(());
+}

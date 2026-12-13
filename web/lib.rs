@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! In-memory SDK for compiled Lantern games. No host imports, threads or
+//! filesystem access are needed to process an update.
+#![forbid(unsafe_code)]
+#![allow(unexpected_cfgs)]
+extern crate self as rustv_std;
+use std::{future::Future, path::PathBuf, sync::Arc};
+
+pub mod prelude {
+    pub use super::*;
+    pub type TaskFuture<T> = std::pin::Pin<Box<dyn Future<Output = T> + Send>>;
+}
+
+pub async fn worker<T>(work: impl FnOnce() -> T) -> T {
+    work()
+}
+
+include!("../bootstrap/value_types.rs");
+rustv_value_types!(list, map);
+include!("../bootstrap/collections.rs");
+include!("../bootstrap/sets.rs");
+include!("../bootstrap/maps.rs");
+include!("../bootstrap/scalar.rs");
+include!("../bootstrap/pure.rs");
+include!("../bootstrap/slices.rs");
+include!("../bootstrap/sorting.rs");
+include!("../bootstrap/texture.rs");
+
+#[path = "../stdlib/modules/bytes.rs"]
+pub mod bytes;
+#[path = "../stdlib/modules/encoding.rs"]
+pub mod encoding;
+#[path = "../stdlib/modules/color.rs"]
+pub mod color;
+#[path = "../stdlib/modules/pcm.rs"]
+pub mod pcm;
+#[path = "../stdlib/modules/resample.rs"]
+pub mod resample;
+#[path = "../stdlib/modules/geo.rs"]
+pub mod geo;
+#[path = "../stdlib/modules/ip.rs"]
+pub mod url;
+#[path = "../stdlib/modules/math.rs"]
+pub mod math;
+#[path = "../stdlib/modules/seeded.rs"]
+pub mod random;
+#[path = "../stdlib/modules/raster.rs"]
+pub mod raster;
+#[path = "../stdlib/modules/sdl.rs"]
+pub mod sdl;
+#[path = "../stdlib/modules/seq.rs"]
+pub mod seq;
+#[path = "../stdlib/modules/option.rs"]
+pub mod option;
+#[path = "../stdlib/modules/result.rs"]
+pub mod result;
+#[path = "../stdlib/modules/text.rs"]
+pub mod text;
+#[path = "../stdlib/modules/tween.rs"]
+pub mod tween;
+#[path = "../stdlib/modules/editing.rs"]
+pub mod editing;
+#[path = "../stdlib/modules/grid.rs"]
+pub mod grid;
+#[path = "../stdlib/modules/history.rs"]
+pub mod history;
+#[path = "../stdlib/modules/music.rs"]
+pub mod music;
+
+#[allow(non_camel_case_types, non_snake_case, unused_parens, unused_braces)]
+mod portable {
+    use super::*;
+    use crate as rustv_modules;
+    include!(env!("RUSTV_WEB_CORE"));
+}
+
+#[path = "../native/lantern.rs"]
+pub mod lantern;
+
+pub async fn rv_args() -> RvList<PathBuf> {
+    RvList::from_vec(lantern::web::arguments())
+}
+
+pub async fn rv_path(text: String) -> PathBuf {
+    text.into()
+}
+
+pub async fn rv_path_text(path: PathBuf) -> Result<String, String> {
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| "expected a UTF-8 path".into())
+}
+
+pub async fn rv_write_bytes(path: String, data: Arc<[u8]>) {
+    lantern::web::offer_file(path, data);
+}
+
+pub async fn rv_print(text: String) {
+    lantern::web::log(&text, false);
+}
+
+pub async fn rv_stderr(text: String) {
+    lantern::web::log(&text, true);
+}

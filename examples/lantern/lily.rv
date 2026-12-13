@@ -1,0 +1,211 @@
+// Lily Lights. Tap the lane with a firefly. Each catch adds a note to the song.
+use lantern as art;
+use std math;
+use std tween;
+use std seq;
+use std random as rng;
+
+const JUMP = -390.0;       // More negative means a higher jump.
+const GRAVITY = 1200.0;    // Downward acceleration in pixels per second squared.
+const SLIDE = 460.0;       // Horizontal speed in pixels per second.
+const NIGHT = 0x191840;
+const HORIZON = 0xac73a7;
+const VOICE = "pluck";     // The instrument that plays when you catch a light.
+const HALF_GRAVITY = GRAVITY * 0.5;
+
+struct Pond(art.Sprite lake, art.Sprite frog, list<art.Sound> song);
+struct Hop(int lane, art.Rect2 body, f32 speed, bool jumping, option<int> next, int stars, f32 glow);
+
+fn frog() -> result<art.Sprite> {
+    let pixels = art.pixel_art([
+        "...0000.....0000...",
+        "..011110...011110..",
+        ".01222110001122210.",
+        ".01200211111200210.",
+        ".01203211111203210.",
+        ".01111111111111110.",
+        "0114411111111144110",
+        "0111111100011111110",
+        ".05511111111111550.",
+        "..055555555555550..",
+        ".01111222222211110.",
+        "0166111222221116610",
+        "0611111222221111160",
+        ".00000000000000000.",
+    ], [0x122746, 0x7ce78b, 0xfff2b5, 0xffffff, 0xff9a89, 0xf76467, 0x34a876])?;
+    return ok(art.sprite(pixels));
+}
+
+fn lane_x(int lane) -> f32 {
+    return 64.0 + 96.0 * math.from_int(lane);
+}
+
+fn pad(int lane) -> art.Rect2 {
+    return art.Rect2(lane_x(lane) - 34.0, 144.0, 68.0, 12.0);
+}
+
+fn lake() -> result<art.Sprite> {
+    let p = art.frame(320, 192)?;
+    art.gradient(p, 0.0, 0.0, 320, 119, NIGHT, HORIZON)?;
+    for i in 0..84 {
+        let x = rng.unit_at(7, i * 2) * 320.0;
+        let y = 24.0 + rng.unit_at(7, i * 2 + 1) * 66.0;
+        if x < 214.0 || x > 270.0 {
+            art.set(p, x, y, 0xffdbca)?;
+            if i % 11 == 0 { art.star(p, art.Vec2(x, y), 4, 3.0, 0.0, 0xfff5cb)?; }
+        }
+    }
+    // Draw just the lit part of the moon so the sky shows through.
+    art.blend_rounded_rect(p, 215.0, 26.0, 56, 56, 28, 0xffb982, 23)?;
+    for row in 0..49 {
+        let y = math.from_int(row) - 24.0;
+        let edge = sqrt(576.0 - y * y);
+        let dark = y + 8.0;
+        let left = if dark > 24.0 { -edge } else { math.max(-edge, sqrt(576.0 - dark * dark) - 10.0) };
+        if left <= edge { art.line(p, 243.0 + left, y + 54.0, 243.0 + edge, y + 54.0, 0xffdf99)?; }
+    }
+    for i in 0..24 {
+        let x = math.from_int(i) * 15.0;
+        art.circle(p, x, 119.0, 16.0 + math.sin(x) * 10.0, 0x554377)?;
+        art.circle(p, x, 126.0, 12.0 + math.cos(x) * 7.0, 0x303164)?;
+    }
+    art.gradient(p, 0.0, 119.0, 320, 73, 0x387f95, 0x132148)?;
+    for i in 0..75 {
+        art.rect(p, rng.unit_at(13, i * 2) * 320.0, 119.0 + rng.unit_at(13, i * 2 + 1) * 55.0,
+                 4 + i % 11, 1, 0x55a3ae)?;
+    }
+    for i in 0..3 {
+        let leaf = pad(i);
+        let x = lane_x(i);
+        art.rounded_rect(p, leaf.x - 2.0, leaf.y + 5.0, 72, 13, 6, 0x123452)?;
+        art.rounded_rect(p, leaf.x, leaf.y + 4.0, 68, 11, 5, 0x177871)?;
+        art.rounded_rect(p, leaf.x, leaf.y, 68, 11, 5, 0x65d689)?;
+        art.rect(p, leaf.x + 5.0, leaf.y, 58, 2, 0xc1ee8d)?;
+        art.triangle(p, art.Vec2(x + 5.0, 150.0), art.Vec2(x + 16.0, 155.0),
+                     art.Vec2(x + 24.0, 155.0), 0x177871)?;
+    }
+    for i in 0..18 {
+        let x = math.from_int(i % 9) * 4.0;
+        let root = if i < 9 { x } else { 319.0 - x };
+        let tip = root + 7.0 * math.sin(x);
+        let y = 105.0 + x * 1.7 + 12.0 * math.cos(x);
+        art.line_thick(p, root, 192.0, tip, y, 3.0, 0x162444)?;
+        if i % 2 == 0 { art.line_thick(p, tip, y, tip, y - 12.0, 5.0, 0x192449)?; }
+    }
+    art.text(p, 14.0, 12.0, 1, "LILY LIGHTS", 0xffe9ba)?;
+    return art.freeze(p);
+}
+
+fn start() -> Hop {
+    return Hop(1, art.Rect2(141.0, 116.0, 38.0, 28.0), 0.0, false, none(), 0, 0.0);
+}
+
+fn choose(art.Input event) -> result<option<int>> {
+    if event.left_pressed {
+        for i in 0..3 {
+            let lane = art.Rect2(lane_x(i) - 48.0, 0.0, 96.0, 192.0);
+            if art.rect_contains(lane, art.pointer(event)) { return ok(some(i)); }
+        }
+    }
+    if art.action(event, ["A", "Left", "DpadLeft"])?.pressed { return ok(some(0)); }
+    if art.action(event, ["S", "Space", "Down", "DpadDown", "South"])?.pressed { return ok(some(1)); }
+    if art.action(event, ["D", "Right", "DpadRight"])?.pressed { return ok(some(2)); }
+    return ok(none());
+}
+
+fn light(int index, f32 t) -> art.Vec2 {
+    let path = [0, 2, 1, 2, 0];
+    return art.Vec2(lane_x(path[index]) + 5.0 * math.cos(t * 3.0), 89.0 + 4.0 * math.sin(t * 4.0));
+}
+
+fn advance(Hop state, f32 dt) -> Hop {
+    let mut s = state;
+    s.glow = tween.approach(s.glow, 0.0, dt);
+    // Buffer one tap so the player can choose the next lily before landing.
+    if !s.jumping {
+        let some(lane) = s.next else { return s; };
+        s.lane = lane;
+        s.next = none();
+        s.speed = JUMP;
+        s.jumping = true;
+    }
+    let leaf = pad(s.lane);
+    let x = tween.approach(s.body.x, art.rect_center(leaf).x - s.body.width * 0.5, SLIDE * dt);
+    let step = art.Vec2(x - s.body.x, (s.speed + HALF_GRAVITY * dt) * dt);
+    s.speed += GRAVITY * dt;
+    if let some(hit) = art.sweep_rect(s.body, step, leaf) {
+        s.body = art.translate_rect(s.body, art.scale(step, hit.fraction));
+        // Snap to the top edge. A rounding error must not start the next hop inside the pad.
+        s.body.y = leaf.y - s.body.height;
+        s.speed = 0.0;
+        s.jumping = false;
+    } else {
+        s.body = art.translate_rect(s.body, step);
+    }
+    return s;
+}
+
+fn draw(art.Frame p, f32 t, Hop s, Pond pond) -> result<unit> {
+    art.stamp(p, pond.lake, 0.0, 0.0, 1)?;
+    for i in 0..6 {
+        let n = math.from_int(i);
+        let x = 238.0 + math.cos(n * 4.0 + t * 3.0) * 9.0;
+        art.rect(p, x, 120.0 + n * 3.0, 22 - i * 3, 1, 0xffdd9c)?;
+    }
+    for i in 0..5 {
+        let color = if i < s.stars { 0xffdf6b } else { 0x665884 };
+        art.star(p, art.Vec2(221.0 + math.from_int(i) * 20.0, 15.0), 5, 7.0, 0.0, color)?;
+    }
+    if s.stars < 5 {
+        let point = light(s.stars, t);
+        let pulse = math.sin(t * 7.0);
+        art.circle(p, point.x, point.y, 12.0 + pulse, 0xd27a8e)?;
+        art.circle(p, point.x - 6.0, point.y - 5.0, 3.0, 0xfff9dc)?;
+        art.circle(p, point.x + 6.0, point.y - 5.0, 3.0, 0xfff9dc)?;
+        art.circle(p, point.x, point.y, 7.0, 0xffb740)?;
+        art.star(p, point, 4, 7.0 + pulse, 0.0, 0xfffca0)?;
+    }
+    if s.glow > 0.0 {
+        let from = light(s.stars - 1, t);
+        for i in 0..8 {
+            let a = math.from_int(i) * 0.785 + t;
+            let spark = art.orbit(from, 40.0 - 76.0 * s.glow, a);
+            art.circle(p, spark.x, spark.y, 6.0 * s.glow, 0xffea74)?;
+        }
+    }
+    art.stamp(p, pond.frog, s.body.x, s.body.y, 2)?;
+    let label = if s.stars == 5 { "FIVE LIGHTS!   TAP TO REPLAY" } else { "TAP A LILY   OR   A  S  D" };
+    return art.caption(p, 174.0, 1, label, 0xffefca);
+}
+
+fn update(art.Frame page, art.Input e, Hop state, Pond pond) -> result<option<Hop>> {
+    if art.pressed(e, "Escape") { return ok(none()); }
+    let mut s = state;
+    let choice = choose(e)?;
+    if art.pressed(e, "R") || (s.stars == 5 && choice != none()) {
+        s = start();
+    } else if s.stars < 5 && choice != none() {
+        s.next = choice;
+    }
+    s = advance(s, math.min(e.dt, 0.1));
+    if s.stars < 5 && art.circle_touches_rect(light(s.stars, e.elapsed), 6.0, s.body) {
+        if e.audio { art.play(e, pond.song[s.stars])?; }
+        s.glow = 0.45;
+        s.stars += 1;
+        if s.stars == 5 { s.next = none(); print("Five lights!"); }
+    }
+    draw(page, e.elapsed, s, pond)?;
+    return ok(some(s));
+}
+
+fn main() -> result<unit> {
+    let mut window = art.window("Lily Lights", 320, 192);
+    window.scale = 3;
+    window.volume = 0.35;
+    window.audio = list_first(args()) != some(path("--silent"));
+    let song = if window.audio {
+        seq.try_map(["D4", "F4", "A4", "C5", "D5"], |key| art.note(VOICE, key, 0.24))?
+    } else { list<art.Sound>() };
+    let pond = Pond(lake()?, frog()?, song);
+    return art.run(window, start(), |p, e, s| update(p, e, s, pond));
+}

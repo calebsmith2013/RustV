@@ -1,0 +1,20 @@
+use std json;
+
+json struct Entry(text name, option<text> note);
+json sparse struct Report(text title, option<Entry> entry, option<bool> flag, list<option<int>> samples);
+
+fn main() -> result<unit> {
+    let first: Report = json.decode("{\"title\":\"old\",\"samples\":[null,9]}")?;
+    if first.title != "old" || first.flag != none() || first.samples[0] != none() { return err("read absent"); }
+    if json.encode_record(first)? != "{\"title\":\"old\",\"samples\":[null,9]}" { return err("omit absent"); }
+    let second: Report = json.decode("{\"title\":\"new\",\"entry\":null,\"samples\":[]}")?;
+    if json.encode_record(second)? != "{\"title\":\"new\",\"samples\":[]}" { return err("omit null"); }
+    let nested = Report("nested", some(Entry("row", none())), some(false), [some(0)]);
+    let output = json.encode_record(nested)?;
+    if output != "{\"title\":\"nested\",\"entry\":{\"name\":\"row\",\"note\":null},\"flag\":false,\"samples\":[0]}" {
+        return err(output);
+    }
+    let again: Report = json.from_value(json.value(nested)?)?;
+    if json.encode_record(again)? != output { return err("nested round trip"); }
+    return ok(());
+}

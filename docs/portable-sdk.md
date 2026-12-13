@@ -18,8 +18,9 @@ build/host/rustv1 build examples/word_count.rv -o build/word_count
 build/word_count "pear apple pear"
 ```
 
-The builder compiles both optimized drivers, the locked library graph
-and the importer with Cargo, collects target libraries and host proc macros,
+The builder verifies the [SDK source mirror](../stdlib/vendor/README.md) and
+RustV-SDL sources, compiles both optimized drivers, the locked library graph
+and importer offline with Cargo, collects target libraries and host proc macros,
 and links a sample without running it. The directory appears only after
 the link succeeds. The builder refuses to overwrite an existing SDK.
 By default it writes to `build/portable/TARGET`. Move the directory as a
@@ -33,7 +34,12 @@ selection. The builder accepts only workspace packages under
 The package and library must share the same Rust identifier. Cargo resolves
 the selected packages with the standard modules so that exported types
 use the same dependency versions. Applications import them with
-`use sdk NAME;`. No package is selected by default.
+`use sdk NAME;`. No package is selected by default. For example, include
+[SQLite](sqlite.md), [host metrics](host-metrics.md) and [loopback HTTP](local-http.md) together.
+
+```sh
+python3 tools/build_portable_sdk.py --package sqlite --package host_metrics --package local_http --output build/viewer-sdk
+```
 
 ## Use another target
 
@@ -127,8 +133,9 @@ python3 tests/portable_reuse.py build/kit
 
 Each program name, working directory, source path set and target has
 one replaceable cache entry. The key includes source contents after Rust
-import, the native driver, target manifest, library file stamps, selected
-compiler inputs and relevant environment settings. SHA-256 checks each
+import, the generated code, embedded asset contents, optimization mode,
+the native driver, target manifest, library file stamps, selected compiler
+inputs and relevant environment settings. SHA-256 checks each
 staged copy before reuse. The compiler prints `reused TARGET PATH` on
 stderr for hits. Invalid entries and unsupported cache inputs fall back
 to linking. Cached and freshly linked files share the same staging rules.
@@ -165,14 +172,14 @@ The tests execute only binaries matching the host triple.
 
 ## Module coverage
 
-The profile contains `bytes`, `csv`, `encoding`, `env`, `error`, `fs`, `glob`,
-`io`, `json`, `log`, `math`, `random`, `regex`, `task`, `text`, `time`, `toml`,
-`url`, `wav` and `xml`. Existing platform limits on individual operations
+Run `rustv1 --modules` in the installed SDK to list its available modules.
+These include `cli`, `csv`, `fs`, `grid`, `hash`, `math`, `music`, `sdl`, `seq`,
+`text`, `time` and `url`. Existing platform limits on individual operations
 still apply. Compressed JSON snapshots and `encoding.open_aes256_gcm`
 require the full profile.
 
 Use the [full toolchain](toolchain.md) for Lantern, Cargo imports,
-Gitbox storage, archive, playback, desktop, document, Git, HTTP,
+repository storage, archive, playback, desktop, document, Git, HTTP,
 LFS, Parquet, process, service, syntax and vault APIs. The portable
 profile omits the Linux shared runtime image.
 It leaves the default workspace features and Linux packaging intact.

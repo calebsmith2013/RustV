@@ -1,0 +1,112 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+use std math;
+
+// A surface pitch describes the luma rows. Chroma can occupy separate,
+// interleaved or packed samples. Offsets and lengths are in bytes.
+copy struct SdlVideoLayout(int kind, int length, int pitch, int chroma, int y, int u, int v);
+
+export fn sdl_video_kind(int format) -> int {
+    if format == 0x32315659 || format == 0x56555949 { return 1; } // YV12, IYUV
+    if format == 0x3231564e || format == 0x3132564e { return 2; } // NV12, NV21
+    if format == 0x32595559 || format == 0x59565955 || format == 0x55595659 { return 3; }
+    if format == 0x30313050 { return 4; } // P010
+    return 0;
+}
+
+// A zero pitch asks for the minimum layout. Check all signed SDL fields
+// before multiplying, including the extra chroma sample on odd dimensions.
+export fn sdl_video_layout(int format, SdlPlane surface) -> SdlVideoLayout {
+    let bad = SdlVideoLayout(0, 0, 0, 0, 0, 0, 0);
+    let kind = sdl_video_kind(format);
+    let w = surface.width;
+    let h = surface.height;
+    if kind == 0 || w > 2147483647 || h > 2147483647 { return bad; }
+    let pairs = (w + 1) / 2;
+    let tight = if kind == 3 { pairs * 4 } else if kind == 4 { w * 2 } else { w };
+    let pitch = if surface.pitch == 0 { tight } else { surface.pitch };
+    if pitch < tight || pitch > 2147483647 { return bad; }
+    let luma = h * pitch;
+    if kind == 3 {
+        let y = if format == 0x59565955 { 1 } else { 0 };
+        let u = if format == 0x55595659 { 3 } else { 1 - y };
+        let v = if format == 0x55595659 { 1 } else { 3 - y };
+        return SdlVideoLayout(kind, luma, pitch, pitch, y, u, v);
+    }
+    let rows = (h + 1) / 2;
+    let half = (pitch + 1) / 2;
+    let vu = format == 0x32315659 || format == 0x3132564e;
+    let mut stride = half;
+    let mut delta = rows * half;
+    let mut bytes = 2 * delta;
+    if kind == 2 {
+        stride = 2 * half;
+        delta = 1;
+    } else if kind == 4 {
+        if (pitch & 1) != 0 { return bad; }
+        stride = if pitch > 4 * pairs { pitch } else { 4 * pairs };
+        delta = 2;
+        bytes = rows * stride;
+    }
+    if stride > 2147483647 { return bad; }
+    let u = if vu { luma + delta } else { luma };
+    let v = if vu { luma } else { luma + delta };
+    return SdlVideoLayout(kind, luma + bytes, pitch, stride, 0, u, v);
+}
+
+fn video_rows(native.View input, int source, int sp, native.Buffer output, int target, int dp,
+              int left, int top, int right, int bottom) {
+    for y in top..bottom {
+        native.copy(output, target + y * dp + left, input, source + y * sp + left, right - left);
+    }
+}
+
+// Install the same crop from a complete converted frame. A chroma sample
+// touching the rectangle belongs to all the luma pixels in that group.
+// Leave every other sample and the padding at each row end untouched.
+export fn sdl_video_patch(int format, native.View input, SdlPlane source, native.Buffer output,
+                          SdlPlane target, SdlRect area) -> bool {
+    if source.width != target.width || source.height != target.height ||
+       !stretch_inside(source, area) || empty_i(area) { return false; }
+    let a = sdl_video_layout(format, source);
+    let b = sdl_video_layout(format, target);
+    if a.kind == 0 || b.kind == 0 || native.length(input) < a.length ||
+       native.capacity(output) < b.length { return false; }
+    let x = math.i64_bits(area.x);
+    let y = math.i64_bits(area.y);
+    let end = x + math.i64_bits(area.w);
+    let bottom = y + math.i64_bits(area.h);
+    let left = x / 2;
+    let right = (end + 1) / 2;
+    if a.kind == 3 {
+        for line in y..bottom {
+            let read = line * a.pitch;
+            let write = line * b.pitch;
+            for pair in left..right {
+                let at = pair * 4;
+                native.put_u8(output, write + at + b.u, native.u8(input, read + at + a.u));
+                native.put_u8(output, write + at + b.v, native.u8(input, read + at + a.v));
+            }
+            for col in x..end {
+                native.put_u8(output, write + 2 * col + b.y, native.u8(input, read + 2 * col + a.y));
+            }
+        }
+        return true;
+    }
+    let bytes = if a.kind == 4 { 2 } else { 1 };
+    video_rows(input, 0, a.pitch, output, 0, b.pitch, x * bytes, y, end * bytes, bottom);
+    let last = (bottom + 1) / 2;
+    if a.kind == 1 {
+        video_rows(input, a.u, a.chroma, output, b.u, b.chroma, left, y / 2, right, last);
+        video_rows(input, a.v, a.chroma, output, b.v, b.chroma, left, y / 2, right, last);
+    } else {
+        video_rows(input, a.pitch * source.height, a.chroma, output, b.pitch * target.height,
+                   b.chroma, left * 2 * bytes, y / 2, right * 2 * bytes, last);
+    }
+    return true;
+}

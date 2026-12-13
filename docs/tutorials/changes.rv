@@ -1,0 +1,19 @@
+struct Reading(text label, i64 change);
+
+fn earlier(Reading a, Reading b) -> bool {
+    return a.change < b.change;
+}
+
+fn main() {
+    let readings = [
+        Reading("bay", 2i64),
+        Reading("hill", -4i64),
+        Reading("lake", 2i64)
+    ];
+    let mut total = 0i64;
+    for reading in sorted_with(readings, earlier) {
+        total += reading.change;
+        print(text_join([reading.label, i64_text(reading.change)], " "));
+    }
+    print(text_join(["net", i64_text(total)], " "));
+}

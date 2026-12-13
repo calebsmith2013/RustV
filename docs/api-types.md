@@ -1,0 +1,1274 @@
+# API types and fields
+
+Find a type from a [call signature](api.md#read-a-signature) to see how to create, inspect or pass the value. A field written `int count` is read as `value.count`. A handle gives access to a resource through its module’s functions. Copies of a handle can share a cursor, queue or close operation.
+
+Letters such as `T` and `U` are placeholders. In `list<text>` the element type is `text`. In `fn(int) -> text` the argument is an integer and the callback returns text. See the [language guide](language.md) for declarations, record syntax and pattern matching.
+
+## Values and control flow
+
+### `unit`
+
+The single value `()` marks completion without data. A fallible write often returns `result<unit>`. Return `ok(())` once all required writes succeed.
+
+### `bool`
+
+A condition with values `true` and `false`. Use `!` to negate it, `&&` to require both conditions and `||` to accept either. Both operators short-circuit.
+
+### `int`
+
+An unsigned 64-bit integer from 0 through 18,446,744,073,709,551,615. Counts, byte offsets and list indices use this type. For calculations near the limits, use `math.checked_add` or `math.checked_mul` and handle `none()`.
+
+### `i64`
+
+A signed 64-bit integer. Use a suffix such as `-4i64` for negative coordinates or offsets. `to_i64` can fail for a large unsigned value. Use `i64_text` to display a signed value.
+
+### `f32`
+
+A single-precision floating-point value, used for movement, geometry and audio. Write a decimal literal such as `0.25`. Use `math.widen` before a calculation that expects `f64`.
+
+### `f64`
+
+A double-precision floating-point value, used for statistics, decimal formatting and color conversion. Write `0.25f64` and pass the result to `text.fixed` for a chosen number of decimal places.
+
+### `text`
+
+An immutable UTF-8 string value. Reassign a mutable binding or use `text_append` to update it. Byte ranges must fall on UTF-8 boundaries. Use `text.char_count` for scalar counts and `text.byte_len` for storage length.
+
+### `bytes`
+
+A sequence of octets. A mutable binding supports indexed writes and `byte_replace`. Earlier copies keep their contents. A literal such as `b"OK"` holds UTF-8 bytes and `hex"00ff"` holds two arbitrary octets. Check `bytes.valid_utf8` before treating binary content as text, or opt into replacement with `bytes.utf8_lossy`.
+
+### `path`
+
+A native filesystem name. Construct one with `path("data.csv")` or read one from `args()`. Keep this value for file operations, since `fs.display` can replace non-Unicode parts of the name.
+
+### `option`
+
+A value that can be present or absent. Match `some(value)` to read a `T` from `option<T>`. Use `none()` for absence and `option_ok_or` to turn missing data into a failure. The [option guide](api/option.md) shows how to transform a present value or compute a fallback only when needed.
+
+### `result`
+
+An operation’s success or failure. `result<T>` has a text error, and `result<T, E>` names another error type. Handle both `ok(value)` and `err(problem)`, or use `?` in a function with compatible errors. See the [result guide](api/result.md) for chaining operations and recovering from an error.
+
+### `fn`
+
+A callback signature in the reference. For `fn(T) -> U`, pass a function
+that takes a `T` and returns a `U`. Many calls, such as `seq.map`, also
+accept an [inline callback](language.md#inline-callbacks). The spelling
+`mut fn(T) -> U` means that the callback can update a captured mutable
+binding between calls. See [mutable callbacks](language.md#mutable-callbacks).
+
+### `Future`
+
+An asynchronous Rust result from an imported crate or SDK package. `await_rust` yields the eventual value. A future that resolves to a result still needs error handling after the await.
+
+## Collections and views
+
+### `list`
+
+An ordered sequence with one element type and zero-based indices. Build an empty `list<int>()` or use a literal such as `[2, 4]`. Use `list_get` for a checked read and `push` to append to a mutable list.
+
+### `map`
+
+A key-ordered collection with a single value per key. Start with `map<text, int>()`. Use `map_get` for optional lookups and `map_set` when the previous value matters. Keys need a total order.
+
+### `set`
+
+A collection of distinct values kept in sorted order. Start with `set<text>()` or deduplicate a list with `set_from`. `set_insert` reports whether the set changed.
+
+### `map_key_view`
+
+A snapshot returned by `map_iter_keys`. It retains the map’s key and value types, and a loop yields keys in order. For a separate list use `map_keys`.
+
+### `map_value_view`
+
+The values of a map snapshot in key order. Iterate the result of `map_iter_values` directly or use `map_values` for an indexable list.
+
+### `grid.Cell`
+
+A column and row in a [grid](api/grid.md). Coordinates start at zero in
+the upper left. Moving right increases `x` and moving down increases `y`.
+
+`int x` · `int y`
+
+### `grid.Grid`
+
+A [rectangular grid](api/grid.md) of values of type `T`. The list holds
+the first row, then the second and so on. Start with `grid.from_rows`
+or `grid.filled` to check the dimensions.
+
+`int width` · `int height` · `list<T> cells`
+
+### `grid.Routes`
+
+The [shortest distances to one destination](api/grid.md#find-a-path-around-walls).
+Use `grid.routes_for` for a grid of values or `grid.routes_to` for a grid of walls.
+
+[`grid.Cell goal`](#gridcell) · [`grid.Grid<int> distances`](#gridgrid)
+
+### `music.Step`
+
+One [note, chord or rest](api/music.md#follow-a-score). The list holds
+the keys that start together. An empty list is a rest. The second
+field counts the beats until the next step.
+
+`list<int> keys` · `int beats`
+
+### `history.Timeline`
+
+A [bounded undo history](api/history.md) for a value of type `T`. The next
+step in either direction is at the end of its list. The limit counts
+saved states in addition to the current value.
+
+`list<T> past` · `T current` · `list<T> future` · `int limit`
+
+### `editing.Line`
+
+The contents of a [single-line field](api/editing.md) and its selection. The anchor stays in place when the caret extends the selection.
+
+`text value` · `int anchor` · `int caret`
+
+### `editing.Motion`
+
+A movement for [`editing.navigate`](api/editing.md#move-by-words-and-extend-a-selection). Choose `Start`, `End`, `Left`, `Right`, `WordLeft` or `WordRight`. For example, `editing.Motion::End` moves to the end of the field.
+
+### `resample.Filter`
+
+Choose `Nearest`, `Linear`, `Cubic` or `Lanczos3` to [sample a signal](api/resample.md). For example, `resample.Filter::Cubic` uses Catmull–Rom interpolation.
+
+### `resample.Window`
+
+The input interval for one output index, returned by [resample.window](api/resample.md#reuse-an-axis-across-channels). The first sample position can lie outside the input.
+
+`int extent` · `int count` · `f64 center` · `f64 first` · `f64 step` · [`resample.Filter filter`](#resamplefilter)
+
+### `resample.Tap`
+
+An input index and its unnormalized contribution to an output sample. [resample.tap](api/resample.md#reuse-an-axis-across-channels) clamps the index to the nearest edge.
+
+`int index` · `f64 weight`
+
+### `text.Lines`
+
+A reusable, lazy view from `text.iter_lines`. A loop yields text without LF or CRLF terminators. An empty input has no lines, and a trailing newline adds no final empty item.
+
+### `text.Split`
+
+A view over the exact separator matches selected by `text.iter_split`. Adjacent, leading and trailing separators can yield empty pieces. Each loop begins at the start.
+
+### `text.SplitPair`
+
+The two pieces of text returned by `text.rsplit_once` or [`text.split_at_char`](api/text.md#edit-a-name-at-a-cursor). A split at a separator omits the separator. A split at a cursor keeps every scalar. Check for `some(pair)` before reading either field.
+
+`text first` · `text second`
+
+### `text.Codepoints`
+
+A reusable view from `text.iter_codepoints`. Each loop starts at the first
+Unicode scalar of the original string. Two loop variables give the zero-based
+scalar index and its integer value. Editing the source after creating a view
+does not change the view.
+
+### `text.Lowercase`
+
+A reusable view from `text.iter_lowercase`. Each loop yields integer code
+points in the lowercase mapping of each input scalar. The index counts
+output scalars, including expansions.
+
+### `text.Uppercase`
+
+A reusable view from `text.iter_uppercase`. Each loop yields integer code
+points in the uppercase mapping of each input scalar. The letter `ß` yields
+two successive values of 83.
+
+### `text.Words`
+
+A reusable view created by `text.iter_words`. It yields nonempty runs separated by Unicode whitespace, so a whitespace-only string produces no words.
+
+### `bytes.Chunks`
+
+A view over nonoverlapping pieces of a byte buffer. `bytes.chunks` includes a short final piece and `bytes.chunks_exact` discards it. Choose a positive chunk size.
+
+### `bytes.Lines`
+
+A bounded view from `bytes.iter_first_lines` or `bytes.iter_line_range`. Each iteration yields byte strings, allowing inspection of a file that may contain invalid UTF-8.
+
+### `bytes.Windows`
+
+A view of overlapping slices with a fixed positive width. A loop over `bytes.windows` advances one byte at a time and yields only complete windows.
+
+### `bytes.SplitPair`
+
+The two buffers returned by [splitting around a marker](api/bytes.md#split-a-binary-record).
+Neither side contains the matched separator. Either side can be empty.
+
+`bytes first` · `bytes second`
+
+### `bytes.AsciiRuns`
+
+The result of `bytes.ascii_runs`. The total includes all qualifying runs, even when the preview list reaches its limit. Use the total to decide whether to request more entries.
+
+`int total` · [`list<bytes.AsciiRun> entries`](#bytesasciirun)
+
+### `bytes.AsciiRun`
+
+One entry in `bytes.AsciiRuns`. Offset and length count bytes in the original buffer, while the text is a bounded preview. A UTF-16 run can span twice as many bytes as characters.
+
+`int offset` · `int length` · `text text`
+
+## Errors, tasks and random numbers
+
+### `error.Error`
+
+A failure with an outer message and an optional chain of causes. Start with `error.new`, attach context with `error.context` and pass the result to `error.report` to display the chain.
+
+### `task.Channel`
+
+The two endpoints of a bounded text queue returned by `task.channel`. Give producers a sender and consumers a receiver. Keeping the whole channel alive also keeps a sender alive.
+
+[`task.Sender sender`](#tasksender) · [`task.Receiver receiver`](#taskreceiver)
+
+### `task.Sender`
+
+An endpoint that enqueues text with `task.send`. Copies write to the same queue. A send waits for capacity and can fail when there are no receivers left.
+
+### `task.Receiver`
+
+A shared read endpoint for `task.receive` and `task.receive_timeout`. Each message is consumed once across all copies. A closed, drained queue has no next item.
+
+### `task.Group`
+
+A collection of submitted jobs with a common result type. `task.next` yields completed jobs as they finish. A group can be empty even when you intend to submit more work later.
+
+### `task.Signals`
+
+A shared set of text flags created by `task.signals`. `task.marked` inspects a flag and `task.take_mark` consumes it. Duplicate marks for a name coalesce.
+
+### `task.Cache`
+
+A shared, capacity-bounded store from text keys to values of one type. `task.cache_get` refreshes the key’s position in the eviction order. Use `task.cache_peek` to read without touching it.
+
+### `task.Slot`
+
+A shared, versioned location for a single optional value. Read it with `task.slot_read`, then use the observed revision when calling `task.slot_publish` to detect competing writes.
+
+### `task.ReadSlot`
+
+A snapshot of a `task.Slot` at a particular revision. The value is absent initially. Keep the revision with the value when preparing an update.
+
+`int revision` · `option<T> value`
+
+### `random.Generator`
+
+A seeded stream produced by `random.hc128`. Use `random.below` for bounded draws. Copies advance the same stream. Recreate it from the same seed to replay a sequence.
+
+## Patterns, syntax and structured documents
+
+### `regex.Pattern`
+
+A compiled Unicode pattern produced by `regex.compile`. Reuse it across many text searches or calls to `regex.find_all`. To search arbitrary bytes, compile a `regex.BytePattern`.
+
+### `regex.BytePattern`
+
+A pattern built with `regex.compile_bytes`. Pass it to `regex.matches_bytes` for a test or `regex.replace_records` for a stream rewrite. Flags are fixed when compiling.
+
+### `regex.Match`
+
+One occurrence in the result of `regex.find_all`. The matched text occupies the half-open range from `start` to `end` in the original UTF-8 buffer. These are byte offsets.
+
+`text text` · `int start` · `int end`
+
+### `syntax.Tree`
+
+A parsed source snapshot retained by `syntax.parse`. Use `syntax.nodes` to select nodes by grammar kind. A successful parse can include incomplete syntax.
+
+### `syntax.Node`
+
+A named piece of a syntax tree. The index identifies this node in preorder and `after` marks the first position beyond its subtree. Lines are one-based. Use `syntax.text` for a bounded source excerpt and `syntax.field` for a named child.
+
+`int index` · `int after` · `int start_line` · `int end_line` · `text kind` · `option<text> field`
+
+### `json.Value`
+
+A dynamic JSON value. Start with `json.parse` or convert a typed record using `json.value`. A present JSON null can be distinguished from a missing member by combining `json.get` with `json.is_null`.
+
+### `toml.Document`
+
+A parsed configuration with its formatting retained. Start with `toml.document`. Keep the document returned by each edit and pass the final one to `toml.render` to preserve comments and layout.
+
+### `toml.Query`
+
+A sequence of table keys and array indices used to address part of a document. Parse the path with `toml.query` or build it stepwise with `toml.key` and `toml.index`.
+
+### `xml.Stream`
+
+A shared XML event cursor over a buffered file. Open it with `xml.open`. Copies advance the same cursor, so use one loop to collect all events in order.
+
+### `xml.Item`
+
+One event from `xml.next`. Kinds `start`, `end` and `empty` carry a tag name. The other kinds carry text, CDATA or reference content. End of input is represented by an absent item.
+
+`text kind` · `text value`
+
+## Tables and measurements
+
+### `csv.Dialect`
+
+Delimiters, quoting and record boundaries for a byte-oriented CSV reader or writer. Begin with `csv.dialect` and change fields on a mutable copy before opening a stream. Control characters use byte values such as 9 for a tab.
+
+`int delimiter` · `bool headers` · `bool flexible` · `int quote` · `bool quoting` · `bool double_quote` · `option<int> escape` · `text quote_style` · `option<int> record_end` · `bool crlf`
+
+### `csv.Reader`
+
+A shared UTF-8 record cursor from `csv.open` or `csv.open_flexible`. The first call to `csv.next` reads the first record, even if it contains column names.
+
+### `csv.Input`
+
+A dialect-aware byte reader from `csv.reader` or `csv.indexed`. Use `csv.headers` to inspect names, `csv.read_many` for batches and an index for direct row lookup. Copies share position.
+
+### `csv.Output`
+
+A byte writer opened by `csv.writer`. Write records in the configured dialect with `csv.write` or `csv.write_many`. Use `csv.finish` to flush and publish a staged file.
+
+### `parquet.Field`
+
+One column definition in a Parquet schema. Use `parquet.utf8`, `parquet.int64` or `parquet.boolean` for simple fields. Compose child fields with `parquet.record` and `parquet.large_list`. Field order must agree with the encoded rows.
+
+### `parquet.FileInfo`
+
+The row count, top-level schema and row groups reported by `parquet.inspect`. Use this metadata to choose columns and page sizes before reading the rows. See [Inspect and page through a dataset](api/parquet.md#inspect-and-page-through-a-dataset).
+
+`int rows` · [`list<parquet.Column> columns`](#parquetcolumn) · [`list<parquet.RowGroup> groups`](#parquetrowgroup)
+
+### `parquet.Column`
+
+One field in the file schema. Use `name` when selecting columns for `parquet.read_page`. The Arrow data type is displayed as text. A nullable field can contain a JSON null.
+
+`text name` · `text data_type` · `bool nullable`
+
+### `parquet.RowGroup`
+
+A group of rows in storage order. The group's first row has zero-based index `start`. Use the two sizes to compare compressed and uncompressed storage.
+
+`int start` · `int rows` · `int compressed_bytes` · `int uncompressed_bytes`
+
+### `parquet.Page`
+
+The result of `parquet.read_page`. Each entry in `rows` is one JSON object encoded as text. `total` counts rows in the file. Pass `previous` or `next` back as the offset for another read when present. At the end of the file, `next` is `none()`.
+
+`int offset` · `int total` · `list<text> rows` · `option<int> previous` · `option<int> next`
+
+### `stats.Series`
+
+A running numeric summary. Keep the value returned by `stats.add` after each observation or combine two series using `stats.combine`. The series does not retain the original list.
+
+### `stats.Summary`
+
+A snapshot of a nonempty population. Use `stats.summarize` on a list or unwrap the result of `stats.summary` on a running series. Both variance and standard deviation use the population denominator.
+
+`int count` · `f64 minimum` · `f64 maximum` · `f64 mean` · `f64 variance` · `f64 stddev`
+
+### `stats.Table`
+
+A shared accumulator for selected columns of byte records. `stats.accumulate` updates the table in place. Choose whether to retain values for medians and frequencies when calling `stats.table`.
+
+### `stats.Column`
+
+A summary returned by `stats.describe` in column selection order. Check `kind` and the optional fields before using a statistic. Extremes and modes are raw bytes. Numeric summaries and retained frequencies depend on the data and table settings.
+
+`text kind` · `int count` · `int missing` · `option<int> min_length` · `option<int> max_length` · `option<bytes> minimum` · `option<bytes> maximum` · `option<text> sum` · `option<f64> mean` · `option<f64> variance` · `option<f64> stddev` · `option<f64> median` · `option<bytes> mode` · `option<int> distinct`
+
+### `stats.Frequency`
+
+A raw field value and its occurrence count from `stats.ranked`. Decode the bytes for display only if needed, since distinct byte strings can have identical lossy text.
+
+`bytes value` · `int count`
+
+## Commands and terminal output
+
+### `cli.Argument`
+
+One argument declaration. Create a flag, value option or positional argument with a builder such as `cli.flag`. Builders like `cli.required` return an updated declaration for `cli.command`.
+
+### `cli.Command`
+
+A reusable command specification with a name, version, description, arguments and optional subcommands. Build it up before calling `cli.parse` on a list of paths or `cli.parse_args` on the current invocation.
+
+### `cli.Matches`
+
+The successful result of parsing a command. Read values by their declared names using `cli.get`, `cli.get_int` or `cli.get_path`. Check a selected subcommand with `cli.child`.
+
+### `cli.Diagnostic`
+
+A command-line message, destination and exit status. Help and version requests also return a diagnostic. Use `cli.report` to choose the stream and return the status from `main`.
+
+`text message` · `int status` · `bool stderr`
+
+### `docopt.Matches`
+
+The option and operand values matched against a usage string by `docopt.parse`. Query the appropriate shape with `docopt.flag`, `docopt.count`, `docopt.value` or `docopt.values`.
+
+### `terminal.Colors`
+
+A snapshot of color support for one output stream. Read it with `terminal.stdout_colors` or `terminal.stderr_colors`. Check the available modes before choosing escape sequences or plain text.
+
+`bool basic` · `bool palette` · `bool truecolor`
+
+### `terminal.Size`
+
+Terminal dimensions in character cells from `terminal.size`. Use the column count for wrapping or truncation. Prepare a fallback for output without a terminal.
+
+`int columns` · `int rows`
+
+### `process.CapturedOutput`
+
+The outcome and captured text streams of `process.capture_command`. A child can exit unsuccessfully even when the process call itself succeeds. Check `success` before consuming stdout as a valid result.
+
+`bool success` · `text stdout` · `text stderr`
+
+### `process.Invocation`
+
+A child process with readable output from `process.start_program` or `process.start_self`. Read lines with `process.next_line` and collect the exit result using `process.finish`.
+
+### `process.Duplex`
+
+A child with writable input and readable output. `process.pipe_self` opens the connection. Follow the child’s protocol using `process.pipe_write` and `process.pipe_read`, then call `process.pipe_wait`.
+
+### `desktop.Session`
+
+A shared running desktop form. `desktop.open` and `desktop.virtual` create sessions for different display environments. Read events with `desktop.next` and send revised layouts with `desktop.update`.
+
+## Files, archives and streams
+
+### `archive.Writer`
+
+A temporary compressed tar archive created by `archive.create` or `archive.create_with_mode`. Use the same writer for `archive.file` and `archive.link`, then call `archive.finish` once. Copies share the pending output. Dropping the last unfinished handle discards it.
+
+### `fs.Directory`
+
+A directory listing for a text-based picker from `fs.directory`. The location is canonical, the parent is empty at a root and the children are sorted UTF-8 directory names. Use `fs.entries` to retain native paths.
+
+`text location` · `text parent` · `list<text> children`
+
+### `fs.DirectoryEntry`
+
+An immediate child in the result of `fs.entries`. The kind distinguishes `file`, `directory`, `link` and `other`. Keep the native path when processing names that might not be valid Unicode.
+
+`path path` · `text kind`
+
+### `fs.Digest`
+
+The size in bytes and lowercase SHA-1 digest of a regular file read by `fs.digest`. The function streams the entire file. A file can change after the read.
+
+`int size` · `text sha1`
+
+### `fs.FileStamp`
+
+A snapshot of a regular file’s identity and modification metadata. Only the byte size is public. Keep the whole stamp for `fs.read_stamped`, `fs.stage_text` or `fs.remove_stamped`.
+
+`int size`
+
+### `fs.ScopedFileInfo`
+
+Information about a regular file below a chosen root, returned by `fs.scoped_file_info`. The size counts bytes. The two stamps reflect file metadata and can change even when the bytes stay the same.
+
+`int size` · `text stamp` · `int change_stamp`
+
+### `fs.StagedText`
+
+A prepared text replacement from `fs.stage_text`. Keep the handle until the decision to call `fs.publish_staged`. Dropping the last unpublished handle cleans up the staged file.
+
+### `fs.Lock`
+
+An exclusive lock held by a shared file or directory handle. Keep a copy alive throughout the critical section. Releasing the last handle unlocks the resource and leaves the lock file on disk.
+
+### `fs.Watcher`
+
+A native source of change notifications. Create one with `fs.watcher`, register locations using `fs.watch_paths` and wait for changes with `fs.watch_change`.
+
+### `glob.Paths`
+
+A filesystem traversal opened with `glob.open`. Each `glob.next` consumes one path from the shared cursor. A traversal error is separate from a normal end of results.
+
+### `Mount`
+
+A Linux mount entry from `mounts()`. The IDs describe the hierarchy and the major and minor numbers identify the backing device. `root` is the mounted subtree and `target` is its visible mount point.
+
+`int id` · `int parent` · `path root` · `path target` · `path source` · `text kind` · `int major` · `int minor`
+
+### `Space`
+
+Filesystem statistics from `space()` or `space_with_timeout`. Multiply a block count by `unit` to obtain bytes. `available` is the block count available to an unprivileged process. The three file counts refer to inodes.
+
+`int unit` · `int blocks` · `int free` · `int available` · `int files` · `int files_free` · `int files_available`
+
+### `io.Reader`
+
+A byte stream returned by `io.stdin` or `io.open`. Copies advance the same position. Use `io.read_chunk` for bounded reads. Positioning calls such as `io.seek` require a seekable input.
+
+### `io.TextReader`
+
+A buffered cursor created by `io.open_text_file`. Decode as text with `io.read_remaining`. Keeping a second handle shares the current position.
+
+### `io.Writer`
+
+A destination for bytes. `io.stdout` writes to the process output and `io.stage` creates a pending file. For a staged file, finish with `io.commit` or abandon it with `io.discard`.
+
+### `io.LocalListener`
+
+A Unix socket listening for local connections. `io.local_bind` can yield no listener if one already exists. Use `io.local_accept` for new connections. The final handle removes its socket on drop.
+
+### `io.LocalStream`
+
+A connected Unix socket from `io.local_connect` or `io.local_accept`. Use `io.local_read_line` and `io.local_write_line` for a line-oriented protocol, with a timeout chosen through `io.local_timeout`.
+
+## Hashes, identifiers and requests
+
+### `hash.Blake3`
+
+An incremental BLAKE3 state. Keep the result of each `hash.update`, `hash.read` or `hash.mapped` call. Use `hash.digest` for the default bytes, or `hash.output` for an explicit range.
+
+### `hash.Pool`
+
+A set of worker threads for parallel hashing. Create it once with `hash.pool` and reuse it across files with `hash.mapped`. Zero threads selects the default configuration.
+
+### `ids.ObjectId`
+
+A 12-byte BSON identifier created by `ids.object_id` or decoded with `ids.parse_object`. Get the timestamp using `ids.object_ms` and the textual representation with `ids.object_text`.
+
+### `ids.Ulid`
+
+A sortable identifier containing a 48-bit millisecond timestamp and 80 bits of entropy. Convert between text and bytes with `ids.ulid_text` and `ids.ulid_bytes`. Use `ids.ulid_ms` to inspect time.
+
+### `ids.Sequence`
+
+A shared source of monotonically increasing ULIDs. Create it with `ids.sequence` and call `ids.next` for each value. Handle a generation error before using the ID.
+
+### `uuid.Value`
+
+A 16-byte UUID. Produce one using a version-specific constructor or `uuid.parse`, then choose a representation such as `uuid.hyphenated` or `uuid.bytes`. `uuid.version` and `uuid.variant` inspect the encoded format.
+
+### `uuid.Timestamp`
+
+The optional time information returned by `uuid.timestamp`. Seconds use the Unix epoch. Nanoseconds give the fraction of the second. For a whole millisecond value, use `uuid.unix_ms`.
+
+`int seconds` · `int nanos`
+
+### `url.Ip`
+
+A numeric address from [`url.ip`](api/url.md#read-a-numeric-address). The fields are `text text` for the canonical spelling, `int version` for 4 or 6 and `bytes octets` for the 4 or 16 bytes in network order.
+
+### `url.Value`
+
+An address parsed with `url.parse`. Keep the value to resolve relative links with `url.resolve` or inspect its host with `url.host`. Use `url.text` for the serialized address.
+
+### `http.Response`
+
+A bounded text response from `http.get` or its retry variants. Check the HTTP status even when the call succeeded. Use `http.header` for individual header values and `http.link` for a related URL.
+
+`int status` · `text body`
+
+### `http.Listener`
+
+A bound socket returned by `http.listen`. Use port zero to let the system choose a free port, then read `address` to tell a client where to connect. Pass the listener to `http.serve` with a request handler.
+
+`text address`
+
+### `http.Request`
+
+One incoming HTTP request. A request for `/hello?name=Sam` has the path `/hello` and the query `name=Sam`. Read the body as bytes and use `http.request_header` for individual headers. See the [local server example](api/http.md#serve-a-local-route).
+
+`text method` · `text path` · `text query` · `bytes body`
+
+### `http.Reply`
+
+The outgoing message a request handler returns to `http.serve`. Use `http.plain` for text, `http.reply` for bytes or `http.redirect` to send the client elsewhere. To add a header, return the updated message from `http.with_header`.
+
+## Precompiled packages
+
+### `host_metrics.Memory`
+
+A [physical memory sample](api/host_metrics.md) in bytes. Read `int total` and `int available` for RAM. The fields `option<int> swap_total` and `option<int> swap_available` are absent when the system has no reliable measurement.
+
+### `host_metrics.Ticks`
+
+Cumulative CPU counters. Compare two samples of `int total` and `int idle` from the same machine. The optional counters `option<int> iowait` and `option<int> steal` depend on the operating system.
+
+### `host_metrics.Load`
+
+The load averages over the past one, five and fifteen minutes are `f64 one`, `f64 five` and `f64 fifteen`.
+
+### `sqlite.Snapshot`
+
+A [read-only query result](api/sqlite.md) and the header values read in the same transaction. Check `int application_id` and `int user_version` before interpreting `list<json.Value> rows`. Each row is an object keyed by the result column names.
+
+### `local_http.Listener`
+
+A handle to a [loopback listener](api/local_http.md). Its `int port` contains the bound port, including when the program requested an automatic assignment.
+
+### `local_http.Request`
+
+A request awaiting one response. Read `text method` for GET or HEAD. The fields `text path` and `text query` preserve percent escapes. Pass the request to `local_http.reply` once.
+
+### `local_http.Page`
+
+A response prepared with `local_http.page`. Reuse a page across requests. For HEAD the server sends the headers and omits the body.
+
+## Repositories and history
+
+### `git.Repository`
+
+An open repository handle for queries such as `git.head` and `git.blob`. Obtain it from `git.open`. A snapshot contains object identifiers and still needs the repository to read their contents.
+
+### `git.TreeLimits`
+
+Traversal budgets for `git.bounded_head`. Build them with `git.limits` to cap entry counts, nesting depth, path lengths and tree sizes before inspecting a large repository.
+
+### `git.Snapshot`
+
+A committed tree from `git.head` or `git.bounded_head`. The commit identifies the revision. Iterate the entries to inspect paths and object IDs before loading any blobs.
+
+`text commit` · [`list<git.Entry> entries`](#gitentry)
+
+### `git.Entry`
+
+An item in `git.Snapshot`. Check `valid` before using the UTF-8 path. The object ID identifies content and the numeric Git mode distinguishes entry kinds and permissions.
+
+`text path` · `bool valid` · `text oid` · `int mode`
+
+### `git.WorktreeInfo`
+
+One working tree from `git.worktrees`. Keep the native root path for file operations. A worktree can lack a named branch, so unwrap that field separately.
+
+`path root` · `text label` · `option<text> branch`
+
+### `git.StatusReport`
+
+A bounded account of the worktree and index from `git.status_report`. Inspect `truncated` before assuming that the list contains all changes.
+
+`text branch` · [`list<git.StatusPath> changes`](#gitstatuspath) · `bool truncated`
+
+### `git.StatusPath`
+
+A change in `git.StatusReport` with a status code, a current name and, where applicable, a previous name. The two text fields are optional. Preserve the distinction between an unavailable path and an empty string.
+
+`text code` · `option<text> path` · `option<text> previous`
+
+### `git.HistoryPaths`
+
+A bounded set of names returned by path queries such as `git.tracked_paths`. A name that cannot be represented as UTF-8 can be absent. Check the truncation flag independently.
+
+`list<option<text>> names` · `bool truncated`
+
+### `git.HistoryCommits`
+
+A commit log returned by `git.history_commits`. Use a narrower query or adjust the requested limit if the result is truncated.
+
+[`list<git.HistoryEntry> entries`](#githistoryentry) · `bool truncated`
+
+### `git.HistoryEntry`
+
+A single log entry with commit ID, display date, author and subject. Use its full hash when passing the revision to a subsequent query.
+
+`text hash` · `text date` · `text author` · `text subject`
+
+### `git.GitText`
+
+Bounded text such as a patch, blame report or file contents. A true `truncated` flag means the text is only a preview. Avoid treating such content as the complete file.
+
+`text content` · `bool truncated`
+
+### `git.GrepResult`
+
+A bounded list of matches from `git.grep_tree` or `git.grep_worktree`. Each entry describes one line. Check `truncated` before drawing conclusions from the match count.
+
+[`list<git.GrepLine> entries`](#gitgrepline) · `bool truncated`
+
+### `git.GrepLine`
+
+A line in a Git text search result. Use the path and line number for navigation, and the matching content for display.
+
+`text path` · `int line` · `text content`
+
+### `git.VersionRefs`
+
+A description and tags at HEAD from `git.version_refs`. The description can be missing. The list contains up to 100 tags and may be empty if the query is unavailable.
+
+`option<text> description` · `list<text> tags`
+
+### `git.FetchedUpdate`
+
+The outcome of fetching and comparing a branch with its upstream. Review the status before using `git.apply_update`. An update can be refused or unnecessary even after a successful fetch.
+
+`text status`
+
+### `git.HttpsCredentials`
+
+An origin-bound handle for the Git HTTPS operations. Construct it with `git.https_credentials` for the selected endpoint. Keep sensitive values out of URLs, logs and example source.
+
+## Images, color and sound
+
+### `image`
+
+An immutable two-dimensional RGBA image. Use `image_from_pixels` to build one from packed `0xRRGGBBAA` values, `image_pixel` for one pixel or `image_bytes` for the uncompressed byte buffer. See the [raster guide](api/raster.md) for codecs.
+
+### `model`
+
+A loaded binary glTF model. Use `lantern.model_load_glb` to open it, inspect mesh and primitive counts, then choose valid indices for vertex attributes, faces and textures.
+
+### `color.Value`
+
+A color with an alpha component. Construct it with `color.parse` or `color.rgb`, convert it through `color.components` and choose an output format with `color.format`. `color.packed` omits alpha and `color.packed_rgba` includes it.
+
+### `color.Components`
+
+Three ordered coordinates in the space requested from `color.components`, plus opacity. Keep the space name with these numbers. Use the same order when passing values to `color.make`.
+
+`f64 first` · `f64 second` · `f64 third` · `f64 alpha`
+
+### `color.Gradient`
+
+A set of color stops and an interpolation space built with `color.gradient`. Pass it to `color.sample` at positions between 0 and 1 to obtain colors along the ramp.
+
+### `color.Named`
+
+A named swatch from `color.named` or `color.nearest`. Use the name for display and the value for subsequent color calculations.
+
+`text name` · [`color.Value value`](#colorvalue)
+
+### `color.Palette`
+
+The result of `color.distinct`. Its minimum is the closest pair’s distance under the chosen metric. History is available when requested and when the search actually took steps.
+
+[`list<color.Value> colors`](#colorvalue) · `f64 minimum` · [`list<color.Iteration> history`](#coloriteration)
+
+### `color.Iteration`
+
+One optimization snapshot in `color.Palette`. The two indices identify the closest pair of colors at that step. The mean and minimum describe nearest-neighbor distances in the chosen metric.
+
+`int index` · `f64 temperature` · `f64 mean` · `f64 minimum` · `int first` · `int second` · [`list<color.Value> colors`](#colorvalue)
+
+### `qr.Code`
+
+An encoded QR grid from `qr.encode`. Inspect the version, side length and individual modules with `qr.version`, `qr.size` and `qr.dark`. Choose `qr.image`, `qr.svg` or `qr.unicode` for output.
+
+### `sdl.AudioSpec`
+
+A sample format, channel count and sample rate in Hz. Create it with `sdl.audio_spec`. Supply the correct description for the input bytes and a second one for the desired output when using `sdl.convert_audio`.
+
+`text format` · `int channels` · `int rate`
+
+### `sdl.AudioStream`
+
+A converter for a sequence of interleaved audio blocks. Create one with `sdl.audio_stream`. Copies share the same filter history and cursor. Read the remaining bytes with `sdl.finish_audio` before starting the next recording.
+
+### `sdl.DateTime`
+
+A Gregorian date and clock time from `sdl.date` or `sdl.utc`. The offset counts seconds east of UTC. Use `sdl.timestamp` to convert the local fields to an instant.
+
+- **Date** · `i64 year` · `int month` · `int day`
+- **Time** · `int hour` · `int minute` · `int second` · `int nanosecond`
+- **Offset** · `i64 utc_offset`
+
+### `sdl.DayInfo`
+
+Calendar facts from `sdl.day_info`. Sunday and January 1 have index zero. Day zero in the signed count is January 1, 1970.
+
+`i64 days_since_epoch` · `int weekday` · `int day_of_year` · `int days_in_month`
+
+### `sdl.Stream`
+
+A shared cursor over a file in memory. Open existing bytes with `sdl.memory` or start empty with `sdl.writer`. Copies share a position and contents. To read independently, take a snapshot with `sdl.contents` and open it as a new stream.
+
+### `sdl.Wave`
+
+A recording decoded by `sdl.load_wav`. The codec and bit depth belong to the file. The sample format in `spec` describes the interleaved bytes returned in `samples`.
+
+[`sdl.AudioSpec spec`](#sdlaudiospec) · `int frames` · `text encoding` · `int bits` · `bytes samples`
+
+### `sdl.IndexSpec`
+
+The bit depth and bit order for an indexed image. Use `sdl.index_spec` to choose 1, 2, 4 or 8 bits and `"msb"` or `"lsb"` order.
+
+`int bits` · `text order`
+
+### `sdl.PixelSpec`
+
+The channel layout and color space of a raw image. Create one with `sdl.pixel_spec`. Keep it with the buffer, since raw rows have no header.
+
+`text format` · `text space`
+
+### `sdl.Roll`
+
+One result of `sdl.roll`. Keep the returned state as the seed for the next step and use the value as this step’s draw.
+
+`int state` · `int value`
+
+### `sdl.Point`
+
+A position in pixels for a dot or a line strip. Create one with `sdl.point`. The drawing calls round the position and clip it to the image.
+
+`f32 x` · `f32 y`
+
+### `sdl.Rect`
+
+The top-left position and two unsigned pixel counts of a box. Create one with `sdl.rect`. You can place the top left outside the canvas to draw part of a rectangle.
+
+`f32 x` · `f32 y` · `int width` · `int height`
+
+### `sdl.Vertex`
+
+One corner of a textured face. Coordinates `x` and `y` are canvas pixels. `u` and `v` are normalized texture coordinates. The tint uses `0xRRGGBBAA`. Create one with `sdl.vertex` or `lantern.vertex` and draw with `sdl.geometry` or `lantern.draw_mesh`.
+
+`f32 x` · `f32 y` · `f32 u` · `f32 v` · `int rgba`
+
+### `wav.Info`
+
+Header metadata from `wav.info`. The sample rate is in Hz, frames count samples per channel and bits describe the width of one sample. Divide frames by rate to obtain duration in seconds.
+
+`int channels` · `int rate` · `int frames` · `int bits`
+
+## Maps and coordinates
+
+### `geo.Point`
+
+A location in degrees. Pass latitude first and longitude second, as in `geo.Point(40f64, -74f64)`. Use `geo.project` to find the pixel for a point or `geo.tile` to find its Web Mercator tile.
+
+`f64 lat` · `f64 lon`
+
+### `geo.Pixel`
+
+A position measured from the top left of a viewport, or a displacement for `geo.pan`. Positive x goes right and positive y goes down. Use `geo.unproject` to turn a position into a geographic point.
+
+`f64 x` · `f64 y`
+
+### `geo.View`
+
+A map centered on a point. `span_lat` gives the full vertical extent in degrees. The viewport’s width and height determine the horizontal extent. Use `geo.zoom_at` to keep a chosen pixel over the same location while zooming.
+
+[`geo.Point center`](#geopoint) · `f64 span_lat`
+
+### `geo.Bounds`
+
+The limits of a region in degrees. South and north are latitudes. West and east are longitudes. Use `geo.bounds` for a linear viewport and `geo.tile_bounds` for a Web Mercator tile.
+
+`f64 south` · `f64 west` · `f64 north` · `f64 east`
+
+### `geo.Tile`
+
+A column, row and zoom level in the XYZ grid. `geo.tile` counts columns eastward and rows southward from the top left. At zoom zero the entire map fits in `geo.Tile(0, 0, 0)`. Each further level doubles both dimensions, up to zoom 31.
+
+`int x` · `int y` · `int zoom`
+
+## Lantern programs
+
+### `lantern.Vec2`
+
+A two-dimensional floating-point vector or position. Construct it with `lantern.Vec2(3.0, 4.0)`. `lantern.length` gives its magnitude and `lantern.scale` changes both components.
+
+`f32 x` · `f32 y`
+
+### `lantern.Burst`
+
+Settings for a [particle burst](api/lantern.md#draw-a-burst-of-light).
+Start with `lantern.burst(origin, color, seed)` and edit a copy. The
+position and radius are in pixels. Speed is in pixels per second. Positive
+gravity accelerates the sparks downwards in pixels per second squared.
+Direction and spread are clockwise radians, measured from the right.
+
+[`lantern.Vec2 origin`](#lanternvec2) · `int color` · `int seed` · `int count` · `f32 duration` · `f32 speed` · `f32 gravity` · `f32 direction` · `f32 spread` · `f32 radius`
+
+### `lantern.Spark`
+
+One [sampled particle](api/lantern.md#sample-a-burst). Draw a short
+line from its tail to its position and a circle of the given radius at
+its head, or use the position to place a sprite.
+
+[`lantern.Vec2 position`](#lanternvec2) · [`lantern.Vec2 tail`](#lanternvec2) · `f32 radius`
+
+### `lantern.Camera2`
+
+A [2D camera](api/lantern.md#keep-a-map-under-the-pointer) maps its world target to an anchor in frame pixels. Zoom sets pixels per world unit. Positive angles rotate the image clockwise in radians.
+
+[`lantern.Vec2 target`](#lanternvec2) · [`lantern.Vec2 anchor`](#lanternvec2) · `f32 zoom` · `f32 angle`
+
+### `lantern.Rect2`
+
+A screen rectangle in floating-point coordinates. Its origin is the top left. A button includes its top and left edges. See [picking a button](api/lantern.md#pick-a-button-on-a-shared-edge).
+
+`f32 x` · `f32 y` · `f32 width` · `f32 height`
+
+### `lantern.SweepHit2`
+
+The [first blocking contact](api/lantern.md#stop-a-sprite-at-a-thin-wall) between a moving rectangle and a wall. A zero normal indicates an initial overlap.
+
+`f32 fraction` · [`lantern.Vec2 normal`](#lanternvec2)
+
+### `lantern.Vec3`
+
+A spatial vector or point with three single-precision components. Use `lantern.sub3` for a displacement, `lantern.dot3` for alignment and `lantern.cross` for a perpendicular vector.
+
+`f32 x` · `f32 y` · `f32 z`
+
+### `lantern.GridPoint`
+
+A column and row in a grid, both starting at zero. Pass `lantern.GridPoint(0, 0)` for the top-left cell. The [routing example](api/lantern.md#route-around-a-blocked-cell) turns a start and goal into a list of points.
+
+`int x` · `int y`
+
+### `lantern.TileGrid`
+
+A layout for a rectangular board. The [tile drawing example](api/lantern.md#pick-and-paint-a-tile)
+uses one layout to find the cell under a pointer and draw its sprite.
+`origin` is the upper-left corner. `width` and `height` are the size of
+one tile in pixels.
+
+[`lantern.Vec2 origin`](#lanternvec2) · `int columns` · `int rows` · `int width` · `int height`
+
+### `lantern.Tile`
+
+One [cell on the canvas](api/lantern.md#draw-and-pick-a-grid-of-values).
+Its column and row are `x` and `y`. Its two screen positions use pixels.
+The value has the same type as a cell in the original [grid](#gridgrid).
+
+`int index` · `int x` · `int y` · [`lantern.Vec2 origin`](#lanternvec2) · [`lantern.Vec2 center`](#lanternvec2) · `T value`
+
+### `lantern.Route`
+
+A path with one distance in pixels for each point. Build it once with `lantern.route` or `lantern.bezier` and move along it with `lantern.follow`.
+
+`list<lantern.Vec2> points` · `list<f32> stops` · `f32 length`
+
+### `lantern.GridRoutes`
+
+A map of distances towards one goal. Obtain it with `lantern.routes_to` or [`lantern.routes_for`](api/lantern.md#trace-a-walk-on-a-board). The cells are stored one row at a time. Use `lantern.grid_distance` to distinguish a reachable cell from a wall or an isolated region.
+
+`int width` · `int height` · [`lantern.GridPoint goal`](#lanterngridpoint) · `list<int> distances`
+
+### `lantern.Aabb`
+
+An axis-aligned box. Each component of `min` is a lower bound and the corresponding component of `max` is an upper bound. Check the corners with `lantern.aabb_valid`. See [Test a point against a box](api/lantern.md#test-a-point-against-a-box).
+
+[`lantern.Vec3 min`](#lanternvec3) · [`lantern.Vec3 max`](#lanternvec3)
+
+### `lantern.SweepHit`
+
+The first blocking contact returned by `lantern.sweep_aabb`. Multiply the requested displacement by `fraction` to stop at the contact. The [motion example](api/lantern.md#stop-a-moving-box-at-a-wall) checks the contact direction in `normal`.
+
+`f32 fraction` · [`lantern.Vec3 normal`](#lanternvec3)
+
+### `lantern.BeatClock`
+
+Start a [metronome](api/lantern.md#keep-time-through-a-long-frame) at a positive tempo.
+The beat number starts at zero. The phase is the fraction of that beat already played.
+The first sample has one pulse. Later samples report how many new beats began.
+
+`int bpm` · `int beat` · `f64 phase` · `int pulses`
+
+### `lantern.WorldClockConfig`
+
+A [daylight schedule](api/lantern.md#cross-midnight-and-sample-dawn). The day length is measured in real seconds. All other fields use world hours.
+
+`f32 real_seconds_per_day` · `f32 start_hour` · `f32 sunrise_hour` · `f32 sunset_hour` · `f32 twilight_hours`
+
+### `lantern.WorldClock`
+
+A [calendar position](api/lantern.md#save-a-calendar-position) and its schedule. Keep the day and hour together when saving a long-running world.
+
+[`lantern.WorldClockConfig config`](#lanternworldclockconfig) · `int day_index` · `f64 hour`
+
+### `lantern.DayPhase`
+
+The current lighting interval. Match `lantern.DayPhase::Dawn`, `lantern.DayPhase::Day`, `lantern.DayPhase::Dusk` or `lantern.DayPhase::Night`.
+
+### `lantern.DayCycleSample`
+
+The time and lighting sampled from a world clock. Daylight and night add to one. Twilight peaks at the midpoint of dawn and dusk.
+
+`int day_index` · `f32 hour` · `f32 day_fraction` · [`lantern.DayPhase phase`](#lanterndayphase) · `f32 daylight` · `f32 night` · `f32 twilight`
+
+### `lantern.TerrainCell`
+
+Four vertex heights on a [rectangular terrain cell](api/lantern.md#place-an-object-on-a-terrain-triangle) in the x/z plane. The first two heights form the row at minimum z.
+
+[`lantern.Vec2 min`](#lanternvec2) · [`lantern.Vec2 max`](#lanternvec2) · `f32 a` · `f32 b` · `f32 c` · `f32 d`
+
+### `lantern.TerrainSurface`
+
+An exact mesh sample. The triangle at the minimum corner has index zero.
+
+[`lantern.Vec3 point`](#lanternvec3) · [`lantern.Vec3 normal`](#lanternvec3) · `int triangle`
+
+### `lantern.RayInterval`
+
+A [closed interval](api/lantern.md#pick-the-near-side-of-a-ridge) along a ray. Pass a unit direction to measure world distance.
+
+`f64 enter` · `f64 leave`
+
+### `lantern.TerrainRayHit`
+
+The closest triangle hit and the ray parameter at contact.
+
+`f32 distance` · [`lantern.TerrainSurface surface`](#lanternterrainsurface)
+
+### `lantern.WalkMotion`
+
+The velocity and floor contact at the start of one movement step. The y component of `velocity` points up. When `grounded` is true, `lantern.walk_velocity` uses ground acceleration and can start a jump. Use `lantern.walk_support` after moving to prepare the next step.
+
+[`lantern.Vec3 velocity`](#lanternvec3) · `bool grounded`
+
+### `lantern.WalkSettings`
+
+The [ledge example](api/lantern.md#walk-off-a-ledge) uses a lower acceleration in the air so the walker steers more slowly after losing contact. Measure `speed` and `jump_speed` in units per second. Use units per second squared for the two accelerations and `gravity`. Positive gravity reduces upward velocity.
+
+`f32 speed` · `f32 ground_acceleration` · `f32 air_acceleration` · `f32 jump_speed` · `f32 gravity`
+
+### `lantern.Plane`
+
+A plane represented by a normal and scalar offset. Use `lantern.plane_new` to normalize suitable coefficients before reading signed distances with `lantern.plane_distance`.
+
+[`lantern.Vec3 normal`](#lanternvec3) · `f32 d`
+
+### `lantern.Triangle`
+
+Three positions in vertex order. Read them from a model with `lantern.model_triangle` or build the record directly from three `lantern.Vec3` values.
+
+[`lantern.Vec3 a`](#lanternvec3) · [`lantern.Vec3 b`](#lanternvec3) · [`lantern.Vec3 c`](#lanternvec3)
+
+### `lantern.MeshTriangle`
+
+Three vertex indices in winding order. Use `lantern.mesh_triangle` to resolve a face number against an index buffer. The [mesh selection example](api/lantern.md#select-connected-triangles) shows how two faces share vertices.
+
+`int a` · `int b` · `int c`
+
+### `lantern.ClipPoint`
+
+A homogeneous point in clip space, before perspective division.
+
+`f32 x` · `f32 y` · `f32 z` · `f32 w`
+
+### `lantern.ScreenPick`
+
+The normalized screen coordinates returned by `lantern.screen_pick`. See
+[triangle picking](api/lantern.md#pick-a-visible-triangle).
+
+`f64 x` · `f64 y`
+
+### `lantern.ProjectedTriangleHit`
+
+A visible sample with depth and interpolation weights. The x, y and z
+components of the weights correspond to the three vertices in order.
+
+`f32 depth` · `lantern.Vec3 weights`
+
+### `lantern.VertexColor`
+
+A vertex’s floating-point red, green, blue and alpha components. Use `lantern.model_color` for model data. Keep fractional components until converting to a packed pixel.
+
+`f32 r` · `f32 g` · `f32 b` · `f32 a`
+
+### `lantern.Frame`
+
+A mutable drawing surface shared by its handles. Create it with `lantern.frame` or receive the active frame in a `lantern.run` callback. `lantern.snapshot` makes an independent image of the current pixels.
+
+### `lantern.Sprite`
+
+A prepared image for repeated drawing. Use `lantern.sprite` for decoded images, `lantern.pixel_art` for a grid or `lantern.sheet` for a sequence. `lantern.sprite_size` reports the dimensions.
+
+### `lantern.Font`
+
+A shared font face loaded from bytes with `lantern.font` in the Lantern SDK. Keep the face and reuse it for measurement and drawing. The [table label example](api/lantern.md#draw-a-proportional-label-in-a-cell) clips the text to one cell. For built-in bitmap fonts, use [`lantern.TextStyle`](#lanterntextstyle).
+
+### `lantern.TextStyle`
+
+A font and layout configuration returned by `lantern.typeface`. Measure with `lantern.measure_label` and draw with `lantern.label` using the same style, width and spacing.
+
+`text font` · `int scale` · `int letter_spacing` · `int line_spacing` · `text align` · `option<int> shadow` · `int width`
+
+### `lantern.Window`
+
+The initial configuration for `lantern.run`. Use `lantern.window` to set a title and logical dimensions. Adjust scale, frame rate, input and audio on a mutable copy before starting the loop.
+
+- **Presentation** · `text title` · `int width` · `int height` · `int scale` · `int fps` · `bool fullscreen`
+- **Input and sound** · `bool text_input` · `bool capture_mouse` · `bool audio` · `f32 volume`
+- **Desktop layout** · `bool adaptive` · `bool borderless` · `int min_width` · `int min_height`
+- **Drag and resize** · `int drag_width` · `int drag_height` · `int resize_border`
+
+### `lantern.Button`
+
+An action or control during one update. `down` reports whether it is held. A press and release can both be true during a short tap. Create a snapshot with `lantern.Button` or combine bindings with `lantern.action`.
+
+`bool down` · `bool pressed` · `bool released`
+
+### `lantern.Contact`
+
+One finger, pen tip or primary mouse stroke. Match `id` across frames. Only the mouse uses ID zero. The last sample has `released` set, including a canceled stroke. [Field guide](lantern.md#read-individual-contacts)
+
+`int id` · `text kind` · `f32 x` · `f32 y` · `f32 dx` · `f32 dy` · `f32 pressure` · `f32 tilt_x` · `f32 tilt_y` · `bool eraser` · `bool barrel` · `bool down` · `bool pressed` · `bool released` · `bool canceled`
+
+### `lantern.Gesture`
+
+All active contacts for one update. The center and movement are in frame pixels. Zoom is a ratio. Rotation is in radians, increasing clockwise. [Pinch and twist](lantern.md#pan-pinch-and-twist)
+
+`int count` · `f32 x` · `f32 y` · `f32 dx` · `f32 dy` · `f32 zoom` · `f32 rotation`
+
+### `lantern.LineLayout`
+
+The visible part of a single-line field from `lantern.line_layout`. The
+starting index counts Unicode scalars in the full value. The caret position
+and the ordered left and right selection edges count logical pixels from
+the beginning of the visible text.
+
+`text visible` · `int start` · `int caret_x` · `int left` · `int right`
+
+### `lantern.TextEntry`
+
+One line of text and a caret measured in Unicode scalars. A cursor of zero sits before the first character. Pass the entry to [`lantern.edit_text`](api/lantern.md#edit-a-name) on each update while the field has focus.
+
+`text value` · `int cursor`
+
+### `lantern.Input`
+
+The current update’s time, mouse, device and text state. `dt` is the step in seconds. `elapsed` starts at zero and counts the seconds in all earlier updates, including replay steps. Read button edges once per update. Issue commands such as `lantern.set_text_input` during that same callback.
+
+Browser games and recordings accept steps from 0 to 60 seconds. A long frame
+can move the [beat clock](#lanternbeatclock) by several beats. The browser
+mixes up to a quarter second of audio per update.
+
+Use `mouse_x` and `mouse_y` for a hover effect. When `clicked` is true, use `click_x` and `click_y` to decide which button received the click. The pointer may already have moved away by the time `lantern.run` calls your update.
+
+- **Timing** · `int frame` · `f32 dt` · `f32 elapsed`
+- **Pointer** · `f32 mouse_x` · `f32 mouse_y` · `f32 mouse_dx` · `f32 mouse_dy` · `f32 wheel` · `bool captured`
+- **Click** · `bool clicked` · `f32 click_x` · `f32 click_y`
+- **Mouse buttons** · `bool left` · `bool right` · `bool left_pressed` · `bool left_released` · `bool right_pressed` · `bool right_released`
+- **Devices and text** · `bool gamepad` · `bool audio` · `text text`
+- **Window** · `bool fullscreen` · `bool maximized` · `bool minimized` · `bool resized`
+- **[Focus](lantern.md#pause-when-the-player-leaves)** · `bool focused` · `bool focus_lost` · `bool focus_gained`
+
+### `lantern.Sound`
+
+Reusable audio data with playback settings. Load a WAV with `lantern.sound` or synthesize a clip with `lantern.note` or `lantern.melody`. Adjust gain, stereo pan, playback rate and looping before calling `lantern.play`.
+
+`f32 gain` · `f32 pan` · `f32 rate` · `bool looping`
+
+### `lantern.SoundInfo`
+
+The original rate, length and signal levels from `lantern.sound_info`. Each frame has a left and a right sample. The peak and root mean square include both channels before playback gain, pan and rate.
+
+`int sample_rate` · `int frames` · `f32 seconds` · `f32 peak` · `f32 rms`
+
+### `lantern.Voice`
+
+A handle to one playback of a `lantern.Sound`. Copies refer to that same playback. Test it with `lantern.playing` and stop it with `lantern.stop`. Playing the clip again creates an independent voice.
+
+## Synchronous engine callbacks
+
+### `engine.Canvas`
+
+A borrowed view of the host’s current drawing frame. The Rust host supplies it through `rustv::engine::with_canvas`. Use signed logical coordinates and finish drawing inside the callback.
+
+### `engine.Color`
+
+An engine RGB value returned by `engine.rgb` or `engine.rgb24`. Use `engine.pixel` to recover packed RGB. Opacity is a separate argument to blending functions.
+
+### `engine.TextSize`
+
+The logical dimensions returned by `engine.measure` for a given string and scale. The signed values can be subtracted from canvas dimensions to center the label.
+
+`i64 width` · `i64 height`
+
+### `engine.Input`
+
+The host’s borrowed input snapshot. Read keys, pointer motion and gamepad state in the current callback. Return ordinary values to keep a decision or direction across ticks.
+
+### `engine.Key`
+
+A keyboard key from the selected host engine. Pass a variant such as `engine.Key::Return` to `engine.pressed`. Use `engine.text_input` to obtain the characters the user typed.
+
+### `engine.MouseButton`
+
+A mouse button selector such as `engine.MouseButton::Left`. Pass it to `engine.mouse_pressed`, `engine.mouse_down` or `engine.mouse_released` depending on the phase of a drag.
+
+### `engine.GamepadAxis`
+
+An analog input selector such as `engine.GamepadAxis::LeftX` or `engine.GamepadAxis::RightY`. Read it with `engine.gamepad_axis`. Interpret both axes of a stick together for a direction.
+
+### `engine.GamepadButton`
+
+A physical button position such as `engine.GamepadButton::South`. Use `engine.gamepad_down` to test a hold or `engine.gamepad_pressed` for a one-time action. Check the connection before showing controller prompts.
+
+### `engine.Quat`
+
+A rotation quaternion built with `engine.axis_angle`. Interpolate it with `engine.slerp`, then use `engine.rotation` or `engine.transform` to build a matrix.
+
+### `engine.Mat4`
+
+A four-by-four transform matrix. Start with `engine.identity` or a constructor for a particular transform. `engine.compose` applies its right operand first. Choose a transform function appropriate to a point, vector or normal.
+
+### `engine.Camera`
+
+A perspective camera with a world-space position, yaw, pitch, vertical field of view and clipping distances. Angles use radians. `engine.look` returns a changed camera and `engine.view_projection` produces its combined matrix.
+
+[`lantern.Vec3 position`](#lanternvec3) · `f32 yaw` · `f32 pitch` · `f32 fov` · `f32 near` · `f32 far`
+
+### `engine.Projected`
+
+The result of projecting a world position. Pixel coordinates start at the viewport’s top left and signed depth runs from −1 at the near plane to 1 at the far plane. Inspect `inside` before showing a label.
+
+[`lantern.Vec2 pixel`](#lanternvec2) · `f32 depth` · `bool inside`
+
+### `engine.Aabb`
+
+An axis-aligned bounding box. Construct it from two corners with `engine.bounds` or a center and full dimensions with `engine.centered_bounds`. Use `engine.transform_bounds` to enclose a placed instance.
+
+### `engine.Frustum`
+
+The viewing volume built from a view-projection matrix with `engine.frustum`. Reuse it to test world boxes and transformed instances. An intersecting box may still be obscured.
+
+### `engine.Ray`
+
+A world-space origin and direction from `engine.screen_ray`. Use `engine.ray_distance` to intersect a box and `engine.ray_at` to evaluate the position at a chosen distance.
+
+[`lantern.Vec3 origin`](#lanternvec3) · [`lantern.Vec3 direction`](#lanternvec3)
+
+### `engine.Controller`
+
+Movement state associated with a camera. Initialize with `engine.controller` and retain each result of `engine.move`. The speed, acceleration, eye height and gravity fields can be adjusted on a mutable copy.
+
+[`engine.Camera camera`](#enginecamera) · [`lantern.Vec3 velocity`](#lanternvec3) · `f32 walk_speed` · `f32 sprint_speed` · `f32 jump_speed` · `f32 gravity` · `f32 eye_height` · `f32 ground_acceleration` · `f32 air_acceleration` · `bool grounded`
+
+## Native byte buffers
+
+### `native.View`
+
+A borrowed read-only span of initialized bytes. The host owns the memory. Use `native.length` before reading and `native.slice` to narrow the range. With `use native;`, byte literals are also views.
+
+### `native.Buffer`
+
+A writable range borrowed for a single synchronous call. Use `native.capacity` to check space and `native.view` to read the same storage. The C host must uphold the [native memory contract](native.md) for the entire call.
+
+## Borrowed numeric arrays
+
+### `native.F32View`
+
+Read-only single-precision elements. A Rust caller passes `&[f32]`. Use `native.f32_length` for the element count.
+
+### `native.F32Buffer`
+
+Writable single-precision elements borrowed for a call. A Rust caller passes `&mut [f32]`. Read them with `native.f32_view`.
+
+### `native.F64View`
+
+Read-only double-precision elements. A Rust caller passes `&[f64]`. Use `native.f64_length` for the element count.
+
+### `native.F64Buffer`
+
+Writable double-precision elements borrowed for a call. A Rust caller passes `&mut [f64]`. Read them with `native.f64_view`.
+
+### `native.U32View`
+
+Read-only unsigned 32-bit elements exposed to RustV as `int`. A Rust caller passes `&[u32]`.
+
+### `native.U32Buffer`
+
+Writable unsigned 32-bit elements borrowed for a call. A Rust caller passes `&mut [u32]`. `native.u32_set` checks the value before writing it.

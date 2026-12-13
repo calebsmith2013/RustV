@@ -1,5 +1,8 @@
 //! Authenticated local storage for explicitly supplied, named secrets.
-use super::private_state::{data_home, directory, lockfile, publish};
+use super::private_state::{directory, lockfile, publish};
+#[cfg(unix)]
+use super::private_state::data_home;
+#[cfg(unix)]
 use openssl::{
     rand::rand_bytes,
     symm::{Cipher, decrypt_aead, encrypt_aead},
@@ -9,13 +12,18 @@ use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions},
     io::{self, Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+
     path::{Path, PathBuf},
 };
 
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
 type Secrets = BTreeMap<String, String>;
+#[cfg(unix)]
 const MAGIC: &[u8] = b"RustV vault v1\0";
 const LIMIT: usize = 8 * 1024 * 1024;
+#[cfg(unix)]
 fn private_read(path: &Path, max: usize) -> io::Result<Vec<u8>> {
     let file = OpenOptions::new()
         .read(true)
@@ -32,6 +40,7 @@ fn private_read(path: &Path, max: usize) -> io::Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+#[cfg(unix)]
 fn key(create: bool) -> io::Result<[u8; 32]> {
     let root = data_home()?.join("rustv/vault");
     directory(&root)?;
@@ -58,6 +67,7 @@ fn key(create: bool) -> io::Result<[u8; 32]> {
         Err(e) => Err(e),
     }
 }
+#[cfg(unix)]
 fn transaction<T>(
     dir: PathBuf,
     operation: impl FnOnce(&mut Secrets) -> io::Result<(T, bool)>,
@@ -118,6 +128,30 @@ fn transaction<T>(
     }
     Ok(result)
 }
+#[cfg(windows)]
+fn transaction<T>(dir:PathBuf, operation:impl FnOnce(&mut Secrets)->io::Result<(T,bool)>) -> io::Result<T> {
+    directory(&dir)?;
+    let lock=lockfile(dir.join("vault.lock"))?;
+    lock.lock()?;
+    let path=dir.join("entries");
+    let mut store=match super::private_state::read_regular(&path,LIMIT+65_536) {
+        Ok(sealed)=>{
+            let plain=super::windows_private::protect(&sealed,false)?;
+            if plain.len()>LIMIT {return Err(io::Error::other("vault size limit exceeded"));}
+            serde_json::from_slice(&plain)?
+        }
+        Err(error) if error.kind()==io::ErrorKind::NotFound=> Secrets::new(),
+        Err(error)=>return Err(error),
+    };
+    let (result,changed)=operation(&mut store)?;
+    if changed {
+        let plain=serde_json::to_vec(&store)?;
+        if plain.len()>LIMIT {return Err(io::Error::other("vault size limit exceeded"));}
+        publish(&path,&super::windows_private::protect(&plain,true)?)?;
+    }
+    Ok(result)
+}
+
 fn validate_entry(name: &str, value: &str) -> io::Result<()> {
     if name.is_empty()
         || name.len() > 1024

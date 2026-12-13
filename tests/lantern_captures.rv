@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+
+fn main() -> result<unit> {
+    let mut taps = list<int>();
+    let mut frame = 0;
+    if list_first(args()) == some(path("--game")) {
+        let window = art.window("Captured list", 16, 12);
+        return art.run(window, 0, |paper, e, turn| {
+            if frame != turn { return err("bad turn"); }
+            if e.left_pressed { push(taps, turn); }
+            frame += 1;
+            art.clear(paper, frame + list_len(taps) * 16);
+            print(f"game {turn} {list_len(taps)}");
+            ok(some(turn + 1))
+        });
+    }
+    art.sketch("Captured list", 16, 12, |paper, e| {
+        if e.left_pressed { push(taps, frame); }
+        print(f"sketch {frame} {list_len(taps)}");
+        frame += 1;
+        art.clear(paper, frame + list_len(taps) * 16);
+        ok(())
+    })
+}

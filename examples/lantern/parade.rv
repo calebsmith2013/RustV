@@ -1,0 +1,217 @@
+// Sky Parade. Tap the sky to add a light. Tap the water to hide the controls.
+use lantern as art;
+use std bytes;
+use std encoding as bin;
+use std history;
+use std math;
+use std random as rng;
+use std seq;
+use std text;
+
+const POSTCARD = "40C8C0E392856B11";  // Paste a friend's code here or in Tune.
+const NIGHT = 0x121137;
+const DUSK = 0xdc6688;
+const SPARKS = 20;
+const SPEED = 66.0;
+
+struct Parade(history.Timeline<list<int>> show, int ink, f32 started, bool controls, text message);
+
+// Keep the last six lights on screen. Saving the list gives Undo enough
+// information to bring back the first light after the seventh is added.
+fn add_light(history.Timeline<list<int>> show, int light) -> history.Timeline<list<int>> {
+    let mut next = show.current;
+    if list_len(next) == 6 { list_remove(next, 0); }
+    push(next, light);
+    history.record(show, next)
+}
+
+// Each four-digit light holds a position on a 128 by 64 grid and one of
+// eight colors. Seven bits for x, six for y and three for ink fit in two bytes.
+fn pack(int x, int y, int ink) -> int {
+    ((x / 2) << 9) | ((y / 2) << 3) | ink
+}
+
+fn postcard(list<int> lights) -> result<text> {
+    let parts = seq.try_map(lights, |n| bin.uint_be(n, 2))?;
+    ok(bin.hex_upper(bytes.join(parts, b"")))
+}
+
+fn open_card(text code) -> result<list<int>> {
+    let size = text.byte_len(code);
+    if size > 24 || size % 4 != 0 {
+        return err("Use four hex digits per light, up to six lights.");
+    }
+    let ok(data) = bin.unhex(code) else { return err("Use only the digits 0 to 9 and letters A to F."); };
+    ok([for i in 0..(size / 4) {
+        option_ok_or(bin.read_uint_be(data, i * 2, 2), "Incomplete light")?
+    }])
+}
+
+fn color(int ink) -> int {
+    [0xffdf72, 0xff8190, 0xffa35f, 0x59f5d7, 0x73bcff, 0xd29aff, 0xff89d7, 0xfff8da][ink]
+}
+
+// Paint the harbor once. The same sprite goes behind every frame.
+fn harbor() -> result<art.Sprite> {
+    let p = art.frame(256, 176)?;
+    art.gradient(p, 0.0, 0.0, 256, 119, NIGHT, 0x5c367e)?;
+    art.gradient(p, 0.0, 81.0, 256, 47, 0x452a69, DUSK)?;
+    for i in 0..115 {
+        let x = rng.unit_at(31, i) * 256.0;
+        let y = rng.unit_at(17, i) * 94.0;
+        art.set(p, x, y, if i % 3 == 0 { 0xffefd4 } else { 0xb696ce })?;
+        if i % 24 == 0 { art.star(p, art.Vec2(x, y), 4, 3.5, 0.0, 0xffefb1)?; }
+    }
+    art.circle(p, 221.0, 23.0, 13.0, 0xffe391)?;
+    art.circle(p, 226.0, 18.0, 12.0, 0x251d4d)?;
+    art.gradient(p, 0.0, 128.0, 256, 48, 0x724080, NIGHT)?;
+    for i in 0..32 {
+        let x = math.from_int(i * 8);
+        let top = 92.0 + rng.unit_at(37, i) * 19.0;
+        art.rect(p, x, top, 8, 36, 0x583871)?;
+        art.rect(p, x, 128.0, 8, 9, 0x583871)?;
+    }
+    for i in 0..16 {
+        let x = math.from_int(i * 16);
+        let roof = 104.0 + rng.unit_at(113, i) * 12.0;
+        let wall = if i % 2 == 0 { 0x2a2358 } else { 0x352966 };
+        let lamp = if i % 3 == 0 { 0xff9b69 } else { 0xffda8c };
+        art.rect(p, x, roof, 16, 24, wall)?;
+        art.triangle(p, art.Vec2(x - 2.0, roof), art.Vec2(x + 8.0, roof - 9.0),
+                     art.Vec2(x + 17.0, roof), 0x1f1944)?;
+        art.line(p, x - 1.0, roof, x + 8.0, roof - 9.0, 0xf79c80)?;
+        for j in 0..3 {
+            let u = x + 3.0 + math.from_int(j * 4);
+            if rng.unit_at(70 + i, j) < 0.75 {
+                art.rect(p, u, roof + 3.0, 2, 4, lamp)?;
+                art.rect(p, u, 130.0, 2, 4, 0xba6981)?;
+            }
+        }
+    }
+    art.rect(p, 0.0, 125.0, 256, 5, 0x171941)?;
+    for i in 0..84 {
+        let x = rng.unit_at(5, i) * 256.0;
+        let y = 131.0 + rng.unit_at(3, i) * 43.0;
+        art.rect(p, x, y, i % 9 + 1, 1, if i % 4 == 0 { 0xc66c9e } else { 0x352456 })?;
+    }
+    art.freeze(p)
+}
+
+fn light(art.Frame p, int n, f32 age) -> result<unit> {
+    let x = math.from_int((n >> 9) * 2);
+    let y = math.from_int(((n >> 3) & 63) * 2);
+    let ink = color(n & 7);
+    let base = art.burst(art.Vec2(x, y), ink, n);
+    let glow = art.Burst::{ count: SPARKS, speed: SPEED, gravity: 28.0, duration: 1.35, ..base };
+    if age >= glow.duration { return ok(()); }
+    // For dots with short trails, replace this loop with art.draw_burst(p, glow, age)?;
+    let streak = 0.5 * (1.0 - age / glow.duration);
+    for i, point in art.sparks(glow, age)? {
+        let tail = art.lerp(point.tail, glow.origin, streak);
+        let tip = point.position;
+        art.line(p, tail.x, tail.y, tip.x, tip.y, ink)?;
+        art.circle(p, tip.x, tip.y, point.radius, ink)?;
+        if i % 4 == 0 { art.set(p, tip.x, tip.y, 0xfff8de)?; }
+    }
+    if age < 0.48 {
+        art.star(p, glow.origin, 4, 9.0 - age * 16.0, age, 0xfff4bd)?;
+    }
+    // Stagger the reflections so they ripple around the light's center.
+    for i in 0..6 {
+        let offset = math.sin(age * 7.0 + math.from_int(i * 2)) * 4.0;
+        let y_water = 131.0 + math.from_int(i * 3);
+        art.blend_rect(p, x - 8.0 + offset, y_water, 18 - i * 2, 1, ink, 195 - i * 25)?;
+    }
+    ok(())
+}
+
+fn toolbar(art.Frame p, Parade s) -> result<unit> {
+    art.rect(p, 0.0, 152.0, 256, 24, NIGHT)?;
+    for i in 0..8 {
+        let x = 9.0 + math.from_int(i * 18);
+        if i == s.ink {
+            art.circle(p, x, 164.0, 8.0, 0xffffff)?;
+            art.circle(p, x, 164.0, 7.0, NIGHT)?;
+        }
+        art.circle(p, x, 164.0, 5.0, color(i))?;
+    }
+    for i, label in ["UNDO", "REDO", "NEW", "CODE"] {
+        let x = math.from_int(145 + 28 * i);
+        let dim = (i == 0 && !history.can_undo(s.show)) || (i == 1 && !history.can_redo(s.show));
+        let ink = if dim { 0xaaa0ca } else { 0xfff4da };
+        art.rounded_rect(p, x, 155.0, 26, 18, 4, 0x3e3568)?;
+        art.text(p, x + (if i == 2 { 4.0 } else { 2.0 }), 161.0, 1, label, ink)?;
+    }
+    if s.message != "" {
+        art.rounded_rect(p, 40.0, 133.0, 176, 16, 5, NIGHT)?;
+        art.caption(p, 138.0, 1, s.message, 0xffda8c)?;
+    }
+    ok(())
+}
+
+fn update(art.Frame p, art.Input e, Parade state, art.Sprite town) -> result<option<Parade>> {
+    if art.pressed(e, "Escape") { return ok(none()); }
+    let mut s = state;
+    let tap = e.left_pressed && e.mouse_x >= 0.0 && e.mouse_x < 256.0 &&
+              e.mouse_y >= 0.0 && e.mouse_y < 176.0;
+    let x = math.saturating_int(e.mouse_x);
+    let y = math.saturating_int(e.mouse_y);
+    let bar = tap && s.controls && y >= 152;
+    if tap || art.pressed(e, "Space") { s.message = ""; }
+    if art.pressed(e, "Right") { s.ink = (s.ink + 1) % 8; }
+    if art.pressed(e, "Left") { s.ink = (s.ink + 7) % 8; }
+    if (tap && y >= 128 && !bar) || art.pressed(e, "H") {
+        s.controls = !s.controls;
+    } else if bar && x < 144 {
+        s.ink = x / 18;
+    } else if art.pressed(e, "Backspace") || art.pressed(e, "Z") || (bar && x < 172) {
+        s.show = history.undo(s.show);
+        s.message = "";
+    } else if art.pressed(e, "Y") || (bar && x < 200) {
+        s.show = history.redo(s.show);
+        s.message = "";
+    } else if art.pressed(e, "N") || (bar && x < 228) {
+        s.show = history.record_if_changed(s.show, list<int>());
+        s.ink = 0;
+        s.message = "";
+    } else if art.pressed(e, "P") || bar {
+        s.controls = true;
+        if list_len(s.show.current) == 0 { s.message = "TAP THE SKY"; }
+        else {
+            s.message = postcard(s.show.current)?;
+            print(s.message);
+        }
+    } else if tap || art.pressed(e, "Space") {
+        let n = if tap { pack(x, y, s.ink) } else { pack(128, 54, s.ink) };
+        s.show = add_light(s.show, n);
+        s.started = e.elapsed;
+        if e.audio { art.tone(e, 330.0 + 55.0 * math.from_int(s.ink), 0.15, 0.3)?; }
+    }
+    art.stamp(p, town, 0.0, 0.0, 1)?;
+    for i, n in s.show.current {
+        let delay = math.from_int(list_len(s.show.current) - 1 - i) * 0.26;
+        light(p, n, math.rem_euclid(e.elapsed - s.started + delay, 1.7))?;
+    }
+    if s.controls { toolbar(p, s)?; }
+    ok(some(s))
+}
+
+fn main() -> result<unit> {
+    let mut window = art.window("Sky Parade", 256, 176);
+    window.scale = 4;
+    let words = args();
+    let cards = match words {
+        [flag, ..rest] if flag == path("--silent") { window.audio = false; rest }
+        _ { window.audio = true; words }
+    };
+    let code = match cards {
+        [] { POSTCARD }
+        [arg] { path_text(arg)? }
+        _ { return err("Choose just one postcard code."); }
+    };
+    let mut show = history.start(list<int>(), 16);
+    for light in open_card(code)? { show = add_light(show, light); }
+    let start = Parade(show, 0, -0.16, true, "");
+    let town = harbor()?;
+    art.run(window, start, |p, e, s| update(p, e, s, town))
+}

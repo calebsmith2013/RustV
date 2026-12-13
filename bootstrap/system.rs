@@ -105,10 +105,10 @@ pub async fn rv_mounts() -> Result<RvList<RvMount>, String> {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn query_space(path: &std::path::Path) -> Result<RvSpace, String> {
     let [p_unit, p_blocks, p_free, p_available, p_files, p_files_free, p_files_available] =
-        rustv_sys::statvfs(&path).map_err(|e| e.to_string())?;
+        rustv_sys::statvfs(path).map_err(|e| e.to_string())?;
     Ok(RvSpace {
         p_unit,
         p_blocks,
@@ -121,18 +121,18 @@ fn query_space(path: &std::path::Path) -> Result<RvSpace, String> {
 }
 
 pub async fn rv_space(path: PathBuf) -> Result<RvSpace, String> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     {
         worker(move || query_space(&path)).await
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = path;
         Err("filesystem statistics unavailable on this platform".into())
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn bounded_probe<T: Send + 'static>(
     ms: u64,
     query: impl FnOnce() -> Result<T, String> + Send + 'static,
@@ -174,11 +174,11 @@ fn bounded_probe<T: Send + 'static>(
 }
 
 pub async fn rv_space_with_timeout(path: PathBuf, ms: u64) -> Result<RvSpace, String> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     {
         worker(move || bounded_probe(ms, move || query_space(&path))).await
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = (path, ms);
         Err("filesystem statistics unavailable on this platform".into())
@@ -229,30 +229,10 @@ pub async fn rv_json_string(text: String) -> String {
     out
 }
 
-pub async fn rv_text_join(parts: RvList<String>, separator: String) -> String {
-    parts.0.join(&separator)
-}
-pub async fn rv_text_split(text: String, separator: String) -> RvList<String> {
-    RvList::new(text.split(&separator).map(str::to_owned).collect())
-}
-pub async fn rv_parse_int(text: String) -> Result<u64, String> {
-    text.parse::<u64>().map_err(|e| e.to_string())
-}
 pub async fn rv_stdout_terminal() -> bool {
     use std::io::IsTerminal;
     std::io::stdout().is_terminal()
 }
 pub async fn rv_stderr(message: String) {
     worker(move || eprintln!("{message}")).await
-}
-
-pub async fn rv_text_words(text: String) -> RvList<String> {
-    RvList::new(text.split_whitespace().map(str::to_owned).collect())
-}
-
-pub async fn rv_text_contains(text: String, part: String) -> bool {
-    text.contains(&part)
-}
-pub async fn rv_text_replace(text: String, from: String, to: String) -> String {
-    text.replace(&from, &to)
 }

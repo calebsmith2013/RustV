@@ -35,5 +35,12 @@ fn main() -> int {
     if encoding.decode_utf16(hex"d800",false,10)!=none() || encoding.decode_utf16(hex"00",true,10)!=none() {return 18;}
     if encoding.decode_utf16(hex"",true,0)!=some("") {return 19;}
     if text.has_control_except("a\n","\t\n") || !text.has_control_except("a\r","\n") {return 20;}
+    if encoding.u64_le(~0) != hex"ffffffffffffffff" ||
+       encoding.u64_le(0x1020304050607080) != hex"8070605040302010" ||
+       encoding.hex_int(~0) != "ffffffffffffffff" || encoding.hex_int(0) != "0" { return 21; }
+    if text.last_segment("a雪b雪", "雪") != "" || text.last_segment("a", "") != "" ||
+       text.last_segment("no match", ":") != "no match" { return 22; }
+    if text.strip_edges("⟨🌷⟩", "⟨", "⟩") != ok("🌷") || text.strip_edges("ab", "", "") != ok("ab") ||
+       text.strip_edges("aba", "ab", "ba") != err("unexpected string boundaries") { return 23; }
     return 0;
 }

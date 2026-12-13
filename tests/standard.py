@@ -75,12 +75,17 @@ with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(
                 check=True,
             )
             assert subprocess.check_output([binary], text=True) == "ok\n"
-            for case in ("byte_runs.rv", "map_views.rv"):
+            for case in ("byte_runs.rv", "byte_search.rv", "integer_fields.rv", "map_views.rv", "sparks.rv"):
                 subprocess.run(
                     [ROOT / "build" / stage, "build", ROOT / "tests" / case, "-o", binary],
                     check=True,
                 )
                 subprocess.run([binary], check=True, timeout=10)
+            subprocess.run(
+                [ROOT / "build" / stage, "build", ROOT / "tests/ordered_search.rv", "-o", binary],
+                check=True,
+            )
+            assert subprocess.check_output([binary], timeout=10) == b"a\nb\nc\nd\n8\n4\n6\n5\n"
             pattern = b"\xff\x00tag"
             data = b"a" * 65534 + pattern + pattern + b"b" * 70000 + b"\x80"
             sample = work / "binary"

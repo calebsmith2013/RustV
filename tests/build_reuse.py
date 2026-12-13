@@ -53,6 +53,15 @@ with tempfile.TemporaryDirectory(prefix="rustv-reuse-") as temp:
     build(reversed(sources))
     assert identity() == initial, "unchanged sources relinked"
 
+    build(compiler=[*driver, "-O"])
+    optimized = identity()
+    assert optimized != initial and marker() == "one"
+    build(compiler=[*driver, "--optimize"])
+    assert identity() == optimized, "equivalent optimization flags relinked"
+    build()
+    initial = identity()
+    assert initial != optimized and out.read_bytes() == original
+
     # Use an existing mount point to exercise two driver names in one SDK.
     alias = ["--ro-bind", sdk / "rustv1", "/sdk/VERSION"]
     build(switches=alias, compiler=["/sdk/VERSION", "build"])

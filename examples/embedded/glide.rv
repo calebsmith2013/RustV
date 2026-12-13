@@ -1,0 +1,13 @@
+// A C game passes start and target positions by value.
+copy struct Point(f32 x, f32 y);
+
+fn ease(f32 t) -> f32 {
+    let s = clamp(t, 0.0, 1.0);
+    return s * s * (3.0 - 2.0 * s);
+}
+
+export fn glide(Point start, Point target, f32 progress) -> Point {
+    let s = ease(progress);
+    return Point(start.x + (target.x - start.x) * s,
+                 start.y + (target.y - start.y) * s);
+}

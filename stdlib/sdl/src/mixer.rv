@@ -1,0 +1,95 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// SDL multiplies integer samples by an integral gain and divides by 128.
+// Divide toward zero. The result is saturated only after adding the old mix.
+fn limit_sample(i64 n, i64 low, i64 high) -> i64 {
+    return if n > high { high } else { if n < low { low } else { n } };
+}
+
+fn signed_byte(i64 n) -> i64 {
+    return ((n + 128i64) & 255i64) - 128i64;
+}
+
+fn mix_bytes(native.Buffer out, native.View src, i64 gain, bool signed) {
+    let dst = native.view(out);
+    for i in 0..native.length(src) {
+        if signed {
+            let sample = signed_byte(native.i8(src, i) * gain / 128i64);
+            native.put_i8(out, i, limit_sample(native.i8(dst, i) + sample, -128i64, 127i64));
+        } else {
+            let sample = (math.i64_from_bits(native.u8(src, i)) - 128i64) * gain / 128i64;
+            let old = math.i64_from_bits(native.u8(dst, i));
+            native.put_u8(out, i, math.i64_bits(limit_sample(old + signed_byte(sample), 0i64, 255i64)));
+        }
+    }
+}
+
+fn short_sample(native.View src, int offset, bool swap) -> i64 {
+    let raw = native.u16(src, offset);
+    let bits = if swap { math.swap_bytes16(raw) } else { raw };
+    return math.i64_from_bits(bits ^ 0x8000) - 32768i64;
+}
+
+fn mix_shorts(native.Buffer out, native.View src, i64 gain, bool swap) {
+    let dst = native.view(out);
+    for i in 0..native.length(src) / 2 {
+        let offset = i * 2;
+        let scaled = short_sample(src, offset, swap) * gain / 128i64;
+        let sample = ((scaled + 32768i64) & 65535i64) - 32768i64;
+        let sum = short_sample(dst, offset, swap) + sample;
+        let bits = math.i64_bits(limit_sample(sum, -32768i64, 32767i64));
+        native.put_u16(out, offset, if swap { math.swap_bytes16(bits) } else { bits });
+    }
+}
+
+fn word_sample(native.View src, int offset, bool swap) -> int {
+    let value = native.u32(src, offset);
+    return if swap { math.swap_bytes32(value) } else { value };
+}
+
+fn signed_word(int value) -> i64 {
+    return math.i64_from_bits(value ^ 0x80000000) - 2147483648i64;
+}
+
+fn mix_words(native.Buffer out, native.View src, i64 gain, f32 volume, bool swap, bool real) {
+    let dst = native.view(out);
+    for i in 0..native.length(src) / 4 {
+        let offset = i * 4;
+        let incoming = word_sample(src, offset, swap);
+        let current = word_sample(dst, offset, swap);
+        let mut bits = 0;
+        if real {
+            let sum = math.from_bits(incoming) * volume + math.from_bits(current);
+            bits = math.bits(clamp(sum, -1.0, 1.0));
+        } else {
+            let sum = signed_word(incoming) * gain / 128i64 + signed_word(current);
+            bits = math.i64_bits(limit_sample(sum, -2147483648i64, 2147483647i64));
+        }
+        native.put_u32(out, offset, if swap { math.swap_bytes32(bits) } else { bits });
+    }
+}
+
+// Format IDs come from SDL_AudioFormat. A zero rounded gain is a no-op,
+// including for floating-point buffers. An incomplete final sample is left alone.
+export fn sdl_mix_audio(native.Buffer out, native.View src, int format, f32 volume) -> bool {
+    let rounded = math.saturating_i64(math.round(volume * 128.0));
+    let gain = limit_sample(rounded, -2147483648i64, 2147483647i64);
+    if gain == 0i64 { return true; }
+    if native.capacity(out) != native.length(src) { return false; }
+    let swap = native.little_endian() == ((format & 0x1000) != 0);
+    match format {
+        0x0008 { mix_bytes(out, src, gain, false); }
+        0x8008 { mix_bytes(out, src, gain, true); }
+        0x8010 | 0x9010 { mix_shorts(out, src, gain, swap); }
+        0x8020 | 0x9020 { mix_words(out, src, gain, volume, swap, false); }
+        0x8120 | 0x9120 { mix_words(out, src, gain, volume, swap, true); }
+        _ { return false; }
+    }
+    return true;
+}

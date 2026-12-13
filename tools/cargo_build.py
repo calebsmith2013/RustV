@@ -1,6 +1,5 @@
 """Build the generated application as a normal Cargo binary with the project's lockfile."""
 
-import fcntl
 import json
 import os
 import shutil
@@ -9,6 +8,28 @@ import sys
 import tempfile
 import tomllib
 from pathlib import Path
+
+
+def lock_build(stream):
+    if os.name == "nt":
+        import errno
+        import msvcrt
+        import time
+
+        # All writers lock the same byte, including when the file is empty.
+        stream.seek(0)
+        while True:
+            try:
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                return
+            except OSError as error:
+                if error.errno != errno.EACCES:
+                    raise
+                time.sleep(0.1)
+    else:
+        import fcntl
+
+        fcntl.flock(stream, fcntl.LOCK_EX)
 
 
 def build(source, output, flags):
@@ -39,15 +60,21 @@ def build(source, output, flags):
     program = (
         sys.stdin.buffer.read() + b'\nconst _: &str = env!("RUSTV_SDK_VERSION");\n'
     )
-    with (cache / "build.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with (cache / "build.lock").open("a+b") as lock:
+        lock_build(lock)
         if not generated.exists() or generated.read_bytes() != program:
             with tempfile.NamedTemporaryFile(dir=cache, delete=False) as tmp:
                 tmp.write(program)
             os.replace(tmp.name, generated)
+        # Ask Cargo for check-mode dependency artifacts too. In this mode it
+        # emits no executable to copy and still returns type diagnostics.
+        checking = "--emit=metadata" in flags
+        if checking:
+            flags.remove("--emit=metadata")
         cmd = [
             "cargo",
             "rustc",
+            *(["--profile", "check"] if checking else []),
             "--manifest-path",
             str(manifest),
             "--bin",
@@ -61,6 +88,8 @@ def build(source, output, flags):
         artifacts = subprocess.check_output(
             cmd, text=True, env={**os.environ, "RUSTV_SDK_VERSION": version}
         )
+        if checking:
+            return
         binary = next(
             Path(e["executable"])
             for e in map(json.loads, artifacts.splitlines())

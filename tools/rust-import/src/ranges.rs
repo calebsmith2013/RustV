@@ -102,10 +102,10 @@ pub(super) fn integer_loop(b: &Body, e: &Expr) -> Result<(String, Ty)> {
     if !r.attrs.is_empty() {
         return fail(r, "unsupported attribute on loop range");
     }
-    let start = b.expr(start)?;
-    let end = b.expr(end)?;
-    let Some(ty @ (Ty::Int | Ty::Usize | Ty::IntLiteral)) = start.ty.unify(&end.ty) else {
-        return fail(r, "expected compatible u64 or usize range bounds");
+    let (start, end) = numeric::operands(b, start, end)?;
+    let Some(ty @ (Ty::Int | Ty::Usize | Ty::IntLiteral | Ty::I64)) = start.ty.unify(&end.ty)
+    else {
+        return fail(r, "expected compatible u64, i64 or usize range bounds");
     };
     let op = if matches!(r.limits, syn::RangeLimits::Closed(_)) {
         "..="

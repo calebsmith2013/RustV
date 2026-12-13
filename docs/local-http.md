@@ -6,14 +6,14 @@ only for content that clients on that computer may read. It has no user
 authentication, remote bind mode or TLS. The package does not serve files
 or interpret a URL as a filesystem path.
 
-Select `--package local_http` when preparing a portable SDK with package
-support. Application builds link precompiled Hyper and Tokio. See
+The full development SDK includes `local_http`. Select `--package local_http`
+when preparing a [portable SDK](portable-sdk.md). Application builds link precompiled Hyper and Tokio. See
 [the executable fixture](../tests/local_http.rv) for a complete example.
 
 ```rust
 use sdk local_http;
 
-fn run() -> result<unit> {
+fn main() -> result<unit> {
     let site = await_rust(local_http.listen(0))?;
     print(int_text(site.port));
     let greeting = local_http.page(200, "text", "Hello")?;

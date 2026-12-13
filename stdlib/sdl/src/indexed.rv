@@ -1,0 +1,217 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+
+// SDL allocates 256 slots for its map. A 24-bit color occupies the
+// first three bytes of a four-byte slot. Map indices and pixels once
+// when the source palette or modulation changes, not on every copy.
+export fn sdl_index_map(native.View entries, native.View colors, native.Buffer table) -> bool {
+    if native.length(entries) > 1024 || native.length(entries) % 4 != 0 ||
+       native.length(colors) > 1024 || native.length(colors) % 4 != 0 ||
+       native.capacity(table) < 256 { return false; }
+    native.fill_u8(table, 0, 256, 0);
+    for i in 0..native.length(entries) / 4 {
+        native.put_u8(table, i, sdl_find_color(colors, sdl_palette_color(entries, i)));
+    }
+    return true;
+}
+
+export fn sdl_index_colors(native.View entries, native.View dst, int tint, native.Buffer table) -> bool {
+    if native.length(entries) > 1024 || native.length(entries) % 4 != 0 ||
+       native.length(dst) < 32 { return false; }
+    let fmt = blit_format(dst);
+    let slot = if fmt.bytes == 3 { 4 } else { fmt.bytes };
+    if slot < 1 || slot > 4 || native.capacity(table) < 256 * slot { return false; }
+    native.fill_u8(table, 0, 256 * slot, 0);
+    for i in 0..native.length(entries) / 4 {
+        let color = blit_rgba(sdl_palette_color(entries, i), 0, tint, 0);
+        blit_put(table, i * slot, fmt.bytes, sdl_pack(dst, color, true));
+    }
+    return true;
+}
+
+// Return 1 for a lookup, 2 for source-over and 0 to let the general
+// blitter handle scaling, unusual modes or wider pixel formats.
+export fn sdl_index_mode(int bits, int bytes, int flags, int alpha) -> int {
+    if (bits != 1 && bits != 2 && bits != 4 && bits != 8) ||
+       bytes < 1 || bytes > 4 || alpha > 255 { return 0; }
+    let keyed = flags & 0x0400 != 0;
+    let operation = flags & ~0x7400; // ignore the key and three RLE hints
+    if operation == 0 { return 1; }
+    // SDL's 8-bit compatibility case uses the lookup table for a
+    // fully opaque keyed blend, including the palette's stored alpha.
+    if bits == 8 && keyed && operation == 0x10 && alpha == 255 { return 1; }
+    if bytes < 2 { return 0; }
+    if operation == 0x12 || (bits == 8 && operation == 0x10) { return 2; }
+    return 0;
+}
+
+copy struct SdlBitmap(int bits, bool low_first, int leading);
+
+fn bitmap_index(native.View data, int base, int x, SdlBitmap bitmap) -> int {
+    if bitmap.bits == 8 { return native.u8(data, base + x); }
+    let start = (x + bitmap.leading) * bitmap.bits;
+    let byte = native.u8(data, base + start / 8);
+    let shift = if bitmap.low_first { start & 7 } else { 8 - bitmap.bits - (start & 7) };
+    return (byte >> shift) & ((1 << bitmap.bits) - 1);
+}
+
+// SDL's indexed alpha paths divide once after adding the products.
+// The general surface fallback truncates the two products separately.
+fn indexed_lane(int src, int dst, int alpha) -> int {
+    return ((src & 255) * alpha + (dst & 255) * (255 - alpha)) / 255;
+}
+
+fn indexed_over(int src, int dst, int a) -> int {
+    let r = indexed_lane(src >> 24, dst >> 24, a);
+    let g = indexed_lane(src >> 16, dst >> 16, a);
+    let b = indexed_lane(src >> 8, dst >> 8, a);
+    return (r << 24) | (g << 16) | (b << 8) | indexed_lane(255, dst, a);
+}
+
+// leading is an offset within the first byte of *each* row. It is
+// deliberately independent of pitch. See tests/indexed_crop.c.
+export fn sdl_blit_indexed(native.View src, SdlRows from, SdlBitmap bitmap, native.View palette,
+                           native.View table, native.Buffer dst, SdlRows to, native.View df,
+                           SdlCopy op) -> bool {
+    if native.length(df) < 32 { return false; }
+    let d = blit_format(df);
+    let mode = sdl_index_mode(bitmap.bits, d.bytes, op.flags, op.tint & 255);
+    if mode == 0 || bitmap.leading >= 8 / bitmap.bits ||
+       from.plane.width != to.plane.width || from.plane.height != to.plane.height ||
+       !blit_valid(to.plane, d.bytes, native.capacity(dst)) { return false; }
+    let span = ((from.plane.width + bitmap.leading) * bitmap.bits + 7) / 8;
+    let packed = SdlPlane(span, from.plane.height, from.plane.pitch);
+    if !blit_valid(packed, 1, native.length(src)) { return false; }
+    let slot = if d.bytes == 3 { 4 } else { d.bytes };
+    let mapped = native.length(table) != 0;
+    if mode == 1 && ((mapped && native.length(table) < (1 << bitmap.bits) * slot) ||
+                     (!mapped && d.bytes != 1)) { return false; }
+    if mode == 2 && (native.length(palette) == 0 || native.length(palette) % 4 != 0 ||
+                     native.length(palette) > 1024 || d.ten) { return false; }
+    let keyed = op.flags & 1024 != 0;
+    let before = native.view(dst);
+    for y in 0..to.plane.height {
+        let sy = blit_row(from, y);
+        let dy = blit_row(to, y);
+        for x in 0..to.plane.width {
+            let index = bitmap_index(src, sy, x, bitmap);
+            if keyed && index == op.key { continue; }
+            let pos = dy + x * d.bytes;
+            if mode == 1 {
+                let value = if mapped { blit_get(table, index * slot, d.bytes) } else { index };
+                blit_put(dst, pos, d.bytes, value);
+            } else {
+                let color = sdl_palette_color(palette, index);
+                let opacity = if bitmap.bits == 8 { (color & 255) * (op.tint & 255) / 255 }
+                              else { op.tint & 255 };
+                let pixel = blit_get(before, pos, d.bytes);
+                let old = blit_unpack(df, d.id, pixel, false);
+                let rgba = indexed_over(color, old, opacity);
+                blit_put(dst, pos, d.bytes, blit_pack(df, d.id, rgba, false));
+            }
+        }
+    }
+    return true;
+}
+
+// Portable sprite data has one tightly packed, byte-aligned row after
+// another. The SDL dimension bound ensures even an RGBA product fits
+// in an unsigned 64-bit integer. A zero result means invalid layout.
+export fn sdl_index_bytes(int width, int height, SdlBitmap bitmap) -> int {
+    let bits = bitmap.bits;
+    if bitmap.leading != 0 || (bits != 1 && bits != 2 && bits != 4 && bits != 8) ||
+       width == 0 || width > 2147483647 || height == 0 || height > 2147483647 { return 0; }
+    return ((width * bits + 7) / 8) * height;
+}
+
+// Reject invalid indices before writing the first byte. Start a fresh
+// accumulator every row so unused bits are always zero.
+export fn sdl_pack_indices(native.View indices, int width, int height, SdlBitmap bitmap,
+                           native.Buffer dst) -> bool {
+    let bytes = sdl_index_bytes(width, height, bitmap);
+    if bytes == 0 || native.length(indices) != width * height || native.capacity(dst) < bytes {
+        return false;
+    }
+    if bitmap.bits == 8 { return native.copy(dst, 0, indices, 0, bytes); }
+    let limit = 1 << bitmap.bits;
+    for i in 0..width * height {
+        if native.u8(indices, i) >= limit { return false; }
+    }
+    let stride = bytes / height;
+    for y in 0..height {
+        let mut byte = 0;
+        for x in 0..width {
+            let start = x * bitmap.bits;
+            let bit = start & 7;
+            let shift = if bitmap.low_first { bit } else { 8 - bitmap.bits - bit };
+            byte = byte | (native.u8(indices, y * width + x) << shift);
+            if bit + bitmap.bits == 8 || x + 1 == width {
+                native.put_u8(dst, y * stride + start / 8, byte);
+                byte = 0;
+            }
+        }
+    }
+    return true;
+}
+
+export fn sdl_unpack_indices(native.View pixels, int width, int height, SdlBitmap bitmap,
+                             native.Buffer dst) -> bool {
+    let bytes = sdl_index_bytes(width, height, bitmap);
+    if bytes == 0 || native.length(pixels) != bytes || native.capacity(dst) < width * height {
+        return false;
+    }
+    if bitmap.bits == 8 { return native.copy(dst, 0, pixels, 0, bytes); }
+    let stride = bytes / height;
+    for y in 0..height {
+        for x in 0..width {
+            native.put_u8(dst, y * width + x, bitmap_index(pixels, y * stride, x, bitmap));
+        }
+    }
+    return true;
+}
+
+// Only used palette indices need entries. A full palette has no gaps
+// and avoids the validation pass. Ignore unused bits at the row ends.
+export fn sdl_expand_indices(native.View pixels, int width, int height, SdlBitmap bitmap,
+                             native.View colors, native.Buffer rgba) -> bool {
+    let bytes = sdl_index_bytes(width, height, bitmap);
+    if bytes == 0 || native.length(pixels) != bytes || native.capacity(rgba) < width * height * 4 ||
+       native.length(colors) == 0 || native.length(colors) % 4 != 0 ||
+       native.length(colors) > (4 << bitmap.bits) { return false; }
+    let stride = bytes / height;
+    let entries = native.length(colors) / 4;
+    if entries < (1 << bitmap.bits) {
+        for y in 0..height {
+            for x in 0..width {
+                if bitmap_index(pixels, y * stride, x, bitmap) >= entries { return false; }
+            }
+        }
+    }
+    for y in 0..height {
+        for x in 0..width {
+            let item = bitmap_index(pixels, y * stride, x, bitmap);
+            native.put_u32(rgba, (y * width + x) * 4, native.u32(colors, item * 4));
+        }
+    }
+    return true;
+}
+
+// Choose the nearest palette entry in straight RGBA space. Clear the
+// lookup cache on every call so changing palettes cannot reuse old keys.
+export fn sdl_palette_indices(native.View rgba, native.View colors,
+                              native.Buffer dst, native.Buffer cache) -> bool {
+    if native.length(rgba) % 4 != 0 || native.capacity(dst) < native.length(rgba) / 4 ||
+       native.length(colors) == 0 || native.length(colors) % 4 != 0 ||
+       native.length(colors) > 1024 { return false; }
+    if native.capacity(cache) >= 2048 { native.fill_u8(cache, 0, 2048, 0); }
+    for i in 0..native.length(rgba) / 4 {
+        let pixel = sdl_palette_color(rgba, i);
+        native.put_u8(dst, i, blit_index(colors, cache, pixel));
+    }
+    return true;
+}

@@ -2,7 +2,7 @@
 fn main() {
     // The scanner includes runtime sources also compiled by the full SDK.
     println!("cargo:rustc-check-cfg=cfg(feature, values(\"shared-runtime\"))");
-    for cfg in ["portable_sdk", "rv_scanner", "bundled_driver"] {
+    for cfg in ["portable_sdk", "rv_scanner", "bundled_driver", "browser_frontend"] {
         println!("cargo:rustc-check-cfg=cfg({cfg})");
     }
     println!("cargo:rustc-cfg=portable_sdk");

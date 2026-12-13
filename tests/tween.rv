@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use std seq;
+use std tween as curve;
+
+// The module must resolve local calls against itself.
+fn lerp(f32 start, f32 end, f32 t) -> f32 { return -1.0; }
+fn near(f32 actual, f32 expected) -> bool {
+    return math.abs(actual - expected) < 0.00001;
+}
+
+fn main() -> result<unit> {
+    let max = math.from_bits(0x7f7fffff);
+    if curve.lerp(-max, max, 0.5) != 0.0 || curve.progress(-max, max, 0.0) != 0.5 ||
+       curve.progress(4.0, 4.0, 4.0) != 1.0 || curve.progress(4.0, 4.0, 3.0) != 0.0 ||
+       curve.progress(4.0, 0.0, 3.0) != 0.25 || curve.lerp(1.0, 5.0, 2.0) != 9.0 ||
+       curve.remap(8.0, 4.0, 0.0, 1.0, 0.0) != 1.0 {
+        return err("ranges");
+    }
+    if curve.repeat(-0.25) != 0.75 || curve.repeat(-1.0) != 0.0 ||
+       curve.repeat(-1e-15) >= 1.0 || curve.ping_pong(-0.25) != 0.25 ||
+       curve.ping_pong(9.0) != 1.0 || curve.ping_pong(10.0) != 0.0 {
+        return err("loops");
+    }
+    let samples = seq.map([-0.1, 0.0, 0.5, 1.0, 1.1], curve.smoother);
+    if samples != [0.0, 0.0, 0.5, 1.0, 1.0] || tween.smooth(0.25) != 0.15625 ||
+       curve.ease_in(0.5) != 0.125 || curve.ease_out(0.5) != 0.875 ||
+       curve.back_out(0.75) <= 1.0 || curve.back_out(0.0) != 0.0 ||
+       curve.bounce_out(0.0) != 0.0 || curve.bounce_out(1.0) != 1.0 ||
+       !near(curve.bounce_out(6.0 / 11.0), 0.75) {
+        return err("easing");
+    }
+    let frames = [0.0, 16.0, 8.0];
+    if curve.cubic(0.0, 8.0, 8.0, 0.0, 0.5) != 6.0 ||
+       curve.keyframes(frames, -1.0) != some(0.0) ||
+       curve.keyframes(frames, 0.5) != some(16.0) ||
+       curve.keyframes(frames, 0.75) != some(12.0) ||
+       curve.keyframes(frames, 3.0) != some(8.0) ||
+       curve.keyframes([6.0], 0.5) != some(6.0) ||
+       curve.keyframes(frames, math.from_bits(0x7f800000)) != none() ||
+       curve.keyframes(list<f32>(), 0.75) != none() {
+        return err("sampling");
+    }
+    if curve.approach(6.0, 0.0, 15.0) != 0.0 || curve.approach(6.0, 12.0, 3.0) != 9.0 ||
+       curve.approach(2.0, 1.0, -5.0) != 2.0 ||
+       curve.follow(0.0, 16.0, 0.0, 0.0) != 0.0 || curve.follow(0.0, 16.0, 0.0, 1.0) != 16.0 ||
+       curve.follow(0.0, 16.0, 0.25, 0.5) != 12.0 {
+        return err("following");
+    }
+    let start = math.radians(350.0);
+    let end = math.radians(10.0);
+    if !near(curve.angle(start, end, 0.5), 2.0 * math.pi()) ||
+       !near(curve.angle(end, start, 0.5), 0.0) ||
+       !near(curve.angle(0.0, -math.pi(), 0.5), 0.5 * math.pi()) {
+        return err("angles");
+    }
+    print("curves");
+    return ok(());
+}

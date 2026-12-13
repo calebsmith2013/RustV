@@ -1,0 +1,154 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+
+// A channel layout uses SDL's native sample format numbers and its
+// standard order for each channel count. Optional maps hold native i32s.
+copy struct SdlChannels(int format, int count);
+
+fn float_format() -> int {
+    return if native.little_endian() { 0x8120 } else { 0x9120 };
+}
+
+// Zero means a missing map. A present map has one nibble per channel,
+// 1..8 for a source, 9 for silence. An invalid map is never applied.
+export fn sdl_channel_map(native.View mapping, int count) -> int {
+    if count == 0 || count > 8 { return 0xffffffff; }
+    if native.length(mapping) == 0 { return 0; }
+    if native.length(mapping) != count * 4 { return 0xffffffff; }
+    let mut code = 0;
+    for i in 0..count {
+        let lane = native.u32(mapping, i * 4);
+        if lane != 0xffffffff && lane >= count { return 0xffffffff; }
+        let n = if lane == 0xffffffff { 9 } else { lane + 1 };
+        code = code | (n << (4 * i));
+    }
+    return code;
+}
+
+export fn sdl_default_channels(native.View mapping, int count) -> bool {
+    if native.length(mapping) == 0 { return true; }
+    if count > 8 || native.length(mapping) != count * 4 { return false; }
+    for i in 0..count {
+        if native.u32(mapping, i * 4) != i { return false; }
+    }
+    return true;
+}
+
+fn lane_value(native.View src, int pos, int width, int code, int silence) -> int {
+    let index = code & 15;
+    if index == 0 || index == 9 { return silence; }
+    let at = pos + (index - 1) * width;
+    if width == 4 { return native.u32(src, at); }
+    if width == 2 { return native.u16(src, at); }
+    return native.u8(src, at);
+}
+
+fn put_lane(native.Buffer dst, int at, int width, int value) {
+    if width == 4 {
+        native.put_u32(dst, at, value);
+    } else if width == 2 {
+        native.put_u16(dst, at, value);
+    } else {
+        native.put_u8(dst, at, value);
+    }
+}
+
+// Snapshot a complete frame before writing. This also covers duplicated
+// channels and permutations with cycles when src and dst overlap.
+fn swizzle(native.Buffer dst, native.View src, int frames, SdlChannels layout, int code) {
+    let n = layout.count;
+    let width = sample_bytes(layout.format);
+    let silence = if layout.format == 0x0008 { 128 } else { 0 };
+    for i in 0..frames {
+        let at = i * width * n;
+        let a = lane_value(src, at, width, code, silence);
+        let b = lane_value(src, at, width, code >> 4, silence);
+        let c = lane_value(src, at, width, code >> 8, silence);
+        let d = lane_value(src, at, width, code >> 12, silence);
+        let e = lane_value(src, at, width, code >> 16, silence);
+        let f = lane_value(src, at, width, code >> 20, silence);
+        let g = lane_value(src, at, width, code >> 24, silence);
+        let h = lane_value(src, at, width, code >> 28, silence);
+        put_lane(dst, at, width, a);
+        if n > 1 { put_lane(dst, at + width, width, b); }
+        if n > 2 { put_lane(dst, at + width * 2, width, c); }
+        if n > 3 { put_lane(dst, at + width * 3, width, d); }
+        if n > 4 { put_lane(dst, at + width * 4, width, e); }
+        if n > 5 { put_lane(dst, at + width * 5, width, f); }
+        if n > 6 { put_lane(dst, at + width * 6, width, g); }
+        if n > 7 { put_lane(dst, at + width * 7, width, h); }
+    }
+}
+
+fn audio_frames(int size, SdlChannels layout) -> int {
+    let width = sample_bytes(layout.format);
+    if width == 0 || layout.count == 0 || layout.count > 8 { return 0; }
+    let step = width * layout.count;
+    if size % step != 0 { return 0; }
+    return size / step;
+}
+
+// SDL_audiocvt.c format, gain and channel pipeline. The destination
+// contains exactly the requested frames. Work has room for a float per
+// channel of the larger layout. Source, work and destination may all
+// start at the same address. Resampling is a separate streaming step.
+export fn sdl_convert_audio(native.Buffer dst, native.View src, native.Buffer work,
+                            SdlChannels from, SdlChannels to,
+                            native.View input_map, native.View output_map,
+                            f32 gain, int rounding, bool sse3) -> bool {
+    let frames = audio_frames(native.length(src), from);
+    if frames == 0 || frames != audio_frames(native.capacity(dst), to) { return false; }
+    let input = sdl_channel_map(input_map, from.count);
+    let output = sdl_channel_map(output_map, to.count);
+    if input == 0xffffffff || output == 0xffffffff || rounding > 2 { return false; }
+    let change = from.count != to.count;
+    let remap = change || input != output;
+    let mut data = src;
+    let direct = !change && gain == 1.0 &&
+                 (from.format == to.format || (from.format ^ to.format) == 0x1000);
+    if !direct {
+        let width = if from.count > to.count { from.count } else { to.count };
+        if frames > native.capacity(work) / (4 * width) { return false; }
+    }
+    if remap && input != 0 {
+        let region = if direct { dst } else { native.region(work, 0, native.length(src)) };
+        swizzle(region, data, frames, from, input);
+        data = native.view(region);
+    }
+    if direct {
+        if remap && output != 0 {
+            swizzle(dst, data, frames, to, output);
+            data = native.view(dst);
+        }
+        return sdl_convert_samples(dst, data, from.format, to.format, rounding);
+    }
+
+    let real = float_format();
+    let last = to.format != real;
+    let floats = frames * from.count * 4;
+    let initial = if change || last { native.region(work, 0, floats) } else { dst };
+    if from.format != real {
+        if !sdl_convert_samples(initial, data, from.format, real, rounding) { return false; }
+        data = native.view(initial);
+    }
+    if gain != 1.0 {
+        for i in 0..floats / 4 {
+            native.put_f32(initial, i * 4, native.f32(data, i * 4) * gain);
+        }
+        data = native.view(initial);
+    }
+    if change {
+        let mixed = if last { native.region(work, 0, frames * to.count * 4) } else { dst };
+        convert_channels(mixed, data, frames, from.count, to.count, sse3);
+        data = native.view(mixed);
+    }
+    if last {
+        if !sdl_convert_samples(dst, data, real, to.format, rounding) { return false; }
+    }
+    if remap && output != 0 { swizzle(dst, native.view(dst), frames, to, output); }
+    return true;
+}

@@ -1,0 +1,7 @@
+fn main() {
+    let packet = 0xb4;
+    let version = packet >> 4;
+    let flags = packet & 0x0f;
+    print(int_text(version));
+    print(int_text(flags));
+}

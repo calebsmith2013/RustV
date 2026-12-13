@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std math;
+
+fn main() -> result<unit> {
+    let zero = art.Vec2(0.0, 0.0);
+    let origin = art.Rect2(0.0, 0.0, 4.0, 4.0);
+    let right = art.translate_rect(origin, art.Vec2(4.0, 0.0));
+    if art.rect_center(right) != art.Vec2(6.0, 2.0) ||
+       !art.rect_contains(origin, zero) || art.rect_contains(origin, art.Vec2(0.0, 4.0)) ||
+       art.rect_contains(origin, art.Vec2(4.0, 1.0)) || !art.rect_contains(right, art.Vec2(4.0, 1.0)) ||
+       art.rect_overlap(origin, right) != none() { return err("shared edge"); }
+    let low = art.Rect2(-1.0, 3.0, 3.0, 3.0);
+    if art.rect_overlap(low, origin) != some(art.Rect2(0.0, 3.0, 2.0, 1.0)) ||
+       art.rect_overlap(origin, low) != art.rect_overlap(low, origin) ||
+       art.rect_overlap(origin, origin) != some(origin) { return err("intersection"); }
+    if !art.circle_touches_rect(art.Vec2(7.0, 8.0), 5.0, origin) ||
+       art.circle_touches_rect(art.Vec2(7.0, 8.0), 4.99, origin) ||
+       !art.circle_touches_rect(art.Vec2(4.0, 2.0), 0.0, origin) ||
+       art.circle_touches_rect(zero, -1.0, origin) { return err("circle contact"); }
+
+    let wall = art.Rect2(20.0, -5.0, 1.0, 64.0);
+    let step = art.Vec2(128.0, 8.0);
+    let left = art.Vec2(-1.0, 0.0);
+    if art.sweep_rect(origin, step, wall) != some(art.SweepHit2(0.125, left)) ||
+       art.sweep_rect(origin, step, right) != some(art.SweepHit2(0.0, left)) ||
+       art.sweep_rect(origin, left, right) != none() ||
+       art.sweep_rect(origin, art.Vec2(0.0, 2.0), right) != none() ||
+       art.sweep_rect(origin, zero, low) != some(art.SweepHit2(0.0, zero)) ||
+       art.clip_rect(origin, step, [wall]) != art.Vec2(16.0, 8.0) { return err("one-pixel wall"); }
+    let corner = art.Rect2(8.0, 8.0, 4.0, 4.0);
+    if art.sweep_rect(origin, art.Vec2(4.0, 4.0), corner) != some(art.SweepHit2(1.0, left)) ||
+       art.sweep_rect(origin, art.Vec2(16.0, 4.0), corner) != none() { return err("corner"); }
+    if art.reflect(step, zero) != step || art.reflect(step, left) != art.Vec2(-128.0, 8.0) ||
+       art.reflect(step, art.Vec2(1.0, -1.0)) != art.Vec2(8.0, 128.0) ||
+       art.reflect(step, art.Vec2(0.0, math.from_bits(1))) != art.Vec2(128.0, -8.0) {
+        return err("reflection");
+    }
+    let inf = math.from_bits(0x7f800000);
+    let huge = math.from_bits(0x7f7fffff);
+    let nan = math.from_bits(0x7fc00000);
+    for bad in [art.Rect2(0.0, 0.0, 0.0, 1.0), art.Rect2(1.0, 2.0, 1.0, -1.0),
+                art.Rect2(huge, 0.0, huge, 1.0), art.Rect2(huge, 0.0, 1.0, 1.0),
+                art.Rect2(1.0, 1.0, 1.0, inf), art.Rect2(1.0, nan, 1.0, 1.0)] {
+        if art.rect_valid(bad) || art.rect_contains(bad, zero) ||
+           art.rect_overlap(origin, bad) != none() || art.sweep_rect(origin, step, bad) != none() ||
+           art.clip_rect(bad, step, [wall]) != zero || art.clip_rect(origin, step, [bad]) != step ||
+           art.circle_touches_rect(zero, 1.0, bad) { return err("invalid bounds"); }
+    }
+    if art.circle_touches_rect(art.Vec2(huge, huge), huge, origin) ||
+       art.circle_touches_rect(zero, inf, origin) || art.reflect(step, art.Vec2(nan, 0.0)) != step {
+        return err("finite comparisons");
+    }
+    print("rectangles");
+    return ok(());
+}

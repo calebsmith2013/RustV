@@ -1,0 +1,11 @@
+use std encoding;
+use std io;
+use std regex;
+
+// Replace the first literal "draft" in each line. Keep the remaining bytes.
+fn main() -> result<unit> {
+    let pattern = regex.compile_bytes(regex.escape("draft"), false, false, false)?;
+    let out = io.stdout();
+    regex.replace_records(pattern, io.stdin(), out, 10, encoding.bytes("ready"), 1, true)?;
+    return io.commit(out);
+}

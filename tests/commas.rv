@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+
+struct Score(text name, int points,);
+enum Event { Win(Score,), Tie { int points, }, }
+
+fn higher(int a, int b,) -> bool { return a > b; }
+fn key(int a,) -> int { return a; }
+
+fn main() -> result<unit> {
+    let mut scores = [5, 3,];
+    push(scores, 6,);
+    list_swap(scores, 0, 1,);
+    let sorted = sorted_by(scores, key,);
+    if sorted != [3, 5, 6] || sorted_by(scores, key, 2,) != [3, 5] ||
+       sorted_with(scores, higher,) != [6, 5, 3] {
+        return err("sort",);
+    }
+    let some(n,) = list_pop(scores,) else { return err("pop"); };
+    if let ok(rows,) = seq.chunks(seq.map(scores, key,), 2,) {
+        let event = Event::Win(Score("Pip", n,),);
+        if let Event::Win(Score::{points: value, ..},) = event {
+            if some(value,) == some(6) && rows == [[3, 5]] {
+                print(f"score {value}",);
+                return ok((),);
+            }
+        }
+    }
+    return err("pattern",);
+}

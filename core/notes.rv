@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Shared by std music and the allocation-free Lantern synthesizer.
+// The accidental is an ASCII byte or 256 for a natural note. The 0
+// sentinel is below the smallest accepted key, Cb0 (11).
+use std math;
+
+fn note_number(int initial, int sign, int octave) -> int {
+    if octave < 48 || octave > 56 { return 0; }
+    let letter = initial | 32;
+    let step = match letter {
+        99 { 0 }
+        100 { 2 }
+        101 { 4 }
+        102 { 5 }
+        103 { 7 }
+        97 { 9 }
+        98 { 11 }
+        _ { 12 }
+    };
+    if step == 12 { return 0; }
+    let mut midi = (octave - 47) * 12 + step;
+    if sign != 256 {
+        if sign == 35 { midi = midi + 1; }
+        else if sign == 98 { midi = midi - 1; }
+        else { return 0; }
+    }
+    midi
+}
+
+fn note_frequency(int midi) -> f32 {
+    let octaves = (math.real(midi) - 69.0f64) / 12.0f64;
+    return math.narrow(440.0f64 * math.pow64(2.0f64, octaves));
+}

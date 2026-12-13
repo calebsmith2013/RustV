@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native portable driver. Only the backend and library search path vary by target.
-use super::{check_output, portable_reuse::Cache, Libraries, Result};
+use super::{check_output, portable_reuse::Cache, LinkPlan, Result};
 use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsString;
@@ -11,7 +11,20 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 const DEFAULT: &str = env!("RUSTV_PORTABLE_TARGET");
-const USAGE: &str = "rustv1 build [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--out-dir DIR] [--cache-dir DIR] [--jobs N] SOURCE ... -o OUTPUT | targets [--sdk-root DIR]";
+const USAGE: &str = "rustv1 build [--sdk-only] [-O] [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--out-dir DIR] [--cache-dir DIR] [--jobs N] SOURCE ... -o OUTPUT | targets [--sdk-root DIR]";
+
+pub(super) fn help() {
+    println!("RustV {} (portable SDK)\n{USAGE}", include_str!("../VERSION").trim());
+    println!("Use --out-dir with multiple targets. Run rustv1 --modules to list standard modules.");
+}
+
+pub(super) fn supports(module: &str) -> bool {
+    !matches!(
+        module,
+        "archive" | "audio" | "desktop" | "document" | "git" | "http" | "lfs" |
+        "parquet" | "process" | "service" | "syntax" | "vault"
+    )
+}
 
 /// An embedded backend is relative to the native driver. Packs can live
 /// elsewhere and never choose which host compiler to execute.
@@ -76,7 +89,7 @@ impl Options {
                     options.root = Some(value()?.into())
                 }
                 _ if list => return Err(USAGE.into()),
-                Some("--sdk-only") => rest.push(flag),
+                Some("--sdk-only" | "--optimize" | "-O") => rest.push(flag),
                 Some("--all-targets") if !options.all && options.requested.is_empty() => {
                     options.all = true
                 }
@@ -185,9 +198,10 @@ impl Options {
         lib: &Path,
         output: &Path,
         sources: &[(&Path, String)],
-        imports: &Libraries,
+        plan: &LinkPlan<'_>,
         link: impl Fn(&Path, &str, &Path) -> Result<()> + Sync,
     ) -> Result<()> {
+        let imports = plan.libraries;
         let packs = self.packs(lib, false)?;
         let mut jobs = Vec::new();
         let mut outputs = BTreeSet::new();
@@ -224,6 +238,7 @@ impl Options {
             for (source, _) in sources {
                 check_output(source, &path)?;
             }
+            imports.assets.check_output(&path)?;
             let job = Job::stage(pack, path)?;
             if !outputs.insert(job.output.clone()) {
                 return Err(format!("two targets would write {}", job.output.display()));
@@ -239,7 +254,7 @@ impl Options {
         let cache = self
             .cache
             .as_ref()
-            .and_then(|dir| Cache::open(dir, sources, output));
+            .and_then(|dir| Cache::open(dir, sources, output, plan));
         let worker = || -> Result<()> {
             while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
                 let pack = &job.pack;

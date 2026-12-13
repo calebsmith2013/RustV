@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Value operations shared by task-based programs and synchronous modules.
+impl RvAdd for String {
+    #[inline]
+    fn rv_add_assign(&mut self, rhs: String) {
+        self.push_str(&rhs);
+    }
+}
+
+pub async fn rv_f32_text(value: f32) -> String {
+    format!("{:?}", f64::from(value))
+}
+
+pub async fn rv_byte_at(data: Arc<[u8]>, index: u64) -> u64 {
+    usize::try_from(index)
+        .ok()
+        .and_then(|i| data.get(i))
+        .map_or(256, |b| u64::from(*b))
+}
+
+pub async fn rv_int_text(value: u64) -> String {
+    value.to_string()
+}
+
+pub async fn rv_i64_text(value: i64) -> String { value.to_string() }
+pub async fn rv_parse_i64(value: String) -> Result<i64, String> {
+    value.parse::<i64>().map_err(|e| e.to_string())
+}
+pub async fn rv_text_join(parts: RvList<String>, separator: String) -> String {
+    parts.0.join(&separator)
+}
+pub async fn rv_text_split(text: String, separator: String) -> RvList<String> {
+    RvList::new(text.split(&separator).map(str::to_owned).collect())
+}
+pub async fn rv_parse_int(text: String) -> Result<u64, String> {
+    text.parse::<u64>().map_err(|e| e.to_string())
+}
+
+pub async fn rv_text_words(text: String) -> RvList<String> {
+    RvList::new(text.split_whitespace().map(str::to_owned).collect())
+}
+
+pub async fn rv_text_contains(text: String, part: String) -> bool {
+    text.contains(&part)
+}
+pub async fn rv_text_replace(text: String, from: String, to: String) -> String {
+    text.replace(&from, &to)
+}
+
+// Interpolated fields use the same text as the explicit conversion functions.
+// In particular f32_text widens before formatting. No Debug dump of arbitrary
+// records, paths or byte buffers is implied by placing a value inside braces.
+#[diagnostic::on_unimplemented(
+    message = "interpolation requires text, a number or a boolean",
+    label = "choose a scalar value to display"
+)]
+pub trait RvTextPart: Sized {
+    fn display(self) -> RvTextDisplay;
+    fn append_to(self, output: &mut String) {
+        use std::fmt::Write;
+        write!(output, "{}", self.display()).unwrap();
+    }
+}
+
+// A concrete type keeps the write! call well-typed even if the field
+// doesn't implement RvTextPart. Report one error at the original expression.
+pub enum RvTextDisplay {
+    Text(String),
+    Bool(bool),
+    Int(u64),
+    Signed(i64),
+    Float(f64),
+}
+impl std::fmt::Display for RvTextDisplay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Text(s) => std::fmt::Display::fmt(s, f),
+            Self::Bool(b) => std::fmt::Display::fmt(b, f),
+            Self::Int(n) => std::fmt::Display::fmt(n, f),
+            Self::Signed(n) => std::fmt::Display::fmt(n, f),
+            // Width alone keeps the default float spelling, including 3.0.
+            Self::Float(n) => std::fmt::Debug::fmt(n, f),
+        }
+    }
+}
+
+impl RvTextPart for String {
+    fn display(self) -> RvTextDisplay { RvTextDisplay::Text(self) }
+    fn append_to(self, output: &mut String) { output.push_str(&self); }
+}
+impl RvTextPart for u64 {
+    fn display(self) -> RvTextDisplay { RvTextDisplay::Int(self) }
+}
+impl RvTextPart for i64 {
+    fn display(self) -> RvTextDisplay { RvTextDisplay::Signed(self) }
+}
+impl RvTextPart for bool {
+    fn display(self) -> RvTextDisplay { RvTextDisplay::Bool(self) }
+}
+impl RvTextPart for f32 {
+    fn display(self) -> RvTextDisplay { RvTextDisplay::Float(self.into()) }
+}
+impl RvTextPart for f64 {
+    fn display(self) -> RvTextDisplay { RvTextDisplay::Float(self) }
+}
+
+#[diagnostic::on_unimplemented(
+    message = "interpolation precision needs f32 or f64",
+    label = "use a decimal value or omit the precision"
+)]
+pub trait RvFloatPart {
+    fn decimal(self) -> f64;
+}
+impl RvFloatPart for f32 {
+    fn decimal(self) -> f64 { self.into() }
+}
+impl RvFloatPart for f64 {
+    fn decimal(self) -> f64 { self }
+}
+
+#[diagnostic::on_unimplemented(
+    message = "binary, octal and hexadecimal formats need int or i64",
+    label = "use an integer or omit the base"
+)]
+pub trait RvIntegerPart {
+    fn integer(self) -> u64;
+}
+impl RvIntegerPart for u64 {
+    fn integer(self) -> u64 { self }
+}
+impl RvIntegerPart for i64 {
+    fn integer(self) -> u64 { self as u64 }
+}

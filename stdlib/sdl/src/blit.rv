@@ -1,0 +1,123 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+
+// An SDL_BlitInfo can describe bottom-up or overlapping rows. The adapter
+// always passes the lowest address, an unsigned pitch and the row direction.
+copy struct SdlRows(SdlPlane plane, bool bottom_up);
+copy struct SdlCopy(int flags, int tint, int key);
+copy struct SdlBlitWindow(int width, int height, int x, int y);
+copy struct BlitFormat(int id, int bytes, bool indexed, bool ten, bool bgr, bool opaque);
+
+fn blit_format(native.View fmt) -> BlitFormat {
+    let id = native.u32(fmt, 0);
+    let ten = id == 0x16172004 || id == 0x16572004 || id == 0x16372004 || id == 0x16772004;
+    return BlitFormat(id, native.u8(fmt, 5), id == 0x13000801, ten,
+                      id == 0x16572004 || id == 0x16772004, native.u32(fmt, 20) == 0);
+}
+
+fn blit_valid(SdlPlane p, int bytes, int length) -> bool {
+    if bytes < 1 || bytes > 16 || p.width == 0 || p.height == 0 ||
+       p.width > 2147483647 || p.height > 2147483647 { return false; }
+    let row = bytes * p.width;
+    if p.pitch == 0 { return row <= length; }
+    return holds_rows(length, p.pitch, row, p.height);
+}
+
+fn blit_row(SdlRows input, int y) -> int {
+    let row = if input.bottom_up { input.plane.height - 1 - y } else { y };
+    return row * input.plane.pitch;
+}
+
+// Cache a palette lookup only within one blit. Compare the entire RGBA
+// key on a hit, including alpha. An empty scratch buffer disables caching.
+fn blit_index(native.View colors, native.Buffer cache, int rgba) -> int {
+    if native.capacity(cache) < 2048 { return sdl_find_color(colors, rgba); }
+    let hash = ((rgba * 0x9e3779b1) >> 24) & 255;
+    let tag = (rgba << 8) | 0x10000000000;
+    let item = native.u64(native.view(cache), 8 * hash);
+    if (item & 0x1ffffffff00) == tag { return item & 255; }
+    let index = sdl_find_color(colors, rgba);
+    native.put_u64(cache, 8 * hash, tag | index);
+    return index;
+}
+
+fn blit_swap(int rgba) -> int {
+    return ((rgba & 0xff00) << 16) | (rgba & 0xff00ff) | (rgba >> 16 & 0xff00);
+}
+
+fn blit_read(native.View fmt, BlitFormat f, native.View palette, int word) -> int {
+    if f.indexed { return sdl_palette_color(palette, word); }
+    let color = blit_unpack(fmt, f.id, word, f.ten);
+    if !f.ten { return color; }
+    let rgba = if f.bgr { blit_swap(color) } else { color };
+    return if f.opaque { rgba | 255 } else { rgba };
+}
+
+fn blit_word(native.View fmt, BlitFormat f, int rgba) -> int {
+    let color = if f.bgr { blit_swap(rgba) } else { rgba };
+    let pixel = blit_pack(fmt, f.id, color, f.ten);
+    // SDL initializes both unused high bits to one for XRGB/XBGR 2101010.
+    return if f.ten && f.opaque { pixel | 0xc0000000 } else { pixel };
+}
+
+// Source sampling uses a 16.16 fixed point step. The first sample is
+// centered in the first destination pixel. Rounding the ratio instead of
+// truncating it changes the selected texel when the ratio is not integral.
+export fn sdl_blit_pixels(native.View src, SdlRows from, native.View sf, native.View palette,
+                          native.Buffer dst, SdlRows to, native.View df, native.View colors,
+                          SdlCopy op, native.Buffer cache) -> bool {
+    let all = SdlBlitWindow(to.plane.width, to.plane.height, 0, 0);
+    return sdl_blit_window(src, from, sf, palette, dst, to, df, colors, op, cache, all);
+}
+
+// Paint only the visible rectangle within a scaled destination. The
+// destination rows already start at its top left. Keep the original
+// sampling ratio and phase even when the left or top edge was clipped.
+export fn sdl_blit_window(native.View src, SdlRows from, native.View sf, native.View palette,
+                          native.Buffer dst, SdlRows to, native.View df, native.View colors,
+                          SdlCopy op, native.Buffer cache, SdlBlitWindow area) -> bool {
+    if native.length(sf) < 32 || native.length(df) < 32 { return false; }
+    let s = blit_format(sf);
+    let d = blit_format(df);
+    if s.bytes > 4 || d.bytes > 4 || !blit_valid(from.plane, s.bytes, native.length(src)) ||
+       !blit_valid(to.plane, d.bytes, native.capacity(dst)) { return false; }
+    if area.width > 2147483647 || area.height > 2147483647 ||
+       area.x >= area.width || area.y >= area.height ||
+       to.plane.width > area.width - area.x || to.plane.height > area.height - area.y {
+        return false;
+    }
+    if d.indexed && native.capacity(cache) >= 2048 { native.fill_u32(cache, 0, 512, 0); }
+    let dx = (from.plane.width << 16) / area.width;
+    let dy = (from.plane.height << 16) / area.height;
+    let ox = dx / 2 + area.x * dx;
+    let oy = dy / 2 + area.y * dy;
+    let keyed = op.flags & 1024 != 0;
+    let mask = 0xffffffff ^ native.u32(sf, 20);
+    let key = op.key & mask;
+    let mode = op.flags & 0x3f0;
+    let rgb = if op.flags & 1 != 0 { op.tint & 0xffffff00 } else { 0xffffff00 };
+    let tint = if op.flags & 2 != 0 { rgb | (op.tint & 255) } else { rgb | 255 };
+    let before = native.view(dst);
+    for y in 0..to.plane.height {
+        let sy = (oy + y * dy) >> 16;
+        let row = blit_row(from, sy);
+        let target = blit_row(to, y);
+        for x in 0..to.plane.width {
+            let sx = (ox + x * dx) >> 16;
+            let word = blit_get(src, row + sx * s.bytes, s.bytes);
+            if keyed && (word & mask) == key { continue; }
+            let pos = target + x * d.bytes;
+            let rgba = blit_read(sf, s, palette, word);
+            let old = if mode != 0 { blit_read(df, d, colors, blit_get(before, pos, d.bytes)) } else { 0 };
+            let out = blit_rgba(rgba, old, tint, mode);
+            let pixel = if d.indexed { blit_index(colors, cache, out) } else { blit_word(df, d, out) };
+            blit_put(dst, pos, d.bytes, pixel);
+        }
+    }
+    return true;
+}

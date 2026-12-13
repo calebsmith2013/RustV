@@ -1,2 +1,8 @@
 # Preserve the upstream context and exact bytes of vendored source patches.
 tools/patches/*.patch -text -whitespace
+stdlib/vendor/*.crate binary
+# This upstream license is byte-for-byte part of the RustV-SDL source pin.
+stdlib/sdl/LICENSE.txt -text -whitespace
+# Keep the historical test binary and compiler report out of source archives.
+"/hello world" export-ignore
+/rustc-ice-*.txt export-ignore

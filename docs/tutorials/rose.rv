@@ -1,0 +1,180 @@
+// Rose Window. Use the same touch, pen or mouse input in every player.
+use lantern;
+use std math;
+
+copy struct Glass(int dark, int cool, int light, int warm, int deep, int glow);
+struct Rose(lantern.Sprite rim, f32 angle, f32 radius, f32 width,
+            int dye, int petals, bool turning, bool finished);
+
+fn glass(int dye) -> Glass {
+    if dye == 1 { return Glass(0x15588e, 0x14b6af, 0x9ef9cb, 0xf5da55, 0xef8844, 0xfff8be); }
+    if dye == 2 { return Glass(0x5c36b1, 0xc965e8, 0xffb1df, 0x83dfef, 0x367dcc, 0xeafff2); }
+    return Glass(0x344178, 0x1eadaa, 0x94f2d6, 0xff9168, 0xdf3e6c, 0xffeb9c);
+}
+
+fn ray(f32 angle, f32 r) -> lantern.Vec2 {
+    return lantern.Vec2(102.0 + math.cos(angle) * r, 90.0 + math.sin(angle) * r);
+}
+
+fn seam(lantern.Frame f, lantern.Vec2 a, lantern.Vec2 b) -> result<unit> {
+    return lantern.line(f, a.x, a.y, b.x, b.y, 0x161932);
+}
+
+// Each piece is cut from four triangles around its brightest point.
+fn pane(lantern.Frame f, f32 angle, f32 half, f32 inside, f32 outside,
+        int shade, int color, int gleam) -> result<unit> {
+    let a = ray(angle, inside);
+    let b = ray(angle - half, 0.46 * inside + 0.54 * outside);
+    let c = ray(angle, outside);
+    let d = ray(angle + half, 0.46 * inside + 0.54 * outside);
+    let m = ray(angle, 0.29 * inside + 0.71 * outside);
+    lantern.triangle(f, a, b, m, color)?;
+    lantern.triangle(f, b, c, m, gleam)?;
+    lantern.triangle(f, m, c, d, color)?;
+    lantern.triangle(f, a, m, d, shade)?;
+    seam(f, a, b)?;
+    seam(f, b, c)?;
+    seam(f, c, d)?;
+    return seam(f, d, a);
+}
+
+fn setting() -> result<lantern.Sprite> {
+    let f = lantern.frame(320, 180)?;
+    lantern.gradient(f, 0.0, 0.0, 320, 180, 0x182644, 0x12142e)?;
+    for i in 0..52 {
+        let x = math.from_int(3 + i * 53 % 191);
+        let y = math.from_int(4 + i * 17 % 171);
+        lantern.set(f, x, y, 0x938ec2)?;
+    }
+    for x in [19.0, 185.0] {
+        for y in [16.0, 164.0] {
+            lantern.line(f, x - 4.0, y, x + 4.0, y, 0xe6ab63)?;
+            lantern.line(f, x, y - 6.0, x, y + 6.0, 0xe6ab63)?;
+            lantern.circle(f, x, y, 1.8, 0xffeca9)?;
+        }
+    }
+    lantern.circle(f, 102.0, 90.0, 84.0, 0x936139)?;
+    lantern.circle(f, 102.0, 90.0, 83.0, 0xffcb79)?;
+    lantern.circle(f, 102.0, 90.0, 81.0, 0x161932)?;
+    for i in 0..48 {
+        let p = ray(math.from_int(i) * 0.1308997, 78.0);
+        if i % 3 == 0 {
+            lantern.circle(f, p.x, p.y, 2.2, 0xf6b363)?;
+            lantern.set(f, p.x, p.y - 1.0, 0xffecb1)?;
+        } else {
+            lantern.circle(f, p.x, p.y, 1.0, 0x906884)?;
+        }
+    }
+    lantern.circle(f, 102.0, 90.0, 74.0, 0xda9460)?;
+    lantern.circle(f, 102.0, 90.0, 73.0, 0x161932)?;
+    lantern.rounded_rect(f, 207.0, 11.0, 103, 158, 11, 0xe5a56d)?;
+    lantern.rounded_rect(f, 208.0, 12.0, 101, 156, 10, 0xffefcc)?;
+    lantern.text(f, 235.0, 24.0, 2, "ROSE", 0xa43754)?;
+    lantern.text(f, 223.0, 42.0, 2, "WINDOW", 0x281f45)?;
+    lantern.line(f, 220.0, 63.0, 297.0, 63.0, 0xe8b276)?;
+    lantern.text(f, 229.0, 71.0, 1, "GLASS TINT", 0x88505a)?;
+    return lantern.freeze(f);
+}
+
+fn draw(lantern.Frame f, Rose s) -> result<unit> {
+    lantern.blit(f, s.rim, 0.0, 0.0, 320, 180)?;
+    let tint = glass(s.dye);
+    let step = 6.2831853 / math.from_int(s.petals);
+    for i in 0..s.petals {
+        let angle = s.angle + step * (0.5 + math.from_int(i));
+        pane(f, angle, step * 0.46, 13.0, 72.0, tint.dark, tint.cool, tint.light)?;
+        let pin = ray(angle - step * 0.5, 69.0);
+        lantern.circle(f, pin.x, pin.y, 2.8, tint.deep)?;
+        lantern.set(f, pin.x, pin.y, 0xfff4c8)?;
+    }
+    for i in 0..s.petals {
+        let angle = s.angle + step * math.from_int(i);
+        pane(f, angle, step * s.width, 5.0, s.radius, tint.deep, tint.warm, tint.glow)?;
+    }
+    for i in 0..s.petals {
+        let angle = step * (0.5 + math.from_int(i)) - s.angle;
+        pane(f, angle, step * 0.43, 4.0, s.radius * 0.52, 0xbf643d, 0xfbb84a, 0xffed97)?;
+    }
+    lantern.circle(f, 102.0, 90.0, 10.0, 0x161932)?;
+    lantern.circle(f, 102.0, 90.0, 8.5, tint.glow)?;
+    lantern.circle(f, 102.0, 90.0, 6.8, tint.deep)?;
+    lantern.circle(f, 100.0, 88.0, 2.4, 0xffefcc)?;
+
+    for i in 0..3 {
+        let x = 231.0 + 27.0 * math.from_int(i);
+        let sample = glass(i);
+        if i == s.dye { lantern.circle(f, x, 94.0, 12.0, 0x262341)?; }
+        lantern.circle(f, x, 94.0, 9.0, sample.deep)?;
+        lantern.circle(f, x, 92.0, 7.2, sample.warm)?;
+        lantern.circle(f, x - 2.0, 89.0, 2.0, sample.glow)?;
+    }
+    lantern.rounded_rect(f, 219.0, 112.0, 79, 20, 5, 0xf4cca3)?;
+    let start = if s.petals < 10 { 235.0 } else { 232.0 };
+    lantern.text(f, start, 118.0, 1, text_join([int_text(s.petals), "PETALS"], " "), 0x382344)?;
+    lantern.rounded_rect(f, 219.0, 137.0, 79, 22, 5, 0x2b3157)?;
+    lantern.text(f, 239.0, 144.0, 1, if s.turning { "STOP" } else { "SPIN" }, 0xffefcc)?;
+    if s.turning {
+        lantern.rect(f, 271.0, 144.0, 7, 7, 0xffcb79)?;
+    } else {
+        lantern.triangle(f, lantern.Vec2(271.0, 143.0), lantern.Vec2(271.0, 151.0),
+                         lantern.Vec2(277.0, 147.0), 0xffcb79)?;
+    }
+    return ok(());
+}
+
+fn update(lantern.Frame f, lantern.Input event, Rose state) -> result<option<Rose>> {
+    if lantern.pressed(event, "Escape") { return ok(none()); }
+    let mut s = state;
+    let hand = lantern.gesture(event);
+    let mut spin = lantern.action(event, ["Space", "South"])?.pressed;
+    let mut petals = lantern.action(event, ["P", "West"])?.pressed;
+    if lantern.action(event, ["C", "North"])?.pressed { s.dye = (s.dye + 1) % 3; }
+    for p in lantern.contacts(event) {
+        if p.pressed && p.x >= 207.0 {
+            if p.y >= 80.0 && p.y < 109.0 {
+                s.dye = if p.x < 244.5 { 0 } else if p.x < 271.5 { 1 } else { 2 };
+            } else if p.y >= 109.0 && p.y < 135.0 {
+                petals = true;
+            } else if p.y >= 135.0 && p.y <= 164.0 {
+                spin = true;
+            }
+        } else if hand.count == 1 && p.down && p.x < 207.0 && !p.eraser {
+            let x = p.x - 102.0;
+            let y = p.y - 90.0;
+            s.angle = math.atan2(y, x);
+            s.radius = sqrt(x * x + y * y);
+            s.turning = false;
+            if p.kind == "pen" { s.width = 0.18 + 0.31 * p.pressure; }
+            if p.barrel && p.pressed { s.dye = (s.dye + 1) % 3; }
+        }
+        if p.eraser && p.pressed { s = initial(s.rim); }
+    }
+    if hand.count >= 2 {
+        s.angle = s.angle + hand.rotation;
+        s.radius = s.radius * hand.zoom;
+        s.turning = false;
+    }
+    if petals { s.petals = if s.petals == 12 { 6 } else { s.petals + 2 }; }
+    if spin { s.turning = !s.turning; }
+    if s.turning { s.angle = s.angle + 0.24 * event.dt; }
+    let movement = lantern.movement(event);
+    s.angle = s.angle + movement.x * event.dt;
+    s.radius = clamp(s.radius - 40.0 * movement.y * event.dt + event.wheel * 2.0, 28.0, 64.0);
+    if lantern.pressed(event, "R") { s = initial(s.rim); }
+    if s.petals == 12 && s.dye == 2 && s.turning && !s.finished {
+        s.finished = true;
+        print("Starlight");
+    }
+    draw(f, s)?;
+    return ok(some(s));
+}
+
+fn initial(lantern.Sprite rim) -> Rose {
+    return Rose(rim, 0.119, 60.0, 0.46, 0, 8, false, false);
+}
+
+fn main() -> result<unit> {
+    let mut window = lantern.window("Rose Window", 320, 180);
+    window.scale = 3;
+    return lantern.run(window, initial(setting()?), update);
+}

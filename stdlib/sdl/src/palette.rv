@@ -1,0 +1,130 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+
+// Palette entries are RGBA bytes in memory order. Expansion repeats the
+// significant bits, including the most significant part of a final repeat.
+fn wide_byte(int value, int bits) -> int {
+    return match bits {
+        0 { 255 }
+        1 { value * 255 }
+        2 { value * 85 }
+        3 { (value << 5) | (value << 2) | (value >> 1) }
+        4 { value * 17 }
+        5 { (value << 3) | (value >> 2) }
+        6 { (value << 2) | (value >> 4) }
+        7 { (value << 1) | (value >> 6) }
+        8 { value }
+        10 { value >> 2 }
+        _ { 0 }
+    };
+}
+
+export fn sdl_dither(native.Buffer palette) {
+    if native.capacity(palette) != 1024 { return; }
+    for index in 0..256 {
+        let offset = index * 4;
+        native.put_u8(palette, offset, wide_byte(index >> 5, 3));
+        native.put_u8(palette, offset + 1, wide_byte((index >> 2) & 7, 3));
+        native.put_u8(palette, offset + 2, wide_byte(index & 3, 2));
+        native.put_u8(palette, offset + 3, 255);
+    }
+}
+
+fn squared(int a, int b) -> int {
+    let difference = if a > b { a - b } else { b - a };
+    return difference * difference;
+}
+
+// Ties resolve to the earliest index, including exact duplicate entries.
+export fn sdl_find_color(native.View palette, int rgba) -> int {
+    let red = (rgba >> 24) & 255;
+    let green = (rgba >> 16) & 255;
+    let blue = (rgba >> 8) & 255;
+    let alpha = rgba & 255;
+    let mut closest = 0;
+    let mut least = 260101;
+    for i in 0..native.length(palette) / 4 {
+        let pos = i * 4;
+        let distance = squared(native.u8(palette, pos), red) +
+            squared(native.u8(palette, pos + 1), green) +
+            squared(native.u8(palette, pos + 2), blue) +
+            squared(native.u8(palette, pos + 3), alpha);
+        if distance < least {
+            closest = i;
+            if distance == 0 { break; }
+            least = distance;
+        }
+    }
+    return closest & 255;
+}
+
+copy struct SdlPaletteAlpha(bool opaque, bool has_alpha);
+
+export fn sdl_detect_palette(native.View palette) -> SdlPaletteAlpha {
+    let mut all_clear = true;
+    let mut all_solid = true;
+    for i in 0..native.length(palette) / 4 {
+        let value = native.u8(palette, i * 4 + 3);
+        if value != 0 { all_clear = false; }
+        if value != 255 { all_solid = false; }
+        if !all_clear && !all_solid { break; }
+    }
+    // SDL treats an all-zero alpha column as unspecified.
+    return SdlPaletteAlpha(all_clear || all_solid, all_solid || !all_clear);
+}
+
+export fn sdl_same_palette(native.View src, native.View dst) -> bool {
+    let bytes = native.length(src);
+    if bytes > native.length(dst) || (bytes & 3) != 0 { return false; }
+    for i in 0..bytes / 4 {
+        if native.u32(src, i * 4) != native.u32(dst, i * 4) { return false; }
+    }
+    return true;
+}
+
+// Work with 0xRRGGBBAA at the RustV boundary, regardless of host byte order.
+export fn sdl_palette_color(native.View palette, int pixel) -> int {
+    if pixel >= native.length(palette) / 4 { return 0; }
+    let start = pixel * 4;
+    return (native.u8(palette, start) << 24) | (native.u8(palette, start + 1) << 16) |
+        (native.u8(palette, start + 2) << 8) | native.u8(palette, start + 3);
+}
+
+fn narrow_byte(int value, int bits) -> int {
+    if bits == 10 { return (value * 1023 + 127) / 255; }
+    if bits > 8 { return 0; }
+    return value >> (8 - bits);
+}
+
+fn set_lane(native.View details, int index, int value) -> int {
+    let bits = native.u8(details, 24 + index);
+    let shift = native.u8(details, 28 + index);
+    if shift >= 32 { return 0; }
+    return (narrow_byte(value & 255, bits) << shift) & native.u32(details, 8 + index * 4);
+}
+
+export fn sdl_pack(native.View details, int rgba, bool include_alpha) -> int {
+    if native.length(details) < 32 { return 0; }
+    let rgb = set_lane(details, 0, rgba >> 24) | set_lane(details, 1, rgba >> 16) |
+        set_lane(details, 2, rgba >> 8);
+    let alpha = if include_alpha { set_lane(details, 3, rgba) } else { native.u32(details, 20) };
+    return rgb | alpha;
+}
+
+fn get_lane(native.View details, int index, int pixel) -> int {
+    let bits = native.u8(details, 24 + index);
+    let shift = native.u8(details, 28 + index);
+    if shift >= 32 { return 0; }
+    let lane = (pixel & native.u32(details, 8 + index * 4)) >> shift;
+    return wide_byte(lane & 1023, bits) & 255;
+}
+
+export fn sdl_unpack(native.View details, int pixel) -> int {
+    if native.length(details) < 32 { return 0; }
+    return (get_lane(details, 0, pixel) << 24) | (get_lane(details, 1, pixel) << 16) |
+        (get_lane(details, 2, pixel) << 8) | get_lane(details, 3, pixel);
+}

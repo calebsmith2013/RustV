@@ -1,0 +1,134 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+use std math;
+
+// Match the CPU conversion tables in SDL_yuv.c. P010's default in SDL is
+// HDR10, a full-range RGB colorspace with BT.2020 primaries. Interpret
+// that default as the corresponding BT.2020 matrix for its video samples.
+fn video_encoding(int space, bool deep) -> int {
+    let matrix = space & 31;
+    let range = (space >> 24) & 15;
+    if matrix == 5 || matrix == 6 { return if range == 1 { 2 } else { 1 }; }
+    if matrix == 1 { return if range == 1 { 4 } else { 3 }; }
+    if (matrix == 9 && range == 2) || (deep && space == 0x12002600) { return 5; }
+    return 0;
+}
+
+// Choose a directly supported packed format, or an intermediate for the
+// ordinary RGB converter. Callers can tell by comparing the returned value.
+export fn sdl_video_rgb(int video, int space, int rgb, bool encode) -> int {
+    let kind = sdl_video_kind(video);
+    if kind == 0 || video_encoding(space, kind == 4) == 0 { return 0; }
+    if kind == 4 { return 0x16572004; } // XBGR2101010
+    if rgb == 0x16161804 || rgb == 0x16362004 { return rgb; }
+    if encode { return 0x16161804; } // XRGB8888
+    match rgb {
+        0x15151002 | 0x17101803 | 0x16261804 | 0x16462004 |
+        0x16561804 | 0x16762004 | 0x16661804 | 0x16862004 { return rgb; }
+        _ { return 0x16362004; } // ARGB8888
+    }
+}
+
+// Each row is one dot product. Round the signed chroma contribution
+// toward zero after adding 0.5, then add the neutral sample offset.
+fn video_matrix(int encoding) -> native.View {
+    match encoding {
+        1 { return native.table_f32(
+            0.2990, 0.5870, 0.1140, -0.1687, -0.3313, 0.5000, 0.5000, -0.4187, -0.0813); }
+        2 { return native.table_f32(
+            0.2568, 0.5041, 0.0979, -0.1482, -0.2910, 0.4392, 0.4392, -0.3678, -0.0714); }
+        3 { return native.table_f32(
+            0.2126, 0.7152, 0.0722, -0.1141, -0.3839, 0.4980, 0.4980, -0.4524, -0.0457); }
+        4 { return native.table_f32(
+            0.1826, 0.6142, 0.0620, -0.1006, -0.3386, 0.4392, 0.4392, -0.3989, -0.0403); }
+        _ { return native.table_f32(
+            0.2627, 0.6780, 0.0593, -0.1395, -0.3600, 0.4995, 0.4995, -0.4593, -0.0402); }
+    }
+}
+
+fn video_component(native.View table, int at, SdlTriple color, i64 bias, bool deep) -> int {
+    let value = math.saturating_i64(row(table, at, color) + 0.5) + bias;
+    if deep { return math.i64_bits(limit_sample(value, 0i64, 1023i64)) << 6; }
+    return math.i64_bits(limit_sample(value, 0i64, 255i64)) << 8;
+}
+
+copy struct VideoColor(int r, int g, int b);
+
+fn video_color(native.View src, int at, bool deep) -> VideoColor {
+    let p = native.u32(src, at);
+    if deep { return VideoColor(p & 1023, (p >> 10) & 1023, (p >> 20) & 1023); }
+    return VideoColor((p >> 16) & 255, (p >> 8) & 255, p & 255);
+}
+
+fn video_average(VideoColor a, VideoColor b, VideoColor c, VideoColor d) -> SdlTriple {
+    return SdlTriple(math.from_int((a.r + b.r + c.r + d.r) / 4),
+                     math.from_int((a.g + b.g + c.g + d.g) / 4),
+                     math.from_int((a.b + b.b + c.b + d.b) / 4));
+}
+
+fn video_rgb_valid(SdlPlane rgb, SdlPlane video, int bytes, int length, int first) -> bool {
+    return rgb.width == video.width && (first & 1) == 0 && first <= video.height &&
+        rgb.height <= video.height - first &&
+        rgb.pitch > 0 && rgb.pitch <= 2147483647 && blit_valid(rgb, bytes, length) &&
+        rgb.pitch >= rgb.width * bytes;
+}
+
+export fn sdl_video_encode(native.View src, SdlPlane from, int format, int space,
+                           native.Buffer dst, SdlPlane to) -> bool {
+    if from.height != to.height { return false; }
+    return video_encode_rows(src, from, format, space, dst, to, 0);
+}
+
+fn video_encode_rows(native.View src, SdlPlane from, int format, int space,
+                     native.Buffer dst, SdlPlane to, int first_row) -> bool {
+    let d = sdl_video_layout(format, to);
+    let deep = d.kind == 4;
+    let encoding = video_encoding(space, deep);
+    if d.kind == 0 || encoding == 0 || native.capacity(dst) < d.length ||
+       !video_rgb_valid(from, to, 4, native.length(src), first_row) { return false; }
+    let table = video_matrix(encoding);
+    let limited = encoding == 2 || encoding == 4;
+    let black = if !limited { 0i64 } else if deep { 64i64 } else { 16i64 };
+    let bias = if deep { 512i64 } else { 128i64 };
+    let packed = d.kind == 3;
+    let step = if packed || deep { 2 } else { 1 };
+    let chroma = video_step(d.kind);
+    let pairs = (from.width + 1) / 2;
+    let rows = if packed { from.height } else { (from.height + 1) / 2 };
+    for y in 0..from.height {
+        let pixels = y * from.pitch;
+        let luma = (first_row + y) * d.pitch + d.y;
+        for x in 0..from.width {
+            let p = video_color(src, pixels + x * 4, deep);
+            let rgb = SdlTriple(math.from_int(p.r), math.from_int(p.g), math.from_int(p.b));
+            let word = video_component(table, 0, rgb, black, deep);
+            video_put(dst, luma + x * step, deep, word);
+            if packed && x + 1 == from.width && (from.width & 1) != 0 {
+                native.put_u8(dst, luma + from.width * 2, word >> 8);
+            }
+        }
+    }
+
+    // Duplicate a missing row or column. This gives the same integer
+    // mean for a 2x2, 2x1, 1x2 or 1x1 block before applying U and V.
+    for group in 0..rows {
+        let y = if packed { group } else { group * 2 };
+        let top = y * from.pitch;
+        let lower = if packed || y + 1 == from.height { top } else { top + from.pitch };
+        for pair in 0..pairs {
+            let a = pair * 8;
+            let b = if pair * 2 + 1 == from.width { a } else { a + 4 };
+            let rgb = video_average(video_color(src, top + a, deep), video_color(src, top + b, deep),
+                                    video_color(src, lower + a, deep), video_color(src, lower + b, deep));
+            let at = (group + (if packed { first_row } else { first_row / 2 })) * d.chroma + pair * chroma;
+            video_put(dst, at + d.u, deep, video_component(table, 12, rgb, bias, deep));
+            video_put(dst, at + d.v, deep, video_component(table, 24, rgb, bias, deep));
+        }
+    }
+    return true;
+}

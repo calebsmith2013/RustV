@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Interleaved, floating point PCM. All durations are in complete frames.
+use std math;
+
+fn frames(list<f32> samples, int channels) -> result<int> {
+    if channels == 0 { return err("PCM needs at least one channel"); }
+    let count = list_len(samples);
+    if count % channels != 0 { return err("incomplete interleaved PCM frame"); }
+    return ok(count / channels);
+}
+
+fn mono(list<f32> samples, int channels) -> result<list<f32>> {
+    let count = frames(samples, channels)?;
+    if channels == 1 || count == 0 { return ok(samples); }
+    let mut output = list<f32>();
+    let divisor = math.real(channels);
+    for frame in 0..count {
+        let base = frame * channels;
+        let mut sum = 0f64;
+        for channel in 0..channels { sum += math.widen(samples[base + channel]); }
+        push(output, math.narrow(sum / divisor));
+    }
+    return ok(output);
+}
+
+fn peak(list<f32> samples) -> f32 {
+    let mut level = 0.0;
+    for sample in samples {
+        let magnitude = math.abs(sample);
+        if magnitude > level { level = magnitude; }
+    }
+    return level;
+}
+
+// Use one peak for all channels so stereo balance stays unchanged. Direct
+// division avoids overflowing a reciprocal on subnormal inputs.
+fn normalize(list<f32> samples) -> list<f32> {
+    let level = peak(samples);
+    if level == 0.0 || level == 1.0 || !math.finite(level) { return samples; }
+    let mut output = list<f32>();
+    for sample in samples { push(output, sample / level); }
+    return output;
+}
+
+fn remove_dc(list<f32> samples, int channels) -> result<list<f32>> {
+    let count = frames(samples, channels)?;
+    if count == 0 { return ok(samples); }
+    let mut means = [0f64; channels];
+    for i, sample in samples { means[i % channels] += math.widen(sample); }
+    let divisor = math.real(count);
+    for c in 0..channels { means[c] /= divisor; }
+    let mut output = list<f32>();
+    for i, value in samples {
+        push(output, math.narrow(math.widen(value) - means[i % channels]));
+    }
+    return ok(output);
+}
+
+fn fade(list<f32> samples, int channels, int attack, int release) -> result<list<f32>> {
+    let count = frames(samples, channels)?;
+    if count == 0 || (attack == 0 && release == 0) { return ok(samples); }
+    let start = if attack > count { count } else { attack };
+    let end = if release > count { count } else { release };
+    let mut output = samples;
+    let mut i = 0;
+    // The first and last frames reach silence when their fade is enabled.
+    // Overlapping envelopes multiply, including for clips shorter than either fade.
+    while i < start || i < end {
+        if i < start {
+            let gain = math.from_int(i) / math.from_int(start);
+            for c in 0..channels { output[i * channels + c] *= gain; }
+        }
+        if i < end {
+            let gain = math.from_int(i) / math.from_int(end);
+            let last = (count - i - 1) * channels;
+            for c in 0..channels { output[last + c] *= gain; }
+        }
+        i += 1;
+    }
+    return ok(output);
+}

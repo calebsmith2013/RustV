@@ -1,0 +1,264 @@
+// Tea Break · Stop the timer in the gold band. Three cups make a tray.
+// See update at the end for the focus and pause rules.
+use lantern as ui;
+use std math;
+
+struct Tray(ui.Sprite shop, list<ui.Sound> chimes, int cups, f32 steep,
+            f32 time, bool brewing, bool paused, text message);
+
+fn p(f32 x, f32 y) -> ui.Vec2 { return ui.Vec2(x, y); }
+
+fn center(ui.Frame f, f32 x, f32 y, text line, int scale, int ink) -> result<unit> {
+    let width = ui.measure(line, scale)?.x;
+    return ui.text(f, math.floor(x - width / 2.0), y, scale, line, ink);
+}
+
+fn star(ui.Frame f, f32 x, f32 y, int ink) -> result<unit> {
+    ui.rect(f, x - 3.0, y, 7, 1, ink)?;
+    ui.rect(f, x, y - 3.0, 1, 7, ink)?;
+    return ui.circle(f, x, y, 1.5, ink);
+}
+
+// Paint the hills, shop and kettle once. Blit this scene under each update.
+fn shop() -> result<ui.Sprite> {
+    let f = ui.frame(384, 224)?;
+    let ink = 0x272b37;
+    ui.gradient(f, 0.0, 0.0, 384, 118, 0x77c9cf, 0xffe5a2)?;
+    ui.circle(f, 227.0, 55.0, 31.0, 0xffd984)?;
+    ui.circle(f, 227.0, 55.0, 25.0, 0xfff6be)?;
+    for i in 0..6 {
+        let x = math.from_int((i * 137 + 66) % 384);
+        let y = math.from_int(28 + (i * 47) % 42);
+        ui.rounded_rect(f, x - 16.0, y, 46, 3, 1, 0xfff1c9)?;
+        ui.rounded_rect(f, x, y - 3.0, 21, 5, 2, 0xfff1c9)?;
+    }
+    for i in 0..9 {
+        let x = math.from_int(i * 55) - 49.0;
+        let y = math.from_int(66 + (i * 17) % 24);
+        ui.triangle(f, p(x - 71.0, 115.0), p(x, y), p(x + 74.0, 115.0), 0x6eae9f)?;
+        ui.triangle(f, p(x - 71.0, 115.0), p(x, y), p(x - 8.0, 115.0), 0x86b99c)?;
+    }
+    for i in 0..25 {
+        let x = math.from_int(i * 17) - 4.0;
+        let y = math.from_int(103 + (i * 17) % 12);
+        ui.circle(f, x, y, 17.0, 0x44857b)?;
+        ui.circle(f, x + 9.0, y + 8.0, 12.0, 0x24615a)?;
+    }
+    // Window posts and the shop sign.
+    for x in [8.0, 125.0, 279.0, 367.0] {
+        ui.rect(f, x, 0.0, 9, 114, 0x534138)?;
+        ui.rect(f, x + 6.0, 0.0, 3, 114, 0x915342)?;
+    }
+    ui.rect(f, 0.0, 0.0, 384, 12, 0x473338)?;
+    ui.rect(f, 0.0, 4.0, 384, 4, 0x874c3c)?;
+    for i in 0..12 {
+        let x = math.from_int(258 + i * 12);
+        let h = 28 + i * 19 % 28;
+        ui.rect(f, x, 10.0, 1, h, 0x24615a)?;
+        for j in 0..3 {
+            let y = math.from_int(h - j * 9);
+            ui.triangle(f, p(x, y), p(x + 9.0, y + 3.0), p(x + 6.0, y + 10.0), 0x34796a)?;
+            ui.triangle(f, p(x, y + 1.0), p(x - 8.0, y + 3.0), p(x - 4.0, y + 9.0), 0x1d594f)?;
+        }
+    }
+    ui.rounded_rect(f, 20.0, 5.0, 154, 40, 7, 0x463039)?;
+    ui.rounded_rect(f, 22.0, 7.0, 150, 35, 6, 0xe69148)?;
+    ui.rounded_rect(f, 24.0, 9.0, 146, 30, 5, 0xffedb3)?;
+    center(f, 97.0, 17.0, "TEA BREAK", 2, 0x493034)?;
+    for x in [34.0, 160.0] { star(f, x, 24.0, 0xd56638)?; }
+    // Maple counter with bands of sunlight.
+    ui.rect(f, 0.0, 109.0, 384, 60, 0xae593d)?;
+    ui.rect(f, 0.0, 112.0, 384, 5, 0x633b36)?;
+    ui.gradient(f, 0.0, 117.0, 384, 47, 0xd98047, 0xffbd64)?;
+    for i in 0..55 {
+        let x = math.from_int(i * 43 % 400) - 16.0;
+        let y = math.from_int(119 + i * 31 % 45);
+        ui.rect(f, x, y, 8 + i * 17 % 36, 1, 0xe5894c)?;
+    }
+    ui.rect(f, 0.0, 163.0, 384, 4, 0x854434)?;
+    // Iron pot with a bamboo handle.
+    ui.rounded_rect(f, 19.0, 136.0, 112, 12, 6, 0xad5337)?;
+    ui.rounded_rect(f, 37.0, 58.0, 71, 61, 26, ink)?;
+    ui.rounded_rect(f, 43.0, 64.0, 59, 46, 22, 0x8bc0ac)?;
+    ui.rounded_rect(f, 50.0, 56.0, 44, 11, 5, 0x794737)?;
+    for i in 0..8 {
+        ui.rect(f, math.from_int(54 + 5 * i), 57.0, 3, 9, 0xffb857)?;
+    }
+    ui.triangle(f, p(98.0, 90.0), p(146.0, 96.0), p(98.0, 141.0), ink)?;
+    ui.triangle(f, p(99.0, 96.0), p(142.0, 95.0), p(99.0, 130.0), 0x20736c)?;
+    ui.rect(f, 132.0, 92.0, 16, 5, 0xf89e39)?;
+    ui.rounded_rect(f, 22.0, 83.0, 104, 59, 28, ink)?;
+    ui.rounded_rect(f, 25.0, 85.0, 98, 52, 24, 0x184b4e)?;
+    ui.rounded_rect(f, 29.0, 86.0, 90, 41, 19, 0x257367)?;
+    for i in 0..3 {
+        for j in 0..11 {
+            ui.circle(f, math.from_int(40 + j * 6 + 3 * (i % 2)), math.from_int(101 + i * 7), 1.4, 0x51a58b)?;
+        }
+    }
+    ui.rounded_rect(f, 41.0, 81.0, 65, 8, 4, 0x192f39)?;
+    ui.rect(f, 48.0, 82.0, 51, 2, 0xebac51)?;
+    ui.circle(f, 74.0, 78.0, 6.0, ink)?;
+    return ui.freeze(f);
+}
+
+fn cat(ui.Frame f, f32 time, bool awake) -> result<unit> {
+    let fur = 0xfa9739;
+    let ink = 0x503036;
+    let milk = 0xfff0c4;
+    // A curled tail and a pair of striped ears.
+    ui.rounded_rect(f, 241.0, 137.0, 134, 12, 6, 0xad5337)?;
+    ui.rounded_rect(f, 281.0, 92.0, 87, 50, 24, ink)?;
+    ui.rounded_rect(f, 283.0, 94.0, 83, 45, 22, fur)?;
+    ui.circle(f, 329.0, 114.0, 18.0, 0xc96033)?;
+    ui.rounded_rect(f, 281.0, 121.0, 76, 19, 9, milk)?;
+    ui.rounded_rect(f, 308.0, 127.0, 58, 16, 8, ink)?;
+    ui.rounded_rect(f, 310.0, 129.0, 54, 12, 6, 0xe07430)?;
+    for x in [326.0, 338.0, 350.0] { ui.rect(f, x, 129.0, 4, 11, 0xb54d2c)?; }
+    let tip = 132.0 + math.sin(time * 4.0) * 3.0;
+    ui.circle(f, 312.0, tip, 7.0, milk)?;
+    for x in [257.0, 298.0] {
+        ui.triangle(f, p(x - 11.0, 103.0), p(x - 6.0, 70.0), p(x + 15.0, 97.0), ink)?;
+        ui.triangle(f, p(x - 8.0, 99.0), p(x - 5.0, 76.0), p(x + 10.0, 96.0), 0xffa07c)?;
+    }
+    ui.rounded_rect(f, 241.0, 85.0, 73, 54, 26, ink)?;
+    ui.rounded_rect(f, 243.0, 87.0, 69, 50, 24, fur)?;
+    ui.rounded_rect(f, 246.0, 108.0, 63, 29, 14, milk)?;
+    ui.triangle(f, p(260.0, 111.0), p(277.0, 94.0), p(295.0, 111.0), milk)?;
+    for x in [262.0, 292.0] {
+        if awake {
+            ui.circle(f, x, 108.0, 4.0, ink)?;
+            ui.circle(f, x - 1.0, 107.0, 1.2, 0xffffff)?;
+        } else {
+            ui.rounded_rect(f, x - 5.0, 108.0, 11, 3, 1, ink)?;
+        }
+        ui.rounded_rect(f, x - 6.0, 114.0, 12, 4, 2, 0xf89d81)?;
+        ui.rounded_rect(f, x - 10.0, 130.0, 20, 13, 6, ink)?;
+        ui.rounded_rect(f, x - 8.0, 131.0, 16, 10, 5, milk)?;
+    }
+    ui.triangle(f, p(273.0, 112.0), p(282.0, 112.0), p(277.0, 117.0), ink)?;
+    ui.line(f, 277.0, 117.0, 273.0, 120.0, ink)?;
+    return ui.line(f, 277.0, 117.0, 281.0, 120.0, ink);
+}
+
+fn tea(ui.Frame f, f32 time, bool warm) -> result<unit> {
+    ui.rounded_rect(f, 141.0, 146.0, 88, 9, 4, 0xa75737)?;
+    ui.rounded_rect(f, 143.0, 143.0, 84, 8, 4, 0x43303a)?;
+    ui.rounded_rect(f, 145.0, 142.0, 80, 6, 3, 0xe88236)?;
+    ui.rounded_rect(f, 154.0, 101.0, 62, 44, 15, 0x43303a)?;
+    ui.rounded_rect(f, 156.0, 101.0, 58, 40, 13, 0xffefc6)?;
+    ui.rounded_rect(f, 154.0, 100.0, 62, 14, 7, 0x43303a)?;
+    ui.rounded_rect(f, 156.0, 101.0, 58, 11, 6, 0xfff5d6)?;
+    ui.rounded_rect(f, 160.0, 104.0, 50, 7, 3, 0xbf5a27)?;
+    ui.rect(f, 170.0, 106.0, 16, 2, 0xffbd48)?;
+    for x in [166.0, 185.0, 204.0] { star(f, x, 126.0, 0x267974)?; }
+    if warm {
+        for i in 0..3 {
+            let origin = math.from_int(172 + 12 * i);
+            for j in 0..12 {
+                let y = math.from_int(j * 2);
+                let drift = math.sin(y * 0.24 - time * 5.0 + math.from_int(i));
+                ui.circle(f, origin + 3.0 * drift, 97.0 - y, 1.6, 0xfff6db)?;
+            }
+        }
+    }
+    return ok(());
+}
+
+fn target(int cups) -> f32 {
+    return [0.44, 0.66, 0.8][cups % 3];
+}
+
+fn draw(ui.Frame f, Tray s) -> result<unit> {
+    ui.blit(f, s.shop, 0.0, 0.0, 384, 224)?;
+    cat(f, s.time, s.brewing && !s.paused || s.cups == 3)?;
+    tea(f, s.time, s.brewing || s.cups > 0)?;
+    let paper = 0xffefc6;
+    let gold = 0xffb943;
+    let pine = 0x153638;
+    ui.rect(f, 0.0, 167.0, 384, 57, pine)?;
+    ui.text(f, 16.0, 179.0, 1, "TRAY", 0x9bd3ba)?;
+    for i in 0..3 {
+        let x = math.from_int(16 + 18 * i);
+        let color = if i < s.cups { gold } else { 0x508379 };
+        ui.rounded_rect(f, x, 195.0, 14, 11, 4, color)?;
+        ui.rect(f, x, 195.0, 14, 3, color)?;
+        ui.rect(f, x + 4.0, 207.0, 6, 1, color)?;
+    }
+    ui.rect(f, 78.0, 179.0, 1, 32, 0x3e625b)?;
+    let mark = 101.0 + 255.0 * target(s.cups);
+    let cursor = 101.0 + 255.0 * s.steep;
+    ui.rounded_rect(f, 97.0, 180.0, 264, 7, 3, 0x477168)?;
+    if s.cups < 3 {
+        ui.rounded_rect(f, mark - 15.0, 178.0, 31, 11, 3, gold)?;
+        ui.rect(f, mark, 178.0, 1, 11, 0xd17837)?;
+        ui.triangle(f, p(cursor, 174.0), p(cursor + 5.0, 183.0), p(cursor - 5.0, 183.0), paper)?;
+        ui.triangle(f, p(cursor, 193.0), p(cursor + 5.0, 183.0), p(cursor - 5.0, 183.0), paper)?;
+    } else {
+        ui.rounded_rect(f, 97.0, 180.0, 264, 7, 3, gold)?;
+    }
+    if s.paused {
+        center(f, 229.0, 201.0, "TAP OR SPACE TO RESUME", 1, gold)?;
+        ui.rounded_rect(f, 126.0, 52.0, 135, 36, 8, pine)?;
+        center(f, 193.0, 63.0, "PAUSED", 2, paper)?;
+    } else {
+        center(f, 229.0, 201.0, s.message, 1, paper)?;
+    }
+    return ok(());
+}
+
+fn update(ui.Frame f, ui.Input e, Tray tray) -> result<option<Tray>> {
+    let mut s = tray;
+    if ui.pressed(e, "Escape") { return ok(none()); }
+    let tap = ui.pressed(e, "Space") || ui.gamepad_pressed(e, "South") || e.left_pressed;
+
+    // A quick trip to another tab can set both flags on the same tick.
+    // Keep the tea paused until the player deliberately starts again.
+    if s.brewing && (e.focus_lost || !e.focused) {
+        s.paused = true;
+    } else if s.paused {
+        if tap || ui.pressed(e, "P") { s.paused = false; }
+    } else if s.brewing && ui.pressed(e, "P") {
+        s.paused = true;
+    } else if e.focused && tap {
+        if !s.brewing {
+            if s.cups == 3 { s.cups = 0; }
+            s.brewing = true;
+            s.steep = 0.0;
+            s.message = "STOP IN GOLD   /   TAP OR SPACE";
+        } else {
+            s.brewing = false;
+            if math.abs(s.steep - target(s.cups)) <= 0.06 {
+                if e.audio { ui.play(e, s.chimes[s.cups])?; }
+                s.cups += 1;
+                s.message = "JUST RIGHT!   /   TAP FOR NEXT CUP";
+                if s.cups == 3 {
+                    s.message = "TEA IS SERVED   /   TAP TO REPLAY";
+                    print("Tea is served!");
+                }
+            } else if s.steep < target(s.cups) {
+                s.message = "TOO SOON   /   TAP TO TRY AGAIN";
+            } else { s.message = "TOO LATE   /   TAP TO TRY AGAIN"; }
+        }
+    } else if s.brewing && !e.focus_gained {
+        // Measure active time. Never count the time spent in another tab.
+        s.steep += clamp(e.dt, 0.0, 0.1) * 0.4;
+        if s.steep >= 1.0 {
+            s.steep = 1.0;
+            s.brewing = false;
+            s.message = "TOO LATE   /   TAP TO TRY AGAIN";
+        }
+    }
+    if e.focused && !s.paused && !e.focus_gained { s.time += e.dt; }
+    draw(f, s)?;
+    return ok(some(s));
+}
+
+fn main() -> result<unit> {
+    let mut chimes = list<ui.Sound>();
+    for pitch in ["C5", "E5", "G5"] { push(chimes, ui.note("bell", pitch, 0.38)?); }
+    let tray = Tray(shop()?, chimes, 0, 0.0, 0.0, false, false, "TAP OR SPACE TO BREW");
+    let mut window = ui.window("Tea Break", 384, 224);
+    window.scale = 3;
+    window.audio = true;
+    return ui.run(window, tray, update);
+}

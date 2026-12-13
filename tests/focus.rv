@@ -1,0 +1,20 @@
+use lantern;
+
+fn update(lantern.Frame page, lantern.Input event, int tick) -> result<option<int>> {
+    if event.focused != (tick < 2 || tick > 3) { return err("focused"); }
+    if event.focus_lost != (tick == 2 || tick == 6) { return err("focus_lost"); }
+    if event.focus_gained != (tick == 4 || tick == 6) { return err("focus_gained"); }
+    if lantern.released(event, "W") != (tick == 2) { return err("W"); }
+    if event.left_released != (tick == 2) { return err("pointer"); }
+    if event.focus_lost { print("out"); }
+    if event.focus_gained { print("in"); }
+    if event.focused { lantern.clear(page, 0x1ba99f); }
+    else { lantern.clear(page, 0x142036); }
+    if event.focus_lost { lantern.circle(page, 3.0, 4.0, 2.0, 0xf1c488)?; }
+    if event.focus_gained { lantern.circle(page, 12.0, 4.0, 2.0, 0xe7fbff)?; }
+    return ok(some(tick + 1));
+}
+
+fn main() -> result<unit> {
+    return lantern.run(lantern.window("Focus", 16, 10), 0, update);
+}

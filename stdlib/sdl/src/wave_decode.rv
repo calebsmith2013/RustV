@@ -1,0 +1,154 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// Linear PCM stays little-endian. SDL represents packed 24-bit samples
+// in the high 24 bits of a signed 32-bit word. Expand from the end so
+// a caller can use the same storage for both sides of the conversion.
+fn wave_linear(native.Buffer output, native.View src, SdlWave w) -> bool {
+    if w.bits != 24 { return native.copy(output, 0, src, 0, w.size); }
+    let mut i = w.size / 4;
+    while i > 0 {
+        i -= 1;
+        let a = native.u8(src, 3 * i);
+        let b = native.u8(src, 3 * i + 1);
+        let c = native.u8(src, 3 * i + 2);
+        let value = (a << 8) | (b << 16) | (c << 24);
+        native.put_u32(output, 4 * i, if native.little_endian() { value } else { math.swap_bytes32(value) });
+    }
+    return true;
+}
+
+// G.711 A-law and mu-law produce signed native-endian 16-bit samples.
+fn wave_law(native.Buffer output, native.View src, SdlWave w) {
+    let mut i = w.size / 2;
+    while i > 0 {
+        i -= 1;
+        let byte = native.u8(src, i);
+        let mut magnitude = 0;
+        if w.encoding == 6 {
+            let code = (byte & 127) ^ 85;
+            let shift = code >> 4;
+            let base = ((code & 15) << 4) + 8;
+            magnitude = if shift == 0 { base } else { (base + 256) << (shift - 1) };
+        } else {
+            let code = byte ^ 255;
+            magnitude = ((132 + (code & 15) * 8) << ((code >> 4) & 7)) - 132;
+        }
+        let n = math.i64_from_bits(magnitude);
+        native.put_i16(output, 2 * i, if byte >= 128 { n } else { -n });
+    }
+}
+
+fn wave_clamp(i64 sample) -> i64 {
+    return limit_sample(sample, -32768i64, 32767i64);
+}
+
+// A block contains one state per channel. Decode each channel in its
+// own pass. Even a large multichannel stream needs no heap workspace.
+fn wave_ms(native.Buffer dst, native.View src, native.View fmt, SdlWave w,
+           int start, int frame, int count) -> bool {
+    let channels = w.channels;
+    let step = channels * 2;
+    let swap = !native.little_endian();
+    let adaptive = hex"e600e600e600e600330199010002660200036602000299013301e600e600e600";
+    for c in 0..channels {
+        let coefficient = native.u8(src, start + c);
+        if coefficient >= w.coefficients { return false; }
+        let a = short_sample(fmt, 22 + coefficient * 4, swap);
+        let b = short_sample(fmt, 24 + coefficient * 4, swap);
+        let mut delta = wave16(src, start + channels + 2 * c);
+        let mut newer = short_sample(src, start + channels * 3 + 2 * c, swap);
+        let mut older = short_sample(src, start + channels * 5 + 2 * c, swap);
+        let pos = frame * step + 2 * c;
+        native.put_i16(dst, pos, older);
+        if count > 1 { native.put_i16(dst, pos + step, newer); }
+        for i in 2..count {
+            let number = (i - 2) * channels + c;
+            let packed = native.u8(src, start + channels * 7 + number / 2);
+            let code = if number % 2 == 0 { packed >> 4 } else { packed & 15 };
+            let signed = math.i64_from_bits(code ^ 8) - 8i64;
+            let predicted = (newer * a + older * b) / 256i64;
+            let next = wave_clamp(predicted + math.i64_from_bits(delta) * signed);
+            native.put_i16(dst, pos + i * step, next);
+            older = newer;
+            newer = next;
+            delta = delta * wave16(adaptive, code * 2) / 256;
+            if delta < 16 { delta = 16; }
+            if delta > 65535 { delta = 65535; }
+        }
+    }
+    return true;
+}
+
+// The table stores the 89 IMA step sizes as little-endian u16 values.
+// WAVE lays out eight nibbles per channel and starts with the low nibble.
+// The physical stride stays four bytes even if a fact count ends mid-group.
+fn wave_ima(native.Buffer dst, native.View src, SdlWave w, int start, int frame, int count) {
+    let steps = hex"0700080009000a000b000c000d000e001000110013001500170019001c001f002200250029002d00320037003c00420049005000580061006b00760082008f009d00ad00be00d100e600fd0017013301510173019801c101ee01200256029202d4021c036c03c30324048e04020583051006ab0656071208e008c309bd0ad00bff0c4c0eba0f4c110713ee1406175419dc1ba51eb6211525ca28df2c5b314b36b93bb24144487e4f71572f60ce696274ff7f";
+    let index_changes = hex"ffffffff02040608";
+    for c in 0..w.channels {
+        let at = start + 4 * c;
+        let mut sample = short_sample(src, at, !native.little_endian());
+        let mut index = native.i8(src, at + 2);
+        native.put_i16(dst, 2 * (frame * w.channels + c), sample);
+        for i in 1..count {
+            let row = (i - 1) / 8;
+            let part = (i - 1) % 8;
+            let packed = native.u8(src, at + (row + 1) * 4 * w.channels + part / 2);
+            let code = if part % 2 == 0 { packed & 15 } else { packed >> 4 };
+            index = limit_sample(index, 0i64, 88i64);
+            let step = wave16(steps, 2 * math.i64_bits(index));
+            index += native.i8(index_changes, code & 7);
+            // Keep each truncation separate, as on the original hardware.
+            let mut delta = step >> 3;
+            if (code & 4) != 0 { delta += step; }
+            if (code & 2) != 0 { delta += step >> 1; }
+            if (code & 1) != 0 { delta += step >> 2; }
+            let change = math.i64_from_bits(delta);
+            sample = wave_clamp(if code >= 8 { sample - change } else { sample + change });
+            native.put_i16(dst, 2 * ((frame + i) * w.channels + c), sample);
+        }
+    }
+}
+
+// Derive the required destination and all bounds again. A caller cannot
+// substitute a forged plan or a differently sized input after inspection.
+export fn sdl_wave_decode(native.Buffer output, SdlWaveScan scan, native.View fmt,
+                          native.View samples) -> int {
+    let w = sdl_wave_plan(scan, fmt, native.length(samples));
+    if w.error != 0 { return w.error; }
+    if native.capacity(output) != w.size { return 22; }
+    if w.frames == 0 { return 0; }
+    if w.encoding == 1 || w.encoding == 3 {
+        return if wave_linear(output, samples, w) { 0 } else { 16 };
+    }
+    if w.encoding == 6 || w.encoding == 7 {
+        wave_law(output, samples, w);
+        return 0;
+    }
+    let mut frame = 0;
+    let mut pos = 0;
+    while frame < w.frames {
+        let left = w.frames - frame;
+        let count = if w.per < left { w.per } else { left };
+        if w.encoding == 2 {
+            if !wave_ms(output, samples, fmt, w, pos, frame, count) { return 21; }
+        } else {
+            wave_ima(output, samples, w, pos, frame, count);
+        }
+        frame += count;
+        pos += w.block;
+    }
+    return 0;
+}
+
+export fn sdl_wave_unpack(native.Buffer output, native.View file, int policy, int limit) -> int {
+    let scan = wave_scan(file, policy, limit);
+    return sdl_wave_decode(output, scan, wave_part(file, scan.fmt, scan.fmt_size),
+                           wave_part(file, scan.data, scan.size));
+}

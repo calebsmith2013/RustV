@@ -1,0 +1,6 @@
+fn main() {
+    match parse_int("seven") {
+        ok(n) { print(int_text(n * n)); }
+        err(reason) { print(reason); }
+    }
+}

@@ -67,3 +67,48 @@ impl RvByteIndex for [u8] {
         u64::from(self[usize::try_from(index).expect("byte index exceeds platform size")])
     }
 }
+
+// Byte expressions use int. Widen one slot for compound arithmetic and
+// narrow only the final result, after evaluating the right side once.
+pub trait RvWriteIndex {
+    type Element;
+    fn update(&mut self, index: u64, edit: impl FnOnce(&mut Self::Element));
+}
+
+impl<T: Clone> RvWriteIndex for RvList<T> {
+    type Element = T;
+    fn update(&mut self, index: u64, edit: impl FnOnce(&mut T)) {
+        edit(self.element_mut(index));
+    }
+}
+
+impl RvWriteIndex for Arc<[u8]> {
+    type Element = u64;
+    fn update(&mut self, index: u64, edit: impl FnOnce(&mut u64)) {
+        let i = usize::try_from(index).expect("byte index exceeds platform size");
+        let mut value = u64::from(*self.get(i).expect("byte index out of bounds"));
+        edit(&mut value);
+        let next = u8::try_from(value).expect("byte value outside 0..=255");
+        if next != self[i] {
+            Arc::make_mut(self)[i] = next;
+        }
+    }
+}
+
+pub fn try_replace_byte(data: &mut Arc<[u8]>, index: u64, value: u64) -> Option<u64> {
+    let i = usize::try_from(index).ok()?;
+    let next = u8::try_from(value).ok()?;
+    let old = *data.get(i)?;
+    if old != next {
+        Arc::make_mut(data)[i] = next;
+    }
+    Some(u64::from(old))
+}
+
+pub fn try_push_codepoint(text: &mut String, value: u64) -> bool {
+    let Some(ch) = u32::try_from(value).ok().and_then(char::from_u32) else {
+        return false;
+    };
+    text.push(ch);
+    true
+}

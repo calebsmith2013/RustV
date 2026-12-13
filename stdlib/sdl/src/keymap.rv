@@ -1,0 +1,113 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+
+// SDL3 uses the low 16 bits for a physical scancode. Modifier masks are
+// Uint16. The portable fallback is an ANSI keyboard. Custom layouts keep
+// their scancode tables and Unicode strings in the platform layer.
+copy struct SdlKeyStroke(int code, int modifiers);
+
+// Only Shift, Alt, Level 5, Caps and Mode take part in a keymap lookup.
+// Treat the two sides of Shift or Alt identically for the lookup only.
+export fn sdl_key_normalize(int modifiers) -> int {
+    let mut mask = modifiers & 0x6307;
+    if (mask & 0x0003) != 0 { mask = mask | 0x0003; }
+    if (mask & 0x0300) != 0 { mask = mask | 0x0300; }
+    return mask;
+}
+
+// Put the exact match first. Level 5, Mode + Shift, Mode, Shift and the
+// plain key follow, trying Caps first when it was held. At most 11 masks.
+export fn sdl_key_candidates(native.Buffer out, int modifiers) -> int {
+    if native.capacity(out) < 22 { return 0; }
+    let mask = sdl_key_normalize(modifiers);
+    native.put_u16(out, 0, mask);
+    if mask == 0 { return 1; }
+    let mut caps = mask & 0x2000;
+    let levels = if caps == 0 { 1 } else { 2 };
+    let mut count = 1;
+    for pass in 0..levels {
+        for slot in 0..5 {
+            let layer = if slot == 0 { 4 } else if slot == 1 { 0x4003 }
+                else if slot == 2 { 0x4000 } else if slot == 3 { 3 } else { 0 };
+            let test = layer | caps;
+            if (mask & layer) == layer && (layer == 0 || test != mask) {
+                native.put_u16(out, count * 2, test);
+                count += 1;
+            }
+        }
+        caps = 0;
+    }
+    return count;
+}
+
+// The USB positions from 1 through slash include Return, Escape, Backspace,
+// Tab, Space and the non-US hash. Hash has two possible positions.
+fn key_symbols(bool shifted) -> native.View {
+    if shifted { return hex"21402324255e262a28290d1b0809205f2b7b7d7c233a227e3c3e3f"; }
+    return hex"313233343536373839300d1b0809202d3d5b5d5c233b27602c2e2f";
+}
+
+fn key_encoded(int code) -> bool {
+    return (code >= 57 && code <= 99) || (code >= 101 && code <= 129) ||
+        (code >= 133 && code <= 134) || (code >= 153 && code <= 164) ||
+        (code >= 176 && code <= 221) || (code >= 224 && code <= 231) ||
+        (code >= 257 && code <= 290);
+}
+
+export fn sdl_key_default(int code, int modifiers, bool apple) -> int {
+    if code < 4 { return 0; }
+    if code < 57 {
+        if (modifiers & 0x4000) != 0 { return 0; }
+        let mut shift = (modifiers & 3) != 0;
+        if code < 30 {
+            if (modifiers & 0x2000) != 0 { shift = apple || !shift; }
+            return (if shift { 65 } else { 97 }) + (code - 4);
+        }
+        return native.u8(key_symbols(shift), code - 30);
+    }
+    if code == 76 { return 127; }
+    return if key_encoded(code) { 0x40000000 | code } else { 0 };
+}
+
+export fn sdl_key_reverse(int key) -> SdlKeyStroke {
+    if (key & 0x20000000) != 0 {
+        if key == 0x20000001 { return SdlKeyStroke(43, 0); }
+        if key == 0x20000003 || key == 0x20000007 { return SdlKeyStroke(101, 0); }
+        if key == 0x20000004 { return SdlKeyStroke(227, 0); }
+        if key == 0x20000005 { return SdlKeyStroke(231, 0); }
+        return SdlKeyStroke(0, 0);
+    }
+    if (key & 0x40000000) != 0 { return SdlKeyStroke(key & 0xbfffffff, 0); }
+    if key >= 97 && key <= 122 { return SdlKeyStroke(key - 93, 0); }
+    if key >= 65 && key <= 90 { return SdlKeyStroke(key - 61, 3); }
+    if key == 127 { return SdlKeyStroke(76, 0); }
+    if key != 0 && key < 127 {
+        for pass in 0..2 {
+            let symbols = key_symbols(pass != 0);
+            for i in 0..native.length(symbols) {
+                if native.u8(symbols, i) == key { return SdlKeyStroke(30 + i, pass * 3); }
+            }
+        }
+    }
+    return SdlKeyStroke(0, 0);
+}
+
+// SDL_GetKeyFromName accepts one UTF-8 character or a named key. Retain
+// SDL's length-based behavior for legacy byte strings. A zero result asks
+// the host to search the extended and mutable platform name tables.
+export fn sdl_key_character(native.View name) -> int {
+    let head = native.u8(name, 0);
+    let n = native.length(name);
+    if head < 0xc0 { return if n == 1 { head } else { 0 }; }
+    let width = if head >= 0xf0 { 4 } else if head >= 0xe0 { 3 } else { 2 };
+    if n != width { return 0; }
+    let mut key = head & (0x7f >> width);
+    for i in 1..width {
+        key = (key << 6) | (native.u8(name, i) & 63);
+    }
+    return key;
+}

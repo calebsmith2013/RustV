@@ -1,0 +1,35 @@
+// The desktop SDK and the editor must agree on size, wrapping and pixels.
+use lantern;
+use std math;
+
+fn main() -> result<unit> {
+    let page = lantern.frame(340, 235)?;
+    lantern.gradient(page, 0.0, 0.0, 340, 235, 0x231b47, 0x833753)?;
+    let faces = ["pixel", "ui", "readable", "comfortable"];
+    let align = ["left", "center", "right"];
+    for i in 0..4 {
+        let mut style = lantern.typeface(faces[i], 1);
+        style.width = 104;
+        style.shadow = some(0x16273a);
+        style.letter_spacing = i;
+        style.line_spacing = 2;
+        for j in 0..3 {
+            style.align = align[j];
+            let words = if j == 1 { "GO  • ✓ ◻\n    snow 雪" } else { "One two-three four" };
+            let box = lantern.measure_label(words, style)?;
+            if box.x > 104.0 || box.y <= 0.0 { return err("box"); }
+            let x = math.from_int(j * 115) - 0.5;
+            let y = math.from_int(i * 49) + 0.5;
+            lantern.label(page, x, y, words, 0xffeec0, style)?;
+            print(text_join([int_text(math.saturating_int(box.x)), int_text(math.saturating_int(box.y))], " "));
+        }
+    }
+    let size = lantern.measure("RustV", 2)?;
+    let mut plain = lantern.typeface("pixel", 2);
+    let label = lantern.measure_label("RustV", plain)?;
+    if label.x != size.x || label.y != size.y { return err("default size"); }
+    lantern.text(page, 140.0, 210.0, 2, "RustV", 0x92e6ff)?;
+    plain.font = "unknown";
+    if let ok(other) = lantern.measure_label("!", plain) { return err("bad font"); }
+    return ok(());
+}

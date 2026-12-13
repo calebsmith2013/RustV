@@ -1,0 +1,27 @@
+{
+    "version": 1,
+    "width": 384,
+    "height": 224,
+    "frames": [
+        {"ticks": 8, "dt": 0.05},
+        {"pressed": ["Space"], "dt": 0.05},
+        {"ticks": 10, "dt": 0.05},
+        {"ticks": 12, "focused": false, "dt": 0.05},
+        {"ticks": 5, "dt": 0.05},
+        {"leftPressed": true, "leftReleased": true, "dt": 0.05},
+        {"ticks": 12, "dt": 0.05},
+        {"pressed": ["Space"], "dt": 0.05},
+        {"ticks": 9, "dt": 0.05},
+        {"leftPressed": true, "leftReleased": true, "dt": 0.05},
+        {"ticks": 13, "dt": 0.05},
+        {"focusLost": true, "focusGained": true, "ticks": 9, "dt": 0.05},
+        {"pressed": ["Space"], "dt": 0.05},
+        {"ticks": 20, "dt": 0.05},
+        {"pad": {"pressed": ["South"]}, "dt": 0.05},
+        {"ticks": 9, "dt": 0.05},
+        {"pad": {"pressed": ["South"]}, "dt": 0.05},
+        {"ticks": 40, "dt": 0.05},
+        {"pressed": ["Space"], "dt": 0.05},
+        {"ticks": 12, "dt": 0.05}
+    ]
+}

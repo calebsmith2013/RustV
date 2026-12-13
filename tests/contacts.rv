@@ -1,0 +1,63 @@
+use lantern;
+
+fn update(lantern.Frame page, lantern.Input event, int tick) -> result<option<int>> {
+    let points = lantern.contacts(event);
+    let gesture = lantern.gesture(event);
+    if tick == 0 || tick == 10 {
+        if list_len(points) != 0 { return err("contact survived release"); }
+    } else if tick <= 3 {
+        let mouse = points[0];
+        if list_len(points) != 1 || mouse.kind != "mouse" || mouse.id != 0 { return err("mouse"); }
+        if tick == 1 && (!mouse.pressed || !mouse.down || mouse.pressure != 0.5) { return err("press"); }
+        if tick == 2 && (gesture.dx != 2.0 || gesture.dy != -4.0) { return err("drag"); }
+        if tick == 3 && (!mouse.released || mouse.down) { return err("release"); }
+    } else if tick == 4 || tick == 5 {
+        if gesture.count != 2 || list_len(points) != 2 || points[1].kind != "touch" { return err("extra pointer"); }
+        if points[1].pressed != (tick == 4) || points[1].pressure != 0.25 { return err("hold"); }
+    } else if tick == 6 {
+        if gesture.x != 34.0 || gesture.y != 23.0 || gesture.dx != 2.0 || gesture.dy != -1.0 {
+            return err("centroid");
+        }
+        if gesture.zoom != 2.0 || gesture.rotation < 1.57079 || gesture.rotation > 1.57080 {
+            return err("pinch or turn");
+        }
+        let origin = lantern.Vec2(0.0, 0.0);
+        let view = lantern.Camera2(origin, origin, 1.0, 0.0);
+        let moved = lantern.gesture_camera(view, gesture, 0.5, 3.0);
+        let anchor = lantern.world_to_screen(moved, lantern.Vec2(32.0, 24.0));
+        let right = lantern.world_to_screen(moved, lantern.Vec2(38.0, 24.0));
+        if lantern.distance(anchor, lantern.Vec2(34.0, 23.0)) > 0.0001 ||
+           lantern.distance(right, lantern.Vec2(34.0, 35.0)) > 0.0001 ||
+           lantern.gesture_camera(view, gesture, 0.5, 1.5).zoom != 1.5 ||
+           lantern.gesture_camera(view, gesture, 0.5, 0.25) != view {
+            return err("gesture pivot");
+        }
+        print("pinch");
+    } else if tick == 7 || tick == 8 {
+        let pen = points[list_len(points) - 1];
+        if pen.kind != "pen" || pen.id != 3 || !pen.eraser || !pen.barrel || pen.pressure != 0.75 {
+            return err("tip");
+        }
+        if pen.tilt_x != -23.0 || pen.tilt_y != 54.0 || pen.pressed != (tick == 7) {
+            return err("tilt");
+        }
+        if gesture.count != 2 || gesture.zoom != 1.0 || gesture.dx != 0.0 { return err("no jump"); }
+        if tick == 8 && (points[0].dx != 0.0 || list_len(points) != 2) { return err("repeated row"); }
+    } else if tick == 9 {
+        if gesture.count != 0 || !points[0].canceled || points[1].canceled { return err("cancel"); }
+        print("cancel");
+    } else if tick == 11 {
+        if !points[0].released || !points[0].pressed || points[0].down { return err("quick tap"); }
+        print("tap");
+    }
+    lantern.clear(page, 0x0b1025);
+    for point in points {
+        let ink = if point.down { 0xffae80 } else { 0xaadcea };
+        lantern.rect(page, point.x, point.y, point.id + 1, 4, ink)?;
+    }
+    return ok(some(tick + 1));
+}
+
+fn main() -> result<unit> {
+    return lantern.run(lantern.window("Contact test", 64, 48), 0, update);
+}

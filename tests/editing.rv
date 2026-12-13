@@ -1,0 +1,41 @@
+use std editing as ed;
+
+fn shift(ed.Line line, ed.Motion direction) -> ed.Line {
+    return ed.navigate(line, direction, true);
+}
+
+fn main() -> result<unit> {
+    let sample = "a雪☀️b";
+    let full = ed.select(sample, ~0, 0);
+    if full.anchor != 5 || ed.selected(full) != sample { return err("backward selection"); }
+    let range = ed.ordered(ed.select(sample, 4, 1));
+    if range.anchor != 1 || range.caret != 4 || ed.selected(range) != "雪☀️" { return err("ordered"); }
+    let paste = ed.insert(range, "🌙\r\n✨\tmore", 4);
+    if paste.value != "a🌙✨b" || paste.anchor != 3 || paste.caret != 3 { return err("bounded paste"); }
+    let collapsed = ed.navigate(range, ed.Motion::Right, false);
+    if collapsed.caret != 4 || collapsed.anchor != 4 { return err("collapse"); }
+    let left = shift(collapsed, ed.Motion::Left);
+    if ed.selected(left) != "️" { return err("scalar indices"); }
+    let empty = ed.insert(range, "\t\r\n", 12);
+    if ed.selected(empty) != "雪☀️" { return err("empty commit"); }
+    let protected = ed.insert(range, "z", 2);
+    if protected.value != sample { return err("preserve suffix"); }
+    if ed.erase(range, false, true).value != "ab" { return err("selection deletion"); }
+    let line = ed.Line("ab  雪　x.y", 0, 0);
+    let word = ed.navigate(line, ed.Motion::WordRight, false);
+    if word.caret != 4 || ed.word_boundary(line.value, 5, false) != 6 { return err("next word"); }
+    let next = ed.erase(word, false, true);
+    if next.value != "ab  x.y" { return err("erase word"); }
+    let start = ed.navigate(next, ed.Motion::Start, false);
+    let end = ed.navigate(start, ed.Motion::End, true);
+    if ed.selected(end) != next.value || ed.erase(start, true, false).value != next.value {
+        return err("start or end");
+    }
+    let prev = ed.navigate(end, ed.Motion::WordLeft, false);
+    if prev.caret != 4 || ed.erase(prev, true, true).value != "x.y" { return err("previous word"); }
+    let invalid = ed.Line("🍂", 999, 888);
+    if ed.erase(invalid, true, false).value != "" || ed.selected(invalid) != "" {
+        return err("stale offsets");
+    }
+    return ok(());
+}

@@ -1,0 +1,58 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+
+// When numeric keypad keys are hidden, SDL exposes the equivalent character
+// or navigation key. Keep unrelated custom keycodes exactly as supplied.
+export fn sdl_key_numpad(int key, bool numlock) -> int {
+    if key < 0x40000054 || key > 0x400000d7 { return key; }
+    let code = key - 0x40000000;
+    if code <= 88 { return native.u8(hex"2f2a2d2b0d", code - 84); }
+    if code <= 98 {
+        if numlock { return native.u8(b"1234567890", code - 89); }
+        // End, Down, PageDown, Left, Clear, Right, Home, Up, PageUp, Insert.
+        return 0x40000000 | native.u8(hex"4d514e509c4f4a524b49", code - 89);
+    }
+    if code == 99 { return if numlock { 46 } else { 127 }; }
+    if code == 103 || code == 134 { return 61; }
+    if code == 133 { return 44; }
+    if code >= 182 && code <= 193 { return native.u8(hex"28297b7d0908616263646566", code - 182); }
+    if code >= 196 && code <= 199 { return native.u8(b"%<>&", code - 196); }
+    if code >= 203 && code <= 207 { return native.u8(b":# @!", code - 203); }
+    if code == 215 { return 177; }
+    return key;
+}
+
+// Key events normally report an unmodified key. French number rows need
+// Shift for the number positions when that SDL option is enabled.
+export fn sdl_key_event_modifiers(int code, bool french_numbers) -> int {
+    return if french_numbers && code >= 30 && code <= 39 { 3 } else { 0 };
+}
+
+// A repeat comes from a source already holding the key. A second physical
+// source can join the held set without generating a duplicate event.
+copy struct SdlKeyChange(int sources, bool repeat, bool send);
+export fn sdl_key_transition(int sources, int source, bool held, bool down) -> SdlKeyChange {
+    if !down { return SdlKeyChange(0, false, held); }
+    return SdlKeyChange(sources | source, held, !held || (sources & source) != 0);
+}
+
+export fn sdl_key_state(int modifiers, int key, bool down) -> int {
+    if down {
+        if key == 0x40000053 { return modifiers ^ 0x1000; }
+        if key == 0x40000039 { return modifiers ^ 0x2000; }
+        if key == 0x40000047 { return modifiers ^ 0x8000; }
+    }
+    let mut bit = 0;
+    if key >= 0x400000e0 && key <= 0x400000e7 {
+        // Left then right Ctrl, Shift, Alt and GUI.
+        let index = key - 0x400000e0;
+        bit = 1 << native.u8(hex"0600080a0701090b", index);
+    } else if key == 0x40000101 {
+        bit = 0x4000;
+    }
+    return if down { modifiers | bit } else { modifiers & (0xffff ^ bit) };
+}

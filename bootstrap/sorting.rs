@@ -1,4 +1,10 @@
 impl<T: Clone + Ord> RvList<T> {
+    pub fn sort_unstable(&mut self) {
+        if self.0.len() > 1 {
+            Arc::make_mut(&mut self.0).sort_unstable();
+        }
+    }
+
     pub fn sort(&mut self) {
         if self.0.len() > 1 {
             Arc::make_mut(&mut self.0).sort();
@@ -50,4 +56,42 @@ pub async fn rv_sort_keys_limit<T: Clone, K: Ord, F: Future<Output = K>>(
         .map(|(_, index)| list.0[index].clone())
         .collect();
     RvList::from_vec(items)
+}
+
+/// Stable bottom-up merge sort. Evaluate the RustV callback in order, without
+/// blocking the executor or requiring a nested runtime. Reorder only indices
+/// until the last pass so large items stay in the source list.
+pub async fn rv_sort_with<T: Clone, F: Future<Output = bool>>(
+    values: RvList<T>,
+    before: impl Fn(T, T) -> F,
+) -> RvList<T> {
+    let n = values.len();
+    if n < 2 {
+        return values;
+    }
+    let mut indices = (0..n).collect::<Vec<_>>();
+    let mut merged = Vec::with_capacity(n);
+    let mut width = 1usize;
+    while width < n {
+        merged.clear();
+        for run in indices.chunks(width.saturating_mul(2)) {
+            let (left, right) = run.split_at(width.min(run.len()));
+            let (mut i, mut j) = (0, 0);
+            while i < left.len() && j < right.len() {
+                let (a, b) = (left[i], right[j]);
+                if before(values.0[b].clone(), values.0[a].clone()).await {
+                    merged.push(b);
+                    j += 1;
+                } else {
+                    merged.push(a);
+                    i += 1;
+                }
+            }
+            merged.extend_from_slice(&left[i..]);
+            merged.extend_from_slice(&right[j..]);
+        }
+        std::mem::swap(&mut indices, &mut merged);
+        width = width.saturating_mul(2);
+    }
+    RvList::new(indices.into_iter().map(|i| values.0[i].clone()).collect())
 }

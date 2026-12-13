@@ -1,0 +1,110 @@
+use std cli;
+use std encoding;
+use std qr;
+use std raster;
+
+fn check_symbols() -> result<unit> {
+    let basic = qr.encode(b"RustV", "M")?;
+    if qr.version(basic) != 1 || qr.size(basic) != 21 || qr.level(basic) != "medium" {
+        return err("QR geometry");
+    }
+    if qr.dark(basic, 0, 0) != some(true) || qr.dark(basic, 1, 1) != some(false)
+        || qr.dark(basic, 20, ~0) != none() || qr.dark(basic, 21, 0) != none() {
+        return err("finder pattern");
+    }
+    if let ok(code) = qr.encode(b"RustV", "z") { return err("invalid correction level"); }
+    if let ok(pic) = qr.image(basic, 0, 0, false) { return err("zero scale"); }
+    if let ok(pic) = qr.image(basic, ~0, 2, false) { return err("margin overflow"); }
+    if let ok(pic) = qr.image(basic, 2, ~0, false) { return err("scale overflow"); }
+    if let ok(text) = qr.unicode(basic, 99999, false) { return err("large terminal output"); }
+    if let ok(text) = qr.svg(basic, ~0, false) { return err("SVG overflow"); }
+
+    let message = "RustV / Καλημέρα / 世界";
+    for level in ["Low", "m", "quartile", "H"] {
+        let code = qr.encode(encoding.bytes(message), level)?;
+        let svg = qr.svg(code, 4, false)?;
+        let decoded = raster.decode_svg(encoding.bytes(svg))?;
+        let source = qr.image(code, 4, 8, false)?;
+        if image_width(decoded) != (qr.size(code) + 8) * 8 ||
+            image_bytes(source) != image_bytes(decoded) { return err("SVG rendering"); }
+        let found = qr.read(decoded)?;
+        if list_len(found) != 1 || found[0] != message { return err("UTF-8 payload"); }
+        let reverse = qr.image(code, 4, 8, true)?;
+        if image_bytes(raster.invert(reverse)?) != image_bytes(source) { return err("inversion"); }
+    }
+    let raw = hex"0001027f80feff";
+    let opaque = qr.image(qr.encode(raw, "h")?, 4, 6, false)?;
+    let bytes = qr.read_bytes(opaque)?;
+    if list_len(bytes) != 1 || bytes[0] != raw { return err("binary payload"); }
+    if let ok(content) = qr.read(opaque) { return err("non UTF-8 text"); }
+    return ok(());
+}
+
+fn check_rasters() -> result<unit> {
+    let rgba = hex"ff0000ff00aaff8000000000ffeeddff";
+    let source = image_rgba(2, 2, rgba)?;
+    for suffix in ["png", "tga", "tiff", "qoi", "bmp"] {
+        let saved = raster.encode(source, suffix)?;
+        if image_bytes(raster.decode_as(saved, suffix)?) != rgba { return err(suffix); }
+    }
+    let png = raster.encode(source, "PNG")?;
+    if image_bytes(raster.decode(png)?) != rgba { return err("format guess"); }
+    let part = raster.crop(source, 1, 0, 1, 2)?;
+    if image_width(part) != 1 || image_bytes(part) != hex"00aaff80ffeeddff" { return err("crop"); }
+    let rotated = raster.rotate(part, 90)?;
+    if image_height(rotated) != 1 || image_bytes(rotated) != hex"ffeeddff00aaff80" {
+        return err("rotation");
+    }
+    if image_bytes(raster.rotate(rotated, 270)?) != image_bytes(part)
+        || image_bytes(raster.rotate(source, 180)?) != image_bytes(raster.flip(raster.flip(source, false)?, true)?) {
+        return err("orientation");
+    }
+    let large = raster.resize(source, 6, 4, "nearest")?;
+    let reduced = raster.thumbnail(large, 3, 5)?;
+    if image_width(reduced) != 3 || image_height(reduced) != 2 ||
+        image_pixel(large, 5, 0) != 0x00aaff80 { return err("resize"); }
+    for method in ["triangle", "catmull-rom", "gaussian", "lanczos3"] {
+        if image_width(raster.resize(source, 7, 6, method)?) != 7 { return err(method); }
+    }
+    if list_len(qr.read(source)?) != 0 || image_bytes(source) != rgba { return err("original pixels"); }
+    if let ok(value) = raster.resize(source, ~0, 2, "nearest") { return err("width limit"); }
+    if let ok(value) = raster.resize(source, 16384, 16384, "nearest") { return err("area limit"); }
+    if let ok(value) = raster.resize(source, 2, 2, "other") { return err("filter"); }
+    if let ok(value) = raster.rotate(source, 91) { return err("angle"); }
+    if let ok(value) = raster.crop(source, 1, 1, 2, 1) { return err("overflowing crop"); }
+    if let ok(value) = raster.crop(source, ~0, 0, 1, 1) { return err("coordinate overflow"); }
+    if let ok(value) = raster.decode(hex"f00f") { return err("bad magic"); }
+    if let ok(value) = raster.decode_as(hex"00", "png") { return err("bad PNG"); }
+    if let ok(value) = raster.encode(source, "not-a-format") { return err("unknown encoder"); }
+    if let ok(value) = raster.decode_svg(hex"1f8b00") { return err("bad gzip"); }
+    let large_svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"25000\" height=\"1\"/>";
+    if let ok(value) = raster.decode_svg(large_svg) { return err("SVG width"); }
+    let alpha = b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2\" height=\"1\"><rect width=\"1\" height=\"1\" fill=\"red\" opacity=\"0.5\"/></svg>";
+    let faded = raster.decode_svg(alpha)?;
+    if image_pixel(faded, 0, 0) != 0xff000080 || image_pixel(faded, 1, 0) != 0 { return err("straight alpha"); }
+    return ok(());
+}
+
+fn check_range() -> result<unit> {
+    let value = cli.number("jobs", "j", "N", "Jobs");
+    let allowed = cli.range(value, 2, 4);
+    let cmd = cli.command("pool", "", "", [allowed]);
+    let ok(low) = cli.parse(cmd, [path("-j2")]) else { return err("lower bound"); };
+    let ok(high) = cli.parse(cmd, [path("-j4")]) else { return err("upper bound"); };
+    if cli.get_int(low, "jobs") != some(2) || cli.get_int(high, "jobs") != some(4) { return err("bound parsing"); }
+    if let ok(opts) = cli.parse(cmd, [path("-j1")]) { return err("below range"); }
+    if let ok(opts) = cli.parse(cmd, [path("-j5")]) { return err("above range"); }
+    for invalid in [cli.default_value(allowed, "5"), cli.range(value, 4, 2),
+                    cli.nonzero(cli.range(value, 0, 0)), cli.range(cli.flag("a", "", ""), 0, 5)] {
+        if let ok(opts) = cli.parse(cli.command("app", "", "", [invalid]), []) {
+            return err("invalid argument spec");
+        }
+    }
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    check_symbols()?;
+    check_rasters()?;
+    return check_range();
+}

@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std history as h;
+use lantern as art;
+
+fn brighten(int n) -> int { n + 1 }
+fn reject(int n) -> result<int, int> { err(n + 10) }
+fn advance<T>(h.Timeline<T> line, fn(T) -> T next) -> h.Timeline<T> {
+    h.edit(line, next)
+}
+
+fn main() -> result<unit> {
+    let empty: h.Timeline<text> = h.start("one", 2);
+    if h.can_undo(empty) || h.can_redo(empty) || h.undo(empty) != empty ||
+        h.redo(empty) != empty { return err("empty history"); }
+    let two = h.record(empty, "two");
+    let three = h.record(two, "three");
+    let four = h.record(three, "four");
+    let back = h.undo(h.undo(four));
+    if h.can_undo(back) || !h.can_redo(back) || back.current != "two" ||
+        back.future != ["four", "three"] || h.redo(h.redo(back)) != four ||
+        four.past != ["two", "three"] || empty.current != "one" {
+        return err("bounded undo and redo");
+    }
+    if h.record_if_changed(back, "two") != back || h.can_redo(h.record(back, "two")) ||
+        h.record_if_changed(back, "next") != h.Timeline(["two"], "next", list<text>(), 2) ||
+        h.clear(h.redo(back)) != h.start("three", 2) { return err("branching"); }
+    if h.record(h.start(2, 0), 3) != h.start(3, 0) { return err("disabled history"); }
+    let line = h.start(7, 18446744073709551615);
+    let step = advance(line, brighten);
+    let ready = h.try_edit(step, |n| -> result<int> { ok(n * 2) })?;
+    if ready.current != 16 || h.undo(ready) != h.Timeline([7], 8, [16], line.limit) ||
+        h.try_edit(step, reject) != err(18) { return err("callbacks"); }
+    let cells = h.start([1, 2], 1);
+    let mut edited = h.edit(cells, |old| {
+        let mut next = old;
+        next[0] = 3;
+        next
+    });
+    edited.current[1] = 4;
+    if cells.current != [1, 2] || h.undo(edited).current != cells.current ||
+        h.redo(h.undo(edited)).current != [3, 4] { return err("list snapshots"); }
+    let p = art.Vec2(3.0, 4.0);
+    let scene: h.Timeline<art.Vec2> = h.start(p, 4);
+    let moved = h.edit(scene, |point| art.Vec2::{x: point.x + 3.0, ..point});
+    let h.Timeline::{current, ..} = h.undo(moved);
+    if current.x != 3.0 || moved.current.x != 6.0 { return err("record snapshots"); }
+    print(f"{back.current} {ready.current}");
+    ok(())
+}

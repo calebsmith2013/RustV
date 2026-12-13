@@ -1,0 +1,13 @@
+struct Meter(text unit, int level);
+
+fn display(Meter m) -> text {
+    return text_join([int_text(m.level), m.unit], " ");
+}
+
+fn main() {
+    let start = Meter("km", 3);
+    let mut end = start;
+    end.level += 2;
+    print(display(start));
+    print(display(end));
+}

@@ -1,0 +1,70 @@
+use std sdl;
+use std math;
+
+fn main() -> result<unit> {
+    let early: sdl.DateTime = sdl.utc(-1i64);
+    let info: sdl.DayInfo = sdl.day_info(early)?;
+    if early.year != 1969i64 || early.month != 12 || early.day != 31 ||
+       early.hour != 23 || early.minute != 59 || early.second != 59 ||
+       early.nanosecond != 999999999 || info.days_since_epoch != -1i64 ||
+       info.weekday != 3 || info.day_of_year != 364 || info.days_in_month != 31 {
+        return err("before the epoch");
+    }
+    let mut dawn = sdl.date(1970i64, 1, 1)?;
+    let midnight = dawn;
+    dawn.hour = 5;
+    dawn.minute = 45;
+    dawn.utc_offset = 20700i64;
+    if sdl.timestamp(dawn)? != 0i64 || midnight != sdl.utc(0i64) { return err("UTC offset"); }
+    dawn.hour = 0;
+    dawn.minute = 0;
+    dawn.utc_offset = -18000i64;
+    if sdl.timestamp(dawn)? != 18000000000000i64 { return err("west of UTC"); }
+    let mut leap = sdl.date(2000i64, 2, 29)?;
+    let feb = sdl.day_info(leap)?;
+    if feb.days_in_month != 29 || feb.day_of_year != 59 || feb.weekday != 2 { return err("leap"); }
+    leap.hour = 23;
+    leap.minute = 59;
+    leap.second = 60;
+    if sdl.utc(sdl.timestamp(leap)?) != sdl.date(2000i64, 3, 1)? { return err("leap second"); }
+    let min = math.i64_from_bits(0x8000000000000000);
+    let max = 9223372036854775807i64;
+    for value in [min, min + 1i64, -1000000001i64, -100i64, -1i64, 0i64, 1i64, max - 1i64, max] {
+        if sdl.timestamp(sdl.utc(value))? != value { return err("nanoseconds"); }
+        if sdl.from_filetime(sdl.to_filetime(value)) != value / 100i64 * 100i64 { return err("filetime"); }
+    }
+    if sdl.to_filetime(0i64) != 116444736000000000 ||
+       sdl.from_filetime(0) != -9223372036854775800i64 ||
+       sdl.from_filetime(0xffffffffffffffff) != 9223372036854775800i64 {
+        return err("filetime range");
+    }
+    let mut invalid = sdl.utc(min);
+    invalid.nanosecond -= 1;
+    if let ok(n) = sdl.timestamp(invalid) { return err("underflow"); }
+    invalid = sdl.utc(max);
+    invalid.nanosecond += 1;
+    if let ok(n) = sdl.timestamp(invalid) { return err("overflow"); }
+    if let ok(day) = sdl.date(1900i64, 2, 29) { return err("1900"); }
+    if let ok(day) = sdl.date(2000i64, 0xffffffffffffffff, 3) { return err("month"); }
+    invalid.day = 0;
+    if let ok(index) = sdl.day_info(invalid) { return err("day"); }
+    invalid = midnight;
+    invalid.nanosecond = 1000000000;
+    if let ok(n) = sdl.timestamp(invalid) { return err("fraction"); }
+    invalid = midnight;
+    invalid.utc_offset = max;
+    if let ok(n) = sdl.timestamp(invalid) { return err("timezone"); }
+    invalid = midnight;
+    invalid.hour = 0xffffffffffffffff;
+    if let ok(n) = sdl.timestamp(invalid) { return err("hour"); }
+    if sdl.ticks_ns(10, 11, 3)? != 333333333 || sdl.ticks_ms(0, 1201, 48000)? != 25 ||
+       sdl.ticks_ns(0xfffffffffffffffe, 1, 1000000000)? != 3 ||
+       sdl.ticks_ns(1, 0, 1000000000)? != 0xffffffffffffffff ||
+       sdl.ticks_ms(0, 0xffffffffffffffff, 1000)? != 0xffffffffffffffff {
+        return err("elapsed ticks");
+    }
+    if let ok(ms) = sdl.ticks_ms(0, 10, 0) { return err("zero frequency"); }
+    if let ok(ns) = sdl.ticks_ns(0, 10, 0x100000000) { return err("large frequency"); }
+    print("Dates, signed timestamps, file times and counter rollover passed");
+    return ok(());
+}

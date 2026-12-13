@@ -1,0 +1,221 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// From SDL_audioresample.c. The input cursor counts 32.32 frames. The
+// fractional part survives stream reads, including reads that consume
+// zero whole input frames. Negative positions address the previous frame.
+copy struct SdlResampled(i64 frames, i64 offset);
+
+export fn sdl_resample_rate(int from, int to) -> i64 {
+    if from == 0 || from > 2147483647 || to == 0 || to > 2147483647 { return 0i64; }
+    return math.i64_from_bits((((from << 32) - 1) / to) + 1);
+}
+
+export fn sdl_resample_input(i64 frames, i64 rate, i64 offset) -> i64 {
+    if rate <= 0i64 || frames < 0i64 { return 0i64; }
+    let max = 9223372036854775807i64;
+    // SDL saturates at the product, even when the later adjustment would
+    // bring the total back into range.
+    if frames > max / rate { return 2147483647i64; }
+    let shift = option_unwrap_or(math.add_i64(4294967296i64 - rate, offset), max);
+    let total = option_unwrap_or(math.add_i64(frames * rate, shift), max);
+    return if total > 0i64 { total / 4294967296i64 } else { 0i64 };
+}
+
+export fn sdl_resample_output(i64 frames, i64 rate, i64 offset) -> SdlResampled {
+    if rate <= 0i64 { return SdlResampled(0i64, offset); }
+    let max = 9223372036854775807i64;
+    // An unflushed short track can have fewer frames than its padding.
+    let mut span = max;
+    if frames <= 2147483647i64 {
+        let source = option_unwrap_or(math.mul_i64(frames, 4294967296i64), -max);
+        span = option_unwrap_or(math.sub_i64(source, offset), if offset > 0i64 { -max } else { max });
+    }
+    if span <= 0i64 {
+        return SdlResampled(0i64, option_unwrap_or(math.sub_i64(0i64, span), max));
+    }
+    // Ceiling division, without overflowing when the rounded product
+    // exceeds INT64_MAX.
+    let count = 1i64 + (span - 1i64) / rate;
+    let remainder = span % rate;
+    return SdlResampled(count, if remainder == 0i64 { 0i64 } else { rate - remainder });
+}
+
+// Modified Bessel function of order zero, limited to [0, beta].
+fn bessel_zero(f32 value) -> f32 {
+    let x = value * (value * 0.25);
+    let mut sum = 0.0;
+    let mut i = 1.0;
+    let mut term = 1.0;
+    while term >= sum * 0.00000011920928955078125 {
+        sum = sum + term;
+        term = term * (x / (i * i));
+        i = i + 1.0;
+    }
+    return sum;
+}
+
+fn sinc_point(int n, int length, f32 beta, f32 normal) -> f32 {
+    if n == 0 { return 1.0; }
+    let square = math.from_int(length * length);
+    let radius = sqrt((square - math.from_int(n * n)) / square);
+    let window = bessel_zero(beta * radius) / normal;
+    let value = math.sin(math.from_int(n % 24) * (math.pi() / 24.0)) / math.pi();
+    let sine = if (n / 24) % 2 == 0 { value } else { -value };
+    return window * ((sine * 24.0) / math.from_int(n));
+}
+
+fn cubic(native.Buffer out, int at, f32 a, f32 b, f32 c, f32 d) {
+    native.put_f32(out, at, a);
+    native.put_f32(out, at + 4, -5.5 * a + 9.0 * b - 4.5 * c + d);
+    native.put_f32(out, at + 8, 9.0 * a - 22.5 * b + 18.0 * c - 4.5 * d);
+    native.put_f32(out, at + 12, -4.5 * a + 13.5 * b - 13.5 * c + 4.5 * d);
+}
+
+// Eight phases, each with 10 or 12 taps. Evaluate a Kaiser-windowed sinc
+// at three times the resolution and fit a cubic to each interval. The
+// opposite wing uses the same coefficients in reverse sample order.
+export fn sdl_resample_filter(native.Buffer table, int wing) -> bool {
+    if wing != 5 && wing != 6 { return false; }
+    if native.capacity(table) != 256 * wing { return false; }
+    let length = wing * 24;
+    let beta = 0.1102 * (80.0 - 8.7);
+    let normal = bessel_zero(beta);
+    let mut previous = 1.0;
+    for j in 0..wing {
+        for phase in 0..8 {
+            let base = (j * 8 + phase) * 3;
+            let b = sinc_point(base + 1, length, beta, normal);
+            let c = sinc_point(base + 2, length, beta, normal);
+            let d = sinc_point(base + 3, length, beta, normal);
+            let left = phase * 2 * wing + wing - j - 1;
+            let right = (7 - phase) * 2 * wing + wing + j;
+            cubic(table, left * 16, previous, b, c, d);
+            cubic(table, right * 16, d, c, b, previous);
+            previous = d;
+        }
+    }
+    return true;
+}
+
+copy struct SdlKernel(f32 a, f32 b, f32 c, f32 d, f32 e, f32 f,
+                      f32 g, f32 h, f32 i, f32 j, f32 k, f32 l);
+
+fn evaluate_cubic(native.View table, int at, f32 x, f32 square, f32 cube) -> f32 {
+    return native.f32(table, at) + native.f32(table, at + 4) * x +
+           native.f32(table, at + 8) * square + native.f32(table, at + 12) * cube;
+}
+
+fn resample_kernel(native.View table, int wing, int fraction) -> SdlKernel {
+    let at = 0;
+    let x = math.from_int(fraction & 0x1fffffff) / 536870912.0;
+    let y = x * x;
+    let z = x * y;
+    return SdlKernel(evaluate_cubic(table, at, x, y, z),
+        evaluate_cubic(table, at + 16, x, y, z),
+        evaluate_cubic(table, at + 32, x, y, z),
+        evaluate_cubic(table, at + 48, x, y, z),
+        evaluate_cubic(table, at + 64, x, y, z),
+        evaluate_cubic(table, at + 80, x, y, z),
+        evaluate_cubic(table, at + 96, x, y, z),
+        evaluate_cubic(table, at + 112, x, y, z),
+        evaluate_cubic(table, at + 128, x, y, z),
+        evaluate_cubic(table, at + 144, x, y, z),
+        if wing == 6 { evaluate_cubic(table, at + 160, x, y, z) } else { 0.0 },
+        if wing == 6 { evaluate_cubic(table, at + 176, x, y, z) } else { 0.0 });
+}
+
+fn filter_lane(native.View src, int at, int stride, SdlKernel taps, int wing, int order) -> f32 {
+    let a = native.f32(src, at) * taps.a;
+    let b = native.f32(src, at + stride) * taps.b;
+    let c = native.f32(src, at + 2 * stride) * taps.c;
+    let d = native.f32(src, at + 3 * stride) * taps.d;
+    let e = native.f32(src, at + 4 * stride) * taps.e;
+    let f = native.f32(src, at + 5 * stride) * taps.f;
+    let g = native.f32(src, at + 6 * stride) * taps.g;
+    let h = native.f32(src, at + 7 * stride) * taps.h;
+    let i = native.f32(src, at + 8 * stride) * taps.i;
+    let j = native.f32(src, at + 9 * stride) * taps.j;
+    if wing == 5 { return 0.0 + a + b + c + d + e + f + g + h + i + j; }
+    let k = native.f32(src, at + 10 * stride) * taps.k;
+    let l = native.f32(src, at + 11 * stride) * taps.l;
+
+    // Floating-point association is observable when SDL converts the
+    // result to PCM. Match the grouping used by the selected backend.
+    match order {
+        1 { return ((a + e + i) + (b + f + j)) + ((c + g + k) + (d + h + l)); }
+        2 { return ((a + e + i) + (c + g + k)) + ((b + f + j) + (d + h + l)); }
+        3 { return (0.0 + a + c + e + g + i + k) + (0.0 + b + d + f + h + j + l); }
+        _ { return 0.0 + a + b + c + d + e + f + g + h + i + j + k + l; }
+    }
+}
+
+fn filter_order(int mode, int channels, int lane) -> int {
+    if mode == 0 { return 0; }
+    if channels == 2 { return 2; }
+    if lane < (channels / 4) * 4 { return 3; }
+    return mode;
+}
+
+// src includes exactly one filter wing of history and of future on
+// either side, with silence beyond the ends of a flushed track. dst
+// holds the requested interleaved floats. Buffers must be disjoint.
+// mode 0 uses scalar order, 1 SSE order and 2 NEON order.
+export fn sdl_resample(native.Buffer dst, native.View src, native.View table,
+                       int channels, i64 rate, i64 offset, int mode) -> SdlResampled {
+    let invalid = SdlResampled(-1i64, offset);
+    if channels == 0 || channels > 8 || mode > 2 || rate <= 0i64 || offset < -4294967296i64 {
+        return invalid;
+    }
+    let wing = native.length(table) / 256;
+    if (wing != 5 && wing != 6) || native.length(table) % 256 != 0 { return invalid; }
+    let stride = channels * 4;
+    let padded = native.length(src) / stride;
+    let count = native.capacity(dst) / stride;
+    if padded * stride != native.length(src) || padded < 2 * wing ||
+       count * stride != native.capacity(dst) || count > 2147483647 { return invalid; }
+    let frames = padded - 2 * wing;
+    if frames > 2147483647 { return invalid; }
+    let end = math.i64_from_bits(frames << 32);
+    if count == 0 {
+        return SdlResampled(0i64, option_unwrap_or(math.sub_i64(offset, end), -9223372036854775807i64));
+    }
+    // Prove the entire walk is in range before writing the first sample.
+    let steps = option_unwrap_or(math.mul_i64(math.i64_from_bits(count - 1), rate), -1i64);
+    if steps < 0i64 { return invalid; }
+    let last = option_unwrap_or(math.add_i64(offset, steps), end);
+    if last >= end { return invalid; }
+
+    let mut position = offset;
+    for i in 0..count {
+        let frame = math.i64_bits(position + 4294967296i64) >> 32;
+        // Bound the phase and the input window once for a complete frame.
+        let fraction = math.i64_bits(position) & 0xffffffff;
+        let phase = native.slice(table, (fraction >> 29) * wing * 32, wing * 32);
+        let samples = native.slice(src, frame * stride, stride * 2 * wing);
+        if native.length(phase) < 160 || native.length(samples) != stride * 2 * wing {
+            return invalid;
+        }
+        let taps = resample_kernel(phase, wing, fraction);
+        if wing == 6 && channels == 1 {
+            native.put_f32(dst, i * 4, filter_lane(samples, 0, 4, taps, 6, mode));
+        } else if wing == 6 && channels == 2 {
+            let order = if mode == 0 { 0 } else { 2 };
+            native.put_f32(dst, i * 8, filter_lane(samples, 0, 8, taps, 6, order));
+            native.put_f32(dst, i * 8 + 4, filter_lane(samples, 4, 8, taps, 6, order));
+        } else {
+            for ch in 0..channels {
+                let order = filter_order(mode, channels, ch);
+                let value = filter_lane(samples, ch * 4, stride, taps, wing, order);
+                native.put_f32(dst, i * stride + ch * 4, value);
+            }
+        }
+        if i + 1 != count { position = position + rate; }
+    }
+    return SdlResampled(math.i64_from_bits(count), (last - end) + rate);
+}

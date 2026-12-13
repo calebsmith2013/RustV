@@ -1,0 +1,305 @@
+// Firefly Cove. Collect five sparks, then fly into the lighthouse window.
+// Everything in the game, including the art and sounds, fits in this file.
+use lantern;
+use std math;
+
+struct Art(lantern.Sprite lake, list<lantern.Sprite> wings, lantern.Sprite glow,
+           lantern.Sprite lit, list<lantern.Vec2> stars);
+struct Flight(Art art, lantern.Vec2 at, f32 time, int caught, int score,
+              lantern.Vec2 burst, f32 flash, f32 victory);
+
+fn point(f32 x, f32 y) -> lantern.Vec2 {
+    return lantern.Vec2(x, y);
+}
+
+fn hill(lantern.Frame page, f32 x, f32 y, f32 w, int color) -> result<unit> {
+    return lantern.triangle(page, point(x - w, 110.0), point(x, y),
+        point(x + w, 110.0), color);
+}
+
+fn pine(lantern.Frame page, f32 x, f32 y, f32 h, int color) -> result<unit> {
+    for i in 0..3 {
+        let t = math.from_int(i);
+        let w = h * (0.14 + t * 0.04);
+        let base = y - h * (0.5 - t * 0.25);
+        lantern.triangle(page, point(x - w, base), point(x, base - h * 0.6),
+            point(x + w, base), color)?;
+    }
+    return ok(());
+}
+
+fn shore() -> result<lantern.Sprite> {
+    // Cache the scenery. Later frames animate only the surface of the lake.
+    let page = lantern.frame(320, 180)?;
+    lantern.gradient(page, 0.0, 0.0, 320, 68, 0x162042, 0x965583)?;
+    lantern.gradient(page, 0.0, 68.0, 320, 43, 0x965583, 0xffaf70)?;
+    for i in 0..72 {
+        let x = math.from_int((i * 193 + i * i * 3 + 16) % 320);
+        let y = math.from_int((i * 53 + i * i * 8 + 9) % 65);
+        let tint = if i % 5 == 0 { 0xfff3c3 } else { 0xd091ac };
+        lantern.set(page, x, y, tint)?;
+    }
+    lantern.circle(page, 211.0, 74.0, 31.0, 0xff9668)?;
+    lantern.circle(page, 211.0, 74.0, 28.0, 0xffc47d)?;
+    lantern.circle(page, 211.0, 74.0, 24.0, 0xffe2a1)?;
+    for i in 0..14 {
+        let x = math.from_int((i * 123 + 159) % 320);
+        let y = math.from_int((i * 19 + 17) % 33 + 54);
+        lantern.blend_rect(page, x, y, 15 + (i * 23 % 40), 1, 0xffc087, 112)?;
+    }
+    hill(page, 154.0, 54.0, 80.0, 0x81537a)?;
+    hill(page, 266.0, 71.0, 69.0, 0x784768)?;
+    hill(page, 109.0, 38.0, 86.0, 0x554372)?;
+    hill(page, 138.0, 73.0, 88.0, 0x63436f)?;
+    hill(page, 2.0, 29.0, 148.0, 0x423961)?;
+    hill(page, 308.0, 52.0, 90.0, 0x433260)?;
+    hill(page, 114.0, 83.0, 86.0, 0x3b3259)?;
+    hill(page, 302.0, 82.0, 113.0, 0x302851)?;
+    for i in 0..52 {
+        let side = if i < 26 { 1.0 } else { -1.0 };
+        let edge = if i < 26 { 0.0 } else { 320.0 };
+        let x = math.from_int(i % 26) * 5.0;
+        let h = (16.0 + math.from_int(i * 23 % 17)) * (1.0 - x / 152.0);
+        pine(page, edge + x * side, 111.0, h, 0x292951)?;
+    }
+    lantern.gradient(page, 0.0, 110.0, 320, 70, 0x875277, 0x172643)?;
+    for i in 0..121 {
+        let x = math.from_int((i * 139 + 19) % 320);
+        let y = math.from_int((i * i * 9 + i * 3) % 69 + 111);
+        lantern.blend_rect(page, x, y, 2 + i % 14, 1, 0xb58998, 45)?;
+    }
+
+    // The island, boathouse and striped tower.
+    let dark = 0x141c38;
+    lantern.triangle(page, point(-4.0, 86.0), point(-4.0, 128.0), point(123.0, 123.0), dark)?;
+    lantern.triangle(page, point(-4.0, 125.0), point(-4.0, 140.0), point(123.0, 123.0), dark)?;
+    lantern.rect(page, 21.0, 103.0, 59, 17, dark)?;
+    pine(page, 8.0, 107.0, 46.0, dark)?;
+    pine(page, 23.0, 107.0, 30.0, dark)?;
+    pine(page, 83.0, 118.0, 17.0, dark)?;
+    lantern.rect(page, 27.0, 95.0, 25, 14, 0xa9535b)?;
+    lantern.triangle(page, point(23.0, 96.0), point(36.0, 84.0), point(57.0, 96.0), dark)?;
+    for i in 0..3 { lantern.rect(page, 30.0 + 6.0 * math.from_int(i), 99.0, 3, 5, 0xffb463)?; }
+    lantern.rect(page, 50.0, 74.0, 19, 39, dark)?;
+    lantern.rect(page, 52.0, 76.0, 15, 34, 0xfbcc9b)?;
+    lantern.rect(page, 52.0, 76.0, 5, 34, 0xbb837e)?;
+    lantern.rect(page, 52.0, 84.0, 15, 8, 0xe35348)?;
+    lantern.rect(page, 52.0, 84.0, 5, 8, 0x993954)?;
+    lantern.rect(page, 57.0, 102.0, 5, 8, dark)?;
+    lantern.rect(page, 58.0, 78.0, 3, 4, dark)?;
+    lantern.rect(page, 47.0, 72.0, 25, 4, dark)?;
+    lantern.rect(page, 50.0, 59.0, 19, 13, dark)?;
+    lantern.rect(page, 52.0, 61.0, 15, 10, 0x475379)?;
+    lantern.rect(page, 59.0, 61.0, 1, 10, dark)?;
+    lantern.triangle(page, point(46.0, 60.0), point(59.5, 49.0), point(73.0, 60.0), dark)?;
+    lantern.line(page, 59.0, 45.0, 59.0, 53.0, dark)?;
+    lantern.circle(page, 59.0, 45.0, 1.2, 0xff7551)?;
+    // The near shore frames the water.
+    for i in 0..6 {
+        pine(page, 287.0 + math.from_int(i) * 7.0, 186.0, 19.0 + math.from_int(i * 11 % 35), dark)?;
+    }
+    lantern.triangle(page, point(323.0, 155.0), point(323.0, 182.0), point(246.0, 182.0), dark)?;
+    lantern.triangle(page, point(-2.0, 156.0), point(-2.0, 182.0), point(50.0, 182.0), dark)?;
+    return ok(lantern.sprite(lantern.snapshot(page)?));
+}
+
+fn wings() -> result<list<lantern.Sprite>> {
+    // Two 13 × 9 poses in a single image.
+    let art = lantern.pixel_art([
+        "011.......110.............",
+        "0121.....1210...01...10...",
+        "01121.0.12110...0210120...",
+        ".01110001110....0100010...",
+        "..021030120......10301....",
+        "...0002000.......00200....",
+        "..022030220.....0203020...",
+        "..010.0.010......0.0.0....",
+        "...0.....0................",
+    ], [0x2c2248, 0xff754a, 0xffce65, 0xfff1c1])?;
+    return lantern.sheet(lantern.sprite(art), 2, 1);
+}
+
+fn halo() -> result<lantern.Sprite> {
+    let mut pixels = list<int>();
+    for y in 0..23 {
+        let dy = if y < 11 { 11 - y } else { y - 11 };
+        for x in 0..23 {
+            let dx = if x < 11 { 11 - x } else { x - 11 };
+            let r = dx * dx + dy * dy;
+            let alpha = if r >= 121 { 0 } else { (121 - r) * (121 - r) / 100 };
+            push(pixels, 0xffae4300 + alpha);
+        }
+    }
+    return ok(lantern.sprite(image_from_pixels(23, 23, pixels)?));
+}
+
+fn load_art() -> result<Art> {
+    let sign = lantern.pixel_art([
+        "0...000.000.0",
+        "0....0...0..0",
+        "0....0...0..0",
+        "0....0...0...",
+        "000.000..0..0",
+    ], [0xffe795])?;
+    let lights = [point(109.0, 65.0), point(168.0, 27.0), point(265.0, 50.0),
+        point(251.0, 132.0), point(121.0, 149.0)];
+    return ok(Art(shore()?, wings()?, halo()?, lantern.sprite(sign), lights));
+}
+
+fn start(Art art) -> Flight {
+    return Flight(art, point(89.0, 90.0), 0.0, 0, 0, point(0.0, 0.0), 0.0, 0.0);
+}
+
+fn spark(lantern.Frame page, lantern.Vec2 pos, int tint) -> result<unit> {
+    lantern.rect(page, pos.x - 3.0, pos.y, 7, 1, tint)?;
+    lantern.rect(page, pos.x, pos.y - 3.0, 1, 7, tint)?;
+    return lantern.circle(page, pos.x, pos.y, 1.7, 0xffffdb);
+}
+
+fn draw(lantern.Frame page, Flight scene) -> result<unit> {
+    let t = scene.time;
+    let art = scene.art;
+    lantern.blit(page, art.lake, 0.0, 0.0, 320, 180)?;
+    // Shimmer in the water and twinkle in the sky.
+    for i in 0..24 {
+        let row = math.from_int(i);
+        let x = 211.0 + 13.0 * math.sin(row * 1.75 + t) - row;
+        let y = 111.0 + 2.75 * row;
+        lantern.blend_rect(page, x, y, 6 + i, 1, 0xffc179, 202 - i * 8)?;
+    }
+    for i in 0..6 {
+        let x = math.from_int(23 + i * 54);
+        let y = math.from_int(24 + (i * 17 % 23));
+        let phase = t * 2.5 + math.from_int(i);
+        lantern.circle(page, x, y, 0.75 + 0.5 * math.sin(phase), 0xffdfa7)?;
+    }
+
+    // Each spark has one bit in caught, so it can only be picked up once.
+    for i, pos in art.stars {
+        if (scene.caught & (1 << i)) == 0 {
+            let phase = t * 4.0 + math.from_int(i) * 2.0;
+            let center = point(pos.x, pos.y + math.sin(phase) * 1.75);
+            lantern.draw_centered(page, art.glow, center)?;
+            lantern.circle(page, center.x, center.y, 3.1 + 0.6 * math.cos(phase), 0xffab41)?;
+            spark(page, center, 0xffef81)?;
+        }
+    }
+    let home = point(59.0, 66.0);
+    if scene.score == 5 {
+        lantern.draw_centered(page, art.glow, home)?;
+        lantern.rect(page, 52.0, 61.0, 15, 10, 0xffbf5d)?;
+        if scene.victory == 0.0 {
+            let y = 31.0 + math.sin(t * 5.0) * 3.0;
+            lantern.triangle(page, point(53.0, y), point(65.0, y), point(59.0, y + 6.0), 0xffed95)?;
+        } else {
+            lantern.blit(page, art.glow, 27.0, 34.0, 65, 65)?;
+            lantern.circle(page, 59.0, 66.0, 5.0, 0xffffcd)?;
+            for i in 0..124 {
+                let x = math.from_int(i) * 2.0;
+                let y = 66.0 + x * (0.03 + 0.11 * math.sin(t));
+                let width = 10 + i / 3;
+                lantern.blend_rect(page, 69.0 + x, y - math.from_int(width) / 2.0,
+                    2, width, 0xffec90, 100 - (4 * i / 5))?;
+            }
+        }
+    }
+    if scene.flash > 0.0 {
+        let radius = 5.0 + (0.5 - scene.flash) * 36.0;
+        for i in 0..8 {
+            let angle = math.from_int(i) * 0.785398;
+            let x = scene.burst.x + radius * math.sin(angle);
+            let y = scene.burst.y + radius * math.cos(angle);
+            lantern.circle(page, x, y, scene.flash * 3.0, 0xffee9e)?;
+        }
+    }
+    let moth = lantern.animate(art.wings, t, 8.0)?;
+    let at = point(scene.at.x, scene.at.y + 1.35 * math.sin(4.0 * t));
+    lantern.blit(page, art.glow, at.x - 16.0, at.y - 16.0, 33, 33)?;
+    lantern.blit(page, moth, at.x - 12.0, at.y - 8.0, 26, 18)?;
+    for i in 0..scene.score {
+        let angle = t * 2.8 + math.from_int(i) * 1.256637;
+        lantern.circle(page, at.x + 15.0 * math.cos(angle),
+            at.y + 11.0 * math.sin(angle), 1.3, 0xfff3c3)?;
+    }
+
+    lantern.rounded_rect(page, 6.0, 6.0, 61, 14, 7, 0x101932)?;
+    for i in 0..5 {
+        let x = 15.0 + math.from_int(i) * 11.0;
+        if i < scene.score { spark(page, point(x, 13.0), 0xffac4c)?; }
+        else {
+            lantern.circle(page, x, 13.0, 3.0, 0x766995)?;
+            lantern.circle(page, x, 13.0, 1.75, 0x201f43)?;
+        }
+    }
+    if scene.victory > 0.0 {
+        lantern.rounded_rect(page, 130.0, 7.0, 60, 27, 8, 0x161d39)?;
+        lantern.blit(page, art.lit, 141.0, 13.0, 39, 15)?;
+        for i in 0..12 {
+            let n = math.from_int(i);
+            let x = 160.0 + (26.0 + 3.2 * n) * math.sin(n * 2.4);
+            let y = 22.0 + 15.0 * math.cos(n * 2.4) + 3.0 * math.sin(t * 5.0 + n);
+            if x < 127.0 || x > 193.0 { spark(page, point(x, y), 0xffb542)?; }
+        }
+    }
+    return ok(());
+}
+
+fn fly(lantern.Frame page, lantern.Input event, Flight scene) -> result<option<Flight>> {
+    if lantern.pressed(event, "Escape") { return ok(none()); }
+    let dt = clamp(event.dt, 0.0, 0.05);
+    let mut next = scene;
+    next.time += dt;
+    next.flash = clamp(scene.flash - dt, 0.0, 0.5);
+    if scene.victory > 0.0 {
+        next.victory += dt;
+        if scene.victory > 0.5 && (event.left_pressed || lantern.pressed(event, "Return") ||
+            lantern.gamepad_pressed(event, "South")) {
+            next = start(scene.art);
+        }
+    } else {
+        // Mouse and touch steer toward a point. A stick or keys give direction.
+        let boost = lantern.down(event, "Space") || lantern.gamepad_down(event, "South");
+        let speed = if boost || event.left { 156.0 } else { 94.0 };
+        let travel = lantern.scale(lantern.movement(event), dt * speed);
+        let mut pos = lantern.add(scene.at, travel);
+        if event.left {
+            pos = lantern.move_toward(scene.at, point(event.mouse_x, event.mouse_y), dt * speed);
+        }
+        next.at = point(clamp(pos.x, 10.0, 310.0), clamp(pos.y, 10.0, 170.0));
+        for i, target in scene.art.stars {
+            let bit = 1 << i;
+            if (next.caught & bit) == 0 && lantern.circles_touch(next.at, 7.0, target, 5.0) {
+                next.caught = next.caught | bit;
+                next.burst = target;
+                next.flash = 0.5;
+                if event.audio {
+                    let notes = [392.0, 493.88, 587.33, 659.26, 783.99];
+                    lantern.tone(event, notes[next.score], 0.32, 0.25)?;
+                }
+                next.score += 1;
+            }
+        }
+        let home = point(59.0, 66.0);
+        if next.score == 5 && lantern.distance(next.at, home) < 14.0 {
+            next.at = home;
+            next.victory = 0.001;
+            next.burst = home;
+            next.flash = 0.5;
+            if event.audio {
+                lantern.tone(event, 392.0, 0.95, 0.2)?;
+                lantern.tone(event, 493.88, 0.8, 0.16)?;
+                lantern.tone(event, 587.33, 0.7, 0.14)?;
+            }
+            print("The cove is lit!");
+        }
+    }
+    draw(page, next)?;
+    return ok(some(next));
+}
+
+fn main() -> result<unit> {
+    let mut window = lantern.window("Firefly Cove", 320, 180);
+    window.scale = 3;
+    window.audio = list_get(args(), 0) != some(path("--silent"));
+    return lantern.run(window, start(load_art()?), fly);
+}

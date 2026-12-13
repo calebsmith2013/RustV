@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+use std grid as g;
+
+struct Note(text who, list<int> pitches);
+enum Beat { Silent, Chord(list<int>) }
+
+fn describe(list<text> row) -> text {
+    match row {
+        [] { "empty" }
+        [a] { a }
+        ["start", ..names, "stop"] { text_join(names, " + ") }
+        [first, .., last] { f"{first} to {last}" }
+    }
+}
+
+fn middle<T>(list<T> row) -> option<list<T>> {
+    let [_, ..items, _] = row else { return none(); };
+    some(items)
+}
+
+fn probe(int n) -> bool {
+    print(f"guard {n}");
+    n == 2
+}
+
+fn once() -> list<int> {
+    print("once");
+    [1, 2]
+}
+
+fn main() -> result<unit> {
+    if describe(list<text>()) != "empty" || describe(["sun"]) != "sun" ||
+        describe(["start", "Mia", "Leo", "stop"]) != "Mia + Leo" ||
+        describe(["start", "stop"]) != "" || describe(["up", "down"]) != "up to down" {
+        return err("length or literal");
+    }
+    if middle([1]) != none() || middle([1, 2]) != some(list<int>()) ||
+        middle([true, false, false]) != some([false]) { return err("generic middle"); }
+
+    let mut values = [0, 1, 2, 3, 4];
+    let [..original] = values;
+    let [0, first, ..inside, 4,] = values else { return err("row"); };
+    values[2] = 8;
+    if first != 1 || inside != [2, 3] || original[2] != 2 { return err("snapshot"); }
+    for [..row] in [original] {
+        if row != [0, 1, 2, 3, 4] { return err("whole list"); }
+    }
+    let saved = "outer";
+    if let [saved, 2] = [4, 1] { return err("should fail"); }
+    if saved != "outer" { return err("failed pattern leaked"); }
+    let mut sum = 0;
+    for let i, [a, b] in seq.chunks([1, 2, 3, 4, 5], 2)? {
+        sum += a + b + i;
+    }
+    if sum != 11 { return err("partial pair"); }
+    let mut tail = ["sun", "moon", "stars"];
+    let mut log = "";
+    while let [next, ..remaining] = tail {
+        text_append(log, next);
+        tail = remaining;
+    }
+    if log != "sunmoonstars" { return err("suffix"); }
+    let board = g.from_rows([[4, 5], [7, 8]])?;
+    if let some([x, y]) = g.row(board, 1) && let [a, ..] = values && a + x + y == 15 {
+        print(f"{x} {y}");
+    } else { return err("chain"); }
+    let [Note::{who, pitches: [pitch, ..more]}] = [Note("Rio", [6, 4, 2])] else {
+        return err("nested fields");
+    };
+    if who != "Rio" || pitch != 6 || more != [4, 2] { return err("nested bindings"); }
+    let rows = [[some(1)], [some(3), none()], [none()]];
+    let [[some(n)], [some(3), none()], ..] = rows else { return err("nested lists"); };
+    if n != 1 { return err("nested option"); }
+    let note = match Beat::Chord([7, 8]) {
+        Beat::Silent { 0 }
+        Beat::Chord([7, top]) { top }
+        Beat::Chord(_) { 1 }
+    };
+    if note != 8 { return err("enum payload"); }
+
+    let pick = match once() {
+        [k, _] | [_, k] if probe(k) { k }
+        _ { 0 }
+    };
+    if pick != 2 { return err("alternatives"); }
+    let last = match [2, 4, 6] {
+        [..prefix, 5..=8] { prefix }
+        _ { list<int>() }
+    };
+    if last != [2, 4] { return err("prefix"); }
+    print("pairs");
+    ok(())
+}

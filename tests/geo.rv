@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std geo;
+use std math;
+
+fn close(f64 a, f64 b) -> bool {
+    return a - b < 0.000000001f64 && b - a < 0.000000001f64;
+}
+
+fn main() -> result<unit> {
+    let origin: geo.Point = geo.Point(40f64, -74f64);
+    let zero = geo.Point(0f64, 0f64);
+    let pole = geo.Point(90f64, 20f64);
+    if geo.great_circle(origin, origin, 6371f64) != some(0f64) ||
+       geo.great_circle(pole, geo.Point(90f64, -40f64), 1f64) != some(0f64) ||
+       geo.great_circle(zero, geo.Point(0f64, 360f64), 6371f64) != some(0f64) ||
+       geo.great_circle(zero, geo.Point(91f64, 0f64), 1f64) != none() ||
+       geo.great_circle(zero, zero, -1f64) != none() ||
+       geo.great_circle(zero, zero, math.from_bits64(0x7ff0000000000000)) != none() {
+        return err("great circle inputs");
+    }
+    let some(date_line) = geo.great_circle(geo.Point(0f64, 179f64), geo.Point(0f64, -179f64), 6371f64)
+        else { return err("date line"); };
+    let some(far) = geo.great_circle(origin, geo.Point(-40f64, 106f64), 1f64)
+        else { return err("antipode"); };
+    let some(near) = geo.great_circle(zero, geo.Point(0f64, 179.9999999f64), 1f64)
+        else { return err("near antipode"); };
+    if !close(date_line, math.radians64(2f64) * 6371f64) || far != math.pi64() ||
+       near >= math.pi64() || !close(near, math.radians64(179.9999999f64)) ||
+       !close(math.acos64(0f64), math.pi64() * 0.5f64) { return err("great circle distance"); }
+    let view: geo.View = geo.View(origin, 4f64);
+    let area: geo.Bounds = geo.bounds(view, 800, 400);
+    if area != geo.Bounds(38f64, -78f64, 42f64, -70f64) { return err("bounds"); }
+    let mouse: geo.Pixel = geo.Pixel(600f64, 300f64);
+    let point = geo.unproject(view, mouse, 800, 400);
+    let zoom = geo.zoom_at(view, mouse, 0.5f64, 800, 400);
+    if point != geo.Point(39f64, -72f64) || geo.project(zoom, point, 800, 400) != mouse ||
+       geo.pan(view, mouse, 800, 400).center != geo.Point(43f64, -80f64) ||
+       geo.pan(view, mouse, 0, 4) != view || geo.zoom_at(view, mouse, 2f64, 4, 0) != view ||
+       geo.unproject(view, mouse, 0, 0) != origin { return err("view transform"); }
+    if geo.tile(geo.Point(0f64, 0f64), 2) != some(geo.Tile(2, 2, 2)) ||
+       geo.tile(geo.Point(-90f64, 180f64), 4) != some(geo.Tile(15, 15, 4)) ||
+       geo.tile(geo.Point(90f64, -180f64), 4) != some(geo.Tile(0, 0, 4)) ||
+       geo.tile(origin, 32) != none() ||
+       geo.tile(geo.Point(math.from_bits64(0x7ff8000000000000), 0f64), 3) != none() ||
+       geo.tile_bounds(geo.Tile(4, 0, 2)) != none() { return err("tile bounds"); }
+    for level in 0..=31 {
+        let some(cell) = geo.tile(origin, level) else { return err("missing cell"); };
+        let some(edges) = geo.tile_bounds(cell) else { return err("missing bounds"); };
+        if origin.lat < edges.south || origin.lat > edges.north ||
+           origin.lon < edges.west || origin.lon > edges.east { return err("tile range"); }
+    }
+    let some(world) = geo.tile_bounds(geo.Tile(0, 0, 0)) else { return err("world"); };
+    if !close(world.north, 85.0511287798066f64) || !close(world.south, -world.north) ||
+       world.west != -180f64 || world.east != 180f64 { return err("world edges"); }
+    return ok(());
+}

@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std editing as edit;
+
+fn mark(text label, f32 value) -> f32 {
+    print(label);
+    value
+}
+
+fn source(art.Vec2 point) -> art.Vec2 {
+    print("base");
+    point
+}
+
+fn main() -> result<unit> {
+    let original = art.Vec2::{ y: mark("y", 2.0), x: mark("x", 1.0) };
+    let moved = art.Vec2::{ y: mark("move", 3.0), ..source(original) };
+    let art.Vec2::{ x, y } = moved;
+    if x != 1.0 || y != 3.0 || original.y != 2.0 { return err("vector update"); }
+    let unit = art.Vec3::{ z: 1.0, x: 0.0, y: 0.0 };
+    let floor = art.Plane::{ d: 2.0, normal: unit };
+    let wall = art.Plane::{ normal: art.Vec3::{ z: 0.0, y: 1.0, ..unit }, ..floor };
+    if wall.normal.y != 1.0 || wall.d != 2.0 || floor.normal.z != 1.0 {
+        return err("nested updates");
+    }
+    let square = art.GridPoint(4, 7);
+    let neighbor = art.GridPoint::{ x: square.x + 1, ..square };
+    if neighbor.y != 7 || neighbor.x != 5 { return err("qualified helper"); }
+    let mut sum = 0;
+    for art.GridPoint::{ x: column, .. } in [square, neighbor] { sum += column; }
+    if sum != 9 { return err("qualified pattern"); }
+    let start = edit.select("雪A", 0, 0);
+    let end = edit.Line::{ caret: 2, ..start };
+    if edit.selected(end) != "雪A" || edit.selected(start) != "" { return err("qualified std record"); }
+    ok(())
+}

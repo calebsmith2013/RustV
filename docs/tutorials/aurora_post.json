@@ -1,0 +1,32 @@
+{
+  "version": 1, "width": 416, "height": 312,
+  "frames": [
+    {"dt": 0.05, "ticks": 7},
+    {"dt": 0.05, "keys": ["P"], "ticks": 15},
+    {"dt": 0.05},
+    {"dt": 0.05, "keys": ["P"], "ticks": 2},
+    {"dt": 0.05, "ticks": 4},
+    {"dt": 0.05, "x": 48, "y": 139, "left": true, "ticks": 3},
+    {"dt": 0.05, "x": 112, "y": 139, "left": true, "ticks": 3},
+    {"dt": 0.05, "x": 112, "y": 139, "ticks": 8},
+    {"dt": 0.05, "keys": ["Z"], "ticks": 7},
+    {"dt": 0.05, "keys": ["Space"], "ticks": 4},
+    {"dt": 0.05, "keys": ["Left"], "ticks": 4},
+    {"dt": 0.05, "keys": ["Space"], "ticks": 8},
+    {"dt": 0.05, "pad": {"buttons": ["DpadRight"]}, "ticks": 4},
+    {"dt": 0.05, "pad": {"buttons": ["South"]}, "ticks": 4},
+    {"dt": 0.05, "pad": {"buttons": ["DpadRight"]}, "ticks": 3},
+    {"dt": 0.05},
+    {"dt": 0.05, "pad": {"buttons": ["DpadRight"]}, "ticks": 3},
+    {"dt": 0.05},
+    {"dt": 0.05, "pad": {"buttons": ["DpadRight"]}, "ticks": 3},
+    {"dt": 0.05, "pad": {"buttons": ["South"]}, "ticks": 8},
+    {"dt": 0.05, "x": 176, "y": 139, "left": true, "ticks": 2},
+    {"dt": 0.05, "x": 176, "y": 139, "ticks": 4},
+    {"dt": 0.05, "x": 368, "y": 139, "left": true, "ticks": 2},
+    {"dt": 0.05, "x": 368, "y": 139, "ticks": 8},
+    {"dt": 0.05, "x": 240, "y": 139, "left": true, "ticks": 2},
+    {"dt": 0.05, "x": 304, "y": 139, "left": true, "ticks": 3},
+    {"dt": 0.05, "x": 304, "y": 139, "ticks": 22}
+  ]
+}

@@ -1,0 +1,11 @@
+use std csv;
+use std encoding;
+
+fn main() -> result<unit> {
+    let data = b"place,points\n\"Lima, PE\",73\nOslo,68\n";
+    let rows = csv.decode_rows(data, csv.dialect())?;
+    for row in rows {
+        print(encoding.text(row[0])?);
+    }
+    return ok(());
+}

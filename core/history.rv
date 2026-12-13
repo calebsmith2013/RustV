@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The last element of each stack is the next value to visit.
+eq struct Timeline<T>(list<T> past, T current, list<T> future, int limit);
+
+fn start<T>(T value, int limit) -> Timeline<T> {
+    Timeline(list<T>(), value, list<T>(), limit)
+}
+
+fn can_undo<T>(Timeline<T> line) -> bool { list_len(line.past) > 0 }
+fn can_redo<T>(Timeline<T> line) -> bool { list_len(line.future) > 0 }
+
+fn clear<T>(Timeline<T> line) -> Timeline<T> {
+    start(line.current, line.limit)
+}
+
+// Reserve one of the available slots for the outgoing value. Do not add
+// one to the limit, which can be the largest representable integer.
+fn record<T>(Timeline<T> line, T value) -> Timeline<T> {
+    if line.limit == 0 { return start(value, 0); }
+    let count = list_len(line.past);
+    let mut past = if count >= line.limit {
+        line.past[count - line.limit + 1..]
+    } else { line.past };
+    push(past, line.current);
+    Timeline(past, value, list<T>(), line.limit)
+}
+
+fn record_if_changed<T: eq>(Timeline<T> line, T value) -> Timeline<T> {
+    if value == line.current { line } else { record(line, value) }
+}
+
+fn edit<T>(Timeline<T> line, fn(T) -> T change) -> Timeline<T> {
+    record(line, change(line.current))
+}
+
+fn try_edit<T, E>(Timeline<T> line, fn(T) -> result<T, E> change) -> result<Timeline<T>, E> {
+    let value = change(line.current)?;
+    ok(record(line, value))
+}
+
+fn undo<T>(Timeline<T> line) -> Timeline<T> {
+    let mut past = line.past;
+    let some(value) = list_pop(past) else { return line; };
+    let mut future = line.future;
+    push(future, line.current);
+    Timeline(past, value, future, line.limit)
+}
+
+fn redo<T>(Timeline<T> line) -> Timeline<T> {
+    let mut future = line.future;
+    let some(value) = list_pop(future) else { return line; };
+    Timeline::{future, ..record(line, value)}
+}

@@ -37,5 +37,49 @@ fn main() -> int {
     let mut first_line = "";
     for ch in text.lines("a雪\nb")[0] { text_append(first_line, ch); }
     if first_line != "a雪" { return 12; }
+    let scalars = text.codepoints("a雪🙂é");
+    if scalars != [97, 0x96ea, 0x1f642, 101, 0x301] ||
+       text.from_codepoints(scalars) != some("a雪🙂é") ||
+       text.from_codepoints([0, 0xd800]) != none() ||
+       text.from_codepoints([0x1_0000_0041]) != none() ||
+       text.from_codepoints(list<int>()) != some("") { return 13; }
+    if text.char_offset("a雪🙂", 2) != some(4) || text.char_offset("a雪🙂", 3) != some(8) ||
+       text.char_offset("", 0) != some(0) || text.char_offset("x", 2) != none() ||
+       text.char_offset("x", ~0) != none() { return 14; }
+    if !text.is_whitespace(0x3000) || !text.is_alphanumeric(0x96ea) ||
+       text.is_alphanumeric(95) || text.is_whitespace(~0) ||
+       text.is_alphanumeric(0x1_0000_0041) { return 15; }
+    let mut label = "雪β🙂";
+    let view: text.Codepoints = text.iter_codepoints(label);
+    text_clear(label);
+    for i, code in view {
+        if i == 1 { continue; }
+        if !text_push_codepoint(label, code) { return 16; }
+    }
+    if label != "雪🙂" || text_push_codepoint(label, 0xdfff) ||
+       text_push_codepoint(label, 0x100000061) || text_push_codepoint(label, ~0) ||
+       label != "雪🙂" { return 17; }
+    let mut cells = ["", ""];
+    for code in view { text_push_codepoint(cells[1], code); }
+    if cells[1] != "雪β🙂" { return 18; }
+    for i, code in text.codepoints("🙂雪") {
+        if i == 0 { text_clear(cells[1]); }
+        text_push_codepoint(cells[i], code);
+    }
+    if cells != ["🙂", "雪"] || text.codepoints("a雪")[1] != 0x96ea { return 19; }
+    let mut name = "ΟΣİ🙂";
+    let lower: text.Lowercase = text.iter_lowercase(name);
+    text_clear(name);
+    for code in lower { if code != 0x3bf { return 20; } break; }
+    for code in lower { text_push_codepoint(name, code); }
+    if name != "οσi̇🙂" || text.lower("ΟΣ") != "ος" { return 21; }
+    let upper: text.Uppercase = text.iter_uppercase("ßﬃ𐐨雪");
+    text_clear(name);
+    for i, code in upper {
+        if i == 5 && code != 0x10400 { return 22; }
+        text_push_codepoint(name, code);
+    }
+    if name != "SSFFI𐐀雪" { return 23; }
+    for code in text.iter_uppercase("") { return 24; }
     return 0;
 }

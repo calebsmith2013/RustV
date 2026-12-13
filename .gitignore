@@ -1,4 +1,7 @@
 /build/
+/ports/private/
+/docs/compiled/
+/docs/read/
 __pycache__/
 .rustv/
 target/

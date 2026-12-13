@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Read the RustV language guide, explore the standard SDK and try RustV programs in your browser.">
+    <meta name="color-scheme" content="light dark">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <title>RustV documentation</title>
+    <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="site.css">
+    <link rel="stylesheet" href="api.css">
+    <link rel="stylesheet" href="reading.css">
+    <link rel="stylesheet" href="gallery.css">
+    <link rel="stylesheet" href="sprites.css">
+    <link rel="stylesheet" href="melody.css">
+    <link rel="stylesheet" href="completion.css">
+    <link rel="stylesheet" href="tune.css">
+    <script src="compiled/manual.js" defer></script>
+    <script src="highlight.js" defer></script>
+    <script src="live.js" defer></script>
+    <script src="project.js" defer></script>
+    <script src="files.js" defer></script>
+    <script src="sprites.js" defer></script>
+    <script src="paint.js" defer></script>
+    <script src="tune.js" defer></script>
+    <script src="melody.js" defer></script>
+    <script src="compose.js" defer></script>
+    <script src="completion.js" defer></script>
+    <script src="editor.js" defer></script>
+    <script src="examples.js" defer></script>
+    <script src="api.js" defer></script>
+    <script src="search.js" defer></script>
+    <script src="gallery.js" defer></script>
+    <script src="site.js" defer></script>
+</head>
+<body>
+<a href="#main" class="skip" id="skip">Skip to content</a>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="icon-back" viewBox="0 0 24 24"><path d="M20 12H4m7 7-7-7 7-7"/></symbol>
+    <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="icon-play" viewBox="0 0 24 24"><path d="M6 4 20 12 6 20Z" fill="currentColor"/></symbol>
+    <symbol id="icon-pause" viewBox="0 0 24 24"><path d="M7 5v14m10-14v14" stroke-width="4"/></symbol>
+    <symbol id="icon-step" viewBox="0 0 24 24"><path d="M5 5l11 7-11 7ZM20 5v14"/></symbol>
+    <symbol id="icon-mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 9l6 6m-6 0 6-6"/></symbol>
+    <symbol id="icon-sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 8q4 4 0 8m3-11q7 7 0 14"/></symbol>
+    <symbol id="icon-expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
+    <symbol id="icon-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
+    <symbol id="icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2m0-16-2 2M6 18l-2 2"/></symbol>
+    <symbol id="icon-moon" viewBox="0 0 24 24"><path d="M20 15a9 9 0 0 1-11-11 9 9 0 1 0 11 11Z"/></symbol>
+    <symbol id="icon-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="icon-list" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/></symbol>
+    <symbol id="icon-book" viewBox="0 0 24 24"><path d="M12 6c-2-2-5-2-10-2v14c4 0 8 0 10 2 2-2 6-2 10-2V4c-5 0-8 0-10 2Zm0 0v14"/></symbol>
+    <symbol id="icon-terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
+    <symbol id="icon-art" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="2"/><circle cx="8" cy="9" r="2"/><path d="m2 18 5-5 4 4 6-8 5 7"/></symbol>
+    <symbol id="icon-wrap" viewBox="0 0 24 24"><path d="M3 5h18M3 10h14a4 4 0 0 1 0 8h-5m3-3-3 3 3 3M3 15h5"/></symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/></symbol>
+    <symbol id="icon-tick" viewBox="0 0 24 24"><path d="m4 13 5 5 11-12"/></symbol>
+    <symbol id="icon-code" viewBox="0 0 24 24"><path d="m7 6-6 6 6 6m10-12 6 6-6 6m-4-14-2 16"/></symbol>
+    <symbol id="icon-record" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 2v13m-5-5 5 5 5-5M3 15v6h18v-6"/></symbol>
+    <symbol id="icon-share" viewBox="0 0 24 24"><path d="m8 16 8-8M14 5l1.6-1.5a4 4 0 1 1 5 6L17 13M7 11l-3.6 3.5a4 4 0 1 0 5 6L11 18"/></symbol>
+    <symbol id="icon-reset" viewBox="0 0 24 24"><path d="M4 4v6h6M5 9a8 8 0 1 1 0 7"/></symbol>
+    <symbol id="icon-tune" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+    <symbol id="icon-music" viewBox="0 0 24 24"><path d="M8 17V6l12-3v12M8 10l12-3"/><ellipse cx="5" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="16" rx="3" ry="2.5"/></symbol>
+    <symbol id="icon-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="icon-link" viewBox="0 0 24 24"><path d="m9 15 6-6m-4-2 2-2a4.3 4.3 0 0 1 6 6l-3 3m-8-4-3 3a4.3 4.3 0 0 0 6 6l2-2"/></symbol>
+</svg>
+<header class="mast">
+    <div class="bar frame">
+        <a class="brand" href="#home" aria-label="RustV documentation home"><img src="assets/mark.svg" width="33" height="33" alt="">RustV</a>
+        <span class="version" id="version"></span>
+        <nav class="nav" id="nav" aria-label="Main navigation">
+            <a href="#guide/getting-started" data-tab="guide">Guides</a>
+            <a href="#api" data-tab="api">API index</a>
+            <a href="#play/hello" data-tab="play">Playground</a>
+            <a href="#gallery" data-tab="gallery">Gallery</a>
+        </nav>
+        <div class="utilities">
+            <button class="search-button" id="search-open" aria-label="Search documentation">
+                <svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><span>Search docs</span><kbd>/</kbd>
+            </button>
+            <button class="icon-button" id="theme" aria-label="Toggle dark mode"></button>
+            <button class="icon-button burger" id="menu-button" aria-expanded="false" aria-controls="nav" aria-label="Show navigation"><svg class="icon" aria-hidden="true"><use href="#icon-menu"/></svg></button>
+        </div>
+    </div>
+</header>
+<main class="frame" id="main" tabindex="-1">
+    <noscript><article id="fallback">
+        <h1>RustV documentation</h1>
+        <p>Read the manual, API signatures and tutorials without JavaScript.</p>
+        <p><a href="read/index.html">Browse the reading view</a>, open the <a href="read/reference.html">API index</a> or <a href="read/getting-started.html">start with your first program</a>.</p>
+    </article></noscript>
+    <p id="startup">Opening the manual…</p>
+</main>
+<footer class="frame site-footer">
+    <span>RustV <span id="foot-version"></span></span>
+    <a href="read/index.html">Reading view</a>
+    <a href="#guide/README">Build the docs</a>
+    <a href="#guide/playground">Playground limits</a>
+    <a href="compiled/third-party.txt">SDK notices</a>
+    <a href="assets/fonts/Inter-LICENSE.txt">Inter</a>
+    <a href="assets/fonts/FiraCode-LICENSE.txt">Fira Code</a>
+</footer>
+<dialog id="search-dialog" aria-label="Search documentation">
+    <div class="search-row">
+        <svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg>
+        <input id="query" type="search" role="combobox" aria-expanded="true" aria-controls="results" aria-autocomplete="list"
+            placeholder="Search RustV docs" aria-label="Search documentation" autocomplete="off" spellcheck="false">
+        <button class="icon-button" id="search-close" aria-label="Close search"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+    </div>
+    <div id="search-scopes" role="group" aria-label="Search in"></div>
+    <div class="results" id="results" role="listbox" aria-label="Search results"></div>
+    <p class="empty" id="no-results" role="status" hidden></p>
+    <div class="search-footer">
+        <span class="search-tip">↑ ↓ Select &nbsp; Enter Open &nbsp; Esc Close</span>
+        <span id="search-count" role="status" aria-live="polite"></span>
+        <button type="button" id="search-previous" aria-label="Previous results" title="Previous results" hidden><svg class="icon" aria-hidden="true"><use href="#icon-back"/></svg></button>
+        <button type="button" id="search-next" aria-label="Next results" title="Next results" hidden><svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+    </div>
+</dialog>
+<div id="notification" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

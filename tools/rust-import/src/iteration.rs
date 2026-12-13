@@ -9,13 +9,15 @@ enum Element {
 impl Element {
     fn copied(self, at: impl Spanned) -> Result<Ty> {
         match self {
-            Self::Borrowed(ty @ (Ty::Bool | Ty::Byte | Ty::Int | Ty::IntLiteral | Ty::Usize)) => {
-                Ok(ty)
-            }
-            _ => fail(
-                at,
-                "copying a loop element requires a borrowed boolean or integer",
-            ),
+            Self::Borrowed(ty) if ty.copy_scalar() => Ok(ty),
+            _ => fail(at, "copying a loop element requires a borrowed scalar"),
+        }
+    }
+
+    fn cloned(self, at: impl Spanned) -> Result<Ty> {
+        match self {
+            Self::Borrowed(ty) => Ok(ty),
+            _ => fail(at, "cloning a loop element requires a borrowed value"),
         }
     }
 }
@@ -60,35 +62,82 @@ fn source(b: &Body, expr: &Expr, indexed: bool) -> Result<(String, Element)> {
         };
         return Ok((code, Element::Value(ty)));
     }
-    let copied = method(expr, "copied", 0);
-    let iter = copied.map_or(expr, |m| &*m.receiver);
-    let borrowed = method(iter, "iter", 0);
-    let adapter = borrowed.or_else(|| method(iter, "into_iter", 0));
-    if (indexed || copied.is_some()) && adapter.is_none() {
-        return fail(expr, "enumerate() and copied() require an iterator");
+    let copied_or_cloned = method(expr, "copied", 0).or_else(|| method(expr, "cloned", 0));
+    let iter = copied_or_cloned.map_or(expr, |m| &*m.receiver);
+    if let Some(call) = method(iter, "keys", 0)
+        .or_else(|| method(iter, "values", 0))
+        .or_else(|| method(iter, "into_keys", 0))
+        .or_else(|| method(iter, "into_values", 0))
+    {
+        let table = b.expr(&call.receiver)?;
+        let Ty::Map(key, value) = table.ty else {
+            return fail(call, "expected an ordered map");
+        };
+        let (view, ty) = if call.method == "keys" || call.method == "into_keys" {
+            ("map_iter_keys", *key)
+        } else {
+            ("map_iter_values", *value)
+        };
+        let item = if call.method == "keys" || call.method == "values" {
+            Element::Borrowed(ty)
+        } else {
+            Element::Value(ty)
+        };
+        let item = if let Some(adapter) = copied_or_cloned {
+            let ty = if adapter.method == "copied" {
+                item.copied(expr)?
+            } else {
+                item.cloned(expr)?
+            };
+            Element::Value(ty)
+        } else {
+            item
+        };
+        return Ok((format!("{view}({})", table.code), item));
     }
-    let base = adapter.map_or(iter, |m| &*m.receiver);
-    // `&xs` borrows a vector for the duration of the loop. A byte-array
+    let borrowed_iter = method(iter, "iter", 0);
+    let owned_iter = method(iter, "into_iter", 0);
+    let iterator = borrowed_iter.or(owned_iter);
+    let set_iter = maps::set_iter(b, iter).transpose()?;
+    if (indexed || copied_or_cloned.is_some()) && iterator.is_none() && set_iter.is_none() {
+        return fail(
+            expr,
+            "enumerate(), copied() and cloned() require an iterator",
+        );
+    }
+    let base = iterator.map_or(iter, |m| &*m.receiver);
+    // `&xs` borrows a collection for the duration of the loop. A byte-array
     // literal such as `&[0, 1]` is handled by the ordinary byte-slice parser.
-    let borrowed_vector = match base {
-        Expr::Reference(r) if r.attrs.is_empty() && r.mutability.is_none() => {
-            b.expr(&r.expr).ok().filter(|v| matches!(v.ty, Ty::Vec(_)))
-        }
+    let borrowed_collection = match base {
+        Expr::Reference(r) if r.attrs.is_empty() && r.mutability.is_none() => b
+            .expr(&r.expr)
+            .ok()
+            .filter(|v| matches!(v.ty, Ty::Vec(_) | Ty::Set(_))),
         _ => None,
     };
-    let by_ref = borrowed_vector.is_some() || borrowed.is_some();
-    let value = match borrowed_vector {
+    let by_ref = borrowed_collection.is_some() || borrowed_iter.is_some() || set_iter.is_some();
+    let value = match borrowed_collection.or(set_iter) {
         Some(v) => v,
         None => b.expr(base)?,
     };
     let item = match value.ty {
         Ty::Bytes => Element::Borrowed(Ty::Byte),
-        Ty::Vec(elem) if by_ref => Element::Borrowed(*elem),
-        Ty::Vec(elem) => Element::Value(*elem),
-        _ => return fail(expr, "expected a vector, byte slice or supported iterator"),
+        Ty::Vec(elem) | Ty::Set(elem) if by_ref => Element::Borrowed(*elem),
+        Ty::Vec(elem) | Ty::Set(elem) => Element::Value(*elem),
+        _ => {
+            return fail(
+                expr,
+                "expected a vector, set, byte slice or supported iterator",
+            )
+        }
     };
-    let item = if copied.is_some() {
-        Element::Value(item.copied(expr)?)
+    let item = if let Some(adapter) = copied_or_cloned {
+        let ty = if adapter.method == "copied" {
+            item.copied(expr)?
+        } else {
+            item.cloned(expr)?
+        };
+        Element::Value(ty)
     } else {
         item
     };
@@ -116,7 +165,12 @@ fn binding(
         (_, Element::Value(ty)) => (pat, ty),
         (_, Element::Borrowed(Ty::Byte)) => (pat, Ty::ByteRef),
         (_, Element::Borrowed(Ty::Named(name))) => (pat, Ty::NamedRef(name)),
-        _ => return fail(pat, "use &value or iter().copied() for a borrowed scalar"),
+        _ => {
+            return fail(
+                pat,
+                "use a supported reference pattern or copied()/cloned() adapter",
+            )
+        }
     };
     let id = control::simple_pat(pat)?;
     if id.mutability.is_some() {

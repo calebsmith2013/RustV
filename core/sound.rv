@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Portable music synthesis for Lantern. An instrument renders into an
+// interleaved pair of native f32 samples at 44100 Hz, one note at a time.
+use native;
+use std math;
+
+// ASCII scientific pitch notation. Zero marks a malformed pitch.
+export fn pitch(native.View note) -> f32 {
+    let n = native.length(note);
+    if n != 2 && n != 3 { return 0.0; }
+    let sign = if n == 3 { native.u8(note, 1) } else { 256 };
+    let midi = note_number(native.u8(note, 0), sign, native.u8(note, n - 1));
+    if midi == 0 { return 0.0; }
+    note_frequency(midi)
+}
+
+// Round the corners of a saw or pulse when a step crosses a sample.
+// The small polynomial removes much of the buzz at high pitches.
+fn edge(f32 phase, f32 step) -> f32 {
+    if phase < step {
+        let x = phase / step;
+        return x + x - x * x - 1.0;
+    }
+    if phase > 1.0 - step {
+        let x = (phase - 1.0) / step;
+        return x * x + x + x + 1.0;
+    }
+    return 0.0;
+}
+
+// Some native and WebAssembly math libraries round single-precision
+// sine and exp differently at a PCM16 boundary. Evaluate them in f64
+// and round back to the engine sample type before mixing harmonics.
+fn oscillator(f32 angle) -> f32 {
+    return math.narrow(math.sin64(math.widen(angle)));
+}
+
+fn timbre(int kind, f32 turns, f32 step, f32 time) -> f32 {
+    let phase = turns - math.floor(turns);
+    let angle = 2.0 * math.pi() * phase;
+    match kind {
+        1 { return oscillator(angle); }
+        2 { return 1.0 - 4.0 * math.abs(phase - 0.5); }
+        3 {
+            let pulse = if phase < 0.5 { 1.0 } else { -1.0 };
+            let other = if phase < 0.5 { phase + 0.5 } else { phase - 0.5 };
+            return 0.8 * (pulse + edge(phase, step) - edge(other, step));
+        }
+        4 { return 2.0 * phase - 1.0 - edge(phase, step); }
+        5 {
+            let decay = math.narrow(math.exp64(math.widen(-3.2 * time)));
+            let ring = 2.0 * math.pi() * turns;
+            return decay * (oscillator(angle) * 0.68 +
+                decay * (oscillator(ring * 2.01) * 0.22 + oscillator(ring * 3.94) * 0.10));
+        }
+        _ {
+            let decay = math.narrow(math.exp64(math.widen(-5.0 * time)));
+            return decay * (oscillator(angle) * 0.62 + decay *
+                (oscillator(2.0 * angle) * 0.25 + oscillator(3.0 * angle) * 0.13));
+        }
+    }
+}
+
+// Short ramps at both ends keep single pitches, chord changes and the
+// transition across a loop seam free of discontinuities.
+export fn add_note(native.Buffer dst, int kind, f32 frequency, f32 gain) -> bool {
+    if kind < 1 || kind > 6 || !(frequency > 0.0 && frequency < 9000.0) ||
+       !(gain >= 0.0 && gain <= 1.0) || native.capacity(dst) % 8 != 0 { return false; }
+    let frames = native.capacity(dst) / 8;
+    if frames == 0 || frames > 1411200 { return false; }
+    let step = frequency / 44100.0;
+    let attack = if kind == 5 || kind == 6 { 44.0 } else { 176.0 };
+    let duration = math.from_int(frames);
+    let release = math.min(duration * 0.35, 1764.0);
+    let samples = native.view(dst);
+    for i in 0..frames {
+        let x = math.from_int(i);
+        let y = math.from_int(frames - 1 - i);
+        let env = math.min(1.0, math.min(x / attack, y / release));
+        let wave = timbre(kind, x * step, step, x / 44100.0);
+        let mixed = native.f32(samples, i * 8) + wave * gain * env;
+        native.put_f32(dst, i * 8, mixed);
+        native.put_f32(dst, i * 8 + 4, mixed);
+    }
+    return true;
+}
+
+// The playground keeps the stereo master in WebAssembly memory. Match
+// LanternEngine's peak, f64 energy accumulation and frame boundaries.
+copy struct Levels(f32 peak, f32 rms);
+
+export fn clip_levels(native.View stereo) -> Levels {
+    let length = native.length(stereo);
+    if length == 0 || length % 8 != 0 { return Levels(0.0, 0.0); }
+    let mut peak = 0.0;
+    let mut energy = 0.0f64;
+    for i in 0..length / 4 {
+        let sample = native.f32(stereo, i * 4);
+        peak = math.max(peak, math.abs(sample));
+        let wide = math.widen(sample);
+        energy += wide * wide;
+    }
+    return Levels(peak, math.narrow(math.sqrt64(energy / math.real(length / 4))));
+}
+
+export fn clip_waveform(native.Buffer peaks, native.View stereo) -> bool {
+    let size = native.capacity(peaks);
+    let length = native.length(stereo);
+    if size == 0 || size % 4 != 0 || size > 16384 || length == 0 ||
+       length % 8 != 0 || length / 8 > 0xffffffff { return false; }
+    let columns = size / 4;
+    let frames = length / 8;
+    for x in 0..columns {
+        let first = x * frames / columns;
+        let last = (x + 1) * frames / columns;
+        let end = if last > first { last } else { first + 1 };
+        let mut peak = 0.0;
+        for i in first * 2..end * 2 {
+            peak = math.max(peak, math.abs(native.f32(stereo, i * 4)));
+        }
+        native.put_f32(peaks, x * 4, peak);
+    }
+    return true;
+}
+
+// Mix an already decoded clip into a browser update using the same
+// f64 source cursor and f32 interpolation as the engine. A negative
+// return value means the non-looping voice has finished.
+export fn mix_voice(native.Buffer out, native.View samples, int rate, f64 cursor,
+                    f32 gain, f32 pan, f32 speed, bool looping) -> f64 {
+    let count = native.length(samples) / 8;
+    if count == 0 || native.length(samples) % 8 != 0 || native.capacity(out) % 8 != 0 ||
+       rate < 8000 || rate > 192000 || !(cursor >= 0.0f64 && cursor < 4294967296.0f64) ||
+       !(speed >= 0.25 && speed <= 4.0 && gain >= 0.0 && gain <= 1.0 && pan >= -1.0 && pan <= 1.0) {
+        return -1.0f64;
+    }
+    let step = (math.real(rate) / 44100.0f64) * math.widen(speed);
+    let left = gain * (1.0 - math.max(pan, 0.0));
+    let right = gain * (1.0 + math.min(pan, 0.0));
+    let previous = native.view(out);
+    let mut pos = cursor;
+    for i in 0..native.capacity(out) / 8 {
+        if pos >= math.real(count) {
+            if !looping { return -1.0f64; }
+            pos = pos % math.real(count);
+        }
+        let first = option_unwrap_or(math.floor_int(pos), 0);
+        let mix = math.narrow(pos - math.real(first));
+        let next = if first + 1 < count { first + 1 } else { if looping { 0 } else { first } };
+        let x = native.f32(samples, first * 8);
+        let y = native.f32(samples, first * 8 + 4);
+        let l = x + (native.f32(samples, next * 8) - x) * mix;
+        let r = y + (native.f32(samples, next * 8 + 4) - y) * mix;
+        let at = i * 8;
+        native.put_f32(out, at, native.f32(previous, at) + l * left);
+        native.put_f32(out, at + 4, native.f32(previous, at + 4) + r * right);
+        pos = pos + step;
+    }
+    return pos;
+}
+
+// Add one LanternEngine tone or seeded noise burst at the start of this
+// update. Overlapping bursts share the same frame zero. Clamp only after
+// every burst and clip has contributed to the output.
+export fn mix_burst(native.Buffer out, bool noise, int seed, f32 frequency,
+                    f32 gain, f32 volume) -> bool {
+    let frames = native.capacity(out) / 8;
+    if native.capacity(out) % 8 != 0 || frames > 88200 ||
+       !(gain >= 0.0 && gain <= 1.0 && volume >= 0.0 && volume <= 1.0) ||
+       (!noise && !(frequency >= 20.0 && frequency <= 20000.0)) { return false; }
+    let previous = native.view(out);
+    let mut state = seed & 0xffffffff;
+    let tau = 2.0 * math.pi();
+    let count = math.from_int(frames);
+    for i in 0..frames {
+        let at = i * 8;
+        let n = math.from_int(i);
+        let mut value = 0.0;
+        if noise {
+            state = (state ^ (state << 13)) & 0xffffffff;
+            state = state ^ (state >> 17);
+            state = (state ^ (state << 5)) & 0xffffffff;
+            value = math.from_int(state & 65535) / 32768.0 - 1.0;
+        } else {
+            value = math.sin((n / 44100.0) * frequency * tau);
+        }
+        let sample = value * gain * (1.0 - n / count) * volume;
+        native.put_f32(out, at, native.f32(previous, at) + sample);
+        native.put_f32(out, at + 4, native.f32(previous, at + 4) + sample);
+    }
+    return true;
+}

@@ -1,0 +1,99 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+use std math;
+
+// Validate before adding coordinates. SDL rectangles use signed 32-bit
+// values. Widening those fields keeps a distant crop from wrapping around.
+fn stretch_inside(SdlPlane surface, SdlRect box) -> bool {
+    if surface.width > 2147483647 || surface.height > 2147483647 ||
+       box.x < 0i64 || box.y < 0i64 || box.w < 0i64 || box.h < 0i64 { return false; }
+    let x = math.i64_bits(box.x);
+    let y = math.i64_bits(box.y);
+    return x <= surface.width && math.i64_bits(box.w) <= surface.width - x &&
+           y <= surface.height && math.i64_bits(box.h) <= surface.height - y;
+}
+
+// 0 means no pixels, 1 nearest, 2 linear, 3 convert the source first,
+// 4 convert a video frame through RGB. The adapter translates errors >= 5.
+export fn sdl_stretch_route(SdlPlane source, SdlRect crop, int src_format,
+                            SdlPlane target, SdlRect area, int dst_format, int mode) -> int {
+    if mode > 2 { return 5; }
+    let video = dst_format != 0 && dst_format >> 28 != 1;
+    if mode == 1 && !video && ((dst_format & 255) != 4 || dst_format == 0x16372004) { return 6; }
+    if !stretch_inside(source, crop) { return 7; }
+    if !stretch_inside(target, area) { return 8; }
+    if empty_i(crop) || empty_i(area) { return 0; }
+    if crop.w > 65535i64 || crop.h > 65535i64 || area.w > 65535i64 || area.h > 65535i64 {
+        return 9;
+    }
+    if src_format != dst_format { return 3; }
+    if video { return 4; }
+    return if mode == 1 { 2 } else { 1 };
+}
+
+copy struct SdlStretchWindow(SdlPlane pixels, int offset, int length, int leading);
+
+// A crop of an indexed surface can start partway through its first byte.
+// The byte offset and length are relative to the original allocation.
+export fn sdl_stretch_window(SdlPlane surface, SdlRect region, int format) -> SdlStretchWindow {
+    let bad = SdlStretchWindow(SdlPlane(0, 0, 0), 0, 0, 0);
+    if surface.pitch == 0 || surface.pitch > 2147483647 || format >> 28 != 1 ||
+       !stretch_inside(surface, region) || empty_i(region) ||
+       region.w > 65535i64 || region.h > 65535i64 { return bad; }
+    let bits = (format >> 8) & 255;
+    let bytes = format & 255;
+    let stride = if bytes == 0 { bits } else { bytes * 8 };
+    if bytes == 0 && (bits != 1 && bits != 2 && bits != 4) { return bad; }
+    if bytes > 4 && bytes != 6 && bytes != 8 && bytes != 12 && bytes != 16 { return bad; }
+    if bits == 0 || bits > stride || (surface.width * stride + 7) / 8 > surface.pitch { return bad; }
+    let w = math.i64_bits(region.w);
+    let h = math.i64_bits(region.h);
+    let start = math.i64_bits(region.x) * stride;
+    let offset = math.i64_bits(region.y) * surface.pitch + start / 8;
+    let row = ((start & 7) + w * stride + 7) / 8;
+    let length = (h - 1) * surface.pitch + row;
+    return SdlStretchWindow(SdlPlane(w, h, surface.pitch), offset, length, (start & 7) / stride);
+}
+
+fn scale_bitmap_valid(SdlPlane p, int bits, int leading, int length) -> bool {
+    if p.width == 0 || p.height == 0 || p.width > 65535 || p.height > 65535 ||
+       leading >= 8 / bits { return false; }
+    let row = ((leading + p.width) * bits + 7) / 8;
+    return p.pitch >= row && holds_rows(length, p.pitch, row, p.height);
+}
+
+// The output is initialized. Change just the visible indices, preserving
+// both partial bytes and the padding between consecutive rows.
+export fn sdl_scale_indices(native.View src, SdlPlane from, SdlBitmap bitmap,
+                            native.Buffer dst, SdlPlane to, int leading) -> bool {
+    let bits = bitmap.bits;
+    if (bits != 1 && bits != 2 && bits != 4) ||
+       !scale_bitmap_valid(from, bits, bitmap.leading, native.length(src)) ||
+       !scale_bitmap_valid(to, bits, leading, native.capacity(dst)) { return false; }
+    let dx = (from.width << 16) / to.width;
+    let dy = (from.height << 16) / to.height;
+    let pixels = native.view(dst);
+    let mask = (1 << bits) - 1;
+    for y in 0..to.height {
+        let sy = ((dy / 2 + y * dy) >> 16) * from.pitch;
+        let ty = y * to.pitch;
+        let mut value = native.u8(pixels, ty);
+        for x in 0..to.width {
+            let start = (leading + x) * bits;
+            let bit = start & 7;
+            let pos = ty + start / 8;
+            if bit == 0 && x != 0 { value = native.u8(pixels, pos); }
+            let shift = if bitmap.low_first { bit } else { 8 - bits - bit };
+            let column = (dx / 2 + x * dx) >> 16;
+            let index = bitmap_index(src, sy, column, bitmap);
+            value = (value & ~(mask << shift)) | (index << shift);
+            if bit + bits == 8 || x + 1 == to.width { native.put_u8(dst, pos, value); }
+        }
+    }
+    return true;
+}

@@ -149,7 +149,7 @@ pub fn rv_background_self(
     rotate_bytes: u64,
 ) -> TaskFuture<Result<u64, String>> {
     Box::pin(worker(move || {
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         {
             use std::fs::{self, File, OpenOptions, Permissions};
             use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -199,7 +199,7 @@ pub fn rv_background_self(
             });
             Ok(pid)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(unix))]
         {
             let _ = (arguments, log, rotate_bytes);
             Err("detached self invocation requires Linux".into())

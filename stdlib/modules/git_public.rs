@@ -104,6 +104,8 @@ impl ExternalTransport {
         if !public_http(remote) {
             return Err("expected an anonymous HTTP(S) remote".into());
         }
+        #[cfg(target_os = "linux")]
+        let mut cmd = {
         let root = self
             .sdk
             .join("engines")
@@ -143,6 +145,36 @@ impl ExternalTransport {
             "--kill-after=5",
             "900",
             "/usr/bin/git",
+        ]);
+        cmd
+        };
+
+        #[cfg(not(target_os = "linux"))]
+        let private=tempfile::tempdir().map_err(|e|e.to_string())?;
+        #[cfg(not(target_os = "linux"))]
+        let mut cmd={
+            let bin=self.sdk.join("backend/native/bin").canonicalize().map_err(|e|format!("SDK Git location: {e}"))?;
+            let git=bin.join(if cfg!(windows) {"git.exe"} else {"git"});
+            let mut command=std::process::Command::new(git);
+            command.env_clear().current_dir(checkout)
+                .env("PATH",&bin).env("HOME",private.path()).env("XDG_CONFIG_HOME",private.path())
+                .env("GIT_CONFIG_NOSYSTEM","1").env("GIT_CONFIG_GLOBAL",private.path().join("no-global-config"))
+                .env("GIT_TERMINAL_PROMPT","0").env("GIT_ALLOW_PROTOCOL","http:https")
+                .env("GIT_LFS_SKIP_SMUDGE","1");
+            #[cfg(windows)]
+            if let Some(windows)=std::env::var_os("SystemRoot"){command.env("SystemRoot",windows);}
+            if let Some(ca)=std::env::var_os("SSL_CERT_FILE") {
+                command.env("GIT_SSL_CAINFO",std::fs::canonicalize(ca).map_err(|e|e.to_string())?);
+                #[cfg(windows)]
+                command.args(["-c","http.schannelUseSSLCAInfo=true"]);
+            }
+            command.arg("-c").arg(format!("core.hooksPath={}",private.path().display()));
+            command.arg("-c").arg(format!("safe.directory={}",checkout.display()));
+            command
+        };
+        #[cfg(target_os="linux")]
+        cmd.args(["-c","core.hooksPath=/dev/null","-c","safe.directory=/work"]);
+        cmd.args([
             "-c",
             "credential.helper=",
             "-c",
@@ -154,11 +186,7 @@ impl ExternalTransport {
             "-c",
             "http.followRedirects=false",
             "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
             "core.fsmonitor=false",
-            "-c",
-            "safe.directory=/work",
             "-c",
             "fetch.recurseSubmodules=false",
         ]);
@@ -186,11 +214,22 @@ impl ExternalTransport {
         if self.quiet {
             cmd.stderr(Stdio::null());
         }
-        let status = cmd
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .status()
-            .map_err(|e| e.to_string())?;
+        cmd.stdin(Stdio::null()).stdout(Stdio::null());
+        #[cfg(target_os="linux")]
+        let status=cmd.status().map_err(|e|e.to_string())?;
+        #[cfg(not(target_os="linux"))]
+        let status={
+            let mut child=cmd.spawn().map_err(|e|e.to_string())?;
+            let deadline=std::time::Instant::now()+Duration::from_secs(900);
+            loop {
+                if let Some(status)=child.try_wait().map_err(|e|e.to_string())? {break status;}
+                if std::time::Instant::now()>=deadline {
+                    let _=child.kill(); let _=child.wait();
+                    return Err(format!("Git {operation} timed out"));
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        };
         if status.success() {
             Ok(())
         } else {

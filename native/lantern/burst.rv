@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern;
+
+fn draw_burst(lantern.Frame page, lantern.Burst effect, f32 age) -> result<unit> {
+    // Compute and validate every coordinate before drawing the first line.
+    for p in lantern.sparks(effect, age)? {
+        lantern.line(page, p.tail.x, p.tail.y, p.position.x, p.position.y, effect.color)?;
+        lantern.circle(page, p.position.x, p.position.y, p.radius, effect.color)?;
+    }
+    ok(())
+}

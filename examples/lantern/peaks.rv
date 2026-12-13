@@ -1,0 +1,136 @@
+// Pocket Peaks. Tap to travel, Left to go back, R to return to your starting seed.
+use lantern as art;
+use std math;
+use std random as rng;
+use std result;
+
+const FIRST_SEED = 42;      // The starting view, from 0 to 9999.
+const FIRE_COLOR = 0xea7042;
+const FIRE_SPEED = 4.0;
+
+copy struct Ink(int sky, int horizon, int snow, int far, int near, int lake, int shore);
+struct View(int seed, art.Sprite scene, art.Sprite camp, f32 sun);
+
+fn palette(int seed) -> Ink {
+    let sunset = Ink(0x291c64, 0xff9271, 0xffdb9b, 0xae5086, 0x563677, 0x4b327a, 0x201d48);
+    let dawn = Ink(0x214187, 0xffcb92, 0xffefca, 0x8d87bc, 0x47538c, 0x305a94, 0x162e54);
+    let night = Ink(0x101644, 0x48c6ad, 0xb7fbed, 0x397ba0, 0x234775, 0x143462, 0x101b39);
+    let colors = [sunset, dawn, night];
+    return colors[seed % 3];
+}
+
+fn pine(art.Frame p, f32 x, f32 y, f32 height, int ink) -> result<unit> {
+    art.line(p, x, y, x, y - height, ink)?;
+    for i in 0..3 {
+        let radius = height * (0.13 + 0.04 * math.from_int(i));
+        let top = y - height + height * 0.22 * math.from_int(i);
+        let base = top + height * 0.4;
+        art.triangle(p, art.Vec2(x, top), art.Vec2(x - radius, base), art.Vec2(x + radius, base), ink)?;
+    }
+    return ok(());
+}
+
+fn postcard(int seed) -> result<View> {
+    let p = art.frame(256, 160)?;
+    let ink = palette(seed);
+    art.gradient(p, 0.0, 0.0, 256, 92, ink.sky, ink.horizon)?;
+    for i in 0..80 {
+        let x = rng.unit_at(seed, i * 2 + 1) * 256.0;
+        let y = rng.unit_at(seed, i * 2 + 2) * 53.0;
+        art.set(p, x, y, ink.snow)?;
+        if i % 12 == 0 { art.star(p, art.Vec2(x, y), 4, 3.0, 0.0, ink.snow)?; }
+    }
+    let sun = 114.0 + rng.unit_at(seed, 222) * 70.0;
+    art.circle(p, sun, 39.0, 22.0, ink.horizon)?;
+    art.circle(p, sun, 39.0, 19.0, 0xfff4b0)?;
+    for i in 0..4 {
+        art.rect(p, sun - 20.0, 44.0 + 4.0 * math.from_int(i), 41, 1, ink.horizon)?;
+    }
+    art.gradient(p, 0.0, 92.0, 256, 52, ink.horizon, ink.lake)?;
+
+    // Sample each ridge once per column. Reuse the same heights upside down
+    // below the shoreline, shortening the reflections as they approach us.
+    for i in 0..256 {
+        let x = math.from_int(i);
+        let height = rng.fractal_noise(seed, x / 31.0, 1.0, 4)?;
+        let y = 78.0 - 51.0 * height;
+        let ridge = 90.0 - 30.0 * rng.noise(seed, x / 47.0, 4.0) - 5.0 * rng.unit_at(seed, i + 300);
+        art.line(p, x, y, x, 91.0, ink.far)?;
+        if y < 48.0 { art.line(p, x, y, x, y + (48.0 - y) * 0.6, ink.snow)?; }
+        art.line(p, x, ridge, x, 91.0, ink.near)?;
+        art.line(p, x, 92.0, x, 92.0 + (92.0 - ridge) * 0.42, ink.lake)?;
+    }
+    for i in 0..110 {
+        let x = rng.unit_at(seed, i + 600) * 256.0;
+        let y = 95.0 + rng.unit_at(seed, i + 800) * 44.0;
+        art.rect(p, x, y, 1 + i % 9, 1, ink.lake)?;
+    }
+    // Leave the lake visible behind the trees. During play we can draw
+    // moving reflections between the two saved sprites.
+    let scene = art.freeze(p)?;
+    art.transparent(p);
+    for i in 0..20 {
+        let x = math.from_int(i * 5);
+        art.circle(p, x, 137.0, 15.0 - x / 12.0, ink.shore)?;
+        art.circle(p, 256.0 - x, 145.0, 25.0 - x / 5.0, ink.shore)?;
+        if i % 2 == 0 && (i < 9 || i > 15) {
+            pine(p, x, 134.0, 16.0 + rng.unit_at(seed, 1110 + i) * 47.0, ink.shore)?;
+        }
+        if i < 11 && i % 2 == 0 {
+            pine(p, 256.0 - x, 135.0, 20.0 + rng.unit_at(seed, 1210 + i) * 59.0, ink.shore)?;
+        }
+    }
+    art.line(p, 29.0, 129.0, 55.0, 107.0, ink.snow)?;
+    art.line(p, 55.0, 107.0, 82.0, 130.0, ink.snow)?;
+    art.triangle(p, art.Vec2(37.0, 130.0), art.Vec2(55.0, 107.0), art.Vec2(70.0, 130.0), 0xff9950)?;
+    art.triangle(p, art.Vec2(55.0, 107.0), art.Vec2(70.0, 130.0), art.Vec2(77.0, 126.0), 0xc34847)?;
+    art.triangle(p, art.Vec2(46.0, 130.0), art.Vec2(55.0, 113.0), art.Vec2(62.0, 130.0), 0xffed94)?;
+    art.line(p, 55.0, 114.0, 55.0, 130.0, 0xffb856)?;
+    art.line(p, 60.0, 114.0, 68.0, 127.0, 0xffce72)?;
+    art.rect(p, 84.0, 113.0, 2, 19, ink.shore)?;
+    art.rect(p, 77.0, 114.0, 8, 2, ink.shore)?;
+    art.rect(p, 0.0, 144.0, 256, 16, ink.shore)?;
+    art.text(p, 8.0, 149.0, 1, f"POCKET PEAKS  {seed:04}", ink.snow)?;
+    art.text(p, 161.0, 149.0, 1, "TAP FOR NEXT", 0xffffff)?;
+    return ok(View(seed, scene, art.freeze(p)?, sun));
+}
+
+fn update(art.Frame p, art.Input e, View view, int start) -> result<option<View>> {
+    if art.pressed(e, "Escape") { return ok(none()); }
+    let mut s = view;
+    if art.pressed(e, "R") {
+        s = postcard(start)?;
+    } else if art.action(e, ["Space", "Right", "Tap", "DpadRight", "South"])?.pressed {
+        s = postcard((s.seed + 1) % 10000)?;
+    } else if art.action(e, ["Left", "DpadLeft"])?.pressed {
+        s = postcard((s.seed + 9999) % 10000)?;
+    }
+    if e.frame == 0 || s.seed != view.seed { print(f"Postcard {s.seed:04}"); }
+    art.stamp(p, s.scene, 0.0, 0.0, 1)?;
+    for i in 0..12 {
+        let phase = math.from_int(i);
+        let x = s.sun - 8.0 + math.sin(phase * 2.4 + e.elapsed * 2.7) * 9.0;
+        art.rect(p, x, 96.0 + phase * 3.0, 19 - i, 1, 0xffec9b)?;
+    }
+    art.stamp(p, s.camp, 0.0, 0.0, 1)?;
+    art.circle(p, 78.0, 118.0, 3.0 + math.sin(e.elapsed * FIRE_SPEED), FIRE_COLOR)?;
+    art.rect(p, 77.0, 116.0, 3, 5, 0xffed94)?;
+    return ok(some(s));
+}
+
+fn starting_seed() -> result<int> {
+    let values = args();
+    let hint = "Choose one seed from 0 to 9999.";
+    let n = if let some(arg) = list_first(values) {
+        result.map_err(parse_int(path_text(arg)?), |_| hint)?
+    } else { FIRST_SEED };
+    if n >= 10000 || list_len(values) > 1 { return err(hint); }
+    return ok(n);
+}
+
+fn main() -> result<unit> {
+    let start = starting_seed()?;
+    let mut window = art.window("Pocket Peaks", 256, 160);
+    window.scale = 4;
+    return art.run(window, postcard(start)?, |p, e, s| update(p, e, s, start));
+}

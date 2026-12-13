@@ -1,0 +1,124 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+
+// The SDK names are stable across byte orders. For a packed RGB format,
+// use the existing format and transfer function names instead.
+export fn sdl_video_format(native.View name) -> int {
+    if native.equal(name, b"iyuv") { return 0x56555949; }
+    if native.equal(name, b"yv12") { return 0x32315659; }
+    if native.equal(name, b"nv12") { return 0x3231564e; }
+    if native.equal(name, b"nv21") { return 0x3132564e; }
+    if native.equal(name, b"yuy2") { return 0x32595559; }
+    if native.equal(name, b"uyvy") { return 0x59565955; }
+    if native.equal(name, b"yvyu") { return 0x55595659; }
+    if native.equal(name, b"p010") { return 0x30313050; }
+    return 0;
+}
+
+export fn sdl_video_space(native.View name) -> int {
+    if native.equal(name, b"bt601") { return 0x211018c6; }
+    if native.equal(name, b"bt601_full") { return 0x221018c6; }
+    if native.equal(name, b"bt709") { return 0x21100421; }
+    if native.equal(name, b"bt709_full") { return 0x22100421; }
+    if native.equal(name, b"bt2020_full") { return 0x22102609; }
+    return 0;
+}
+
+fn video_bridge(int format) -> native.View {
+    return if format == 0x30313050 { b"xbgr2101010" } else { b"xrgb8888" };
+}
+
+fn video_transfer(int space) -> native.View {
+    return if space == 0x22102609 { b"hdr10" } else { b"srgb" };
+}
+
+fn pixel_dimensions(int w, int h) -> bool {
+    return w > 0 && w <= 16384 && h > 0 && h <= 16384 && w * h <= 67108864;
+}
+
+export fn sdl_pixel_bytes(native.View name, int width, int height) -> int {
+    if !pixel_dimensions(width, height) { return 0; }
+    let rgb = sdl_rgb_format(name);
+    if rgb != 0 { return width * height * (rgb & 255); }
+    return sdl_video_layout(sdl_video_format(name), SdlPlane(width, height, 0)).length;
+}
+
+// Up to sixteen rows per intermediate, ending on a chroma boundary
+// except for the last strip. At the maximum width this uses 2 MiB plus
+// 1088 bytes for two RGB format records and the color transfer table.
+export fn sdl_frame_workspace(int w, int h, native.View from, native.View input,
+                              native.View to, native.View output) -> int {
+    if !pixel_dimensions(w, h) { return 0; }
+    let read = sdl_video_format(from) != 0;
+    let write = sdl_video_format(to) != 0;
+    if !read && !write { return 1088; }
+    if read && write && native.equal(input, output) { return 0; }
+    let rows = if h < 16 { h } else { 16 };
+    return 1088 + rows * w * (if read && write { 8 } else { 4 });
+}
+
+
+// Like sdl_convert_pixels, also accepting planar, semiplanar and packed
+// video. Every input size, output size and colorspace is validated before
+// the first strip. Short scratch storage leaves the destination untouched.
+export fn sdl_convert_frame(native.View src, native.Buffer dst, int width, int height,
+                            native.View from, native.View input, native.View to, native.View output,
+                            native.Buffer work, bool simd) -> bool {
+    let needed = sdl_frame_workspace(width, height, from, input, to, output);
+    if !pixel_dimensions(width, height) || native.capacity(work) < needed { return false; }
+    let a = sdl_video_format(from);
+    let b = sdl_video_format(to);
+    if a == 0 && b == 0 {
+        return sdl_convert_pixels(src, dst, width, height, from, input, to, output, work, simd);
+    }
+    let n = sdl_pixel_bytes(from, width, height);
+    let m = sdl_pixel_bytes(to, width, height);
+    if n == 0 || n != native.length(src) || m == 0 || m != native.capacity(dst) { return false; }
+    let start = sdl_video_space(input);
+    let end = sdl_video_space(output);
+    if (a != 0 && start == 0) || (b != 0 && end == 0) ||
+       (a == 0 && sdl_rgb_transfer(input) == 0) || (b == 0 && sdl_rgb_transfer(output) == 0) {
+        return false;
+    }
+    let whole = SdlPlane(width, height, 0);
+    if a != 0 && b != 0 && start == end {
+        return sdl_video_convert(a, src, whole, b, dst, whole);
+    }
+
+    let source = if a == 0 { from } else { video_bridge(a) };
+    let first = if a == 0 { input } else { video_transfer(start) };
+    let target = if b == 0 { to } else { video_bridge(b) };
+    let last = if b == 0 { output } else { video_transfer(end) };
+    let cache = native.region(work, 0, 1088);
+    let stride = n / height;
+    let pitch = m / height;
+    let mut y = 0;
+    while y < height {
+        let lines = if height - y > 16 { 16 } else { height - y };
+        let band = SdlPlane(width, lines, width * 4);
+        let length = band.pitch * lines;
+        let chunk = native.region(work, 1088, length);
+        if a != 0 && !video_decode_rows(a, start, src, whole, sdl_rgb_format(source), chunk, band, y) {
+            return false;
+        }
+        let pixels = if a == 0 { native.slice(src, y * stride, lines * stride) } else { native.view(chunk) };
+        if b == 0 {
+            let out = native.region(dst, y * pitch, lines * pitch);
+            if !sdl_convert_pixels(pixels, out, width, lines, source, first, target, last, cache, simd) {
+                return false;
+            }
+        } else {
+            let offset = if a == 0 { 1088 } else { 1088 + length };
+            let out = native.region(work, offset, length);
+            if !sdl_convert_pixels(pixels, out, width, lines, source, first, target, last, cache, simd) ||
+               !video_encode_rows(native.view(out), band, b, end, dst, whole, y) { return false; }
+        }
+        y += lines;
+    }
+    return true;
+}

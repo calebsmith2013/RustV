@@ -1,0 +1,31 @@
+use std pcm;
+use std math;
+
+fn main() -> result<unit> {
+    let pair = [0.5, -0.25, 0.0, 0.25];
+    if pcm.frames(pair, 2)? != 2 || pcm.mono(pair, 2)? != [0.125, 0.125] ||
+       pcm.mono(pair, 1)? != pair || pcm.peak(pair) != 0.5 ||
+       pcm.normalize(pair) != [1.0, -0.5, 0.0, 0.5] {
+        return err("mono or normalized levels");
+    }
+    if pcm.remove_dc(pair, 2)? != [0.25, -0.25, -0.25, 0.25] ||
+       pcm.remove_dc([0.25, 0.25], 1)? != [0.0, 0.0] {
+        return err("per-channel DC offset");
+    }
+    let empty = list<f32>();
+    if pcm.mono(empty, 8)? != empty || pcm.remove_dc(empty, 1000)? != empty ||
+       pcm.fade(empty, 2, 100, 1)? != empty || pcm.peak(empty) != 0.0 ||
+       pcm.normalize([0.0, 0.0]) != [0.0, 0.0] { return err("silence"); }
+    let full = [1.0; 12];
+    let edges = pcm.fade(full, 2, 2, 2)?;
+    if edges != [0.0,0.0,0.5,0.5,1.0,1.0,1.0,1.0,0.5,0.5,0.0,0.0] ||
+       full[0] != 1.0 || pcm.fade([1.0; 3], 1, 2, 2)? != [0.0,0.25,0.0] ||
+       pcm.fade([1.0], 1, 0, 100)? != [0.0] { return err("fade shape"); }
+    if pcm.normalize([math.from_bits(1)])[0] != 1.0 { return err("subnormal gain"); }
+    let err(zero) = pcm.mono(empty, 0) else { return err("no channels"); };
+    let err(short) = pcm.remove_dc(pair, 3) else { return err("partial frame"); };
+    let err(cut) = pcm.fade(pair, 3, 0, 0) else { return err("partial fade"); };
+    if zero == "" || short == "" || cut != short { return err("error messages"); }
+    print("PCM levels, channel alignment, envelopes and input checks passed");
+    return ok(());
+}

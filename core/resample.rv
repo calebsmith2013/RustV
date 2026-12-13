@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Pixel centers are integers. A filter window describes one output pixel
+// along one axis. Keep weights unnormalized for two-dimensional products.
+use std math;
+
+copy enum Filter { Nearest, Linear, Cubic, Lanczos3 }
+copy struct Window(int extent, int count, f64 center, f64 first, f64 step, Filter filter);
+copy struct Tap(int index, f64 weight);
+
+fn kernel(Filter filter, f64 distance) -> f64 {
+    let x = math.abs64(distance);
+    if !math.finite64(x) { return 0f64; }
+    return match filter {
+        Filter::Nearest {
+            if distance >= -0.5f64 && distance < 0.5f64 { 1f64 } else { 0f64 }
+        }
+        Filter::Linear { math.max64(0f64, 1f64 - x) }
+        Filter::Cubic {
+            // Catmull-Rom, with a = -1/2.
+            if x < 1f64 {
+                (1.5f64 * x * x * x) - (2.5f64 * x * x) + 1f64
+            } else if x < 2f64 {
+                (-0.5f64 * x * x * x) + (2.5f64 * x * x) - (4f64 * x) + 2f64
+            } else { 0f64 }
+        }
+        Filter::Lanczos3 {
+            if x < 0.00000001f64 { 1f64 } else if x >= 3f64 { 0f64 } else {
+                let p = math.pi64() * distance;
+                let q = p / 3f64;
+                (math.sin64(p) / p) * (math.sin64(q) / q)
+            }
+        }
+    };
+}
+
+// The product used to break nearest-neighbor ties fits in 64 bits for
+// all 32-bit dimensions. Use exact integer centers for the nearest case.
+fn window(int input, int output, int index, Filter filter) -> option<Window> {
+    if input == 0 || input > 0xffffffff || output > 0xffffffff || index >= output {
+        return none();
+    }
+    let zoom = math.real(output) / math.real(input);
+    let center = (math.real(index) + 0.5f64) / zoom - 0.5f64;
+    let radius = match filter {
+        Filter::Nearest { 0f64 }
+        Filter::Linear { 1f64 }
+        Filter::Cubic { 2f64 }
+        Filter::Lanczos3 { 3f64 }
+    };
+    if radius == 0f64 {
+        let nearest = (index * input + input / 2) / output;
+        return some(Window(input, 1, center, math.real(nearest), 1f64, filter));
+    }
+    // Stretch the kernel for minification to include every covered sample.
+    let step = math.min64(1f64, zoom);
+    let half = math.ceil64(radius / step);
+    let first = math.floor64(center) - half + 1f64;
+    return some(Window(input, 2 * math.saturating_int64(half), center, first, step, filter));
+}
+
+fn tap(Window span, int offset) -> option<Tap> {
+    if offset >= span.count || span.extent == 0 || span.extent > 0xffffffff ||
+       !math.finite64(span.first) || !math.finite64(span.center) ||
+       !math.finite64(span.step) || span.step <= 0f64 { return none(); }
+    let position = span.first + math.real(offset);
+    let raw = math.saturating_int64(position);
+    let index = if raw < span.extent { raw } else { span.extent - 1 };
+    // Compute the distance before clamping so a border pixel can receive
+    // several distinct contributions from the out-of-range samples.
+    let weight = if span.filter == Filter::Nearest { 1f64 }
+        else { kernel(span.filter, (span.center - position) * span.step) };
+    return some(Tap(index, weight));
+}
+
+fn sample(list<f64> values, int output, int index, Filter filter) -> option<f64> {
+    let span = window(list_len(values), output, index, filter)?;
+    let mut sum = 0f64;
+    let mut weights = 0f64;
+    for i in 0..span.count {
+        let item = tap(span, i)?;
+        sum += values[item.index] * item.weight;
+        weights += item.weight;
+    }
+    if weights == 0f64 { return none(); }
+    return some(sum / weights);
+}

@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use serde::{de::DeserializeOwned, Serialize};
 
+#[path = "toml_document.rs"]
+mod document;
+pub use document::{
+    rv_document, rv_fragment, rv_get_json, rv_get_text, rv_index, rv_key, rv_query, rv_remove,
+    rv_render, rv_set_json, rv_set_text, Document, Query,
+};
+
 pub async fn rv_parse(source: String) -> Result<serde_json::Value, String> {
     ::toml::from_str(&source).map_err(|e| e.to_string())
 }

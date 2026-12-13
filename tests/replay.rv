@@ -1,0 +1,55 @@
+use lantern;
+fn check(lantern.Frame page, lantern.Input event, int tick) -> result<option<int>> {
+    if event.frame != tick { return err("frame"); }
+    if event.resized != (tick == 0) { return err("first layout"); }
+    if lantern.repeated(event, "Backspace") != (tick == 0) || lantern.pressed(event, "Backspace") {
+        return err("key repeats are independent of presses and holds");
+    }
+    if !event.clicked && (event.click_x != event.mouse_x || event.click_y != event.mouse_y) {
+        return err("stale click");
+    }
+    if (tick == 0 && event.elapsed != 0.0) || (tick == 1 && event.elapsed != 0.25) ||
+       (tick == 2 && event.elapsed != 0.5) || (tick == 3 && event.elapsed != 0.5 + 1.0 / 60.0) {
+        return err("elapsed replay time");
+    }
+    if tick == 0 {
+        if !lantern.pressed(event, "W") || !lantern.down(event, "W") ||
+           !lantern.gamepad_pressed(event, "South") || !lantern.gamepad_pressed(event, "LeftStickRight") ||
+           !lantern.gamepad_pressed(event, "RightTrigger") || !event.gamepad || !event.left_pressed ||
+           event.dt != 0.25 || event.wheel != 1.25 || event.text != "青" || event.mouse_dx != 2.5 {
+            return err("first tick");
+        }
+        lantern.clear(page, 0x1e2d4c);
+    }
+    if tick == 1 {
+        if lantern.pressed(event, "W") || !lantern.down(event, "W") || event.left_pressed ||
+           !event.left || event.text != "" || event.wheel != 0.0 || event.mouse_dx != 0.0 ||
+           lantern.gamepad_pressed(event, "South") || !lantern.gamepad_down(event, "South") ||
+           lantern.gamepad_axis(event, "LeftX") != 0.75 || event.mouse_x != 8.0 {
+            return err("held input");
+        }
+    }
+    if tick == 2 {
+        if !lantern.released(event, "W") || !lantern.pressed(event, "A") ||
+           !lantern.released(event, "A") || !event.left_released || !event.clicked ||
+           event.mouse_x != 12.0 || event.click_x != 0.0 || event.click_y != 9.0 ||
+           event.gamepad || !lantern.gamepad_released(event, "South") ||
+           !lantern.gamepad_released(event, "LeftStickRight") {
+            return err("released input");
+        }
+    }
+    if tick == 3 {
+        if event.left_released || event.clicked || lantern.pressed(event, "A") ||
+           !event.right_pressed || !event.right_released || !lantern.gamepad_pressed(event, "West") ||
+           !lantern.gamepad_released(event, "West") { return err("quick tap"); }
+        print("recorded input");
+    }
+    lantern.circle(page, event.mouse_x, event.mouse_y, 2.0, 0xff9734)?;
+    return ok(some(tick + 1));
+}
+
+fn main() -> result<unit> {
+    let mut window = lantern.window("Input", 32, 20);
+    window.text_input = true;
+    return lantern.run(window, 0, check);
+}

@@ -1,0 +1,90 @@
+use std cli;
+use std hash;
+use std io;
+use std bytes;
+use std encoding;
+use std fs;
+use std text;
+
+fn verify_parse() -> result<unit> {
+    let sync = cli.command("sync", "", "Synchronize objects", [
+        cli.default_value(cli.number("limit", "l", "N", "Stop at N"), "5"),
+        cli.count("verbose", "v", "Raise verbosity"),
+        cli.repeat(cli.value("label", "L", "LABEL", "Labels")),
+        cli.repeat(cli.number("part", "p", "PART", "Partitions")),
+        cli.file("config", "", "FILE", "Profile"),
+        cli.choices(cli.value("format", "", "TYPE", "Encoding"), ["csv", "json"]),
+        cli.conflicts(cli.flag("json", "j", "Print JSON"), ["format"]),
+        cli.requires(cli.flag("header", "", "Include header"), "format"),
+        cli.required(cli.positional("name", "NAME", "Target")),
+        cli.repeat(cli.operand("file", "FILE", "Inputs"))
+    ]);
+    let root = cli.command("record", "1.2", "", []);
+    let group = cli.subcommand(cli.command("remote", "", "", []), sync);
+    let app = cli.subcommand(root, group);
+    let ok(matches) = cli.parse(app, [path("remote"), path("sync"), path("-vvLred"),
+        path("-L"), path("blue"), path("-p0"), path("--part=18446744073709551615"),
+        path("--config=settings"), path("backup"), path("--"), path("-option")])
+        else { return err("parse nested command"); };
+    if cli.selected(matches) != some("remote") { return err("wrong child"); }
+    let some(remote) = cli.child(matches, "remote") else { return err("remote"); };
+    let some(flags) = cli.child(remote, "sync") else { return err("sync"); };
+    if cli.get(flags, "name") != some("backup") || cli.get_path(flags, "config") != some(path("settings"))
+        || cli.paths(flags, "file") != [path("-option")] { return err("operands"); }
+    if cli.get_int(flags, "limit") != some(5) || cli.has(flags, "limit")
+        || cli.has(flags, "json") || !cli.has(flags, "label") { return err("defaults"); }
+    if cli.occurrences(flags, "verbose") != 2 || cli.values(flags, "label") != ["red", "blue"]
+        || cli.numbers(flags, "part") != [0, 18446744073709551615] { return err("repeat"); }
+    if cli.has(flags, "absent") || cli.get(flags, "part") != none() { return err("wrong type"); }
+    for bad in ["--header", "--format=bad", "--limit=-1", "--limit=18446744073709551616"] {
+        let err(error) = cli.parse(sync, [path(bad), path("backup")]) else { return err("expected error"); };
+        if error.status != 2 || !error.stderr { return err("bad exit status"); }
+    }
+    if let ok(unexpected) = cli.parse(sync, [path("-j"), path("--format=csv"), path("x")]) {
+        return err("conflicts");
+    }
+    let duplicate = cli.command("bad", "", "", [cli.flag("one", "a", ""), cli.flag("two", "a", "")]);
+    let err(problem) = cli.parse(duplicate, []) else { return err("bad schema"); };
+    if !text_contains(problem.message, "duplicate") { return err("bad schema message"); }
+    let err(help) = cli.parse(app, [path("--help")]) else { return err("expected help"); };
+    if help.status != 0 || help.stderr || !text_contains(help.message, "remote") { return err("help"); }
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    verify_parse()?;
+    if hash.crc32(b"") != 0 || hash.adler32(b"") != 1 { return err("empty checksums"); }
+    if hash.crc32(b"123456789") != 0xcbf43926 || hash.adler32(b"Wikipedia") != 0x11e60398 {
+        return err("checksum vectors");
+    }
+    if hash.crc32_append(hash.crc32(b"1234"), b"56789") != 0xcbf43926 ||
+       hash.adler32_append(hash.adler32(b"Wiki"), b"pedia") != 0x11e60398 {
+        return err("chunked checksums");
+    }
+    let prefix = hash.update(hash.blake3(), b"a");
+    let state = hash.update(prefix, b"bc");
+    if hash.equal(hash.digest(prefix), hash.digest(state)) { return err("mutated prefix"); }
+    if encoding.hex(hash.digest(state)) != "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85" {
+        return err("abc vector");
+    }
+    let full = hash.output(state, 0, 131)?;
+    if hash.output(state, 63, 65)? != full[63..128] { return err("seek"); }
+    if let ok(unexpected) = hash.keyed(b"short") { return err("key length"); }
+    if let ok(huge) = hash.output(state, 0, 16777217) { return err("size bound"); }
+    if encoding.hex_upper(hex"e1ff") != "E1FF" { return err("uppercase hex"); }
+    let file = args()[0];
+    let pool = hash.pool(1)?;
+    let digest = hash.mapped(hash.blake3(), file, pool)?;
+    let stream = io.open(file)?;
+    if hash.digest(hash.read(hash.blake3(), stream)?) != hash.digest(digest) { return err("file"); }
+    let reader = io.open(file)?;
+    let copy = reader;
+    if io.next_line(reader)? != some("one") || io.next_line(copy)? != some("") { return err("shared cursor"); }
+    if io.next_line(reader)? != some("last") || io.next_line(reader)? != none() { return err("EOF"); }
+    if let ok(value) = io.read_all(io.open(file)?, 1) { return err("limit"); }
+    if let ok(value) = io.read_chunk(reader, 0) { return err("zero chunk"); }
+    let input = io.stdin();
+    if io.read_chunk(input, 2)? != hex"00ff" { return err("chunk"); }
+    io.write_bytes(io.read_all(input, 3)?)?;
+    return ok(());
+}

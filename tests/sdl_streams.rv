@@ -1,0 +1,69 @@
+use std sdl;
+use std math;
+
+fn main() -> result<unit> {
+    let out: sdl.Stream = sdl.writer();
+    let alias = out;
+    if sdl.write_bytes(out, b"RV")? != 2 || sdl.tell(alias) != 2 { return err("shared cursor"); }
+    let first = sdl.contents(out);
+    sdl.write_uint(alias, "u8", 255)?;
+    sdl.write_int(out, "i8", -128i64)?;
+    sdl.write_uint(out, "u16be", 0x1234)?;
+    sdl.write_int(out, "i16le", -1234i64)?;
+    sdl.write_uint(out, "u32le", 0xfeedbeef)?;
+    sdl.write_int(out, "i32be", -2147483648i64)?;
+    sdl.write_uint(out, "u64be", 0xfedcba9876543210)?;
+    let min = math.i64_from_bits(0x8000000000000000);
+    sdl.write_int(out, "i64le", min)?;
+    if sdl.stream_size(alias) != 32 || first != b"RV" ||
+       sdl.contents(out) != hex"5256ff8012342efbefbeedfe80000000fedcba98765432100000000000000080" {
+        return err("binary snapshot");
+    }
+    let input = sdl.memory(sdl.contents(out), "read")?;
+    if sdl.read_exact(input, 2)? != first ||
+       sdl.read_uint(input, "u8")? != 255 || sdl.read_int(input, "i8")? != -128i64 ||
+       sdl.read_uint(input, "u16be")? != 0x1234 || sdl.read_int(input, "i16le")? != -1234i64 ||
+       sdl.read_uint(input, "u32le")? != 0xfeedbeef || sdl.read_int(input, "i32be")? != -2147483648i64 ||
+       sdl.read_uint(input, "u64be")? != 0xfedcba9876543210 || sdl.read_int(input, "i64le")? != min {
+        return err("integer read");
+    }
+    if sdl.read_bytes(input, 12) != b"" || sdl.read_exact(input, 0)? != b"" ||
+       sdl.seek(input, min, "current")? != 0 || sdl.seek(input, 99i64, "start")? != 32 ||
+       sdl.seek(input, -1i64, "end")? != 31 { return err("seek or EOF"); }
+    if let ok(_) = sdl.read_exact(input, 2) { return err("short exact read"); }
+    if let ok(_) = sdl.read_uint(input, "u64le") { return err("partial integer"); }
+    if let ok(_) = sdl.write_bytes(input, b"!") { return err("read-only write"); }
+    if let ok(_) = sdl.seek(input, 0i64, "unknown") { return err("unknown origin"); }
+    if sdl.tell(input) != 31 || sdl.read_bytes(input, 0xffffffffffffffff) != hex"80" {
+        return err("failed reads or large count");
+    }
+
+    let fixed = sdl.memory(b"abc", "fixed")?;
+    if sdl.seek(fixed, 1i64, "start")? != 1 { return err("fixed seek"); }
+    if let ok(_) = sdl.write_uint(fixed, "u32le", 10) { return err("partial integer write"); }
+    if let ok(_) = sdl.write_int(fixed, "i8", -129i64) { return err("i8 underflow"); }
+    if let ok(_) = sdl.write_int(fixed, "i16le", 32768i64) { return err("i16 overflow"); }
+    if let ok(_) = sdl.write_uint(fixed, "u16be", 65536) { return err("u16 overflow"); }
+    if let ok(_) = sdl.write_uint(fixed, "i8", 5) { return err("mixed signs"); }
+    if let ok(_) = sdl.read_int(fixed, "i16") { return err("implicit byte order"); }
+    if let ok(_) = sdl.memory(b"", "rw") { return err("unknown mode"); }
+    if sdl.contents(fixed) != b"abc" || sdl.tell(fixed) != 1 ||
+       sdl.write_bytes(fixed, b"XYZ")? != 2 || sdl.write_bytes(fixed, b"!")? != 0 ||
+       sdl.contents(fixed) != b"aXY" { return err("fixed short write"); }
+
+    let growing = sdl.memory(b"abc", "grow")?;
+    if sdl.write_bytes(growing, b"Z")? != 1 || sdl.contents(growing) != b"Zbc" ||
+       sdl.seek(growing, 0i64, "end")? != 3 || sdl.write_bytes(growing, sdl.contents(growing))? != 3 ||
+       sdl.contents(growing) != b"ZbcZbc" { return err("overwrite and extend"); }
+    let mut n = 0;
+    while n < 10 {
+        let data = sdl.contents(growing);
+        let count = sdl.write_bytes(growing, data)?;
+        if sdl.tell(growing) != count * 2 { return err("stream growth"); }
+        n += 1;
+    }
+    if sdl.stream_size(growing) != 6144 || sdl.seek(growing, -6i64, "current")? != 6138 ||
+       sdl.read_bytes(growing, 7) != b"ZbcZbc" { return err("growth contents"); }
+    print("Memory streams matched");
+    return ok(());
+}

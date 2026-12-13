@@ -1,0 +1,74 @@
+// Salt Flats. The image on the right travels through a raw pixel buffer.
+use lantern;
+use std math;
+use std sdl;
+
+fn p(f32 x, f32 y) -> lantern.Vec2 { return lantern.Vec2(x, y); }
+
+fn mesa(lantern.Frame page, f32 x, f32 y, int rock, int light) -> result<unit> {
+    lantern.triangle(page, p(x - 19.0, 47.0), p(x, y), p(x + 21.0, 47.0), rock)?;
+    lantern.rect(page, x - 7.0, y, 14, 13, rock)?;
+    lantern.rect(page, x - 6.0, y - 2.0, 9, 2, rock)?;
+    lantern.rect(page, x + 4.0, y + 1.0, 3, 12, light)?;
+    lantern.rect(page, x, y + 2.0, 2, 6, light)?;
+    lantern.triangle(page, p(x + 4.0, y + 6.0), p(x + 6.0, y + 8.0), p(x + 17.0, 46.0), light)?;
+    return ok(());
+}
+
+fn postcard() -> result<image> {
+    let page = lantern.frame(96, 72)?;
+    lantern.gradient(page, 0.0, 0.0, 96, 29, 0x352058, 0xec5871)?;
+    lantern.gradient(page, 0.0, 29.0, 96, 17, 0xee5b71, 0xffd080)?;
+    for i in 0..22 {
+        lantern.set(page, math.from_int((i * 47 + 7) % 96), math.from_int((i * i * 5 + i) % 17), 0xffe6ab)?;
+    }
+    lantern.circle(page, 55.0, 29.0, 12.0, 0xff9651)?;
+    lantern.circle(page, 55.0, 29.0, 11.0, 0xffed98)?;
+    // Thin bands cut the setting sun into stripes.
+    for i in 0..5 {
+        lantern.rect(page, 42.0, 29.0 + math.from_int(i * 3), 26, 1, 0xf87764)?;
+    }
+    mesa(page, 33.0, 37.0, 0xb84e71, 0xfe9769)?;
+    mesa(page, 85.0, 24.0, 0x702f61, 0xcb5460)?;
+    mesa(page, 12.0, 19.0, 0x532859, 0xc64662)?;
+    lantern.gradient(page, 0.0, 44.0, 96, 28, 0xff8c55, 0x993053)?;
+    lantern.triangle(page, p(20.0, 72.0), p(53.0, 44.0), p(77.0, 72.0), 0xffcb80)?;
+    lantern.triangle(page, p(24.0, 72.0), p(53.0, 44.0), p(73.0, 72.0), 0x32204e)?;
+    for i in 0..4 {
+        let y = math.from_int(i * i * 2);
+        let x = 52.0 - y * 0.15;
+        lantern.line(page, x, 48.0 + y, x - 0.5, 48.0 + y + math.from_int(i), 0xffba51)?;
+    }
+    for x in [10.0, 84.0] {
+        let top = if x < 48.0 { 39.0 } else { 46.0 };
+        let ink = 0x301d45;
+        lantern.rounded_rect(page, x, top, 3, 18, 1, ink)?;
+        lantern.rect(page, x - 3.0, top + 7.0, 9, 2, ink)?;
+        lantern.rect(page, x - 3.0, top + 3.0, 2, 5, ink)?;
+        lantern.rect(page, x + 5.0, top + 5.0, 2, 4, ink)?;
+        lantern.rect(page, x - 7.0, top + 17.0, 11, 1, ink)?;
+    }
+    return lantern.snapshot(page);
+}
+
+fn main() -> result<unit> {
+    let original = postcard()?;
+    // Try "rgb565" here. Each pixel will have two bytes instead of one.
+    let target = sdl.pixel_spec("rgb332", "srgb")?;
+    let data = sdl.encode_pixels(original, target)?;
+    let stored = sdl.decode_pixels(data, 96, 72, target)?;
+    let size = int_text(sdl.pixel_bytes(96, 72, target)?);
+    print(size);
+
+    let page = lantern.frame(428, 218)?;
+    lantern.clear(page, 0xffedcf);
+    lantern.text(page, 16.0, 10.0, 2, "SALT FLATS", 0x482344)?;
+    let chips = [0x382354, 0x752960, 0xb13e5c, 0xf3655e, 0xfa904a, 0xffcb66];
+    for i in 0..6 {
+        lantern.rect(page, 296.0 + math.from_int(20 * i), 11.0, 16, 11, chips[i])?;
+    }
+    lantern.blit(page, lantern.sprite(original), 16.0, 34.0, 192, 144)?;
+    lantern.blit(page, lantern.sprite(stored), 220.0, 34.0, 192, 144)?;
+    lantern.text(page, 16.0, 191.0, 1, "RGBA32   27648 BYTES", 0x482344)?;
+    return lantern.text(page, 220.0, 191.0, 1, text_join([target.format, "  ", size, " BYTES"], ""), 0x482344);
+}

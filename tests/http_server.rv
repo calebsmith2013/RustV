@@ -1,0 +1,28 @@
+use std http;
+
+fn route(http.Request req) -> result<http.Reply> {
+    if req.path == "/failure" { return err("internal detail"); }
+    if req.path == "/redirect" { return http.redirect(302, "/hello"); }
+    if req.path == "/wait" { sleep(15); }
+    if req.path == "/echo" && req.method == "POST" {
+        let echoed = http.reply(201, "application/octet-stream", req.body)?;
+        let some(name) = http.request_header(req, "X-Name") else { return http.plain(400, "missing"); };
+        return http.with_header(echoed, "x-name", name);
+    }
+    if req.path == "/hello" { return http.plain(200, text_join(["hello ", req.query], "")); }
+    return http.plain(404, "");
+}
+
+fn main() -> result<unit> {
+    if let ok(value) = http.listen("invalid", 0) { return err("expected address check"); }
+    if let ok(value) = http.plain(700, "") { return err("expected status check"); }
+    if let ok(value) = http.plain(204, "body") { return err("unexpected 204 body"); }
+    if let ok(value) = http.redirect(200, "/hello") { return err("redirect status"); }
+    if let ok(value) = http.redirect(302, "/hello\r\nX-Invalid: bad") { return err("location"); }
+    let response = http.plain(200, "safe")?;
+    if let ok(value) = http.with_header(response, "Content-Length", "1") { return err("framing"); }
+    if let ok(value) = http.with_header(response, "Example", "a\nb") { return err("header"); }
+    let server = http.listen("127.0.0.1:0", 8)?;
+    print(server.address);
+    return http.serve(server, 10, route);
+}

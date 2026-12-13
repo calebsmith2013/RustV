@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+
+fn items(int n) -> list<int> {
+    print(f"pair {n}");
+    [n, n + 1]
+}
+
+fn mark(int n) -> int {
+    print(f"one {n}");
+    n
+}
+
+fn surround<T>(T edge, list<T> values) -> list<T> {
+    [edge, ..values, edge]
+}
+
+fn swap_ends<T>(list<T> values) -> list<T> {
+    let [first, ..body, last] = values else { return values; };
+    [last, ..body, first]
+}
+
+fn stop() -> result<list<int>> {
+    let failed: result<list<int>> = err("stop");
+    ok([mark(6), ..failed?, mark(7)])
+}
+
+fn main() -> result<unit> {
+    let row = [mark(0), ..items(1), ..[mark(3), ..items(4)], ..list<int>(),];
+    if row != [0, 1, 2, 3, 4, 5] || stop() != err("stop") { return err("order"); }
+    if swap_ends(row) != [5, 1, 2, 3, 4, 0] || swap_ends(["x"]) != ["x"] ||
+        surround("-", ["a", "b"]) != ["-", "a", "b", "-"] { return err("generic"); }
+
+    let mut data = [[1, 2]];
+    let mut doubled = [..data, ..data, [3, 4]];
+    data[0][0] = 8;
+    doubled[0][1] = 9;
+    if data != [[8, 2]] || doubled != [[1, 9], [1, 2], [3, 4]] { return err("snapshots"); }
+    let mut copy = [..data];
+    push(copy[0], 3);
+    if copy[0] != [8, 2, 3] || data[0] != [8, 2] { return err("single spread"); }
+
+    let names = ["bee", "owl"];
+    let ready = true;
+    let mixed = ["ant", ..if ready { names } else { ["yak"] }, ..["finch"; 2]];
+    if mixed != ["ant", "bee", "owl", "finch", "finch"] { return err("conditional"); }
+    let cells = [..row[2..4], ..seq.map([1, 2], |v| v + 3)];
+    if [..cells][2] != 4 || [..cells, ..cells][3..5] != [5, 2] { return err("slice"); }
+    ok(())
+}

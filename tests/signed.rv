@@ -1,0 +1,56 @@
+use std math;
+
+struct Sample(i64 delta, text label);
+
+fn earlier(Sample left, Sample right) -> bool {
+    return left.delta < right.delta;
+}
+
+fn classify(i64 delta) -> text {
+    return match delta {
+        -0x2i64 | -1i64 { "loss" }
+        0i64 { "even" }
+        _ if delta > 0i64 { "gain" }
+        _ { "large loss" }
+    };
+}
+
+fn main() -> result<unit> {
+    let lo = -9_223_372_036_854_775_808i64;
+    let hi = 0x7fff_ffff_ffff_ffffi64;
+    if parse_i64("-9223372036854775808")? != lo ||
+        i64_text(hi) != "9223372036854775807" ||
+        math.magnitude(lo) != 1 << 63 ||
+        to_int(-1i64) != none() || to_int(hi) != some(9223372036854775807) ||
+        to_i64(~0) != none() || to_i64(6) != some(6i64) {
+        return err("conversions");
+    }
+    if math.add_i64(hi, 1i64) != none() || math.sub_i64(lo, 1i64) != none() ||
+        math.mul_i64(hi, 2i64) != none() || math.div_i64(lo, -1i64) != none() ||
+        math.div_i64(0i64, 0i64) != none() || math.rem_i64(lo, -1i64) != none() ||
+        math.rem_i64(-7i64, 3i64) != some(-1i64) ||
+        math.real_i64(-19i64) != -19.0f64 { return err("checked arithmetic"); }
+    if ~0i64 != -1i64 || -0b110i64 >> 65 != -3i64 || 1i64 << 63 != lo ||
+        (-0o4i64 | 1i64) != -3i64 || (-1i64 & 15i64 ^ 1i64) != 14i64 { return err("bits"); }
+    let mut series = map<i64, text>();
+    let mut sum = 0i64;
+    for n in -3i64..=2i64 {
+        sum += n;
+        put(series, n, classify(n));
+    }
+    for n in hi..=hi { sum += n - hi; }
+    if sum != -3i64 || map_keys(series) != [-3i64, -2i64, -1i64, 0i64, 1i64, 2i64] ||
+        map_get(series, -2i64) != some("loss") || map_take(series, 1i64) != some("gain") {
+        return err("signed range and keys");
+    }
+    let values = [Sample(2i64, "x"), Sample(-2i64, "a"), Sample(0i64, "b"), Sample(-2i64, "c"), Sample(1i64, "d")];
+    let mut labels = list<text>();
+    for entry in sorted_with(values, earlier) { push(labels, entry.label); }
+    if labels != ["a", "c", "b", "d", "x"] || values[0].label != "x" ||
+        list_len(sorted_with(list<Sample>(), earlier)) != 0 { return err("stable comparison"); }
+    let mut rows = [[b"a", b"c"], [b"b"], [b"a"], [b"a", b"b"]];
+    list_sort(rows);
+    if rows != [[b"a"], [b"a", b"b"], [b"a", b"c"], [b"b"]] { return err("lexical order"); }
+    print(text_join([i64_text(lo), i64_text(sum), text_join(labels, "")], " "));
+    return ok(());
+}

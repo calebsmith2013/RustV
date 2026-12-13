@@ -1,0 +1,55 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+use std math;
+
+// The caller keeps the final 'keep' bytes of this input and prepends
+// them to its next block. 'next' is a 32.32 sample position measured
+// from that suffix. Both start at zero, and a flush resets both.
+copy struct SdlAudioBatch(SdlAudioPlan output, int keep, int next);
+
+export fn sdl_audio_batch(int size, SdlAudioSpec from, SdlAudioSpec to,
+                          int origin, bool finish) -> SdlAudioBatch {
+    let invalid = SdlAudioBatch(SdlAudioPlan(false, 0, 0, 0), 0, 0);
+    let stride = clip_stride(from);
+    if stride == 0 || clip_stride(to) == 0 || size % stride != 0 ||
+       size / stride > 2147483647 { return invalid; }
+    let count = size / stride;
+    if from.rate == to.rate {
+        if origin != 0 { return invalid; }
+        return SdlAudioBatch(clip_output(count, from, to), 0, 0);
+    }
+
+    let rate = sdl_resample_rate(from.rate, to.rate);
+    let step = math.i64_bits(rate);
+    let past = 6;
+    if origin >= (past << 32) + step { return invalid; }
+    let result = sdl_queue_output(clip_format(from), size, finish, rate,
+                                  math.i64_from_bits(origin), 7);
+    let frames = math.i64_bits(result.frames);
+    let output = clip_output(frames, from, to);
+    if finish { return SdlAudioBatch(output, 0, 0); }
+
+    // Keep up to six frames to the left of the next position. SDL holds
+    // seven frames on the right until a flush. Even when downsampling
+    // skips an entire chunk the saved tail never exceeds 13 frames.
+    let next = origin + frames * step;
+    let index = next >> 32;
+    let drop = if index > past { smaller(index - past, count) } else { 0 };
+    return SdlAudioBatch(output, (count - drop) * stride, next - (drop << 32));
+}
+
+// Supply the six-lobe table from sdl_resample_filter to reuse it across
+// calls, or pass an empty view to build it in work. Commit the new suffix
+// and phase only after this succeeds. All buffers must be disjoint.
+export fn sdl_push_audio(native.Buffer dst, native.View src, native.Buffer work,
+                         SdlAudioSpec from, SdlAudioSpec to, int origin,
+                         bool finish, native.View filter) -> bool {
+    if native.length(filter) != 0 && native.length(filter) != 1536 { return false; }
+    let batch = sdl_audio_batch(native.length(src), from, to, origin, finish);
+    return clip_range(dst, src, work, from, to, batch.output, origin, filter);
+}

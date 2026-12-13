@@ -1,0 +1,199 @@
+// Pancake Club. Tap or press Space when the pancake is over the plate.
+use lantern as art;
+use std tween as ease;
+use std math;
+use std seq;
+
+const GLIDE_SPEED = 0.85;  // Lower this to give yourself more time.
+const SKY = 0x75bfca;
+const SUNRISE = 0xffe1a1;
+const VOLUME = 0.38;       // From 0.0 to 1.0.
+
+struct Cafe(art.Sprite room, list<f32> stack, f32 time, f32 x, f32 drop, text hint);
+
+fn kitten() -> result<art.Sprite> {
+    let cat = art.pixel_art([
+        "...00..........00...",
+        "..0120........0210..",
+        "..01320......02310..",
+        "..0133200000023310..",
+        "..0122212121122210..",
+        ".012222121212222210.",
+        ".012222222222222210.",
+        "01222222222222222210",
+        "01222002222220022210",
+        "01122002111120022110",
+        "01133111100111133110",
+        ".011111110011111110.",
+        "00111111111111111100",
+        "0.0001111111111000.0",
+        "..0110000000000110..",
+        "..0111044444401110..",
+        ".011110004400011110.",
+        ".010110..00..011010.",
+        "..0000........0000..",
+    ], [0x553342, 0xfff4cf, 0xe99156, 0xf97570, 0x4ea49c])?;
+    return ok(art.sprite(cat));
+}
+
+fn coffee() -> result<art.Sprite> {
+    let mug = art.pixel_art([
+        ".00000000000....",
+        "0111111111110...",
+        "021333333312000.",
+        "0211111111120110",
+        ".02222222220.020",
+        ".02114141120.020",
+        ".021444411200120",
+        ".02114411120120.",
+        "..021111120000..",
+        "...0000000......",
+    ], [0x553342, 0xfff4cf, 0x6dc8af, 0xa65c49, 0xf35758])?;
+    return ok(art.sprite(mug));
+}
+
+// Paint the room once. Reuse the finished sprite every frame.
+fn cafe() -> result<art.Sprite> {
+    let p = art.frame(320, 180)?;
+    art.backdrop(p, SKY, SUNRISE)?;
+    art.circle(p, 236.0, 57.0, 21.0, 0xffeda4)?;
+    for i in 0..21 {
+        let x = math.from_int(i * 16);
+        let y = math.from_int(i * 13 % 21);
+        art.circle(p, x, y + 86.0, 22.0, 0xffefcb)?;
+        art.circle(p, x, y + 101.0, 22.0, 0xfac298)?;
+        art.circle(p, x, y + 112.0, 21.0, 0xbb8180)?;
+    }
+    for x in [7.0, 74.0, 241.0, 308.0] {
+        art.rect(p, x, 0.0, 5, 117, 0xba6659)?;
+        art.rect(p, x, 0.0, 2, 117, 0xffcca1)?;
+    }
+    art.rect(p, 0.0, 106.0, 320, 9, 0x9c5150)?;
+    art.rect(p, 0.0, 107.0, 320, 3, 0xffc892)?;
+    for i in 0..16 {
+        let x = math.from_int(i * 20);
+        let ink = if i % 2 == 0 { 0xed625c } else { 0xffedc0 };
+        art.rounded_rect(p, x, -10.0, 20, 36, 10, 0xa65156)?;
+        art.rounded_rect(p, x, -14.0, 20, 37, 10, ink)?;
+    }
+    // A gingham tablecloth and a mint plate.
+    for row in 0..6 {
+        for col in 0..32 {
+            let colors = [0xffefcd, 0xffc396, 0xf38573];
+            art.rect(p, math.from_int(col * 10), math.from_int(115 + row * 10),
+                     10, 10, colors[row % 2 + col % 2])?;
+        }
+    }
+    art.stamp(p, kitten()?, 16.0, 66.0, 3)?;
+    art.stamp(p, coffee()?, 246.0, 96.0, 3)?;
+    for x in [32.0, 56.0] { art.rect(p, x, 90.0, 2, 2, 0xfff6da)?; }
+    art.rounded_rect(p, 103.0, 132.0, 114, 11, 6, 0xc4655d)?;
+    art.rounded_rect(p, 102.0, 124.0, 116, 15, 7, 0x553342)?;
+    art.rounded_rect(p, 104.0, 126.0, 112, 11, 6, 0x52ac9e)?;
+    art.rounded_rect(p, 104.0, 126.0, 112, 7, 4, 0xfff9e7)?;
+    art.rounded_rect(p, 118.0, 128.0, 84, 3, 2, 0x99d7b7)?;
+    art.rounded_rect(p, 93.0, 4.0, 134, 22, 10, 0x553342)?;
+    art.caption(p, 11.0, 1, "PANCAKE CLUB", 0xffe8ab)?;
+    for x in [108.0, 212.0] {
+        art.star(p, art.Vec2(x, 15.0), 4, 5.0, 0.0, 0xffa65a)?;
+    }
+    art.rect(p, 0.0, 154.0, 320, 26, 0x553342)?;
+    return art.freeze(p);
+}
+
+fn cake(art.Frame p, f32 x, f32 y) -> result<unit> {
+    art.rounded_rect(p, x - 31.0, y, 62, 14, 7, 0x673438)?;
+    art.rounded_rect(p, x - 29.0, y + 2.0, 58, 10, 5, 0xd46a39)?;
+    art.rounded_rect(p, x - 29.0, y + 2.0, 58, 7, 4, 0xffdf80)?;
+    art.rounded_rect(p, x - 25.0, y + 2.0, 50, 5, 3, 0xfa9c46)?;
+    return art.rect(p, x - 20.0, y + 3.0, 11, 1, 0xffffb8);
+}
+
+fn draw(art.Frame p, Cafe s) -> result<unit> {
+    let count = list_len(s.stack);
+    art.stamp(p, s.room, 0.0, 0.0, 1)?;
+    for i in 0..3 {
+        let t = ease.repeat(s.time + math.from_int(i) / 3.0);
+        let x = 266.0 + 3.0 * math.sin(t * 8.0);
+        art.circle(p, x, 94.0 - 19.0 * t, 2.0 - t, 0xfff7d3)?;
+    }
+    for i, x in s.stack {
+        cake(p, x, 116.0 - math.from_int(i) * 10.0)?;
+    }
+    if count == 5 {
+        let x = s.stack[4];
+        art.rounded_rect(p, x - 12.0, 77.0, 24, 6, 3, 0xb65132)?;
+        art.rounded_rect(p, x + 4.0, 79.0, 5, 14, 2, 0xb65132)?;
+        art.rounded_rect(p, x - 7.0, 71.0, 14, 8, 2, 0xffdf4a)?;
+        art.rect(p, x - 6.0, 71.0, 12, 3, 0xffffa9)?;
+        for i in 0..12 {
+            let a = math.from_int(i) * 0.524 + s.time;
+            let spot = art.orbit(art.Vec2(160.0, 96.0), 58.0, a);
+            art.star(p, spot, 4, 4.0 + math.sin(a * 6.0), a, 0xffffd6)?;
+        }
+    } else {
+        let height = 116.0 - math.from_int(count) * 10.0;
+        let y = ease.lerp(40.0, height, ease.ease_in(s.drop));
+        cake(p, s.x, y)?;
+    }
+    art.rounded_rect(p, 254.0, 33.0, 54, 19, 9, 0x553342)?;
+    art.text(p, 262.0, 39.0, 1, f"{count} / 5", 0xffe8ab)?;
+    return art.caption(p, 163.0, 1, s.hint, 0xfff0c4);
+}
+
+fn start(art.Sprite room) -> Cafe {
+    return Cafe(room, list<f32>(), 0.0, 86.0, 0.0, "TAP OR SPACE TO DROP");
+}
+
+fn glide(f32 seconds) -> f32 {
+    let wave = ease.ping_pong(seconds * GLIDE_SPEED);
+    return ease.lerp(86.0, 234.0, ease.smooth(wave));
+}
+
+fn update(art.Frame page, art.Input event, Cafe state, list<art.Sound> notes) -> result<option<Cafe>> {
+    if art.pressed(event, "Escape") { return ok(none()); }
+    let tap = art.action(event, ["Space", "South", "Tap"])?.pressed;
+    let mut s = state;
+    let count = list_len(s.stack);
+    if art.pressed(event, "R") || (count == 5 && tap) { s = start(s.room); }
+    else if count < 5 {
+        if s.drop == 0.0 {
+            s.x = glide(s.time);
+            if tap { s.drop = 0.01; }
+        } else {
+            s.drop = ease.approach(s.drop, 1.0, event.dt * 3.5);
+            if s.drop == 1.0 {
+                let top = if count == 0 { 160.0 } else { s.stack[count - 1] };
+                if math.abs(s.x - top) <= 23.0 && math.abs(s.x - 160.0) <= 31.0 {
+                    push(s.stack, s.x);
+                    s.hint = if math.abs(s.x - top) <= 5.0 { "PERFECT!" } else { "NICE CATCH!" };
+                    if event.audio { art.play(event, notes[count])?; }
+                    if count == 4 {
+                        s.hint = "SERVED! TAP TO PLAY AGAIN";
+                        print("Breakfast is served!");
+                    }
+                } else {
+                    s.hint = "MISSED! TRY AGAIN";
+                    if event.audio { art.play(event, notes[5])?; }
+                }
+                s.drop = 0.0;
+                s.x = glide(s.time);
+            }
+        }
+    }
+    draw(page, s)?;
+    s.time += event.dt;
+    return ok(some(s));
+}
+
+fn main() -> result<unit> {
+    let mut window = art.window("Pancake Club", 320, 180);
+    window.scale = 3;
+    window.volume = VOLUME;
+    window.audio = list_get(args(), 0) != some(path("--silent"));
+    // Prepare the rising tune once. A miss plays the last, low note.
+    let notes = if window.audio {
+        seq.try_map(["E4", "G4", "B4", "D5", "G5", "E3"], |key| art.note("pluck", key, 0.18))?
+    } else { list<art.Sound>() };
+    return art.run(window, start(cafe()?), |p, e, s| update(p, e, s, notes));
+}

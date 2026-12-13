@@ -1,0 +1,275 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Exercise the real driver, a native Cargo entry point and a RustV module."""
+from pathlib import Path
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def main(compiler):
+    def project(*args, fail=False, raw=False, stderr=False):
+        env = os.environ.copy()
+        env["RUSTV_RAW_ERRORS"] = "1" if raw else "0"
+        if args[0] == "test":
+            env["CARGO_TARGET_DIR"] = str(root / "unrelated cache")
+        run = subprocess.run([compiler, "project", *args], env=env, capture_output=True)
+        assert (run.returncode != 0) == fail, (args, run.stdout, run.stderr)
+        return run.stderr if fail or stderr else run.stdout
+
+    with tempfile.TemporaryDirectory(prefix="rustv mixed ") as tree:
+        root = Path(tree)
+        workspace(root, project)
+        diagnostics(root, project)
+        original = root / "original"
+        (original / "src").mkdir(parents=True)
+        (original / "Cargo.toml").write_text(
+            '[package]\nname="mixed"\nversion="0.1.0"\nedition="2021"\n'
+        )
+        src = original / "src/main.rs"
+        body = b"""mod score;
+mod digest;
+mod caption;
+fn read(values: Vec<u64>) -> Option<u64> {
+    values.into_iter().next()
+}
+fn main() {
+    let score = score::rustv::rv_score(read(vec![7]).unwrap_or(0));
+    std::fs::write("actual.txt", score.to_string()).unwrap();
+}
+#[test]
+fn isolated_target() {
+    assert!(std::env::var_os("CARGO_TARGET_DIR").is_none());
+    let mut bytes = [42, 99, 0];
+    assert_eq!(digest::rustv::rv_change(&mut bytes, &[7]), 42);
+    assert_eq!(bytes, [7, 99, 0]);
+    let line = caption::rustv::native::View::Read(b"A1");
+    assert_eq!(caption::rustv::rv_read(line, |c| c >= 65), Some("a".to_owned()));
+}
+"""
+        src.write_bytes(body)
+        data = original / "bytes.bin"
+        data.write_bytes(bytes(range(256)))
+        (original / "target").mkdir()
+        (original / "target/ignore.rs").write_text("not valid syntax")
+        port = root / "port"
+        project("import", original, "-o", port)
+        project("import", original, "-o", port, fail=True)
+        entry = port / "src/main.rv"
+        assert entry.read_bytes() == project("translate", src)
+        assert b"fn read(list<int> values) -> option<int>" in entry.read_bytes()
+        assert not (port / "src/main.rs").exists()
+        assert not (port / "target").exists()
+        assert project("lower", entry) == body
+        module = port / "src/score.rv"
+        module.write_text("// use native; is not an import here\n"
+                          'fn note() -> text { return "use native;"; }\n'
+                          "fn score(int n) -> int { let mut xs = [n; 2]; "
+                          "xs[1] += xs[0]; return xs[1]; }\n")
+        (port / "src/digest.rv").write_text(
+            "use std math;\nuse  native ;\n"
+            "export fn change(native.Buffer dst, native.View src) -> int {\n"
+            "    let previous = native.u8(native.view(dst), 0);\n"
+            "    native.put_u8(dst, 0, native.u8(src, 0));\n"
+            "    return previous;\n"
+            "}\n"
+        )
+        (port / "src/caption.rv").write_text(
+            'use native; use std text; // export fn is not requested\n'
+            'fn kind() -> text { return "export fn"; }\n'
+            'fn read(native.View line, fn(int) -> bool accept) -> option<text> {\n'
+            '    let some(c) = native.utf8_codepoint(line, 0) else { return none(); };\n'
+            '    if !accept(c) { return none(); }\n'
+            '    let mut result = "";\n'
+            '    text_push_codepoint(result, c);\n'
+            '    return some(text.lower(result));\n'
+            '}\n'
+        )
+        project("verify", port)
+        emitted = root / "generated"
+        project("emit", port, "-o", emitted)
+        assert (emitted / "src/main.rs").read_bytes() == body
+        assert b"pub fn rv_score" in (emitted / "src/score.rs").read_bytes()
+        assert b"&mut [u8]" in (emitted / "src/digest.rs").read_bytes()
+        assert b"rv_read" in (emitted / "src/caption.rs").read_bytes()
+        assert (emitted / "bytes.bin").read_bytes() == data.read_bytes()
+        modules = root / "modules"
+        project("emit", port, "-o", modules, "--modules-only")
+        assert (modules / "src/main.rs").read_bytes() == body
+        assert not (modules / "bytes.bin").exists()
+        assert not (modules / "Cargo.toml").exists()
+        assert not (port / ".rustv").exists()
+        project("run", port, "--", "--offline", "--quiet")
+        assert (port / "actual.txt").read_bytes() == b"14"
+        assert (port / ".rustv/target/debug").is_dir()
+        # Program arguments after Cargo's -- delimiter belong to the app.
+        project("run", port, "--", "--offline", "--quiet", "--", "--target-dir")
+        custom = root / "test target"
+        project("test", port, "--", "--offline", "--target-dir", custom)
+        assert (custom / "debug").is_dir()
+        assert not (root / "unrelated cache").exists()
+        project("test", port, "--", "--offline", f"--target-dir={custom}")
+        assert src.read_bytes() == body
+        module.write_text("fn score(int n) -> int { return n + ; }")
+        bad = root / "bad"
+        assert b"score.rv" in project("emit", port, "-o", bad, fail=True)
+        assert not bad.exists()
+        collision = original / "src/main.rv"
+        collision.write_text("unrelated file")
+        assert b"conflicts" in project("import", original, "-o", bad, fail=True)
+        assert not bad.exists()
+        if os.name == "posix":
+            collision.unlink()
+            collision.symlink_to(data)
+            assert b"regular" in project("import", original, "-o", bad, fail=True)
+            assert not bad.exists()
+    print("native and synchronous RustV project tests passed")
+
+
+def diagnostics(root, project):
+    port = root / "source locations"
+    (port / "src").mkdir(parents=True)
+    (port / "Cargo.toml").write_text(
+        '[package]\nname="locations"\nversion="0.1.0"\nedition="2021"\n'
+    )
+    (port / "RustV.toml").write_text("[workspace]\n")
+    native = (
+        'use rust native;\nmod rules;\nfn demo(text value, int count) -> int {\n'
+        '    let label = "猫"; let invalid: bool = count;\n    count\n}\n'
+    )
+    source = port / "src/lib.rv"
+    source.write_text(native)
+    rules = port / "src/rules.rv"
+    rules.write_text('// ordinary RustV\nfn plus(int n) -> int {\n'
+                     '    let x = "🐡";\n    return n + false;\n}\n')
+    command = ("check", port, "--", "--offline", "--color=never")
+    for options in [("--message-format=short",), ("--message-format", "short")]:
+        output = project(*command, *options, fail=True).replace(b"\\", b"/")
+        col = native.splitlines()[3].index("count") + 1
+        assert f"src/lib.rv:4:{col}: error[E0308]".encode() in output, output
+        # RvAdd requires equal operand types. Point at the offending operand.
+        assert b"src/rules.rv:4:16: error[E0308]" in output, output
+    raw = project(*command, "--message-format=short", fail=True, raw=True)
+    assert b"rules.rs:" in raw and b"lib.rs:3:" in raw, raw
+    human = project(*command, fail=True)
+    assert b"rules.rs:" in human and b"lib.rs:3:" in human, human
+    # Check a reordered parameter in a temporary workspace as well.
+    (port / "RustV.toml").unlink()
+    rules.write_text("fn plus(int n) -> int { return n + 1; }")
+    source.write_text('use rust native;\nmod rules;\npub fn demo(text e, int i) -> int { 5 }')
+    warnings = project(*command, "--message-format=short", stderr=True)
+    assert b"lib.rv:3:18: warning: unused variable" in warnings, warnings
+    assert b"lib.rv:3:25: warning: unused variable" in warnings, warnings
+    source.write_text('use rust native;\nmod rules;\npub fn demo(text e, Missing i) -> int { 5 }')
+    mapped = project(*command, "--message-format=short", fail=True)
+    assert b"lib.rv:3:21: error[" in mapped and b"Missing" in mapped, mapped
+
+
+def workspace(root, project):
+    app = root / "app with spaces"
+    library = root / "score"
+    for folder, name in [(app, "app"), (library, "score")]:
+        (folder / "src").mkdir(parents=True)
+        (folder / "Cargo.toml").write_text(
+            f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2021"\n'
+        )
+    (library / "src/lib.rv").write_text("fn points() -> int { return 17; }")
+    source = app / "src/main.rv"
+    source.write_text(
+        'use rust native;\nfn main() { println!("{}", score::rustv::rv_points()); }\n'
+    )
+    manifest = app / "Cargo.toml"
+    package = manifest.read_text()
+    sibling = package + '[dependencies]\nscore={path="../score"}\n'
+    manifest.write_text(sibling)
+    settings = app / "RustV.toml"
+    settings.write_text('[workspace]\nsiblings=["score"]\n')
+    asset = app / "sprite.bin"
+    asset.write_bytes(bytes(range(256)) * 257)
+    first = Path(os.fsdecode(project("stage", app)).strip())
+    assert first == app.resolve() / ".rustv/generated" / app.name
+    assert (first.parent / "score/src/lib.rs").is_file()
+    generated = first / "src/main.rs"
+    old = generated.stat().st_mtime_ns
+    assert (first / "sprite.bin").read_bytes() == asset.read_bytes()
+    assert not (first / "sprite.bin").samefile(asset)
+    assert project("run", app, "--", "--offline", "--quiet") == b"17\n"
+    assert generated.stat().st_mtime_ns == old
+    assert manifest.read_text() == sibling
+    # A dependency resolution in the generated tree survives new stages.
+    assert (first / "Cargo.lock").is_file()
+    assert not (app / "Cargo.lock").exists()
+    project("check", app, "--", "--offline", "--locked")
+    lock_contents = (first / "Cargo.lock").read_bytes()
+    (app / "Cargo.lock").write_bytes(b"# supplied by the project\n" + lock_contents)
+    project("stage", app)
+    assert (first / "Cargo.lock").read_bytes() == (app / "Cargo.lock").read_bytes()
+    (app / "Cargo.lock").unlink()
+    # Only generated content is replaced. A bad dependency or translation
+    # must keep the previous snapshot available, including its resources.
+    score = library / "src/lib.rv"
+    score.write_text("fn points() -> int { return 1 + ; }")
+    assert b"lib.rv" in project("stage", app, fail=True)
+    assert generated.stat().st_mtime_ns == old
+    assert (first / "sprite.bin").exists()
+    score.write_text("fn points() -> int { return 42; }")
+    asset.rename(app / "renamed.bin")
+    assert project("run", app, "--", "--offline", "--quiet") == b"42\n"
+    assert not (first / "sprite.bin").exists()
+    assert (first / "renamed.bin").exists()
+    settings.write_text('[workspace.mounts]\nscoring="score"\n')
+    manifest.write_text(package + '[dependencies]\nscore={path="scoring"}\n')
+    project("check", app, "--", "--offline")
+    assert (first / "scoring/src/lib.rs").exists()
+    assert not (first.parent / "score").exists()
+    assert not (app / "scoring").exists()
+    # A local Rust package outside the staging directory stays in place.
+    # Cargo should read relative configuration from the real project.
+    dependency = root / "native geometry"
+    (dependency / "src").mkdir(parents=True)
+    (dependency / "Cargo.toml").write_text(package.replace('name="app"', 'name="geometry"'))
+    (dependency / "src/lib.rs").write_text("pub const VALUE: u64 = 8;")
+    (app / ".cargo").mkdir()
+    (app / ".cargo/config.toml").write_text(
+        '[env]\nLOCAL_ASSET={value="renamed.bin", relative=true}\n'
+    )
+    contents = source.read_text()
+    source.write_text('use rust native;\nfn main() { println!("{}", geometry::VALUE '
+                      '+ score::rustv::rv_points()); }\n'
+                      '#[test] fn config() { assert_eq!(env!("LOCAL_ASSET"), '
+                      + json.dumps(str(app.resolve() / "renamed.bin")) + '); }\n')
+    mixed = manifest.read_text() + 'geometry={path="../native geometry"}\n'
+    manifest.write_text(mixed)
+    project("test", app, "--", "--offline", "--quiet")
+    assert project("run", app, "--", "--offline", "--quiet") == b"50\n"
+    assert manifest.read_text() == mixed
+    assert not (first.parent / dependency.name).exists()
+    source.write_text(contents)
+    manifest.write_text(package + '[dependencies]\nscore={path="scoring"}\n')
+    for invalid in ['[workspace]\nsiblings=["../outside"]', '[workspace]\nsiblings=[".rustv"]',
+                    '[workspace]\nsiblings=["score","score"]', '[workspace.mounts]\n".."="score"',
+                    '[workspace]\nsiblings=["missing"]', '[workspace]\nrun="anything"',
+                    '[workspace.mounts]\nsrc="score"']:
+        settings.write_text(invalid)
+        project("stage", app, fail=True)
+        assert (first / "scoring/src/lib.rs").exists()
+    settings.write_text('[workspace.mounts]\nscoring="score"\n')
+    if os.name == "posix":
+        link = first / "outside"
+        link.symlink_to(library, target_is_directory=True)
+        assert b"non-regular" in project("stage", app, fail=True)
+        link.unlink()
+        assert score.read_text() == "fn points() -> int { return 42; }"
+    unmanaged = root / "unmanaged"
+    shutil.copytree(app, unmanaged, ignore=shutil.ignore_patterns(".rustv"))
+    folder = unmanaged / ".rustv/generated"
+    folder.mkdir(parents=True)
+    (folder / "keep.txt").write_text("untouched")
+    assert b"unmanaged" in project("stage", unmanaged, fail=True)
+    assert (folder / "keep.txt").read_text() == "untouched"
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).resolve())

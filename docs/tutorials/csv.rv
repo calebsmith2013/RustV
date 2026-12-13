@@ -1,0 +1,13 @@
+use std csv;
+
+fn main() -> result<unit> {
+    let input = "name,price,count\n\"Ink, black\",5,3\nPaper,4,2";
+    let rows = csv.parse(input)?;
+    let mut total = 0;
+    for row in rows[1..] {
+        print(row[0]);
+        total += parse_int(row[1])?;
+    }
+    print(int_text(total));
+    return ok(());
+}

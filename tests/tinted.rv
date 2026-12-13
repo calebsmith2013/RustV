@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise one atlas through both the image API and Lantern's in-place draws.
+use lantern;
+use std sdl;
+use std math;
+
+fn main() -> result<unit> {
+    let page = lantern.frame(96, 56)?;
+    lantern.clear(page, 0x102744);
+    let data = image_from_pixels(4, 4, [
+        0xbaddeeff, 0x10203000, 0x111122ff, 0x335599ff,
+        0xffccff7b, 0xffffffff, 0x22009911, 0xaabbccff,
+        0x104090ff, 0x33558822, 0xa0b0c0dd, 0x01020304,
+        0xf01020ff, 0xc078f0c0, 0xeeccaa80, 0xffcc40ff,
+    ])?;
+    let sheet = lantern.sprite(data);
+    let last = lantern.cell(sheet, 2, 2, 3)?;
+    if last.x != 2.0 || last.y != 2.0 || last.width != 2 || last.height != 2 {
+        return err("row-major sprite index");
+    }
+    let mut expected = lantern.snapshot(page)?;
+    let modes = ["none", "blend", "add", "mod", "mul", "add-premultiplied", "blend-premultiplied"];
+    for i in 0..7 {
+        let crop = lantern.cell(sheet, 2, 2, i % 4)?;
+        let target = sdl.rect(math.from_int(i * 14) - 3.5, 7.0 + math.from_int(i % 3 * 13), 19, 30);
+        let mode = modes[i];
+        lantern.draw_cell(page, sheet, 2, 2, i % 4, target, 0x88eebb90, mode)?;
+        expected = sdl.blit_region(expected, data, crop, target, 0x88eebb90, mode)?;
+    }
+    let full = sdl.rect(10.0, -13.0, 42, 38);
+    lantern.draw_tinted(page, sheet, full, 0xffdf90ce, "blend")?;
+    expected = sdl.blit(expected, data, full, 0xffdf90ce, "blend")?;
+    let band = sdl.rect(0.0, 1.0, 4, 2);
+    let foot = sdl.rect(0.0, 45.0, 96, 20);
+    lantern.draw_region(page, sheet, band, foot, 0xffffaaff, "add")?;
+    expected = sdl.blit_region(expected, data, band, foot, 0xffffaaff, "add")?;
+    if image_bytes(expected) != image_bytes(lantern.snapshot(page)?) { return err("atlas mismatch"); }
+    if let ok(no) = lantern.cell(sheet, 1, 0, 0) { return err("empty grid"); }
+    if let ok(no) = lantern.cell(sheet, ~0, ~0, 0) { return err("grid overflow"); }
+    if let ok(no) = lantern.cell(sheet, 2, 3, 0) { return err("unequal grid"); }
+    if let ok(no) = lantern.draw_cell(page, sheet, 2, 2, 4, foot, 0, "none") { return err("index"); }
+    let bad = sdl.rect(-0.5, 0.0, 2, 2);
+    if let ok(no) = lantern.draw_region(page, sheet, bad, full, 0, "none") { return err("crop"); }
+    if let ok(no) = lantern.draw_tinted(page, sheet, foot, 0x100000000, "none") { return err("tint"); }
+    if let ok(no) = lantern.draw_region(page, sheet, last, full, ~0, "add") { return err("overflow"); }
+    if let ok(no) = lantern.draw_region(page, sheet, last, full, 0, "copy") { return err("mode"); }
+    lantern.draw_region(page, sheet, last, sdl.rect(97.0, 0.0, 1, 1), 0, "none")?;
+    if image_bytes(expected) != image_bytes(lantern.snapshot(page)?) { return err("failed draw changed frame"); }
+    return ok(());
+}

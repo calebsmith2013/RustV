@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct Ticket(text room, option<text> seat);
+enum Entry { Admit(Ticket), Closed }
+
+fn read(text raw) -> result<int> {
+    print(f"read {raw}");
+    parse_int(raw)
+}
+
+fn describe(option<Entry> maybe) -> text {
+    let name = "guest";
+    if let some(Entry::Admit(Ticket::{room: "🏮", seat: some(name)})) = maybe
+        && let ok(n) = read(name) && n > 0 && (n == 4 || n == 5) {
+        f"seat {n} from {name}"
+    } else if let some(Entry::Closed) = maybe && name == "guest" {
+        "closed"
+    } else {
+        name
+    }
+}
+
+fn fallible(text raw) -> result<int> {
+    if raw != "" && let some(n) = some(parse_int(raw)?) && n < 10 { return ok(n); }
+    ok(99)
+}
+
+fn main() -> result<unit> {
+    let raw = ["1", "2", "3", "end", "4"];
+    let mut i = 0;
+    let mut total = 0;
+    while i < 5 && let some(word) = list_get(raw, i)
+        && let ok(n) = read(word) && n <= 3 {
+        i += 1;
+        if n == 2 { continue; }
+        total += n;
+    }
+    if i != 3 || total != 4 { return err("while chain"); }
+    if false && let ok(n) = read("skip") { return err(f"read {n}"); }
+    if let some(item) = list_get(raw, 20) && let ok(num) = read(item) {
+        return err(f"unreachable {num}");
+    }
+    if let some(0) = some(1) && let ok(7) = read("7") { return err("failed literal"); }
+    if let some(1) = some(1) && let "lit" = "lit" { print("lit"); }
+    if let false = true && false { print("bool"); }
+    if let true = false || true { print("or"); }
+    if describe(some(Entry::Admit(Ticket("🏮", some("5"))))) != "seat 5 from 5"
+        || describe(some(Entry::Admit(Ticket("skip", some("7"))))) != "guest"
+        || describe(some(Entry::Closed)) != "closed" { return err("pattern scope"); }
+    if fallible("")? != 99 || fallible("4")? != 4 { return err("question mark"); }
+    if let ok(n) = fallible("bad") { return err(f"unexpected {n}"); }
+    let mut overlap = 0;
+    while let some(n) = some(8) && n > 0 {
+        overlap = n;
+        break;
+    }
+    if overlap != 8 { return err("break"); }
+    print("ready");
+    ok(())
+}

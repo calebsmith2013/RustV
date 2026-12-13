@@ -1,0 +1,29 @@
+use lantern;
+
+// Local names must remain independent of Lantern's types and helpers.
+struct Button(int value);
+fn action() -> Button { return Button(4); }
+
+fn update(lantern.Frame page, lantern.Input event, int tick) -> result<option<int>> {
+    if action().value != 4 { return err("user namespace"); }
+    let keys = ["Space", "South", "Tap"];
+    let boost = lantern.action(event, keys)?;
+    let brake = lantern.action(event, ["S", "MouseRight"])?;
+    if tick == 0 {
+        let err(missing) = lantern.action(event, ["Spcae"]) else { return err("invalid control"); };
+        let empty = list<text>();
+        let err(blank) = lantern.action(event, empty) else { return err("empty group"); };
+        print(lantern.action_prompt(keys, "ps5")?);
+    }
+    if boost.pressed { print("start"); }
+    if boost.released { print("end"); }
+    if lantern.axis(brake, boost) > 0.0 { print("forward"); }
+    if let some(name) = lantern.first_pressed(event) { print(name); }
+    lantern.rect(page, 1.0, 1.0, tick + 1, 6, if boost.down { 0xffddbb } else { 0x838fc4 })?;
+    return ok(some(tick + 1));
+}
+
+fn main() -> result<unit> {
+    let window = lantern.window("Test controls", 16, 12);
+    return lantern.run(window, 0, update);
+}

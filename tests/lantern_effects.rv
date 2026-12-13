@@ -1,0 +1,82 @@
+use lantern;
+use std wav;
+
+struct Probe(path mode, lantern.Sound clip, option<lantern.Voice> voice, option<lantern.Input> old);
+
+fn update(lantern.Frame frame, lantern.Input event, Probe state) -> result<option<Probe>> {
+    let mut next = state;
+    if event.frame == 0 {
+        if event.gamepad || lantern.gamepad_axis(event, "LeftX") != 0.0 ||
+           lantern.gamepad_down(event, "South") || lantern.gamepad_pressed(event, "Missing") ||
+           lantern.gamepad_released(event, "Start") || lantern.released(event, "Escape") ||
+           lantern.length(lantern.right_stick(event, 0.18)) != 0.0 ||
+           lantern.length(lantern.movement(event)) != 0.0 {
+            return err("unexpected input in dummy window");
+        }
+        if let ok(x) = lantern.rumble(event, 0.5, -1.0, 10) { return err("bad rumble accepted"); }
+        if let ok(x) = lantern.tone(event, 0.0, 0.25, 0.25) { return err("bad tone accepted"); }
+        if let ok(x) = lantern.noise(event, 4.0, 0.1, 99) { return err("bad length accepted"); }
+        if let ok(x) = lantern.noise(event, 0.2, 1.1, 99) { return err("bad gain accepted"); }
+        lantern.set_text_input(event, true)?;
+        lantern.capture_mouse(event, false)?;
+        lantern.rumble(event, 0.0, 0.0, 0)?;
+        next.old = some(event);
+        if state.mode == path("silent") {
+            if event.audio { return err("expected audio to be off"); }
+            if let ok(x) = lantern.tone(event, 440.0, 0.1, 0.5) { return err("audio was disabled"); }
+            for i in 0..61 { lantern.set_text_input(event, false)?; }
+            if let ok(x) = lantern.set_text_input(event, true) { return err("unbounded command queue"); }
+        } else {
+            if !event.audio { return err("expected audio to be on"); }
+            if state.mode == path("tone") { lantern.tone(event, 440.0, 0.18, 0.5)?; }
+            if state.mode == path("noise") { lantern.noise(event, 0.10, 0.4, 42)?; }
+            if state.mode == path("sample") || state.mode == path("pcm") || state.mode == path("song") {
+                let mut clip = state.clip;
+                clip.rate = 0.0;
+                if let ok(x) = lantern.play(event, clip) { return err("bad rate accepted"); }
+                clip.rate = 1.0;
+                clip.looping = true;
+                clip.pan = 1.0;
+                next.voice = some(lantern.play(event, clip)?);
+            }
+        }
+    }
+    if event.frame == 1 {
+        let some(previous) = state.old else { return err("lost input"); };
+        if let ok(x) = lantern.set_text_input(previous, false) { return err("stale command accepted"); }
+        lantern.set_text_input(event, false)?;
+        if state.mode == path("silent") { return ok(none()); }
+    }
+    if event.frame == 9 && (state.mode == path("sample") || state.mode == path("pcm") || state.mode == path("song")) {
+        let some(handle) = state.voice else { return err("missing voice"); };
+        if !lantern.playing(handle) { return err("looped clip stopped early"); }
+        lantern.stop(handle);
+        if lantern.playing(handle) { return err("clip did not stop"); }
+    }
+    lantern.clear(frame, 0x192028);
+    if event.frame >= 25 { return ok(none()); }
+    return ok(some(next));
+}
+
+fn main() -> result<unit> {
+    if let ok(sound) = lantern.sound(b"not a WAV") { return err("bad WAV accepted"); }
+    let pcm = wav.encode_pcm16(44100, 1, [0.5, 0.5, 0.5, 0.5])?;
+    let mut sound = lantern.sound(pcm)?;
+    if lantern.sound_seconds(sound) != 4.0 / 44100.0 { return err("clip duration"); }
+    let mode = args()[0];
+    if mode == path("pcm") {
+        sound = lantern.pcm(b"@@@@", "s8", 1, 44100)?;
+        if lantern.sound_seconds(sound) != 4.0 / 44100.0 { return err("PCM duration"); }
+    }
+    if mode == path("song") {
+        sound = lantern.melody("pluck", "A4+C5 ~ | . A3", 240)?;
+        if lantern.sound_seconds(sound) != 1.0 { return err("melody duration"); }
+    }
+    let state = Probe(mode, sound, none(), none());
+    let mut window = lantern.window("Lantern sound", 72, 54);
+    window.volume = 1.5;
+    if let ok(x) = lantern.run(window, state, update) { return err("bad volume accepted"); }
+    window.volume = 1.0;
+    window.audio = mode != path("silent");
+    return lantern.run(window, state, update);
+}

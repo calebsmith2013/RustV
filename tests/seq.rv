@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+use std text;
+
+struct Reading(text city, int n);
+
+fn city(Reading row) -> text { return row.city; }
+fn amount(Reading row) -> int { return row.n; }
+fn even(int n) -> bool { return n % 2 == 0; }
+fn half(int n) -> option<int> {
+    if even(n) { return some(n / 2); }
+    return none();
+}
+fn add(int total, int n) -> int { return total + n; }
+fn join(text label, int n) -> text { return text_join([label, int_text(n)], ""); }
+fn pair(int n) -> list<int> { return [n, n + 10]; }
+fn reject_three(int n) -> result<int, int> {
+    print(int_text(n));
+    if n == 3 { return err(n); }
+    return ok(n * 10);
+}
+fn try_add(int total, int n) -> result<int, int> { return ok(total + reject_three(n)?); }
+fn observe(int n) -> bool {
+    print(int_text(n));
+    return even(n);
+}
+
+fn label(int index, text name,) -> text { return f"{index + 1}. {name}"; }
+fn pick(int index, int n) -> option<int> {
+    return if even(n) { some(index,) } else { none() };
+}
+fn before_three(int n) -> bool {
+    if n > 3 { print("tested past the first failure"); }
+    return n < 3;
+}
+fn triple(int n) -> option<text> {
+    if n > 3 { print("tested past the first match"); }
+    if n == 3 { return some("three"); }
+    return none();
+}
+fn prefix(list<int> prior, int n) -> list<int> {
+    let mut next = prior;
+    push(next, n,);
+    return next;
+}
+
+fn segments() -> result<unit> {
+    let empty = list<int>();
+    let values = [1, 2, 3, 4, 5];
+    if seq.cycle_at(empty, 0) != none() || seq.cycle_at(values, 5) != some(1) ||
+       seq.cycle_at([3, 5, 7], ~0) != some(3) ||
+       seq.cycle_at(values, ~0 - 1) != some(5) { return err("cycle"); }
+    if seq.rotated(empty, 2i64) != empty || seq.rotated(values, 6i64) != [2, 3, 4, 5, 1] ||
+       seq.rotated(values, -1i64) != [5, 1, 2, 3, 4] ||
+       seq.rotated([1, 2, 3], -9223372036854775808i64) != [2, 3, 1] ||
+       seq.rotated(values, 10i64) != values { return err("rotation"); }
+    if seq.step_by(values, 2)? != [1, 3, 5] || seq.step_by(values, ~0)? != [1] ||
+       seq.step_by(empty, 1)? != empty || is_ok(seq.step_by(empty, 0)) { return err("stride"); }
+    if seq.interleave([1, 3], [2, 4, 5]) != values ||
+       seq.interleave([1, 3, 4, 5], [2]) != values ||
+       seq.interleave(empty, values) != values || seq.interleave(values, empty) != values ||
+       seq.intersperse(empty, 9) != empty || seq.intersperse([4], 0) != [4] ||
+       seq.intersperse(["A", "B", "C"], "-") != ["A", "-", "B", "-", "C"] {
+        return err("merged lists");
+    }
+    let mut chords = seq.rotated([values, empty], 1i64);
+    chords[1][0] = 9;
+    if values[0] != 1 || chords[1][0] != 9 { return err("rotation snapshot"); }
+    if seq.generate(5, |i| i + 1)? != values || seq.generate(0, |i| values[i + 5])? != empty {
+        return err("generation order");
+    }
+    if let ok(_) = seq.generate(~0, |i| i) { return err("length overflow"); }
+    if seq.reduce(values, add) != some(15) || seq.reduce(empty, add) != none() ||
+       seq.reduce([8], |a, b| a / b) != some(8) ||
+       seq.reduce([24, 4, 2], |a, b| a / b) != some(3) { return err("reduction"); }
+    let labels = ["kelp", "sky", "sand", "bay"];
+    let some(shortest) = seq.min_by(labels, text.char_count) else { return err("min"); };
+    if shortest != "sky" || seq.max_by(labels, |name| text.char_count(name)) != some("kelp") ||
+       seq.max_by(empty, |i| i) != none() || seq.min_by(empty, |i| i) != none() {
+        return err("first equal key");
+    }
+    let mut windows = seq.windows(values, 3)?;
+    if windows != [[1, 2, 3], [2, 3, 4], [3, 4, 5]] ||
+       seq.windows(values, ~0)? != list<list<int>>() ||
+       seq.windows(empty, 1)? != list<list<int>>() ||
+       seq.windows(values, 5)? != [values] { return err("window bounds"); }
+    if let ok(_) = seq.windows(empty, 0) { return err("zero window"); }
+    windows[0][1] = 77;
+    if values[1] != 2 || windows[1][0] != 2 { return err("window snapshots"); }
+    if seq.map_indexed(["Ada", "Eli"], label,) != ["1. Ada", "2. Eli"] ||
+       seq.filter_map_indexed(values, pick) != [1, 3] { return err("original indices"); }
+    let rows = seq.chunks(values, 2,)?;
+    if rows != [[1, 2], [3, 4], [5]] || seq.flatten(rows) != values ||
+       seq.chunks(values, ~0)? != [values] || seq.chunks(empty, 7)? != list<list<int>>() {
+        return err("row boundaries");
+    }
+    if let ok(_) = seq.chunks(empty, 0) { return err("zero width"); }
+    let mut snapshot = seq.chunks(values, 5)?;
+    snapshot[0][0] = 77;
+    if values[0] != 1 { return err("lost snapshot"); }
+    if seq.chunk_by([1, 3, 4, 6, 1], even) != [[1, 3], [4, 6], [1]] ||
+       seq.chunk_by(empty, even) != list<list<int>>() { return err("adjacent groups"); }
+    if seq.pairwise(values, add) != [3, 5, 7, 9] || seq.pairwise([8], add) != empty ||
+       seq.pairwise(empty, add) != empty { return err("adjacent pairs"); }
+    if seq.scan([1, 2, 3], empty, prefix) != [[1], [1, 2], [1, 2, 3]] ||
+       seq.scan(empty, 42, add) != empty { return err("running totals"); }
+    if seq.take_while(values, before_three) != [1, 2] || seq.drop_while(values, before_three) != [3, 4, 5] ||
+       seq.take_while(values, even) != empty || seq.drop_while([2, 4], even) != empty ||
+       seq.take_while(empty, even) != empty || seq.drop_while(empty, even) != empty ||
+       seq.find_map(values, triple) != some("three") || seq.find_map(empty, triple) != none() {
+        return err("prefixes and early exit");
+    }
+    return ok((),);
+}
+
+fn numbered(int i, text row) -> result<text, int> {
+    if row == "?" { return err(i + 1); }
+    return ok(f"{i + 1}={row}");
+}
+fn nonblank(int i, text row) -> result<option<text>, int> {
+    if row == "" { return ok(none()); }
+    return ok(some(numbered(i, row)?));
+}
+fn tested(int n) -> result<bool, int> {
+    if n == 99 { print("visited past a match or error"); }
+    if n > 5 { return err(n); }
+    return ok(even(n));
+}
+fn choose(int n) -> result<option<text>, int> {
+    if tested(n)? { return ok(some(f"#{n}")); }
+    return ok(none());
+}
+fn check_number(int n) -> result<unit, int> {
+    tested(n)?;
+    return ok(());
+}
+
+fn fallible() -> result<unit> {
+    let rows = ["a", "", "c"];
+    let bad = ["a", "", "?", "?"];
+    if seq.try_map_indexed(rows, numbered) != ok(["1=a", "2=", "3=c"]) ||
+       seq.try_filter_map_indexed(rows, nonblank) != ok(["1=a", "3=c"]) ||
+       seq.try_map_indexed(bad, numbered) != err(3) ||
+       seq.try_filter_map_indexed(bad, nonblank) != err(3) { return err("original index"); }
+    let values = [1, 2, 3, 4];
+    let broken = [1, 7, 99];
+    let empty = list<int>();
+    if seq.try_filter(values, tested) != ok([2, 4]) ||
+       seq.try_filter_map(values, choose) != ok(["#2", "#4"]) ||
+       seq.try_filter(broken, tested) != err(7) ||
+       seq.try_filter_map(broken, choose) != err(7) ||
+       seq.try_for_each(broken, check_number) != err(7) ||
+       seq.try_for_each(empty, check_number) != ok(()) { return err("early error"); }
+    let found = [1, 2, 99];
+    if seq.try_find(found, tested) != ok(some(2)) ||
+       seq.try_find_map(found, choose) != ok(some("#2")) ||
+       seq.try_find(broken, tested) != err(7) ||
+       seq.try_find_map(broken, choose) != err(7) ||
+       seq.try_find(empty, tested) != ok(none()) ||
+       seq.try_find_map([1, 3], choose) != ok(none()) { return err("fallible search"); }
+    let base = 10;
+    let counts = seq.try_map_indexed(["0", "2"], |i, row| {
+        return ok(base + parse_int(row)? + i);
+    })?;
+    if counts != [10, 13] { return err("fallible callback"); }
+    // No explicit error arm. Propagation fixes the callback's error type
+    // even when its successful output has a different type.
+    let labels = seq.try_map(["1", "9"], |s| ok(f"#{parse_int(s)?}"))?;
+    if labels != ["#1", "#9"] { return err("inferred callback result"); }
+    seq.try_for_each(["1", "9"], |s| {
+        parse_int(s)?;
+        return ok(());
+    })?;
+    if seq.try_map(broken, |n| ok(!tested(n)?)) != err(7) { return err("typed propagation"); }
+    if seq.try_map(values, |n| ok(n + 1))? != [2, 3, 4, 5] { return err("inferred outer result"); }
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    fallible()?;
+    segments()?;
+    let input = [1, 2, 3, 4];
+    let empty = list<int>();
+    if seq.map(input, int_text) != ["1", "2", "3", "4"] { return err("map"); }
+    if seq.map(["a", "c"], text.upper) != ["A", "C"] { return err("qualified function"); }
+    if seq.filter(input, even) != [2, 4] { return err("filter"); }
+    if seq.filter_map(input, half) != [1, 2] { return err("choose"); }
+    if seq.flatten([empty, [1, 2], empty, [3, 4]]) != input { return err("flatten"); }
+    if seq.flat_map([1, 2], pair) != [1, 11, 2, 12] { return err("flat map"); }
+    if seq.zip_with(["a", "b"], input, join) != ["a1", "b2"] { return err("zip"); }
+    if seq.zip_with(input, empty, add) != empty { return err("empty zip"); }
+    if seq.fold(input, "", join) != "1234" || seq.fold(empty, 7, add) != 7 { return err("fold"); }
+    if seq.try_map(["1", "2"], parse_int)? != [1, 2] { return err("parsed"); }
+    if seq.try_map(input, reject_three) != err(3) || seq.try_fold(input, 1, try_add) != err(3) {
+        return err("early failure");
+    }
+    if seq.try_map(empty, reject_three) != ok(empty) || seq.try_fold(empty, 9, try_add) != ok(9) {
+        return err("empty success");
+    }
+    if seq.find(input, observe) != some(2) || seq.position(input, observe) != some(1) {
+        return err("first match");
+    }
+    if !seq.any(input, observe) || seq.all(input, observe) { return err("short circuit"); }
+    if seq.any(empty, observe) || !seq.all(empty, observe) || seq.find(empty, observe) != none() ||
+       seq.position([1, 3], even) != none() { return err("empty predicate"); }
+    if seq.unique([3, 2, 3, 1, 2]) != [3, 2, 1] { return err("unique"); }
+    if seq.unique([[2], [1], [2]]) != [[2], [1]] { return err("structural unique"); }
+    let rows = [Reading("Z", 2), Reading("A", 3), Reading("Z", 4)];
+    if seq.map(seq.unique_by(rows, city), amount) != [2, 3] { return err("first occurrence"); }
+    let groups: map<text,list<Reading>> = seq.group_by(rows, city);
+    if map_keys(groups) != ["A", "Z"] { return err("sorted groups"); }
+    let some(group) = map_get(groups, "Z") else { return err("missing group"); };
+    if seq.map(group, amount) != [2, 4] || map_values(seq.count_by(rows, city)) != [1, 2] {
+        return err("group order");
+    }
+    if map_get_before(seq.count_by(rows, city), "Z") != some(1) { return err("previous"); }
+    let unchanged = input;
+    let mut copy = seq.filter(input, even);
+    push(copy, 8);
+    if input != unchanged || input != [1, 2, 3, 4] { return err("source changed"); }
+    return ok(());
+}

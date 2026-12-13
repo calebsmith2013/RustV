@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern;
+
+// The caller's name and imports must remain visible inside the SDK callback.
+fn channel(int n) -> int { return (n + 1) * 32; }
+
+fn sample(int x, int y) -> int {
+    print(int_text(3 * y + x));
+    return (channel(x) << 24) | (channel(y) << 16) | 0x9900 | (x + y);
+}
+
+fn forward(fn(int, int) -> int painter) -> result<image> {
+    return lantern.pattern(3, 2, painter);
+}
+
+fn invalid(int x, int y) -> int {
+    print("invalid");
+    return if x == 1 { 0x100000000 } else { 0x01ffccff };
+}
+
+fn main() -> result<unit> {
+    let err(a) = lantern.pattern(0, 10, sample) else { return err("accepted 0"); };
+    let err(b) = lantern.pattern(1, 513, sample) else { return err("accepted 513"); };
+    let err(c) = lantern.pattern(513, 0, sample) else { return err("accepted invalid size"); };
+    if a != b || b != c { return err("unexpected dimension errors"); }
+    let picture = forward(sample)?;
+    if image_width(picture) != 3 || image_height(picture) != 2 { return err("wrong size"); }
+    if image_bytes(picture) != hex"202099004020990160209902204099014040990260409903" {
+        return err("wrong RGBA order");
+    }
+    let err(message) = lantern.pattern(4, 2, invalid) else { return err("wrapped color"); };
+    if message != "pattern expects colors in 0xRRGGBBAA form" { return err(message); }
+    return ok(());
+}

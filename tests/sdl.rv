@@ -1,0 +1,529 @@
+use std sdl;
+use std raster;
+use std math;
+use std encoding;
+
+fn stamps() -> result<unit> {
+    let paper = sdl.surface(5, 3, 0x14283cff)?;
+    let stripe = image_from_pixels(4, 2, [
+        0xffffffff, 0x0000ffff, 0xff0000ff, 0x00ff00ff,
+        0xffdd00ff, 0xffffffff, 0x202020ff, 0x000000ff,
+    ])?;
+    let left = sdl.rect(-2.5, -0.5, 7, 3);
+    let upper = sdl.rect(1.0, 0.0, 3, 1);
+    let cut = sdl.blit_region(paper, stripe, upper, left, 0x70605080, "none")?;
+    if image_pixel(cut, 0, 0) != 0x70000080 || image_pixel(cut, 1, 1) != 0x70000080 ||
+       image_pixel(cut, 2, 1) != 0x00600080 || image_pixel(cut, 3, 1) != 0x00600080 ||
+       image_pixel(cut, 4, 0) != 0x14283cff || image_pixel(cut, 1, 2) != 0x14283cff {
+        return err("cropped tint or sampling phase");
+    }
+    let next = sdl.blit(paper, stripe, sdl.rect(1.0, 1.0, 4, 2), 0xffffffff, "blend")?;
+    let copy = sdl.blit_region(next, next, sdl.rect(1.0, 1.0, 4, 2),
+                               sdl.rect(0.0, 1.0, 4, 2), 0xffffffff, "none")?;
+    if image_pixel(next, 2, 1) != 0x0000ffff || image_pixel(copy, 2, 1) != 0xff0000ff ||
+       image_pixel(paper, 2, 1) != 0x14283cff { return err("sprite copies share pixels"); }
+    let far = sdl.rect(-16384.0, 0.0, 16384, 16384);
+    if image_bytes(sdl.blit(paper, stripe, far, 0, "mul")?) != image_bytes(paper) {
+        return err("fully clipped copy");
+    }
+    let empty = sdl.rect(0.0, 0.0, 1, 0);
+    let bad = sdl.rect(math.from_bits(0x7fc00000), 0.0, 1, 1);
+    if let ok(no) = sdl.blit(paper, stripe, empty, 0, "add") { return err("empty target"); }
+    if let ok(no) = sdl.blit(paper, stripe, bad, 0, "add") { return err("non-finite target"); }
+    if let ok(no) = sdl.blit(paper, stripe, left, ~0, "mod") { return err("long tint"); }
+    if let ok(no) = sdl.blit_region(paper, stripe, left, far, 0, "mul") { return err("invalid crop"); }
+    if let ok(no) = sdl.blit_region(paper, stripe, upper, far, 0, "screen") { return err("bad mode"); }
+    return ok(());
+}
+
+fn drawing() -> result<unit> {
+    let page = sdl.surface(4, 3, 0x000000ff)?;
+    let dot = sdl.point(1.5, 1.0);
+    let twin = sdl.draw_lines(page, [dot, dot], 0x11223344, "none")?;
+    if image_pixel(page, 2, 1) != 0x000000ff || image_pixel(twin, 2, 1) != 0x11223344 ||
+       image_pixel(twin, 1, 1) != 0x000000ff { return err("rounded dot or input mutation"); }
+    let dots = sdl.draw_points(page, [dot, dot, sdl.point(-0.5, 1.0)], 0xff000080, "blend")?;
+    if image_pixel(dots, 2, 1) != 0xbf0000ff || image_pixel(dots, 0, 1) != 0x000000ff {
+        return err("repeated dots or offscreen rounding");
+    }
+    let strip = [sdl.point(-16384.0, 1.0), dot, sdl.point(2.0, 2.0)];
+    let bent = sdl.draw_lines(page, strip, 0xff000080, "blend")?;
+    if image_pixel(bent, 0, 1) != 0x800000ff || image_pixel(bent, 2, 1) != 0x800000ff ||
+       image_pixel(bent, 2, 2) != 0x800000ff || image_pixel(bent, 3, 1) != 0x000000ff {
+        return err("shared join or end");
+    }
+    let r = sdl.rect(-1.0, -1.0, 3, 3);
+    let boxes = sdl.fill_rects(page, [r, sdl.rect(1.0, 1.0, 9, 1), sdl.rect(3.0, 2.0, 0, 1)], 0x80800080, "add")?;
+    if r.width != 3 || dot.x != 1.5 || image_pixel(boxes, 0, 0) != 0x404000ff ||
+       image_pixel(boxes, 1, 1) != 0x808000ff || image_pixel(boxes, 3, 1) != 0x404000ff ||
+       image_pixel(boxes, 3, 2) != 0x000000ff { return err("box clipping or overlap"); }
+    let idle = sdl.draw_points(boxes, list<sdl.Point>(), 0, "blend-premultiplied")?;
+    if image_bytes(boxes) != image_bytes(sdl.fill_rects(idle, list<sdl.Rect>(), 0, "mod")?) {
+        return err("empty batch");
+    }
+    let err(size) = sdl.surface(0, 1, 0) else { return err("zero width"); };
+    let err(alpha) = sdl.surface(1, 1, 0x100000000) else { return err("long color"); };
+    let err(single) = sdl.draw_lines(page, [dot], 0, "add") else { return err("short strip"); };
+    let err(blend) = sdl.draw_points(page, [dot], 0, "bad") else { return err("unknown blend"); };
+    let err(pos) = sdl.draw_lines(page, [dot, sdl.point(-16385.0, 0.0)], 0, "mul") else { return err("position"); };
+    let err(w) = sdl.fill_rects(page, [r, sdl.rect(0.0, 0.0, 16385, 1)], 0, "none") else { return err("box size"); };
+    let mut crowded = list<sdl.Point>();
+    for i in 0..4097 { push(crowded, dot); }
+    let err(count) = sdl.draw_points(page, crowded, 0, "add-premultiplied") else { return err("many points"); };
+    return ok(());
+}
+
+fn pixels() -> result<unit> {
+    let rgba = sdl.pixel_spec("rgba32", "srgb")?;
+    let rgb = sdl.pixel_spec("rgb24", "srgb")?;
+    let bgr = sdl.pixel_spec("bgr24", "srgb")?;
+    let bgra = sdl.pixel_spec("bgra32", "srgb")?;
+    let half = sdl.pixel_spec("rgba64_float", "linear")?;
+    let hdr = sdl.pixel_spec("rgba128_float", "hdr10")?;
+    let packed = sdl.pixel_spec("rgb565", "srgb")?;
+    let strip = image_from_pixels(3, 1, [0x11223300, 0x0077ff80, 0xffffffff])?;
+    let source = hex"112233000077ff80ffffffff";
+    if rgba.space != "srgb" || hdr.format != "rgba128_float" ||
+       sdl.pixel_bytes(3, 1, half)? != 24 || sdl.pixel_bytes(2, 3, hdr)? != 96 ||
+       sdl.pixel_bytes(1, 1, sdl.pixel_spec("rgb48", "linear")?)? != 6 ||
+       sdl.pixel_bytes(1, 1, sdl.pixel_spec("bgr96_float", "linear")?)? != 12 {
+        return err("pixel sizes");
+    }
+    if sdl.encode_pixels(strip, rgba)? != source ||
+       sdl.encode_pixels(strip, bgra)? != hex"33221100ff770080ffffffff" ||
+       sdl.encode_pixels(strip, rgb)? != hex"1122330077ffffffff" ||
+       sdl.convert_pixels(source, 3, 1, rgba, bgr)? != hex"332211ff7700ffffff" ||
+       image_pixel(sdl.decode_pixels(hex"332211", 1, 1, bgr)?, 0, 0) != 0x112233ff {
+        return err("channel order");
+    }
+    let working = sdl.encode_pixels(strip, half)?;
+    let wide = sdl.convert_pixels(working, 3, 1, half, hdr)?;
+    if sdl.convert_pixels(working, 3, 1, half, rgba)? != source ||
+       image_bytes(sdl.decode_pixels(wide, 3, 1, hdr)?) != source {
+        return err("linear half and wide gamut round trip");
+    }
+    let primaries = hex"ff000000ff000000ff";
+    if sdl.convert_pixels(sdl.convert_pixels(primaries, 3, 1, rgb, packed)?, 3, 1, packed, rgb)? != primaries {
+        return err("RGB565 row");
+    }
+    let bits = hex"ffffffff00000080000000000000c07f";
+    if sdl.convert_pixels(bits, 1, 1, hdr, hdr)? != bits { return err("float identity"); }
+    let flat = sdl.surface(16, 16, 0x406080fe)?;
+    let saved = sdl.encode_pixels(flat, half)?;
+    if image_bytes(sdl.decode_pixels(saved, 16, 16, half)?) != image_bytes(flat) {
+        return err("sRGB table conversion");
+    }
+    let err(space) = sdl.pixel_spec("rgb24", "weird") else { return err("bad space"); };
+    let err(layout) = sdl.pixel_spec("index8", "srgb") else { return err("palette required"); };
+    let err(size) = sdl.pixel_bytes(0xffffffffffffffff, 4, rgba) else { return err("oversize width"); };
+    let err(limit) = sdl.pixel_bytes(8192, 8192, hdr) else { return err("buffer limit"); };
+    let err(short) = sdl.convert_pixels(b"abc", 1, 1, rgba, rgba) else { return err("short identity"); };
+    let err(long) = sdl.decode_pixels(source, 1, 1, rgb) else { return err("long input"); };
+    let err(wide_pixel) = sdl.pack("rgb48", 0) else { return err("single word too wide"); };
+    let mut changed = rgba;
+    changed.space = "bad";
+    let err(stale) = sdl.encode_pixels(strip, changed) else { return err("changed space"); };
+    changed = rgba;
+    changed.format = "";
+    let err(empty) = sdl.convert_pixels(source, 3, 1, changed, rgba) else { return err("changed type"); };
+    return ok(());
+}
+
+fn bitmap_files() -> result<unit> {
+    // RLE4. Two odd-width rows with a repeated pair and a padded literal.
+    let compressed = hex"424d52000000000000004600000028000000050000000200000001000400020000000c0000000000000000000000040000000000000038220c6344c3ff63cfe52063543dfa6305120000000501232fee0001";
+    let colors = hex"0c2238ffffc344ff20e5cffffa3d54ff20e5cfffffc344ff20e5cfffffc344ff20e5cfffffc344ff";
+    let found = raster.decode(compressed)?;
+    if image_width(found) != 5 || image_height(found) != 2 || image_bytes(found) != colors {
+        return err("packed BMP run and literal");
+    }
+    let pixels = hex"abcdef000000007fff2300ff12030400";
+    let file = raster.encode(image_rgba(2, 2, pixels)?, "BMP")?;
+    if file[0..2] != b"BM" || file[10] != 138 || file[14] != 124 || file[30] != 3 ||
+       file[138..] != hex"0023ffff04031200efcdab000000007f" ||
+       image_bytes(raster.decode_as(file, "bmp")?) != pixels {
+        return err("V5 BMP file header or color order");
+    }
+    let hidden = hex"ab23df00feab1200";
+    let clear = raster.encode(image_rgba(2, 1, hidden)?, "bmp")?;
+    if image_bytes(raster.decode(clear)?) != hidden { return err("transparent BMP"); }
+    let mut bad = compressed;
+    bad[70] = 6;
+    if let ok(pic) = raster.decode(bad) { return err("run outside row"); }
+    if let ok(pic) = raster.decode(file[0..152]) { return err("partial bitmap"); }
+    if let ok(pic) = raster.decode_as(b"other", "bmp") { return err("missing bitmap signature"); }
+    let mut huge = file;
+    huge[20] = 1;
+    if let ok(pic) = raster.decode(huge) { return err("enormous bitmap"); }
+    return ok(());
+}
+
+fn row_uploads() -> result<unit> {
+    let rgb = sdl.pixel_spec("rgb24", "srgb")?;
+    let nv = sdl.pixel_spec("nv12", "bt709")?;
+    let ten = sdl.pixel_spec("p010", "bt2020_full")?;
+    let packed = sdl.pixel_spec("yuy2", "bt601")?;
+    if sdl.pixel_pitch(3, rgb)? != 9 || sdl.pixel_pitch(3, nv)? != 3 ||
+       sdl.pixel_pitch(3, ten)? != 6 || sdl.pixel_pitch(3, packed)? != 8 {
+        return err("first plane pitch");
+    }
+    let rgb_data = hex"112233445566eeee778899aabbcc";
+    let rows = sdl.pack_rows(rgb_data, 2, 2, 8, rgb)?;
+    let right = sdl.rect(1.0, 0.0, 1, 2);
+    let stamp = sdl.update_pixels(rows, 2, 2, rgb, right, hex"dd2200000044ee", 4)?;
+    if rows != hex"112233445566778899aabbcc" || stamp != hex"112233dd22007788990044ee" ||
+       sdl.pack_rows(rows, 2, 2, 0, rgb)? != rows { return err("padded RGB and snapshot"); }
+    let wire = hex"000102ffff030405ffff060708ffffa0b0a1b1ffffc0d0c1d1";
+    let base = sdl.pack_rows(wire, 3, 3, 5, nv)?;
+    let corner = sdl.rect(1.0, 1.0, 2, 2);
+    let updated = sdl.update_pixels(base, 3, 3, nv, corner, hex"f1f2f3f44455", 0)?;
+    if updated != hex"00010203f1f206f3f44455445544554455" ||
+       base != hex"000102030405060708a0b0a1b1c0d0c1d1" { return err("shared chroma"); }
+    let at = sdl.rect(1.0, 0.0, 1, 1);
+    if sdl.update_pixels(hex"a00ab01bc02cd03d", 4, 1, packed, at, hex"e0800081", 0)? != hex"a080e081c02cd03d" {
+        return err("packed luma neighbor");
+    }
+
+    let err(short) = sdl.pack_rows(rows, 2, 2, 8, rgb) else { return err("short padding"); };
+    let err(step) = sdl.pack_rows(wire, 3, 3, 2, nv) else { return err("short stride"); };
+    let err(odd) = sdl.pack_rows(wire, 2, 1, 5, ten) else { return err("half a P010 word"); };
+    let err(missing) = sdl.pack_rows(wire, 3, 3, 6, nv) else { return err("missing chroma"); };
+    let err(bad) = sdl.update_pixels(rows, 3, 3, nv, at, wire, 0) else { return err("short base"); };
+    let err(bounds) = sdl.update_pixels(rows, 2, 2, rgb, corner, wire, 0) else { return err("outside"); };
+    let sub = sdl.rect(0.1, 0.0, 1, 1);
+    let err(shift) = sdl.update_pixels(rows, 2, 2, rgb, sub, wire, 0) else { return err("fractional"); };
+    return ok(());
+}
+
+fn video() -> result<unit> {
+    let nv = sdl.pixel_spec("nv12", "bt601")?;
+    let vu = sdl.pixel_spec("nv21", "bt601")?;
+    let yv = sdl.pixel_spec("yv12", "bt601")?;
+    let packed = sdl.pixel_spec("yuy2", "bt601")?;
+    let ten = sdl.pixel_spec("p010", "bt2020_full")?;
+    if sdl.pixel_bytes(3, 3, nv)? != 17 || sdl.pixel_bytes(3, 3, ten)? != 34 ||
+       sdl.pixel_bytes(3, 3, packed)? != 24 { return err("odd video dimensions"); }
+
+    // Three luma bytes, two UV pairs. The last pair has one visible pixel.
+    let row = hex"10203040506070";
+    if sdl.convert_pixels(row, 3, 1, nv, vu)? != hex"10203050407060" ||
+       sdl.convert_pixels(row, 3, 1, nv, yv)? != hex"10203050704060" ||
+       sdl.convert_pixels(row, 3, 1, nv, packed)? != hex"1040205030603070" ||
+       sdl.convert_pixels(hex"104020503060ff70", 3, 1, packed, nv)? != row {
+        return err("video component order");
+    }
+    let red = sdl.surface(3, 1, 0xff0000ff)?;
+    let signal = sdl.encode_pixels(red, nv)?;
+    if signal != hex"5151515bf05bf0" || image_pixel(sdl.decode_pixels(signal, 3, 1, nv)?, 1, 0) != 0xfe0001ff {
+        return err("BT.601 red");
+    }
+    let neutral = sdl.surface(5, 33, 0x000000ff)?;
+    for name in ["nv12", "nv21", "iyuv", "yv12", "yuy2", "uyvy", "yvyu", "p010"] {
+        let format = sdl.pixel_spec(name, "bt709")?;
+        let frame = sdl.encode_pixels(neutral, format)?;
+        let copy = sdl.decode_pixels(frame, 5, 33, format)?;
+        if image_bytes(copy) != image_bytes(neutral) { return err("video strip boundary"); }
+        let converted = sdl.convert_pixels(frame, 5, 33, format, ten)?;
+        let deep = sdl.decode_pixels(converted, 5, 33, ten)?;
+        if image_bytes(deep) != image_bytes(neutral) { return err("10-bit video conversion"); }
+    }
+    let err(bad) = sdl.pixel_spec("nv12", "srgb") else { return err("video matrix required"); };
+    let err(missing) = sdl.decode_pixels(hex"102030405060", 3, 1, nv) else { return err("short video"); };
+    let mut changed = nv;
+    changed.space = "linear";
+    let err(stale) = sdl.encode_pixels(red, changed) else { return err("edited video space"); };
+    return ok(());
+}
+
+fn indexed() -> result<unit> {
+    let high = sdl.index_spec(2, "msb")?;
+    let low = sdl.index_spec(2, "lsb")?;
+    let indices = hex"00010203010302010002";
+    let packed = sdl.pack_indices(indices, 5, 2, high)?;
+    let flipped = sdl.pack_indices(indices, 5, 2, low)?;
+    if high.bits != 2 || high.order != "msb" || sdl.index_bytes(5, 2, high)? != 4 ||
+       packed != hex"1b40e480" || flipped != hex"e4011b02" ||
+       sdl.unpack_indices(hex"1b7fe4bf", 5, 2, high)? != indices ||
+       sdl.unpack_indices(hex"e4fd1bfe", 5, 2, low)? != indices {
+        return err("indexed row padding");
+    }
+    let palette = [0x10102000, 0xaaaa00ff, 0x90200080, 0x8888ffff];
+    let art = sdl.indexed_image(packed, 5, 2, high, palette)?;
+    let swap = sdl.indexed_image(flipped, 5, 2, low, [0, 1, 2, 3])?;
+    if image_pixel(art, 3, 0) != 0x8888ffff || image_pixel(art, 4, 1) != 0x90200080 ||
+       image_pixel(swap, 3, 0) != 3 || image_pixel(swap, 4, 1) != 2 ||
+       sdl.encode_indexed(art, low, palette)? != flipped ||
+       image_bytes(art) != image_bytes(sdl.quantize(art, palette)?) {
+        return err("palette swap or alpha");
+    }
+    let mask = sdl.index_spec(1, "lsb")?;
+    let mid = image_from_pixels(2, 1, [0x10203080, 0x10203081])?;
+    if sdl.encode_indexed(mid, mask, [0x1020307f, 0x10203081])? != hex"02" {
+        return err("first palette match on tie");
+    }
+    for depth in [1, 2, 4, 8] {
+        for order in ["lsb", "msb"] {
+            let spec = sdl.index_spec(depth, order)?;
+            let raw = hex"0100010001";
+            let bytes = sdl.pack_indices(raw, 5, 1, spec)?;
+            if sdl.unpack_indices(bytes, 5, 1, spec)? != raw { return err("index round trip"); }
+        }
+    }
+    let err(depth) = sdl.index_spec(3, "msb") else { return err("width accepted"); };
+    let err(order) = sdl.index_spec(8, "asc") else { return err("order accepted"); };
+    let err(size) = sdl.index_bytes(0xffffffffffffffff, 2, mask) else { return err("dimensions"); };
+    let err(short) = sdl.pack_indices(indices, 6, 2, high) else { return err("short row"); };
+    let err(extra) = sdl.unpack_indices(packed, 4, 2, high) else { return err("trailing"); };
+    let err(big) = sdl.pack_indices(hex"0004", 2, 1, high) else { return err("large index"); };
+    let err(missing) = sdl.indexed_image(packed, 5, 2, high, [0, 1, 2]) else { return err("missing entry"); };
+    let err(colors) = sdl.encode_indexed(art, mask, palette) else { return err("palette depth"); };
+    let err(empty) = sdl.indexed_image(packed, 5, 2, high, []) else { return err("empty palette"); };
+    let mut edited = high;
+    edited.bits = 65;
+    let err(changed) = sdl.encode_indexed(art, edited, palette) else { return err("edited depth"); };
+    edited = high;
+    edited.order = "side";
+    let err(bit_order) = sdl.pack_indices(indices, 5, 2, edited) else { return err("edited order"); };
+    return ok(());
+}
+
+fn wav_files() -> result<unit> {
+    // Odd-sized unsigned PCM includes a padding byte outside the data chunk.
+    let voice = sdl.audio_spec("u8", 1, 8000)?;
+    let raw = hex"0080ff";
+    let file = sdl.save_wav(raw, voice)?;
+    if file != hex"524946462800000057415645666d74201000000001000100401f0000401f00000100080064617461030000000080ff00" {
+        return err("PCM header or alignment");
+    }
+    let sound: sdl.Wave = sdl.load_wav(file)?;
+    if sound.spec != voice || sound.samples != raw || sound.frames != 3 ||
+       sound.encoding != "pcm" || sound.bits != 8 { return err("WAVE metadata"); }
+    let empty = sdl.load_wav(sdl.save_wav(b"", voice)?)?;
+    if empty.frames != 0 || empty.samples != b"" { return err("empty clip"); }
+    let signed = sdl.audio_spec("s8", 1, 8000)?;
+    if sdl.save_wav(hex"80007f", signed)? != file { return err("signed bytes"); }
+    let wide = sdl.audio_spec("f32be", 3, 48000)?;
+    let surround = sdl.load_wav(sdl.save_wav(hex"3f80000000000000bf000000", wide)?)?;
+    if surround.spec.format != "f32le" || surround.spec.channels != 3 ||
+       surround.spec.rate != 48000 || surround.frames != 1 || surround.encoding != "float" ||
+       surround.bits != 32 || surround.samples != hex"0000803f00000000000000bf" {
+        return err("surround float layout");
+    }
+    let narrow = sdl.load_wav(hex"524946462a00000057415645666d7420100000000100010080bb000080320200030018006461746106000000010080ffffff")?;
+    if narrow.samples != hex"0001008000ffffff" || narrow.bits != 24 || narrow.spec.format != "s32le" {
+        return err("packed PCM24");
+    }
+    let ima = sdl.load_wav(hex"524946463000000057415645666d742014000000110001002256000010b102000800040002000000646174610800000060f300004a606366")?;
+    let ms = sdl.load_wav(hex"524946465c00000057415645666d7420320000000200010044ac0000dcb504000700040020000000070000010000000200ff00000000c0004000f0000000cc0130ff880118ff646174611500000004ffff911862b30010002d86a3aa03d5070470ccd2a5")?;
+    if ima.encoding != "ima-adpcm" || ima.frames != 9 || ima.bits != 4 ||
+       ms.encoding != "ms-adpcm" || ms.frames != 6 || ms.bits != 4 {
+        return err("compressed metadata");
+    }
+    let data = sdl.convert_audio(ima.samples, ima.spec, sdl.audio_spec("s16le", 1, 22050)?)?;
+    if data != hex"60f35df364f365f372f37df391f3b5f3f7f3" ||
+       sdl.convert_audio(ms.samples, ms.spec, sdl.audio_spec("s16le", 1, 44100)?)? != hex"62b39118a3aa2d86ccd20470" {
+        return err("ADPCM samples");
+    }
+    if sdl.audio_frames(ima.samples, ima.spec)? != 9 || sound.samples != raw ||
+       sdl.load_wav(sdl.save_wav(ima.samples, ima.spec)?)?.samples != data {
+        return err("sample reuse");
+    }
+    let err(not_wav) = sdl.load_wav(b"no header") else { return err("missing RIFF"); };
+    let err(incomplete) = sdl.save_wav(b"x", wide) else { return err("partial WAVE frame"); };
+    let mut edited = voice;
+    edited.rate = 0;
+    let err(rate) = sdl.save_wav(b"x", edited) else { return err("invalid rate"); };
+    return ok(());
+}
+
+fn streaming_samples() -> result<unit> {
+    let input = sdl.audio_spec("u8", 2, 22050)?;
+    let output = sdl.audio_spec("s16be", 2, 44100)?;
+    let first = b"abcdef";
+    let last = b"ghijklmnopqrstuvwx";
+    let track = b"abcdefghijklmnopqrstuvwx";
+    let whole = sdl.convert_audio(track, input, output)?;
+    let stream: sdl.AudioStream = sdl.audio_stream(input, output)?;
+    let alias = stream;
+    if sdl.push_audio(stream, first)? != b"" || sdl.push_audio(alias, b"")? != b"" {
+        return err("short block should wait for real samples");
+    }
+    let err(partial) = sdl.push_audio(alias, b"?") else { return err("partial PCM frame"); };
+    let ready = sdl.push_audio(alias, last)?;
+    let tail = sdl.finish_audio(stream)?;
+    if sdl.audio_frames(ready, output)? != 10 || sdl.audio_frames(tail, output)? != 14 {
+        return err("wrong filter delay");
+    }
+    let joined = sdl.writer();
+    sdl.write_bytes(joined, ready)?;
+    sdl.write_bytes(joined, tail)?;
+    if sdl.contents(joined) != whole || sdl.finish_audio(alias)? != b"" ||
+       sdl.push_audio(stream, track)? != ready || sdl.finish_audio(alias)? != tail {
+        return err("stream position or restart");
+    }
+
+    let same = sdl.audio_stream(input, input)?;
+    let other = sdl.audio_spec("s16be", 1, 22050)?;
+    let direct = sdl.audio_stream(input, other)?;
+    if sdl.push_audio(same, first)? != first || sdl.finish_audio(same)? != b"" ||
+       sdl.push_audio(direct, last)? != sdl.convert_audio(last, input, other)? ||
+       sdl.finish_audio(direct)? != b"" { return err("equal rate must play immediately"); }
+
+    if sdl.remap_audio(first, input, [1i64, 0i64])? != b"badcfe" ||
+       sdl.remap_audio(first, input, [1i64, 1i64])? != b"bbddff" ||
+       sdl.remap_audio(first, input, [0i64, -1i64])? != hex"618063806580" ||
+       sdl.remap_audio(b"abcd", output, [-1i64, 0i64])? != hex"00006162" ||
+       sdl.remap_audio(b"", output, [0i64, 1i64])? != b"" {
+        return err("PCM output lanes");
+    }
+    let err(bad) = sdl.remap_audio(first, input, [1i64]) else { return err("short map"); };
+    let err(high) = sdl.remap_audio(first, input, [0i64, 2i64]) else { return err("large index"); };
+    let err(low) = sdl.remap_audio(first, input, [-2i64, 0i64]) else { return err("negative index"); };
+    let err(wrap) = sdl.remap_audio(first, input, [0i64, 4294967296i64]) else { return err("index overflow"); };
+    let err(mid) = sdl.remap_audio(b"a", input, [0i64, 1i64]) else { return err("short frame"); };
+    let mut changed = input;
+    changed.channels = 0;
+    let err(broken) = sdl.audio_stream(changed, output) else { return err("bad source"); };
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    streaming_samples()?;
+    wav_files()?;
+    indexed()?;
+    row_uploads()?;
+    bitmap_files()?;
+    video()?;
+    drawing()?;
+    stamps()?;
+    pixels()?;
+    let inf = math.from_bits64(0x7ff0000000000000);
+    let nan = math.from_bits64(0x7ff8000000000000);
+    if math.finite64(inf) || math.finite64(nan) || !math.finite64(math.pi64()) ||
+       math.trunc_i64(inf) != 9223372036854775807i64 || math.trunc_i64(-inf) != -9223372036854775808i64 ||
+       math.trunc_i64(nan) != 0i64 || math.trunc_i64(-1.75f64) != -1i64 ||
+       math.ceil64(-1.25f64) != -1.0f64 || math.floor64(-1.25f64) != -2.0f64 {
+        return err("signed rounding");
+    }
+    let half = math.radians64(180.0f64);
+    if half != math.pi64() || math.sin64(0.0f64) != 0.0f64 || math.cos64(half) != -1.0f64 ||
+       math.degrees64(math.atan2_64(1.0f64, 0.0f64)) != 90.0f64 ||
+       math.hypot64(3.0f64, 4.0f64) != 5.0f64 { return err("double geometry"); }
+    if sdl.gamepad_label("ps5", "South")? != "Cross" ||
+       sdl.gamepad_label("switchpro", "south")? != "B" ||
+       sdl.gamepad_label("gamecube", "East")? != "X" ||
+       sdl.gamepad_label("xboxone", "West")? != "X" ||
+       sdl.gamepad_label("PS4", "Y")? != "Triangle" { return err("controller labels"); }
+    if sdl.gamepad_value("LeftX", "a1~", 32767i64)? != -32768i64 ||
+       sdl.gamepad_value("LeftTrigger", "a2", 0i64)? != 16383i64 ||
+       sdl.gamepad_value("righttrigger", "-a1", -32768i64)? != 32767i64 ||
+       sdl.gamepad_value("righttrigger", "-a1", 500i64)? != 0i64 ||
+       sdl.gamepad_value("West", "+a0", 16382i64)? != 0i64 ||
+       sdl.gamepad_value("West", "+a0", 16383i64)? != 1i64 ||
+       sdl.gamepad_value("North", "-a0", -16384i64)? != 1i64 ||
+       sdl.gamepad_value("-LeftY", "b3", 1i64)? != -32768i64 ||
+       sdl.gamepad_value("LeftY", "b3", 0i64)? != 0i64 ||
+       sdl.gamepad_value("dpup", "h0.1", 3i64)? != 1i64 ||
+       sdl.gamepad_value("dpleft", "h0.8", 3i64)? != 0i64 { return err("controller values"); }
+    let err(unknown_pad) = sdl.gamepad_label("other", "North") else { return err("pad type"); };
+    let err(unknown_name) = sdl.gamepad_label("ps5", "Start") else { return err("face position"); };
+    let err(no_control) = sdl.gamepad_value("abc", "a1", 0i64) else { return err("control"); };
+    let err(no_source) = sdl.gamepad_value("a", "a1junk", 0i64) else { return err("source"); };
+    let err(bad_index) = sdl.gamepad_value("x", "b9999999999", 1i64) else { return err("index"); };
+    let err(bad_axis) = sdl.gamepad_value("a", "a1", 32768i64) else { return err("axis"); };
+    let err(bad_button) = sdl.gamepad_value("b", "b2", 2i64) else { return err("button"); };
+    let err(bad_hat) = sdl.gamepad_value("b", "h0.0", 1i64) else { return err("hat"); };
+
+    let first = sdl.roll(42, 6)?;
+    let second = sdl.roll(first.state, 6)?;
+    if first.value != 0 || first.state != 179763292343 ||
+       second.value != 4 || second.state != 13084475670671859176 {
+        return err("SDL random sequence");
+    }
+    let err(bad_limit) = sdl.roll(42, 0) else { return err("empty range"); };
+    let sample = b"123456789";
+    if sdl.crc16(0, sample) != 0xbb3d ||
+       sdl.crc32(sdl.crc32(0, b"1234"), b"56789") != 0xcbf43926 ||
+       sdl.murmur3(sample, 0) != 0xb4fef382 { return err("SDL byte data"); }
+
+    if sdl.pack("rgb565", 0xff0000ff)? != 0xf800 ||
+       sdl.unpack("rgb565", 0x07e0)? != 0x00ff00ff ||
+       sdl.pack("argb2101010", 0xffffffff)? != 0xffffffff ||
+       sdl.unpack("bgra8888", 0x44332211)? != 0x22334411 { return err("pixel layouts"); }
+    let err(bad_color) = sdl.pack("rgb332", 0x100000000) else { return err("large color"); };
+    let err(bad_word) = sdl.unpack("rgb565", 65536) else { return err("wide pixel"); };
+
+    let source = image_from_pixels(2, 2, [0xff0000ff, 0x00ff00ff, 0x0000ffff, 0xffffffff])?;
+    let large = sdl.resize(source, 8, 8, "nearest")?;
+    let a = sdl.vertex(0.0, 0.0, 0.0, 0.0, 0xffffffff);
+    let b = sdl.vertex(8.0, 0.0, 1.0, 0.0, 0xffffffff);
+    let c = sdl.vertex(8.0, 8.0, 1.0, 1.0, 0xffffffff);
+    let d = sdl.vertex(0.0, 8.0, 0.0, 1.0, 0xffffffff);
+    let canvas = sdl.flip(large, true, false)?;
+    let drawn = sdl.geometry(canvas, source, [a,b,c,d], [0,1,2,2,3,0])?;
+    let fan = sdl.geometry(canvas, source, [a,b,c,a,c,d], list<int>())?;
+    if image_bytes(drawn) != image_bytes(large) || image_bytes(fan) != image_bytes(large) ||
+       image_bytes(canvas) == image_bytes(large) { return err("texture mapping"); }
+    if let ok(no) = sdl.geometry(canvas, source, [a,b,c], [0,1,3]) { return err("mesh index"); }
+    if let ok(no) = sdl.geometry(canvas, source, [a,b,sdl.vertex(2.0, 8.0, 1.1, 0.0, 0)], list<int>()) {
+        return err("mesh uv");
+    }
+    let strip = image_from_pixels(3, 2, [1, 2, 3, 4, 5, 6])?;
+    let turned = sdl.rotate(strip, 450.0, "linear")?;
+    let back = sdl.rotate(turned, -90.0, "nearest")?;
+    if image_width(turned) != 2 || image_height(turned) != 3 ||
+       image_pixel(turned, 0, 0) != 4 || image_pixel(turned, 1, 2) != 3 ||
+       image_bytes(back) != image_bytes(strip) { return err("quarter turns"); }
+    let spin = sdl.rotate(large, -45.0, "linear")?;
+    if image_width(spin) != 10 || image_height(spin) != 10 || image_pixel(spin, 0, 0) != 0 ||
+       image_pixel(spin, 5, 5) == 0 { return err("diagonal"); }
+    if let ok(other) = sdl.rotate(strip, 45.0, "box") { return err("rotation filter"); }
+    if let ok(other) = sdl.rotate(strip, math.from_bits(0x7f800000), "nearest") { return err("infinity"); }
+    let flipped = sdl.flip(large, true, true)?;
+    let linear = sdl.resize(source, 1, 1, "linear")?;
+    if image_pixel(flipped, 1, 2) != 0xffffffff || image_pixel(large, 1, 2) != 0xff0000ff ||
+       image_pixel(linear, 0, 0) != 0x7f7f7fff { return err("surface sampling"); }
+    let palette = [0x000000ff, 0xffffffff];
+    let mask = sdl.quantize(source, palette)?;
+    if image_pixel(mask, 0, 0) != 0x000000ff || image_pixel(mask, 1, 1) != 0xffffffff ||
+       sdl.closest([0x110000ff, 0x130000ff], 0x120000ff)? != 0 { return err("palette match"); }
+    let err(bad_size) = sdl.resize(source, 0, 1, "nearest") else { return err("zero width"); };
+    let err(bad_filter) = sdl.resize(source, 1, 1, "cubic") else { return err("filter"); };
+    let err(bad_palette) = sdl.quantize(source, []) else { return err("empty palette"); };
+
+    let mixed = sdl.mix(encoding.decode64("AEAAwA==")?, encoding.decode64("AEAAwA==")?, "s16le", 0.5)?;
+    if encoding.hex(mixed) != "006000a0" { return err("SDL gain"); }
+    let err(bad_mix) = sdl.mix(b"", b"x", "u8", 0.0) else { return err("mix length"); };
+    let err(bad_gain) = sdl.mix(b"", b"", "u8", 1.5) else { return err("mix gain"); };
+
+    // Golden buffers from SDL_ConvertAudioSamples in the unmodified
+    // x86-64 SDL 3.4.14 build. Run the same cases in both web targets.
+    let pcm = encoding.decode64("AECAwP+AgIA=")?;
+    let mono = sdl.audio_spec("u8", 1, 22050)?;
+    let stereo = sdl.audio_spec("s16be", 2, 22050)?;
+    let device = sdl.audio_spec("f32le", 2, 44100)?;
+    let wide = sdl.audio_spec("s32be", 1, 48000)?;
+    let decoded = sdl.convert_audio(pcm, mono, stereo)?;
+    let filtered = sdl.convert_audio(pcm, mono, device)?;
+    if mono.format != "u8" || stereo.channels != 2 || device.rate != 44100 ||
+       sdl.audio_frames(pcm, mono)? != 8 || sdl.audio_frames(decoded, stereo)? != 8 ||
+       sdl.audio_frames(filtered, device)? != 16 ||
+       sdl.crc32(0, decoded) != 0x81deab75 || sdl.crc32(0, filtered) != 0x82b227d5 ||
+       sdl.crc32(0, sdl.convert_audio(pcm, mono, wide)?) != 0x67b625ae {
+        return err("SDL audio sample conversion");
+    }
+    if sdl.convert_audio(decoded, stereo, mono)? != pcm ||
+       sdl.convert_audio(b"", mono, stereo)? != b"" { return err("SDL audio round trip"); }
+    let err(format) = sdl.audio_spec("x", 2, 44100) else { return err("bad audio type"); };
+    let err(channels) = sdl.audio_spec("s8", 9, 44100) else { return err("channel limit"); };
+    let err(rate) = sdl.audio_spec("s8", 2, 7999) else { return err("sample rate"); };
+    let err(short) = sdl.convert_audio(b"abc", stereo, mono) else { return err("partial frame"); };
+    let mut changed = stereo;
+    changed.rate = 0;
+    let err(invalid) = sdl.audio_frames(b"", changed) else { return err("mutated audio spec"); };
+
+    if math.abs(sdl.srgb_from_linear(sdl.srgb_to_linear(0.63)) - 0.63) > 0.00001 ||
+       math.abs(sdl.pq_to_nits(sdl.pq_from_nits(120.0)) - 120.0) > 0.1 { return err("transfer"); }
+    print("RustV-SDL matched");
+    return ok(());
+}

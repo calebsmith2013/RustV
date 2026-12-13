@@ -1,0 +1,19 @@
+use std cli;
+
+fn main() -> int {
+    let count = cli.number("times", "n", "N", "Repetitions");
+    let name = cli.positional("name", "NAME", "Reader");
+    let spec = cli.command("greet", "1.0", "Greet a reader", [
+        cli.range(count, 1, 5),
+        cli.required(name)
+    ]);
+    match cli.parse_args(spec) {
+        err(issue) { return cli.report(issue); }
+        ok(flags) {
+            let n = option_unwrap_or(cli.get_int(flags, "times"), 1);
+            let who = option_unwrap_or(cli.get(flags, "name"), "");
+            for i in 0..n { print(text_join(["Hello", who], " ")); }
+            return 0;
+        }
+    }
+}

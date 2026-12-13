@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+
+json struct Shelf(set<text> tags, list<set<i64>> ranges);
+
+fn collect(set<int> values) -> list<int> {
+    let mut sorted = list<int>();
+    for item in values { push(sorted, item); }
+    return sorted;
+}
+
+fn main() -> result<unit> {
+    let compact:list<set<int>>=[set_from([5, 1, 5])];
+    let flags:option<set<int>>=list_first(compact);
+    if list_len(compact)>=2 || !(8>>1>=4) || flags != some(set_from([1, 5])) {
+        return err("adjacent type, assignment and comparison tokens");
+    }
+    let empty = set<int>();
+    let left = set_from([5, 2, 3, 5]);
+    let right = set_from([2, 1, 3, 4]);
+    if set_len(empty) != 0 || set_len(left) != 3 { return err("size"); }
+    if !set_contains(left, 2) || set_contains(left, 1) { return err("contains"); }
+    if left != set_from([2, 3, 5]) || left == right { return err("equality"); }
+    if collect(set_union(left, right)) != [1, 2, 3, 4, 5] { return err("union"); }
+    if set_values(set_intersection(left, right)) != [2, 3] { return err("intersection"); }
+    if set_values(set_difference(left, right)) != [5] { return err("difference"); }
+    if set_values(set_symmetric_difference(left, right)) != [1, 4, 5] { return err("symmetric"); }
+    if set_is_disjoint(left, right) || set_is_subset(left, right) { return err("overlap"); }
+    if !set_is_subset(empty, left) || !set_is_disjoint(empty, empty) { return err("empty"); }
+    if set_difference(left, left) != empty || set_intersection(empty, left) != empty ||
+       set_union(empty, left) != left || set_symmetric_difference(left, left) != empty {
+        return err("identities");
+    }
+    let mut shelf = Shelf(set_from(["雪", "𐀀", "A", "雪", "０"]), [set_from([-2i64, 0i64, -2i64])]);
+    let before = shelf;
+    if set_insert(shelf.tags, "A") || set_remove(shelf.tags, "?") { return err("unchanged"); }
+    if !set_insert(shelf.tags, "B") || !set_remove(shelf.tags, "A") { return err("changed"); }
+    let mut visits = list<text>();
+    for i, tag in shelf.tags {
+        if i != list_len(visits) { return err("ordinal"); }
+        push(visits, tag);
+        set_clear(shelf.tags);
+    }
+    if visits != ["B", "雪", "０", "𐀀"] || set_len(shelf.tags) != 0 { return err("iteration"); }
+    if json.encode_record(before)? != "{\"tags\":[\"A\",\"雪\",\"０\",\"𐀀\"],\"ranges\":[[-2,0]]}" {
+        return err("encoding or snapshot");
+    }
+    let mut groups = map<text,set<list<int>>>();
+    put(groups, "g", set_from([[2], [1, 2], [1], [1]]));
+    let some(group) = map_get(groups, "g") else { return err("missing"); };
+    if set_values(group) != [[1], [1, 2], [2]] { return err("list elements"); }
+    let mut nested = set<set<int>>();
+    set_insert(nested, left);
+    if !set_contains(nested, set_from([3, 5, 2])) { return err("nested"); }
+    let mut remaining = set_from([0, 1, 2]);
+    if !set_remove(remaining, set_len(remaining) - 1) { return err("read before mutation"); }
+    let set = 3;
+    if set < 4 && set<int>() == empty && list_first(collect(remaining)) == some(0) { return ok(()); }
+    return err("constructor or comparison");
+}

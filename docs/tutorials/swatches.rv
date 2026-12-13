@@ -1,0 +1,25 @@
+use lantern;
+use std color;
+use std math;
+
+fn main() -> result<unit> {
+    let page = lantern.frame(420, 186)?;
+    lantern.clear(page, 0x14191e);
+    let start = color.parse("#153f72")?;
+    let middle = color.parse("#32d7b4")?;
+    let end = color.parse("#ff654e")?;
+    for row, space in ["rgb", "hsl", "oklab"] {
+        let ramp = color.gradient([start, middle, end], space)?;
+        let y = math.from_int(12 + 55 * row);
+        for col in 0..11 {
+            let t = math.real(col) / 10.0f64;
+            let paint = color.sample(ramp, t)?;
+            let ink = color.text_color(paint);
+            let x = math.from_int(13 + 36 * col);
+            lantern.rect(page, x, y, 34, 51, color.packed(paint))?;
+            lantern.rect(page, x + 6.0, y + 41.0, 9, 3, color.packed(ink))?;
+        }
+    }
+    print(color.hex(middle));
+    return ok(());
+}

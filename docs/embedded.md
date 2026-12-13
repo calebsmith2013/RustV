@@ -1,0 +1,280 @@
+# Embedding RustV in a game
+
+For a C or C++ engine, follow [building a static RustV library](native.md). You can pass small records across the C interface by value.
+
+Game engines call many small functions during an update. A synchronous RustV module gives a Rust host direct functions for these callbacks. A movement function can accept an actor, a velocity and a time step, then return a new position. The engine keeps its window, assets, input devices and frame buffers.
+
+Use this mode when you already have an event loop. For a new program with a RustV-owned window, start with [lantern.run](lantern.md#open-a-window).
+
+## Try a fixed time step
+
+The [RustV source](../examples/embedded/motion.rv) defines a copyable body. At four units per second, starting at x = 1, one quarter-second step ends at x = 2.
+
+```rust
+use host;
+use lantern;
+
+copy struct Body(lantern.Vec3 position, lantern.Vec3 velocity);
+
+fn step(Body body, f32 dt) -> Body {
+    let delta = lantern.scale3(body.velocity, dt);
+    return Body(lantern.add3(body.position, delta), body.velocity);
+}
+```
+
+The [host](../examples/embedded/host.rs) implements `host.delta()` and a test for `step`. The complete example also defines `main` to print the position. Change the velocity or time step and run it again. The [perspective lesson](index.html#play/perspective) lets you explore these vectors right in the browser.
+
+### Native LanternEngine application
+
+With a [LanternEngine SDK](lantern.md#build-the-development-sdk), build the example from the SDK root. The Linux archive contains the compiler backend, linker and matching libraries.
+
+```sh
+./rustv1 --lantern
+./rustv1 build -O --lantern-host examples/embedded/host.rs \
+    examples/embedded/motion.rv -o motion
+./motion
+./rustv1 build --lantern-host examples/embedded/host.rs --test \
+    examples/embedded/motion.rv -o motion-tests
+./motion-tests
+```
+
+The first executable prints `2.0`. The second runs the host's Rust test against the RustV function. More than one `.rv` file can follow the host. Put `--test` immediately after the host path. Place `-O` before `--lantern-host` to optimize the program with integer overflow checks enabled.
+
+The compiler includes the host source at the crate root, sets `cfg(rustv_host)`, emits `pub mod rustv` and supplies an entry point for your RustV `main`. A host file supplies items, without a second `main` or crate-level inner attributes. Relative modules and `include_bytes!` assets resolve from the host source. The backend uses Rust 2024 and provides `lantern_engine`, `png`, `serde` with derive support, `serde_json` and `reqwest` with blocking, JSON and Rustls features. The precompiled versions come from the SDK. It never invokes a project's Cargo build script. Set any environment variables used by `env!` yourself.
+
+Host builds recompile even if the `.rv` sources are unchanged, because assets and sibling Rust modules can change independently. The native compiler exposes the SDK's engine commit as `env!("RUSTV_LANTERN_REVISION")` and `cfg(rustv_lantern_revision = "...")`. Both use the full commit ID. Treat the host as trusted native code. The RustV module forbids unsafe Rust, while the application's own Rust items retain their normal permissions. The engine repository is public. Keep this development SDK and built programs within the project.
+
+### Existing Rust or WebAssembly application
+
+The regular development compiler can emit just the RustV module. Use the [caller](../examples/embedded/caller.rs) with an installed Rust compiler for a minimal example. Run inside a writable copy of the examples directory.
+
+```sh
+cp -R examples/embedded motion-example
+./rustv1 emit-sync motion-example/motion.rv -o motion-example/motion.rs
+rustc --edition=2024 motion-example/caller.rs -o motion
+./motion
+```
+
+`emit-sync` generates Rust source, so type checking finishes when the host compiles it. A library can omit `main`. For Cargo projects, write the generated file under `OUT_DIR` in `build.rs` and include it once from the crate root. Track every input and the RustV compiler with `cargo:rerun-if-changed`. A browser host can compile that same source for its WebAssembly target. It supplies its own platform bindings and any engine dependencies. The documentation playground runs the portable subset in a worker and has no native host.
+
+For editor integration, `rustv1 emit-sync --source-map motion.rv -o motion.rs`
+writes four space-separated integers per line to stdout. Each row gives the
+start and end of a generated range followed by the start and end of its
+RustV source range. Offsets are zero-based UTF-8 bytes and ends are exclusive.
+Take the first range containing the reported offset for the most specific
+origin. This option accepts one input and can precede `--slices`. The
+generated module is identical with or without the map. See
+[project diagnostics](native-projects.md#show-editor-locations) for Cargo.
+
+## Names at the boundary
+
+RustV source uses its regular names. In Rust, import only the callbacks and types you need. These names describe the current generated source interface. Rebuild the host with its matching compiler when upgrading.
+
+| RustV | Rust |
+| --- | --- |
+| `step(body, dt)` | `rustv::rv_step(body, dt)` |
+| `Body(position, velocity)` | `rustv::rv_Body(position, velocity)` |
+| `body.position.x` | `body.p_position.p_x` |
+| `Event::Move(point)` | `rustv::rv_Event::v_Move(point)` |
+| `lantern.Vec3` | `rustv::lantern::rv_Vec3` |
+| `host.delta()` | `crate::host::rv_delta()` |
+| `int`, `i64`, `f32` | `u64`, `i64`, `f32` |
+| `text`, `option<T>`, `result<T>` | `String`, `Option<T>`, `Result<T, String>` |
+
+`use host;` exposes functions and types defined in the application's `host` module. Give functions an `rv_` prefix and make them public within the crate. Each source file declares its own imports.
+
+## Read from a host iterator
+
+A `mut fn` parameter accepts a Rust `FnMut` closure. This lets an iterator
+stay on the host stack while RustV consumes some of its items. Return an
+option when the input may end early.
+
+```rustv
+fn read_pair(mut fn() -> option<int> next) -> option<int> {
+    let first = next()?;
+    let second = next()?;
+    return some(first + second);
+}
+```
+
+After `emit-sync`, the host can continue using the same iterator.
+
+```rust
+let mut values = IntoIterator::into_iter([10_u64, 32, 8]);
+assert_eq!(rustv::rv_read_pair(|| values.next()), Some(42));
+assert_eq!(values.next(), Some(8));
+```
+
+If the second read returns `none()`, the first value has already been
+consumed. Use a cloned iterator when the caller needs to roll back a read.
+
+## Engine colors
+
+`engine.Color` passes a LanternEngine color between RustV and the host by value. Use `engine.rgb(red, green, blue)` for channels from 0 to 255. Larger values saturate. `engine.rgb24(pixel)` reads the low 24 bits of a packed `0xRRGGBB` value and `engine.pixel(color)` packs it again. Read individual channels with `engine.red`, `engine.green` and `engine.blue`.
+
+```rust
+use lantern engine;
+
+fn evening_tint(engine.Color base, f32 light) -> engine.Color {
+    let sunset = engine.rgb24(0xff8844);
+    let warm = engine.mix(base, sunset, 0.25);
+    return engine.shade(warm, light);
+}
+```
+
+`engine.mix(a, b, amount)` interpolates each channel with the amount clamped to the interval from 0 to 1. `engine.shade(color, factor)` scales each channel and clamps the result. `engine.multiply(a, b)` multiplies corresponding channels and divides by 255. All three use the engine's integer channel rounding.
+
+## Draw into a host frame
+
+In a Rust game that already owns the render loop, pass a mutable LanternEngine frame to `rustv::engine::with_canvas`. It lends a drawing handle to your synchronous callback. The callback can pass it to helpers without copying the frame or allocating another pixel buffer. Canvas handles cannot outlive that call.
+
+```rust
+// Rust host
+fn overlay(frame: &mut lantern_engine::Frame) {
+    rustv::engine::with_canvas(frame, rustv::rv_status);
+}
+```
+
+```rust
+// RustV
+use lantern engine;
+
+fn status(engine.Canvas canvas) {
+    let width = engine.canvas_width(canvas);
+    let height = engine.canvas_height(canvas);
+    let label = "CHECKPOINT";
+    let size = engine.measure(label, 2i64);
+    let x = (width - size.width) / 2i64;
+    let y = height - size.height - 16i64;
+    engine.blend_rounded_rect(canvas, x - 8i64, y - 6i64,
+        size.width + 16i64, size.height + 12i64, 5i64, engine.rgb24(0x123642), 210);
+    engine.label(canvas, x, y, 2i64, label, engine.rgb24(0xffffff));
+}
+```
+
+Drawing uses signed `i64` logical coordinates. A negative origin lets an object scroll in from the left or top. The host decides the ratio of logical to physical pixels. `engine.canvas_width`, `engine.canvas_height` and `engine.measure` all use logical units. Alpha is an `int` from 0 to 255.
+
+Use `engine.rect`, `engine.rect_outline`, `engine.rounded_rect` and `engine.vertical_gradient` for panels. The canvas also supports pixels, lines, circles, triangles and scaled text. `engine.push_clip(canvas, x, y, width, height)` intersects the current clip with a rectangle. `engine.pop_clip(canvas)` restores the previous clip and returns `false` when there are no RustV clips to remove. Leaving the callback restores any outstanding clips. `engine.clear` and `engine.clear_transparent` affect the entire frame, including areas outside the clip.
+
+### Format a label
+
+The synchronous compiler includes the [text module](standard.md) when a file imports it. It shares the normal SDK's UTF-8 slicing, line and word iterators, integer formatting and decimal rounding. This example formats a single-precision speed to one decimal place. Widening an `f32` preserves its exact value. The fallback covers nonfinite measurements.
+
+```rust
+use std math;
+use std text;
+
+fn speed_label(f32 speed) -> text {
+    let ok(number) = text.fixed(math.widen(speed), 1) else { return "-- M/S"; };
+    return text_join([number, " M/S"], "");
+}
+```
+
+Pass `speed_label(8.75)` to `engine.label` to draw `8.8 M/S`. For a timer, `text.radix(7, 10, 2, false)` returns `ok("07")`. Formatting allocates strings, so format each visible label once per update and reuse it for measurement and drawing.
+
+## Keyboard, mouse and gamepad
+
+The host can pass a borrowed LanternEngine `&Input` to a callback that accepts `engine.Input`. Read the controls while the callback runs. To carry information across ticks, return ordinary values such as a direction or a pressed flag.
+
+```rust
+use lantern engine;
+
+fn move_forward(engine.Input input) -> bool {
+    return engine.down(input, engine.Key::W) ||
+           engine.gamepad_axis(input, engine.GamepadAxis::LeftY) < -0.2;
+}
+
+fn confirm(engine.Input input) -> bool {
+    return engine.pressed(input, engine.Key::Return) ||
+           engine.mouse_pressed(input, engine.MouseButton::Left) ||
+           engine.gamepad_pressed(input, engine.GamepadButton::South);
+}
+```
+
+Use `down` for a held key, `pressed` for a new press and `repeated` for keyboard repeats. Read typed characters with `engine.text_input(input)`. Mouse position, motion and precise scroll are `lantern.Vec2` values returned by `mouse`, `mouse_delta` and `wheel`. Check `gamepad_connected` to update device prompts. `gamepad_down`, `gamepad_pressed` and `gamepad_released` take the physical button position.
+
+The compiler accepts native unit variants in values and patterns, including `engine.GamepadAxis::RightX` and `host.Mode::Paused`. Names follow the imported type in the selected engine or host. Match alternatives and guards work as for RustV enums. Variants with payloads use a host conversion function.
+
+## Geometry with LanternEngine
+
+`use lantern engine;` provides the portable vector functions and the synchronous `engine` namespace. An emitting host needs a compatible `lantern_engine` crate. Direct builds get it from the Lantern SDK. `engine.Mat4` and `engine.Quat` are the real engine types. Engine `Vec2` and `Vec3` values convert to their RustV counterparts with Rust's `.into()`.
+
+```rust
+use lantern engine;
+
+fn local_to_world(lantern.Vec3 offset, engine.Quat orientation, lantern.Vec3 point) -> lantern.Vec3 {
+    let scale = lantern.Vec3(1.0, 1.0, 1.0);
+    let matrix = engine.transform(offset, orientation, scale);
+    return engine.transform_point(matrix, point);
+}
+```
+
+Build rotations with `engine.axis_angle(axis, radians)`, or interpolate between two orientations with `engine.slerp(a, b, amount)`. `engine.compose(left, right)` multiplies the matrices in that order. Apply `transform_point` to positions, `transform_vector` to directions and `transform_normal` to surface normals, especially when scale differs by axis. These helpers operate on affine transforms. For Euler angles use `engine.euler_transform(position, angles, scale)`. Set `angles` to a `lantern.Vec3` containing pitch, yaw and roll in radians. The engine composes translation, yaw, pitch, roll and scale in that order.
+
+## Camera and projection
+
+An `engine.Camera` contains `position`, `yaw`, `pitch`, vertical `fov`, `near` and `far`. Angles are in radians. Use `math.radians(60.0)` to convert degrees. `engine.look(camera, delta, sensitivity)` returns a camera with updated angles. The `forward`, `right` and `up` functions return its unit basis vectors. Use `engine.view_projection(camera, width / height)` for the combined matrix.
+
+`engine.screen_ray(camera, pixel, size)` returns `option<engine.Ray>`. Pixels start at the top left of the viewport. The ray has `origin` and `direction` fields. Check for `none()` when the window is minimized or coordinates are invalid.
+
+To project a world position into a viewport, build a view-projection matrix once per frame. `engine.project(matrix, world, viewport)` returns `some(engine.Projected)` for a finite projection in front of the camera. Its `pixel` field uses the same top-left origin as `screen_ray`. The signed `depth` runs from −1 at the near plane to 1 at the far plane. The `inside` flag covers both the viewport and depth range. An off-screen point can still supply coordinates for a directional marker. A nonpositive viewport size, a point behind a perspective camera or a nonfinite result gives `none()`.
+
+```rust
+use lantern engine;
+
+fn label(engine.Camera camera, lantern.Vec3 point, lantern.Vec2 size) -> option<lantern.Vec2> {
+    if size.x <= 0.0 || size.y <= 0.0 { return none(); }
+    let matrix = engine.view_projection(camera, size.x / size.y);
+    let some(p) = engine.project(matrix, point, size) else { return none(); };
+    return if p.inside { some(p.pixel) } else { none() };
+}
+```
+
+Build a custom view with `engine.look_at(eye, target, up)`. For an orthographic camera, `engine.orthographic(left, right, bottom, top, near, far)` returns an optional projection matrix. A zero span or nonfinite matrix gives `none()`. Compose the projection on the left and view on the right.
+
+## Bounds and picking
+
+Build an axis-aligned box with `engine.bounds(minimum, maximum)` or `engine.centered_bounds(center, size)`. The latter takes full dimensions on each axis. The returned `engine.Aabb` supports `bounds_min`, `bounds_max`, `bounds_center`, `bounds_size`, `bounds_union`, `intersects` and `contains` in the `engine` namespace. `engine.transform_bounds(box, model)` returns the axis-aligned box around the transformed object.
+
+For a group of objects, construct one `engine.Frustum` with `engine.frustum(view_projection)`. Use `engine.visible(frustum, world_bounds)` for a box in world coordinates or `engine.visible_instance(frustum, local_bounds, model)` for an instance of a mesh. A true result means the bounds intersect the camera volume. Geometry may still be hidden by another object.
+
+```rust
+use lantern engine;
+
+fn pick(engine.Camera camera, lantern.Vec2 pixel, lantern.Vec2 viewport,
+        engine.Aabb world_bounds) -> option<lantern.Vec3> {
+    let some(ray) = engine.screen_ray(camera, pixel, viewport) else { return none(); };
+    let some(distance) = engine.ray_distance(ray, world_bounds, camera.far)
+        else { return none(); };
+    return some(engine.ray_at(ray, distance));
+}
+```
+
+Pass a finite, nonnegative search distance. If the ray starts inside the box, the first intersection is at distance zero.
+
+## First-person movement
+
+```rust
+use lantern engine;
+
+fn floor(f32 height, lantern.Vec3 point) -> f32 {
+    return height;
+}
+
+fn wall(f32 height, lantern.Vec3 point) -> bool {
+    return point.z < -4.0;
+}
+
+fn step(engine.Controller state, f32 dt) -> engine.Controller {
+    let forward = lantern.Vec2(0.0, 1.0);
+    return engine.move(0.0, state, dt, forward, false, false, floor, wall);
+}
+```
+
+Create the initial state with `engine.controller(engine.default_camera())`. Pass the result of each step into the next. Movement x points right, y points forward. Time is in seconds. The two flags request a sprint and a jump. The controller carries its `camera`, `velocity`, `grounded`, `walk_speed`, `sprint_speed`, `jump_speed`, `gravity`, `eye_height`, `ground_acceleration` and `air_acceleration`. Set a field on a mutable copy to tune it.
+
+The first argument is shared with both callbacks. Here it is a floor height. For a larger world pass a small copyable record, or a host type that borrows the scene. A qualified callback like `host.ground` can query a spatial index. The controller uses LanternEngine's `update_with_movement`, with the engine revision's default device and stance settings. Native Rust hosts can convert `(FirstPersonController, Camera3D)` with `.into()` and copy the shared fields back with `state.apply_to(&mut body, &mut camera)`. This leaves host-specific input settings intact.
+
+## Scope
+
+Synchronous code supports ordinary value operations, records, enums, lists, sets, maps, sorting, `print`, `stderr`, `use std math;`, [`use std option;`](api/option.md), [`use std result;`](api/result.md), [`use std seq;`](standard.md#working-with-sequences), `use std text;`, [`use std tween;`](api/tween.md), [`use std geo;`](api/geo.md), [`use std pcm;`](api/pcm.md), [seeded random draws and noise](api/random.md#replay-any-turn) and the portable Lantern vector library. Calls return directly. Timers, `spawn`, `await_rust`, the async window loop and imports of other standard modules or Cargo crates require the regular native runtime. A host can pass data into a synchronous callback and handle I/O after it returns. See the [language guide](language.md) for the default task model and the [toolchain guide](toolchain.md) for importing supported Rust source.

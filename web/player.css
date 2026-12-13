@@ -1,0 +1,96 @@
+:root {
+    color-scheme: light dark;
+    --bg:#faf9f6; --raised:#fff; --ink:#172439; --subtle:#f0efe9; --muted:#526071;
+    --line:#dbdcd8; --brand:#b43e1d; --focus:#215d80; --red:#a9332a;
+    --canvas:min(100%, 1080px, max(66vh, (100svh - 277px) * 1.78));
+    font: 16px/1.5 Inter, system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg:#111923; --raised:#172231; --subtle:#1e2c3e; --ink:#f0f1f4;
+        --muted:#b2c0d1; --line:#334356; --brand:#ff9b78; --focus:#90c8ed; --red:#ffa199;
+    }
+}
+* {box-sizing:border-box}
+[hidden],.symbols {display:none!important}
+h1,h2,h3,p,pre {margin:0}
+h1,h2,h3 {line-height:1.15; letter-spacing:-.035em}
+h1 {font-size:clamp(21px,4vw,34px); overflow-wrap:anywhere}
+body {background:var(--bg); color:var(--ink); margin:0; min-height:100svh; display:grid; align-items:center}
+main {width:var(--canvas); max-width:calc(100vw - 36px); min-width:0; margin:0 auto; padding:18px 0}
+button,a,summary {font:inherit; color:inherit; cursor:pointer; touch-action:manipulation}
+button {font-size:14px; font-weight:600; background:none; border:1px solid transparent; min-height:42px; border-radius:10px; padding:8px 13px}
+button:disabled {opacity:.36; cursor:default}
+button:hover:enabled, button[aria-pressed=true] {background:var(--subtle); color:var(--brand)}
+:focus-visible {outline:3px solid var(--focus); outline-offset:4px}
+a {text-underline-offset:3px}
+.icon {display:block; flex:none; width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.85; stroke-linecap:round; stroke-linejoin:round}
+header,footer,.identity,.actions,footer div,.game-tools,button,.replay-row,.replay-title {display:flex; align-items:center; gap:9px}
+header,footer,.replay-title {justify-content:space-between}
+header {margin:0 0 19px}
+.identity {gap:13px; min-width:0}
+.identity img {flex:none}
+.brand {font-size:12px; font-weight:750; color:var(--brand); letter-spacing:.035em; margin-bottom:2px}
+.brand span {color:var(--muted); border-left:1px solid var(--line); margin-left:5px; padding-left:9px}
+.actions {flex-wrap:wrap; justify-content:flex-end}
+.actions button,.outline {border-color:var(--line); background:var(--raised)}
+#again,.primary {background:#bb401e; color:white; border-color:transparent; white-space:nowrap}
+#again:hover,.primary:hover:enabled {background:#9e3014; color:white}
+.screen {background:#101925; border-radius:14px; box-shadow:0 5px 18px #0d172323; min-height:1px; width:100%}
+#picture {display:block; cursor:crosshair; width:100%; height:auto; max-height:calc(100svh - 258px); min-height:140px; object-fit:contain; image-rendering:pixelated; border-radius:inherit; touch-action:none}
+.still #picture {cursor:default; touch-action:auto; max-height:calc(100svh - 230px)}
+#caption {text-align:center; text-wrap:balance; font-size:15px; overflow-wrap:anywhere; margin-top:15px}
+.game-tools {gap:4px; justify-content:center; margin:15px auto 6px}
+.game-tools button {min-width:42px; padding:10px; justify-content:center}
+#game-pause {min-width:108px}
+#game-typing {display:flex; gap:5px; width:min(100%,350px); margin:10px auto}
+#game-text {min-width:0; flex:1; border:1px solid var(--line); border-radius:8px; background:var(--raised); color:var(--ink); padding:8px 10px; font:inherit; font-size:16px}
+#game-typing button {border-color:var(--line); background:var(--raised); justify-content:center; min-width:40px}
+#game-typing button[type=submit] {background:#bb401e; color:white}
+#play-hint {text-wrap:balance; font-size:15px; font-weight:520; overflow-wrap:anywhere}
+#play-hint,#drawing-info,#status {text-align:center}
+.frame-info {display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:2px 10px; margin-top:6px}
+#drawing-info {color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; margin:0}
+#save-frame {border-color:var(--line); background:var(--raised); padding:6px 10px; min-height:36px; font-size:13px; gap:5px}
+#save-frame .icon {width:15px; height:15px}
+#status {color:var(--muted); font-size:13px; overflow-wrap:anywhere}
+#status.warn,#replay-error {color:var(--red)}
+#output {border-left:3px solid var(--line); color:var(--muted); font:13px/1.45 ui-monospace,monospace; margin-top:14px; padding-left:12px; max-height:15em; overflow:auto; overflow-wrap:anywhere; white-space:pre-wrap}
+#output.error {color:var(--red); border-color:var(--red); max-height:30vh}
+#console-actions {display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:14px}
+#console-actions button {min-height:32px; padding:5px 10px; font-size:13px}
+#copy-status {font-size:13px; color:var(--muted)}
+footer {border-top:1px solid var(--line); color:var(--muted); font-size:12px; margin-top:18px; padding-top:12px; flex-wrap:wrap}
+#save-file {display:block; max-width:min(240px,65vw); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--brand); font-weight:600}
+footer div {gap:6px 15px; flex-wrap:wrap}
+footer button {font-size:inherit; font-weight:400; padding:0; min-height:20px; text-decoration:underline; text-underline-offset:3px}
+dialog {color:var(--ink); border:none; background:var(--raised); border-radius:16px; padding:22px; max-height:94dvh}
+dialog::backdrop {background:#0e172adc}
+#enlarged {width:98vw; max-width:98vw}
+#enlarged #picture {max-height:calc(94dvh - 195px)}
+#replays {width:min(460px,calc(100vw - 24px))}
+#replays h3 {font-size:18px; border-top:1px solid var(--line); margin-top:18px; padding-top:16px}
+#replays p {font-size:14px; color:var(--muted); margin:10px 0 14px}
+#replays #replay-error {color:var(--red); font-weight:600; margin:0}
+#replays .more {color:var(--brand); padding-left:0}
+.replay-row {flex-wrap:wrap}
+@media (max-width:550px) {
+    main {max-width:calc(100vw - 22px)}
+    .identity {gap:7px}
+    .identity img {width:27px; height:27px}
+    header {gap:6px; margin-bottom:14px}
+    .actions {gap:5px}
+    .actions button {font-size:12px; padding:6px 8px; gap:5px; min-height:38px}
+    .actions .icon {width:15px; height:15px}
+    .game-tools {gap:0}
+    #game-pause {min-width:95px}
+    #play-hint {font-size:14px}
+    dialog {padding:14px}
+}
+@media (max-height:510px) and (orientation:landscape) {
+    main {width:min(100%, (100svh - 68px) * 1.78); padding-top:8px}
+    #picture,.still #picture {max-height:calc(100svh - 68px)}
+    header {margin-bottom:8px}
+    .brand {display:none}
+    .game-tools {margin:4px auto}
+}

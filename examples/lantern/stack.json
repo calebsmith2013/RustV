@@ -1,0 +1,18 @@
+{
+    "version": 1,
+    "width": 320,
+    "height": 180,
+    "frames": [
+        {"ticks": 14, "dt": 0.04},
+        {"pressed": ["Space"], "dt": 0.04},
+        {"ticks": 28, "dt": 0.04},
+        {"leftPressed": true, "leftReleased": true, "dt": 0.04},
+        {"ticks": 31, "dt": 0.04},
+        {"pad": {"pressed": ["South"]}, "dt": 0.04},
+        {"ticks": 27, "dt": 0.04},
+        {"pressed": ["Space"], "dt": 0.04},
+        {"ticks": 28, "dt": 0.04},
+        {"leftPressed": true, "leftReleased": true, "dt": 0.04},
+        {"ticks": 37, "dt": 0.04}
+    ]
+}

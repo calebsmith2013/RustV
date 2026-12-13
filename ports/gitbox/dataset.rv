@@ -99,7 +99,7 @@ fn export_dataset(path source,path destination,DatasetMetadata origin,DatasetOpt
             let mut vendor = false;
             let mut artifact_dir = false;
             for part in parts {
-                match map_get(policy.dirs,part) {some(found) {artifact_dir=true;} none() {}}
+                if set_contains(policy.dirs, part) {artifact_dir=true;}
                 if part == "vendor" || part == "vendors" || part == "node_modules" {vendor=true;}
             }
             let generated = artifact_dir || generated_filename(name);
@@ -108,7 +108,7 @@ fn export_dataset(path source,path destination,DatasetMetadata origin,DatasetOpt
                 // Compressed source archives use a narrower extension list.
                 if !convert && kind!="" {continue;}
                 if generated || text.ends_with(name,".lock") {continue;}
-                match map_get(policy.locks,name) {some(lock) {continue;} none() {}}
+                if set_contains(policy.locks, name) {continue;}
                 match map_get(policy.extensions,ext) {
                     some(allow_synopsis) {if !convert && (!binaries || !allow_synopsis) {continue;}}
                     none() {}

@@ -1,0 +1,198 @@
+# Building a command-line tool
+
+The SDK supplies option parsing, native paths, byte streams and BLAKE3. A RustV application imports those modules directly. Use `rustv1 --modules` to list the standard modules in an installation. Use `rustv1 --version` to check the driver. These examples target the development SDK.
+
+## Read files or standard input
+
+Build the [checksum example](../examples/checksum.rv) and compare a pipe with a file.
+
+```sh
+make compiler
+build/rustv1 build examples/checksum.rv -o build/checksum
+printf abc | build/checksum --bare
+printf abc > build/input.txt
+build/checksum build/input.txt
+build/checksum --help
+```
+
+The first digest starts with `6437b3ac`. The second command adds two spaces and the filename. Keep filenames as `path` through parsing and I/O. `fs.display` substitutes a replacement character for invalid Unicode bytes and is intended for display. `path_text` reports conversion errors.
+
+## Declare the interface
+
+The playground supplies the arguments `-n2 Sam`. If you build the program as `greet` in the current directory, run `./greet -n2 Sam` for the same result.
+
+```rustv playground id=greet args=-n2 Sam
+use std cli;
+
+fn main() -> int {
+    let spec = cli.command("greet", "1.0", "Greet a reader", [
+        cli.default_value(cli.number("times", "n", "N", "Repetitions"), "1"),
+        cli.required(cli.positional("name", "NAME", "Reader"))
+    ]);
+    match cli.parse_args(spec) {
+        err(issue) { return cli.report(issue); }
+        ok(flags) {
+            let count = option_unwrap_or(cli.get_int(flags, "times"), 1);
+            let name = option_unwrap_or(cli.get(flags, "name"), "");
+            for i in 0..count { print(text_join(["Hello", name], " ")); }
+            return 0;
+        }
+    }
+}
+```
+
+```text
+Hello Sam
+Hello Sam
+```
+
+Try `-n3 Sam` to add a third greeting. An invalid unsigned integer reports a usage error and returns status 2. `--help` and `--version` return status 0. Omit generated version handling by supplying an empty version.
+
+`cli.command(name, version, description, arguments)` returns a `cli.Command`. Arguments are a list of `cli.Argument` values. Use bare long names and either one alphanumeric short name or `""`. Give each parameter a help string. Two newlines separate the summary used by `-h` from further detail shown by `--help`.
+
+| Declaration | Reading a `cli.Matches` value |
+| --- | --- |
+| `cli.flag(name, short, help)` | `cli.has(flags, name)` returns whether the user supplied it. |
+| `cli.count(name, short, help)` | `cli.occurrences(flags, name)` counts occurrences up to 255. |
+| `cli.value(name, short, label, help)` | `cli.get(flags, name)` returns `option<text>`. |
+| `cli.number(name, short, label, help)` | `cli.get_int(flags, name)` returns `option<int>`. |
+| `cli.file(name, short, label, help)` | `cli.get_path(flags, name)` returns `option<path>`. |
+| `cli.positional(name, label, help)` | Read a positional text argument with `cli.get`. |
+| `cli.operand(name, label, help)` | Read a positional native path with `cli.get_path`. |
+
+Apply `cli.required(arg)` to require an argument or `cli.repeat(arg)` to collect multiple values. Use `cli.values`, `cli.numbers` or `cli.paths` to retrieve those values in input order. Put required operands before optional ones and a repeated operand last. Use `--` to stop option parsing, or `cli.allow_hyphen(arg)` to accept option-like values for one parameter.
+
+`cli.choices(arg, ["json", "csv"])` limits a text value. `cli.default_value(arg, "5")` supplies a default that passes through the argument's parser. `cli.has` only reports values provided on the command line. `cli.requires(arg, other_name)` and `cli.conflicts(arg, names)` express relationships by name. Single-value readers return `none()` for missing names or incompatible types. List readers return an empty list.
+
+Add a child with `cli.subcommand(parent, child)`. Repeat to nest commands. `cli.selected(matches)` yields the child name as an option. `cli.child(matches, name)` yields an optional child match. Read each level's arguments from that level's match.
+
+`cli.require_command(spec)` requires one of the declared subcommands and shows help on an empty invocation. `cli.after_help(spec, examples)` appends examples. `cli.display_name(spec, name)` controls the name used in version and help output.
+
+Use `cli.required_unless(arg, names)` to require an argument unless the user supplied at least one of the named alternatives. Apply `cli.ignore_case(arg)` to case-insensitive text choices. `cli.path_hint(arg)` tells shell completions that a native path or a text argument can be filled with a filename.
+
+Use `cli.command_alias(child, "colour")` to accept an alternative child name without listing it. `cli.selected` returns the canonical name. Duplicate names and aliases across siblings are rejected. `cli.long_about(spec, text)` sets a separate long description. `cli.alphabetical(spec)` sorts commands and flags in usage output. `cli.hide_default(arg)` and `cli.hide_choices(arg)` omit the corresponding help details while retaining the default and validation.
+
+Add alternate spellings with `cli.alias(arg, long, short)`. Pass an empty string for either unused spelling. Alternate spellings stay out of the help text. `cli.summary(arg, brief)` overrides only the short help description. `cli.help_template(spec, template)` customizes the layout with clap placeholders such as `{name}`, `{version}`, `{usage}` and `{all-args}`.
+
+`cli.parse_args(spec)` uses the process arguments. `cli.parse(spec, paths)` accepts an explicit `list<path>` without the executable name. Both return `result<cli.Matches, cli.Diagnostic>`. Parsing never exits. Diagnostics carry `message`, `status` and `stderr`. Use `cli.report(issue)` to write the message to the intended stream and return a status, or inspect the fields in a test.
+
+Use `cli.visible_alias(arg, long, short)` to list aliases in help. Use
+`cli.short_only(arg)` for a short option without a long form and
+`cli.hidden(arg)` to omit a compatibility switch from help. With
+`cli.overrides(arg, other_name)`, the last of the two arguments wins.
+`cli.nonzero(cli.number(...))` rejects zero. Apply `cli.range(arg, minimum, maximum)`
+to an integer argument to restrict both user input and defaults to an
+inclusive range. An empty range yields a diagnostic. Supply one help string per
+possible value using `cli.describe_choices(cli.choices(arg, values), descriptions)`.
+
+Use `cli.help_width(spec, columns)` to cap line wrapping at 1 to 4096
+columns. `cli.completion(spec, shell)?` returns a completion script for
+`bash`, `elvish`, `fish`, `powershell` or `zsh`. Offer it as output
+from a command such as `myapp --completion fish`. The SDK does not install
+anything into a user's shell.
+
+Pass a declared value and a short spelling to `cli.choice_alias(arg, "uuid7", "u7")`. Either spelling yields `"uuid7"` from `cli.get`. Aliases must be distinct from other spellings in the same option, including when `cli.ignore_case` is set. An unknown target yields a command diagnostic.
+
+`cli.fixed_width(spec, columns)` sets an explicit wrapping width up to 4096 for the whole command tree. Zero preserves the source layout. `cli.hidden_command(child)` leaves a subcommand callable while omitting it from help. Use `cli.author(spec, name)` to add author metadata and `cli.manpage(spec)?` to render the native command as roff text. An application decides where to save the result.
+
+[Try the argument parser](index.html#play/flags) and inspect `--help` without installing the native SDK.
+
+## Stream bytes
+
+`io.stdin()` returns an `io.Reader`. `io.open(file)?` opens a buffered file reader. A dash is a literal filename unless your program chooses to interpret it as standard input. Copies share a single cursor. Read operations run on workers.
+
+| Operation | Behavior |
+| --- | --- |
+| `io.read_chunk(reader, size)?` | Read up to 1–16,777,216 bytes per call. A short read may precede more data. An empty buffer signals EOF. |
+| `io.read_up_to(reader, size)?` | Fill the request unless EOF arrives first. Accept zero through 16 MiB. On live input this may wait for more data. |
+| `io.skip(reader, distance)?` | Seek forward on files, or consume bytes on stdin and pipes. Return the distance traversed. A file can seek beyond EOF. |
+| `io.seek(reader, offset)?` | Set an absolute file position and return it. |
+| `io.seek_tail(reader, length)?` | Seek to a file position the specified number of bytes before EOF. Return its absolute position. |
+| `io.read_all(reader, limit)?` | Collect the remaining bytes. Read at most one byte past the limit and report an error on excess input. |
+| `io.next_line(reader)?` | Return an optional UTF-8 line without LF or CRLF. Preserve empty lines and the final unterminated line. |
+| `io.write_bytes(data)?` | Write all bytes to stdout and flush, without text conversion or a newline. |
+| `io.write_text(value)?` and `io.write_line(value)?` | Write UTF-8 and flush. The latter adds a newline. |
+| `io.stdin_terminal()` and `io.stdout_terminal()` | Test whether the corresponding stream connects to a terminal. |
+
+## Display bytes in a terminal
+
+Build [one row of a byte viewer](../examples/byte_view.rv) with the SDK.
+
+```sh
+build/rustv1 build examples/byte_view.rv -o build/byte-view
+printf 'xRV\377' | NO_COLOR=1 build/byte-view -s1 -c3
+```
+
+The row reads `00000001 52 56 FF`. The first number is the byte
+offset. `text.radix(value, base, width, uppercase)?` converts an
+unsigned integer to base 2 through 36, padding with zeros to at least
+`width` digits. Width can be zero through 4096. Larger values retain
+all significant digits.
+
+Import `use std terminal;` and check `terminal.size()` for an optional
+record with `columns` and `rows`. Piped output often has no known size.
+`terminal.stdout_colors()` and `terminal.stderr_colors()` report
+`basic`, `palette` and `truecolor` support independently. Use
+`terminal.foreground("cyan")` for an optional ANSI prefix or
+`terminal.rgb(40, 180, 255)?` for 24-bit color. Each channel accepts
+0 through 255. Append `terminal.reset_foreground()` to restore the
+default foreground. The program chooses when to emit those bytes.
+
+## Replace text and binary data
+
+Build the [record filter](../examples/replace.rv) and feed it lines of different lengths.
+
+```sh
+build/rustv1 build examples/replace.rv -o build/replace
+printf 'draft draft\ndraft' | build/replace
+```
+
+The output is `ready draft`, a line break, then `ready` with no final newline. A record can contain arbitrary bytes. The delimiter itself is copied unchanged. For NUL-separated records pass `0` in place of `10`.
+
+* Use `regex.escape(find)` for a literal search. `regex.replace(pattern, text, replacement, limit, literal)` accepts a pattern from `regex.compile`. Zero replaces every match. Set `literal` to true to insert replacement text verbatim. Otherwise `$1` and `$name` expand captures. Use braces to separate a capture from neighboring letters.
+* `regex.compile_bytes(pattern, ignore_case, multiline, dot_all)?` creates a `regex.BytePattern`. Use `(?-u:...)` within a pattern to match raw bytes outside UTF-8. `regex.replace_bytes(pattern, data, replacement, limit, literal)` accepts and returns `bytes`.
+* `regex.replace_records(pattern, reader, writer, delimiter, replacement, limit, literal)?` works on one record at a time. Memory use depends on the largest record and its replacement. The limit applies separately to each record. The result counts processed records. Two adjacent delimiters enclose an empty record. EOF after a delimiter adds no record.
+* `text.codepoint(ch)` accepts exactly one Unicode scalar and returns `option<int>`. `text.from_codepoint(n)` returns `none()` for a surrogate or any value above `0x10ffff`. `text.parse_radix(digits, base)` returns an optional unsigned integer for bases 2 through 36.
+
+## Publish a completed file
+
+```rust
+use std io;
+
+fn main() -> result<unit> {
+    let output = io.stage(path("message.txt"))?;
+    io.write(output, b"ready\n")?;
+    return io.commit(output);
+}
+```
+
+`io.stage(file)?` creates a private temporary file in the same directory. It rejects existing directories, symbolic links and other non-regular destinations. Resolve a link explicitly with `fs.canonical(file)?` if you intend to replace its target. A successful `io.commit(output)?` flushes the data and replaces the path by rename. On Unix it keeps the prior read, write and execute bits. Ownership, special bits, extended attributes and hard-link relationships can change. A directory sync error after replacement reports that the file changed.
+
+Copies of `io.Writer` share state. A write failure, `io.discard(output)?` or dropping all handles abandons the staged output. A closed file handle cannot commit again. For `io.stdout()` each write goes directly to the terminal or pipe. Commit flushes the stream. Bytes already written to stdout cannot be recalled.
+
+`io.stdin_terminal()`, `io.stdout_terminal()` and `io.stderr_terminal()` report whether each stream is attached to a terminal. Check each separately, since the user may redirect output to a file while reading diagnostics on screen. See [terminal paint](color.md#style-a-terminal) for styled text.
+
+## Hash a stream
+
+`hash.blake3()` creates an initial state. `hash.keyed(key)?` takes exactly 32 bytes. `hash.derive_key(context)` selects key derivation mode. Each produces a `hash.Blake3`. Save the returned value of every update. Earlier states stay usable, so two tasks can hash separate suffixes of a shared prefix.
+
+* `hash.update(state, bytes)` returns the extended state.
+* `hash.read(state, reader)?` reads to EOF without retaining the whole input.
+* `hash.pool(threads)?` creates a reusable worker pool. Zero selects the Rayon default. `hash.mapped(state, file, pool)?` uses BLAKE3's parallel file path when available. Only map files that will stay unchanged during the read.
+* `hash.digest(state)` returns 32 bytes. `hash.output(state, offset, length)?` returns a slice of the extended output, up to 16 MiB per call. Offsets and lengths count bytes before encoding.
+* `hash.equal(left, right)` compares byte buffers with the SDK's `constant_time_eq` implementation. `encoding.hex` and `encoding.hex_upper` format bytes. `encoding.unhex` decodes either case.
+
+## Build without Cargo
+
+The SDK builder verifies [mirrored crate sources](../stdlib/vendor/README.md) and precompiles their RustV bindings. Creating the base SDK from source requires a compatible Rust toolchain and native development files. The repository includes all locked registry packages for the compiler and standard library. An installed Linux SDK can compile these applications with an empty executable search path and an empty Cargo home.
+
+```sh
+make sdk-linux
+mkdir -p build/local-sdk build/no-cargo
+tar -xzf build/rustv-linux-sdk.tar.gz -C build/local-sdk
+env -i PATH= HOME="$PWD/build/no-cargo" CARGO_HOME="$PWD/build/no-cargo" \
+  "$PWD/build/local-sdk/rustv1" build examples/checksum.rv -o build/local-checksum
+printf abc | build/local-checksum -b
+```
+
+Keep the SDK installation in that location while using its applications. For an application compiled with `use rust`, see [Cargo interoperability](toolchain.md).

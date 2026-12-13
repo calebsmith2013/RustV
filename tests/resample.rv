@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std resample;
+use std math;
+
+fn main() -> result<unit> {
+    let linear: resample.Filter = resample.Filter::Linear;
+    let cubic = resample.Filter::Cubic;
+    let nearest = resample.Filter::Nearest;
+    let lanczos = resample.Filter::Lanczos3;
+    if resample.kernel(cubic, -0.5f64) != 0.5625f64 ||
+       resample.kernel(cubic, 1.5f64) != -0.0625f64 ||
+       resample.kernel(lanczos, 3f64) != 0f64 ||
+       resample.kernel(lanczos, 0f64) != 1f64 ||
+       resample.kernel(nearest, -0.5f64) != 1f64 ||
+       resample.kernel(nearest, 0.5f64) != 0f64 ||
+       resample.kernel(linear, math.from_bits64(0x7ff0000000000000)) != 0f64 {
+        return err("support and ties");
+    }
+    if resample.window(0, 1, 0, cubic) != none() ||
+       resample.window(1, 0, 0, cubic) != none() ||
+       resample.window(2, 2, 2, cubic) != none() ||
+       resample.window(~0, 1, 0, cubic) != none() ||
+       resample.window(2, ~0, 0, cubic) != none() {
+        return err("dimensions");
+    }
+    let some(edge) = resample.window(4, 8, 0, linear) else { return err("first pixel"); };
+    let a: resample.Tap = resample.Tap(0, 0.25f64);
+    if edge != resample.Window(4, 2, -0.25f64, -1f64, 1f64, linear) ||
+       resample.tap(edge, 0) != some(a) ||
+       resample.tap(edge, 1) != some(resample.Tap(0, 0.75f64)) ||
+       resample.tap(edge, 2) != none() {
+        return err("border contributions");
+    }
+    let huge = 0xffffffff;
+    let some(last) = resample.window(huge, huge, huge - 1, nearest)
+        else { return err("last pixel"); };
+    if resample.tap(last, 0) != some(resample.Tap(huge - 1, 1f64)) {
+        return err("dimension product overflow");
+    }
+    let values = [0f64, 12f64];
+    if resample.sample(values, 1, 0, nearest) != some(12f64) ||
+       resample.sample(values, 4, 1, linear) != some(3f64) ||
+       resample.sample(values, 4, 2, linear) != some(9f64) ||
+       resample.sample(values, 1, 0, linear) != some(6f64) ||
+       resample.sample(list<f64>(), 4, 0, linear) != none() {
+        return err("pixel centers");
+    }
+    for filter in [nearest, linear, cubic, lanczos] {
+        for size in [1, 2, 5, 9] {
+            for x in 0..size {
+                let some(value) = resample.sample([0.7f64; 5], size, x, filter)
+                    else { return err("constant signal"); };
+                if math.abs64(value - 0.7f64) > 0.000000000001f64 {
+                    return err("lost DC level");
+                }
+            }
+        }
+    }
+    return ok(());
+}

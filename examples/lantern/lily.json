@@ -1,0 +1,18 @@
+{
+    "version": 1,
+    "width": 320,
+    "height": 192,
+    "frames": [
+        {"ticks": 16, "dt": 0.04},
+        {"x": 65, "y": 148, "leftPressed": true, "leftReleased": true, "dt": 0.04},
+        {"ticks": 22, "dt": 0.04},
+        {"pad": {"pressed": ["DpadRight"]}, "dt": 0.04},
+        {"ticks": 22, "dt": 0.04},
+        {"pressed": ["Space"], "dt": 0.04},
+        {"ticks": 22, "dt": 0.04},
+        {"pressed": ["D"], "dt": 0.04},
+        {"ticks": 22, "dt": 0.04},
+        {"x": 66, "y": 91, "leftPressed": true, "leftReleased": true, "dt": 0.04},
+        {"ticks": 31, "dt": 0.04}
+    ]
+}

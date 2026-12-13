@@ -1,0 +1,47 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// Transfer functions keep SDL's single-precision order of operations,
+// including the short linear segment near black.
+export fn sdl_srgb_to_linear(f32 value) -> f32 {
+    if value <= 0.04045 { return value / 12.92; }
+    return math.pow((value + 0.055) / 1.055, 2.4);
+}
+
+export fn sdl_srgb_from_linear(f32 value) -> f32 {
+    if value <= 0.0031308 { return value * 12.92; }
+    return math.pow(value, 1.0 / 2.4) * 1.055 - 0.055;
+}
+
+export fn sdl_pq_to_nits(f32 value) -> f32 {
+    let p = math.pow(value, 1.0 / 78.84375);
+    let num = math.max(p - 0.8359375, 0.0);
+    let den = 18.8515625 - 18.6875 * p;
+    return 10000.0 * math.pow(num / den, 1.0 / 0.1593017578125);
+}
+
+export fn sdl_pq_from_nits(f32 value) -> f32 {
+    let y = clamp(value / 10000.0, 0.0, 1.0);
+    let p = math.pow(y, 0.1593017578125);
+    let num = 0.8359375 + 18.8515625 * p;
+    let den = 1.0 + 18.6875 * p;
+    return math.pow(num / den, 78.84375);
+}
+
+copy struct SdlTriple(f32 red, f32 green, f32 blue);
+
+fn row(native.View matrix, int offset, SdlTriple color) -> f32 {
+    return native.f32(matrix, offset) * color.red +
+        native.f32(matrix, offset + 4) * color.green +
+        native.f32(matrix, offset + 8) * color.blue;
+}
+
+export fn sdl_primaries(SdlTriple color, native.View matrix) -> SdlTriple {
+    if native.length(matrix) < 36 { return color; }
+    return SdlTriple(row(matrix, 0, color), row(matrix, 12, color), row(matrix, 24, color));
+}

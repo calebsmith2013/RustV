@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the caret visible in a single-line, proportionally spaced field.
+// Positions count Unicode scalars. All widths are in logical pixels.
+use lantern;
+use std editing;
+use std math;
+use std text;
+
+struct LineLayout(text visible, int start, int caret_x, int left, int right);
+
+fn line_layout(lantern.Font face, f32 px, editing.Line input, int width) -> result<LineLayout> {
+    let line = editing.select(input.value, input.anchor, input.caret);
+    let limit = math.from_int(width);
+    let before = text.take_chars(line.value, line.caret);
+    let mut start = 0;
+    let mut end = text.char_count(line.value);
+    // Also check the full value against the font API's byte and size limits.
+    if lantern.font_measure(face, px, line.value)?.x > limit {
+        if lantern.font_measure(face, px, before)?.x > limit {
+            let mut high = line.caret;
+            while start < high {
+                let mid = start + (high - start) / 2;
+                let tail = option_unwrap_or(text.slice_chars(before, mid, line.caret), "");
+                if lantern.font_measure(face, px, tail)?.x <= limit { high = mid; }
+                else { start = mid + 1; }
+            }
+        }
+        let mut low = line.caret;
+        while low < end {
+            let mid = low + (end - low + 1) / 2;
+            let candidate = option_unwrap_or(text.slice_chars(line.value, start, mid), "");
+            if lantern.font_measure(face, px, candidate)?.x <= limit { low = mid; }
+            else { end = mid - 1; }
+        }
+    }
+    let visible = option_unwrap_or(text.slice_chars(line.value, start, end), "");
+    let cursor = text.take_chars(visible, line.caret - start);
+    let caret_x = math.saturating_int(lantern.font_measure(face, px, cursor)?.x);
+    let anchor = if line.anchor <= start { 0 } else { line.anchor - start };
+    let chosen = text.take_chars(visible, anchor);
+    let anchor_x = if line.anchor == line.caret { caret_x }
+                   else { math.saturating_int(lantern.font_measure(face, px, chosen)?.x) };
+    if anchor_x < caret_x { return ok(LineLayout(visible, start, caret_x, anchor_x, caret_x)); }
+    return ok(LineLayout(visible, start, caret_x, caret_x, anchor_x));
+}
+
+// Binary search the first boundary at or beyond x. A click exactly halfway
+// through a glyph places the caret to its right.
+fn line_index(lantern.Font face, f32 px, LineLayout layout, int x) -> result<int> {
+    let mut low = 0;
+    let mut high = text.char_count(layout.visible);
+    if high > ~0 - layout.start { return err("line position overflow"); }
+    let width = math.saturating_int(lantern.font_measure(face, px, layout.visible)?.x);
+    if x == 0 { return ok(layout.start); }
+    if x >= width { return ok(layout.start + high); }
+    let mut left = 0;
+    let mut right = width;
+    while high - low > 1 {
+        let mid = low + (high - low) / 2;
+        let prefix = text.take_chars(layout.visible, mid);
+        let next = math.saturating_int(lantern.font_measure(face, px, prefix)?.x);
+        if next <= x { low = mid; left = next; }
+        else { high = mid; right = next; }
+    }
+    return ok(layout.start + if x - left < right - x { low } else { high });
+}

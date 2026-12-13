@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern;
+use std math;
+
+fn main() -> result<unit> {
+    let forward = lantern.Vec3(0.0000001, 0.5, -1.0);
+    let right = lantern.Vec3(1.0, 0.0, 0.0);
+    let zero = lantern.Vec3(0.0, 0.0, 0.0);
+    let settings = lantern.WalkSettings(4.0, 10.0, 2.0, 5.0, 10.0);
+    let idle = lantern.WalkMotion(zero, true);
+    let stick = lantern.Vec2(0.0, 0.5);
+    let jump = lantern.walk_velocity(idle, settings, stick, forward, right, true, 0.1);
+    if jump != lantern.Vec3(0.0, 4.0, -1.0) { return err("jump"); }
+    let air = lantern.walk_support(jump, 2.0, 0.0);
+    let next = lantern.walk_velocity(air, settings, stick, forward, right, true, 0.5);
+    if air.grounded || next != lantern.Vec3(0.0, 3.0, -1.2) {
+        return err("air control or repeat jump");
+    }
+    let fall = lantern.walk_velocity(idle, settings, stick, forward, right, false, 0.1);
+    let ledge = lantern.walk_support(fall, 1.9, 0.0);
+    let land = lantern.walk_support(fall, -0.1, 0.0);
+    if ledge.grounded || !land.grounded || land.velocity != lantern.Vec3(0.0, 0.0, -1.0) {
+        return err("floor crossing");
+    }
+    let invalid = math.from_bits(0x7fc00000);
+    if lantern.walk_support(jump, 0.0, math.from_bits(0x7f800000)).grounded ||
+       lantern.walk_velocity(air, settings, stick, forward, right, true, invalid) != jump {
+        return err("invalid sample");
+    }
+    return ok(());
+}

@@ -1,0 +1,51 @@
+// Build with the Lantern SDK. Write a complete PNG to standard output.
+use lantern;
+use std io;
+use std math;
+
+fn peak(lantern.Frame page, f32 x, f32 y, f32 size, int tint) -> result<unit> {
+    return lantern.triangle(page, lantern.Vec2(x - size, 190.0),
+        lantern.Vec2(x, y), lantern.Vec2(x + size, 190.0), tint);
+}
+
+fn draw(lantern.Frame page) -> result<unit> {
+    lantern.gradient(page, 0.0, 0.0, 512, 189, 0x182543, 0xb96e72)?;
+    for i in 0..39 {
+        let x = math.from_int((i * 173 + 31) % 505);
+        let y = math.from_int((i * i * 7 + 21) % 111);
+        lantern.circle(page, x, y, 0.65, 0xffe8cf)?;
+    }
+    lantern.circle(page, 342.0, 105.0, 54.0, 0xffc37c)?;
+    peak(page, 230.0, 85.0, 167.0, 0x654c6e)?;
+    peak(page, 393.0, 111.0, 121.0, 0x61415d)?;
+    peak(page, 108.0, 57.0, 188.0, 0x3a395b)?;
+    peak(page, 152.0, 119.0, 116.0, 0x292f4a)?;
+    peak(page, 468.0, 84.0, 175.0, 0x302f51)?;
+    peak(page, 44.0, 125.0, 159.0, 0x1a263e)?;
+    lantern.gradient(page, 0.0, 188.0, 512, 100, 0x684966, 0x15253e)?;
+    for i in 0..32 {
+        let x = math.from_int(329 + (i * 37) % 26);
+        let y = math.from_int(189 + i * 3);
+        let width = 76 - i * 2;
+        lantern.blend_rect(page, x - math.from_int(width) / 2.0, y, width, 1, 0xffbe76, 205 - i * 6)?;
+    }
+    // A small beacon on the shoreline.
+    lantern.rect(page, 103.0, 127.0, 26, 58, 0x151d32)?;
+    lantern.rect(page, 99.0, 126.0, 34, 5, 0x151d32)?;
+    lantern.rect(page, 103.0, 113.0, 26, 13, 0xffc176)?;
+    lantern.line(page, 116.0, 113.0, 116.0, 126.0, 0x151d32)?;
+    lantern.triangle(page, lantern.Vec2(96.0, 113.0), lantern.Vec2(116.0, 97.0),
+        lantern.Vec2(136.0, 113.0), 0x151d32)?;
+    lantern.line(page, 116.0, 91.0, 116.0, 100.0, 0x151d32)?;
+    peak(page, 71.0, 155.0, 120.0, 0x151d32)?;
+    lantern.triangle(page, lantern.Vec2(0.0, 188.0), lantern.Vec2(0.0, 228.0),
+        lantern.Vec2(213.0, 188.0), 0x151d32)?;
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    let page = lantern.frame(512, 288)?;
+    draw(page)?;
+    let texture = lantern.snapshot(page)?;
+    return io.write_bytes(lantern.texture_encode_png(texture));
+}

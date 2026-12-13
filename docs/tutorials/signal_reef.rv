@@ -1,0 +1,75 @@
+// Signal Reef. Tune the receiver in main to restore the colors.
+use lantern;
+use std sdl;
+
+fn main() -> result<unit> {
+    let sender = sdl.pixel_spec("nv12", "bt709")?;
+    let receiver = sdl.pixel_spec("nv21", "bt709")?;
+    let signal = sdl.encode_pixels(reef()?, sender)?;
+
+    // Both screens receive the exact same bytes.
+    let left = sdl.decode_pixels(signal, 104, 72, sender)?;
+    let right = sdl.decode_pixels(signal, 104, 72, receiver)?;
+    let locked = image_bytes(left) == image_bytes(right);
+    let status = if locked { "LOCKED" } else { "SWAPPED" };
+    let light = if locked { 0x67efc2 } else { 0xffbd60 };
+    print(status);
+
+    let page = lantern.frame(472, 224)?;
+    lantern.clear(page, 0x101d32);
+    lantern.text(page, 16.0, 12.0, 2, "SIGNAL REEF", 0xf9eed0)?;
+    lantern.circle(page, 390.0, 18.0, 4.0, light)?;
+    lantern.text(page, 403.0, 15.0, 1, status, light)?;
+    for x in [16.0, 248.0] {
+        lantern.rounded_rect(page, x - 3.0, 37.0, 214, 150, 3, 0x39617b)?;
+    }
+    lantern.blit(page, lantern.sprite(left), 16.0, 40.0, 208, 144)?;
+    lantern.blit(page, lantern.sprite(right), 248.0, 40.0, 208, 144)?;
+    lantern.text(page, 16.0, 199.0, 1, "SENT     NV12", 0x87ddd6)?;
+    let label = text_join(["RECEIVED", receiver.format], "   ");
+    return lantern.text(page, 248.0, 199.0, 1, label, 0x87ddd6);
+}
+
+fn p(f32 x, f32 y) -> lantern.Vec2 { return lantern.Vec2(x, y); }
+
+fn reef() -> result<image> {
+    let card = lantern.frame(104, 72)?;
+    lantern.gradient(card, 0.0, 0.0, 104, 72, 0x28c9c2, 0x124174)?;
+    // Light cuts through the water above two ridges.
+    for x in [27.0, 36.0, 85.0] {
+        lantern.triangle(card, p(x, 0.0), p(x + 6.0, 0.0), p(x - 16.0, 27.0), 0x59dcce)?;
+    }
+    for x in [0.0, 18.0, 41.0, 67.0, 91.0] {
+        lantern.circle(card, x, 76.0, 19.0, 0x113660)?;
+    }
+    for x in [3.0, 11.0, 85.0, 98.0] {
+        lantern.triangle(card, p(x, 70.0), p(x + 2.0, 47.0), p(x + 4.0, 70.0), 0x26b39d)?;
+        lantern.triangle(card, p(x, 72.0), p(x - 5.0, 56.0), p(x + 5.0, 72.0), 0x73edc2)?;
+    }
+
+    // Tail, fins and a round orange body.
+    lantern.triangle(card, p(19.0, 24.0), p(36.0, 33.0), p(21.0, 37.0), 0xff9850)?;
+    lantern.triangle(card, p(21.0, 33.0), p(38.0, 37.0), p(17.0, 46.0), 0xff682d)?;
+    lantern.triangle(card, p(38.0, 24.0), p(39.0, 12.0), p(57.0, 20.0), 0xff7b2d)?;
+    lantern.triangle(card, p(41.0, 46.0), p(38.0, 56.0), p(57.0, 48.0), 0xe34a35)?;
+    lantern.rounded_rect(card, 30.0, 18.0, 46, 33, 16, 0xff7329)?;
+    lantern.rounded_rect(card, 34.0, 21.0, 38, 13, 6, 0xff9a2d)?;
+    for x in [38.0, 53.0] {
+        lantern.rounded_rect(card, x, 19.0, 7, 31, 3, 0x813342)?;
+        lantern.rounded_rect(card, x + 1.0, 19.0, 5, 31, 2, 0xfff1bf)?;
+    }
+    lantern.triangle(card, p(43.0, 34.0), p(55.0, 36.0), p(44.0, 42.0), 0xd74336)?;
+    lantern.circle(card, 66.0, 30.0, 5.0, 0xfff1bf)?;
+    lantern.circle(card, 67.0, 30.0, 3.0, 0x162442)?;
+    lantern.set(card, 68.0, 29.0, 0xffffff)?;
+    lantern.line(card, 68.0, 39.0, 73.0, 39.0, 0x813342)?;
+    lantern.set(card, 67.0, 38.0, 0x813342)?;
+
+    for y in [10.0, 22.0, 32.0] {
+        let x = 92.0 - y * 0.36;
+        lantern.circle(card, x, y, 3.0, 0xbcfff1)?;
+        lantern.circle(card, x, y, 2.0, 0x1f9fb2)?;
+        lantern.set(card, x - 1.0, y - 1.0, 0xffffff)?;
+    }
+    return lantern.snapshot(card);
+}

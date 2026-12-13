@@ -1,0 +1,10 @@
+fn main() {
+    let expected = set_from(["pine", "lake", "hill"]);
+    let mut seen = set<text>();
+    for name in ["pine", "lake", "pine"] {
+        if set_insert(seen, name) { print(name); }
+    }
+    let missing = set_difference(expected, seen);
+    print(text_join(["missing", int_text(set_len(missing))], " "));
+    for name in missing { print(name); }
+}

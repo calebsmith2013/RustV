@@ -1,0 +1,128 @@
+use std cli;
+use std encoding;
+use std ids;
+use std text;
+use std time;
+use std uuid;
+
+fn fixed_ids() -> result<unit> {
+    let dns = uuid.namespace("dNs")?;
+    let name = b"example.com";
+    let old = uuid.v3(dns, name);
+    let current = uuid.v5(dns, name);
+    if uuid.hyphenated(old) != "9073926b-929f-31c2-abc9-fad77ae3e8eb" ||
+        uuid.hyphenated(current) != "cfbff0d1-9375-5685-968c-48ce8b15ae17" ||
+        uuid.version_name(old) != some("Md5") || uuid.version(current) != 5 ||
+        uuid.variant(current) != "RFC4122" || uuid.unix_ms(current) != none() {
+        return err("name-based UUIDs");
+    }
+    for spelling in [uuid.urn(current), uuid.braced(current), uuid.hyphenated(current),
+                     text.upper(uuid.simple(current))] {
+        if uuid.parse(spelling)? != current { return err("UUID representation"); }
+    }
+    if uuid.namespace(uuid.urn(current))? != current || uuid.nil() == uuid.max() ||
+        uuid.from_bytes(uuid.bytes(current))? != current { return err("UUID round trip"); }
+    if let ok(value) = uuid.from_bytes(hex"0011") { return err("short UUID"); }
+    if let ok(value) = uuid.namespace("example") { return err("bad namespace"); }
+    let early = uuid.parse("00000000-0000-1000-8000-000000000000")?;
+    if uuid.unix_ms(early) != none() { return err("before Unix epoch"); }
+    let sample = uuid.parse("1381_4000-1dd2-11b2-8000-010203040506");
+    if let ok(value) = sample { return err("invalid digit"); }
+    let epoch = uuid.parse("13814000-1dd2-11b2-8000-010203040506")?;
+    if uuid.unix_ms(epoch) != some(0) || uuid.node(epoch) != some(hex"010203040506") {
+        return err("UUID epoch");
+    }
+    if time.format_utc(0, 123456700)? != "1970-01-01T00:00:00.123456700+00:00" {
+        return err("fractional timestamp");
+    }
+    if let ok(value) = time.format_utc(~0, 0) { return err("large timestamp"); }
+    if let ok(value) = time.format_utc(1, 1000000000) { return err("large fraction"); }
+    return ok(());
+}
+
+fn generated() -> result<unit> {
+    let node = uuid.random_node();
+    if node[0] & 1 != 1 { return err("node address"); }
+    let a = uuid.v1();
+    let b = uuid.v6();
+    if uuid.node(a) != uuid.node(b) || uuid.node(a) == none() ||
+        uuid.node(uuid.v1_with_node(node)?) != some(node) ||
+        uuid.node(uuid.v6_with_node(node)?) != some(node) { return err("node policy"); }
+    if let ok(value) = uuid.v1_with_node(b"12345") { return err("short node"); }
+    if let ok(value) = uuid.v6_with_node(b"1234567") { return err("long node"); }
+    let random = uuid.v4();
+    if uuid.version(random) != 4 || uuid.node(random) != none() ||
+        uuid.timestamp(random) != none() { return err("random UUID"); }
+    let sorted = uuid.v7();
+    if uuid.version(a) != 1 || uuid.version(b) != 6 || uuid.version(sorted) != 7 {
+        return err("time versions");
+    }
+    for value in [a, b, sorted] {
+        let some(moment) = uuid.timestamp(value) else { return err("missing timestamp"); };
+        if uuid.unix_ms(value) != some(moment.seconds * 1000 + moment.nanos / 1000000) {
+            return err("milliseconds");
+        }
+    }
+    return ok(());
+}
+
+fn other_ids() -> result<unit> {
+    let stamp = ids.ulid_from_parts(1, hex"00000000000000000000")?;
+    if ids.ulid_ms(stamp) != 1 || ids.ulid_text(stamp) != "00000000010000000000000000" ||
+        ids.ulid_from_bytes(ids.ulid_bytes(stamp))? != stamp { return err("ULID parts"); }
+    let source = ids.sequence();
+    let mut prev = "";
+    for i in 0..100 {
+        let value = ids.next(source)?;
+        let name = ids.ulid_text(value);
+        if name <= prev || ids.parse_ulid(text.lower(name))? != value { return err("ULID order"); }
+        prev = name;
+    }
+    if let ok(value) = ids.ulid_from_parts(1 << 48, hex"00000000000000000000") { return err("large time"); }
+    if let ok(value) = ids.parse_ulid("80000000000000000000000000") { return err("high bits"); }
+    if let ok(value) = ids.ulid_from_bytes(b"a") { return err("short ULID"); }
+    if let ok(value) = ids.parse_object("123") { return err("short ObjectId"); }
+    let object = ids.parse_object("FFFFFFFE0000000000000000")?;
+    if ids.object_text(object) != "fffffffe0000000000000000" ||
+        ids.object_ms(object) != 4294967294000 ||
+        ids.object_from_bytes(ids.object_bytes(object))? != object { return err("ObjectId"); }
+    for length in [0, 65537, ~0] {
+        if let ok(value) = ids.nanoid(length) { return err("bad length"); }
+    }
+    for alphabet in ["", "A", "AAB", "A雪"] {
+        if let ok(value) = ids.nanoid_with(7, alphabet) { return err("bad alphabet"); }
+    }
+    if text.byte_len(ids.nanoid(21)?) != 21 || text.byte_len(ids.nanoid_with(7, "01")?) != 7 {
+        return err("NanoID size");
+    }
+    if !ids.is_cuid1(ids.cuid1()?) || !ids.is_cuid2(ids.cuid2()) ||
+        ids.is_cuid1("雪1234567890123456789012") { return err("CUID"); }
+    return ok(());
+}
+
+fn check_cli() -> result<unit> {
+    let argument = cli.choices(cli.value("kind", "k", "K", "Choose"), ["one", "two"]);
+    let arg = cli.ignore_case(cli.choice_alias(argument, "one", "first"));
+    let spec = cli.command("probe", "1.0", "Test", [cli.default_value(arg, "first")]);
+    let help = cli.hidden_command(cli.command("internal", "", "Details", list<cli.Argument>()));
+    let full = cli.author(cli.subcommand(spec, help), "RustV");
+    let ok(options) = cli.parse(full, [path("-kFIRST")]) else { return err("alias"); };
+    if cli.get(options, "kind") != some("one") { return err("canonical choice"); }
+    let ok(defaults) = cli.parse(full, list<path>()) else { return err("alias default"); };
+    if cli.get(defaults, "kind") != some("one") { return err("canonical default"); }
+    let err(usage) = cli.parse(full, [path("--help")]) else { return err("help"); };
+    if text.find(usage.message, "internal") != none() { return err("hidden command"); }
+    if text.find(cli.manpage(full)?, ".TH") == none() { return err("manpage"); }
+    for invalid in [cli.choice_alias(arg, "two", "FIRST"), cli.choice_alias(arg, "three", "3")] {
+        let bad = cli.command("bad", "", "", [invalid]);
+        if let ok(options) = cli.parse(bad, list<path>()) { return err("bad choice alias"); }
+    }
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    fixed_ids()?;
+    generated()?;
+    other_ids()?;
+    return check_cli();
+}

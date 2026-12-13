@@ -1,0 +1,55 @@
+/* Literal settings stay next to the original editor, in both reader themes. */
+#tune-panel {
+    width:min(584px,calc(100% - 24px));max-height:94dvh;margin:auto;overflow:auto;
+    padding:20px 24px 0;overscroll-behavior:contain;color:var(--ink);font-size:14px;
+}
+#tune-panel[open] {display:flex;flex-direction:column}
+#tune-panel :is(h2,p) {margin:0}
+#tune-panel h2 {font-size:23px;letter-spacing:-.025em}
+#tune-panel :is(header,footer,.tune-value) {display:flex;align-items:center;gap:8px}
+#tune-panel :is(header,footer) {flex:none;justify-content:space-between}
+#tune-panel #tune-help {margin:5px 0 14px;color:var(--muted)}
+#tune-list {min-height:min(96px,35dvh);overflow:auto;overscroll-behavior:contain;border-block:1px solid var(--line)}
+.tune-row {display:grid;align-items:center;grid-template-columns:1fr 208px;gap:8px 20px;padding:14px 8px}
+.tune-row+.tune-row {border-top:1px solid var(--line)}
+.tune-row label {cursor:pointer;min-width:0;overflow-wrap:anywhere;font:14px/1.4 var(--mono)}
+.tune-row label small {margin-left:8px;color:var(--muted)}
+.tune-row label span {display:block;color:var(--muted);font:13px/1.55 var(--font);margin-top:3px}
+.tune-row.edited {background:var(--bg);box-shadow:inset 3px 0 var(--brand)}
+.tune-row.edited b {color:var(--brand)}
+#tune-panel .tune-value {justify-content:flex-end;gap:6px}
+.tune-value :is(input:not([type=checkbox]),button) {
+    height:38px;border-radius:7px;background:var(--raised);border:1px solid var(--line);
+    font:14px var(--mono);padding:5px 9px;min-width:0;
+}
+.tune-value input {width:100%}
+.tune-value input[type=checkbox] {width:24px;height:24px;cursor:pointer;accent-color:var(--brand)}
+.tune-value input[type=color] {cursor:pointer;flex:none;width:52px;padding:2px}
+.tune-value input[aria-invalid=true] {border:2px solid var(--red)}
+.tune-value button {flex:none;width:38px;color:var(--blue);font-size:20px;line-height:1}
+.tune-value button:enabled:hover {border-color:var(--brand);color:var(--brand)}
+.tune-row.long-number {grid-template-columns:minmax(0,1fr) auto auto;gap:6px}
+#tune-panel .long-number .tune-value {display:contents}
+.long-number .tune-value input {grid-row:2;grid-column:1/-1}
+#tune-panel button:disabled {opacity:.5;cursor:default}
+#tune-panel #tune-status {padding-top:12px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+#tune-panel:has([aria-invalid=true]) #tune-status {color:var(--red)}
+#tune-panel footer {padding:12px 0 18px}
+#tune-panel footer button {font-size:13px;font-weight:700}
+#tune-cancel {margin-right:auto;color:var(--blue);padding:10px 3px}
+.editor-foot:has(#open-tune:not([hidden])) .editor-shortcut {display:none}
+@media(max-width:520px) {
+    #tune-panel {padding:12px 14px 0}
+    #tune-panel h2 {font-size:20px}
+    #tune-panel footer {gap:4px}
+    #tune-panel footer .button {padding:9px 10px;font-size:12px;white-space:nowrap}
+    .tune-row {grid-template-columns:1fr;padding:12px 6px}
+    #tune-panel .tune-value {justify-content:flex-start}
+    .tune-value input:not([type=checkbox]) {font-size:16px;height:41px}
+    .tune-value button {height:41px;width:41px}
+}
+@media(max-height:450px) {
+    #tune-panel #tune-help {display:none}
+    #tune-panel {padding-top:8px}
+    #tune-panel footer {padding:6px 0}
+}

@@ -39,15 +39,15 @@ fn archive_excludes(ArchivePolicy policy, text name) -> bool {
     let last = list_len(parts) - 1;
     let mut i = 0;
     while i < last {
-        if let some(found) = map_get(policy.dirs, parts[i]) { return true; }
+        if set_contains(policy.dirs, parts[i]) { return true; }
         i = i + 1;
     }
     let file = parts[last];
-    if let some(found) = map_get(policy.locks, file) { return true; }
+    if set_contains(policy.locks, file) { return true; }
     if text.ends_with(file,".lock") || generated_filename(file) {return true;}
     let words = text_split(file,".");
     if list_len(words) > 1 {
-        if let some(found) = map_get(policy.extensions, words[list_len(words)-1]) { return true; }
+        if map_contains(policy.extensions, words[list_len(words)-1]) { return true; }
     }
     return false;
 }

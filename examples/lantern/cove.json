@@ -1,0 +1,13 @@
+{
+  "version": 1, "width": 320, "height": 180,
+  "frames": [
+    {},
+    {"ticks": 19, "x": 109, "y": 65, "left": true},
+    {"ticks": 30, "x": 168, "y": 27, "left": true},
+    {"ticks": 41, "x": 265, "y": 50, "left": true},
+    {"ticks": 35, "x": 251, "y": 132, "left": true},
+    {"ticks": 54, "x": 121, "y": 149, "left": true},
+    {"ticks": 43, "x": 59, "y": 66, "left": true},
+    {"ticks": 45}
+  ]
+}

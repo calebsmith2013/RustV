@@ -1,0 +1,109 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+
+use native;
+
+// Direct permutations for eight-bit channels and expansion from RGB565.
+// Integer copies, including the optional X byte, follow SDL's chosen
+// 8888 swizzle path. 24-to-XRGB copies can leave the high byte intact.
+copy struct ColorShifts(int r, int g, int b, int a, bool alpha);
+
+fn color_shifts(native.View details) -> ColorShifts {
+    let alpha = native.u32(details, 20) != 0;
+    let g = native.u8(details, 29);
+    let slot = if alpha { native.u8(details, 31) } else if g == 8 { 24 } else { 0 };
+    return ColorShifts(native.u8(details, 28), g, native.u8(details, 30), slot, alpha);
+}
+
+fn swizzle_pixel(int word, ColorShifts s, ColorShifts d) -> int {
+    return (((word >> s.r) & 255) << d.r) |
+           (((word >> s.g) & 255) << d.g) |
+           (((word >> s.b) & 255) << d.b);
+}
+
+
+// Exchange red and blue by applying the same difference to both lanes.
+// A zero difference mask leaves RGB in place. The compiler can vectorize
+// this operation because the complete row spans are checked together.
+copy struct Exchange(int lanes, int keep, int fill);
+copy struct Repack(ColorShifts src, ColorShifts dst, int fill);
+
+fn exchange_rgb(int word, Exchange c) -> int {
+    let change = ((word >> 16) ^ word) & c.lanes;
+    let pixel = word ^ change ^ (change << 16);
+    return (pixel & c.keep) | c.fill;
+}
+
+fn expand_rgb(int word, Repack c) -> int {
+    let r = wide_byte(word >> 11, 5);
+    let g = wide_byte((word >> 5) & 63, 6);
+    let b = wide_byte(word & 31, 5);
+    return c.fill | (r << c.dst.r) | (g << c.dst.g) | (b << c.dst.b);
+}
+
+fn extend_rgb(int word, Repack c) -> int {
+    return swizzle_pixel(word, c.src, c.dst) | c.fill;
+}
+
+fn reduce_rgb(int word, ColorShifts s) -> int {
+    let r = (word >> s.r) & 248;
+    let g = (word >> s.g) & 252;
+    let b = (word >> s.b) & 248;
+    return (r << 8) | (g << 3) | (b >> 3);
+}
+
+// Call after checking both row spans and the size of each format record.
+// A false result leaves the destination untouched.
+fn blit_swizzle(native.View src, SdlRows from, native.View sf, native.Buffer dst, SdlRows to,
+                native.View df, bool simd) -> bool {
+    let id = native.u32(sf, 0);
+    let bpp = native.u8(sf, 5);
+    let expand = id == 0x15151002;
+    if native.u32(df, 0) & 0xff0f00ff != 0x16060004 ||
+       (!expand && bpp != 3 && id & 0xff0f00ff != 0x16060004) { return false; }
+    let s = color_shifts(sf);
+    let d = color_shifts(df);
+    let copy_alpha = d.alpha && s.alpha;
+    let fill = d.alpha || expand || (bpp == 4 && simd);
+    let preserve = !fill && s.g == 8 && d.g == 8 && (bpp == 3 || s.r != d.r);
+    if s.r > 24 || s.g > 24 || s.b > 24 || s.a > 24 ||
+       d.r > 24 || d.g > 24 || d.b > 24 || d.a > 24 { return false; }
+    let mask = 255 << d.a;
+    let fixed = if fill { mask } else { 0 };
+    let before = native.view(dst);
+    let w = to.plane.width;
+    let swap = if s.r == d.r { 0 } else if d.g == 8 { 255 } else { 65280 };
+    let keep = if copy_alpha { 0xffffffff } else { mask ^ 0xffffffff };
+    let c = Repack(s, d, fixed);
+    let set = if copy_alpha { 0 } else { fixed };
+    // Replicate the masks for an even row of two-pixel words. A single
+    // four-byte pass handles odd widths without reading any padding.
+    let colors = Exchange(swap, keep, set);
+    let pairs = Exchange(swap | (swap << 32), keep | (keep << 32), set | (set << 32));
+    for y in 0..to.plane.height {
+        let row = blit_row(from, y);
+        let target = blit_row(to, y);
+        if !preserve && (expand || bpp == 3 || s.g == d.g) {
+            let input = native.slice(src, row, w * bpp);
+            let out = native.region(dst, target, w * 4);
+            if expand { native.map_words(input, 2, out, 4, c, expand_rgb); }
+            else if bpp == 3 { native.map_words(input, 3, out, 4, c, extend_rgb); }
+            else if w % 2 == 0 { native.map_words(input, 8, out, 8, pairs, exchange_rgb); }
+            else { native.map_words(input, 4, out, 4, colors, exchange_rgb); }
+            continue;
+        }
+        for x in 0..to.plane.width {
+            let word = blit_get(src, row + x * bpp, bpp);
+            let pos = target + x * 4;
+            let rgb = swizzle_pixel(word, s, d);
+            let a = if copy_alpha { ((word >> s.a) & 255) << d.a }
+                    else if preserve { native.u32(before, pos) & mask }
+                    else { fixed };
+            native.put_u32(dst, pos, rgb | a);
+        }
+    }
+    return true;
+}

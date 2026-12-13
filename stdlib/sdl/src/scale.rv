@@ -1,0 +1,170 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+
+copy struct SdlPlane(int width, int height, int pitch);
+
+fn valid_plane(SdlPlane p, int bytes, int size) -> bool {
+    if p.width == 0 || p.height == 0 || p.width > 65535 || p.height > 65535 { return false; }
+    if p.pitch == 0 || p.width * bytes > p.pitch { return false; }
+    let row = p.width * bytes;
+    return size >= row && p.height - 1 <= (size - row) / p.pitch;
+}
+
+// A whole-number zoom repeats the same source pixel for a run. SDL's
+// truncated step can drift on long rows. Check the last run still starts
+// at the right pixel before using this path.
+fn repeat_count(int width, int target, int step) -> int {
+    if target <= width || target % width != 0 { return 0; }
+    let n = target / width;
+    if (65536 - n * step) * (width - 1) > step / 2 { return 0; }
+    return n;
+}
+
+fn enlarge_row(native.View source, native.Buffer out, int bytes, int n) {
+    let width = native.length(source) / bytes;
+    if bytes == 4 && (n == 2 || n == 4) {
+        for i in 0..width {
+            let pixel = native.u32(source, i * 4);
+            let pair = pixel | (pixel << 32);
+            let offset = i * n * 4;
+            native.put_u64(out, offset, pair);
+            if n == 4 { native.put_u64(out, offset + 8, pair); }
+        }
+        return;
+    }
+    for i in 0..width {
+        let at = i * bytes;
+        let target = at * n;
+        if bytes == 4 {
+            native.fill_u32(out, target, n, native.u32(source, at));
+        } else if bytes == 3 || bytes > 4 {
+            for j in 0..n {
+                native.copy(out, target + j * bytes, source, at, bytes);
+            }
+        } else if bytes == 2 {
+            native.fill_u16(out, target, n, native.u16(source, at));
+        } else {
+            native.fill_u8(out, target, n, native.u8(source, at));
+        }
+    }
+}
+
+export fn sdl_nearest(native.View src, SdlPlane from, native.Buffer dst, SdlPlane to,
+                      int bytes, bool independent) -> bool {
+    if bytes == 0 || (bytes > 4 && bytes != 6 && bytes != 8 && bytes != 12 && bytes != 16) {
+        return false;
+    }
+    if !valid_plane(from, bytes, native.length(src)) || !valid_plane(to, bytes, native.capacity(dst)) { return false; }
+    let dx = (from.width << 16) / to.width;
+    let dy = (from.height << 16) / to.height;
+    let n = if independent { repeat_count(from.width, to.width, dx) } else { 0 };
+    let mut previous = native.length(src);
+    for y in 0..to.height {
+        let sy = ((dy / 2 + y * dy) >> 16) * from.pitch;
+        let ty = y * to.pitch;
+        if independent && sy == previous {
+            native.copy(dst, ty, native.view(dst), ty - to.pitch, to.width * bytes);
+            continue;
+        }
+        previous = sy;
+        if independent && from.width == to.width {
+            native.copy(dst, ty, src, sy, to.width * bytes);
+            continue;
+        }
+        if n > 1 {
+            let row = native.slice(src, sy, from.width * bytes);
+            enlarge_row(row, native.region(dst, ty, to.width * bytes), bytes, n);
+            continue;
+        }
+        for x in 0..to.width {
+            let si = sy + ((dx / 2 + x * dx) >> 16) * bytes;
+            let ti = ty + x * bytes;
+            if bytes == 4 {
+                native.put_u32(dst, ti, native.u32(src, si));
+            } else if bytes == 3 || bytes > 4 {
+                // Preserve every component, including raw half and float encodings.
+                native.copy(dst, ti, src, si, bytes);
+            } else if bytes == 2 {
+                native.put_u16(dst, ti, native.u16(src, si));
+            } else {
+                native.put_u8(dst, ti, native.u8(src, si));
+            }
+        }
+    }
+    return true;
+}
+
+// At exact 2x and 4x zoom the same fractions repeat. Half a run at
+// either edge clamps to the first or last column. The interior steps
+// visit each source pixel once with no temporary image.
+fn linear_zoom(native.View top, native.View bottom, native.Buffer dst,
+               int width, int weight, bool precise, bool four) {
+    let mut left = sdl_vertical(native.u32(top, 0), native.u32(bottom, 0), weight, precise);
+    let edge = if four { 2 } else { 1 };
+    native.fill_u32(dst, 0, edge, sdl_horizontal(left, left, 0));
+    let mut pos = edge * 4;
+    for x in 1..width {
+        let right = sdl_vertical(native.u32(top, x * 4), native.u32(bottom, x * 4), weight, precise);
+        if four {
+            native.put_u32(dst, pos, sdl_horizontal(left, right, 16));
+            native.put_u32(dst, pos + 4, sdl_horizontal(left, right, 48));
+            native.put_u32(dst, pos + 8, sdl_horizontal(left, right, 80));
+            native.put_u32(dst, pos + 12, sdl_horizontal(left, right, 112));
+            pos += 16;
+        } else {
+            native.put_u32(dst, pos, sdl_horizontal(left, right, 32));
+            native.put_u32(dst, pos + 4, sdl_horizontal(left, right, 96));
+            pos += 8;
+        }
+        left = right;
+    }
+    native.fill_u32(dst, pos, edge, sdl_horizontal(left, left, 0));
+}
+
+export fn sdl_bilinear(native.View src, SdlPlane from, native.Buffer dst, SdlPlane to,
+                       bool precise, bool independent) -> bool {
+    if !valid_plane(from, 4, native.length(src)) || !valid_plane(to, 4, native.capacity(dst)) { return false; }
+    let dx = (from.width << 16) / to.width;
+    let dy = (from.height << 16) / to.height;
+    for y in 0..to.height {
+        let v = sdl_sample(y, dy, from.height);
+        let top = v.first * from.pitch;
+        let bottom = v.second * from.pitch;
+        let out = y * to.pitch;
+        if independent && (to.width == from.width * 4 || to.width == from.width * 2) {
+            linear_zoom(native.slice(src, top, from.width * 4), native.slice(src, bottom, from.width * 4),
+                        native.region(dst, out, to.width * 4), from.width, v.weight, precise, to.width == from.width * 4);
+            continue;
+        }
+        let mut previous = from.width;
+        let mut previous_right = from.width;
+        let mut left = 0;
+        let mut right = 0;
+        for x in 0..to.width {
+            let u = sdl_sample(x, dx, from.width);
+            // Neighbors share one or both vertical samples during enlargement.
+            // Re-read both when the destination could modify the source.
+            if !independent || u.first != previous {
+                if independent && u.first == previous_right {
+                    left = right;
+                } else {
+                    let i = u.first * 4;
+                    left = sdl_vertical(native.u32(src, top + i), native.u32(src, bottom + i), v.weight, precise);
+                }
+                previous = u.first;
+            }
+            if !independent || u.second != previous_right {
+                let j = u.second * 4;
+                right = sdl_vertical(native.u32(src, top + j), native.u32(src, bottom + j), v.weight, precise);
+                previous_right = u.second;
+            }
+            let value = sdl_horizontal(left, right, u.weight);
+            native.put_u32(dst, out + x * 4, value);
+        }
+    }
+    return true;
+}

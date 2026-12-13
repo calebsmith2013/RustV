@@ -1,0 +1,50 @@
+use lantern;
+use std math;
+
+fn fly(lantern.Frame page, lantern.Input event,
+       lantern.Vec2 position) -> result<option<lantern.Vec2>> {
+    let speed = 80;
+    if event.frame == 0 { print(int_text(speed)); }
+    if lantern.pressed(event, "Escape") { return ok(none()); }
+
+    // Speed is measured in pixels per second.
+    let step = math.from_int(speed) * event.dt;
+    let travel = lantern.scale(lantern.movement(event), step);
+    let mut next = lantern.add(position, travel);
+    if event.left {
+        let target = lantern.Vec2(event.mouse_x, event.mouse_y);
+        next = lantern.move_toward(position, target, step);
+    }
+    next.x = clamp(next.x, 12.0, 244.0);
+    next.y = clamp(next.y, 14.0, 125.0);
+
+    lantern.gradient(page, 0.0, 0.0, 256, 144, 0x101833, 0xae5874)?;
+    for i in 0..40 {
+        let x = math.from_int((i * 73 + 9) % 256);
+        let y = math.from_int((i * i * 19 + 6) % 112);
+        lantern.circle(page, x, y, 0.85, 0xffdeaa)?;
+    }
+    for i in 0..13 {
+        let x = math.from_int(i * 22);
+        let y = 159.0 - math.from_int(i * 31 % 22);
+        lantern.circle(page, x, y, 30.0, 0x232345)?;
+    }
+
+    // Paper, two brass caps and a floating tassel.
+    let sway = math.sin(math.from_int(event.frame) * 0.075);
+    let x = next.x;
+    let y = next.y + sway;
+    lantern.line(page, x, y + 8.0, x + 3.0 * sway, y + 15.0, 0xff9560)?;
+    lantern.rounded_rect(page, x - 8.0, y - 9.0, 16, 18, 6, 0xff7743)?;
+    lantern.rounded_rect(page, x - 5.0, y - 8.0, 10, 16, 4, 0xffc166)?;
+    lantern.circle(page, x, y, 3.4, 0xfff1bf)?;
+    lantern.rect(page, x - 5.0, y - 10.0, 10, 2, 0x392345)?;
+    lantern.rect(page, x - 5.0, y + 8.0, 10, 2, 0x392345)?;
+    return ok(some(next));
+}
+
+fn main() -> result<unit> {
+    let mut window = lantern.window("Paper lantern", 256, 144);
+    window.scale = 3;
+    return lantern.run(window, lantern.Vec2(128.0, 67.0), fly);
+}
