@@ -51,6 +51,10 @@ The example uses a typed map, matches on missing values, and writes rows in key 
 
 `rustv1 build main.rs -o app` also accepts a subset of Rust, including `Option`, `Result`, native paths, byte slices, named structs and enums with payloads. For an incremental port, `rustv-import --function NAME file.rs` emits editable RustV with the selected function and its data types. Gitbox uses imported functions for provider defaults, document classification, training-text and Git LFS detection, and export manifest paths. [Supported Rust, examples and differential tests](docs/rust-import.md)
 
+To require precompiled dependencies, use `rustv1 build --sdk-only main.rv -o app`.
+The compiler reports the location of any import that would switch the build to
+Cargo. [SDK-only builds](docs/toolchain.md#requiring-precompiled-dependencies)
+
 ## Build Gitbox with the Linux SDK
 
 `make sdk-linux-full` packages the Rust backend, linker, native libraries, Gitbox sources, Git LFS, desktop and document engines together. After extracting the archive, this command builds the port offline on x86-64 Linux with no host Cargo, Rust compiler or linker:
