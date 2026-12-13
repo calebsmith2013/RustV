@@ -8,6 +8,7 @@ See [RustV projects](../docs/toolchain.md#rustv-projects) for user-facing syntax
 - The checkout wrapper and the SDK command `rustv` select stage one. Keep `rustv1` working for old scripts. The separate Python prototype uses its original geometry subset.
 - Run `python3 tests/projects.py build/rustv1`, `python3 tests/launch.py build` and `python3 tests/native_project.py build/rustv1` for application projects, starter creation and Cargo workspace compatibility.
 - `bootstrap/format.rs` formats raw source spans and compares the expanded token streams before writing. Check idempotence and the boundary between owned sources, tests and dependencies with `python3 tests/format.py build/rustv1`. `Project::tests` supplements the owned files only for development commands.
+- `bootstrap/testing.rs` discovers functions through the shared token scanner. The compiler accepts a generated entry point only through the internal `run_args` call. The harness runs one child per case at the package root. Keep ordinary build caches separate from test executables. Run `python3 tests/test_runner.py build/rustv1` for examples, process isolation, dependency selection and benchmarks. The installed SDK check also exercises the library starter.
 
 ## Browser files
 

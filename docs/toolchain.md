@@ -39,6 +39,31 @@ Run `rustv fmt` to update the package's source files, sibling `*_test.rv` or `*.
 
 Use `rustv fmt --check` in CI to list files that need formatting and exit with a failure status without writing. Use `rustv fmt --stdout main.rv` to preview the result for one file. The formatter preserves comments, literal spellings and the file's LF or CRLF convention. It scans the result again before writing to check that the program's tokens are unchanged. Run `rustv check` separately to check syntax and types.
 
+### Run tests and benchmarks
+
+Start with a working example in the development SDK.
+
+```sh
+rustv new --lib counter
+cd counter
+rustv test --list
+rustv test
+```
+
+RustV finds top-level functions named `test_*` in the package's sources and test files. Put them beside the entry point in `*_test.rv` or `*.test.rv`, or in direct `.rv` children of `tests/`. Those extra files stay out of a normal application build. Local dependency functions are available to call, but their tests run only in their own package. An explicit list of source paths selects just those files.
+
+Each case takes no parameters. Return `unit`, a boolean, a process status (`int`) or a `result<unit>` or `result<int>`. A failed assertion, `false`, a nonzero status or an error fails the case. RustV compiles one executable and runs each case in a separate process from the package root. A suite does not call the application's `main`. Use `rustv test --filter double` for names containing `double`. See [the test library](api/test.md) for assertions and fixture files.
+
+To measure a function, add a `bench_` case to `lib_test.rv`.
+
+```rustv
+fn bench_double() -> bool {
+    return double(21) == 42;
+}
+```
+
+Run `rustv test --bench --iterations 1000` for an optimized build. RustV measures the repeated calls inside the process and reports the mean time in nanoseconds. The default is 100 iterations. Keep setup and printing out of the case when comparing timings. Optimizers can simplify constant expressions like the one above.
+
 ## Application builds
 
 `make compiler` builds the Rust seed, the compiler components written in RustV, and the host's standard libraries. Cargo uses the workspace lockfile under `stdlib/`. The Linux build needs GNU Make 4.3+, Git, Python 3.11+, rustc and Cargo from the same toolchain, a C compiler, an archiver, pkg-config, libc, OpenSSL and ALSA development files.

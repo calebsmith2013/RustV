@@ -74,8 +74,11 @@ pub(super) fn new(args: &[OsString]) -> Result<()> {
         }
         let dir = Path::new(path);
         if lib {
-            starters::create(dir, vec![("lib.rv", b"fn double(int value) -> int {\n    return value * 2;\n}\n")])?;
-            println!("Check with rustv check --lib {dir:?}");
+            starters::create(dir, vec![
+                ("lib.rv", b"fn double(int value) -> int {\n    return value * 2;\n}\n"),
+                ("lib_test.rv", b"use std test;\n\nfn test_double() {\n    test.equal(double(21), 42);\n}\n"),
+            ])?;
+            println!("Check with rustv check --lib {dir:?}\nRun tests with rustv test {dir:?}");
         } else {
             starters::create(dir, vec![("main.rv", b"fn main() {\n    print(\"Hello, RustV!\");\n}\n")])?;
             println!("Run with rustv run {dir:?}");

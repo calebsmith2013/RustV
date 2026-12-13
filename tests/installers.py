@@ -158,6 +158,11 @@ def exercise(dist, target):
         assert subprocess.check_output([driver, "targets"], text=True).strip() == target
         assert subprocess.check_output([driver, "run", kit / "hello.rv"], text=True,
                                        timeout=120) == "Hello, RustV!\n"
+        subprocess.run([primary, "new", "--lib", "small library"], cwd=work, check=True, timeout=30)
+        package = work / "small library"
+        subprocess.run([primary, "fmt", "--check"], cwd=package, check=True, timeout=30)
+        tests = subprocess.check_output([primary, "test"], cwd=package, text=True, timeout=180)
+        assert "ok  test_double" in tests and "1 passed, 0 failed" in tests, tests
         rust = work / "import.rs"
         rust.write_text("fn increment(n: u64) -> u64 { n + 1 }\n")
         app = work / "mixed.rv"

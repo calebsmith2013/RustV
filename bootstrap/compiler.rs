@@ -14,6 +14,8 @@ mod workspace;
 #[cfg(not(target_arch = "wasm32"))]
 mod format;
 #[cfg(not(target_arch = "wasm32"))]
+mod testing;
+#[cfg(not(target_arch = "wasm32"))]
 mod web;
 mod parser;
 mod signatures;
@@ -88,6 +90,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("syntax", StandardLibrary::Modules),
     ("task", StandardLibrary::Modules),
     ("terminal", StandardLibrary::Modules),
+    ("test", StandardLibrary::Modules),
     ("text", StandardLibrary::Modules),
     ("time", StandardLibrary::Modules),
     ("toml", StandardLibrary::Modules),
@@ -577,6 +580,10 @@ fn read_source(file: &Path, import_rust: bool) -> Result<String> {
 
 fn run() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    run_args(args, None)
+}
+
+fn run_args(args: Vec<std::ffi::OsString>, harness: Option<String>) -> Result<()> {
     #[cfg(portable_sdk)]
     let (args, options) = targets::Options::parse(args)?;
     #[cfg(portable_sdk)]
@@ -590,7 +597,7 @@ fn run() -> Result<()> {
         targets::help();
         #[cfg(not(portable_sdk))]
         launch::help();
-        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv check [--lib] [PROJECT]\n  rustv build [-O] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
+        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--bench [--iterations N]]\n  rustv check [--lib] [PROJECT]\n  rustv build [-O] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -604,6 +611,10 @@ fn run() -> Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
     if args.first().is_some_and(|arg| arg == "fmt") {
         return self::format::run(&args[1..]);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if args.first().is_some_and(|arg| arg == "test") {
+        return testing::run(&args[1..]);
     }
     #[cfg(not(target_arch = "wasm32"))]
     if args.first().is_some_and(|arg| arg == "project") {
@@ -769,7 +780,7 @@ fn run() -> Result<()> {
     // A native host can include arbitrarily many Rust modules and assets.
     // Never reuse a receipt that has only captured the RustV source files.
     let receipt = |assets: &assets::Assets| {
-        if args[0] == "build" && host.is_none() {
+        if args[0] == "build" && host.is_none() && harness.is_none() {
             build_reuse::BuildKey::capture(&sources, output, optimize, assets)
         } else { None }
     };
@@ -875,7 +886,9 @@ fn run() -> Result<()> {
     if libraries.standard.contains("desktop") || libraries.standard.contains("document") || libraries.standard.contains("lfs") || libraries.standard.contains("process") {
         code.push_str("async fn rv_sdk_path() -> std::path::PathBuf { std::env::var_os(\"RUSTV_SDK\").map(Into::into).unwrap_or_else(|| std::path::PathBuf::from(env!(\"RUSTV_BUILD_SDK\"))) }");
     }
-    if module_only {
+    if let Some(runner) = harness {
+        code.push_str(&runner);
+    } else if module_only {
         // The Cargo bridge also checks a binary target. Its entry point
         // should not impose a main function on a collection of helpers.
         code.push_str("fn main() {}");
