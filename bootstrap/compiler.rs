@@ -631,10 +631,6 @@ fn run() -> Result<()> {
         return Ok(());
     }
     if args.len() == 1 && args[0] == "--lantern" {
-        if cfg!(portable_sdk) {
-            println!("No Lantern");
-            return Ok(());
-        }
         let path = env::current_exe().map_err(|e| e.to_string())?
             .with_file_name("lantern-engine");
         if path.join("librustv_visual.rlib").is_file() {
@@ -816,9 +812,6 @@ fn run() -> Result<()> {
         if libraries.external {
             return Err("use rust requires Cargo interop, unavailable in the portable SDK".into());
         }
-        if libraries.lantern {
-            return Err("Lantern is unavailable in the portable SDK".into());
-        }
         for (module, _) in STANDARD_MODULES {
             if !targets::supports(module) && libraries.standard.contains(*module) {
                 return Err(format!("std {module} is unavailable in the portable SDK"));
@@ -834,7 +827,8 @@ fn run() -> Result<()> {
     // The public SDK ships the RustV binding's types as metadata. Only a
     // check can use them. Builds, previews and runs still need the engine.
     let interface = lib.join("librustv_visual_check.rmeta");
-    let check_visual = checking && libraries.lantern && !with_engine && interface.is_file();
+    let check_visual = checking && libraries.lantern && !with_engine
+        && (cfg!(portable_sdk) || interface.is_file());
     if libraries.game_loop && libraries.lantern && !with_engine && !check_visual {
         return Err("lantern.run and lantern.sketch need the Lantern SDK. Check this compiler with rustv1 --lantern, or run the source in the HTML playground.".into());
     }

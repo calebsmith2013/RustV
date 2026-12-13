@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import tomllib
 
+import lantern_interface
 import rustv_sdl
 import vendor_sdk
 
@@ -63,6 +64,12 @@ def build_drivers(sdk, target, host, version):
     kernels = sorted((rustv_sdl.PORT / "src").glob("*.rv"))
     kernels.extend(ROOT / "core" / name for name in ("mesh.rv", "ink.rv", "stamp.rv"))
     translate("sdl_slices", kernels, "emit-sync", "--slices")
+    translate("lantern", [*sorted((ROOT / "core").glob("lantern*.rv")), ROOT / "core/texture_pixel.rv"],
+              "emit-module")
+    items = (generated / "lantern.rs").read_bytes()
+    (generated / "lantern.rs").write_bytes(b"use rustv_std::prelude::*;\n" + items)
+    translate("lantern_api", sorted((ROOT / "native/lantern").glob("*.rv")), "emit-module")
+    (generated / "interface.rs").write_text("\n".join(lantern_interface.interface(ROOT)), encoding="utf-8")
     build_driver(sdk / ("rustv1" + SUFFIX), env, host, "--features", "stage1")
     return env
 
@@ -125,6 +132,21 @@ def install_libraries(sdk, target, env, packages):
     for name in packages:
         if not (sdk / "packages" / f"lib{name}.rlib").is_file():
             raise RuntimeError(f"missing SDK package {name} for {target}")
+
+
+def install_lantern(pack, target, env):
+    """Compile the RustV-only library and public type information for game exports."""
+    generated = Path(env["RUSTV_CORE_DIR"])
+    rustc = ["rustc", "--edition=2021", "--target", target, "-L", pack,
+             "-L", pack / "stdlib-deps", "--extern", f"rustv_std={pack / 'librustv_std.rlib'}",
+             "--extern", f"rustv_modules={pack / 'librustv_modules.rlib'}"]
+    library = pack / "librustv_lantern.rlib"
+    subprocess.run([*rustc, "-Aunused", "-Anonstandard_style", "--crate-type=rlib",
+                    "--crate-name=rustv_lantern", generated / "lantern.rs", "-o", library],
+                   env=env, cwd=ROOT, check=True)
+    subprocess.run([*rustc, "--crate-type=lib", "--crate-name=rustv_visual_check", "--emit=metadata",
+                    "--extern", f"rustv_lantern={library}", generated / "interface.rs",
+                    "-o", pack / "librustv_visual_check.rmeta"], env=env, cwd=ROOT, check=True)
 
 
 def install_importer(sdk, host):
@@ -192,7 +214,7 @@ def write_manifest(pack, target, version):
         manifest.write(version)
         print(f"target: {target}", file=manifest)
         print("portable", file=manifest)
-        for file in sorted([*pack.glob("lib*.rlib"), *pack.glob("packages/lib*.rlib")]):
+        for file in sorted([*pack.glob("lib*.rlib"), *pack.glob("lib*.rmeta"), *pack.glob("packages/lib*.rlib")]):
             with file.open("rb") as source:
                 digest = hashlib.file_digest(source, "sha256").hexdigest()
             print(f"{digest}  {file.relative_to(pack).as_posix()}", file=manifest)
@@ -261,6 +283,7 @@ def main():
             if target in use_zig:
                 install_zig_wrappers(pack, target, env, wrapper)
             install_libraries(pack, target, env, packages)
+            install_lantern(pack, target, env)
             write_manifest(pack, target, version)
         if args.embed_tools:
             embed_tools(sdk, host, targets, use_zig)

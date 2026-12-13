@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Qualify the relocated release kit on its advertised host."""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SUFFIX = ".exe" if os.name == "nt" else ""
+
+
+def qualify(kit, target):
+    version = (ROOT / "VERSION").read_text().strip()
+    identity = (kit / "sdk.version").read_text().splitlines()
+    assert f"host: {target}" in identity and f"target: {target}" in identity, identity
+    assert (kit / "VERSION").read_text().strip() == version
+    compiler = kit / "toolchain/rust/bin" / ("rustc" + SUFFIX)
+    assert subprocess.check_output([compiler, "-vV"], text=True).splitlines() == identity[:identity.index(f"target: {target}")]
+    for line in identity[identity.index("portable") + 1:]:
+        digest, path = line.split("  ", 1)
+        with (kit / path).open("rb") as source:
+            assert hashlib.file_digest(source, "sha256").hexdigest() == digest, path
+    drivers = [kit / (stage + SUFFIX) for stage in ("rustv0", "rustv1")]
+    for driver in drivers:
+        assert subprocess.check_output([driver, "--version"], text=True).strip() == f"rustv {version}"
+        assert subprocess.check_output([driver, "targets"], text=True).strip() == target
+        assert subprocess.check_output([driver, "--lantern"], text=True).strip() == "Lantern core"
+    for suite, arguments in [("portable_sdk", [kit]), ("sqlite_snapshot", drivers),
+                             ("local_http", drivers)]:
+        subprocess.run([sys.executable, ROOT / "tests" / (suite + ".py"), *arguments],
+                       cwd=ROOT, check=True, timeout=1200)
+    # Exercise the installed importer and a multi-file application in a path with spaces.
+    with tempfile.TemporaryDirectory(prefix="RustV portable ") as tmp:
+        work = Path(tmp)
+        (work / "main.rv").write_text('fn main() { print(int_text(increment(41))); }\n', encoding="utf-8")
+        (work / "other.rs").write_text('fn increment(n: u64) -> u64 { n + 1 }\n',
+                                       encoding="utf-8")
+        binary = work / ("mixed" + SUFFIX)
+        for driver in drivers:
+            subprocess.run([driver, "build", "--sdk-only", "main.rv", "other.rs", "-o", binary],
+                           cwd=work, check=True, timeout=180)
+            assert subprocess.check_output([binary], cwd=work, text=True, timeout=15) == "42\n"
+    print(f"RustV {version} verified on {target}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("usage: python tests/portable_release.py KIT HOST")
+    directory = Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory(dir=directory.parent, prefix="release test ") as staging:
+        moved = Path(staging) / "RustV SDK"
+        directory.rename(moved)
+        try:
+            qualify(moved, sys.argv[2])
+        finally:
+            moved.rename(directory)

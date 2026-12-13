@@ -2,15 +2,15 @@
 
 RustV is an experimental async-first programming language with a first-party core library. Its native compiler builds native executables from one or more `.rv` files. Every function can suspend. A plain call waits for its result, and `spawn` starts a child task that the enclosing function joins on normal return.
 
-This development branch targets `0.0.2-dev`. The published SDK is `0.0.1`. Run `rustv1 --version` to identify an installed compiler. RustV's original compiler and SDK code are licensed under GPL-3.0-only. Bundled third-party components retain their respective licenses. [License](LICENSE)
+RustV `0.0.2` includes native SDKs and an offline browser playground. Run `rustv1 --version` to identify an installed compiler. RustV's original compiler and SDK code are licensed under GPL-3.0-only. Bundled third-party components retain their respective licenses. [License](LICENSE)
 
-## Development documentation
+## Learn RustV
 
 Start with [your first program](docs/getting-started.md) and the [design principles](docs/principles.md). Run `make docs-toolchain` and `make docs` to build the [offline guides and browser playground](docs/README.md). Open `build/site/index.html` to try the lessons. The [CLI walkthrough](docs/cli.md) uses typed arguments, byte streams and hashing. The [LanternEngine guide](docs/lantern.md) covers the optional engine build, rendering and window callbacks.
 
 Browse the [API guides by task](docs/api.md) and look up [types and fields](docs/api-types.md). In the built manual, choose **API index** and search for `archive.create` to [write a compressed archive](docs/api/archive.md), or search for `type:archive.Writer` to find every call that uses the writer.
 
-In `0.0.2-dev`, [work through a station report](docs/collections.md) to try ordered sets, nested patterns, record updates and the [`seq` module](docs/standard.md#working-with-sequences). Use the development compiler or the matching playground for these examples.
+[Work through a station report](docs/collections.md) to try ordered sets, nested patterns, record updates and the [`seq` module](docs/standard.md#working-with-sequences). Run the examples with the 0.0.2 compiler or its matching playground.
 
 For an offline copy, extract `build/rustv-docs.zip`. Open `index.html` to
 run examples, or `read/index.html` to [browse and print the manual](docs/README.md#read-and-print-offline)
@@ -22,7 +22,7 @@ or [animate a crab](docs/lantern-sketch.md#animate-a-pair-of-claws) in the sprit
 playground, RustV sources, assets and sample replays.
 
 With `make compiler docs` complete, [make a playable HTML game](docs/lantern-web.md#export-from-the-terminal)
-with the core development SDK. Open `song.html` in your browser, enable sound
+with the core SDK. Open `song.html` in your browser, enable sound
 and tap the flowers to compose a loop.
 
 ```sh
@@ -41,13 +41,21 @@ Extract `build/rustv-linux-playground-sdk.tar.gz` into one directory.
 Open `site/index.html` to start drawing, or run the included `rustv1`
 to [export a game from the terminal](docs/lantern-web.md#export-from-the-terminal).
 
+## Choose a download
+
+Get the archives and `SHA256SUMS` from **Releases** under `v0.0.2`. Choose the SDK for the machine that will run the compiler. Extract it into a directory of its own.
+
+- **Browser** — open `index.html` from `rustv-docs.zip` to edit and run examples offline.
+- **Windows, macOS and Linux** — a [portable SDK](docs/portable-sdk.md) includes the compiler, Rust backend, Lantern core and precompiled libraries. Use the platform's C linker.
+- **Linux x86-64** — the core, playground and full SDKs include their own linker. The playground edition also bundles the offline manual. The full edition adds desktop and document tools.
+
 ## Install the Linux SDK
 
-Download `rustv-linux-full-sdk.tar.gz` and `SHA256SUMS` from **Releases** under `v0.0.1`. The full x86-64 Linux SDK includes the RustV compiler, backend, linker, runtime and the native tools for desktop, document and repository operations. Application builds can run with an empty `PATH`.
+Download `rustv-linux-full-sdk.tar.gz` and `SHA256SUMS` from **Releases** under `v0.0.2`. The full x86-64 Linux SDK includes the RustV compiler, backend, linker, runtime and the native tools for desktop, document and repository operations. Application builds can run with an empty `PATH`.
 
 ```sh
 sha256sum --ignore-missing --check SHA256SUMS
-export RUSTV_SDK="$HOME/.local/share/rustv/0.0.1"
+export RUSTV_SDK="$HOME/.local/share/rustv/0.0.2"
 mkdir -p "$RUSTV_SDK"
 tar -xzf rustv-linux-full-sdk.tar.gz -C "$RUSTV_SDK"
 "$RUSTV_SDK/rustv1" --version
@@ -58,7 +66,7 @@ printf '%s\n' 'fn main() { print("Hello, RustV!"); }' > hello.rv
 
 Keep the SDK at its installation path while using the resulting executable. Multiple applications can share one installation. The smaller `rustv-linux-sdk.tar.gz` contains the compiler and precompiled standard library. Document conversion, desktop and bundled Git operations use the full SDK.
 
-For the examples in this working tree, build the development SDK with `make sdk-linux-full` and extract it into a separate directory. See the [build prerequisites](docs/toolchain.md#multi-file-applications-and-the-linux-sdk).
+To build the full SDK from this working tree, run `make sdk-linux-full` and extract it into a separate directory. See the [build prerequisites](docs/toolchain.md#multi-file-applications-and-the-linux-sdk).
 
 ## Syntax highlighting in Visual Studio Code
 

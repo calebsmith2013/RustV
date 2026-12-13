@@ -25,10 +25,10 @@ def check_target(program, target):
         elif target.endswith("-unknown-linux-gnu") and arch in ("x86_64", "aarch64"):
             assert header[:6] == b"\x7fELF\x02\x01"
             assert struct.unpack_from("<H", header, 18)[0] == {"x86_64": 62, "aarch64": 183}[arch]
-        elif target.startswith("x86_64-pc-windows-"):
+        elif "-pc-windows-" in target and arch in ("x86_64", "aarch64"):
             assert header[:2] == b"MZ"
             binary.seek(struct.unpack_from("<I", header, 60)[0])
-            assert binary.read(6) == b"PE\0\0\x64\x86"
+            assert binary.read(6) == b"PE\0\0" + struct.pack("<H", {"x86_64": 0x8664, "aarch64": 0xAA64}[arch])
 
 
 def exercise(sdk):
@@ -47,9 +47,24 @@ def exercise(sdk):
                 check_target(program, target)
                 if host == target:
                     subprocess.run([program], cwd=work, check=True, timeout=15)
+            project = work / "song"
+            subprocess.run([driver, "new", "--lantern", "--template", "garden", project],
+                           cwd=work, check=True, timeout=15)
+            subprocess.run([driver, "check", project], cwd=work, check=True, timeout=120)
+            if (sdk / "site/compiled").is_dir():
+                html = work / "song.html"
+                subprocess.run([driver, "web", "--playground", project, "-o", html],
+                               cwd=work, check=True, timeout=120)
+                assert html.is_file() and html.stat().st_size > 100_000
+            if (sdk / "packages/libhost_metrics.rlib").exists():
+                subprocess.run([driver, "build", "--sdk-only", ROOT / "tests/host_metrics.rv",
+                                "-o", program], cwd=work, check=True, timeout=120)
+                check_target(program, target)
+                if host == target:
+                    subprocess.run([program], cwd=work, check=True, timeout=15)
             before = program.read_bytes()
             rejected = work / "unsupported.rv"
-            for item in ("std http", "std git", "std audio", "lantern", "rust url"):
+            for item in ("std http", "std git", "std audio", "rust url"):
                 rejected.write_text(f"use {item};\nfn main() {{}}\n", encoding="utf-8")
                 result = subprocess.run([driver, "build", rejected, "-o", program],
                                         cwd=work, capture_output=True, text=True, timeout=15)

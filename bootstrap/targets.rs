@@ -16,6 +16,7 @@ const USAGE: &str = "rustv1 build [--sdk-only] [-O] [--target TRIPLE ... | --all
 pub(super) fn help() {
     println!("RustV {} (portable SDK)\n{USAGE}", include_str!("../VERSION").trim());
     println!("Use --out-dir with multiple targets. Run rustv1 --modules to list standard modules.");
+    println!("Try rustv1 new --lantern --template garden song, then rustv1 web --playground song -o song.html.");
 }
 
 pub(super) fn supports(module: &str) -> bool {
@@ -206,6 +207,12 @@ impl Options {
         let mut jobs = Vec::new();
         let mut outputs = BTreeSet::new();
         for pack in packs {
+            if imports.lantern {
+                pack.require("librustv_lantern.rlib")?;
+                if plan.check_visual {
+                    pack.require("librustv_visual_check.rmeta")?;
+                }
+            }
             for package in &imports.packages {
                 pack.require(&format!("packages/lib{package}.rlib"))
                     .map_err(|_| {

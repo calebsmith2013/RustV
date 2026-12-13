@@ -178,7 +178,17 @@ These include `cli`, `csv`, `fs`, `grid`, `hash`, `math`, `music`, `sdl`, `seq`,
 still apply. Compressed JSON snapshots and `encoding.open_aes256_gcm`
 require the full profile.
 
-Use the [full toolchain](toolchain.md) for Lantern, Cargo imports,
+Each kit includes Lantern core and the public types for checking games. To export a playable page, extract the [offline manual](README.md) into a folder named `site` beside `rustv1` or set `RUSTV_DOCS` to the extracted folder.
+
+```sh
+rustv1 new --lantern --template garden song
+rustv1 check song
+rustv1 web --playground song -o song.html
+```
+
+Open `song.html` and tap the flowers. [Native game windows](lantern.md) require the separate engine build.
+
+Use the [full toolchain](toolchain.md) for Cargo imports,
 repository storage, archive, playback, desktop, document, Git, HTTP,
 LFS, Parquet, process, service, syntax and vault APIs. The portable
 profile omits the Linux shared runtime image.

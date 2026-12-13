@@ -22,12 +22,12 @@ The browser checks your code with RustV’s compiler front end and runs a [subse
 
 ## Use an installed SDK
 
-The examples on this site target the development toolchain. The published 0.0.1 SDK predates some of these features. Check your installed version before following a newer example.
+These examples use RustV 0.0.2. Check your version with `rustv1 --version`. The [portable SDK](portable-sdk.md) supports Windows, macOS and Linux. Extract the kit, then use `./rustv1` in a terminal or `.\rustv1.exe` in PowerShell from the kit directory.
 
 On x86-64 GNU/Linux, extract an SDK archive into a directory where it can stay. Set `RUSTV_SDK` to its absolute path. The compiler, backend, linker and standard libraries are packaged together.
 
 ```sh
-export RUSTV_SDK="$HOME/.local/share/rustv/dev"
+export RUSTV_SDK="$HOME/.local/share/rustv/0.0.2"
 mkdir -p "$RUSTV_SDK"
 tar -xzf rustv-linux-sdk.tar.gz -C "$RUSTV_SDK"
 "$RUSTV_SDK/rustv1" --version

@@ -14,6 +14,7 @@ pub(super) use starters::controls as starter_controls;
 
 const USAGE: &str = "usage: rustv1 new --lantern [--template NAME] [--with-demo] DIRECTORY | new --lantern --list | run [-O] SOURCE... [-- ARG...] | preview [-O] [--frame N] SOURCE... -o IMAGE.png [-- ARG...]";
 
+#[cfg(not(portable_sdk))]
 pub(super) fn help() {
     println!(
         "RustV {}

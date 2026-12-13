@@ -1,0 +1,74 @@
+name: Verify native RustV SDKs
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: 'Target triples separated by spaces, or all'
+        default: all
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  sdk:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-07-31-${{ matrix.target }}
+      PYTHONUTF8: '1'
+      SELECTED: ${{ inputs.targets == 'all' || contains(format(' {0} ', inputs.targets), format(' {0} ', matrix.target)) }}
+    steps:
+      - name: Preserve source and fixture bytes
+        if: env.SELECTED == 'true' && runner.os == 'Windows'
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: env.SELECTED == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: env.SELECTED == 'true'
+        with:
+          python-version: '3.13'
+      - name: Install the matching compiler
+        if: env.SELECTED == 'true'
+        run: |
+          rustup toolchain install nightly-2026-07-31-${{ matrix.target }} --profile minimal --no-self-update
+          rustc -vV
+      - name: Build from the locked source mirror
+        if: env.SELECTED == 'true'
+        run: python tools/build_portable_sdk.py --embed-tools --package sqlite --package local_http --package host_metrics --output build/kit
+      - name: Test the installed kit on the target machine
+        if: env.SELECTED == 'true'
+        run: python tests/portable_release.py build/kit ${{ matrix.target }}
+      - name: Archive the verified kit
+        if: env.SELECTED == 'true'
+        run: python -m tarfile -c build/${{ matrix.target }}.tar.gz build/kit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: env.SELECTED == 'true'
+        with:
+          name: ${{ matrix.target }}
+          path: build/${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
