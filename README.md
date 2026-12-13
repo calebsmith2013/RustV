@@ -33,8 +33,9 @@ The extension lives in the clone and needs no build step. To add or adjust a syn
 ## Build and run
 
 For a smaller SDK on a native or cross target, see the
-[portable SDK guide](docs/portable-sdk.md). It builds the compiler and
-precompiled standard modules without the Linux desktop and Gitbox stack.
+[portable SDK guide](docs/portable-sdk.md). One native compiler can
+[build for multiple targets](docs/portable-sdk.md#build-for-several-targets-in-one-pass)
+with precompiled libraries and an optional embedded Rust and Zig toolchain.
 The full SDK instructions follow.
 
 On Linux, install GNU Make 4.3+, Git, rustc and Cargo from the same toolchain, Python 3.11+, a C compiler, `ar`, pkg-config, and the libc, OpenSSL and ALSA development headers. From the repository root, run:

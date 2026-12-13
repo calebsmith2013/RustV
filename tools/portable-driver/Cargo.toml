@@ -1,0 +1,19 @@
+[package]
+name = "rustv-portable-driver"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "rustv-portable-driver"
+path = "../../bootstrap/compiler.rs"
+
+[features]
+stage1 = []
+
+[dependencies]
+sha2 = "0.10"
+
+[profile.release]
+opt-level = 2

@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Native portable driver. Only the backend and library search path vary by target.
+use super::{check_output, portable_reuse::Cache, Libraries, Result};
+use std::collections::BTreeSet;
+use std::env;
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+
+const DEFAULT: &str = env!("RUSTV_PORTABLE_TARGET");
+const USAGE: &str = "rustv1 build [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--out-dir DIR] [--cache-dir DIR] [--jobs N] SOURCE ... -o OUTPUT | targets [--sdk-root DIR]";
+
+/// An embedded backend is relative to the native driver. Packs can live
+/// elsewhere and never choose which host compiler to execute.
+pub fn backend() -> Result<Command> {
+    let tools = env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("toolchain");
+    if !tools.is_dir() {
+        return Ok(Command::new("rustc"));
+    }
+    let rust = tools.join("rust");
+    let bin = rust
+        .join("bin")
+        .join(format!("rustc{}", env::consts::EXE_SUFFIX));
+    if !bin.is_file() {
+        return Err(format!("missing embedded compiler {}", bin.display()));
+    }
+    let mut command = Command::new(bin);
+    command.arg("--sysroot").arg(rust);
+    let zig = tools
+        .join("zig")
+        .join(format!("zig{}", env::consts::EXE_SUFFIX));
+    if zig.is_file() && env::var_os("ZIG").is_none() {
+        command.env("ZIG", zig);
+    }
+    Ok(command)
+}
+
+fn valid_triple(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+}
+
+#[derive(Default)]
+pub struct Options {
+    cache: Option<PathBuf>,
+    root: Option<PathBuf>,
+    requested: Vec<String>,
+    all: bool,
+    dir: Option<PathBuf>,
+    jobs: Option<usize>,
+}
+
+impl Options {
+    pub fn parse(args: Vec<OsString>) -> Result<(Vec<OsString>, Self)> {
+        let mut options = Options::default();
+        let list = args.first().is_some_and(|s| s == "targets");
+        if !list && args.first().is_none_or(|s| s != "build") {
+            return Ok((args, options));
+        }
+        let mut rest = vec![args[0].clone()];
+        let mut args = args.into_iter().skip(1);
+        while let Some(flag) = args.next() {
+            let mut value = || {
+                args.next()
+                    .filter(|v| !v.is_empty() && !v.to_string_lossy().starts_with("--"))
+                    .ok_or_else(|| format!("missing value for {}\n{USAGE}", flag.to_string_lossy()))
+            };
+            match flag.to_str() {
+                Some("--sdk-root") if options.root.is_none() => {
+                    options.root = Some(value()?.into())
+                }
+                _ if list => return Err(USAGE.into()),
+                Some("--sdk-only") => rest.push(flag),
+                Some("--all-targets") if !options.all && options.requested.is_empty() => {
+                    options.all = true
+                }
+                Some("--target") if !options.all => {
+                    let target = value()?.into_string().map_err(|_| "invalid target name")?;
+                    if !valid_triple(&target) || options.requested.contains(&target) {
+                        return Err(format!("invalid or duplicate target {target:?}"));
+                    }
+                    options.requested.push(target);
+                }
+                Some("--out-dir") if options.dir.is_none() => options.dir = Some(value()?.into()),
+                Some("--cache-dir") if options.cache.is_none() => {
+                    options.cache = Some(value()?.into())
+                }
+                Some("--jobs") if options.jobs.is_none() => {
+                    let jobs = value()?.to_string_lossy().parse::<usize>().unwrap_or(0);
+                    if !(1..=64).contains(&jobs) {
+                        return Err("--jobs must be between 1 and 64".into());
+                    }
+                    options.jobs = Some(jobs);
+                }
+                Some(flag) if flag.starts_with("--") => {
+                    return Err(format!("unexpected {flag}\n{USAGE}"))
+                }
+                _ => {
+                    rest.push(flag);
+                    rest.extend(args);
+                    break;
+                }
+            }
+        }
+        if options.all && options.dir.is_none() {
+            return Err("--all-targets requires --out-dir".into());
+        }
+        if options.requested.len() > 1 && options.dir.is_none() {
+            return Err("multiple targets require --out-dir".into());
+        }
+        Ok((rest, options))
+    }
+
+    fn root(&self, lib: &Path) -> PathBuf {
+        if let Some(root) = &self.root {
+            root.clone()
+        } else if let Some(root) = env::var_os("RUSTV_TARGET_DIR").filter(|s| !s.is_empty()) {
+            root.into()
+        } else if lib.join("targets").is_dir() {
+            lib.join("targets")
+        } else {
+            lib.to_owned()
+        }
+    }
+
+    fn packs(&self, lib: &Path, list: bool) -> Result<Vec<Pack>> {
+        let root = self.root(lib);
+        let standalone = root.join("sdk.version").is_file();
+        let mut names = self.requested.clone();
+        if list || self.all {
+            if standalone {
+                let manifest = read(&root.join("sdk.version"))?;
+                names.push(field(&manifest, "target: ")?.to_owned());
+            } else {
+                for item in fs::read_dir(&root).map_err(|e| format!("{}: {e}", root.display()))? {
+                    let item = item.map_err(|e| e.to_string())?;
+                    if item.path().join("sdk.version").is_file() {
+                        names.push(
+                            item.file_name()
+                                .into_string()
+                                .map_err(|_| "invalid target directory")?,
+                        );
+                    }
+                }
+            }
+            names.sort();
+            if names.is_empty() {
+                return Err(format!("no target SDKs in {}", root.display()));
+            }
+        } else if names.is_empty() {
+            names.push(DEFAULT.to_owned());
+        }
+        names
+            .into_iter()
+            .map(|target| {
+                if !valid_triple(&target) {
+                    return Err(format!("invalid target {target:?}"));
+                }
+                let lib = if standalone {
+                    root.clone()
+                } else {
+                    root.join(&target)
+                };
+                Pack::open(lib, target)
+            })
+            .collect()
+    }
+
+    pub fn list(&self) -> Result<()> {
+        let exe = env::current_exe().map_err(|e| e.to_string())?;
+        for pack in self.packs(exe.parent().ok_or("missing compiler directory")?, true)? {
+            println!("{}", pack.target);
+        }
+        Ok(())
+    }
+
+    pub fn build(
+        &self,
+        lib: &Path,
+        output: &Path,
+        sources: &[(&Path, String)],
+        imports: &Libraries,
+        link: impl Fn(&Path, &str, &Path) -> Result<()> + Sync,
+    ) -> Result<()> {
+        let packs = self.packs(lib, false)?;
+        let mut jobs = Vec::new();
+        let mut outputs = BTreeSet::new();
+        for pack in packs {
+            for package in &imports.packages {
+                pack.require(&format!("packages/lib{package}.rlib"))
+                    .map_err(|_| {
+                        format!(
+                            "{}: package {package} is missing from the installed SDK",
+                            pack.target
+                        )
+                    })?;
+            }
+            let path = if let Some(dir) = &self.dir {
+                let name = output
+                    .file_name()
+                    .filter(|s| *s == output.as_os_str())
+                    .ok_or("--out-dir needs a single file name after -o")?;
+                let parent = dir.join(&pack.target);
+                fs::create_dir_all(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+                let mut path = parent.join(name);
+                if pack.target.contains("-windows-")
+                    && !name
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .ends_with(".exe")
+                {
+                    path.as_mut_os_string().push(".exe");
+                }
+                path
+            } else {
+                output.to_owned()
+            };
+            for (source, _) in sources {
+                check_output(source, &path)?;
+            }
+            let job = Job::stage(pack, path)?;
+            if !outputs.insert(job.output.clone()) {
+                return Err(format!("two targets would write {}", job.output.display()));
+            }
+            jobs.push(job);
+        }
+        let count = self.jobs.unwrap_or_else(|| {
+            thread::available_parallelism()
+                .map_or(1, usize::from)
+                .min(3)
+        });
+        let next = AtomicUsize::new(0);
+        let cache = self
+            .cache
+            .as_ref()
+            .and_then(|dir| Cache::open(dir, sources, output));
+        let worker = || -> Result<()> {
+            while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let pack = &job.pack;
+                let entry = || {
+                    cache
+                        .as_ref()
+                        .and_then(|cache| cache.entry(&pack.lib, &pack.target))
+                };
+                let saved = entry();
+                if saved.as_ref().is_some_and(|item| item.restore(&job.staged)) {
+                    eprintln!("reused {} {}", pack.target, job.output.display());
+                    continue;
+                }
+                link(&pack.lib, &pack.target, &job.staged)
+                    .map_err(|e| format!("{}: {e}", pack.target))?;
+                if !job.staged.is_file() {
+                    return Err(format!(
+                        "{}: linker did not create {}",
+                        pack.target,
+                        job.staged.display()
+                    ));
+                }
+                if let Some(item) = saved {
+                    if entry().as_ref() == Some(&item) {
+                        let _ = item.store(&job.staged);
+                    }
+                }
+            }
+            Ok(())
+        };
+        if jobs.len() == 1 || count == 1 {
+            worker()?;
+        } else {
+            thread::scope(|scope| {
+                let threads: Vec<_> = (0..count.min(jobs.len()))
+                    .map(|_| scope.spawn(worker))
+                    .collect();
+                let mut errors = Vec::new();
+                for handle in threads {
+                    if let Err(e) = handle.join().map_err(|_| "backend worker failed")? {
+                        errors.push(e);
+                    }
+                }
+                if errors.is_empty() {
+                    Ok(())
+                } else {
+                    Err(errors.join("\n"))
+                }
+            })?;
+        }
+        // Link every file before replacing any previous executable. Each
+        // rename stays on its own filesystem. Publication is per file.
+        for job in &jobs {
+            fs::rename(&job.staged, &job.output)
+                .map_err(|e| format!("{}: {e}", job.output.display()))?;
+            if self.dir.is_some() {
+                println!("{} {}", job.pack.target, job.output.display());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn read(path: &Path) -> Result<String> {
+    fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn field<'a>(manifest: &'a str, key: &str) -> Result<&'a str> {
+    let mut values = manifest.lines().filter_map(|line| line.strip_prefix(key));
+    let value = values
+        .next()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("missing SDK field {key}"))?;
+    if values.next().is_some() {
+        return Err(format!("duplicate SDK field {key}"));
+    }
+    Ok(value)
+}
+
+struct Pack {
+    lib: PathBuf,
+    target: String,
+}
+
+impl Pack {
+    fn open(lib: PathBuf, target: String) -> Result<Self> {
+        let manifest = read(&lib.join("sdk.version"))?;
+        let actual = field(&manifest, "target: ")?;
+        if actual != target || !manifest.lines().any(|line| line == "portable") {
+            return Err(format!(
+                "{}: expected portable target {target}, found {actual}",
+                lib.display()
+            ));
+        }
+        if field(&manifest, "host: ")? != env!("RUSTV_PORTABLE_HOST")
+            || field(&manifest, "commit-hash: ")? != env!("RUSTV_RUSTC_COMMIT")
+            || read(&lib.join("VERSION"))?.trim() != include_str!("../VERSION").trim()
+        {
+            return Err(format!(
+                "{target}: incompatible host or compiler version in {}",
+                lib.display()
+            ));
+        }
+        let pack = Self { lib, target };
+        pack.require("librustv_std.rlib")?;
+        pack.require("librustv_modules.rlib")?;
+        if !pack.lib.join("stdlib-deps").is_dir() {
+            return Err(format!("{}: missing stdlib-deps", pack.target));
+        }
+        Ok(pack)
+    }
+
+    fn require(&self, name: &str) -> Result<()> {
+        if !self.lib.join(name).is_file() {
+            return Err(format!(
+                "{}: missing {}",
+                self.target,
+                self.lib.join(name).display()
+            ));
+        }
+        Ok(())
+    }
+}
+
+struct Job {
+    pack: Pack,
+    output: PathBuf,
+    staged: PathBuf,
+}
+
+impl Job {
+    fn stage(pack: Pack, path: PathBuf) -> Result<Self> {
+        let name = path.file_name().ok_or("missing output name")?;
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let parent = parent
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", parent.display()))?;
+        let output = parent.join(name);
+        if output.symlink_metadata().is_ok_and(|m| !m.is_file()) {
+            return Err(format!("refusing to replace non-file {}", output.display()));
+        }
+        let builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        let builder = {
+            use std::os::unix::fs::DirBuilderExt;
+            let mut builder = builder;
+            builder.mode(0o700);
+            builder
+        };
+        for i in 0..128 {
+            let dir = parent.join(format!(".rustv-{}-{i}", std::process::id()));
+            match builder.create(&dir) {
+                Ok(()) => {
+                    return Ok(Self {
+                        pack,
+                        output,
+                        staged: dir.join(name),
+                    })
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("{}: {e}", dir.display())),
+            }
+        }
+        Err(format!(
+            "cannot create staging directory in {}",
+            parent.display()
+        ))
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        if let Some(dir) = self.staged.parent() {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}

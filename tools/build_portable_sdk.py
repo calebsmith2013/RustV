@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build a native driver with a precompiled, standard-only SDK for one target."""
+"""Build a native driver with a precompiled, portable SDK for one or more targets."""
 
 import argparse
 import hashlib
@@ -18,13 +18,27 @@ SUFFIX = ".exe" if os.name == "nt" else ""
 LIBRARIES = {"rustv_std", "rustv_modules"}
 
 
-def build_drivers(sdk, target):
-    env = dict(os.environ, RUSTV_PORTABLE_TARGET=target)
-    command = ["rustc", "--edition=2021", "--cfg", "portable_sdk", "bootstrap/compiler.rs"]
+def build_driver(output, env, host, *flags):
+    # Both optimized host drivers use the same SHA-256 dependency as the
+    # standard modules. No build helper is needed at application link time.
+    for event in cargo_events("tools/portable-driver/Cargo.toml", BUILD / "portable-driver",
+                              env, "--target", host, "--release", *flags):
+        if event.get("executable") and event["target"]["name"] == "rustv-portable-driver":
+            shutil.copy2(event["executable"], output)
+            return
+    raise RuntimeError("missing portable driver")
+
+
+def build_drivers(sdk, target, host, version):
+    commit = next(line.split()[1] for line in version.splitlines() if line.startswith("commit-hash: "))
+    env = dict(os.environ, RUSTV_PORTABLE_TARGET=target, RUSTV_PORTABLE_HOST=host,
+               RUSTV_RUSTC_COMMIT=commit)
+    env.pop("RUSTV_TARGET_DIR", None)
+    env.pop("RUSTV_INCREMENTAL_DIR", None)
     seed = sdk / ("rustv0" + SUFFIX)
-    subprocess.run([*command, "-o", seed], cwd=ROOT, env=env, check=True)
+    build_driver(seed, env, host)
     # Stable paths keep Cargo's tracking of the generated modules useful.
-    generated = BUILD / "portable-generated" / target
+    generated = BUILD / "portable-generated" / host
     generated.mkdir(parents=True, exist_ok=True)
     for source, modules in [
         ("compiler", ("scanner", "expressions", "types", "records")),
@@ -35,8 +49,7 @@ def build_drivers(sdk, target):
             subprocess.run([seed, "emit-module", ROOT / source / (name + ".rv"), "-o", output],
                            check=True)
             env["RUSTV_" + name.upper() + "_RS"] = str(output)
-    subprocess.run([*command, "--cfg", "rv_scanner", "-o", sdk / ("rustv1" + SUFFIX)],
-                   cwd=ROOT, env=env, check=True)
+    build_driver(sdk / ("rustv1" + SUFFIX), env, host, "--features", "stage1")
     return env
 
 
@@ -109,71 +122,141 @@ def install_importer(sdk, host):
     raise RuntimeError("missing native Rust source importer")
 
 
-def install_zig_wrappers(sdk, target, env):
-    # cc-rs tracks CC and AR. Unique staging directories would otherwise
-    # invalidate cached native libraries on every SDK build.
+ZIG_TARGETS = {
+    "x86_64-apple-darwin", "aarch64-apple-darwin", "x86_64-pc-windows-gnu",
+    "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl",
+}
+
+
+def install_zig_wrappers(sdk, target, env, native):
+    # cc-rs tracks CC and AR. Stable paths avoid rebuilding every C dependency.
     generated = BUILD / "portable-generated" / target
+    generated.mkdir(parents=True, exist_ok=True)
     for tool in ("cc", "ar"):
-        wrapper = generated / f"{target}-{tool}"
-        shutil.copy2(ROOT / "tools/zig_linux.py", wrapper)
-        wrapper.chmod(0o755)
+        wrapper = generated / (f"{target}-{tool}" + SUFFIX)
+        shutil.copy2(native, wrapper)
         if tool == "cc":
             shutil.copy2(wrapper, sdk)
         env[tool.upper() + "_" + target.replace("-", "_")] = str(wrapper)
+
+
+def embed_tools(sdk, host, targets, zig):
+    """Copy only the selected installed components, without a rustup proxy or Cargo."""
+    tools = sdk / "toolchain"
+    sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
+    manifests = sysroot / "lib/rustlib"
+    for name in [f"rustc-{host}", *(f"rust-std-{triple}" for triple in sorted({host, *targets}))]:
+        manifest = manifests / ("manifest-" + name)
+        if not manifest.is_file():
+            raise RuntimeError(f"--embed-tools needs rustup component manifests, missing {manifest}")
+        for line in manifest.read_text(encoding="utf-8").splitlines():
+            kind, _, path = line.partition(":")
+            relative = Path(path)
+            if (kind != "file" or not relative.parts or relative.anchor or ".." in relative.parts
+                    or not (sysroot / relative).resolve().is_relative_to(sysroot.resolve())):
+                raise RuntimeError(f"unsupported component entry in {manifest}: {line}")
+            dest = tools / "rust" / relative
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(sysroot / relative, dest)
+    if zig:
+        binary = Path(shutil.which(os.environ.get("ZIG", "zig"))).resolve()
+        source = binary.parent
+        if not (source / "lib/std/std.zig").is_file() or not (source / "LICENSE").is_file():
+            raise RuntimeError("embedding Zig needs an unpacked distribution with lib and LICENSE")
+        dest = tools / "zig"
+        dest.mkdir()
+        shutil.copy2(binary, dest / ("zig" + SUFFIX))
+        shutil.copy2(source / "LICENSE", dest)
+        shutil.copytree(source / "lib", dest / "lib", symlinks=True)
+
+
+def write_manifest(pack, target, version):
+    shutil.copy2(ROOT / "VERSION", pack)
+    with (pack / "sdk.version").open("w", encoding="utf-8") as manifest:
+        manifest.write(version)
+        print(f"target: {target}", file=manifest)
+        print("portable", file=manifest)
+        for file in sorted([*pack.glob("lib*.rlib"), *pack.glob("packages/lib*.rlib")]):
+            with file.open("rb") as source:
+                digest = hashlib.file_digest(source, "sha256").hexdigest()
+            print(f"{digest}  {file.relative_to(pack).as_posix()}", file=manifest)
 
 
 def main():
     version = subprocess.check_output(["rustc", "-vV"], text=True)
     host = next(line.split()[1] for line in version.splitlines() if line.startswith("host: "))
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", default=host, help="Rust target triple, defaults to the host")
+    parser.add_argument("--target", action="append", metavar="TRIPLE",
+                        help="repeat for a multi-target SDK, defaults to the host")
     parser.add_argument("--package", action="append", metavar="NAME", default=[],
                         help="include a portable workspace SDK package")
-    parser.add_argument("--zig", action="store_true",
-                        help="use Zig for GNU/Linux x86-64 or ARM64 targets on Unix hosts")
-    parser.add_argument("--output", type=Path, help="new directory, defaults to build/portable/TARGET")
+    zig = parser.add_mutually_exclusive_group()
+    zig.add_argument("--zig", action="store_true", help="use Zig for every selected target")
+    zig.add_argument("--zig-target", action="append", default=[], metavar="TRIPLE",
+                     help="use Zig for this selected target only, repeatable")
+    parser.add_argument("--output", type=Path, help="new SDK directory")
+    parser.add_argument("--embed-tools", action="store_true",
+                        help="copy the rustup backend, target std and any selected Zig distribution")
     args = parser.parse_args()
     packages = set(args.package)
     unknown = packages.difference(portable_packages())
     if unknown:
         parser.error("unavailable portable SDK package(s): " + ", ".join(sorted(unknown)))
-    targets = subprocess.check_output(["rustc", "--print", "target-list"], text=True).splitlines()
-    if args.target not in targets:
-        parser.error(f"unknown Rust target {args.target!r}")
-    if args.zig:
-        if os.name != "posix" or args.target not in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"):
-            parser.error("--zig needs a Unix host and an x86-64 or ARM64 GNU/Linux target")
-        if not shutil.which(os.environ.get("ZIG", "zig")):
-            parser.error("install Zig on PATH or set ZIG to its executable")
-    output = (args.output or BUILD / "portable" / args.target).absolute()
+    targets = args.target or [host]
+    supported = subprocess.check_output(["rustc", "--print", "target-list"], text=True).splitlines()
+    if len(set(targets)) != len(targets):
+        parser.error("duplicate target")
+    for target in targets:
+        if target not in supported:
+            parser.error(f"unknown Rust target {target!r}")
+        libdir = subprocess.check_output(["rustc", "--target", target, "--print", "target-libdir"],
+                                         text=True).strip()
+        if not any(Path(libdir).glob("libstd-*.rlib")):
+            parser.error(f"install the target standard library for {target}")
+    use_zig = set(targets if args.zig else args.zig_target)
+    if not use_zig <= set(targets) & ZIG_TARGETS:
+        parser.error("each Zig target must be selected and supported by the Zig adapter")
+    if use_zig and not shutil.which(os.environ.get("ZIG", "zig")):
+        parser.error("install Zig on PATH or set ZIG to its executable")
+    many = len(targets) > 1
+    default = host if many else targets[0]
+    output = (args.output or BUILD / "portable" / ("multi" if many else default)).absolute()
     if output.exists() or output.is_symlink():
         parser.error(f"choose a new SDK directory, {output} already exists")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".portable-", dir=output.parent) as directory:
-        sdk = Path(directory) / "sdk"
+        work = Path(directory)
+        sdk = work / "sdk"
         sdk.mkdir()
-        env = build_drivers(sdk, args.target)
-        if args.zig:
-            install_zig_wrappers(sdk, args.target, env)
-        install_libraries(sdk, args.target, env, packages)
+        base = build_drivers(sdk, default, host, version)
         install_importer(sdk, host)
-        for item in ("VERSION", "LICENSE"):
-            shutil.copy2(ROOT / item, sdk)
-        with (sdk / "sdk.version").open("w", encoding="utf-8") as manifest:
-            manifest.write(version)
-            print(f"target: {args.target}", file=manifest)
-            print("portable", file=manifest)
-            for file in sorted([*sdk.glob("lib*.rlib"), *sdk.glob("packages/lib*.rlib")]):
-                with file.open("rb") as source:
-                    digest = hashlib.file_digest(source, "sha256").hexdigest()
-                print(f"{digest}  {file.relative_to(sdk).as_posix()}", file=manifest)
-        # Check all the way through linking before publishing the SDK. This
-        # also prepares the cross linker's runtime cache. Never run the output.
-        example = "word_count.exe" if "-windows-" in args.target else "word_count"
-        subprocess.run([sdk / ("rustv1" + SUFFIX), "build", ROOT / "examples/word_count.rv",
-                        "-o", Path(directory) / example], check=True)
+        shutil.copy2(ROOT / "LICENSE", sdk)
+        if many:
+            shutil.copy2(ROOT / "VERSION", sdk)
+        if use_zig:
+            wrapper = work / ("zig-adapter" + SUFFIX)
+            subprocess.run(["rustc", "--edition=2021", "bootstrap/zig.rs", "-o", wrapper],
+                           cwd=ROOT, check=True)
+        for target in targets:
+            pack = sdk / "targets" / target if many else sdk
+            pack.mkdir(parents=True, exist_ok=True)
+            env = base.copy()
+            if target in use_zig:
+                install_zig_wrappers(pack, target, env, wrapper)
+            install_libraries(pack, target, env, packages)
+            write_manifest(pack, target, version)
+        if args.embed_tools:
+            embed_tools(sdk, host, targets, use_zig)
+            base.pop("ZIG", None)
+            base.pop("ZIG_LIB_DIR", None)
+        # Check the same multi-target path used for application builds, but
+        # never execute a foreign output. This also prepares the linker cache.
+        subprocess.run([sdk / ("rustv1" + SUFFIX), "build", "--all-targets",
+                        "--out-dir", work / "smoke", ROOT / "examples/word_count.rv",
+                        "-o", "word_count"], env=base, check=True)
         sdk.rename(output)
-    print(f"Built {host} driver for {args.target} in {output}")
+    print(f"Built {host} driver for {', '.join(targets)} in {output}")
 
 
 if __name__ == "__main__":
