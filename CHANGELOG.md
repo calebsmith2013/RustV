@@ -13,6 +13,7 @@
 - [Play and inspect a Lantern game](docs/lantern-web.md#preview-a-game-while-you-edit) with `rustv play`. Saving sources or embedded assets reloads the game. View frame timing and sample pixel colors, then run `rustv package` to share one offline HTML file.
 - Repeat checks, builds, tests or runs after project edits with `rustv watch`. The watcher follows manifests, local dependencies and fixture changes.
 - Split a project into [local modules](docs/language.md#local-modules) with private helpers, `pub` declarations and per-file aliases. Native and browser programs resolve the same names. Existing files without a module keep the shared namespace.
+- Use [`rustv lsp --stdio`](docs/toolchain.md#editor-support) or the [VS Code extension](.vscode/extensions/rustv) for completions, hover, signature help, navigation, references, an outline, diagnostics, quick fixes and formatting. Unsaved project files are checked together. Build the extension with `make vsix`.
 
 ### Changed
 

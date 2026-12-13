@@ -7,6 +7,7 @@ COMPILER_SOURCES += bootstrap/testing.rs
 COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs web/preview.html
 COMPILER_SOURCES += bootstrap/modules.rs
+COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs)
 COMPILER_SOURCES += core/lantern_clock.rv core/lantern_rhythm.rv
 COMPILER_SOURCES += core/lantern_burst.rv core/lantern_sparks.rv
 COMPILER_SOURCES += core/lantern_terrain.rv core/editing.rv stdlib/modules/editing_types.rs
@@ -166,6 +167,10 @@ sdk: compiler build/sdk-deps.list
 bench: compiler
 	python3 tools/bench.py
 
+.PHONY: vsix
+vsix:
+	python3 tools/package_extension.py
+
 .PHONY: docs-toolchain docs lantern-starters check-docs check-docs-api
 docs-toolchain:
 	python3 tools/build_web_frontend.py --fetch
@@ -265,6 +270,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/lantern_api.rs
 	cmp build/resample.rs build/resample-stage2.rs
 	python3 tests/aliases.py
 	python3 tests/local_modules.py
+	python3 tests/lsp.py
 	python3 tests/import_paths.py
 	python3 tests/type_parser.py
 	python3 tests/signatures.py

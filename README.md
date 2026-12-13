@@ -142,13 +142,13 @@ Keep the SDK at its installation path while using the resulting executable. Mult
 
 To build the full SDK from this working tree, run `make sdk-linux-full` and extract it into a separate directory. See the [build prerequisites](docs/toolchain.md#multi-file-applications-and-the-linux-sdk).
 
-## Syntax highlighting in Visual Studio Code
+## Visual Studio Code and language servers
 
-1. In VS Code 1.89 or newer, choose **File → Open Folder…** and open the cloned RustV folder. Trust the workspace if prompted.
-2. Click **Install** when VS Code recommends **RustV Syntax**. If you dismissed the prompt, open **Extensions** in the sidebar, search for `@recommended`, and click **Install Workspace Extension** beside **RustV Syntax**.
-3. Open [examples/word_count.rv](examples/word_count.rv). The language indicator at the bottom right should read **RustV**, and your theme should color the keywords, types, strings, and comments.
+1. In VS Code 1.89 or newer open this repository and install **RustV Language Tools** from the recommended workspace extensions. The [extension](.vscode/extensions/rustv) runs directly from the checkout.
+2. For language tools, run `make compiler` and set `rustv.server.path` in user settings to the absolute path of `build/rustv1`. Run `make docs` for the full offline API catalog. A development SDK with `rustv` on PATH includes both. Syntax highlighting also works without a compiler, including with the stable 0.0.2 SDK.
+3. In a trusted workspace open [examples/modules/main.rv](examples/modules/main.rv), hover over `day.score`, press F12 to visit its declaration, or try **Format Document**. The editor checks unsaved changes. Use Quick Fix to accept a suggested name or import.
 
-The extension lives in the clone and needs no build step. To add or adjust a syntax rule, edit the [TextMate grammar](.vscode/extensions/rustv/syntaxes/rustv.tmLanguage.json), then run **Developer: Reload Window** from the Command Palette to see the change. [VS Code workspace extension guide](https://code.visualstudio.com/updates/v1_89#_local-workspace-extensions)
+Other editors can start [`rustv lsp --stdio`](docs/toolchain.md#editor-support) for `.rv` files. To build a standalone VSIX, install `@vscode/vsce`, run `make vsix` and choose **Install from VSIX** in VS Code.
 
 ## Build and run
 

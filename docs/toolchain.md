@@ -75,6 +75,16 @@ Run `rustv watch` to check the project and repeat after a change. Use `rustv wat
 
 The watcher follows source files, local dependencies, manifests, new sibling files and paths named by `embed_text` and `embed_bytes`. Watching tests also includes test files and literal fixture names. The default interval is 300 ms. Set `--interval` in milliseconds or use `--once` to run one pass and return the command status. Stop watching with Ctrl+C. For game development use [the live browser preview](lantern-web.md#preview-a-game-while-you-edit).
 
+### Editor support
+
+Start `rustv lsp --stdio` from an editor that supports the Language Server Protocol. Associate `.rv` files with the `rustv` language. The compiler reads local file URIs and UTF-16 positions. Open a project containing `main.rv`, `lib.rv` or `RustV.toml` to navigate between files. Standalone files work too.
+
+Type a dot after an imported name to see module members. Hover over a call for its signature and documentation. The SDK's offline manual supplies standard-library and Lantern completions and shows which calls work in the playground. Run `make docs` in a source checkout, or set `RUSTV_DOCS` to the directory containing the matching manual's `index.html`.
+
+Use **Go to Definition**, **Find All References** and the outline to explore functions, variables and local modules. The server checks unsaved buffers together, reports source errors and offers quick fixes for suggested spellings and missing standard imports. **Format Document** returns the same edits as `rustv fmt`.
+
+Background checks never run the application or an external Cargo build. Run `rustv check` explicitly for projects using `use rust`. In VS Code, **RustV Language Tools** starts the server in trusted workspaces. Set `rustv.server.path` to the absolute path of a development compiler if it isn't on PATH. Set `rustv.server.enabled` to false for highlighting alone.
+
 ## Application builds
 
 `make compiler` builds the Rust seed, the compiler components written in RustV, and the host's standard libraries. Cargo uses the workspace lockfile under `stdlib/`. The Linux build needs GNU Make 4.3+, Git, Python 3.11+, rustc and Cargo from the same toolchain, a C compiler, an archiver, pkg-config, libc, OpenSSL and ALSA development files.

@@ -1,0 +1,194 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Drive the real RustV language server through its stdio transport."""
+from pathlib import Path
+from queue import Queue
+from threading import Thread
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+driver = Path(sys.argv[1] if len(sys.argv) > 1 else root / "build/rustv").resolve()
+site = Path(os.environ.get("RUSTV_DOCS", driver.with_name("site")))
+catalog = site / "compiled/manual.js"
+
+
+def position(text, word, n=0):
+    prefix = text[:text.index(word) + n]
+    return dict(line=prefix.count("\n"), character=len(prefix.split("\n")[-1].encode("utf-16-le")) // 2)
+
+
+def exercise(folder):
+    main = folder / "main.rv"
+    day = folder / "day.rv"
+    night = folder / "night.rv"
+    uri = main.as_uri()
+    doc = dict(uri=uri)
+    ident = 0
+    src = """use local sunrise as day;
+use local sunset as night;
+use std seq as lists;
+
+fn main(){
+    let total=4;
+    print("🦊");print(int_text(day.score(total)));
+    print(int_text(night.score(2)));
+    print(int_text(lists.map([1,2],day.score)[0]));
+}
+"""
+    module = """module sunrise;
+
+// Count each delivery twice.
+pub fn score(int n) -> int {
+    return n * bonus();
+}
+
+fn bonus() -> int { return 2; }
+"""
+    main.write_text(src, encoding="utf-8")
+    day.write_text(module, encoding="utf-8")
+    night.write_text(module.replace("sunrise", "sunset"), encoding="utf-8")
+    (folder / "RustV.toml").write_text('[package]\nname = "editor"\n')
+    inbox = Queue()
+    pending = []
+    proc = subprocess.Popen([driver, "lsp", "--stdio"], cwd=folder, stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def reader():
+        while line := proc.stdout.readline():
+            assert line.startswith(b"Content-Length: "), line
+            size = int(line.split(b":")[1])
+            assert proc.stdout.readline() == b"\r\n"
+            inbox.put(json.loads(proc.stdout.read(size)))
+        inbox.put(None)
+
+    Thread(target=reader, daemon=True).start()
+
+    def packet(raw):
+        proc.stdin.write(f"Content-Type: application/vscode-jsonrpc; charset=utf-8\r\ncontent-length: {len(raw)}\r\n\r\n".encode() + raw)
+        proc.stdin.flush()
+
+    def send(method, params=None, **fields):
+        packet(json.dumps(dict(jsonrpc="2.0", method=method, params=params, **fields), ensure_ascii=False).encode())
+
+    def wait(predicate):
+        while True:
+            for i, row in enumerate(pending):
+                if predicate(row):
+                    return pending.pop(i)
+            row = inbox.get(timeout=25)
+            assert row, (proc.poll(), proc.stderr.read().decode())
+            assert row["jsonrpc"] == "2.0"
+            pending.append(row)
+
+    def ask(method, params=None, *, error=None):
+        nonlocal ident
+        ident += 1
+        key = ident if ident % 2 else f"🧪-{ident}"
+        send(method, params, id=key)
+        row = wait(lambda r: r.get("id") == key)
+        if error:
+            assert row["error"]["code"] == error, row
+            return
+        assert "result" in row, row
+        return row["result"]
+
+    def feature(name, word="", n=0, **other):
+        return ask("textDocument/" + name, dict(textDocument=doc, position=position(src, word, n), **other))
+
+    def diagnostics(version, target=uri):
+        return wait(lambda r: r.get("method") == "textDocument/publishDiagnostics" and
+                    r["params"]["uri"] == target and r["params"].get("version") == version)["params"]["diagnostics"]
+
+    def edit(version, text, **other):
+        send("textDocument/didChange", dict(textDocument=dict(uri=uri, version=version),
+                                           contentChanges=[dict(text=text, **other)]))
+
+    try:
+        packet(b"{")
+        assert wait(lambda r: r.get("id") is None)["error"]["code"] == -32700
+        ask("textDocument/hover", error=-32002)
+        caps = ask("initialize", dict(processId=os.getpid(), rootUri=folder.as_uri(), capabilities={}))["capabilities"]
+        assert caps["positionEncoding"] == "utf-16" and caps["documentFormattingProvider"]
+        send("initialized", {})
+        ask("unknown", error=-32601)
+        ask("textDocument/hover", dict(textDocument=dict(uri="file://remote/a.rv")), error=-32602)
+        send("textDocument/didOpen", dict(textDocument=dict(uri=uri, version=1, languageId="rustv", text=src)))
+        result = diagnostics(1)
+        assert not result, result
+        found = feature("definition", "day.score", 5)
+        assert found["uri"] == day.as_uri() and found["range"]["start"] == position(module, "score"), found
+        assert feature("definition", "night.score", 7)["uri"] == night.as_uri()
+        assert feature("definition", "score(total", 7)["range"]["start"] == position(src, "total")
+        assert feature("definition", "day.score", 1)["uri"] == day.as_uri()
+        hover = feature("hover", "day.score", 4)
+        assert "Count each delivery twice." in hover["contents"]["value"] and hover["range"]["start"] == position(src, "day.score", 4), hover
+        refs = feature("references", "day.score", 6, context=dict(includeDeclaration=False))
+        assert [r["range"]["start"] for r in refs] == [position(src, "day.score", 4), position(src, ",day.score", 5)], refs
+        assert len(feature("references", "day.score", 5, context=dict(includeDeclaration=True))) == 3
+        assert [c["label"] for c in feature("completion", "day.score", 4)] == ["score"]
+        assert any(c["label"] == "total" for c in feature("completion", "score(total", 7))
+        assert feature("signatureHelp", "score(total", 7)["signatures"][0]["parameters"] == [{"label": "int n"}]
+        assert [s["name"] for s in feature("documentSymbol")] == ["main"]
+        if catalog.exists():
+            entries = feature("completion", "lists.map", 6)
+            assert any(c["label"] == "map" and "list<U>" in c["detail"] for c in entries), entries[:3]
+            hover = feature("hover", "lists.map", 7)["contents"]["value"]
+            assert "seq.map" in hover and "Playground supported" in hover, hover
+            assert feature("signatureHelp", ",day.score", 1)["activeParameter"] == 1
+        formatted = feature("formatting", options=dict(tabSize=4, insertSpaces=True))[0]["newText"]
+        assert "let total = 4;" in formatted and "fn main() {" in formatted
+
+        # Invalid and then valid unsaved imports change another file's diagnostics.
+        changed = module.replace("fn score", "fn points")
+        send("textDocument/didOpen", dict(textDocument=dict(uri=day.as_uri(), version=1, text=changed)))
+        assert diagnostics(1, day.as_uri()) == []
+        errors = diagnostics(1)
+        assert errors and "score" in errors[0]["message"], errors
+        assert [c["label"] for c in feature("completion", "day.score", 4)] == ["points"]
+        send("textDocument/didClose", dict(textDocument=dict(uri=day.as_uri())))
+        assert diagnostics(None, day.as_uri()) == [] and diagnostics(1) == []
+        edit(2, 'fn broken() { "')
+        edit(3, src.replace("day.score(total)", "day.score(false)"))
+        edit(2, "invalid")  # Out-of-order changes must not overwrite newer text.
+        errors = diagnostics(3)
+        assert len(errors) == 1 and "expected " in errors[0]["message"] and "bool" in errors[0]["message"], errors
+        assert errors[0]["range"]["start"] == position(src, "day.score(total)", 10), errors
+        edit(4, "total", range=dict(start=position(src, "day.score(total)", 10), end=position(src, "day.score(total)", 15)))
+        assert diagnostics(4) == []
+        edit(5, src.replace("night.score", "night.bonus"))
+        errors = diagnostics(5)
+        assert "private" in errors[0]["message"] and "sunset.bonus" in errors[0]["message"], errors
+        edit(6, formatted)
+        assert diagnostics(6) == [] and feature("formatting") == []
+        edit(7, src.replace("score(total)", "score(totla)"))
+        errors = diagnostics(7)
+        fixes = feature("codeAction", context=dict(diagnostics=errors))
+        assert len(fixes) == 1 and fixes[0]["edit"]["changes"][uri][0] == dict(
+            range=errors[0]["range"], newText="total"), (errors, fixes)
+        edit(8, "module example;\nfn run() { let n = seq.count([2]); }")
+        errors = diagnostics(8)
+        fixes = feature("codeAction", context=dict(diagnostics=errors))
+        assert len(fixes) == 1, (errors, fixes)
+        fix = fixes[0]["edit"]["changes"][uri][0]
+        assert fix["range"]["start"] == dict(line=0, character=15) and fix["newText"] == "\nuse std seq;", fix
+        assert feature("codeAction", context=dict(diagnostics=[dict(errors[0], source="other")])) == []
+        send("textDocument/didClose", dict(textDocument=doc))
+        assert diagnostics(None) == []
+        assert main.read_text(encoding="utf-8") == src and day.read_text() == module
+        assert not (folder / ".rustv").exists()
+        assert ask("shutdown") is None
+        send("exit")
+        assert proc.wait(timeout=10) == 0, proc.stderr.read().decode()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+
+
+with tempfile.TemporaryDirectory(prefix="RustV editor # 🌙 ") as tmp:
+    exercise(Path(tmp).resolve())
+print("LSP framing, symbols, UTF-16 navigation, unsaved multi-file diagnostics and formatting passed",
+      "with the offline API catalog" if catalog.exists() else "without the optional manual")

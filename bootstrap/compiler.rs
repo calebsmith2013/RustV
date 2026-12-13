@@ -15,6 +15,8 @@ mod workspace;
 #[cfg(not(target_arch = "wasm32"))]
 mod format;
 #[cfg(not(target_arch = "wasm32"))]
+mod lsp;
+#[cfg(not(target_arch = "wasm32"))]
 mod testing;
 #[cfg(not(target_arch = "wasm32"))]
 mod sdk;
@@ -601,6 +603,14 @@ fn run() -> Result<()> {
 }
 
 fn run_args(args: Vec<std::ffi::OsString>, harness: Option<String>) -> Result<()> {
+    run_compiler(args, harness, None)
+}
+
+fn run_compiler(
+    args: Vec<std::ffi::OsString>,
+    harness: Option<String>,
+    buffers: Option<&std::collections::BTreeMap<std::path::PathBuf, String>>,
+) -> Result<()> {
     #[cfg(portable_sdk)]
     let (args, options) = targets::Options::parse(args)?;
     #[cfg(portable_sdk)]
@@ -615,7 +625,7 @@ fn run_args(args: Vec<std::ffi::OsString>, harness: Option<String>) -> Result<()
         #[cfg(not(portable_sdk))]
         launch::help();
         println!("\nWatch and share\n  rustv watch [check | build | test | run] [PROJECT] [--lib] [--interval MS]\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]");
-        println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path]");
+        println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path]");
         println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--bench [--iterations N]]\n  rustv check [--lib] [PROJECT]\n  rustv build [-O] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
     }
@@ -637,6 +647,7 @@ fn run_args(args: Vec<std::ffi::OsString>, harness: Option<String>) -> Result<()
     }
     #[cfg(not(target_arch = "wasm32"))]
     match args.first().and_then(|s| s.to_str()) {
+        Some("lsp") => return lsp::run(&args[1..]),
         Some("doctor") => return sdk::doctor(&args[1..]),
         Some("docs") => return sdk::docs(&args[1..]),
         Some("update") => return update::run(&args[1..]),
@@ -727,7 +738,8 @@ fn run_args(args: Vec<std::ffi::OsString>, harness: Option<String>) -> Result<()
         None
     };
     let application = checking || args.first().is_some_and(|arg| arg == "build");
-    let (mut optimize, mut sdk_only) = (false, false);
+    // Editor snapshots never execute a project's Cargo scripts.
+    let (mut optimize, mut sdk_only) = (false, buffers.is_some());
     if args.first().is_some_and(|arg| arg == "build") {
         while let Some(flag) = args.get(1).and_then(|arg| arg.to_str()) {
             match flag {
@@ -802,6 +814,10 @@ fn run_args(args: Vec<std::ffi::OsString>, harness: Option<String>) -> Result<()
         // Portable builds check the resolved output in each target directory.
         if !cfg!(portable_sdk) || !application {
             check_output(file, output)?;
+        }
+        if let Some(buffers) = buffers {
+            return buffers.get(file).map(|s| (file, s.clone()))
+                .ok_or_else(|| format!("missing editor buffer for {}", file.display()));
         }
         read_source(file, application).map(|source| (file, source))
     }).collect::<Result<_>>()?;

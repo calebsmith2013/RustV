@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{
+    catalog::Catalog,
+    index::{Document, Index, Key},
+    protocol::{quote, Position},
+    Result, Value, STANDARD_MODULES,
+};
+use std::collections::BTreeMap;
+
+fn array(rows: impl Iterator<Item = String>) -> String {
+    format!("[{}]", rows.collect::<Vec<_>>().join(","))
+}
+
+fn completion(list: &mut BTreeMap<String, String>, name: &str, kind: u8, detail: &str, docs: &str) {
+    list.insert(
+        name.to_owned(),
+        format!(
+            "{{\"label\":{},\"kind\":{kind},\"detail\":{},\"documentation\":{}}}",
+            quote(name),
+            quote(detail),
+            quote(docs)
+        ),
+    );
+}
+
+fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> String {
+    let source = &doc.text[..offset];
+    let prefix = source
+        .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .next()
+        .unwrap_or("");
+    let before = &source[..source.len() - prefix.len()];
+    let line = before.rsplit(['\n', ';']).next().unwrap_or("").trim();
+    let mut list = BTreeMap::new();
+    if line == "use std" {
+        for (name, _) in STANDARD_MODULES {
+            completion(&mut list, name, 9, "Standard module", "");
+        }
+    } else if line == "use local" {
+        for file in index.files.values().filter(|d| !d.namespace.is_empty()) {
+            completion(&mut list, &file.namespace, 9, "Local module", "");
+        }
+    } else if let Some(left) = before.trim_end().strip_suffix('.') {
+        let alias = left
+            .trim_end()
+            .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .next()
+            .unwrap_or("");
+        if let Some((local, module)) = doc.imports.get(alias) {
+            if *local {
+                for file in index.files.values().filter(|d| &d.namespace == module) {
+                    for d in &file.definitions {
+                        if matches!(d.key, Key::Item(..)) && (d.public || &doc.namespace == module)
+                        {
+                            completion(
+                                &mut list,
+                                &d.name,
+                                completion_kind(d.kind),
+                                &d.detail,
+                                &d.docs,
+                            );
+                        }
+                    }
+                }
+            } else {
+                let path = format!("{module}.");
+                for (key, item) in api
+                    .range(path.clone()..)
+                    .take_while(|(key, _)| key.starts_with(&path))
+                {
+                    let name = &key[path.len()..];
+                    completion(&mut list, name, 3, &item.signature, &item.summary);
+                }
+            }
+        }
+    } else {
+        for (name, _) in &doc.imports {
+            completion(&mut list, name, 9, "Imported module", "");
+        }
+        for (key, item) in api.iter().filter(|(k, _)| !k.contains('.')) {
+            completion(&mut list, key, 3, &item.signature, &item.summary);
+        }
+        for name in [
+            "fn", "const", "let", "mut", "copy", "eq", "struct", "enum", "use", "std", "local",
+            "module", "pub", "for", "while", "if", "else", "in", "match", "return", "continue",
+            "break", "spawn", "true", "false",
+        ] {
+            completion(&mut list, name, 14, "RustV keyword", "");
+        }
+        for name in [
+            "int", "i64", "f32", "f64", "text", "bool", "path", "bytes", "unit", "list", "map",
+            "set", "result", "option",
+        ] {
+            completion(&mut list, name, 25, "RustV type", "");
+        }
+        let i = doc.starts.partition_point(|&n| n < offset);
+        for file in index
+            .files
+            .values()
+            .filter(|d| d.namespace == doc.namespace || d.namespace.is_empty())
+        {
+            for d in &file.definitions {
+                if matches!(d.key, Key::Item(..)) {
+                    completion(
+                        &mut list,
+                        &d.name,
+                        completion_kind(d.kind),
+                        &d.detail,
+                        &d.docs,
+                    );
+                }
+            }
+        }
+        for d in &doc.definitions {
+            if d.kind == 13 && d.index <= i && i <= d.limit {
+                completion(&mut list, &d.name, 6, &d.detail, &d.docs);
+            }
+        }
+    }
+    array(
+        list.into_iter()
+            .filter(|(s, _)| s.starts_with(prefix))
+            .map(|(_, v)| v),
+    )
+}
+
+fn completion_kind(symbol: u8) -> u8 {
+    match symbol {
+        12 => 3,
+        23 => 22,
+        10 => 13,
+        14 => 21,
+        2 => 9,
+        _ => 6,
+    }
+}
+
+fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> String {
+    let mut depth = 0usize;
+    let mut arg = 0;
+    let end = doc.starts.partition_point(|&o| o < offset);
+    for i in (0..end).rev() {
+        match doc.word(i) {
+            "]" | "}" | ")" => depth += 1,
+            "[" | "{" | "(" if depth != 0 => depth -= 1,
+            "," if depth == 0 => arg += 1,
+            ";" | "{" if depth == 0 => break,
+            "(" if depth == 0 && i > 0 => {
+                let Some(key) = index.resolve(doc, i - 1) else {
+                    break;
+                };
+                let (label, params, docs) = if let Some((_, d)) = index.find(&key) {
+                    (&d.detail, &d.params, &d.docs)
+                } else if let Key::Api(name) = key {
+                    let Some(item) = api.get(&name) else { break };
+                    (&item.signature, &item.params, &item.summary)
+                } else {
+                    break;
+                };
+                let items = array(params.iter().map(|p| format!("{{\"label\":{}}}", quote(p))));
+                let active = arg.min(params.len().saturating_sub(1));
+                return format!("{{\"activeSignature\":0,\"activeParameter\":{active},\"signatures\":[{{\"label\":{},\"documentation\":{},\"parameters\":{items}}}]}}",quote(label),quote(docs));
+            }
+            _ => (),
+        }
+    }
+    "null".into()
+}
+
+fn reference_matches(index: &Index, doc: &Document, key: &Key, declare: bool) -> Vec<String> {
+    let mut found = vec![];
+    let spelling = match key {
+        Key::Item(_, name) => Some(name.as_str()),
+        Key::Api(name) => name.rsplit('.').next(),
+        Key::Binding(uri, i) if uri == &doc.uri => Some(doc.word(*i)),
+        Key::Binding(..) => return found,
+        Key::Module(_) => None,
+    };
+    for i in 0..doc.names.len() {
+        if spelling.is_some_and(|s| s != doc.word(i)) {
+            continue;
+        }
+        if !declare && doc.definitions.iter().any(|d| d.index == i) {
+            continue;
+        }
+        if index.resolve(doc, i).as_ref() == Some(key) {
+            found.push(doc.location(i));
+        }
+    }
+    found
+}
+
+// Only offer edits for a compiler hint that still matches the exact token.
+// Keep the user's module alias when correcting a qualified operation.
+fn quick_fix(doc: &Document, d: &Value) -> Option<String> {
+    let string = |key| d.field(key).ok()?.text().ok();
+    if string("source")? != "RustV" {
+        return None;
+    }
+    let range = d.field("range").ok()?;
+    let byte = |key| {
+        Some(
+            doc.lines
+                .offset(&doc.text, Position::read(range.field(key).ok()?).ok()?),
+        )
+    };
+    let start = byte("start")?;
+    let end = byte("end")?;
+    let i = doc.token(start)?;
+    if start != doc.offset(i) || end != doc.end(i) {
+        return None;
+    }
+    let old = doc.word(i);
+    let mut lines = string("message")?.lines();
+    if !lines
+        .next()?
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .any(|s| s == old)
+    {
+        return None;
+    }
+    let (title, range, text) = lines.find_map(|line| {
+        if let Some(hint) = line
+            .strip_prefix("did you mean `")
+            .and_then(|s| s.strip_suffix("`?"))
+        {
+            let name = hint.rsplit('.').next()?;
+            if name == old
+                || name.is_empty()
+                || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                return None;
+            }
+            return Some((
+                format!("Replace {old} with {name}"),
+                doc.range(i),
+                name.to_owned(),
+            ));
+        }
+        if line == format!("add `use std {old};` at the top of this file")
+            && STANDARD_MODULES.iter().any(|(m, _)| *m == old)
+            && !doc.imports.contains_key(old)
+        {
+            let (at, insert) = if doc.namespace.is_empty() {
+                (0, format!("use std {old};\n"))
+            } else if doc.word(2) == ";" {
+                (doc.end(2), format!("\nuse std {old};"))
+            } else {
+                return None;
+            };
+            return Some((
+                format!("Import std {old}"),
+                doc.lines.range(&doc.text, at, at),
+                insert,
+            ));
+        }
+        None
+    })?;
+    let edit = format!(r#"{{"range":{range},"newText":{}}}"#, quote(&text));
+    let changes = format!(r#"{{{}:[{edit}]}}"#, quote(&doc.uri));
+    Some(format!(
+        r#"{{"title":{},"kind":"quickfix","isPreferred":true,"edit":{{"changes":{changes}}}}}"#,
+        quote(&title)
+    ))
+}
+
+pub(super) fn request(
+    method: &str,
+    params: &Value,
+    doc: &Document,
+    index: &Index,
+    api: &Catalog,
+) -> Result<String> {
+    if method == "textDocument/codeAction" {
+        let diagnostics = params.field("context")?.field("diagnostics")?.list()?;
+        return Ok(array(diagnostics.iter().filter_map(|d| quick_fix(doc, d))));
+    }
+    if method == "textDocument/formatting" {
+        let after = super::super::format::format(&doc.text)?;
+        if after == doc.text {
+            return Ok("[]".into());
+        }
+        return Ok(format!(
+            "[{{\"range\":{},\"newText\":{}}}]",
+            doc.lines.range(&doc.text, 0, doc.text.len()),
+            quote(&after)
+        ));
+    }
+    if method == "textDocument/documentSymbol" {
+        let mut symbols = doc
+            .definitions
+            .iter()
+            .filter(|s| s.kind != 13)
+            .collect::<Vec<_>>();
+        symbols.sort_by_key(|s| s.index);
+        return Ok(array(symbols.into_iter().map(|d|{
+            let range=doc.range(d.index);
+            format!("{{\"name\":{},\"kind\":{},\"detail\":{},\"range\":{range},\"selectionRange\":{range}}}",quote(&d.name),d.kind,quote(&d.detail))
+        })));
+    }
+    let offset = doc
+        .lines
+        .offset(&doc.text, Position::read(params.field("position")?)?);
+    if method == "textDocument/completion" {
+        return Ok(complete(doc, index, api, offset));
+    }
+    if method == "textDocument/signatureHelp" {
+        return Ok(signature(doc, index, api, offset));
+    }
+    let Some(i) = doc.token(offset) else {
+        return Ok("null".into());
+    };
+    let Some(key) = index.resolve(doc, i) else {
+        return Ok("null".into());
+    };
+    let definition = index.find(&key);
+    match method {
+        "textDocument/definition" => {
+            Ok(definition.map_or("null".into(), |(file, d)| file.location(d.index)))
+        }
+        "textDocument/references" => {
+            let declare = matches!(
+                params
+                    .field("context")
+                    .and_then(|c| c.field("includeDeclaration")),
+                Ok(Value::Bool(true))
+            );
+            Ok(array(
+                index
+                    .files
+                    .values()
+                    .flat_map(|d| reference_matches(index, d, &key, declare)),
+            ))
+        }
+        "textDocument/hover" => {
+            let text = if let Some((_, d)) = definition {
+                if d.docs.is_empty() {
+                    d.detail.clone()
+                } else {
+                    format!("{}\n\n{}", d.detail, d.docs)
+                }
+            } else if let Key::Api(name) = key {
+                let Some(item) = api.get(&name) else {
+                    return Ok("null".into());
+                };
+                let target = if item.browser {
+                    "Playground supported"
+                } else {
+                    "Outside the playground"
+                };
+                format!("{}\n\n{}\n\n{target}", item.signature, item.summary)
+            } else {
+                return Ok("null".into());
+            };
+            Ok(format!(
+                "{{\"range\":{},\"contents\":{{\"kind\":\"plaintext\",\"value\":{}}}}}",
+                doc.range(i),
+                quote(&text)
+            ))
+        }
+        _ => Err("unsupported language feature".into()),
+    }
+}

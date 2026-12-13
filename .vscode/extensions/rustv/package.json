@@ -1,13 +1,42 @@
 {
   "name": "rustv",
-  "displayName": "RustV Syntax",
-  "description": "Syntax highlighting for RustV source files.",
+  "displayName": "RustV Language Tools",
+  "description": "RustV syntax, completions, signature help, navigation, diagnostics, quick fixes and formatting for RustV and Lantern projects.",
   "publisher": "rustv",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "repository": {"type": "git", "url": "https://github.com/ktheindifferent/RustV.git", "directory": ".vscode/extensions/rustv"},
+  "homepage": "https://github.com/ktheindifferent/RustV",
+  "bugs": {"url": "https://github.com/ktheindifferent/RustV/issues"},
+  "keywords": ["RustV", "Lantern", "rv", "language server"],
   "license": "GPL-3.0-only",
   "engines": { "vscode": "^1.89.0" },
-  "categories": ["Programming Languages"],
+  "categories": ["Programming Languages", "Formatters"],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {"supported": "limited", "description": "Only syntax highlighting is available until you trust this workspace."},
+    "virtualWorkspaces": {"supported": false}
+  },
   "contributes": {
+    "commands": [
+      {"command": "rustv.restart", "category": "RustV", "title": "Restart Language Server"}
+    ],
+    "configuration": {
+      "title": "RustV",
+      "properties": {
+        "rustv.server.path": {
+          "type": "string",
+          "default": "rustv",
+          "scope": "machine",
+          "description": "Absolute path to a RustV compiler with the lsp command, or rustv to use PATH."
+        },
+        "rustv.server.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "Start the RustV language server in trusted workspaces."
+        }
+      }
+    },
     "languages": [
       {
         "id": "rustv",
