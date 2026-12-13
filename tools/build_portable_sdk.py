@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,14 +47,25 @@ def cargo_events(manifest, directory, env, *options):
         yield json.loads(line)
 
 
-def install_libraries(sdk, target, env):
+def portable_packages():
+    for path in (ROOT / "stdlib/packages").glob("*/Cargo.toml"):
+        with path.open("rb") as manifest:
+            package = tomllib.load(manifest)["package"]
+        if package.get("metadata", {}).get("rustv", {}).get("portable") is True:
+            yield package["name"]
+
+
+def install_libraries(sdk, target, env, packages):
     directory = BUILD / "portable-target"
     deps = sdk / "stdlib-deps"
     deps.mkdir()
+    if packages:
+        (sdk / "packages").mkdir()
+    selected = [arg for name in sorted(packages) for arg in ("-p", name)]
     # Cargo reports host build dependencies alongside the target's libraries.
     # Only proc macros run on the host when compiling applications.
     for event in cargo_events("stdlib/Cargo.toml", directory, env, "-p", "rustv_modules",
-                              "--no-default-features", "--target", target):
+                              *selected, "--no-default-features", "--target", target):
         if event["reason"] == "build-script-executed" and "-windows-" in target:
             # windows-targets exposes versioned import libraries through
             # rustc-link-search. They are not bundled inside its rlibs.
@@ -68,7 +80,12 @@ def install_libraries(sdk, target, env):
         name = event["target"]["name"]
         for file in map(Path, event["filenames"]):
             if file.suffix == ".rlib" and file.is_relative_to(directory / target):
-                dest = sdk / f"lib{name}.rlib" if name in LIBRARIES else deps / file.name
+                if name in LIBRARIES:
+                    dest = sdk / f"lib{name}.rlib"
+                elif name in packages:
+                    dest = sdk / "packages" / f"lib{name}.rlib"
+                else:
+                    dest = deps / file.name
             elif "proc-macro" in event["target"]["kind"] and file.suffix in {".dll", ".so", ".dylib"}:
                 dest = deps / file.name
             else:
@@ -77,6 +94,9 @@ def install_libraries(sdk, target, env):
     for name in LIBRARIES:
         if not (sdk / f"lib{name}.rlib").is_file():
             raise RuntimeError(f"missing {name} for {target}")
+    for name in packages:
+        if not (sdk / "packages" / f"lib{name}.rlib").is_file():
+            raise RuntimeError(f"missing SDK package {name} for {target}")
 
 
 def install_importer(sdk, host):
@@ -90,10 +110,15 @@ def install_importer(sdk, host):
 
 
 def install_zig_wrappers(sdk, target, env):
+    # cc-rs tracks CC and AR. Unique staging directories would otherwise
+    # invalidate cached native libraries on every SDK build.
+    generated = BUILD / "portable-generated" / target
     for tool in ("cc", "ar"):
-        wrapper = sdk / f"{target}-{tool}"
+        wrapper = generated / f"{target}-{tool}"
         shutil.copy2(ROOT / "tools/zig_linux.py", wrapper)
         wrapper.chmod(0o755)
+        if tool == "cc":
+            shutil.copy2(wrapper, sdk)
         env[tool.upper() + "_" + target.replace("-", "_")] = str(wrapper)
 
 
@@ -102,10 +127,16 @@ def main():
     host = next(line.split()[1] for line in version.splitlines() if line.startswith("host: "))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", default=host, help="Rust target triple, defaults to the host")
+    parser.add_argument("--package", action="append", metavar="NAME", default=[],
+                        help="include a portable workspace SDK package")
     parser.add_argument("--zig", action="store_true",
                         help="use Zig for GNU/Linux x86-64 or ARM64 targets on Unix hosts")
     parser.add_argument("--output", type=Path, help="new directory, defaults to build/portable/TARGET")
     args = parser.parse_args()
+    packages = set(args.package)
+    unknown = packages.difference(portable_packages())
+    if unknown:
+        parser.error("unavailable portable SDK package(s): " + ", ".join(sorted(unknown)))
     targets = subprocess.check_output(["rustc", "--print", "target-list"], text=True).splitlines()
     if args.target not in targets:
         parser.error(f"unknown Rust target {args.target!r}")
@@ -124,7 +155,7 @@ def main():
         env = build_drivers(sdk, args.target)
         if args.zig:
             install_zig_wrappers(sdk, args.target, env)
-        install_libraries(sdk, args.target, env)
+        install_libraries(sdk, args.target, env, packages)
         install_importer(sdk, host)
         for item in ("VERSION", "LICENSE"):
             shutil.copy2(ROOT / item, sdk)
@@ -132,10 +163,10 @@ def main():
             manifest.write(version)
             print(f"target: {args.target}", file=manifest)
             print("portable", file=manifest)
-            for file in sorted(sdk.glob("lib*.rlib")):
+            for file in sorted([*sdk.glob("lib*.rlib"), *sdk.glob("packages/lib*.rlib")]):
                 with file.open("rb") as source:
                     digest = hashlib.file_digest(source, "sha256").hexdigest()
-                print(f"{digest}  {file.name}", file=manifest)
+                print(f"{digest}  {file.relative_to(sdk).as_posix()}", file=manifest)
         # Check all the way through linking before publishing the SDK. This
         # also prepares the cross linker's runtime cache. Never run the output.
         example = "word_count.exe" if "-windows-" in args.target else "word_count"

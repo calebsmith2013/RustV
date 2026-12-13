@@ -24,7 +24,16 @@ and links a sample without running it. The directory appears only after
 the link succeeds. The builder refuses to overwrite an existing SDK.
 By default it writes to `build/portable/TARGET`. Move the directory as a
 unit. Rebuild it after changing Rust versions. Inspect `sdk.version` for
-the toolchain, host, target and hashes of the two top-level libraries.
+the toolchain, host, target and hashes of the top-level libraries and
+selected packages.
+
+To include a precompiled package, repeat `--package NAME` for each
+selection. The builder accepts only workspace packages under
+`stdlib/packages` marked `portable = true` in `[package.metadata.rustv]`.
+The package and library must share the same Rust identifier. Cargo resolves
+the selected packages with the standard modules so that exported types
+use the same dependency versions. Applications import them with
+`use sdk NAME;`. No package is selected by default.
 
 ## Use another target
 
@@ -70,7 +79,7 @@ still apply. Compressed JSON snapshots and `encoding.open_aes256_gcm`
 require the full profile.
 
 Use the [full toolchain](toolchain.md) for Lantern, Cargo imports,
-packaged extensions, archive, playback, desktop, document, Git, HTTP,
+Gitbox storage, archive, playback, desktop, document, Git, HTTP,
 LFS, Parquet, process, service, syntax and vault APIs. The portable
 profile omits the bundled compiler backend and shared runtime image.
 It leaves the default workspace features and Linux packaging intact.
