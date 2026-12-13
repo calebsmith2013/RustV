@@ -56,8 +56,10 @@ def exercise(sdk):
                 subprocess.run([driver, "web", "--playground", project, "-o", html],
                                cwd=work, check=True, timeout=120)
                 assert html.is_file() and html.stat().st_size > 100_000
-            if (sdk / "packages/libhost_metrics.rlib").exists():
-                subprocess.run([driver, "build", "--sdk-only", ROOT / "tests/host_metrics.rv",
+            for package in ("host_metrics", "gzip"):
+                if not (sdk / f"packages/lib{package}.rlib").exists():
+                    continue
+                subprocess.run([driver, "build", "--sdk-only", ROOT / f"tests/{package}.rv",
                                 "-o", program], cwd=work, check=True, timeout=120)
                 check_target(program, target)
                 if host == target:

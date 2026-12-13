@@ -118,7 +118,7 @@ build/sdl_slices.rs: $(SDL_KERNELS) $(SDL_SUPPORT) build/rustv0
 	build/rustv0 emit-sync --slices $(SDL_KERNELS) -o $@
 
 SDK_PACKAGES := build/packages/libgitbox_storage.rlib build/packages/gitbox_storage.sha256 build/packages/libsqlite.rlib \
-	build/packages/liblocal_http.rlib build/packages/libhost_metrics.rlib
+	build/packages/liblocal_http.rlib build/packages/libhost_metrics.rlib build/packages/libgzip.rlib
 HOST_MANIFEST := build/packages/host-libraries.txt
 HOST_RLIBS = $(addprefix build/stdlib-deps/,$(filter %.rlib,$(file <$(HOST_MANIFEST))))
 GITBOX_STORAGE_MODULES := research binary checkouts
@@ -378,6 +378,8 @@ check-standard: compiler build/rustv0 build/rustv2
 	@set -e; for stage in 0 1 2; do \
 		build/rustv$$stage build --sdk-only tests/host_metrics.rv -o build/test-host-metrics; \
 		build/test-host-metrics; \
+		build/rustv$$stage build --sdk-only tests/gzip.rv -o build/test-gzip; \
+		build/test-gzip; \
 	done
 	python3 tests/sdk_cli.py
 	python3 tests/checksums.py

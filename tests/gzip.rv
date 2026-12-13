@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk gzip;
+use std bytes;
+use std encoding;
+use std text;
+
+fn main() -> result<unit> {
+    let message = bytes.concat(hex"00ff", encoding.bytes(text.repeat("Snow 雪", 8192)));
+    let data = await_rust(gzip.compress(message, 6))?;
+    if await_rust(gzip.compress(message, 6))? != data { return err("gzip is not repeatable"); }
+    let n = bytes.len(message);
+    if await_rust(gzip.decompress(data, n))? != message { return err("binary round trip"); }
+    if let ok(too_big) = await_rust(gzip.decompress(data, n - 1)) { return err("size limit"); }
+    let pair = bytes.concat(data, data);
+    if await_rust(gzip.decompress(pair, 2 * n))? != bytes.concat(message, message) {
+        return err("concatenated members");
+    }
+    if let ok(split) = await_rust(gzip.decompress(pair, n)) { return err("per-file limit"); }
+    if let ok(invalid) = await_rust(gzip.decompress(hex"1f8b", 100)) { return err("truncated"); }
+    if let ok(invalid) = await_rust(gzip.compress(b"hi", 10)) { return err("level"); }
+    let empty = await_rust(gzip.compress(b"", 0))?;
+    if await_rust(gzip.decompress(empty, 0))? != b"" { return err("empty"); }
+    return ok(());
+}
