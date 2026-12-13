@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk host_metrics;
+use std time;
+
+fn check() -> result<unit> {
+    let memory = option_ok_or(host_metrics.memory(), "no physical memory reading")?;
+    if memory.total == 0 || memory.available > memory.total { return err("invalid bytes"); }
+    if let some(free) = memory.swap_available {
+        if free > option_ok_or(memory.swap_total, "missing swap size")? { return err("invalid swap"); }
+    }
+    let count = option_ok_or(host_metrics.logical_processors(), "missing CPU count")?;
+    if count == 0 || option_unwrap_or(host_metrics.parallelism(), 0) == 0 {
+        return err("invalid CPU counts");
+    }
+    let uptime = option_ok_or(host_metrics.uptime(), "missing uptime")?;
+    let before = host_metrics.cpu();
+    time.sleep(100);
+    if let some(ticks) = before {
+        let after = option_ok_or(host_metrics.cpu(), "lost CPU counters")?;
+        if ticks.idle > ticks.total || after.idle > after.total || after.total < ticks.total {
+            return err("invalid CPU ticks");
+        }
+    }
+    if let some(load) = host_metrics.load() {
+        if load.one < 0.0f64 || load.five < 0.0f64 || load.fifteen < 0.0f64 {
+            return err("invalid load");
+        }
+    }
+    return ok(());
+}
+
+fn main() -> int {
+    match check() {
+        ok(done) { return 0; }
+        err(reason) { stderr(reason); return 1; }
+    }
+}

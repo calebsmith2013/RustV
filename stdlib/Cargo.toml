@@ -1,5 +1,8 @@
 [workspace]
-members = ["modules", "audio", "parquet", "packages/gitbox_storage", "packages/sqlite", "packages/local_http"]
+members = [
+    "modules", "audio", "parquet", "packages/gitbox_storage",
+    "packages/sqlite", "packages/local_http", "packages/host_metrics",
+]
 resolver = "2"
 
 [package]
