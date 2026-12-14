@@ -82,6 +82,7 @@ fn valid_triple(s: &str) -> bool {
 #[derive(Default)]
 pub struct Options {
     pub(super) programs: Option<PathBuf>,
+    selected: BTreeSet<String>,
     pub(super) incremental: Option<PathBuf>,
     destinations: Option<std::sync::Arc<[PathBuf]>>,
     pub(super) rust_host: Option<PathBuf>,
@@ -119,6 +120,12 @@ impl Options {
                 _ if list => return Err(USAGE.into()),
                 Some("--programs") if options.programs.is_none() => {
                     options.programs = Some(value()?.into());
+                }
+                Some("--program") => {
+                    let name = value()?.into_string().map_err(|_| "invalid program name")?;
+                    if !options.selected.insert(name.clone()) {
+                        return Err(format!("duplicate program selection {name:?}"));
+                    }
                 }
                 Some("--rust-host") if options.rust_host.is_none() => {
                     options.rust_host = Some(value()?.into());
@@ -159,6 +166,9 @@ impl Options {
                     break;
                 }
             }
+        }
+        if !options.selected.is_empty() && options.programs.is_none() {
+            return Err(format!("--program requires --programs FILE.toml\n{}", programs::USAGE));
         }
         if options.programs.is_some()
             && (options.dir.is_none()

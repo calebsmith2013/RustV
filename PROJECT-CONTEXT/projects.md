@@ -49,9 +49,16 @@ programs and pass per-program options without changing process variables.
 Limit total simultaneous links with one job budget. Protect existing
 destinations against source and embedded asset aliases across entries
 even though the linker writes into private staging directories.
-Preflight named libraries on every target. A Rust host can reuse backend
+For `--program NAME` selections, keep validation of every manifest entry,
+including paths. Resolve named libraries only for the selected programs
+on each requested target. Retain manifest order. For existing destinations,
+`protect_omitted` checks unselected source and host paths and uses the
+same literal asset lookup as watch mode. This avoids compiling skipped
+programs or requiring their packages. A Rust host can reuse backend
 intermediates but never a complete output from a source link cache.
-Run `python3 tests/portable_programs.py KIT` on one or several packs.
+Run `python3 tests/portable_programs.py KIT` on one or several packs. It
+checks partial and complete builds with both drivers, missing libraries,
+alias handling and failures before publication.
 
 ### Discovery
 

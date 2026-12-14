@@ -40,6 +40,20 @@ pub(super) fn relative(literal: &str) -> Result<&str> {
     Ok(name)
 }
 
+/// Match a literal embed call without resolving its contents. Watch mode and
+/// partial manifest builds need paths even for sources they are not compiling.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn embedded_path(call: &[String]) -> Option<&str> {
+    match call {
+        [name, open, file]
+            if matches!(name.as_str(), "embed_text" | "embed_bytes") && open == "(" =>
+        {
+            relative(file).ok()
+        }
+        _ => None,
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn read(source: &Path, name: &str, available: usize) -> Result<(PathBuf, Vec<u8>)> {
     use std::io::Read as _;
@@ -145,7 +159,9 @@ impl Assets {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn attachments(&self) -> impl ExactSizeIterator<Item = (&Path, &str, &[u8])> {
-        self.files.iter().map(|f| (f.source.as_path(), f.name.as_str(), f.data.as_slice()))
+        self.files
+            .iter()
+            .map(|f| (f.source.as_path(), f.name.as_str(), f.data.as_slice()))
     }
 
     // Self-contained emitted modules can move away from their project.

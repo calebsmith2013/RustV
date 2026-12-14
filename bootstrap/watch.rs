@@ -52,12 +52,8 @@ impl Watch {
                 if text.contains("embed_") || tests && text.contains("fixture") {
                     if let Ok(words) = tokens(&text, &mut vec![]) {
                         for call in words.windows(3) {
-                            if matches!(call[0].as_str(), "embed_text" | "embed_bytes")
-                                && call[1] == "("
-                            {
-                                if let Ok(relative) = assets::relative(&call[2]) {
-                                    watch.files.insert(path.with_file_name(relative));
-                                }
+                            if let Some(relative) = assets::embedded_path(call) {
+                                watch.files.insert(path.with_file_name(relative));
                             } else if tests
                                 && matches!(call[0].as_str(), "fixture" | "fixture_bytes")
                                 && call[1] == "("

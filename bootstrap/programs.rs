@@ -3,8 +3,9 @@
 //! Keep compilation in this process and use a common staging directory.
 
 use super::{staging_dir, Options, Result};
-use crate::{check_output, compile_command, driver_path, rust_host};
+use crate::{assets, check_output, compile_command, driver_path, rust_host, tokens};
 use std::{
+    collections::BTreeSet,
     env,
     ffi::OsString,
     fs,
@@ -18,7 +19,7 @@ use std::{
 };
 
 pub(super) const USAGE: &str =
-    "rustv1 build --programs FILE.toml --out-dir DIR [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--cache-dir DIR] [--jobs N] [-O]";
+    "rustv1 build --programs FILE.toml [--program NAME ...] --out-dir DIR [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--cache-dir DIR] [--jobs N] [-O]";
 
 #[derive(Default)]
 struct Program {
@@ -88,6 +89,43 @@ fn read(driver: &Path, manifest: &Path) -> Result<Vec<Program>> {
     Ok(programs)
 }
 
+// Selected programs check their own sources and embedded files at link time.
+// Keep the same protection for omitted inputs without requiring their SDK
+// packages, reading asset contents or translating a second program.
+fn protect_omitted(programs: &[Program], existing: &[PathBuf]) -> Result<()> {
+    if existing.is_empty() || programs.is_empty() {
+        return Ok(());
+    }
+    let mut sources = BTreeSet::new();
+    let mut inputs = BTreeSet::new();
+    for program in programs {
+        inputs.extend(program.host.iter().cloned());
+        for file in &program.sources {
+            let file = file.canonicalize().map_err(|e| e.to_string())?;
+            if !sources.insert(file.clone()) {
+                continue;
+            }
+            let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            if text.contains("embed_") {
+                let words = tokens(&text, &mut Vec::new())
+                    .map_err(|e| format!("{}: {e}", file.display()))?;
+                for name in words.windows(3).filter_map(assets::embedded_path) {
+                    let asset = file.with_file_name(name);
+                    if asset.is_file() {
+                        inputs.insert(asset);
+                    }
+                }
+            }
+        }
+    }
+    for file in inputs.into_iter().chain(sources) {
+        for dest in existing {
+            check_output(&file, dest)?;
+        }
+    }
+    Ok(())
+}
+
 struct Stage(PathBuf);
 
 impl Drop for Stage {
@@ -100,12 +138,23 @@ impl Options {
     pub(crate) fn build_programs(&self, manifest: &Path, flags: &[OsString]) -> Result<()> {
         let driver = driver_path()?;
         let programs = read(&driver, manifest)?;
+        for name in &self.selected {
+            if !programs.iter().any(|p| &p.name == name) {
+                return Err(format!(
+                    "unknown program {name:?} in {}",
+                    manifest.display()
+                ));
+            }
+        }
+        let (programs, omitted): (Vec<_>, Vec<_>) = programs
+            .into_iter()
+            .partition(|p| self.selected.is_empty() || self.selected.contains(&p.name));
         let packs = self.packs(driver.parent().ok_or("missing compiler directory")?, false)?;
         let out = self.dir.as_ref().ok_or(USAGE)?;
         fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
         let out = out.canonicalize().map_err(|e| e.to_string())?;
 
-        // Validate the entire output set and named libraries before linking.
+        // Validate all selected outputs and named libraries before linking.
         let mut files = Vec::new();
         let mut existing = Vec::new();
         for pack in &packs {
@@ -142,6 +191,7 @@ impl Options {
                 files.push(file);
             }
         }
+        protect_omitted(&omitted, &existing)?;
         let existing: Arc<[PathBuf]> = existing.into();
         let stage = Stage(staging_dir(&out)?);
         let budget = self.jobs.unwrap_or_else(|| {

@@ -25,7 +25,8 @@ sources = ["shared value.rv"]
 
 
 def exercise(kit, driver, work):
-    assert "--programs" in "\n".join(run(driver, work, "--help"))
+    help_text = "\n".join(run(driver, work, "--help"))
+    assert "--programs" in help_text and "--program NAME" in help_text
     targets = run(driver, work, "targets")
     root = kit / "targets" if (kit / "targets").is_dir() else kit
     pack = root / targets[0] if root != kit else kit
@@ -76,6 +77,43 @@ fn main() {
     for target in targets:
         verify(target, b"43" if target == primary else b"42")
 
+    # Partial builds still validate the manifest, but they should not require
+    # libraries or compile sources used only by other programs.
+    before = snapshot(out)
+    suffix = ".exe" if "-windows-" in primary else ""
+    plain = Path(primary) / ("plain-app" + suffix)
+    mixed = Path(primary) / ("mixed" + suffix)
+    file.write_text(MANIFEST.replace("serde_json", "unavailable"), encoding="utf-8")
+    shared.write_text("fn total() -> int { return 45; }\n", encoding="utf-8")
+    native.write_text('compile_error!("omitted");\n', encoding="utf-8")
+    result = run(driver, work, *args, *chosen, "--program", "plain-app")
+    assert [Path(line).name for line in result] == [plain.name]
+    after = snapshot(out)
+    assert {k for k in before if after[k] != before[k]} == {plain}
+    run(driver, work, *args, *chosen, "--program", "mixed", fail="missing or ambiguous SDK crate")
+    assert snapshot(out) == after
+    native.write_text(original, encoding="utf-8")
+    file.write_text(MANIFEST, encoding="utf-8")
+    result = run(driver, work, *args, *chosen, "--program", "mixed")
+    assert [Path(line).name for line in result] == [mixed.name]
+    verify(primary, b"45")
+    shared.write_text("fn total() -> int { return 43; }\n", encoding="utf-8")
+    result = run(driver, work, "build", "--program", "mixed", *args[1:], *chosen,
+                 "--program", "plain-app")
+    assert [Path(line).name for line in result] == [plain.name, mixed.name]
+    verify(primary, b"43")
+    before = snapshot(out)
+    for flags, message in [
+        (["--program"], "missing value for --program"),
+        (["--program", "Mixed"], "unknown program"),
+        (["--program", "mixed", "--program", "absent"], "unknown program"),
+        (["--program", "mixed", "--program", "mixed"], "duplicate program selection"),
+    ]:
+        run(driver, work, *args, *chosen, *flags, fail=message)
+    run(driver, work, "build", "--program", "mixed", source, "-o", "bad",
+        fail="--program requires --programs")
+    assert snapshot(out) == before
+
     # The first program succeeds, the second fails. Neither output may change.
     before = snapshot(out)
     shared.write_text("fn total() -> int { return 44; }\n", encoding="utf-8")
@@ -121,9 +159,17 @@ fn main() {
     source.write_text(f'fn main() {{ print(embed_text("{asset}")); }}\n', encoding="utf-8")
     run(driver, work, "build", "--programs", file, "--out-dir", links, *chosen,
         "--jobs", "1", fail="output aliases source")
+    run(driver, work, "build", "--programs", file, "--out-dir", links, *chosen,
+        "--program", "mixed", fail="output aliases source")
     assert collision.read_bytes() == b"preserve"
     source.write_bytes(saved)
     if os.name == "posix":
+        collision.unlink()
+        os.link(source, collision)
+        run(driver, work, "build", "--programs", file, "--out-dir", links, *chosen,
+            "--program", "mixed", fail="output aliases source")
+        assert collision.read_bytes() == saved
+        collision.unlink()
         outside = work / "outside.rv"
         source.rename(outside)
         source.symlink_to(outside)
