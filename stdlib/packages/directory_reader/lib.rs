@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Visit directory entries in bounded batches and inspect the file actually read.
+use rustv_std::{prelude::TaskFuture, RvList};
+use std::fs::{self, File, Metadata, ReadDir};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone)]
+pub struct Reader(Arc<Mutex<Option<ReadDir>>>);
+
+#[derive(Clone)]
+pub struct Entry {
+    pub p_path: PathBuf,
+    pub p_kind: String,
+    pub p_size: u64,
+    pub p_age_seconds: Option<u64>,
+}
+
+#[derive(Clone)]
+pub struct Batch {
+    pub p_entries: RvList<Entry>,
+    pub p_skipped: u64,
+    pub p_finished: bool,
+}
+
+#[derive(Clone)]
+pub struct Sample {
+    pub p_data: Arc<[u8]>,
+    pub p_age_seconds: Option<u64>,
+}
+
+fn age(metadata: &Metadata) -> Option<u64> {
+    Some(metadata.modified().ok()?.elapsed().ok()?.as_secs())
+}
+
+/// Open a shared, forward-only directory cursor. Clones share the same position.
+pub fn open(path: PathBuf) -> TaskFuture<Result<Reader, String>> {
+    Box::pin(rustv_std::worker(move || open_reader(&path)))
+}
+
+fn open_reader(path: &Path) -> Result<Reader, String> {
+    let entries = fs::read_dir(path).map_err(|e| e.to_string())?;
+    Ok(Reader(Arc::new(Mutex::new(Some(entries)))))
+}
+
+/// Visit up to limit entries in native order, counting failed metadata reads.
+pub fn next(reader: Reader, limit: u64) -> TaskFuture<Result<Batch, String>> {
+    Box::pin(rustv_std::worker(move || read_batch(reader, limit)))
+}
+
+fn read_batch(reader: Reader, limit: u64) -> Result<Batch, String> {
+    if !(1..=4096).contains(&limit) {
+        return Err("directory batch limit must be between 1 and 4096".into());
+    }
+    let mut cursor = reader
+        .0
+        .lock()
+        .map_err(|_| "directory reader unavailable")?;
+    let mut entries = Vec::new();
+    let mut skipped = 0;
+    for _ in 0..limit {
+        let Some(entry) = cursor.as_mut().and_then(Iterator::next) else {
+            *cursor = None;
+            break;
+        };
+        let Ok((path, metadata)) = entry.and_then(|e| Ok((e.path(), e.metadata()?))) else {
+            skipped += 1;
+            continue;
+        };
+        let kind = if metadata.file_type().is_symlink() {
+            "symlink"
+        } else if metadata.is_file() {
+            "file"
+        } else if metadata.is_dir() {
+            "directory"
+        } else {
+            "other"
+        };
+        entries.push(Entry {
+            p_path: path,
+            p_kind: kind.into(),
+            p_size: metadata.len(),
+            p_age_seconds: age(&metadata),
+        });
+    }
+    Ok(Batch {
+        p_entries: RvList::new(entries),
+        p_skipped: skipped,
+        p_finished: cursor.is_none(),
+    })
+}
+
+/// Return bounded bytes and the age of the same open regular file.
+/// Earlier path components follow normal platform path resolution.
+pub fn read_regular(path: PathBuf, maximum: u64) -> TaskFuture<Result<Sample, String>> {
+    Box::pin(rustv_std::worker(move || sample(&path, maximum)))
+}
+
+fn sample(path: &Path, maximum: u64) -> Result<Sample, String> {
+    let initial = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !initial.is_file() {
+        return Err("expected a regular file".into());
+    }
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path).map_err(|e| e.to_string())?;
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    if !metadata.is_file() || metadata.len() > maximum {
+        return Err("expected a regular file within the byte limit".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err("expected a regular file".into());
+        }
+    }
+    let bytes = checked_bytes(file, metadata.len())?;
+    Ok(Sample {
+        p_data: bytes.into(),
+        p_age_seconds: age(&metadata),
+    })
+}
+
+fn checked_bytes(file: impl Read, expected: u64) -> Result<Vec<u8>, String> {
+    let cap = expected.checked_add(1).ok_or("file is too large")?;
+    let mut data = Vec::new();
+    file.take(cap)
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
+    if data.len() as u64 != expected {
+        return Err("file size changed during read".into());
+    }
+    Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!("reader-{}-{stamp}", std::process::id()));
+            fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn clones_share_a_bounded_cursor() {
+        let dir = Fixture::new();
+        for name in ["z", "a", "d"] {
+            fs::write(dir.0.join(name), name).unwrap();
+        }
+        fs::create_dir(dir.0.join("sub")).unwrap();
+        let mut expected: Vec<_> = fs::read_dir(&dir.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        let cursor = open_reader(&dir.0).unwrap();
+        assert!(read_batch(cursor.clone(), 0).is_err());
+        assert!(read_batch(cursor.clone(), 4097).is_err());
+        let mut actual = vec![];
+        for _ in 0..2 {
+            let batch = read_batch(cursor.clone(), 2).unwrap();
+            assert_eq!(batch.p_skipped, 0);
+            assert_eq!(batch.p_entries.as_slice().len(), 2);
+            for entry in batch.p_entries.as_slice() {
+                if entry.p_path.ends_with("sub") {
+                    assert_eq!(entry.p_kind, "directory");
+                } else {
+                    assert_eq!(entry.p_kind, "file");
+                    assert_eq!(entry.p_size, 1);
+                }
+                actual.push(entry.p_path.clone());
+            }
+        }
+        // Even an unchanged directory need not return a repeatable order.
+        actual.sort();
+        expected.sort();
+        assert_eq!(actual, expected);
+        for _ in 0..2 {
+            let batch = read_batch(cursor.clone(), 4096).unwrap();
+            assert!(batch.p_finished && batch.p_entries.as_slice().is_empty());
+        }
+    }
+
+    #[test]
+    fn file_limit_and_modification_age() {
+        let dir = Fixture::new();
+        let path = dir.0.join("data");
+        assert!(open_reader(&path).is_err());
+        assert!(sample(&path, 0).is_err());
+        assert!(sample(&dir.0, u64::MAX).is_err());
+        fs::write(&path, []).unwrap();
+        assert!(sample(&path, 0).unwrap().p_data.is_empty());
+        fs::write(&path, [0xff, 0x00]).unwrap();
+        assert!(sample(&path, 1).is_err());
+        let file = File::options().write(true).open(&path).unwrap();
+        file.set_modified(UNIX_EPOCH + Duration::from_secs(946684800))
+            .unwrap();
+        let row = sample(&path, 2).unwrap();
+        assert_eq!(&*row.p_data, &[0xff, 0x00]);
+        assert!(row.p_age_seconds.unwrap() > 86400);
+        file.set_modified(SystemTime::now() + Duration::from_secs(86400))
+            .unwrap();
+        assert_eq!(sample(&path, 2).unwrap().p_age_seconds, None);
+    }
+
+    #[test]
+    fn changed_length_is_rejected_without_reading_past_the_probe() {
+        let mut source = b"abcde".as_slice();
+        assert!(checked_bytes(&mut source, 2).is_err());
+        assert_eq!(source, b"de");
+        assert!(checked_bytes(source, 3).is_err());
+        assert!(checked_bytes(source, u64::MAX).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn link_is_listed_but_never_sampled() {
+        let dir = Fixture::new();
+        let link = dir.0.join("alias");
+        fs::write(dir.0.join("data"), "x").unwrap();
+        std::os::unix::fs::symlink("data", &link).unwrap();
+        assert!(sample(&link, 1).is_err());
+        let batch = read_batch(open_reader(&dir.0).unwrap(), 3).unwrap();
+        assert!(batch.p_finished);
+        assert!(batch
+            .p_entries
+            .as_slice()
+            .iter()
+            .any(|e| e.p_path == link && e.p_kind == "symlink"));
+    }
+}

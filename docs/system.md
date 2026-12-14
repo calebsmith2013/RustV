@@ -19,6 +19,8 @@ query errors and usage errors.
   `stdout_terminal` and `stderr` support command-line input and output.
   A unit main exits successfully. An integer main returns status 0–255,
   with an out-of-range value mapped to failure.
+* [Directory batches](api/directory_reader.md) visit entries in filesystem
+  order and read regular files up to a byte limit.
 * [File metadata](api/file_metadata.md) reports the type, size, modification
   time and age of a supplied path without following a final symbolic link.
 * [Linux clock synchronization](api/clock_metrics.md) reports the kernel

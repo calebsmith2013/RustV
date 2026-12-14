@@ -144,6 +144,7 @@ assert api["fs.read_range_stamped"]["returns"] == "result<bytes>"
 assert api["fs.find_stamped"]["returns"] == "result<option<int>>"
 assert not api["fs.sha256_stamped"]["browser"]
 for name in ("gzip.compress", "gzip.decompress", "host_metrics.memory", "host_metrics.cpu",
+             "directory_reader.open", "directory_reader.next", "directory_reader.read_regular",
              "host_metrics.topology", "file_metadata.inspect", "pressure_metrics.system", "pressure_metrics.current_group",
              "windows_metrics.performance",
              "local_http.listen", "local_http.next", "local_http.shutdown", "sqlite.read_snapshot"):
@@ -151,6 +152,17 @@ for name in ("gzip.compress", "gzip.decompress", "host_metrics.memory", "host_me
     assert bool(item.get("awaitRust")) == (item["module"] != "host_metrics")
     assert item["statement"] == "use sdk " + item["module"] + ";"
     assert not item["browser"] and item["platform"] == "sdk"
+assert api["directory_reader.open"]["returns"] == "result<directory_reader.Reader>"
+assert api["directory_reader.next"]["types"] == ["directory_reader.Reader", "int"]
+assert api["directory_reader.next"]["returns"] == "result<directory_reader.Batch>"
+assert api["directory_reader.read_regular"]["returns"] == "result<directory_reader.Sample>"
+assert manual["apiFields"]["directory_reader.Batch"] == {
+    "entries": "list<directory_reader.Entry>", "skipped": "int", "finished": "bool",
+}
+assert manual["apiFields"]["directory_reader.Entry"] == {
+    "path": "path", "kind": "text", "size": "int", "age_seconds": "option<int>",
+}
+assert manual["apiFields"]["directory_reader.Sample"] == {"data": "bytes", "age_seconds": "option<int>"}
 assert api["file_metadata.inspect"]["returns"] == "result<option<file_metadata.Entry>>"
 assert api["file_metadata.inspect"]["types"] == ["path"]
 assert manual["apiFields"]["file_metadata.Entry"] == {

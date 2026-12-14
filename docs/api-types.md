@@ -710,6 +710,26 @@ and `bool filtered`. A filtered result omits at least one table entry.
 Pass `path root` directly to a space query. Display `option<text> filesystem`
 when the platform supplies it. A path need not be valid UTF-8.
 
+### `directory_reader.Reader`
+
+An opaque [directory cursor](api/directory_reader.md). Copies share a position.
+
+### `directory_reader.Batch`
+
+A batch holds `list<directory_reader.Entry> entries`, the number of failed
+observations in `int skipped`, and `bool finished` indicating end of directory.
+
+### `directory_reader.Entry`
+
+An entry has a native `path path`, `text kind` (`file`, `directory`, `symlink`
+or `other`), `int size` in bytes and `option<int> age_seconds` since modification.
+An unavailable or future modification time has no age.
+
+### `directory_reader.Sample`
+
+A regular file read returns `bytes data` and `option<int> age_seconds`
+observed on the open file in whole seconds.
+
 ### `file_metadata.Entry`
 
 A [file entry](api/file_metadata.md) has `text kind`, `int size`,

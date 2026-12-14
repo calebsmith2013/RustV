@@ -327,7 +327,8 @@ ports, bracketed IPv6 URL hosts and zone identifiers are rejected.
 
 `encoding.decode_utf16(data, little_endian, limit)` returns optional text. The limit counts decoded UTF-8 bytes. An odd input length, an unpaired surrogate or output exceeding the limit yields `none()`. Byte-order marks are preserved. `text.has_control_except(value, allowed)` detects Unicode control characters outside the supplied set.
 
-`fs.entries(directory)` lists direct children in native path order. Each entry has a native `path` and a `kind` of `file`, `directory`, `link`, or `other`. It classifies symbolic links without following them.
+`fs.entries(directory)` lists direct children sorted by native path. Each entry has a native `path` and a `kind` of `file`, `directory`, `link`, or `other`. It classifies symbolic links without following them.
+For bounded batches in filesystem order, use [directory_reader](api/directory_reader.md).
 
 `fs.file_stamp(path)` returns a comparable regular-file metadata snapshot with a `size` field. On Unix it includes the device, inode, and nanosecond modification and change times. It rejects a symbolic link in the final component. `fs.read_stamped(path, stamp, limit)` bounds the read, checks the opened file against the supplied snapshot, and rechecks the directory entry after reading. `fs.remove_stamped(path, stamp)` checks the regular file against the same snapshot immediately before removal and syncs the parent directory on Unix. These checks detect changes between operations. Writers still need coordination to exclude concurrent changes. `fs.entry_exists(path)` counts a dangling final symlink as present and propagates inspection errors.
 
