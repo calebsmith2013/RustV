@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A scene clock advances from the caller's elapsed time. It needs
+// neither a window nor a system clock, so replays use the same path.
+use std math;
+
+eq struct Scene(text name, text next, f32 age, f32 duration, f32 elapsed, bool entered);
+
+fn scene(text name) -> Scene {
+    return Scene(name, name, 0.0, 0.0, 0.0, true);
+}
+
+// Ignore additional requests while a transition is in progress. This
+// lets a held button finish the fade it started.
+fn change_scene(Scene current, text target, f32 seconds) -> Scene {
+    if current.duration > 0.0 { return current; }
+    if !math.finite(seconds) || seconds * 0.5 <= 0.0 { return scene(target); }
+    return Scene::{next: target, duration: seconds, elapsed: 0.0, ..current};
+}
+
+fn advance_scene(Scene current, f32 seconds) -> Scene {
+    let mut state = current;
+    state.entered = false;
+    if !math.finite(seconds) || seconds <= 0.0 { return state; }
+    let max_age = math.from_bits(0x7f7fffff);
+    state.age = math.min(state.age + seconds, max_age);
+    if state.duration > 0.0 {
+        let midpoint = state.duration * 0.5;
+        let elapsed = state.elapsed + seconds;
+        if state.elapsed < midpoint && elapsed >= midpoint {
+            // A single long update can cover the switch and the entire
+            // fade back in. Preserve the part spent in the new scene.
+            state.name = state.next;
+            state.age = math.max(0.0, seconds - (midpoint - state.elapsed));
+            state.entered = true;
+        }
+        if elapsed >= state.duration {
+            state.duration = 0.0;
+            state.elapsed = 0.0;
+        } else {
+            state.elapsed = elapsed;
+        }
+    }
+    return state;
+}
+
+fn transition_alpha(Scene current) -> f32 {
+    if !(current.duration > 0.0 && math.finite(current.elapsed)) { return 0.0; }
+    let t = 1.0 - math.abs(2.0 * clamp(current.elapsed / current.duration, 0.0, 1.0) - 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}

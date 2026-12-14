@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std math;
+
+fn check_scenes() -> result<unit> {
+    let title = art.scene("title");
+    if title.name != "title" || !title.entered || art.transition_alpha(title) != 0.0 {
+        return err("scene initialization");
+    }
+    let waiting = art.advance_scene(title, 4.0);
+    let first = art.change_scene(waiting, "garden", 2.0);
+    if first.age != 4.0 || first.name != "title" || first.next != "garden" ||
+       first.entered || art.transition_alpha(first) != 0.0 {
+        return err("start a transition");
+    }
+    let before = art.advance_scene(first, 0.5);
+    if before.age != 4.5 || art.transition_alpha(before) != 0.5 ||
+       art.change_scene(before, "cancel", 0.0) != before {
+        return err("preserve a running transition");
+    }
+    let switch = art.advance_scene(before, 0.5);
+    if !switch.entered || switch.name != "garden" || switch.age != 0.0 ||
+       art.transition_alpha(switch) != 1.0 {
+        return err("switch at peak opacity");
+    }
+    let after = art.advance_scene(switch, 0.5);
+    if after.entered || after.name != "garden" || after.age != 0.5 ||
+       art.transition_alpha(after) != 0.5 {
+        return err("fade in");
+    }
+    let done = art.advance_scene(after, 0.5);
+    if done.entered || done.duration != 0.0 || art.transition_alpha(done) != 0.0 || done.age != 1.0 {
+        return err("finish transition");
+    }
+    let skipped = art.advance_scene(before, 2.75);
+    if skipped.name != "garden" || skipped.age != 2.25 || !skipped.entered ||
+       skipped.duration != 0.0 || art.advance_scene(skipped, 0.0).entered {
+        return err("long frame with overshoot");
+    }
+    let restart = art.advance_scene(art.change_scene(done, "garden", 1.0), 0.75);
+    if !restart.entered || restart.age != 0.25 { return err("restart the same scene"); }
+    let nan = math.from_bits(0x7fc00000);
+    for time in [0.0, -1.0, nan, math.from_bits(0x7f800000)] {
+        if art.advance_scene(waiting, time) != waiting || art.change_scene(waiting, "go", time) != art.scene("go") {
+            return err("instant change or invalid tick");
+        }
+    }
+    return ok(());
+}
+
+fn check_motion() -> result<unit> {
+    let body = art.Rect2(0.0, 0.0, 4.0, 4.0);
+    let right = art.Rect2(20.0, -4.0, 1.0, 32.0);
+    let floor = art.Rect2(-32.0, 20.0, 64.0, 1.0);
+    let walls = [right, floor];
+    let zero = art.Vec2(0.0, 0.0);
+    let fast = art.Vec2(64.0, 8.0);
+    let slide = art.move_rect(body, fast, 1.0, walls, 0.0)?;
+    if slide.body != art.Rect2(16.0, 8.0, 4.0, 4.0) || slide.contacts != 1 ||
+       slide.velocity != art.Vec2(0.0, 8.0) || slide.normal != art.Vec2(-1.0, 0.0) {
+        return err("thin wall or slide");
+    }
+    let bounce = art.move_rect(body, fast, 1.0, [right], 0.5)?;
+    if bounce.body.x != -8.0 || bounce.body.y != 8.0 || bounce.remaining != 0.0 ||
+       bounce.velocity != art.Vec2(-32.0, 8.0) || bounce.contacts != 1 {
+        return err("consume time after a bounce");
+    }
+    let diagonal = art.Vec2(32.0, 32.0);
+    let corner = art.move_rect(body, diagonal, 1.0, walls, 0.0)?;
+    if corner != art.move_rect(body, diagonal, 1.0, [floor, right], 0.0)? ||
+       corner.body.x != 16.0 || corner.body.y != 16.0 || corner.velocity != zero ||
+       corner.normal != art.Vec2(-1.0, -1.0) || corner.contacts != 1 || !corner.grounded {
+        return err("simultaneous corner");
+    }
+    let rest = art.move_rect(corner.body, zero, 1.0, walls, 0.0)?;
+    if !rest.grounded || rest.contacts != 0 || rest.remaining != 0.0 {
+        return err("standing still");
+    }
+    // Adding the height back to (0.1 - 1.0) rounds up into the floor.
+    let tile = art.Rect2(0.0, 0.1, 4.0, 2.0);
+    let actor = art.Rect2(1.0, -2.0, 1.0, 1.0);
+    let land = art.move_rect(actor, art.Vec2(0.0, 8.0), 1.0, [tile], 0.0)?;
+    let stand = art.move_rect(land.body, zero, 1.0, [tile], 0.0)?;
+    if art.rect_against(actor, tile, land.normal) != land.body ||
+       art.rect_against(body, tile, zero) != body ||
+       art.rect_against(body, right, art.Vec2(1.0, 1.0)) != art.Rect2(21.0, 28.0, 4.0, 4.0) {
+        return err("place against selected faces");
+    }
+    if !land.grounded || !stand.grounded || stand.body != land.body || stand.contacts != 0 {
+        return err("support on a fractional floor");
+    }
+    // The two distinct faces have the same rounded f32 hit fraction.
+    let near = art.Rect2(0.0, -1.0, 2.0, 8.0);
+    let far = art.Rect2(0.000001, -1.0, 2.0, 8.0);
+    let player = art.Rect2(-64.0, 2.0, 1.0, 1.0);
+    let dash = art.Vec2(128.0, 0.0);
+    let stop = art.move_rect(player, dash, 1.0, [near, far], 0.0)?;
+    if stop != art.move_rect(player, dash, 1.0, [far, near], 0.0)? || stop.body.x != -1.0 {
+        return err("nearest wall at equal rounded contact times");
+    }
+    let ledge = art.Rect2(0.0, 4.0, 5.0, 2.0);
+    let off = art.move_rect(body, art.Vec2(12.0, 1.0), 1.0, [ledge], 0.0)?;
+    if off.grounded || off.body.x != 12.0 || off.contacts != 1 { return err("walk off a ledge"); }
+    let a = art.move_rect(body, art.Vec2(40.0, 24.0), 1.0, walls, 1.0)?;
+    if a.contacts != 2 || a.velocity != art.Vec2(-40.0, -24.0) ||
+       math.abs(a.body.x + 8.0) > 0.001 || math.abs(a.body.y - 8.0) > 0.001 || a.grounded {
+        return err("two bounces in one frame");
+    }
+    let left = art.Rect2(-1.0, 0.0, 1.0, 8.0);
+    let repeated = art.move_rect(body, art.Vec2(256.0, 0.0), 1.0, [left, right], 1.0)?;
+    if repeated.contacts != 8 || math.abs(repeated.remaining - 0.5) > 0.001 ||
+       repeated.velocity.x != 256.0 || repeated.body.x != 0.0 {
+        return err("collision limit");
+    }
+    let nan = math.from_bits(0x7fc00000);
+    for invalid in [-0.5, 2.0, nan] {
+        if let ok(bad) = art.move_rect(body, fast, 1.0, walls, invalid) { return err("invalid bounce"); }
+    }
+    if let ok(bad) = art.move_rect(body, zero, 0.0, [body], 0.0) { return err("inside a wall"); }
+    if let ok(bad) = art.move_rect(body, fast, -0.1, walls, 0.0) { return err("invalid timestep"); }
+    if let ok(bad) = art.move_rect(body, art.Vec2(0.0, nan), 1.0, walls, 0.0) { return err("invalid speed"); }
+    if let ok(bad) = art.move_rect(body, fast, 1.0, [art.Rect2(0.0, 0.0, 0.0, 2.0)], 0.0) {
+        return err("invalid wall");
+    }
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    check_scenes()?;
+    check_motion()?;
+    print("scene transitions and continuous motion");
+    return ok(());
+}

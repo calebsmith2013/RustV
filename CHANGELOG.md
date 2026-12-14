@@ -4,6 +4,7 @@
 
 ### Added
 
+- [Switch scenes during a fade](docs/api/lantern.md#switch-scenes-during-a-fade) and [slide or bounce through a frame](docs/api/lantern.md#slide-or-bounce-through-a-frame) with Lantern. Movement reports floor support, contact normals and unused time after eight impacts.
 - Prepare [native linker inputs](docs/portable-sdk.md#prepare-native-linker-inputs-once) with `--prebuilt-runtime` for Linux GNU and macOS on x86-64 and ARM64 and Windows GNU on x86-64. A relocated kit can link applications with its own Rust backend and LLD. The host still supplies a macOS SDK for Apple targets.
 - Added a shared [project context index](PROJECT-CONTEXT/README.md) and [contributor instructions](AGENTS.md) for development decisions and verification.
 - Compress bytes and expand gzip members within an output limit with [the gzip SDK package](docs/api/gzip.md). [Extend an installed SDK](docs/portable-sdk.md#extend-an-installed-sdk-offline) offline using its precompiled dependencies.

@@ -1004,6 +1004,15 @@ The [first blocking contact](api/lantern.md#stop-a-sprite-at-a-thin-wall) betwee
 
 `f32 fraction` · [`lantern.Vec2 normal`](#lanternvec2)
 
+### `lantern.Motion2`
+
+The [result of moving a rectangle](api/lantern.md#slide-or-bounce-through-a-frame).
+Use the returned body and velocity on the next update. A simultaneous
+corner contact can block both axes. The last normal then has two nonzero
+components. Remaining time is in seconds.
+
+[`lantern.Rect2 body`](#lanternrect2) · [`lantern.Vec2 velocity`](#lanternvec2) · [`lantern.Vec2 normal`](#lanternvec2) · `int contacts` · `bool grounded` · `f32 remaining`
+
 ### `lantern.Vec3`
 
 A spatial vector or point with three single-precision components. Use `lantern.sub3` for a displacement, `lantern.dot3` for alignment and `lantern.cross` for a perpendicular vector.
@@ -1056,6 +1065,15 @@ An axis-aligned box. Each component of `min` is a lower bound and the correspond
 The first blocking contact returned by `lantern.sweep_aabb`. Multiply the requested displacement by `fraction` to stop at the contact. The [motion example](api/lantern.md#stop-a-moving-box-at-a-wall) checks the contact direction in `normal`.
 
 `f32 fraction` · [`lantern.Vec3 normal`](#lanternvec3)
+
+### `lantern.Scene`
+
+A [scene clock](api/lantern.md#switch-scenes-during-a-fade) with a
+current name and a destination. Age, duration and elapsed time use seconds.
+During a transition, the name changes at the midpoint. Check `entered`
+once per update to start the new scene.
+
+`text name` · `text next` · `f32 age` · `f32 duration` · `f32 elapsed` · `bool entered`
 
 ### `lantern.BeatClock`
 

@@ -39,6 +39,16 @@ In a game, preview runs the actual update callback without opening a window. It 
 
 [Play Firefly Cove](index.html#play/cove) to see how the pieces fit together. Steer with a finger, mouse, stick, D-pad, WASD or arrow keys. Gather the five sparks, then return to the striped tower. Tap, press Enter or use the south button to play again. [Read the game](../examples/lantern/firefly_cove.rv) or download it in the playground.
 
+## Move between scenes
+
+Keep `lantern.scene("title")` in your game state. On a button press,
+call `lantern.change_scene(screen, "play", 0.6)`. Advance the clock once
+per frame and draw the scene it names. Finish with
+`lantern.fade(page, 0x102033, lantern.transition_alpha(screen))?`.
+The change happens behind the darkest part of the fade. [Try the
+scene clock](api/lantern.md#switch-scenes-during-a-fade) with half-second
+steps, then [trace a frame](playground.md#trace-a-program).
+
 ## Save a drawing as a PNG
 
 [Weave a tile](index.html#play/loom), choose **Download** and save the source as `main.rv`. The Lantern SDK can render it without a window, sound device or game loop.
@@ -650,6 +660,11 @@ and watch what happens to the point under the pointer. Then
 [aim a telescope](lantern-sketch.md#aim-a-telescope) in a small game.
 
 ### Pick buttons and slide along walls
+
+To handle several contacts in one frame, [slide or bounce](api/lantern.md#slide-or-bounce-through-a-frame)
+with `lantern.move_rect(body, velocity, event.dt, walls, bounce)?`.
+Keep the returned `body` and `velocity` for the next frame. A platform
+character can use `bounce` of zero and check the returned `grounded` flag.
 
 For adjacent buttons, [`lantern.rect_contains`](api/lantern.md#pick-a-button-on-a-shared-edge) counts a tap on the seam once. Use `lantern.circle_touches_rect` for a ball where touching either edge counts. Both helpers use `lantern.Rect2(x, y, width, height)`.
 

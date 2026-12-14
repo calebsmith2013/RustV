@@ -978,6 +978,122 @@ are ignored. An invalid body or nonfinite movement gives a zero vector.
 Extend a rectangle into a [3D box](#test-a-point-against-a-box) from
 `z` to `z + depth`. Use a positive depth for a solid wall.
 
+## Slide or bounce through a frame
+
+A four-pixel ball starts at x = 0 and moves right at 64 pixels per second.
+It takes a quarter of a second to reach the wall. At half its original
+horizontal speed it can travel 24 pixels back to the left in the time left.
+
+```rustv playground
+use lantern as art;
+
+fn main() -> result<unit> {
+    let body = art.Rect2(0.0, 0.0, 4.0, 4.0);
+    let velocity = art.Vec2(64.0, 8.0);
+    let wall = art.Rect2(20.0, -4.0, 1.0, 32.0);
+    let start = art.Motion2(body, velocity, art.Vec2(0.0, 0.0), 0, false, 0.0);
+    let limit = art.rect_against(body, wall, art.Vec2(-1.0, 0.0));
+    print(f"Rightmost x {limit.x:.0}");
+    for bounce in [0.0, 0.5, 1.0] {
+        let step = art.move_rect(start.body, start.velocity, 1.0, [wall], bounce)?;
+        print(f"Position {step.body.x:.0} {step.body.y:.0}");
+    }
+    return ok(());
+}
+```
+
+```text
+Rightmost x 16
+Position 16 8
+Position -8 8
+Position -32 8
+```
+
+### `lantern.rect_against`
+
+Place a rectangle against a wall using a contact normal from `sweep_rect`.
+A negative x puts the body against the left face, a positive x against the
+right. A negative y puts it above the wall, a positive y below. Zero keeps
+that coordinate. The placement accounts for rounding at fractional edges.
+
+### `lantern.move_rect`
+
+Move a body at a velocity in pixels per second. Use `event.dt` for the
+time in a game. A bounce of zero slides along a wall. One reflects at
+full speed. A value between them keeps that fraction of the perpendicular
+speed. The parallel component stays unchanged. Start outside all walls.
+Invalid rectangles, initial overlap, negative time, nonfinite values and
+unrepresentable motion return errors.
+
+### `lantern.Motion2`
+
+Construct a [motion result](../api-types.md#lanternmotion2) or keep the
+one returned by `move_rect`. The last contact normal is zero when there
+was no collision. At rest, `grounded` reports support under the rectangle
+at its final position. A move stops after eight impacts. If `remaining`
+is positive, use it in a later step or discard it to cap catch-up work.
+
+## Switch scenes during a fade
+
+Start on a title screen, then enter a garden halfway through a two-second
+fade. The drawing code can pass the opacity to `lantern.fade` at the end of
+each frame. Use `entered` to reset the player or play a sound once.
+
+```rustv playground
+use lantern as art;
+
+fn main() {
+    let title = art.scene("Title");
+    let mut screen = art.change_scene(title, "Garden", 2.0);
+    for i in 0..4 {
+        screen = art.advance_scene(screen, 0.5);
+        if screen.entered { print("Welcome!"); }
+        let shade = art.transition_alpha(screen);
+        print(f"{screen.name} at {screen.age:.1} s, shade {shade:.1}");
+    }
+    let restored = art.Scene("Garden", "Garden", 1.0, 0.0, 0.0, false);
+    if screen == restored { print("Ready to play"); }
+}
+```
+
+```text
+Title at 0.5 s, shade 0.5
+Welcome!
+Garden at 0.0 s, shade 1.0
+Garden at 0.5 s, shade 0.5
+Garden at 1.0 s, shade 0.0
+Ready to play
+```
+
+### `lantern.scene`
+
+Create a scene at age zero. Its first `entered` flag is true.
+
+### `lantern.change_scene`
+
+Request a destination and the total transition time. The current scene
+remains visible until the midpoint. Requests during a transition leave it
+unchanged. Choosing the same name again restarts that scene. A nonpositive
+or nonfinite duration switches immediately.
+
+### `lantern.advance_scene`
+
+Advance once per update with `event.dt`. Check `entered` on the returned
+scene. One long frame can switch scenes and complete the transition.
+The new age includes time after the switch. Zero, negative and nonfinite
+steps clear the entry flag without changing the clock.
+
+### `lantern.transition_alpha`
+
+Get a smooth opacity from 0 to 1 and back. The result is zero outside a
+transition. Draw the scene first and fade over it last.
+
+### `lantern.Scene`
+
+Reconstruct a [scene clock](../api-types.md#lanternscene) from its six
+fields. For a settled scene set both names to the active name, set the
+duration and elapsed time to zero, and choose whether to run entry logic.
+
 ## Pick and paint a tile
 
 Imagine a pointer at (30, 21). Fill its cell and print the position of

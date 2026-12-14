@@ -10,6 +10,7 @@ COMPILER_SOURCES += bootstrap/modules.rs
 COMPILER_SOURCES += bootstrap/syntax_seed.rs
 COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs)
 COMPILER_SOURCES += core/lantern_clock.rv core/lantern_rhythm.rv
+COMPILER_SOURCES += core/lantern_scene.rv core/lantern_motion.rv
 COMPILER_SOURCES += core/lantern_burst.rv core/lantern_sparks.rv
 COMPILER_SOURCES += core/lantern_terrain.rv core/editing.rv stdlib/modules/editing_types.rs
 COMPILER_SOURCES += core/grid.rv stdlib/modules/grid_types.rs
@@ -413,6 +414,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/frequency.py
 	python3 tests/raster_filters.py
 	python3 tests/storage.py
+	python3 tests/scene_motion.py
 	python3 tests/desktop_actions.py
 	python3 tests/task_channels.py
 	python3 tests/sqlite_snapshot.py build/rustv0 build/rustv1

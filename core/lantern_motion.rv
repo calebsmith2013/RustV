@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Resolve continuous motion in seconds. A slide loses only the normal
+// component of velocity. A bounce uses the time left after the impact.
+use std math;
+
+copy struct Motion2(Rect2 body, Vec2 velocity, Vec2 normal, int contacts, bool grounded, f32 remaining);
+
+// A rounded subtraction can put the far edge a little inside the wall.
+// In that case step one representable position toward negative infinity.
+fn rect_against(Rect2 body, Rect2 wall, Vec2 normal) -> Rect2 {
+    let mut placed = body;
+    if normal.x < 0.0 {
+        placed.x = wall.x - body.width;
+        if placed.x + body.width > wall.x {
+            let bits = math.bits(placed.x);
+            placed.x = math.from_bits(if placed.x > 0.0 { bits - 1 } else { bits + 1 });
+        }
+    } else if normal.x > 0.0 {
+        placed.x = wall.x + wall.width;
+    }
+    if normal.y < 0.0 {
+        placed.y = wall.y - body.height;
+        if placed.y + body.height > wall.y {
+            let bits = math.bits(placed.y);
+            placed.y = math.from_bits(if placed.y > 0.0 { bits - 1 } else { bits + 1 });
+        }
+    } else if normal.y > 0.0 {
+        placed.y = wall.y + wall.height;
+    }
+    return placed;
+}
+
+fn move_rect(Rect2 body, Vec2 velocity, f32 seconds, list<Rect2> walls, f32 bounce) -> result<Motion2> {
+    if !rect_valid(body) || !math.finite(velocity.x) || !math.finite(velocity.y) {
+        return err("move_rect needs a valid body and finite velocity");
+    }
+    if !math.finite(seconds) || seconds < 0.0 || !(bounce >= 0.0 && bounce <= 1.0) {
+        return err("move_rect needs nonnegative seconds and bounce from zero through one");
+    }
+    for wall in walls {
+        if !rect_valid(wall) { return err("move_rect needs valid walls"); }
+        if let some(overlap) = rect_overlap(body, wall) {
+            return err("move_rect starts inside a wall");
+        }
+    }
+    let zero = Vec2(0.0, 0.0);
+    let mut motion = Motion2(body, velocity, zero, 0, false, seconds);
+    // Limit work for tight spaces and very long frames. Return unused
+    // time to the caller instead of continuing through the next wall.
+    while motion.remaining > 0.0 && motion.contacts < 8 {
+        let step = Vec2(motion.velocity.x * motion.remaining, motion.velocity.y * motion.remaining);
+        if !math.finite(step.x) || !math.finite(step.y) {
+            return err("move_rect displacement is too large");
+        }
+        let mut fraction = 1.0;
+        let mut normal = zero;
+        let mut snap = zero;
+        for wall in walls {
+            let some(hit) = sweep_rect(motion.body, step, wall) else { continue; };
+            if hit.normal == zero { return err("move_rect lost contact precision"); }
+            if hit.fraction > fraction { continue; }
+            if hit.fraction < fraction {
+                normal = zero;
+                fraction = hit.fraction;
+            }
+            // A corner can block both axes. When two fractions round to
+            // the same value on one axis, take the nearer surface.
+            let placed = rect_against(motion.body, wall, hit.normal);
+            if hit.normal.x != 0.0 && (normal.x == 0.0 ||
+               (normal.x < 0.0 && placed.x < snap.x) || (normal.x > 0.0 && placed.x > snap.x)) {
+                normal.x = hit.normal.x;
+                snap.x = placed.x;
+            }
+            if hit.normal.y != 0.0 && (normal.y == 0.0 ||
+               (normal.y < 0.0 && placed.y < snap.y) || (normal.y > 0.0 && placed.y > snap.y)) {
+                normal.y = hit.normal.y;
+                snap.y = placed.y;
+            }
+        }
+        if normal.x == 0.0 {
+            motion.body.x += step.x * fraction;
+        } else {
+            motion.body.x = snap.x;
+            motion.velocity.x = -motion.velocity.x * bounce;
+        }
+        if normal.y == 0.0 {
+            motion.body.y += step.y * fraction;
+        } else {
+            motion.body.y = snap.y;
+            motion.velocity.y = -motion.velocity.y * bounce;
+        }
+        if !rect_valid(motion.body) { return err("move_rect left the representable range"); }
+        motion.remaining *= 1.0 - fraction;
+        if normal != zero {
+            motion.contacts += 1;
+            motion.normal = normal;
+        }
+    }
+    // Check support at the final position. Sliding off a ledge should
+    // clear the flag, and a stationary actor should keep it.
+    if motion.velocity.y == 0.0 {
+        for wall in walls {
+            if motion.body.x + body.width > wall.x && motion.body.x < wall.x + wall.width &&
+               (motion.body.y + body.height == wall.y ||
+                motion.body.y == rect_against(body, wall, Vec2(0.0, -1.0)).y) {
+                motion.grounded = true;
+                break;
+            }
+        }
+    }
+    return ok(motion);
+}

@@ -153,6 +153,9 @@ assert api["lantern.action"]["types"] == ["lantern.Input", "list<text>"]
 assert api["lantern.action"]["returns"] == "result<lantern.Button>"
 assert api["lantern.metronome"]["returns"] == "result<lantern.BeatClock>"
 assert api["lantern.advance_beats"]["types"] == ["lantern.BeatClock", "f32"]
+assert api["lantern.change_scene"]["types"] == ["lantern.Scene", "text", "f32"]
+assert api["lantern.move_rect"]["returns"] == "result<lantern.Motion2>"
+assert manual["apiFields"]["lantern.Motion2"]["grounded"] == "bool"
 assert api["lantern.axis"]["types"] == ["lantern.Button", "lantern.Button"]
 assert api["lantern.Button"]["types"] == ["bool", "bool", "bool"]
 assert api["lantern.first_pressed"]["returns"] == "option<text>"
@@ -407,7 +410,8 @@ extra = [
                    "options", "outcomes", "sorting", "iteration", "rectangles", "camera", "text_edit", "utf8_ranges", "constants",
                    "generic_functions", "generic_records", "history", "collections", "music", "spectrum", "filters", "storage", "list_patterns", "list_spread", "comprehensions",
                    "let_chains", "filter_loops", "qualified_updates", "block_values", "rhythm",
-                   "byte_search", "byte_runs", "byte_segments", "text_segments", "integer_fields", "ordered_search", "sparks"]),
+                   "byte_search", "byte_runs", "byte_segments", "text_segments", "integer_fields", "ordered_search", "sparks",
+                   "scene_motion"]),
     ("portable-sdl", (ROOT / "tests/sdl.rv").read_text()),
     ("sdl-streams", (ROOT / "tests/sdl_streams.rv").read_text()),
     ("sdl-clock", (ROOT / "tests/sdl_time.rv").read_text()),

@@ -128,7 +128,7 @@ def exercise(dist, target):
                                        text=True, timeout=180) == "440 Hz, 3 windows\n"
         assert subprocess.check_output([primary, "run", ROOT / "tests/filters.rv"], cwd=work,
                                        text=True, timeout=180) == "RGBA filters and overlays\n"
-        for check in ("storage.py", "desktop_actions.py"):
+        for check in ("storage.py", "desktop_actions.py", "scene_motion.py"):
             subprocess.run([sys.executable, ROOT / "tests" / check, primary], cwd=work,
                            check=True, timeout=300)
         marker = kit / "keep local changes.txt"

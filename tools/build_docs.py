@@ -359,14 +359,15 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
            if path.name != "field.rv"]
     if not api:
         raise ValueError("missing Lantern helper library")
-    for helper in ("lantern_pattern.rv", "lantern_grid.rv", "lantern_clock.rv", "lantern_rhythm.rv"):
+    for helper in ("lantern_pattern.rv", "lantern_grid.rv", "lantern_clock.rv", "lantern_rhythm.rv",
+                   "lantern_scene.rv"):
         api.append((ROOT / "core" / helper).read_text())
     # Native builds put the vector and collision helpers in one module.
     # The browser supplies the vector primitives as qualified SDK calls.
     collision = (ROOT / "core/lantern_collision.rv").read_text()
     api.append("use lantern;\n" + re.sub(r"(?<![.\w])(Vec3|add3)\b", r"lantern.\1", collision))
     for helper in ("lantern_rect.rv", "lantern_camera.rv", "lantern_mesh.rv", "lantern_movement.rv", "lantern_terrain.rv",
-                   "lantern_burst.rv"):
+                   "lantern_burst.rv", "lantern_motion.rv"):
         source = (ROOT / "core" / helper).read_text()
         api.append("use lantern;\n" + re.sub(r"(?<![.\w])(Vec2|Vec3)\b", r"lantern.\1", source))
     data = {
