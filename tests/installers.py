@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -190,6 +191,13 @@ def exercise(dist, target):
         cases = subprocess.check_output([primary, "test", "--list"], cwd=work / "local lesson",
                                         text=True, timeout=60)
         assert cases.count("test_fare_") == 7, cases
+        # The lesson intentionally starts with three wrong answers. Report
+        # RustV locations from the installed kit, even in a directory with spaces.
+        attempt = subprocess.run([primary, "test"], cwd=work / "local lesson",
+                                 encoding="utf-8", capture_output=True, timeout=180)
+        assert attempt.returncode and "4 passed, 3 failed" in attempt.stdout, attempt
+        assert len(re.findall(r"exercise\.rv:\d+:\d+: expected \d+, received \d+", attempt.stderr)) == 3, attempt
+        assert "panicked at" not in attempt.stderr, attempt
         subprocess.run([primary, "update", "--check", "--from", dist], cwd=work, check=True)
         subprocess.run([primary, "update", "--from", dist, "--prefix", prefix, "--no-path"],
                        cwd=work, check=True, timeout=180)

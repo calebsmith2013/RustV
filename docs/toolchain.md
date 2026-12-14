@@ -82,6 +82,19 @@ RustV finds top-level functions named `test_*` in the package's sources and test
 
 Each case takes no parameters. Return `unit`, a boolean, a process status (`int`) or a `result<unit>` or `result<int>`. A failed assertion, `false`, a nonzero status or an error fails the case. RustV compiles one executable and runs each case in a separate process from the package root. A suite does not call the application's `main`. Use `rustv test --filter double` for names containing `double`. See [the test library](api/test.md) for assertions and fixture files.
 
+To practice reading failures, create a library with `rustv new --lib scores`.
+In `scores/lib_test.rv`, change the expected value from `42` to `43` and run
+`rustv test scores`. Look for the location of the failed assertion.
+
+```text
+lib_test.rv:4:5: expected 43, received 42
+```
+
+The location can point into a helper in another file. Columns start at
+one and count Unicode characters. The `FAILED` line identifies the test
+that called the helper. Restore `42` and rerun the test. Set
+`RUSTV_RAW_ERRORS=1` to see the original Rust panic for an assertion.
+
 To measure a function, add a `bench_` case to `lib_test.rv`.
 
 ```rustv

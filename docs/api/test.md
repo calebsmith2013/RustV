@@ -4,7 +4,7 @@ Import `std test` to check exact results, compare measurements or explain why a 
 
 ## Check a score and a timer
 
-Change the expected score from 15 to 20 and run again. The first failing assertion stops this example.
+Change the expected score from 15 to 20 and run again. The first failing assertion stops this example. Both `rustv test` and **Run tests** show the file, line and column of the failed assertion. Other test functions still run.
 
 ```rustv playground
 use std test;

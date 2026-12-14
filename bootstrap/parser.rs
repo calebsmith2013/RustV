@@ -142,6 +142,7 @@ impl Tokens {
 pub(super) struct Parser {
     pub(super) declarations: Declarations,
     pub(super) trace: Option<super::diagnostics::Trace>,
+    pub(super) assertion_sites: Option<Vec<usize>>,
     pub(super) assets: super::assets::Assets,
     pub(super) playground: Option<super::PlaygroundCalls>,
     pub(super) asset_source: Option<std::path::PathBuf>,
@@ -1014,6 +1015,21 @@ impl Parser {
         Ok(call)
     }
 
+    // Only test executables need runtime locations. Resolve aliases before
+    // checking the target, but record the token that appeared in the file.
+    fn test_call(&mut self, pos: usize, target: &str, call: String) -> String {
+        if let Some(sites) = &mut self.assertion_sites {
+            if matches!(target.strip_prefix("rustv_modules::test::rv_"),
+                Some("expect" | "equal" | "not_equal" | "close" | "close64"))
+            {
+                let index = sites.len();
+                sites.push(pos);
+                return format!("__rustv_assert(__RUSTV_TEST_SITES[{index}], {call})");
+            }
+        }
+        call
+    }
+
     fn named_call(&mut self, token: String, scope: &Scope, loop_source: bool) -> Result<String> {
         if matches!(scope.bindings.get(&token), Some(Binding::FrozenCallback)) {
             return Err(format!("cannot use mutable callback {token} inside a read-only callback"));
@@ -1030,6 +1046,7 @@ impl Parser {
                 return mutation.parse(self, scope);
             }
         }
+        let pos = self.words.pos - 1;
         let target = self.qualified(token)?;
         if let Some(kind) = target.strip_prefix("rustv_modules::native::rv_table_") {
             return self.native_table(kind);
@@ -1068,7 +1085,7 @@ impl Parser {
         } else {
             &target
         };
-        let call = format!("{target}({args})");
+        let call = self.test_call(pos, target, format!("{target}({args})"));
         Ok(if self.synchronous || target.starts_with("::") {
             call
         } else {
@@ -1659,8 +1676,10 @@ impl Parser {
                 }
                 self.take()?;
                 let target = self.name()?;
+                let pos = self.words.pos - 1;
                 let target = self.qualified(target)?;
                 let call = self.call(&target, scope)?;
+                let call = self.test_call(pos, &target, call);
                 if target.starts_with("::") {
                     return Err("wrap a Rust call in a RustV function to spawn it".into());
                 }

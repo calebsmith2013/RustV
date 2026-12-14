@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Run RustV tests as a user would, including deliberate case failures."""
 from pathlib import Path
+import os
 import re
 import subprocess
 import sys
@@ -12,9 +13,9 @@ driver = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "build/rustv").resolv
 with tempfile.TemporaryDirectory(prefix="RustV suite ") as tmp:
     root = Path(tmp)
 
-    def run(*args, error=None, cwd=root):
+    def run(*args, error=None, cwd=root, env=None):
         result = subprocess.run([driver, *args], cwd=cwd, text=True, encoding="utf-8",
-                                capture_output=True, timeout=120)
+                                capture_output=True, timeout=120, env=env)
         if error is None:
             assert result.returncode == 0, (args, result)
         else:
@@ -25,7 +26,8 @@ with tempfile.TemporaryDirectory(prefix="RustV suite ") as tmp:
     run("new", "--lib", lib)
     run("fmt", "--check", lib)
     assert "test_double" in run("test", "--list", lib)
-    assert "1 passed, 0 failed" in run("test", lib)
+    single = run("test", lib)
+    assert "Running 1 test\n" in single and "1 passed, 0 failed" in single, single
     (lib / "lib_test.rv").write_text("fn test_broken_in_dependency(){not_a_call();}")
     (lib / "lib.rv").write_text("fn double(int n) -> int { return 2*n; }\nfn test_dependency()->bool{return false;}\n")
     work = root / "tool"
@@ -64,7 +66,8 @@ fn test_fixture_paths() {
     assert "5 passed, 0 failed" in output and "only run" not in output, output
     assert "1 passed, 0 failed" in run("test", "--filter", "answ", cwd=sub)
     assert "test_greeting" not in run("test", "--list", test)
-    assert "ns/iteration (5 iterations)" in run("test", work, "--bench", "--iterations", "5")
+    timing = run("test", work, "--bench", "--iterations", "5")
+    assert "Running 1 benchmark\n" in timing and "ns/iteration (5 iterations)" in timing, timing
     run("test", "--iterations", "5", work, error="needs --bench")
     run("test", work, "--bench", "--iterations", "0", error="10000000")
     run("test", work, "--filter", "missing", error="no cases matched")
@@ -81,6 +84,34 @@ fn test_z_later() { print("still running"); }
     for item in ["expected error", "expected 3, received 2", "returned false", "FAILED  test_a_close",
                  "still running", "6 passed, 5 failed", "fails_test.rv:"]:
         assert item in result, result
+    assert "fails_test.rv:5:22: expected 3, received 2" in result, result
+    assert "fails_test.rv:6:21: expected" in result, result
+    assert "FAILED  test_a_assert (defined at " in result, result
+    assert "panicked at" not in result, result
+    raw = run("test", "--filter", "a_assert", work, error="test suite failed",
+              env=dict(os.environ, RUSTV_RAW_ERRORS="1"))
+    assert "panicked at" in raw and "expected 3, received 2" in raw, raw
+    label = 'checked {values} 雪.rv' if os.name == "nt" else 'checked "{values}" 雪.rv'
+    helper = root / label
+    helper.write_text('''module checks;
+use std test as verify;
+pub fn helper() {
+    print("🚆"); verify.expect(false, "from helper");
+}
+fn test_async() { spawn verify.not_equal(2, 2); }
+fn test_precise() { verify.close64(1.0f64, 2.0f64, 0.01f64); }
+fn test_many() { verify.equal(1, 1); verify.equal(2, 3); }
+''', encoding="utf-8")
+    suite = root / "external.rv"
+    suite.write_text("use local checks;\nfn test_other_file() { checks.helper(); }\n")
+    diagnostics = run("test", suite, helper, error="test suite failed")
+    for expected in ["4:17: from helper", "6:25: expected different values", "7:21: expected 2",
+                     "8:38: expected 3, received 2"]:
+        assert f"{label}:{expected}" in diagnostics, diagnostics
+    module = root / "example.rs"
+    run("emit-module", suite, helper, "-o", module)
+    code = module.read_text()
+    assert "__RUSTV_TEST_SITES" not in code and "__rustv_assert" not in code, code
     failures.write_text("fn test_wrong(int n) {}")
     run("test", "--list", work, error="without parameters")
     failures.write_text("fn test_inline() {}")

@@ -81,11 +81,53 @@ fn discover(file: &Path, prefix: &str, cases: &mut BTreeMap<String, Case>) -> Re
     Ok(())
 }
 
+// Resolve nested calls in source order in a single pass. Keep the indices
+// assigned during parsing so argument evaluation order cannot move a site.
+pub(super) fn with_sites(
+    mut items: String,
+    input: &Path,
+    source: &str,
+    starts: &[usize],
+    sites: Vec<usize>,
+) -> String {
+    let mut locations = vec![(0, 0); sites.len()];
+    let mut offsets: Vec<_> = sites
+        .into_iter()
+        .map(|pos| starts[pos])
+        .enumerate()
+        .collect();
+    offsets.sort_unstable_by_key(|&(_, offset)| offset);
+    let (mut cursor, mut line, mut column) = (0, 1usize, 1usize);
+    for (index, offset) in offsets {
+        for ch in source[cursor..offset].chars() {
+            if ch == '\n' {
+                line += 1;
+                column = 1;
+            } else {
+                column += 1;
+            }
+        }
+        cursor = offset;
+        locations[index] = (line, column);
+    }
+    // Use Rust string literals even for filenames containing quotes, paths
+    // with backslashes, or text that looks like a format argument.
+    items.push_str("\nconst __RUSTV_TEST_SITES: &[&str] = &[\n");
+    for (line, column) in locations {
+        let site = format!("{}:{line}:{column}", input.display());
+        writeln!(items, "{site:?},").unwrap();
+    }
+    items.push_str("];\n");
+    items
+}
+
 fn harness(cases: &BTreeMap<String, Case>, iterations: Option<u64>) -> String {
-    let mut code = String::from(
+    let mut code = String::from(include_str!("test_assertions.rs"));
+    code.push_str(
         r#"
 fn main() -> std::process::ExitCode {
     use std::process::ExitCode;
+    __rustv_assertion_diagnostics();
     let name = std::env::var("RUSTV_TEST_CASE").unwrap_or_default();
     run_app(Box::pin(async move {
         let start = std::time::Instant::now();
@@ -190,11 +232,9 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     build.push("-o".into());
     build.push(program.clone().into());
     super::run_args(build, Some(harness(&cases, iterations)))?;
-    println!(
-        "Running {} {}",
-        cases.len(),
-        if bench { "benchmarks" } else { "tests" }
-    );
+    let kind = if bench { "benchmark" } else { "test" };
+    let plural = if cases.len() == 1 { "" } else { "s" };
+    println!("Running {} {kind}{plural}", cases.len());
     let start = Instant::now();
     let mut failed = 0;
     for (name, case) in &cases {
@@ -209,7 +249,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             }
         } else {
             failed += 1;
-            eprintln!("FAILED  {name} at {} ({status})", case.location);
+            eprintln!("FAILED  {name} (defined at {}, {status})", case.location);
         }
     }
     println!(

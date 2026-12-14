@@ -243,6 +243,7 @@ struct Libraries {
     #[cfg(browser_frontend)]
     browser_tokens: Vec<constants::Source>,
     origins: Option<diagnostics::Sources>,
+    test_harness: bool,
     assets: assets::Assets,
     playground: Option<PlaygroundCalls>,
     synchronous: bool,
@@ -335,6 +336,7 @@ fn compile_file(
     let mut parser = Parser {
         declarations: std::mem::take(declarations),
         trace: libraries.origins.is_some().then(diagnostics::Trace::default),
+        assertion_sites: libraries.test_harness.then(Vec::new),
         assets: std::mem::take(&mut libraries.assets),
         playground: libraries.playground.take(),
         asset_source: libraries.abi.is_none().then(|| input.to_owned()),
@@ -466,6 +468,11 @@ fn compile_file(
     libraries.lantern |= imports_lantern;
     libraries.standard.extend(parser.standard.iter().cloned());
     let items = parser.items(libraries.abi.as_mut()).map_err(|e| parse_error(&parser, e))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let items = match parser.assertion_sites {
+        Some(sites) if !sites.is_empty() => testing::with_sites(items, input, source, &starts, sites),
+        _ => items,
+    };
     *declarations = parser.declarations;
     let checks = declarations.finish_file(&starts);
     libraries.game_loop |= parser.game_loop;
@@ -838,6 +845,7 @@ fn compile_command(
     }
     let synchronous = native || host.is_some() || args[0] == "emit-sync";
     let mut libraries = Libraries { sdk_only, synchronous, abi: native.then(|| abi::Interface::new(slices)), ..Default::default() };
+    libraries.test_harness = harness.is_some();
     if source_map {
         if args.len() != 4 || input.extension().is_none_or(|s| s != "rv") {
             return Err("emit-sync --source-map expects one .rv source".into());

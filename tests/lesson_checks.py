@@ -35,6 +35,8 @@ for lesson in lessons:
             archive.extractall(folder)
         start = invoke("test", folder)
         assert start.returncode and "FAILED  test_" in start.stderr and "test suite failed" in start.stderr, (key, start)
+        assert re.search(r"\.rv:\d+:\d+: expected ", start.stderr), (key, start)
+        assert "panicked at" not in start.stderr, (key, start)
         main = folder / "main.rv"
         pattern = re.compile(rf'^fn {checks["name"]}\(.*?^}}', re.M | re.S)
         solution = pattern.search(answers).group()
