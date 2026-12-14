@@ -6,6 +6,21 @@
 - Add user-facing calls to `docs/api/<module>.md`. Each second-level heading has a paragraph and a complete RustV example, followed by a third-level heading per call. Mark browser examples `rustv playground` and include deterministic output where possible. Check `docs/standard.md`, `docs/api.md`, `tools/docs_guides.py` and `tools/docs_api.py` when adding a module.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/docs_api.cjs` and `python3 tests/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Embedded byte buffers
+
+[The synchronous backend](../bootstrap/synchronous.rs) includes
+`stdlib/modules/bytes.rs`, its iterator and run modules only on a bytes
+import. Embedded hosts need no Cargo dependencies. The compiler uses
+[standalone search](../bootstrap/byte_search.rs) for the operations that
+call memchr in runtime builds. Preserve empty-needle offsets, overlapping
+matches and linear work for long delimiters. Keep compiler inputs in
+`Makefile` current when editing the inlined sources.
+
+Run `make build/rustv2 && python3 tests/synchronous.py` for Rust 2018,
+2021 and 2024 callbacks and `python3 tests/portable_host.py SDK` for a
+portable kit. The latter needs both rebuilt drivers. Installed runtime
+libraries can be reused.
+
 ## SDK package declarations
 
 Place workspace packages under `stdlib/packages/NAME`. Keep the directory,

@@ -54,6 +54,7 @@ use std math;
 use std option as opt;
 use std result as res;
 use std seq;
+use std bytes as octets;
 use std text;
 use std tween as ease;
 use std grid as tiles;
@@ -67,6 +68,9 @@ fn running(int total, int n) -> int { return total + n; }
 fn label(int i, int n) -> text { return f"{i}={n}"; }
 
 fn callback(Event event) -> result<int> {
+    if octets.histogram(b"hello")[108] != 2 || octets.utf8_lossy(b"ok") != "ok" {
+        return err("embedded byte operations");
+    }
     let entry = Row("tiles", [2, 4]);
     let line = tiles.from_cells(2, [some(entry), none()])?;
     let some([some(Row::{points: [low, ..], ..}), none()]) = tiles.row(line, 0) else {
@@ -292,6 +296,79 @@ def locations(work, driver):
     assert output.read_bytes() == generated
 
 
+def byte_buffers(work, driver):
+    """Standalone source must link from std alone, even without a text import."""
+    source = work / "buffer.rv"
+    source.write_text(r'''use std bytes;
+
+fn complete_lines(bytes data, bool truncated) -> list<text> {
+    let mut lines = list<text>();
+    for raw in bytes.iter_first_lines(data, bytes.len(data)) {
+        if truncated && !bytes.ends_with(raw, b"\n") { break; }
+        let trimmed = option_unwrap_or(bytes.strip_suffix(raw, b"\n"), raw);
+        if bytes.valid_utf8(trimmed) { push(lines, bytes.utf8_lossy(trimmed)); }
+    }
+    return lines;
+}
+
+fn offsets(bytes data, bytes pattern) -> list<option<int>> {
+    return [bytes.find(data, pattern), bytes.rfind(data, pattern)];
+}
+
+fn fields(bytes data) -> option<bytes> {
+    let pair = bytes.split_once(data, b":")?;
+    let end = bytes.rsplit_once(pair.second, b":")?;
+    return some(end.first);
+}
+
+fn blocks(bytes data) -> int {
+    let mut size = 0;
+    for chunk in bytes.chunks_exact(data, 2) { size += bytes.len(chunk); }
+    return size;
+}
+''')
+    module = work / "buffer.rs"
+    subprocess.run([driver, "emit-sync", source, "-o", module], check=True)
+    generated = module.read_text()
+    assert not any(x in generated for x in ("memchr::", "rustv_std::", "#[path = ", "pub mod text {"))
+    caller = work / "buffers.rs"
+    caller.write_text(r'''
+include!("buffer.rs");
+fn main() {
+    use rustv::*;
+    let data: std::sync::Arc<[u8]> = b"one\n\xff\nlast".as_slice().into();
+    assert_eq!(rv_complete_lines(data.clone(), true).as_slice(), ["one"]);
+    assert_eq!(rv_complete_lines(data, false).as_slice(), ["one", "last"]);
+    assert_eq!(rv_fields(b"1:\xff:3".as_slice().into()).as_deref(), Some(&b"\xff"[..]));
+    assert_eq!(rv_blocks(b"abcde".as_slice().into()), 4);
+    for n in [0, 1, 2, 16, 17, 18, 63, 80] {
+        for period in [1, 2, 7, 31] {
+            let data: Vec<u8> = (0..n).map(|i| i % period).collect();
+            for k in 0..=data.len() {
+                for needle in [&data[..k], &data[k..]] {
+                    let expected = if needle.is_empty() {
+                        [Some(0), Some(data.len() as u64)]
+                    } else {
+                        let mut windows = data.windows(needle.len());
+                        [windows.clone().position(|w| w == needle).map(|n| n as u64),
+                         windows.rposition(|w| w == needle).map(|n| n as u64)]
+                    };
+                    assert_eq!(rv_offsets(data.as_slice().into(), needle.into()).as_slice(), expected);
+                }
+            }
+        }
+    }
+    let repeated = vec![b'a'; 50000];
+    let mut pattern = vec![b'a'; 20000];
+    *pattern.last_mut().unwrap() = b'b';
+    assert_eq!(rv_offsets(repeated.into(), pattern.into()).as_slice(), [None, None]);
+}
+''')
+    output = work / "buffers"
+    subprocess.run(["rustc", "--edition=2018", "-Dwarnings", caller, "-o", output], check=True)
+    subprocess.run([output], check=True, timeout=10)
+
+
 def exercise(work):
     first, second = work / "types.rv", work / "logic.rv"
     first.write_text(TYPES)
@@ -304,6 +381,7 @@ def exercise(work):
     for stage in ("rustv0", "rustv1", "rustv2"):
         driver = BUILD / stage
         locations(work, driver)
+        byte_buffers(work, driver)
         for a, b in [(first, second), (second, first)]:
             subprocess.run([driver, "emit-sync", a, b, "-o", generated], check=True)
             body = generated.read_text()
@@ -333,6 +411,7 @@ def exercise(work):
             ("use sdk foo;", "synchronous modules support"),
             ("use std io;", "synchronous modules support"),
             ("use rust text;", "synchronous modules support"),
+            ("use std bytes; use std bytes;", "duplicate or reserved module"),
             ("use std text; use std text;", "duplicate or reserved module"),
             ("use host; fn bad() { let k = host.Key::Start(1); }", "cannot take arguments"),
             ("use host; use host;", "duplicate host import"),

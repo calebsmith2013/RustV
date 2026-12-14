@@ -20,6 +20,7 @@ COMPILER_SOURCES += core/music.rv core/notes.rv stdlib/modules/music_types.rs
 COMPILER_SOURCES += core/geo.rv core/pcm.rv stdlib/modules/geo_types.rs stdlib/modules/pcm_types.rs
 COMPILER_SOURCES += core/resample.rv stdlib/modules/resample_types.rs
 COMPILER_SOURCES += stdlib/modules/seeded.rs
+COMPILER_SOURCES += bootstrap/byte_search.rs stdlib/modules/bytes.rs stdlib/modules/byte_runs.rs stdlib/modules/byte_segments.rs
 COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs
 COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/option.rs stdlib/modules/result.rs
 COMPILER_SOURCES += bootstrap/starters.rs $(wildcard examples/lantern/*.rv examples/lantern/*.json)

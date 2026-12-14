@@ -53,7 +53,11 @@ fn mixed() { assert_eq!(report().value, 42); }
     note.write_text("hello", encoding="utf-8")
     other.write_text('pub fn start() -> u64 { 40 }\n', encoding="utf-8")
     module.write_text('fn total(int value) -> int { return value + step(); }\n', encoding="utf-8")
-    helper.write_text('fn step() -> int { return 2; }\n', encoding="utf-8")
+    # Standalone byte iteration needs neither a runtime nor a host dependency.
+    helper.write_text('use std bytes;\nfn step() -> int {\n'
+                      '    let mut n = 0;\n'
+                      '    for row in bytes.iter_first_lines(b"a\\nb", 2) { n += 1; }\n'
+                      '    return n;\n}\n', encoding="utf-8")
     mixed = ["build", "--rust-host", source, "--sdk-only", "--sdk-crate", "serde",
              "--sdk-crate", "serde_json", "--deny-warnings"]
     run(driver, work, *mixed, "--all-targets", "--jobs", "2", "--out-dir", out,

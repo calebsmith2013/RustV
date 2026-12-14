@@ -275,6 +275,31 @@ Create the initial state with `engine.controller(engine.default_camera())`. Pass
 
 The first argument is shared with both callbacks. Here it is a floor height. For a larger world pass a small copyable record, or a host type that borrows the scene. A qualified callback like `host.ground` can query a spatial index. The controller uses LanternEngine's `update_with_movement`, with the engine revision's default device and stance settings. Native Rust hosts can convert `(FirstPersonController, Camera3D)` with `.into()` and copy the shared fields back with `state.apply_to(&mut body, &mut camera)`. This leaves host-specific input settings intact.
 
+## Read binary records from a host
+
+Import [`std bytes`](api/bytes.md) to accept immutable byte buffers.
+The Rust argument type is `std::sync::Arc<[u8]>`. The host can pass a
+partial read directly, without converting the whole buffer to UTF-8.
+This example skips the final fragment of an interrupted read and ignores
+lines with invalid text. LF remains part of the iterator's output.
+
+```rustv
+use std bytes;
+
+fn complete_lines(bytes data, bool truncated) -> list<text> {
+    let mut lines = list<text>();
+    for raw in bytes.iter_first_lines(data, bytes.len(data)) {
+        if truncated && !bytes.ends_with(raw, b"\n") { break; }
+        let line = option_unwrap_or(bytes.strip_suffix(raw, b"\n"), raw);
+        if bytes.valid_utf8(line) { push(lines, bytes.utf8_lossy(line)); }
+    }
+    return lines;
+}
+```
+
+The generated source requires only Rust's standard library. This also
+works in a [portable Rust host](toolchain.md) with `--rust-host`.
+
 ## Scope
 
-Synchronous code supports ordinary value operations, records, enums, lists, sets, maps, sorting, `print`, `stderr`, `use std math;`, [`use std option;`](api/option.md), [`use std result;`](api/result.md), [`use std seq;`](standard.md#working-with-sequences), `use std text;`, [`use std tween;`](api/tween.md), [`use std geo;`](api/geo.md), [`use std pcm;`](api/pcm.md), [seeded random draws and noise](api/random.md#replay-any-turn) and the portable Lantern vector library. Calls return directly. Timers, `spawn`, `await_rust`, the async window loop and imports of other standard modules or Cargo crates require the regular native runtime. A host can pass data into a synchronous callback and handle I/O after it returns. See the [language guide](language.md) for the default task model and the [toolchain guide](toolchain.md) for importing supported Rust source.
+Synchronous code supports ordinary value operations, records, enums, lists, sets, maps, sorting, `print`, `stderr`, `use std math;`, [`use std option;`](api/option.md), [`use std result;`](api/result.md), [`use std seq;`](standard.md#working-with-sequences), `use std text;`, [`use std bytes;`](api/bytes.md), [`use std tween;`](api/tween.md), [`use std geo;`](api/geo.md), [`use std pcm;`](api/pcm.md), [seeded random draws and noise](api/random.md#replay-any-turn) and the portable Lantern vector library. Calls return directly. Timers, `spawn`, `await_rust`, the async window loop and imports of other standard modules or Cargo crates require the regular native runtime. A host can pass data into a synchronous callback and handle I/O after it returns. See the [language guide](language.md) for the default task model and the [toolchain guide](toolchain.md) for importing supported Rust source.
