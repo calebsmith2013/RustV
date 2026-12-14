@@ -6,6 +6,7 @@ param(
     [string]$Release,
     [string]$InstallRoot,
     [switch]$NoPath,
+    [switch]$Lantern,
     [switch]$SessionOnly
 )
 
@@ -51,12 +52,24 @@ function Test-RustVInstallation([string]$Directory) {
     }
 }
 
+function Install-RustVLantern([string]$Directory) {
+    if (-not $Lantern) { return }
+    $Driver = Join-Path $Directory 'rustv1.exe'
+    if ($From) {
+        & $Driver sdk add lantern --from $From
+    } else {
+        & $Driver sdk add lantern
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'The Lantern component could not be installed.' }
+}
+
 if (Test-Path -LiteralPath $Target) {
     if (-not (Test-Path -LiteralPath $Marker -PathType Leaf) -or
         (Get-Content -LiteralPath $Marker -Raw).Trim() -ne $Asset) {
         throw "Check the existing directory $Target before installing."
     }
     Test-RustVInstallation $Target
+    Install-RustVLantern $Target
 } else {
     $Work = Join-Path $Parent ('.install-' + [Guid]::NewGuid().ToString('N'))
     [void][System.IO.Directory]::CreateDirectory($Work)
@@ -82,6 +95,7 @@ if (Test-Path -LiteralPath $Target) {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [System.IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Kit)
         Test-RustVInstallation $Kit
+        Install-RustVLantern $Kit
         Set-Content -LiteralPath (Join-Path $Kit '.rustv-install') -Value $Asset -Encoding ASCII
         [System.IO.Directory]::Move($Kit, $Target)
     } finally {

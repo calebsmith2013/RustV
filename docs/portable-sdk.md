@@ -42,6 +42,11 @@ rustv package --compiled orchard -o orchard.html
 rustv play --native orchard
 ```
 
+To add the engine during installation, use `sh install.sh --lantern`
+or `.\install.ps1 -Lantern` in PowerShell. The same flags work with
+the offline installers. For an upgrade use `rustv update --lantern`.
+The installer checks the engine before switching to the new kit.
+
 Each optional archive belongs to one host and one RustV build. The SDK
 checks its SHA-256 digest before extraction and verifies each file before
 making the targets available. `rustv sdk verify lantern` checks an existing

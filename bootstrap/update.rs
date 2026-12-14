@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 const REPO: &str = "https://github.com/ktheindifferent/RustV/releases";
-const USAGE: &str = "usage: rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path]";
+const USAGE: &str = "usage: rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]";
 
 fn version(raw: &str) -> Result<([u32; 3], bool)> {
     let number = raw.strip_suffix("-dev").unwrap_or(raw);
@@ -116,9 +116,10 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         .map_err(|_| "expected a version")?;
     let source = option(&mut args, "--from")?.map(PathBuf::from);
     let prefix = option(&mut args, "--prefix")?.map(PathBuf::from);
-    let (mut check, mut no_path) = (false, false);
+    let (mut check, mut no_path, mut lantern) = (false, false, false);
     for arg in args {
         match arg.to_str() {
+            Some("--lantern") if !lantern => lantern = true,
             Some("--check") if !check => check = true,
             Some("--no-path") if !no_path => no_path = true,
             Some("-h" | "--help") => {
@@ -149,6 +150,12 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         println!("A newer SDK is available.");
     } else if specified.is_none() && source.is_none() {
         println!("Already up to date.");
+    }
+    if !check && lantern && !newer && source.is_none() && specified.is_none() && prefix.is_none() {
+        #[cfg(portable_sdk)]
+        return super::components::run(&["add".into(), "lantern".into()]);
+        #[cfg(not(portable_sdk))]
+        return Err("use a portable release kit to add the Lantern component".into());
     }
     if check || !newer && source.is_none() && specified.is_none() && prefix.is_none() {
         return Ok(());
@@ -185,6 +192,9 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             "--prefix"
         })
         .arg(std::path::absolute(path).map_err(|e| e.to_string())?);
+    }
+    if lantern {
+        cmd.arg(if cfg!(windows) { "-Lantern" } else { "--lantern" });
     }
     if no_path {
         cmd.arg(if cfg!(windows) {

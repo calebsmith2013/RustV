@@ -114,6 +114,8 @@ After `make docs`, use `python3 tests/playground_export.py` for CLI export parit
 
 ## SDK maintenance
 
+The Unix installer accepts `--lantern` and PowerShell accepts `-Lantern`. Both run the new kit’s own `sdk add lantern` before activating the installation. A local `--from` directory must contain the component too. `rustv update --lantern` forwards the request on upgrades. Keep the version-pinned default installation usable without the extra archive. `tests/installers.py` checks both paths.
+
 For multi-target builds and the installed packs checked by `doctor`, see [portable linking](portable-linking.md).
 
 `bootstrap/sdk.rs` locates the offline manual for both `docs` and playground export. `doctor` uses a temporary RustV source to verify the compiler, library and linker work together. `bootstrap/update.rs` reads the official release tag, compares numeric versions and runs the platform installer embedded at build time. Keep the two installers and the updater's version selection consistent. A bare update never downgrades a development SDK.

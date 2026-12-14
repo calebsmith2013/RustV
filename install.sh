@@ -15,6 +15,15 @@ check_rustv_kit() {
         "$1/toolchain/rust/bin/cargo" --version >/dev/null
 }
 
+install_lantern() {
+    [ "$lantern" = yes ] || return 0
+    if [ -n "$source_dir" ]; then
+        "$1/rustv1" sdk add lantern --from "$source_dir"
+    else
+        "$1/rustv1" sdk add lantern
+    fi
+}
+
 add_profile_line() {
     if ! grep -Fqx "$1" "$profile" 2>/dev/null; then
         printf '\n# RustV\n%s\n' "$1" >> "$profile"
@@ -27,6 +36,7 @@ install_rustv() {
     prefix="$HOME/.local"
     source_dir=
     update_path=yes
+    lantern=no
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --from) [ "$#" -gt 1 ] || fail 'Expected --from DIRECTORY.'
@@ -35,8 +45,9 @@ install_rustv() {
                        release=$2; shift 2 ;;
             --prefix) [ "$#" -gt 1 ] || fail 'Expected --prefix DIRECTORY.'
                       prefix=$2; update_path=no; shift 2 ;;
+            --lantern) lantern=yes; shift ;;
             --no-path) update_path=no; shift ;;
-            -h|--help) printf '%s\n' 'Usage: sh install.sh [--release VERSION] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path]'; return ;;
+            -h|--help) printf '%s\n' 'Usage: sh install.sh [--release VERSION] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]'; return ;;
             *) fail "Unknown argument $1." ;;
         esac
     done
@@ -78,6 +89,7 @@ install_rustv() {
             ! check_rustv_kit "$target"; then
             fail "Check the existing directory $target before installing."
         fi
+        install_lantern "$target"
     else
         # Keep the old SDK and the active link intact on download or validation errors.
         work=$(mktemp -d "$parent/.install.XXXXXXXX")
@@ -106,6 +118,7 @@ install_rustv() {
             fail 'The extracted SDK is incomplete or has the wrong version.'
         fi
         printf '%s\n' "$asset" > "$work/kit/.rustv-install"
+        install_lantern "$work/kit"
         if [ -e "$target" ] || [ -L "$target" ]; then fail "Another installation created $target."; fi
         mv "$work/kit" "$target"
     fi

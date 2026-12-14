@@ -71,7 +71,7 @@ def exercise(dist, target):
     version = (ROOT / "VERSION").read_text().strip()
     filename = f"rustv-{platform}-portable-sdk" + (".zip" if windows else ".tar.gz")
 
-    def install(source, prefix, *, result=None, home=None, no_path=False, path=None):
+    def install(source, prefix, *, result=None, home=None, no_path=False, path=None, lantern=False):
         env = os.environ.copy()
         if windows:
             command = [shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-NonInteractive",
@@ -87,6 +87,8 @@ def exercise(dist, target):
                 env["SHELL"] = ""  # Bash sets an unset SHELL from the user database.
             if no_path:
                 command.append("--no-path")
+        if lantern:
+            command.append("-Lantern" if windows else "--lantern")
         if version.endswith("-dev"):
             # Development builds keep the public installers pinned to stable.
             command.extend(["-Release" if windows else "--release", version])
@@ -233,6 +235,10 @@ def exercise(dist, target):
         if (kit / "components/lantern.sha256").exists():
             from lantern_component import verify
             verify(kit, primary, dist, work)
+            install(dist, prefix, lantern=True)
+            assert marker.read_text() == "unchanged"
+            subprocess.run([primary, "update", "--from", dist, "--prefix", prefix, "--no-path", "--lantern"],
+                           cwd=work, check=True, timeout=200)
         print(f"{platform} passed portable installation, checksum failures and repeat installation")
 
 

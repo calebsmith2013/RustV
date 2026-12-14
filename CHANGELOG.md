@@ -10,7 +10,7 @@
 - [Send and receive complete TCP messages](docs/api/net.md#exchange-complete-messages) or request an exact byte count. A timed-out read leaves partial data available to the next reader. [Limit queue sends and cancellation waits](docs/api/task.md#limit-a-wait) with timeouts.
 - Read a [bounded UTF-8 file](docs/api/fs.md#load-a-small-utf-8-file) with `fs.read_text_bounded`.
 - [Read a typed pattern](docs/language.md#read-a-level-with-a-typed-pattern), try alternatives in `if let`, `while let` and `let … else`, and share record loaders with the `json` generic bound. Compiler errors and editor suggestions identify the bound.
-- A [matching Lantern component](docs/portable-sdk.md#add-lantern-to-a-release-kit) adds native windows, sound, preview rendering and compiled WebAssembly exports to a portable release kit. Use `rustv sdk list` to check availability, `rustv sdk add lantern` to install it and `rustv sdk verify lantern` to check the files offline.
+- A [matching Lantern component](docs/portable-sdk.md#add-lantern-to-a-release-kit) adds native windows, sound, preview rendering and compiled WebAssembly exports to a portable release kit. Use `rustv sdk list` to check availability, `rustv sdk add lantern` to install it and `rustv sdk verify lantern` to check the files offline. The installers and `rustv update` can include the engine in one step.
 - [Lock local dependencies](docs/toolchain.md#lock-local-dependencies) with `rustv lock`. A `--locked` build checks nested libraries and embedded assets while leaving your application's own code free to change.
 
 ### Changed
