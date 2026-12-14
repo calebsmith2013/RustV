@@ -1,6 +1,6 @@
 # Working on RustV
 
-RustV is developed in this public repository. The current development line is `0.0.3-dev` on `main`. Keep the latest tagged release usable while development proceeds.
+RustV is developed in this public repository. Check `VERSION` and the changelog for the current release or development line on `main`. Keep the latest tagged release usable while development proceeds.
 
 ## Retrieve the context you need
 
@@ -25,4 +25,4 @@ RustV is developed in this public repository. The current development line is `0
 
 Run focused tests during development. Use the [build and verification guide](PROJECT-CONTEXT/verification.md) for wider coverage. Check examples, documentation and SDK packaging when changing a public API. Keep generated builds in `build/`.
 
-For the current public development cycle, commit tested milestones directly on `main` with a subject such as `0.0.3-dev Add project discovery to the compiler`. Review the staged diff, fetch current changes, integrate compatible upstream work and push normally. Preserve public history and existing tags. Development commits and release publication are separate operations.
+Commit tested milestones directly on `main` with the current development version at the start of the subject, for example `0.0.3-dev Add project discovery to the compiler`. Review the staged diff, fetch current changes, integrate compatible upstream work and push normally. Preserve public history and existing tags. Development commits and release publication are separate operations.

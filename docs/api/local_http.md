@@ -1,6 +1,6 @@
 # Serve a page on loopback
 
-Use the development SDK or select `--package local_http` in a [portable SDK](../portable-sdk.md). This [local HTTP listener](../local-http.md) accepts GET and HEAD requests from the same machine. Only serve information that other local users may read.
+Use the release SDK or select `--package local_http` in a [portable SDK](../portable-sdk.md). This [local HTTP listener](../local-http.md) accepts GET and HEAD requests from the same machine. Only serve information that other local users may read.
 
 ## Answer one request
 

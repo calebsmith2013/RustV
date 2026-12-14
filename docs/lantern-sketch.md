@@ -159,7 +159,7 @@ rustv1 check night
 rustv1 web --playground night -o night.html
 ```
 
-Omit `--template` to start with `glow`. The core development SDK can
+Omit `--template` to start with `glow`. The portable SDK can
 create and check every starter offline. The last command uses the
 [offline manual](lantern-web.md#export-from-the-terminal) to make a game
 you can open in a browser. You can also open `night/main.rv` directly in
@@ -325,7 +325,7 @@ Fill three baskets with three, four and five pears. Consecutive catches
 earn 10, 20, 30 and then 40 points each. A miss or a thorn costs one of
 three hearts and breaks the streak. A perfect harvest is worth 420 points.
 
-Create an editable copy in the development SDK. The last command exports
+Create an editable copy in the portable SDK. The last command exports
 the [recorded perfect run](../examples/lantern/pearlight.json) with the
 game so you can watch it again offline.
 

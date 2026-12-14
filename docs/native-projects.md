@@ -7,7 +7,7 @@ test suite available while you move algorithms into portable RustV.
 
 For a standalone crate root that uses only the standard library or
 installed SDK crates, [compile a Rust host](portable-sdk.md#compile-a-rust-host)
-directly with the development portable driver. The same command can link
+directly with the portable driver. The same command can link
 a synchronous RustV module on several targets.
 
 ## Import and verify

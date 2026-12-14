@@ -7,8 +7,8 @@ Rust backend. Application builds never create a Cargo project.
 
 ## Use a release kit
 
-The RustV 0.0.2 downloads for Linux, macOS and Windows each come in x86-64
-and ARM64 editions. Choose the host that runs `rustv1`. Each archive has
+The RustV 0.0.3 downloads for Linux, macOS and Windows each come in x86-64
+and ARM64 editions. Choose the host that runs `rustv`. Each archive has
 the matching Rust compiler and Cargo, [SQLite](sqlite.md), [host metrics](host-metrics.md),
 [loopback HTTP](local-http.md) and a copy of the offline playground.
 Native programs need the host C linker. Use a C toolchain on Linux,
@@ -20,15 +20,15 @@ uses its own backend. You can run the same installer offline with the archive
 and `SHA256SUMS` in the current directory using `sh install.sh --from .`
 or `.\install.ps1 -From .` in PowerShell.
 
-After installing, try `rustv1 --version` and `rustv1 targets`. If you extracted the
+After installing, try `rustv --version` and `rustv targets`. The `rustv1` command remains available. If you extracted the
 archive by hand, open a terminal in its directory and use `./rustv1` or
 `.\rustv1.exe` in PowerShell. Run `./rustv1 run hello.rv` there to compile
 and run the included greeting. Open `site/index.html` to edit a lesson
 offline, or [make a Lantern game](#module-coverage).
 
-## Manage a development SDK
+## Manage the SDK
 
-Development builds from `main` add three commands. Use `rustv doctor` to find the active SDK, inspect its tools and libraries and compile, link and run a small program in a temporary directory. Use `rustv doctor --quick` to skip that last step. The manual and native Lantern window support are optional.
+Use `rustv doctor` to find the active SDK, inspect its tools and libraries and compile, link and run a small program in a temporary directory. Use `rustv doctor --quick` to skip that last step. The manual and native Lantern window support are optional.
 
 Open the manual with `rustv docs`. Use `--print` to display the local URL without launching a browser. Set `RUSTV_DOCS` to use an extracted copy of the matching manual instead.
 
@@ -46,7 +46,7 @@ Use `--version 0.0.2` to request that specific release, including a deliberate d
 
 ## Compile a Rust host
 
-In development portable kits, use `rustv1 sdk-crates` to list one target
+In portable kits, use `rustv1 sdk-crates` to list one target
 and crate name per line. The list contains each uniquely named Rust
 library in a target's `stdlib-deps`. Availability and compiled features
 depend on the kit. Use the exact name shown, including underscores.
@@ -115,7 +115,7 @@ usual compiler privileges.
 
 ## Build several programs
 
-Use the development portable SDK to build a set of independent programs
+Use the portable SDK to build a set of independent programs
 for the same targets. List the inputs in a TOML file. Each program can
 share files with other entries. A Rust host can also use prebuilt SDK
 libraries. This command does not invoke Cargo, a shell or a project
@@ -295,11 +295,11 @@ python3 tools/build_portable_sdk.py --package sqlite --package host_metrics --pa
 ```
 
 Add `--package sqlite_store` for [checked SQLite transactions](api/sqlite_store.md).
-The development workspace includes this binding. The 0.0.2 archives
+The 0.0.3 portable kits include this binding. The 0.0.2 archives
 include only the read package.
 
 Add `--package zip_writer` for [in-memory ZIP files](api/zip_writer.md).
-The development release package set also includes it. This supplies the
+RustV 0.0.3 portable kits include it. This supplies the
 precompiled Rust `zip` crate with the flate2 DEFLATE backend for Rust
 hosts. Run `python3 tests/zip_writer.py KIT` to link both compiler stages
 and check a native archive with an independent reader.
@@ -509,10 +509,10 @@ The unqualified multi-target build still selects the host by default.
 
 ## Export prebuilt targets
 
-In 0.0.3-dev, use `rustv targets --export` to share targets between
+In 0.0.3, use `rustv targets --export` to share targets between
 compatible installations. To produce packs, start with the
 [`--prebuilt-runtime` kit](#prepare-native-linker-inputs-once) above.
-An ordinary development SDK can receive them. Choose a new directory
+An installed 0.0.3 SDK can receive them. Choose a new directory
 outside the producer's kit with an existing parent. Repeat `--target` to
 check and export only those targets, or omit it to check and export
 every installed pack.
@@ -677,12 +677,12 @@ Run `rustv1 --modules` to list the standard modules shared by the installed pack
 These include `cli`, `csv`, `fs`, `grid`, `hash`, `math`, `music`, `seq`,
 `text`, `time` and `url`. Existing platform limits on individual operations
 still apply. Compressed JSON snapshots require the full profile.
-Development kits include [`std crypto`](api/crypto.md) and can read
+RustV 0.0.3 kits include [`std crypto`](api/crypto.md) and can read
 existing [`encoding.open_aes256_gcm`](api/encoding.md#open-an-authenticated-message)
 messages. Use a full build for this operation on 0.0.2.
 
 Kits prepared without `--headless` include `qr`, `raster`, `sdl`, Lantern
-core and the public types for checking games. In development kits,
+core and the public types for checking games. In RustV 0.0.3,
 [run game logic tests](lantern-web.md#check-the-harvest-in-pearlight)
 with `rustv test`. You can test movement and scoring without a display.
 Native engine calls need the Lantern SDK.

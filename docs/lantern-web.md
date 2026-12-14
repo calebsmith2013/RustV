@@ -16,7 +16,7 @@ For a demonstration that solves the puzzle on its own, add `--replay docs/tutori
 
 ## Preview a game while you edit
 
-The 0.0.3 development SDK can play a game in a local browser using its copy of the manual. From a checkout, run `make compiler docs` and add the absolute path to `build/` to PATH.
+The RustV 0.0.3 portable SDK can play a game in a local browser using its copy of the manual. From a checkout, run `make compiler docs` and add the absolute path to `build/` to PATH.
 
 ```sh
 rustv new --lantern mygame
@@ -36,7 +36,7 @@ With the compiled web target, use `rustv play --compiled` or `rustv package --co
 
 ### Test movement while the game runs
 
-Stop the preview with Ctrl+C. From `mygame`, start it again with `rustv play --tests`. This mode runs the game and your [project tests](toolchain.md#run-tests-and-benchmarks) in separate browser workers. The development SDK and matching offline manual are enough.
+Stop the preview with Ctrl+C. From `mygame`, start it again with `rustv play --tests`. This mode runs the game and your [project tests](toolchain.md#run-tests-and-benchmarks) in separate browser workers. The portable SDK and matching offline manual are enough.
 
 1. If you created the project with `--with-tests`, open `flight_test.rv`. Otherwise, choose **Add a test** and **Save flight_test.rv**. Put the download beside `main.rv`. Leave the game running.
 2. Look for **1 passed**. The test moves a lantern six pixels toward a point four pixels away. It should stop at the target.
@@ -72,7 +72,7 @@ fn test_harvest() {
 
 Start a round. Change `12` to `11` in the test and save. The panel points to `harvest_test.rv:4:5`. Restore `12` and save again. Both tests pass and you keep playing the same round.
 
-From the folder that contains `orchard`, run `rustv test orchard --filter harvest` to check only the harvest. The development SDK runs the game's rules without opening a window or calling `main`. A test that reaches an engine call such as `lantern.frame` fails by name and the remaining cases still run. Use the [Lantern SDK](lantern.md#build-the-development-sdk) for native rendering.
+From the folder that contains `orchard`, run `rustv test orchard --filter harvest` to check only the harvest. The portable SDK runs the game's rules without opening a window or calling `main`. A test that reaches an engine call such as `lantern.frame` fails by name and the remaining cases still run. Use the [Lantern SDK](lantern.md#build-the-development-sdk) for native rendering.
 
 ## Share a drawing
 
@@ -120,7 +120,7 @@ If the browser blocks access from the start, `storage.persistent()` returns
 
 ## Export from the terminal
 
-With the core development SDK and the offline manual, you can make a
+With the portable SDK and the offline manual, you can make a
 playable HTML file from a starter or your own sketch. Try [Moon
 Garden](index.html#play/garden) and give someone a copy they can remix.
 

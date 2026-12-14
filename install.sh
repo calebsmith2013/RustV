@@ -22,7 +22,7 @@ add_profile_line() {
 }
 
 install_rustv() {
-    version=0.0.2
+    version=0.0.3
     release=
     prefix="$HOME/.local"
     source_dir=
@@ -40,9 +40,6 @@ install_rustv() {
             *) fail "Unknown argument $1." ;;
         esac
     done
-    # Local development kits carry the checkout version. Online installs
-    # continue to use the published release until the next tag is available.
-    if [ -n "$source_dir" ]; then version=0.0.3-dev; fi
     if [ -n "$release" ]; then
         case "$release" in *[!0-9.dev-]*) fail 'Invalid release version.' ;; esac
         printf '%s\n' "$release" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-dev)?$' || fail 'Invalid release version.'

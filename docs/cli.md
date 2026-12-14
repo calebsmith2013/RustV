@@ -1,6 +1,6 @@
 # Building a command-line tool
 
-The SDK supplies option parsing, native paths, byte streams and BLAKE3. A RustV application imports those modules directly. Use `rustv1 --modules` to list the standard modules in an installation. Use `rustv1 --version` to check the driver. These examples target the development SDK.
+The SDK supplies option parsing, native paths, byte streams and BLAKE3. A RustV application imports those modules directly. Use `rustv1 --modules` to list the standard modules in an installation. Use `rustv1 --version` to check the driver.
 
 ## Read files or standard input
 

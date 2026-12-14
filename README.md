@@ -2,24 +2,23 @@
 
 RustV is an experimental async-first programming language with a first-party core library. Its native compiler builds native executables from one or more `.rv` files. Every function can suspend. A plain call waits for its result, and `spawn` starts a child task that the enclosing function joins on normal return.
 
-The public `main` branch develops **0.0.3-dev**. The [latest stable release](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2) and the install commands below use **0.0.2**. Run `rustv1 --version` to identify an installed compiler. RustV's original compiler and SDK code are licensed under GPL-3.0-only. Bundled third-party components retain their respective licenses. [License](LICENSE)
+[RustV 0.0.3](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.3) is available for Linux, macOS and Windows on x86-64 and ARM64. [Install the SDK](#install-rustv-with-one-command), [try the playground](https://ktheindifferent.github.io/RustV/) or [read the changelog](CHANGELOG.md). RustV’s compiler and original SDK code are [GPL-3.0-only](LICENSE). Bundled third-party components retain their own licenses.
 
-## Try the development compiler
+## Try RustV
 
-From a source checkout with the [build prerequisites](docs/toolchain.md), create a new application and run it.
+After [installing the SDK](#install-rustv-with-one-command), open a new terminal. Create a project, run it, then check its files and the active toolchain.
 
 ```sh
-make compiler
-./rustv new hello
-./rustv run hello
-./rustv sources hello
-./rustv fmt --check hello
-./rustv doctor
+rustv new hello
+rustv run hello
+rustv sources hello
+rustv fmt --check hello
+rustv doctor
 ```
 
-The development SDK provides `rustv` and keeps `rustv1` available. See [RustV projects](docs/toolchain.md#rustv-projects) for local dependencies, formatting and tests. Use [the SDK commands](docs/portable-sdk.md#manage-a-development-sdk) to open the offline manual or check for updates. Follow [0.0.3-dev changes](CHANGELOG.md) as they land.
+The SDK provides both `rustv` and `rustv1`. See [RustV projects](docs/toolchain.md#rustv-projects) for local dependencies, formatting and tests. Use [the SDK commands](docs/portable-sdk.md#manage-the-sdk) to open the offline manual or check for updates.
 
-To make a game, use a development SDK with the offline manual. From a source checkout, run `make compiler docs` and add the absolute path to `build/` to PATH first.
+To make a game, use the portable SDK with its offline manual. From a source checkout, run `make compiler docs` and add the absolute path to `build/` to PATH first.
 
 ```sh
 rustv new --lantern --with-tests mygame
@@ -32,7 +31,7 @@ Fly with the arrow keys. Edit `main.rv` and save to reload the game. [Try changi
 
 For a complete game, run `rustv new --lantern --template pearlight --with-demo --with-tests orchard`, then `rustv play orchard --tests`. [Check the harvest](docs/lantern-web.md#check-the-harvest-in-pearlight) or watch the recorded perfect run.
 
-For a short [practice project](docs/toolchain.md#start-a-practice-project), use the same development SDK and offline manual. Run `rustv new --exercise fares tickets`, then `rustv test tickets`. The starter gets some fares wrong. Edit `tickets/main.rv` until all seven tests pass. See the other exercises with `rustv new --exercise --list`.
+For a short [practice project](docs/toolchain.md#start-a-practice-project), use the same portable SDK and offline manual. Run `rustv new --exercise fares tickets`, then `rustv test tickets`. The starter gets some fares wrong. Edit `tickets/main.rv` until all seven tests pass. See the other exercises with `rustv new --exercise --list`.
 
 ## Install RustV with one command
 
@@ -43,16 +42,16 @@ If `rustc` or `cargo` is missing or fails its version check, the installer also 
 **Linux, macOS or WSL** — run in a terminal.
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/ktheindifferent/RustV/v0.0.2/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/ktheindifferent/RustV/v0.0.3/install.sh | sh
 ```
 
 **Windows** — run in PowerShell.
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/ktheindifferent/RustV/v0.0.2/install.ps1')))
+& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/ktheindifferent/RustV/v0.0.3/install.ps1')))
 ```
 
-Open a new terminal and check `rustv1 --version`, `rustc --version` and `cargo --version`.
+Open a new terminal and check `rustv --version`, `rustc --version` and `cargo --version`. Run `rustv docs` to open the offline manual.
 
 Native builds use a system linker. Install a C compiler on Linux, Command Line Tools on macOS or the Visual Studio C++ Build Tools for your architecture on Windows. The offline playground runs in a browser.
 
@@ -79,14 +78,14 @@ Open a new terminal and check `rustc --version` and `cargo --version`.
 
 ## Install RustV offline
 
-Save the [0.0.2 portable SDK for your platform](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2), [SHA256SUMS](https://github.com/ktheindifferent/RustV/releases/download/v0.0.2/SHA256SUMS) and the matching installer below in one folder. Keep the archive compressed and run the command from that folder.
+Save the [0.0.3 portable SDK for your platform](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.3), [SHA256SUMS](https://github.com/ktheindifferent/RustV/releases/download/v0.0.3/SHA256SUMS) and the matching installer below in one folder. Keep the archive compressed and run the command from that folder.
 
 | System | Installer | Command |
 | --- | --- | --- |
-| Linux, macOS or WSL | [install.sh](https://github.com/ktheindifferent/RustV/releases/download/v0.0.2/install.sh) | `sh install.sh --from .` |
-| Windows PowerShell | [install.ps1](https://github.com/ktheindifferent/RustV/releases/download/v0.0.2/install.ps1) | `.\install.ps1 -From .` |
+| Linux, macOS or WSL | [install.sh](https://github.com/ktheindifferent/RustV/releases/download/v0.0.3/install.sh) | `sh install.sh --from .` |
+| Windows PowerShell | [install.ps1](https://github.com/ktheindifferent/RustV/releases/download/v0.0.3/install.ps1) | `.\install.ps1 -From .` |
 
-The Unix installer links `~/.local/bin/rustv1` and adds that directory to your shell profile when needed. Windows adds the versioned directory under `%LOCALAPPDATA%\RustV` to your user PATH. Use `--no-path` or `-NoPath` to leave PATH alone.
+The Unix installer links `rustv` and `rustv1` in `~/.local/bin` and adds that directory to your shell profile when needed. Windows adds the versioned directory under `%LOCALAPPDATA%\RustV` to your user PATH. Use `--no-path` or `-NoPath` to leave PATH alone.
 
 ## Learn RustV
 
@@ -96,7 +95,7 @@ Start with [your first program](docs/getting-started.md) and the [design princip
 
 Browse the [API guides by task](docs/api.md) and look up [types and fields](docs/api-types.md). In the built manual, choose **API index** and search for `archive.create` to [write a compressed archive](docs/api/archive.md), or search for `type:archive.Writer` to find every call that uses the writer.
 
-[Work through a station report](docs/collections.md) to try ordered sets, nested patterns, record updates and the [`seq` module](docs/standard.md#working-with-sequences). Run the examples with the 0.0.2 compiler or its matching playground.
+[Work through a station report](docs/collections.md) to try ordered sets, nested patterns, record updates and the [`seq` module](docs/standard.md#working-with-sequences). Run the examples with the 0.0.3 compiler or its matching playground.
 
 For an offline copy, extract `build/rustv-docs.zip`. Open `index.html` to
 run examples, or `read/index.html` to [browse and print the manual](docs/README.md#read-and-print-offline)
@@ -131,19 +130,20 @@ to [export a game from the terminal](docs/lantern-web.md#export-from-the-termina
 
 ## Choose a download
 
-Get the archives and `SHA256SUMS` from [RustV 0.0.2](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2). Choose the SDK for the machine that will run the compiler. Extract it into a directory of its own.
+Get the archives and `SHA256SUMS` from [RustV 0.0.3](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.3). Choose the SDK for the machine that will run the compiler. Extract it into a directory of its own.
 
 - **Browser** — open `index.html` from `rustv-docs.zip` to edit and run examples offline.
 - **Windows, macOS and Linux** — a [portable SDK](docs/portable-sdk.md) includes the compiler, Rust backend, Cargo, Lantern core and precompiled libraries. Use the platform's C linker.
 - **Linux x86-64** — the core, playground and full SDKs include their own linker. The playground edition also bundles the offline manual. The full edition adds desktop and document tools.
+- **Linux x86-64 with LanternEngine** — [the Lantern SDK](https://github.com/ktheindifferent/RustV/releases/download/v0.0.3/rustv-linux-lantern-web-sdk.tar.gz) includes a linker, live browser previews, native windows and compiled WebAssembly export. [Try Pearlight on all three](docs/lantern.md#use-the-linux-lantern-sdk).
 
 ## Install the Linux SDK
 
-Download `rustv-linux-full-sdk.tar.gz` and `SHA256SUMS` from **Releases** under `v0.0.2`. The full x86-64 Linux SDK includes the RustV compiler, backend, linker, runtime and the native tools for desktop, document and repository operations. Application builds can run with an empty `PATH`.
+Download `rustv-linux-full-sdk.tar.gz` and `SHA256SUMS` from **Releases** under `v0.0.3`. The full x86-64 Linux SDK includes the RustV compiler, backend, linker, runtime and the native tools for desktop, document and repository operations. Application builds can run with an empty `PATH`.
 
 ```sh
 sha256sum --ignore-missing --check SHA256SUMS
-export RUSTV_SDK="$HOME/.local/share/rustv/0.0.2"
+export RUSTV_SDK="$HOME/.local/share/rustv/0.0.3"
 mkdir -p "$RUSTV_SDK"
 tar -xzf rustv-linux-full-sdk.tar.gz -C "$RUSTV_SDK"
 "$RUSTV_SDK/rustv1" --version
@@ -158,8 +158,8 @@ To build the full SDK from this working tree, run `make sdk-linux-full` and extr
 
 ## Visual Studio Code and language servers
 
-1. In VS Code 1.89 or newer open this repository and install **RustV Language Tools** from the recommended workspace extensions. The [extension](.vscode/extensions/rustv) runs directly from the checkout.
-2. For language tools, run `make compiler` and set `rustv.server.path` in user settings to the absolute path of `build/rustv1`. Run `make docs` for the full offline API catalog. A development SDK with `rustv` on PATH includes both. Syntax highlighting also works without a compiler, including with the stable 0.0.2 SDK.
+1. In VS Code 1.89 or newer, choose **Extensions → Install from VSIX** and select [RustV Language Tools 0.3.0](https://github.com/ktheindifferent/RustV/releases/download/v0.0.3/rustv-0.3.0.vsix). The [extension](.vscode/extensions/rustv) also runs from this checkout.
+2. Install the portable SDK and restart VS Code so it can find `rustv` on PATH. For a source checkout, run `make compiler docs` and set `rustv.server.path` to the absolute path of `build/rustv1`. Syntax highlighting works without a compiler.
 3. In a trusted workspace open [examples/modules/main.rv](examples/modules/main.rv), hover over `day.score`, press F12 to visit its declaration, or try **Format Document**. The editor checks unsaved changes. Use Quick Fix to accept a suggested name or import.
 
 To start a game, open a trusted folder and choose **RustV: New Lantern Game** in the Command Palette. Try **Pearlight**, give it a new folder name and choose **Play with Tests**. The compiler adds the test files and a demo recording when available.
@@ -217,7 +217,7 @@ Use the same build command for each example, replacing the source and output pat
 ## Language and core library
 
 * [Data processing](docs/data.md) covers CSV dialects, streaming, random access, statistics and usage strings.
-* [Command-line tools](docs/cli.md) explains typed arguments, streaming byte I/O and BLAKE3 in the development SDK.
+* [Command-line tools](docs/cli.md) explains typed arguments, streaming byte I/O and BLAKE3 in the portable SDK.
 * [Color and palettes](docs/color.md) covers conversion, contrast, terminal swatches and LanternEngine gradients.
 * [Identifiers](docs/identifiers.md) covers UUIDs, ULIDs, MongoDB ObjectIds, CUIDs and NanoIDs.
 * [QR codes and images](docs/qr.md) demonstrates rendering, scanning and bitmap conversion.
@@ -235,7 +235,7 @@ Use the same build command for each example, replacing the source and output pat
 * [Paint a melody](docs/lantern-music.md#paint-a-melody) in the playground, hear it in Moon Garden and save it as a WAV. Start a local copy with `rustv1 new --lantern --template garden song` or use [`std music`](docs/api/music.md) to transpose your own score.
 * [Your first Lantern sketch](docs/lantern-sketch.md) starts with a moving star and a pixel editor. Choose a project with `rustv1 new --lantern --list` or make [Pancake Club](examples/lantern/stack.rv) with `rustv1 new --lantern --template stack cafe`.
 * [Pocket Peaks](docs/lantern-sketch.md#send-a-mountain-postcard) turns numbered draws from [`std random`](docs/api/random.md) into mountain postcards. Try `rustv1 new --lantern --template peaks camp` and `rustv1 preview camp -o moon.png -- 0044` with the Lantern SDK.
-* [Moon Lens](docs/lantern-sketch.md#aim-a-telescope) uses a 2D camera to pan, turn and zoom a telescope. Try `rustv1 new --lantern --template lens sky` and `rustv1 check sky` with the core development SDK. Play `sky/main.rv` in the HTML playground or use `rustv1 run sky` with the Lantern SDK.
+* [Moon Lens](docs/lantern-sketch.md#aim-a-telescope) uses a 2D camera to pan, turn and zoom a telescope. Try `rustv1 new --lantern --template lens sky` and `rustv1 check sky` with the portable SDK. Play `sky/main.rv` in the HTML playground or use `rustv1 run sky` with the Lantern SDK.
 * [Lantern for the web](docs/lantern-web.md) shows how to compile a game or drawing with `rustv1 web sky -o sky.html` and how to export HTML and PNG files from the playground.
 * [LanternEngine](docs/lantern.md) covers geometry, textures, pixel art, animation, input, sound, game replays and the engine SDK. Try `rustv1 new --lantern sky`, `rustv1 run sky` and `rustv1 preview sky -o sky.png`. [Firefly Cove](examples/lantern/firefly_cove.rv) is a complete game in one file.
 * [Embedding RustV](docs/embedded.md) explains synchronous callbacks, sharing types with a Rust host and building games with the engine-enabled SDK.

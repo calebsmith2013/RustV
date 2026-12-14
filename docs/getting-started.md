@@ -22,11 +22,11 @@ The browser checks your code with RustV’s compiler front end and runs a [subse
 
 ## Use an installed SDK
 
-These examples use RustV 0.0.2. The [portable SDK](portable-sdk.md#use-a-release-kit) supports Windows, macOS and Linux. If you used a one-line installer, open a new terminal and run these commands from the directory where you saved the greeting as `hello.rv`.
+These examples use RustV 0.0.3. The [portable SDK](portable-sdk.md#use-a-release-kit) supports Windows, macOS and Linux. If you used a one-line installer, open a new terminal and run these commands from the directory where you saved the greeting as `hello.rv`.
 
 ```sh
-rustv1 --version
-rustv1 run hello.rv
+rustv --version
+rustv run hello.rv
 ```
 
 If you extracted the kit yourself, use `./rustv1` in a terminal or `.\rustv1.exe` in PowerShell from the kit directory. Try the included `hello.rv` there.
@@ -36,7 +36,7 @@ If you extracted the kit yourself, use `./rustv1` in a terminal or `.\rustv1.exe
 On x86-64 GNU/Linux, extract an SDK archive into a directory where it can stay. Set `RUSTV_SDK` to its absolute path. The compiler, backend, linker and standard libraries are packaged together.
 
 ```sh
-export RUSTV_SDK="$HOME/.local/share/rustv/0.0.2"
+export RUSTV_SDK="$HOME/.local/share/rustv/0.0.3"
 mkdir -p "$RUSTV_SDK"
 tar -xzf rustv-linux-sdk.tar.gz -C "$RUSTV_SDK"
 "$RUSTV_SDK/rustv1" --version
@@ -78,12 +78,12 @@ The source build uses Cargo to compile the SDK, including its [mirrored sources]
 
 ## Check a project
 
-In the development SDK, run `rustv1 check main.rv` while you edit. A
+Run `rustv1 check main.rv` while you edit. A
 successful check returns zero and leaves no executable. The compiler checks
 types, imports and embedded files. It skips linking and running the program.
 A later build can still find a missing native library at link time.
 
-* `rustv1 check pond` checks `pond/main.rv`. The development SDK includes
+* `rustv1 check pond` checks `pond/main.rv`. The portable SDK includes
   Lantern’s public types, so you can check [a game](lantern-sketch.md)
   without installing the engine. A check opens no window or audio device.
 * `rustv1 check main.rv colors.rv` checks both files as one program.

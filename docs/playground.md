@@ -83,7 +83,7 @@ matching file and line. Use **Files** to rename or remove a file.
 
 Choose **Download** to get the sources and attachments in one ZIP.
 Use **Files → Open a RustV project ZIP** to restore the draft, or
-extract it and run `rustv run` in the directory with the development SDK.
+extract it and run `rustv run` in the directory with the installed SDK.
 The editor checks the downloaded ZIP before opening it. Review an imported
 project before pressing **Run**.
 
@@ -96,7 +96,7 @@ when you edit a helper or open another project.
 
 Try the [paper lantern](index.html#play/glow). Use **Download** to save
 `main.rv` in a new folder. In that folder, run these commands with the
-development SDK and its [offline manual](lantern-web.md#preview-a-game-while-you-edit).
+portable SDK and its [offline manual](lantern-web.md#preview-a-game-while-you-edit).
 
 ```sh
 rustv check
@@ -244,7 +244,7 @@ until your next run. The check mark records your earlier success.
 Choose **Project with tests** for a ZIP of your current source, files and
 the same calls in a `tests/` folder. Extract it and run
 [`rustv test`](toolchain.md#run-tests-and-benchmarks) from that folder’s
-parent with a development SDK. Try changing a return value and running
+parent with the portable SDK. Try changing a return value and running
 the tests again.
 
 You can also reopen the ZIP in **Files** and choose

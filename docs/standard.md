@@ -2,7 +2,7 @@
 
 Open the [API index](index.html#api) to search names, arguments and return types. The [module guides](api.md) group calls by task and include complete examples, from [reading a CSV file](api/csv.md) to [creating an archive](api/archive.md).
 
-See [Building a command-line tool](cli.md) for typed arguments, streaming byte I/O, atomic file replacement, byte regexes and BLAKE3 in the development SDK.
+See [Building a command-line tool](cli.md) for typed arguments, streaming byte I/O, atomic file replacement, byte regexes and BLAKE3 in the portable SDK.
 
 Import a module once at the top of a native program, for example `use std csv;`. Qualified calls such as `csv.row(cells)` follow normal RustV call semantics. A program can combine multiple standard modules, Lantern and explicit Rust imports. Each input namespace has a single meaning per source file.
 

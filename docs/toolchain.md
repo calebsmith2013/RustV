@@ -2,7 +2,7 @@
 
 ## RustV projects
 
-In 0.0.3-dev, `rustv new garden` creates `RustV.toml` and `main.rv`. Choose `rustv new --lib music` for a library with `lib.rv` or `rustv new --lantern --template garden song` for a game. The commands below use a development SDK on PATH. From a checkout, build with `make compiler` and add its `build` directory to PATH.
+In 0.0.3, `rustv new garden` creates `RustV.toml` and `main.rv`. Choose `rustv new --lib music` for a library with `lib.rv` or `rustv new --lantern --template garden song` for a game. The commands below use the SDK on PATH. From a checkout, build with `make compiler` and add its `build` directory to PATH.
 
 ```sh
 rustv new concert
@@ -71,7 +71,7 @@ Use `rustv fmt --check` in CI to list files that need formatting and exit with a
 
 ### Run tests and benchmarks
 
-Start with a working example in the development SDK.
+Start with a working example in the installed SDK.
 
 ```sh
 rustv new --lib counter
@@ -84,7 +84,7 @@ RustV finds top-level functions named `test_*` in the package's sources and test
 
 Each case takes no parameters. Return `unit`, a boolean, a process status (`int`) or a `result<unit>` or `result<int>`. A failed assertion, `false`, a nonzero status or an error fails the case. RustV compiles one executable and runs each case in a separate process from the package root. A suite does not call the application's `main`. Use `rustv test --filter double` for names containing `double`. See [the test library](api/test.md) for assertions and fixture files.
 
-Add `--with-tests` to `rustv new --lantern` to include sample cases. A development SDK with Lantern core can [test a game's rules](lantern-web.md#check-the-harvest-in-pearlight) even when its `main` opens a window. Call your scoring, movement or collision functions directly. A case that calls an engine function fails with the name of the call. Use the [Lantern SDK](lantern.md#build-the-development-sdk) for cases that require native frames or sound.
+Add `--with-tests` to `rustv new --lantern` to include sample cases. An SDK with Lantern core can [test a game's rules](lantern-web.md#check-the-harvest-in-pearlight) even when its `main` opens a window. Call your scoring, movement or collision functions directly. A case that calls an engine function fails with the name of the call. Use the [Lantern SDK](lantern.md#build-the-development-sdk) for cases that require native frames or sound.
 
 To practice reading failures, create a library with `rustv new --lib scores`.
 In `scores/lib_test.rv`, change the expected value from `42` to `43` and run
@@ -170,7 +170,7 @@ still needs its matching Rust toolchain. Preparing the SDK itself uses Cargo.
 
 ## Building from Rust source
 
-For a Rust host that calls RustV from its existing event loop, use [synchronous modules](embedded.md). The host can compile the generated module for its own target. The engine-enabled development SDK can also link a native LanternEngine application directly.
+For a Rust host that calls RustV from its existing event loop, use [synchronous modules](embedded.md). The host can compile the generated module for its own target. The engine-enabled SDK can also link a native LanternEngine application directly.
 
 Pass a supported `.rs` file to the same build command. The driver runs the adjacent `rustv-import` binary, reads its RustV output, and builds it alongside any `.rv` inputs. A translation error includes the Rust input location and stops the build. Cargo is needed to assemble the importer from source. The installed Linux SDK can translate and build a supported program with an empty executable search path. [Supported syntax and examples](rust-import.md)
 
@@ -213,7 +213,7 @@ Run `make check-interop` for an executable test of successful and failed URL par
 [SQLite snapshots](sqlite.md) provide parameterized, read-only queries on
 existing local databases through `use sdk sqlite;`. The SDK builds the
 SQLite engine and Rust adapter together.
-In a development kit, [SQLite transactions](api/sqlite_store.md) add
+In RustV 0.0.3, [SQLite transactions](api/sqlite_store.md) add
 creation and checked write batches with `use sdk sqlite_store;`.
 
 For a local web viewer, import [loopback HTTP](local-http.md) with `use sdk local_http;`. Choose the package when preparing a [portable SDK](portable-sdk.md). The compiler passes its rlib directly to the matched backend. The Rust type and calling conventions above apply, including `await_rust` for a package function returning a future. A project can combine SDK packages with `use rust` dependencies. A package name must have one resolution method throughout a build. The compiler reports a missing installed package before invoking the backend.
@@ -317,7 +317,7 @@ Download all numbered third-party source parts from the same release. From the d
 
 ```sh
 mkdir upstream-sources
-cat rustv-0.0.2-third-party-sources.tar.part-* | tar -x -C upstream-sources
+cat rustv-0.0.3-third-party-sources.tar.part-* | tar -x -C upstream-sources
 ```
 
 To regenerate the source mirror, use the packaged SDK or its archive. The inventory reads installed Debian source metadata and resolves historical versions through the Debian snapshot archive. The mirror verifies every file against the manifest before writing the numbered assets.

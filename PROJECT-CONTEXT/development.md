@@ -1,6 +1,6 @@
 # Development status
 
-Public `main` develops `0.0.3-dev`. The [unreleased changelog](../CHANGELOG.md#003-dev--unreleased) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
+RustV 0.0.3 is the release baseline. The [changelog](../CHANGELOG.md) records user-facing changes. Start the next development section when work resumes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
 
 ## What works on main
 
@@ -28,8 +28,8 @@ Expect **2 passed** in the preview. Try [changing the harvest assertion](../docs
 
 ## Release boundaries
 
-- [0.0.2](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2) and the [GitHub Pages manual](https://ktheindifferent.github.io/RustV/) are the stable baseline for Linux, macOS and Windows on x86-64 and ARM64. Preview the development manual locally with `make docs`.
-- Pin the [offline installer links](../README.md#install-rustv-offline), checksum list and online commands to the same release. The scripts in `main` expect development kits for `--from` or `-From`. Test the three stable downloads together using a temporary `HOME` on Unix or `-InstallRoot` and `-NoPath` on Windows. Check the installed `rustv1 --version` against the tag.
+- [0.0.3](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.3) and the [GitHub Pages manual](https://ktheindifferent.github.io/RustV/) are the stable baseline for Linux, macOS and Windows on x86-64 and ARM64. Preview the development manual locally with `make docs`.
+- Pin the [offline installer links](../README.md#install-rustv-offline), checksum list and online commands to the same release. At release time, `VERSION`, the importer manifest and lock, and both installers’ online and offline defaults must agree. Test the three stable downloads together using a temporary `HOME` on Unix or `-InstallRoot` and `-NoPath` on Windows. Check the installed `rustv1 --version` against the tag.
 - The [native SDK workflow](../.github/workflows/portable-sdk.yml) builds a shared manual and exercises the installer on six hosts. A verification run does not publish a release or update Pages.
 - Portable kits include Lantern core and the offline playground. The [combined Linux SDK](../docs/lantern.md#use-the-linux-lantern-sdk) adds native and compiled web targets. Check [the engine pin and source inventories](architecture.md) when packaging them.
-- `make vsix` produces a local extension for testing. Marketplace publication, version tags, release archives and Pages updates are separate release actions.
+- `make vsix` produces a standalone extension with its own version number. Marketplace publication, version tags, release archives and Pages updates are separate release actions.

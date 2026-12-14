@@ -1,6 +1,6 @@
 # RustV changelog
 
-## 0.0.3-dev — Unreleased
+## [0.0.3](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.3) — 2026-12-14
 
 ### Added
 
@@ -14,7 +14,7 @@
 - Format sources and tests with `rustv fmt`. Use `--stdout` for a single-file preview or `--check` in CI. Formatting leaves local dependencies untouched.
 - [Run tests](docs/toolchain.md#run-tests-and-benchmarks) with `rustv test`, select cases with `--filter` and time benchmarks with `--bench`. Failed assertions point to the RustV file, line and column, including inside helpers. New library projects include a test. [std test](docs/api/test.md) provides assertions and fixture readers for native and browser programs.
 - Repeat checks, builds, tests or runs after project edits with `rustv watch`. The watcher follows manifests, local dependencies and fixture changes.
-- [Manage the local SDK](docs/portable-sdk.md#manage-a-development-sdk) with `rustv doctor`, `rustv docs` and `rustv update`. Check for a newer stable release, install a selected version or verify an offline archive before switching kits.
+- [Manage the local SDK](docs/portable-sdk.md#manage-the-sdk) with `rustv doctor`, `rustv docs` and `rustv update`. Check for a newer stable release, install a selected version or verify an offline archive before switching kits.
 - Use [`rustv lsp --stdio`](docs/toolchain.md#editor-support) or the [VS Code extension](.vscode/extensions/rustv) for completions, hover, signature help, navigation, references, an outline, diagnostics, quick fixes and formatting. Unsaved project files are checked together. Run project tests or launch a live Lantern preview from the editor toolbar. Build the extension with `make vsix`.
 - [Create a Lantern game from VS Code](docs/toolchain.md#editor-support) in a trusted folder. Search the installed compiler's starters, open the new project with sample tests and try **Play with Tests**. Other editors can read the same list with `rustv new --lantern --list --json`.
 
@@ -64,7 +64,7 @@
 - Prepare [precompiled data libraries](docs/portable-sdk.md#precompile-data-libraries) with `--data-libs` for Serde timestamps, time zones, UUIDs and IP networks, SQLite statement caching and backup, async file access and tracing.
 - Compress bytes and expand gzip members within an output limit with [the gzip SDK package](docs/api/gzip.md). [Extend an installed SDK](docs/portable-sdk.md#extend-an-installed-sdk-offline) offline using its precompiled dependencies.
 - Create [ZIP files](docs/api/zip_writer.md) from named byte buffers with `zip_writer`. The writer uses consistent timestamps and file modes across platforms. Portable kits can precompile this package and the Rust `zip` crate for every selected target.
-- Create SQLite files and commit checked batches through [`sqlite_store`](docs/api/sqlite_store.md). This development SDK package reuses the bundled engine. The existing `sqlite` reader stays read-only.
+- Create SQLite files and commit checked batches through [`sqlite_store`](docs/api/sqlite_store.md). This SDK package reuses the bundled engine. The existing `sqlite` reader stays read-only.
 - [Read processor details](docs/api/host_metrics.md#describe-the-processor) with `host_metrics.topology()`. Display the model, physical cores and online logical processors independently of the worker count available to a program.
 - [Find local volume roots](docs/api/volume_metrics.md) on Linux, macOS and Windows with `volume_metrics.local()`. Use the precompiled SDK package to see which roots to check, then request capacity with a timeout for each path.
 - [Read Linux pressure and group limits](docs/api/pressure_metrics.md) using the precompiled `pressure_metrics` package. Choose the current process's cgroup v2 or request individual system pressure files. Other platforms return absent readings.
@@ -91,8 +91,8 @@
 - Web export tests now check that `rustv web` leaves both `main.rv` and `RustV.toml` unchanged. Replay tests compare the active frame numbers and the final exit status on both browser players.
 - Portable builds with [`--cache-dir`](docs/portable-sdk.md) now calculate the SHA-256 digest while copying the executable on both saves and restores. The file format is unchanged. The usual compiler change still invalidates old links.
 - `rustv doctor` checks installed target packs and prebuilt runtime digests. Its full check links all selected platforms and runs a test program only when a host target is present. Portable SDK preparation uses the correct target linker for Rust dependencies that produce shared libraries.
-- Development builds identify themselves as `0.0.3-dev`. The checkout's installers accept local development SDKs. The [offline instructions](README.md#install-rustv-offline) link to the same stable version as the one-line installers.
-- The development SDK exposes `rustv` alongside `rustv1`. The checkout's `./rustv` runs the native compiler after `make compiler`. Use `./rustv-prototype` for the historical Python subset.
+- The [one-command installers](README.md#install-rustv-with-one-command) and [offline instructions](README.md#install-rustv-offline) use the same 0.0.3 portable SDKs on Linux, macOS and Windows, including ARM64.
+- The SDK exposes `rustv` alongside `rustv1`. The checkout's `./rustv` runs the native compiler after `make compiler`. Use `./rustv-prototype` for the historical Python subset.
 - Build a portable kit with the release selection using `--release-packages`. The SDK builder, archive checks and API guides read package metadata from the workspace manifests.
 - Check, run and build commands accept the current project. Directory inputs discover sibling sources. [`rustv build --sdk-only`](docs/toolchain.md#requiring-precompiled-dependencies) checks all selected sources for Cargo imports and skips separate tests. Use an explicit file list or set `package.sources` for a smaller selection.
 - The compiler now parses statement forms and primary expressions in RustV. [`make bootstrap-report`](docs/toolchain.md#bootstrap) measures the RustV components and checks that three compiler stages generate identical code.
