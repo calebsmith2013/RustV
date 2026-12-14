@@ -19,15 +19,18 @@ make compiler
 
 The development SDK provides `rustv` and keeps `rustv1` available. See [RustV projects](docs/toolchain.md#rustv-projects) for local dependencies, formatting and tests. Use [the SDK commands](docs/portable-sdk.md#manage-a-development-sdk) to open the offline manual or check for updates. Follow [0.0.3-dev changes](CHANGELOG.md) as they land.
 
-To make a game, use a development SDK with the offline manual. From a source checkout, run `make docs` and add the absolute path to `build/` to PATH first.
+To make a game, use a development SDK with the offline manual. From a source checkout, run `make compiler docs` and add the absolute path to `build/` to PATH first.
 
 ```sh
-rustv new --lantern mygame
+rustv new --lantern --with-tests mygame
 cd mygame
-rustv play
+rustv test
+rustv play --tests
 ```
 
-Edit `main.rv` and save to reload the game. Choose **Inspect** to check frame timing and sample colors. Start with [`rustv play --tests`](docs/lantern-web.md#test-movement-while-the-game-runs) to try a movement test while you play. Press Ctrl+C in the terminal, then run `rustv package` to create `.rustv/dist/mygame.html`. [Lantern preview and packaging](docs/lantern-web.md#preview-a-game-while-you-edit)
+Fly with the arrow keys. Edit `main.rv` and save to reload the game. [Try changing the movement test](docs/lantern-web.md#test-movement-while-the-game-runs) in `flight_test.rv` while you play. Choose **Inspect** to check frame timing and sample colors. Press Ctrl+C, then run [`rustv package`](docs/lantern-web.md#preview-a-game-while-you-edit) to create `.rustv/dist/mygame.html`.
+
+For a complete game, run `rustv new --lantern --template pearlight --with-demo --with-tests orchard`, then `rustv play orchard --tests`. [Check the harvest](docs/lantern-web.md#check-the-harvest-in-pearlight) or watch the recorded perfect run.
 
 For a short [practice project](docs/toolchain.md#start-a-practice-project), use the same development SDK and offline manual. Run `rustv new --exercise fares tickets`, then `rustv test tickets`. The starter gets some fares wrong. Edit `tickets/main.rv` until all seven tests pass. See the other exercises with `rustv new --exercise --list`.
 

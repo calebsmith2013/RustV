@@ -143,6 +143,11 @@ pub(super) fn bundle(args: &[OsString]) -> Result<Vec<u8>> {
         attachments.insert(name, data);
     }
     // Only validated ASCII function names and Base64 enter the JSON response.
+    if cases.is_empty() {
+        // Offer the same source that new --lantern --with-tests installs.
+        let sample = web::encode(super::super::launch::FLIGHT_TEST);
+        return Ok(format!(r#"{{"names":[],"files":[],"example":"{sample}"}}"#).into_bytes());
+    }
     let names = cases
         .keys()
         .map(|name| format!("\"{name}\""))

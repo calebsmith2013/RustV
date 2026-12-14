@@ -1,0 +1,9 @@
+use lantern;
+use std test;
+
+fn test_arrival() {
+    let start = lantern.Vec2(0.0, 0.0);
+    let goal = lantern.Vec2(4.0, 0.0);
+    let next = lantern.move_toward(start, goal, 6.0);
+    test.close(next.x, 4.0, 0.001);
+}

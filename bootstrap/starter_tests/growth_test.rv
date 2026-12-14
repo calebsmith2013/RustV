@@ -1,0 +1,9 @@
+use std test;
+
+fn test_growth() {
+    // Three neighbors seed an empty cell. Two keep a plant alive.
+    test.equal(grow(0, 3), 1);
+    test.equal(grow(0, 2), 0);
+    test.equal(grow(1, 2), 1);
+    test.equal(grow(1, 4), 0);
+}

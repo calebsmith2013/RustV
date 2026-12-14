@@ -1,0 +1,8 @@
+use std test;
+
+fn test_wing_poses() -> result<unit> {
+    let sheet = wing_sheet()?;
+    test.equal(image_width(sheet), 2 * 13);
+    test.equal(image_height(sheet), 9);
+    return ok(());
+}

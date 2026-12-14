@@ -1,0 +1,9 @@
+use std test;
+
+fn test_opening_chords() {
+    let chords = opening();
+    test.equal(list_len(chords), 8);
+    for chord in chords {
+        test.expect(chord < (1 << list_len(pitches())), "A chord uses a missing pitch");
+    }
+}

@@ -1,0 +1,7 @@
+use std test;
+
+fn test_octave() {
+    let low = pitch(440, 1);
+    let high = pitch(440, 4);
+    test.close(high, low * 2.0, 0.001);
+}

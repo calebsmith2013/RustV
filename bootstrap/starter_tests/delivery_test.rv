@@ -1,0 +1,11 @@
+use lantern;
+use std test;
+
+fn test_delivery_route() {
+    let stops = destinations();
+    test.equal(list_len(stops), 3);
+    let sky = lantern.Rect2(0.0, 0.0, 320.0, 180.0);
+    for stop in stops {
+        test.expect(lantern.rect_contains(sky, stop), "Each destination must be on screen");
+    }
+}

@@ -259,11 +259,18 @@ fn update(lantern.Frame page, lantern.Input event, Trip prev) -> result<option<T
     return ok(some(s));
 }
 
-fn main() -> result<unit> {
+fn cable(bool upper) -> result<lantern.Route> {
     let start = at(12.0, 45.0);
     let end = at(308.0, 54.0);
-    let high = lantern.bezier(start, at(112.0, 65.0), at(222.0, 66.0), end, 48)?;
-    let low = lantern.bezier(start, at(95.0, 127.0), at(236.0, 131.0), end, 48)?;
+    if upper {
+        return lantern.bezier(start, at(112.0, 65.0), at(222.0, 66.0), end, 48);
+    }
+    return lantern.bezier(start, at(95.0, 127.0), at(236.0, 131.0), end, 48);
+}
+
+fn main() -> result<unit> {
+    let high = cable(true)?;
+    let low = cable(false)?;
     let city = City(low, high, skyline(low, high)?, cable_car()?, atlas()?);
     let mut window = lantern.window("Night Line", 320, 180);
     window.scale = 3;

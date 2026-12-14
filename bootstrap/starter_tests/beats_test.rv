@@ -1,0 +1,8 @@
+use std test;
+
+fn test_beat_boundaries() {
+    // A tape can have an uneven number of frames.
+    test.equal(beat_frame(101, 0), 0);
+    test.equal(beat_frame(101, 4), 50);
+    test.equal(beat_frame(101, 8), 101);
+}

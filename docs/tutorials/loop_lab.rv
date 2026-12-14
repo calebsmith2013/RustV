@@ -196,8 +196,12 @@ fn tape(text name, ui.Sound master) -> result<Tape> {
 }
 
 // Beat numbers are zero based. The end beat is always just past the cut.
+fn beat_frame(int frames, int beat) -> int {
+    return beat * frames / 8;
+}
+
 fn select(Tape t, int first, int end) -> result<ui.Sound> {
-    let mut clip = ui.sound_slice(t.master, first * t.frames / 8, end * t.frames / 8)?;
+    let mut clip = ui.sound_slice(t.master, beat_frame(t.frames, first), beat_frame(t.frames, end))?;
     clip.looping = true;
     clip.gain = 0.55;
     return ok(clip);

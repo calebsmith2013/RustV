@@ -3,9 +3,9 @@ use std math;
 
 struct Flight(list<lantern.Sprite> poses, f32 seconds);
 
-fn wings() -> result<list<lantern.Sprite>> {
+fn wing_sheet() -> result<image> {
     // Two 13 × 9 poses in a single image.
-    let art = lantern.pixel_art([
+    return lantern.pixel_art([
         "011.......110.............",
         "0121.....1210...01...10...",
         "01121.0.12110...0210120...",
@@ -15,8 +15,11 @@ fn wings() -> result<list<lantern.Sprite>> {
         "..022030220.....0203020...",
         "..010.0.010......0.0.0....",
         "...0.....0................",
-    ], [0x2c2248, 0xff754a, 0xffce65, 0xfff1c1])?;
-    return lantern.sheet(lantern.sprite(art), 2, 1);
+    ], [0x2c2248, 0xff754a, 0xffce65, 0xfff1c1]);
+}
+
+fn wings() -> result<list<lantern.Sprite>> {
+    return lantern.sheet(lantern.sprite(wing_sheet()?), 2, 1);
 }
 
 fn fly(lantern.Frame page, lantern.Input event, Flight state) -> result<option<Flight>> {

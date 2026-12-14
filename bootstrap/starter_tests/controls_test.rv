@@ -1,0 +1,8 @@
+use std test;
+
+fn test_default_controls() {
+    let controls = defaults();
+    test.expect(list_contains(controls, "Space"), "Keyboard");
+    test.expect(list_contains(controls, "South"), "Controller");
+    test.expect(list_contains(controls, "Tap"), "Touch");
+}

@@ -1,0 +1,8 @@
+use std test;
+
+fn test_return_home() {
+    let home = point(59.0, 66.0);
+    test.expect(!reached_home(4, home, home), "Collect all five lights first");
+    test.expect(reached_home(5, point(72.0, 66.0), home), "Close enough to land");
+    test.expect(!reached_home(5, point(73.0, 66.0), home), "Stay inside the radius");
+}

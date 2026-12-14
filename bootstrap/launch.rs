@@ -13,8 +13,9 @@ mod starters;
 #[path = "exercises.rs"]
 mod exercises;
 pub(super) use starters::controls as starter_controls;
+pub(super) const FLIGHT_TEST: &[u8] = include_bytes!("starter_tests/flight_test.rv");
 
-const USAGE: &str = "usage: rustv1 new --lantern [--template NAME] [--with-demo] DIRECTORY | new --lantern --list | run [-O] SOURCE... [-- ARG...] | preview [-O] [--frame N] SOURCE... -o IMAGE.png [-- ARG...]";
+const USAGE: &str = "usage: rustv1 new --lantern [--template NAME] [--with-demo] [--with-tests] DIRECTORY | new --lantern --list | run [-O] SOURCE... [-- ARG...] | preview [-O] [--frame N] SOURCE... -o IMAGE.png [-- ARG...]";
 
 #[cfg(not(portable_sdk))]
 pub(super) fn help() {
@@ -23,14 +24,15 @@ pub(super) fn help() {
 
 Create and run a Lantern game
   rustv1 new --lantern --list
-  rustv1 new --lantern [--template NAME] [--with-demo] DIRECTORY
+  rustv1 new --lantern [--template NAME] [--with-demo] [--with-tests] DIRECTORY
   rustv1 run [-O] [--record FILE.json | --replay FILE.json] PROJECT [-- ARG...]
   rustv1 preview [-O] [--replay FILE.json] [--frame N] PROJECT -o IMAGE.png [-- ARG...]
   rustv1 web [--playground] [--controls TEXT] [--replay FILE.json] PROJECT -o GAME.html [-- ARG...]
   rustv1 web PROJECT -o GAME.wasm
 
 PROJECT can be a directory with main.rv or one or more source files.
-The core SDK can create and type-check Lantern games.
+The core SDK can create, type-check and test Lantern games.
+--with-tests adds sample cases for rustv test and rustv play --tests.
 --with-demo adds demo.json for templates marked [demo] in --list.
 Preview saves the last lantern.frame canvas of a still drawing.
 Games use frame zero with idle input or the final frame of a replay.
@@ -97,25 +99,25 @@ pub(super) fn new(args: &[OsString]) -> Result<()> {
     }
     let name = option(&mut options, "--template")?.unwrap_or_else(|| "glow".into());
     let starter = starters::find(&name)?;
-    let demo = options.iter().position(|arg| arg == "--with-demo");
-    if let Some(index) = demo {
-        options.remove(index);
-        if options.iter().any(|arg| arg == "--with-demo") {
-            return Err("duplicate --with-demo".into());
-        }
-    }
+    let demo = flag(&mut options, "--with-demo")?;
+    let tests = flag(&mut options, "--with-tests")?;
     if options.len() != 1 || options[0].is_empty() || options[0].as_encoded_bytes().starts_with(b"-") {
         return Err(USAGE.into());
     }
     let project = Path::new(&options[0]);
-    starter.create(project, demo.is_some())?;
-    let replay = if demo.is_some() {
+    starter.create(project, demo, tests)?;
+    let replay = if demo {
         format!(" --replay {:?}", project.join("demo.json"))
     } else {
         String::new()
     };
     println!("Check with rustv1 check {project:?}");
-    println!("Play and reload in a browser with rustv play {project:?}");
+    if tests {
+        println!("Run tests with rustv test {project:?}");
+        println!("Play with live tests using rustv play {project:?} --tests");
+    } else {
+        println!("Play and reload in a browser with rustv play {project:?}");
+    }
     println!("Share a single HTML file with rustv package {project:?}");
     println!("Open main.rv in the HTML playground. Add any project assets under Files.");
     println!("Export with the offline manual using rustv1 web --playground{replay} {project:?} -o game.html");
@@ -158,6 +160,16 @@ impl Work {
 impl Drop for Work {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn flag(args: &mut Vec<OsString>, key: &str) -> Result<bool> {
+    let count = args.len();
+    args.retain(|arg| arg != key);
+    match count - args.len() {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(format!("duplicate {key}")),
     }
 }
 

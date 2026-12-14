@@ -16,7 +16,7 @@ For a demonstration that solves the puzzle on its own, add `--replay docs/tutori
 
 ## Preview a game while you edit
 
-The 0.0.3 development SDK can play a game in a local browser using its copy of the manual. From a checkout, run `make docs` and add the absolute path to `build/` to PATH.
+The 0.0.3 development SDK can play a game in a local browser using its copy of the manual. From a checkout, run `make compiler docs` and add the absolute path to `build/` to PATH.
 
 ```sh
 rustv new --lantern mygame
@@ -38,7 +38,7 @@ With the compiled web target, use `rustv play --compiled` or `rustv package --co
 
 Stop the preview with Ctrl+C. From `mygame`, start it again with `rustv play --tests`. This mode runs the game and your [project tests](toolchain.md#run-tests-and-benchmarks) in separate browser workers. The development SDK and matching offline manual are enough.
 
-1. Choose **Add a test** and **Save flight_test.rv**. Put the download beside `main.rv`. Leave the game running.
+1. If you created the project with `--with-tests`, open `flight_test.rv`. Otherwise, choose **Add a test** and **Save flight_test.rv**. Put the download beside `main.rv`. Leave the game running.
 2. Look for **1 passed**. The test moves a lantern six pixels toward a point four pixels away. It should stop at the target.
 3. In `flight_test.rv`, change `test.close(next.x, 4.0, 0.001)` to `test.close(next.x, 6.0, 0.001)`. Save. The panel opens at the failed assertion with its file, line and column. Restore `4.0` and watch it pass.
 
@@ -53,11 +53,12 @@ Test game logic without opening a second window. The browser supports up to 64 c
 How many pears does Pip need to finish [Pearlight](lantern-sketch.md#bring-the-harvest-home)? Stop the preview, return to the folder that contains `mygame` and create the orchard.
 
 ```sh
-rustv new --lantern --template pearlight --with-demo orchard
+rustv new --lantern --template pearlight --with-demo --with-tests orchard
+rustv test orchard
 rustv play orchard --tests
 ```
 
-Save the movement test in `orchard/` as before. The game's `quota` function takes a grove number starting at zero. Save this second test as `orchard/harvest_test.rv` to check the total for all three groves.
+Look for **2 passed**. The project includes `flight_test.rv` and `harvest_test.rv`. Open the second file. The game's `quota` function takes a grove number starting at zero. This test checks the total for all three groves.
 
 ```rustv
 use std test;
@@ -71,14 +72,7 @@ fn test_harvest() {
 
 Start a round. Change `12` to `11` in the test and save. The panel points to `harvest_test.rv:4:5`. Restore `12` and save again. Both tests pass and you keep playing the same round.
 
-Run the same two tests from a terminal in the folder that contains `orchard`.
-
-```sh
-rustv test orchard
-rustv test orchard --filter harvest
-```
-
-The first command reports **2 passed, 0 failed**. The second checks only the harvest. The development SDK runs the game's rules without opening a window or calling `main`. A test that reaches an engine call such as `lantern.frame` fails by name and the remaining cases still run. Use the [Lantern SDK](lantern.md#build-the-development-sdk) for native rendering.
+From the folder that contains `orchard`, run `rustv test orchard --filter harvest` to check only the harvest. The development SDK runs the game's rules without opening a window or calling `main`. A test that reaches an engine call such as `lantern.frame` fails by name and the remaining cases still run. Use the [Lantern SDK](lantern.md#build-the-development-sdk) for native rendering.
 
 ## Share a drawing
 

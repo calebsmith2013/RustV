@@ -170,6 +170,20 @@ The gallery names `stars`, `flutter` and `bells` also work for `sketch`,
 [`--with-demo`](lantern-web.md#include-a-demo) to get a recording you can
 play after changing the rules.
 
+Add `--with-tests` to any starter to try its rules from the terminal.
+For example, Tiny Terrarium uses `grow` to decide which cells sprout.
+
+```sh
+rustv new --lantern --template terrarium --with-tests sprouts
+rustv test sprouts
+rustv play sprouts --tests
+```
+
+Open `sprouts/growth_test.rv`. Try changing the expected value in
+`test.equal(grow(0, 3), 1)` to `0`. Save to see which rule failed.
+Restore `1` before changing the game itself. The separate test files stay
+out of the game you share with `rustv package`.
+
 With the [Lantern SDK](lantern.md#start-a-game), use `rustv1 run night`
 to open a native window. Press Escape to close a sketch. To render a PNG,
 run `rustv1 preview night --frame 30 -o night.png`. The Lantern Web SDK
@@ -316,8 +330,8 @@ the [recorded perfect run](../examples/lantern/pearlight.json) with the
 game so you can watch it again offline.
 
 ```sh
-rustv new --lantern --template pearlight --with-demo orchard
-rustv check orchard
+rustv new --lantern --template pearlight --with-demo --with-tests orchard
+rustv test orchard
 rustv web --playground --replay orchard/demo.json orchard -o pearlight.html
 ```
 

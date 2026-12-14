@@ -74,16 +74,7 @@ const results = document.getElementById("results");
 const report = document.getElementById("report");
 const rerun = document.getElementById("rerun");
 const example = document.getElementById("example");
-const flightTest = `use lantern;
-use std test;
-
-fn test_arrival() {
-    let start = lantern.Vec2(0.0, 0.0);
-    let goal = lantern.Vec2(4.0, 0.0);
-    let next = lantern.move_toward(start, goal, 6.0);
-    test.close(next.x, 4.0, 0.001);
-}
-`;
+let flightTest = "";
 example.onclick = () => {
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([flightTest], {type:"text/plain;charset=utf-8"}));
@@ -139,8 +130,10 @@ async function runTests() {
         const suite = await response.json();
         // A later poll will pair new tests with the corresponding game.
         if (current !== run || response.headers.get("X-RustV-Tests") !== revision) return;
-        if (suite.error) return fail(new TextDecoder().decode(Uint8Array.from(atob(suite.error), c => c.charCodeAt(0))));
+        const decode = data => new TextDecoder().decode(Uint8Array.from(atob(data), c => c.charCodeAt(0)));
+        if (suite.error) return fail(decode(suite.error));
         if (!suite.names.length) {
+            flightTest = decode(suite.example);
             example.hidden = false;
             rerun.hidden = true;
             return finish("Add a test", "Save flight_test.rv beside main.rv to check that a lantern stops at its target. Open a project folder to detect new files.\n\n" + flightTest);

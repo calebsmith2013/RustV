@@ -1,0 +1,8 @@
+use std test;
+
+fn test_opening_choir() -> result<unit> {
+    let choir = start(0)?;
+    test.equal(list_len(choir.singers), 5);
+    test.expect(!full(choir), "The first reef should need a move");
+    return ok(());
+}

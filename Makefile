@@ -5,7 +5,7 @@ COMPILER_SOURCES += core/lantern_camera.rv
 COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs bootstrap/format.rs
 COMPILER_SOURCES += bootstrap/testing.rs bootstrap/test_assertions.rs
 COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
-COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests.rs web/preview.html
+COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests.rs web/preview.html $(wildcard bootstrap/starter_tests/*.rv)
 COMPILER_SOURCES += bootstrap/modules.rs
 COMPILER_SOURCES += bootstrap/syntax_seed.rs
 COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs)
@@ -228,6 +228,7 @@ check-docs: docs compiler
 	node tests/targets.cjs
 	node tests/browser_fixtures.cjs
 	node tests/playground_tests.cjs
+	node tests/lantern_starters.cjs
 	node tests/melody.cjs
 	node tests/completion.cjs
 	node tests/tune.cjs

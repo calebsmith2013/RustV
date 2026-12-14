@@ -1,0 +1,9 @@
+use std test;
+
+fn test_postcard() -> result<unit> {
+    let lights = [pack(0, 0, 0), pack(254, 126, 7)];
+    let code = postcard(lights)?;
+    test.equal(open_card(code)?, lights);
+    test.expect(is_err(open_card("ABC")), "A whole light needs four digits");
+    return ok(());
+}

@@ -1,0 +1,8 @@
+use std test;
+
+fn test_bird_size() -> result<unit> {
+    let bird = kingfisher()?;
+    test.equal(image_width(bird), 19);
+    test.equal(image_height(bird), 14);
+    return ok(());
+}

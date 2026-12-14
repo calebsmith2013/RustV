@@ -1,0 +1,13 @@
+use lantern;
+use std test;
+
+fn test_shared_stations() -> result<unit> {
+    let upper = cable(true)?;
+    let lower = cable(false)?;
+    for progress in [0.0, 1.0] {
+        let a = lantern.follow(upper, progress)?;
+        let b = lantern.follow(lower, progress)?;
+        test.close(lantern.distance(a, b), 0.0, 0.001);
+    }
+    return ok(());
+}

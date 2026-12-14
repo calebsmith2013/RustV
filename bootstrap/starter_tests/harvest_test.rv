@@ -1,0 +1,5 @@
+use std test;
+
+fn test_harvest() {
+    test.equal(quota(0) + quota(1) + quota(2), 12);
+}

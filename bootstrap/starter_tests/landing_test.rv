@@ -1,0 +1,9 @@
+use lantern;
+use std test;
+
+fn test_middle_pad() {
+    let middle = pad(1);
+    let landing = lantern.Vec2(lane_x(1), 144.0);
+    test.expect(lantern.rect_contains(middle, landing), "Land on the middle pad");
+    test.expect(!lantern.rect_contains(pad(0), landing), "Keep the lanes separate");
+}

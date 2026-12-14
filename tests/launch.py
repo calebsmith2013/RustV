@@ -91,6 +91,13 @@ with tempfile.TemporaryDirectory(prefix="rustv run ") as tmp:
     (taken / "demo.json").write_text("my recording")
     call("new", "--lantern", "--with-demo", "--template", "aurora", taken, code=1)
     assert not (taken / "post").exists() and (taken / "demo.json").read_text() == "my recording"
+    # Test files are part of the same transaction as assets and demos.
+    collision = root / "my tests"
+    collision.mkdir()
+    mine = collision / "strips_test.rv"
+    mine.write_text("personal checks")
+    call("new", "--lantern", "--with-tests", "--template", "aurora", "--with-demo", collision, code=1)
+    assert list(collision.iterdir()) == [mine] and mine.read_text() == "personal checks"
     paint = root / "paint.rv"
     paint.write_text('use lantern as art; fn draw(art.Frame p) { art.clear(p, 0x102038); }')
     call("check", "--lib", paint)
@@ -105,6 +112,8 @@ with tempfile.TemporaryDirectory(prefix="rustv run ") as tmp:
     assert b"--list" in typo and b"did you mean `sketch`" in typo
     assert b"no example recording" in call("new", "--lantern", "--with-demo", bad, code=1).stderr
     assert b"duplicate" in call("new", "--lantern", "--with-demo", bad, "--with-demo", code=1).stderr
+    assert b"duplicate" in call("new", "--lantern", "--with-tests", bad, "--with-tests", code=1).stderr
+    assert not bad.exists()
     assert b"duplicate" in call("new", "--lantern", "--template", "glow", "--template", "stack", bad, code=1).stderr
     call("new", "--lantern", bad, "--template", code=1)
     call("new", "--lantern", bad, "--list", code=1)

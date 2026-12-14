@@ -1,0 +1,7 @@
+use std test;
+
+fn test_step_goals() {
+    test.equal(goal(0), 10);
+    test.equal(goal(1), 10);
+    test.equal(goal(2), 12);
+}

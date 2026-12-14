@@ -24,7 +24,7 @@ pub(super) fn help() {
     if headless().unwrap_or(false) {
         println!("Headless SDK. Run rustv1 doctor to check installed target packs.");
     } else {
-        println!("Try rustv1 new --lantern --template garden song, then rustv1 web --playground song -o song.html.");
+        println!("Try rustv new --lantern --template garden --with-tests song, then rustv test song or rustv play song --tests.");
     }
 }
 

@@ -244,6 +244,10 @@ fn draw(lantern.Frame page, Flight scene) -> result<unit> {
     return ok(());
 }
 
+fn reached_home(int score, lantern.Vec2 pos, lantern.Vec2 home) -> bool {
+    return score == 5 && lantern.distance(pos, home) < 14.0;
+}
+
 fn fly(lantern.Frame page, lantern.Input event, Flight scene) -> result<option<Flight>> {
     if lantern.pressed(event, "Escape") { return ok(none()); }
     let dt = clamp(event.dt, 0.0, 0.05);
@@ -280,7 +284,7 @@ fn fly(lantern.Frame page, lantern.Input event, Flight scene) -> result<option<F
             }
         }
         let home = point(59.0, 66.0);
-        if next.score == 5 && lantern.distance(next.at, home) < 14.0 {
+        if reached_home(next.score, next.at, home) {
             next.at = home;
             next.victory = 0.001;
             next.burst = home;

@@ -1,0 +1,10 @@
+use std test;
+
+fn test_mesh() {
+    let indices = weave();
+    // Twelve panels, each made of two triangles.
+    test.equal(list_len(indices), 12 * 2 * 3);
+    for index in indices {
+        test.expect(index < 26, "Each corner must point to one of the 26 vertices");
+    }
+}

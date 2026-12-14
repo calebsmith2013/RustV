@@ -1,0 +1,6 @@
+use std test;
+
+fn test_star_tips() {
+    test.expect(TIPS >= 3 && TIPS <= 64, "A star needs 3 to 64 tips");
+    test.not_equal(SKY_TOP, SKY_BOTTOM);
+}

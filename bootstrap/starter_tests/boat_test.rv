@@ -1,0 +1,9 @@
+use std raster;
+use std test;
+
+fn test_boat_size() -> result<unit> {
+    let boat = raster.decode(embed_bytes("ferry/boat.png"))?;
+    test.equal(image_width(boat), 28);
+    test.equal(image_height(boat), 15);
+    return ok(());
+}

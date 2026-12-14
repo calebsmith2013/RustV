@@ -1,0 +1,6 @@
+use std test;
+
+fn test_next_tray() {
+    test.expect(target(0) < target(1), "The second cup needs a longer brew");
+    test.close(target(3), target(0), 0.001);
+}

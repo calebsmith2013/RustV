@@ -1,0 +1,9 @@
+use std test;
+
+fn test_sky_cycle() {
+    let first = palette(0);
+    let second = palette(1);
+    let repeat = palette(3);
+    test.not_equal(first.sky, second.sky);
+    test.equal(first.sky, repeat.sky);
+}

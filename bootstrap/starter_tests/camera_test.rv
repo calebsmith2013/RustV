@@ -1,0 +1,8 @@
+use std test;
+
+fn test_reset_view() {
+    let album = home(3);
+    test.equal(album.photos, 3);
+    test.close(album.view.zoom, 1.0, 0.001);
+    test.close(album.view.angle, 0.0, 0.001);
+}

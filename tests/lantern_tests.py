@@ -23,14 +23,15 @@ with tempfile.TemporaryDirectory(prefix="RustV orchard ") as directory:
     work = Path(directory)
     game = work / "orchard"
     assert run("--lantern").stdout.strip() == "Lantern core"
-    run("new", "--lantern", "--template", "pearlight", "--with-demo", game)
-    # Use the actual downloadable test and the code printed by the guide.
-    preview = (ROOT / "web/preview.html").read_text(encoding="utf-8")
-    flight = preview.split("const flightTest = `", 1)[1].split("`;", 1)[0]
+    notice = run("new", "--lantern", "--template", "pearlight", "--with-demo", "--with-tests", game).stdout
+    assert "rustv test " in notice and "rustv play " in notice and "--tests" in notice
+    assert (game / "demo.json").is_file()
+    # Keep the preview download, installed samples and guide in sync.
+    flight = ROOT / "bootstrap/starter_tests/flight_test.rv"
     guide = (ROOT / "docs/lantern-web.md").read_text(encoding="utf-8")
     harvest = guide.split("### Check the harvest in Pearlight", 1)[1].split("```rustv\n", 1)[1].split("```", 1)[0]
-    (game / "flight_test.rv").write_text(flight, encoding="utf-8")
-    (game / "harvest_test.rv").write_text(harvest, encoding="utf-8")
+    assert (game / "flight_test.rv").read_bytes() == flight.read_bytes()
+    assert (game / "harvest_test.rv").read_text(encoding="utf-8") == harvest
     run("check", game)
     tests = run("test", game).stdout
     for expected in ("ok  test_arrival", "ok  test_harvest", "2 passed, 0 failed"):

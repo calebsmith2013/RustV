@@ -15,6 +15,7 @@ pub(super) struct Starter {
     description: &'static str,
     source: &'static [u8],
     demo: Option<&'static [u8]>,
+    test: Option<File>,
     files: &'static [File],
 }
 
@@ -24,6 +25,7 @@ const fn game(name: &'static str, description: &'static str, source: &'static [u
         description,
         source,
         demo: None,
+        test: None,
         files: &[],
     }
 }
@@ -31,54 +33,78 @@ const fn game(name: &'static str, description: &'static str, source: &'static [u
 #[rustfmt::skip]
 const STARTERS: &[Starter] = &[
     game("glow", "Paper Lantern (default) · float a light with keys or a pointer", include_bytes!("../docs/tutorials/glow.rv")),
-    game("sketch", "Star Spiral · draw a spiral in one callback", include_bytes!("../docs/tutorials/stars.rv")),
-    game("sprite", "Butterfly · animate two pixel art poses", include_bytes!("../docs/tutorials/flutter.rv")),
-    game("music", "Pocket Bells · play a pocket instrument", include_bytes!("../docs/tutorials/bells.rv")),
-    game("garden", "Moon Garden · compose an eight-beat loop", include_bytes!("../docs/tutorials/garden.rv")),
+    game("sketch", "Star Spiral · draw a spiral in one callback", include_bytes!("../docs/tutorials/stars.rv"))
+        .test("stars_test.rv", include_bytes!("starter_tests/stars_test.rv")),
+    game("sprite", "Butterfly · animate two pixel art poses", include_bytes!("../docs/tutorials/flutter.rv"))
+        .test("wings_test.rv", include_bytes!("starter_tests/wings_test.rv")),
+    game("music", "Pocket Bells · play a pocket instrument", include_bytes!("../docs/tutorials/bells.rv"))
+        .test("chime_test.rv", include_bytes!("starter_tests/chime_test.rv")),
+    game("garden", "Moon Garden · compose an eight-beat loop", include_bytes!("../docs/tutorials/garden.rv"))
+        .test("chords_test.rv", include_bytes!("starter_tests/chords_test.rv")),
     game("tea", "Tea Break · brew three cups and pause on focus loss", include_bytes!("../docs/tutorials/tea.rv"))
+        .test("brewing_test.rv", include_bytes!("starter_tests/brewing_test.rv"))
         .demo(include_bytes!("../docs/tutorials/tea.json")),
     game("loop", "Loop Lab · trim, loop and save a sound", include_bytes!("../docs/tutorials/loop_lab.rv"))
+        .test("beats_test.rv", include_bytes!("starter_tests/beats_test.rv"))
         .demo(include_bytes!("../docs/tutorials/loop_lab.json")),
     game("ferry", "Star Ferry · load an image, sound and greeting", include_bytes!("../docs/tutorials/ferry.rv"))
+        .test("boat_test.rv", include_bytes!("starter_tests/boat_test.rv"))
         .files(&[
             ("ferry/boat.png", include_bytes!("../docs/tutorials/ferry/boat.png")),
             ("ferry/horn.wav", include_bytes!("../docs/tutorials/ferry/horn.wav")),
             ("ferry/greeting.txt", include_bytes!("../docs/tutorials/ferry/greeting.txt")),
         ]),
     game("aurora", "Aurora Post · restore a sunset postcard", include_bytes!("../docs/tutorials/aurora_post.rv"))
+        .test("strips_test.rv", include_bytes!("starter_tests/strips_test.rv"))
         .files(&[("post/aurora.bmp", include_bytes!("../docs/tutorials/post/aurora.bmp"))])
         .demo(include_bytes!("../docs/tutorials/aurora_post.json")),
     game("stack", "Pancake Club · stack pancakes with one button", include_bytes!("../examples/lantern/stack.rv"))
+        .test("glide_test.rv", include_bytes!("starter_tests/glide_test.rv"))
         .demo(include_bytes!("../examples/lantern/stack.json")),
     game("honey", "Honey Trail · guide a bee through three puzzles", include_bytes!("../examples/lantern/honey.rv"))
+        .test("trail_test.rv", include_bytes!("starter_tests/trail_test.rv"))
         .demo(include_bytes!("../examples/lantern/honey.json")),
     game("jelly", "Jelly Jam · tune a choir of jellyfish", include_bytes!("../examples/lantern/jelly.rv"))
+        .test("choir_test.rv", include_bytes!("starter_tests/choir_test.rv"))
         .demo(include_bytes!("../examples/lantern/jelly.json")),
     game("terrarium", "Tiny Terrarium · draw cells and watch them grow", include_bytes!("../examples/lantern/terrarium.rv"))
+        .test("growth_test.rv", include_bytes!("starter_tests/growth_test.rv"))
         .demo(include_bytes!("../examples/lantern/terrarium.json")),
     game("peaks", "Pocket Peaks · generate a mountain postcard", include_bytes!("../examples/lantern/peaks.rv"))
+        .test("palette_test.rv", include_bytes!("starter_tests/palette_test.rv"))
         .demo(include_bytes!("../examples/lantern/peaks.json")),
     game("parade", "Sky Parade · paint the sky with sparks", include_bytes!("../examples/lantern/parade.rv"))
+        .test("postcard_test.rv", include_bytes!("starter_tests/postcard_test.rv"))
         .demo(include_bytes!("../examples/lantern/parade.json")),
     game("lily", "Lily Lights · hop across lily pads", include_bytes!("../examples/lantern/lily.rv"))
+        .test("landing_test.rv", include_bytes!("starter_tests/landing_test.rv"))
         .demo(include_bytes!("../examples/lantern/lily.json")),
     game("lens", "Moon Lens · drag and zoom a telescope", include_bytes!("../examples/lantern/lens.rv"))
+        .test("camera_test.rv", include_bytes!("starter_tests/camera_test.rv"))
         .demo(include_bytes!("../examples/lantern/lens.json")),
     game("cove", "Firefly Cove · light a lighthouse with five sparks", include_bytes!("../examples/lantern/firefly_cove.rv"))
+        .test("return_test.rv", include_bytes!("starter_tests/return_test.rv"))
         .demo(include_bytes!("../examples/lantern/cove.json")),
     game("sunskip", "Sunskip · jump through five rings", include_bytes!("../examples/lantern/sunskip.rv"))
+        .test("controls_test.rv", include_bytes!("starter_tests/controls_test.rv"))
         .demo(include_bytes!("../examples/lantern/sunskip.json")),
     game("pearlight", "Pearlight · catch pears in three moonlit groves", include_bytes!("../examples/lantern/pearlight.rv"))
+        .test("harvest_test.rv", include_bytes!("starter_tests/harvest_test.rv"))
         .demo(include_bytes!("../examples/lantern/pearlight.json")),
     game("mail", "Air Mail · plot a flight across three islands", include_bytes!("../examples/lantern/air_mail.rv"))
+        .test("delivery_test.rv", include_bytes!("starter_tests/delivery_test.rv"))
         .demo(include_bytes!("../examples/lantern/air_mail.json")),
     game("night", "Night Line · hop between cables to collect stars", include_bytes!("../docs/tutorials/night_line.rv"))
+        .test("cables_test.rv", include_bytes!("starter_tests/cables_test.rv"))
         .demo(include_bytes!("../docs/tutorials/night_line.json")),
     game("carp", "Sky Carp · raise the wind on three flying carp", include_bytes!("../docs/tutorials/sky_carp.rv"))
+        .test("mesh_test.rv", include_bytes!("starter_tests/mesh_test.rv"))
         .demo(include_bytes!("../docs/tutorials/sky_carp.json")),
     game("rose", "Rose Window · turn a stained-glass flower", include_bytes!("../docs/tutorials/rose.rv"))
+        .test("petals_test.rv", include_bytes!("starter_tests/petals_test.rv"))
         .demo(include_bytes!("../docs/tutorials/rose.json")),
-    game("kingfisher", "Kingfisher Pond · recolor a pixel bird", include_bytes!("../docs/tutorials/kingfisher.rv")),
+    game("kingfisher", "Kingfisher Pond · recolor a pixel bird", include_bytes!("../docs/tutorials/kingfisher.rv"))
+        .test("bird_test.rv", include_bytes!("starter_tests/bird_test.rv")),
 ];
 
 pub(super) fn list() {
@@ -92,6 +118,7 @@ pub(super) fn list() {
     }
     println!("Start with rustv1 new --lantern --template sketch my-stars");
     println!("For projects marked [demo], add --with-demo to include demo.json.");
+    println!("Add --with-tests for sample cases. Run rustv test or rustv play --tests in the project.");
 }
 
 fn template_id(id: &str) -> &str {
@@ -132,12 +159,17 @@ impl Starter {
         self
     }
 
+    const fn test(mut self, name: &'static str, source: &'static [u8]) -> Self {
+        self.test = Some((name, source));
+        self
+    }
+
     const fn files(mut self, files: &'static [File]) -> Self {
         self.files = files;
         self
     }
 
-    pub(super) fn create(&self, root: &Path, with_demo: bool) -> Result<()> {
+    pub(super) fn create(&self, root: &Path, with_demo: bool, with_tests: bool) -> Result<()> {
         let mut files = self.files.to_vec();
         if with_demo {
             let demo = self.demo.ok_or_else(|| {
@@ -147,6 +179,10 @@ impl Starter {
                 )
             })?;
             files.push(("demo.json", demo));
+        }
+        if with_tests {
+            files.push(("flight_test.rv", super::FLIGHT_TEST));
+            files.extend(self.test);
         }
         files.push(("main.rv", self.source));
         create(root, files)

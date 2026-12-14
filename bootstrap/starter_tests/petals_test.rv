@@ -1,0 +1,8 @@
+use lantern;
+use std test;
+
+fn test_petal_radius() {
+    let center = ray(0.0, 0.0);
+    let tip = ray(1.5, 40.0);
+    test.close(lantern.distance(center, tip), 40.0, 0.001);
+}

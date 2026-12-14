@@ -103,10 +103,21 @@ every frame and stereo sample. Both browser workers run
 game, score publication, quick controller taps, restart and damaged data.
 Recordings use the game's separate temporary score.
 
+### Starter tests
+
+`rustv new --lantern --with-tests` adds `flight_test.rv` to every template.
+Each game beyond the default also includes one test of its own rules or
+assets. Keep the RustV samples under `bootstrap/starter_tests/` and register
+them beside the corresponding starter in `bootstrap/starters.rs`. The
+live preview offers the same flight test when no cases exist. Run
+`node tests/lantern_starters.cjs` after `make docs compiler` to compare
+native discovery with the browser worker across all starters.
+
 The [harvest test](../docs/lantern-web.md#check-the-harvest-in-pearlight)
 uses the starter's own `quota` function. To reproduce the preview in
-`docs/assets/lantern-tests.png`, run `rustv play orchard --tests`, save
-the offered movement test beside `main.rv` and add `harvest_test.rv`.
+`docs/assets/lantern-tests.png`, create the project with
+`rustv new --lantern --template pearlight --with-demo --with-tests orchard`
+and run `rustv play orchard --tests`.
 Editing only the expected total should rerun both tests without replacing
 the game frame. Run `rustv test orchard` to check the same two cases
 from the terminal. `tests/lantern_tests.py` exercises the preview sample,

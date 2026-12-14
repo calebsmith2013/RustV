@@ -50,6 +50,8 @@ async function liveTests(page, url, engine) {
     const sample = await download;
     assert.equal(sample.suggestedFilename(),"flight_test.rv");
     await sample.saveAs(path.join(root,"flight_test.rv"));
+    assert.deepEqual(fs.readFileSync(path.join(root,"flight_test.rv")),
+        fs.readFileSync(path.resolve(__dirname,"../bootstrap/starter_tests/flight_test.rv")));
     await wait("1 passed");
     assert.match(await report(),/test_arrival/);
     remove("flight_test.rv");

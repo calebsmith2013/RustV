@@ -1,0 +1,8 @@
+use std test;
+
+fn test_round_trip() {
+    let crossing = 1.0 / GLIDE_SPEED;
+    test.close(glide(0.0), 86.0, 0.001);
+    test.close(glide(crossing), 234.0, 0.001);
+    test.close(glide(2.0 * crossing), 86.0, 0.001);
+}
