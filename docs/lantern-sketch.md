@@ -187,7 +187,14 @@ can also compile the game with `rustv1 web night -o night.html`.
 
 To paint with a keyboard, tab to the grid, move with the arrows and press Space. Use **0** through **F** to select a palette entry, Delete to erase, and Ctrl or Command + Z to undo.
 
-The editor recognizes `pixel_art` calls with literal rows and a literal RGB palette. Each digit names a color. A dot or space is clear. You can paint up to 64 × 64 pixels with 16 colors. Larger sprites up to 512 × 512 and computed palettes work in [RustV source](api/lantern.md#turn-a-pixel-grid-into-a-sprite). If your program has no literal art, **Sprites** opens a blank grid. Applying it adds a helper such as `tile()`. Call it once when creating your game state and pass its sprite to `art.stamp(page, sprite, x, y, 3)?;` for a threefold enlargement.
+The editor recognizes `pixel_art` calls with literal rows and a list of RGB colors. Each digit names a color. A dot or space is clear. You can paint up to 64 × 64 pixels with 16 colors. Larger sprites up to 512 × 512 and computed palettes work in [RustV source](api/lantern.md#turn-a-pixel-grid-into-a-sprite). If your program has no literal art, **Sprites** opens a blank grid. Applying it adds a helper such as `tile()`. Call it once when creating your game state and pass its sprite to `art.stamp(page, sprite, x, y, 3)?;` for a threefold enlargement.
+
+Palette entries can use a color declared in the same file, such as
+`const INK = 0x1d193b;`. Open [Pearlight](index.html#play/pearlight)
+and select **panda** in **Sprites**. Recolor swatch **0** to give Pip a
+new outline. Applying that edit replaces only that use of `INK` with
+a color value. To change the outline and every other use of `INK`
+together, leave the swatch alone and edit `INK` in [Tune](playground.md#tune-a-program).
 
 ## Animate a pair of claws
 

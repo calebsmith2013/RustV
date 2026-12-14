@@ -184,6 +184,21 @@ async function test(engine) {
         await page.click("#sprite-run");
         await playing();
         assert.ok((await value()).includes('"032010.000..000.010220.......000..000......."'));
+        await page.goto(manual + "#play/pearlight");
+        await page.waitForFunction(() => document.querySelector("#editor")?.value.includes("fn panda()"));
+        await playing();
+        const orchard = await value();
+        await open();
+        await page.selectOption("#sprite-choose", "0");
+        assert.match(await page.textContent("#sprite-choose option:checked"), /panda/);
+        assert.match(await page.textContent("#sprite-info"), /INK.*Tune/);
+        assert.deepEqual(await pixel(2, 0), [29, 25, 59, 255]);
+        await page.fill("#sprite-hex", "4376bf");
+        await page.press("#sprite-hex", "Tab");
+        assert.match(await page.textContent("#sprite-info"), /replace INK/);
+        assert.deepEqual(await pixel(2, 0), [67, 118, 191, 255]);
+        await page.click("#sprite-apply");
+        assert.equal(await value(), orchard.replace("[INK, 0xc14134", "[0x4376bf, 0xc14134"));
         assert.deepEqual(errors, []);
         console.log(engine.name(), "offline sprite editing, animation, undo, fill, PNG, touch and generated code passed");
     } finally {

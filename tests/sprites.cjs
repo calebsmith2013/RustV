@@ -83,6 +83,19 @@ for (const body of [
 }
 assert.equal(read('// use lantern;\nlantern.pixel_art(["0"], [0])').entries.length, 0);
 
+const shared = 'use lantern as a;\nconst INK: int = 0x18_20_42;\n' +
+    'fn mark() { return a.pixel_art(["01"], [INK, INK])?; }\n';
+const pair = read(shared);
+assert.deepEqual(pair.entries[0].colors, ["#182042", "#182042"]);
+assert.equal(write(shared, pair), shared);
+pair.entries[0].colors[1] = "#9fefaf";
+assert.equal(write(shared, pair), shared.replace("[INK, INK]", "[INK, 0x9fefaf]"));
+for (const expression of ["0x182042 + 1", "OTHER", "color()", "true", '"text"', "0x1000000"]) {
+    assert.equal(read(shared.replace("0x18_20_42", expression)).entries.length, 0);
+}
+assert.equal(read(shared.replace("const INK", "// const INK")).entries.length, 0);
+assert.equal(read("const INK = 0x111111;\n" + shared).entries.length, 0);
+
 const rows = ["  ...", "  .0.", ".0..0", "0.00.", ".0..0"];
 sprite.fill(rows, {x: 0, y: 0}, 10);
 assert.deepEqual(rows, ["AAAAA", "AAA0A", "A0AA0", "0.00.", ".0..0"]);
@@ -106,6 +119,13 @@ for (const item of require("../docs/tutorials/lessons.json")) {
     }
     if (item.id === "stack") assert.deepEqual(loaded.entries.map(entry => entry.name), ["kitten", "coffee"]);
     if (item.id === "lily") assert.deepEqual(loaded.entries.map(entry => entry.name), ["frog"]);
+    if (item.id === "pearlight") {
+        assert.deepEqual(loaded.entries.map(entry => entry.name), ["panda", "fruit", "burr", "heart"]);
+        const panda = loaded.entries[0];
+        assert.equal(panda.colors[0], "#1d193b");
+        panda.rows[0] = "0" + panda.rows[0].slice(1);
+        assert.equal(write(text, loaded), text.replace('"..000...........000.."', '"0.000...........000.."'));
+    }
     if (item.id === "lens") assert.deepEqual(loaded.entries.map(entry => entry.name), ["amber", "tide", "plum"]);
     total += loaded.entries.length;
 }

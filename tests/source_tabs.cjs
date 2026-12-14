@@ -33,6 +33,13 @@ async function check(engine, width) {
         await page.click("#add-source button");
         await page.waitForFunction(f=>document.querySelector("#source-label").textContent === f,file);
         assert.equal(await page.inputValue("#editor"), "");
+        await page.fill("#editor", 'use lantern;\nconst SKY = 0x3588dd;\n');
+        await page.click("#open-sprites");
+        assert.ok((await page.textContent("#sprite-info")).includes(file));
+        await page.click("#sprite-cancel");
+        await page.click("#open-tune");
+        assert.equal(await page.textContent("#tune-file"), file);
+        await page.click("#tune-cancel");
         const long = "// " + "é".repeat(16500);
         await page.fill("#editor", long);
         await page.click("#reset");

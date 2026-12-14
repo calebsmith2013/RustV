@@ -347,8 +347,8 @@ function playground(id, shared, openTool) {
         else editor.focus({preventScroll: true});
     }
     const closeSprites = paintSprites(editor, panelVisibility,
-        (text, play, which) => applySource(text, play, spriteSource.read(text).entries[which]));
-    tuneProgram(editor, panelVisibility, applySource);
+        (text, play, which) => applySource(text, play, spriteSource.read(text).entries[which]), () => activeFile);
+    tuneProgram(editor, panelVisibility, applySource, () => activeFile);
     const closeMelody = editMelodies(editor, panelVisibility, applySource);
     const inspection = traceInspector({
         editor, current: () => activeFile, text: sourceText, show: showSource, position,

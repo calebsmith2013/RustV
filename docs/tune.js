@@ -102,16 +102,16 @@ if (typeof module !== "undefined") module.exports = tuneSource;
 function tunePanel() {
     return '<dialog id="tune-panel" aria-labelledby="tune-title" aria-describedby="tune-help">' +
         '<header><h2 id="tune-title">Tune your program</h2><button class="icon-button" id="tune-close" aria-label="Close without applying">' +
-        icon("close") + '</button></header><p id="tune-help">Edit constants in main.rv. Values calculated from these settings update when you run.</p>' +
+        icon("close") + '</button></header><p id="tune-help">Edit constants in <span id="tune-file"></span>. Values calculated from these settings update when you run.</p>' +
         '<div id="tune-list"></div><p id="tune-status" role="status"></p>' +
         '<footer><button id="tune-cancel">Cancel</button><button class="button outline" id="tune-apply">Apply</button>' +
         '<button class="button primary" id="tune-run">' + icon("play") + 'Apply &amp; run</button></footer></dialog>';
 }
 
-function tuneProgram(editor, visible, apply) {
+function tuneProgram(editor, visible, apply, currentFile) {
     const dialog = $("#tune-panel"), list = $("#tune-list"), status = $("#tune-status");
     const open = $("#open-tune"), save = $("#tune-apply"), run = $("#tune-run");
-    let source, fields, values;
+    let file, source, fields, values;
     function update() {
         const changed = fields.filter((field, i) => values[i] !== field.value);
         const bad = fields.find((field, i) => tuneSource.encode(field, values[i]) === undefined);
@@ -195,6 +195,8 @@ function tuneProgram(editor, visible, apply) {
     }
     open.onclick = () => {
         source = editor.value;
+        file = currentFile();
+        $("#tune-file").textContent = file;
         fields = tuneSource.read(source);
         if (!fields.length) return;
         visible(false);
@@ -207,7 +209,7 @@ function tuneProgram(editor, visible, apply) {
     };
     function finish(play) {
         try {
-            if (editor.value !== source) throw Error("The program changed. Reopen Tune.");
+            if (currentFile() !== file || editor.value !== source) throw Error("The program changed. Reopen Tune.");
             const {text, spot} = tuneSource.edit(source, fields, values);
             dialog.close();
             apply(text, play, spot);

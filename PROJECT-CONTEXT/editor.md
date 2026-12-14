@@ -17,6 +17,17 @@ game and lets any in-flight tick finish. After `make docs`, use
 `node tests/trace.cjs` for the worker and `node tests/trace_browser.cjs`
 with Playwright for the offline interface.
 
+## Sprite palettes
+
+`docs/sprites.js` reads literal rows in `pixel_art` calls. For named
+palette colors it reuses `tuneSource.read` from `docs/tune.js`. Only
+six-digit hex constants in the current file qualify. Keep a reference
+when the color stays unchanged, including after an undo. A local color
+edit updates only its palette token. Tune owns edits to the declaration.
+Run `node tests/sprites.cjs` and the offline browser tests
+`tests/sprites_browser.cjs`, `tests/tune_browser.cjs` and
+`tests/source_tabs.cjs` after `make docs`.
+
 ## Native language server
 
 The native driver starts the stdio server with `rustv lsp`. See [editor support](../docs/toolchain.md#editor-support) for configuration.

@@ -34,14 +34,14 @@ function spritePanel() {
         '<button class="button primary" id="sprite-run">' + icon("play") + 'Apply &amp; run</button></footer></dialog>';
 }
 
-function paintSprites(editor, visible, apply) {
+function paintSprites(editor, visible, apply, currentFile) {
     const dialog = $("#sprite-panel"), canvas = $("#sprite-grid"), preview = $("#sprite-preview");
     const choice = $("#sprite-choose"), picker = $("#sprite-color"), hex = $("#sprite-hex");
     const palette = $("#sprite-palette"), cell = $("#sprite-cell"), info = $("#sprite-info");
     const tools = $$("[data-paint]");
     const frames = $("#sprite-pose"), duplicate = $("#sprite-duplicate");
     const rate = $("#sprite-rate"), play = $("#sprite-play");
-    let source, project, sheet, point, ink, mode, drag, hover;
+    let source, file, project, sheet, point, ink, mode, drag, hover;
     let timer, playingFrame;
     // Use a whole number of display pixels per cell. Resizing a bitmap with
     // nearest-neighbor filtering can otherwise drop individual grid lines.
@@ -53,14 +53,20 @@ function paintSprites(editor, visible, apply) {
         paint();
     });
     function hint() {
+        const token = sheet.colorTokens?.[ink];
+        if (token?.color) {
+            info.textContent = (token.color === sheet.colors[ink] ? "This color uses " : "Apply will replace ") +
+                token.text + " in this palette. To change the shared color in " + file + ", use Tune.";
+            return;
+        }
         if (sheet.layout && !sheet.rowTokens) {
-            info.textContent = "Apply adds " + sheet.name + "() to main.rv. Load the poses once with let poses = " +
+            info.textContent = "Apply adds " + sheet.name + "() to " + file + ". Load the poses once with let poses = " +
                 sheet.name + "()?; then call " + project.prefix + ".animate(poses, e.elapsed, 6.0)? each frame.";
             return;
         }
-        info.textContent = sheet.layout ? "Apply updates the sheet in main.rv. The speed here only changes the preview." :
-            sheet.rowTokens ? "Apply updates the literal rows and colors in main.rv." :
-            "Apply adds a helper to main.rv. Draw it with " + project.prefix + ".stamp(page, " +
+        info.textContent = sheet.layout ? "Apply updates the sheet in " + file + ". The speed here only changes the preview." :
+            sheet.rowTokens ? "Apply updates the literal rows and colors in " + file + "." :
+            "Apply adds a helper to " + file + ". Draw it with " + project.prefix + ".stamp(page, " +
             sheet.name + "()?, 10.0, 10.0, 3)?;";
     }
     function snapshot() {
@@ -108,14 +114,17 @@ function paintSprites(editor, visible, apply) {
             button.setAttribute("aria-pressed", mode !== "erase" && Number(button.dataset.ink) === ink);
         }
         hex.value = picker.value = sheet.colors[ink];
+        hint();
     }
     function swatches() {
         palette.replaceChildren(...sheet.colors.map((color, i) => {
             const button = document.createElement("button"), sample = document.createElement("span");
             const key = spriteSource.mark(i);
             button.dataset.ink = i;
-            button.title = key + " · " + color;
-            button.setAttribute("aria-label", "Color " + key + ", " + color);
+            const token = sheet.colorTokens?.[i];
+            const name = token?.color === color ? token.text + " · " : "";
+            button.title = key + " · " + name + color;
+            button.setAttribute("aria-label", "Color " + key + ", " + name + color);
             sample.style.backgroundColor = color;
             button.append(sample, key);
             button.onclick = () => select(mode === "erase" ? "pen" : mode, i);
@@ -130,7 +139,6 @@ function paintSprites(editor, visible, apply) {
             info.textContent = "Use six hexadecimal digits, for example #ffd378.";
             return;
         }
-        hint();
         modify(() => {
             sheet.colors[ink] = "#" + value.slice(-6).toLowerCase();
             swatches();
@@ -247,12 +255,12 @@ function paintSprites(editor, visible, apply) {
         choice.value = String(project.entries.indexOf(entry));
         swatches();
         historyButtons();
-        hint();
         paint();
     }
 
     $("#open-sprites").onclick = () => {
         source = editor.value;
+        file = currentFile();
         project = spriteSource.read(source);
         if (!project.prefix) {
             notify("Add use lantern; to edit a sprite.");
@@ -402,7 +410,7 @@ function paintSprites(editor, visible, apply) {
     };
     function save(run) {
         endStroke();
-        if (source !== editor.value) {
+        if (file !== currentFile() || source !== editor.value) {
             info.textContent = "The source changed. Close the pixel editor and reopen it to load the current code.";
             return;
         }

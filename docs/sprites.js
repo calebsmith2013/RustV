@@ -11,6 +11,14 @@ const spriteSource = (() => {
         const entries = [];
         const word = i => tokens[i]?.text;
         if (!prefix) return {entries, names};
+        // Read the same literal RGB declarations as Tune. Keep the source
+        // token so changing a single palette never rewrites a shared color.
+        const tune = typeof module !== "undefined" ? require("./tune.js") : tuneSource;
+        const colorsByName = new Map();
+        for (const field of tune.read(source)) {
+            const color = field.type === "color" && !colorsByName.has(field.name) ? field.value : undefined;
+            colorsByName.set(field.name, color);
+        }
         // Recognize an adjacent sheet(sprite(pixels), columns, rows) call.
         // Keep computed layouts and other uses of the image intact.
         function layout(cursor, local, width, height) {
@@ -36,24 +44,26 @@ const spriteSource = (() => {
         function literal(start, name, binding) {
             let cursor = start + 4;
             const take = token => word(cursor) === token && ++cursor;
-            function array(format, limit) {
+            function array(format, limit, constants) {
                 if (!take("[")) return;
                 const items = [];
                 while (cursor < tokens.length && word(cursor) !== "]") {
-                    if (items.length >= limit || !format.test(word(cursor))) return;
-                    items.push(tokens[cursor++]);
+                    const token = tokens[cursor++], color = constants?.get(token.text);
+                    if (items.length >= limit || (!color && !format.test(token.text))) return;
+                    items.push(color ? {...token, color} : token);
                     if (!take(",")) break;
                 }
                 if (items.length && take("]")) return items;
             }
             const rowTokens = array(/^"[ .\da-fA-F]{1,64}"$/, 64);
             if (!rowTokens || !take(",")) return;
-            const colorTokens = array(/^(?:0x[\da-fA-F](?:_?[\da-fA-F])*|\d(?:_?\d)*)$/, 16);
+            const colorTokens = array(/^(?:0x[\da-fA-F](?:_?[\da-fA-F])*|\d(?:_?\d)*)$/, 16, colorsByName);
             if (!colorTokens) return;
             take(",");
             if (!take(")")) return;
             const rows = rowTokens.map(token => token.text.slice(1, -1));
-            const colors = colorTokens.map(token => Number(token.text.replaceAll("_", "")));
+            const colors = colorTokens.map(token => token.color ? parseInt(token.color.slice(1), 16) :
+                Number(token.text.replaceAll("_", "")));
             if (colors.some(value => value > 0xffffff) ||
                 rows.some(row => row.length !== rows[0].length ||
                     [...row].some(key => index(key) >= colors.length))) return;
@@ -150,6 +160,10 @@ const spriteSource = (() => {
             }
             rowTokens.forEach((token, i) => replace(token, '"' + rows[i] + '"'));
             colorTokens.forEach((token, i) => {
+                if (token.color) {
+                    if (token.color !== colors[i]) replace(token, "0x" + colors[i].slice(1));
+                    return;
+                }
                 const rgb = parseInt(colors[i].slice(1), 16);
                 if (Number(token.text.replaceAll("_", "")) === rgb) return;
                 replace(token, token.text.startsWith("0x") ? "0x" + colors[i].slice(1) : String(rgb));
