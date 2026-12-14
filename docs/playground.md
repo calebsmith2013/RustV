@@ -87,6 +87,37 @@ extract it and run `rustv run` in the directory with the development SDK.
 The editor checks the downloaded ZIP before opening it. Review an imported
 project before pressing **Run**.
 
+## Run a downloaded project
+
+Open **Run this project** below the editor. It reads all the RustV tabs
+and looks up calls in the offline API index. Choose a call to open its
+reference or choose a filename to select the first use. The list updates
+when you edit a helper or open another project.
+
+Try the [paper lantern](index.html#play/glow). Use **Download** to save
+`main.rv` in a new folder. In that folder, run these commands with the
+development SDK and its [offline manual](lantern-web.md#preview-a-game-while-you-edit).
+
+```sh
+rustv check
+rustv play
+```
+
+The second command opens a local browser preview. Edit the downloaded
+file, save it, and watch the game reload. Press Ctrl+C to stop the server.
+A [native window](lantern.md#build-the-development-sdk) needs the Lantern
+SDK. You can also run the game here and choose **HTML** to share one
+offline page.
+
+When a project includes a native call or package import, the panel lists
+those requirements first. It points to the SDK, package or host you need.
+Download all the files and extract the ZIP before running commands. For a
+[function exercise](#practice-with-function-checks), use **Project with tests**.
+
+The list includes calls in functions you never run. It can miss calls in
+unfinished code. Use **Run** to check the browser behavior and `rustv check`
+to check a native project.
+
 ## Fix a spelling mistake
 
 In [Star Spiral](index.html#play/stars), try changing `art.star` to `art.stra` and press **Run**. The console points to the call. Choose **Use art.star** to repair that name, then run again. The editor keeps your `art` alias. You can undo a correction like any other edit.

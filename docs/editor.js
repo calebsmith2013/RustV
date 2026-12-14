@@ -218,6 +218,7 @@ function playground(id, shared, openTool) {
         '<div class="inputs"><label for="args">Command arguments</label>' +
         '<input id="args" autocomplete="off" placeholder="e.g. &quot;pear apple pear&quot;" spellcheck="false">' +
         '<label for="stdin">Standard input</label><textarea id="stdin" placeholder="Optional input lines" rows="3" spellcheck="false"></textarea></div></details></div></div>' +
+        targetPanel() +
         (example?.intro || example?.after ? '<article class="example-notes"><h2>About this example</h2>' +
             (example.intro || "") + (example.after || "") + '</article>' : '') +
         (example ? '' : '<div class="exercise"><div><h2>Try it yourself</h2><p>' + html(lesson.challenge) +
@@ -291,6 +292,14 @@ function playground(id, shared, openTool) {
             message("Project opened", "");
         }, showSource);
     const read = () => ({source: entrySource, args: command.value, stdin: stdin.value, assets: attachments.read()});
+    const refreshTargets = targetControls(read, ({file, start, end, line}) => {
+        showSource(file);
+        editor.setSelectionRange(start, end);
+        editor.scrollTop = Math.max(0, line - 3) * parseFloat(getComputedStyle(editor).lineHeight);
+        editor.scrollLeft = 0;
+        position();
+        $(".source-panel").scrollIntoView({block: "start"});
+    }, !!lesson.checks);
     const challenge = challengeControls(lesson, traceCase => {
         stop();
         executeProgram(true, {trace: traceCase !== undefined, traceCase});
@@ -423,6 +432,7 @@ function playground(id, shared, openTool) {
         editor.value = sourceText(activeFile);
         renderSources();
         redraw();
+        refreshTargets(true);
         if (data.selection) editor.focus({preventScroll: true});
         editor.setSelectionRange(...(data.selection || [0, 0]));
         editor.scrollTop = data.top || 0;
@@ -648,6 +658,7 @@ function playground(id, shared, openTool) {
     function changed() {
         if (activeFile === "main.rv") entrySource = editor.value;
         else attachments.update(activeFile, editor.value);
+        refreshTargets();
         if (running) stop();
         log.querySelector("#apply-fix")?.remove();
         clearExports();

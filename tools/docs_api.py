@@ -15,6 +15,31 @@ def modules():
     return re.findall(r'"([a-z_]+)"', registry)
 
 
+def target_profiles(api):
+    """Read the driver's actual import lists for the offline project view."""
+    portable = (ROOT / "bootstrap/targets.rs").read_text()
+    web = (ROOT / "bootstrap/web.rs").read_text()
+    known = set(modules())
+
+    def names(source, start, end):
+        body = source.partition(start)[2].partition(end)[0]
+        found = re.findall(r'"([a-z_]+)"', body)
+        if not found or not set(found) <= known or len(set(found)) != len(found):
+            raise ValueError(f"check the SDK module list at {start}")
+        return sorted(found)
+
+    # The JSON module is portable. Only its optional zstd snapshots need full.
+    snapshots = ["json.read_zstd", "json.store_zstd"]
+    if not set(snapshots) <= {item["name"] for item in api}:
+        raise ValueError("check JSON snapshot call availability")
+    return {
+        "full": names(portable, "fn supports(module:", "\n}"),
+        "graphics": names(portable, "const GRAPHICS:", "];"),
+        "compiledWeb": names(web, "const MODULES:", "];"),
+        "fullCalls": snapshots,
+    }
+
+
 def split_args(args):
     """Split a parameter list without splitting tuples or generic type arguments."""
     level, start = 0, 0

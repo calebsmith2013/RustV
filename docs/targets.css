@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+#project-targets{margin-top:16px;border:1px solid var(--line);border-radius:12px;background:var(--raised);font-size:15px;overflow-wrap:anywhere}
+#project-targets summary{padding:13px 18px;font-weight:650;color:var(--brand)}
+#project-targets summary:hover{text-decoration:underline;text-underline-offset:4px}
+#project-targets .target-summary{display:inline-block;margin-left:14px;color:var(--muted);font-size:13px;font-weight:500}
+#project-targets .needs-native{color:var(--brand);font-weight:650}
+.target-body{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;padding:6px 18px 16px}
+.target-body h2{font-size:17px;margin:0 0 8px}
+.target-body p{margin:0 0 10px;line-height:1.55}
+.target-body p:last-child{margin-bottom:0}
+.target-body a{color:var(--blue);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+.target-body a:hover{color:var(--brand)}
+.target-body .target-note{font-size:13px;color:var(--muted)}
+.target-body ul{list-style:none;margin:10px 0;padding:0;max-height:190px;overflow:auto;overscroll-behavior:contain}
+.target-body li{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding:3px 0}
+.target-body li code,.target-body p code{font:13px var(--mono);white-space:normal;overflow-wrap:anywhere}
+.target-body li button{display:flex;gap:4px;align-items:center;color:var(--blue);background:var(--subtle);border-radius:6px;padding:7px 9px;font-size:13px;max-width:52%;flex-shrink:0;white-space:nowrap}
+.target-body li button span{overflow:hidden;text-overflow:ellipsis}
+.target-body li button:hover{color:var(--brand);background:var(--pale)}
+.target-body li :is(a,button):focus-visible{outline-offset:-2px}
+.target-body pre{position:relative;margin:10px 0 0;background:var(--code);color:var(--code-ink);border-radius:9px}
+.target-body pre code{display:block;font:14px/1.65 var(--mono);padding:14px 48px 14px 16px;white-space:pre-wrap;overflow-wrap:anywhere}
+#copy-targets{position:absolute;top:6px;right:6px;color:var(--code-ink);display:grid;place-items:center;width:36px;height:36px;border-radius:7px}
+#copy-targets:hover{background:var(--code-border)}
+@media(max-width:760px){
+    .target-body{grid-template-columns:minmax(0,1fr);gap:18px;padding-inline:14px}
+    #project-targets summary{padding-inline:14px}
+    #project-targets .target-summary{display:block;margin:3px 0 0 17px}
+    .target-body li button{min-height:38px}
+}

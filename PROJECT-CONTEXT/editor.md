@@ -59,6 +59,20 @@ run `node tests/lesson_checks.cjs`, `python3 tests/lesson_checks.py`
 and `node tests/challenges_browser.cjs`. Check that the starter fails,
 the solution passes and the downloaded tests still work after editing.
 
+## Playground target guidance
+
+`docs/targets.js` scans current source tabs, including unsaved helper edits,
+without executing code. The catalog's `browser` flag comes from actual worker
+operations. `tools/docs_api.py` extracts module lists from the native and
+compiled web drivers. Keep those profiles separate. A browser interpreter
+call can exist outside the compiled Web SDK.
+
+`docs/highlight.js` resolves aliases per file and keeps UTF-16 positions
+for jumps. The panel shows recognized calls and imports, including dead
+code. Only the compiler and worker validate behavior. Keep terminal command
+text independent of all input filenames and arguments. Run `make docs`,
+`node tests/targets.cjs` and `node tests/targets_browser.cjs`.
+
 ## Native language server
 
 The native driver starts the stdio server with `rustv lsp`. See [editor support](../docs/toolchain.md#editor-support) for configuration.

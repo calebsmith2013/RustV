@@ -223,6 +223,7 @@ check-docs: docs compiler
 	python3 tests/docs_read.py
 	node tests/sprites.cjs
 	node tests/tiles.cjs
+	node tests/targets.cjs
 	node tests/melody.cjs
 	node tests/completion.cjs
 	node tests/tune.cjs

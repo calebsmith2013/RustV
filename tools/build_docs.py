@@ -13,7 +13,7 @@ from urllib.parse import unquote, urlsplit
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
-from docs_api import ROOT, collect, modules
+from docs_api import ROOT, collect, modules, target_profiles
 import lesson_checks
 from docs_guides import GROUPS, check_fields, guides, index_examples, type_links
 from docs_licenses import write_notices
@@ -314,6 +314,7 @@ class Manual:
             "sourceSections": self.source_sections,
             "guideExamples": list(self.guide_examples.values()),
             "modules": modules(), "api": api, "apiGuides": self.api_guides, "apiGroups": GROUPS,
+            "targetProfiles": target_profiles(api),
             "apiTypes": type_links(self.pages["api-types"], api),
             # Field suggestions come from the same checked declarations as
             # the reference, including types without public constructors.
@@ -482,6 +483,7 @@ def main():
                      "highlight.js", "gallery.css", "gallery.js", "site.js", "editor.js", "live.js", "project.js", "files.js",
                      "sprites.css", "sprites.js", "paint.js", "completion.js", "completion.css", "tune.js", "tune.css",
                      "trace.css", "trace.js", "tiles.js", "maps.js", "challenges.css", "challenges.js",
+                     "targets.css", "targets.js",
                      "melody.css", "melody.js", "compose.js"):
             shutil.copy2(DOCS / item, output / item)
         shutil.copytree(DOCS / "assets", output / "assets")
