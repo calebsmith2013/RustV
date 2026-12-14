@@ -440,7 +440,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/sqlite_snapshot.py build/rustv0 build/rustv1
 	python3 tests/sqlite_store.py build/rustv0 build/rustv1
 	python3 tests/local_http.py build/rustv0 build/rustv1
-	cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p host_metrics -p volume_metrics -p pressure_metrics
+	cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p host_metrics -p volume_metrics -p pressure_metrics -p windows_metrics
 	@set -e; for stage in 0 1 2; do \
 		build/rustv$$stage build --sdk-only tests/host_metrics.rv -o build/test-host-metrics; \
 		build/test-host-metrics; \
@@ -448,6 +448,8 @@ check-standard: compiler build/rustv0 build/rustv2
 		build/test-volume-metrics; \
 		build/rustv$$stage build --sdk-only tests/pressure_metrics.rv -o build/test-pressure-metrics; \
 		build/test-pressure-metrics; \
+		build/rustv$$stage build --sdk-only tests/windows_metrics.rv -o build/test-windows-metrics; \
+		build/test-windows-metrics; \
 		build/rustv$$stage build --sdk-only tests/gzip.rv -o build/test-gzip; \
 		build/test-gzip; \
 	done

@@ -1,0 +1,19 @@
+[package]
+name = "windows_metrics"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[package.metadata.rustv]
+portable = true
+release = true
+guide = "System integration"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+rustv_std = { path = "../.." }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Performance"] }

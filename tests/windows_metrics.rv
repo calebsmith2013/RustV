@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk windows_metrics;
+use std env;
+
+fn main() -> int {
+    if is_some(await_rust(windows_metrics.performance(false, false, false))) {
+        stderr("disabled groups produced a reading");
+        return 1;
+    }
+    let cpu = await_rust(windows_metrics.performance(true, false, false));
+    if let some(reading) = cpu {
+        if env.os() != "windows" {
+            stderr("unexpected platform data");
+            return 1;
+        }
+        if is_some(reading.available_mb) || is_some(reading.pages_per_second) ||
+            is_some(reading.reads_per_second) || is_some(reading.writes_per_second) ||
+            is_some(reading.seconds_per_transfer) {
+            stderr("unrequested memory or disk readings");
+            return 1;
+        }
+        if !is_some(reading.cpu_percent) && !is_some(reading.queue_length) {
+            stderr("empty CPU sample");
+            return 1;
+        }
+    }
+    return 0;
+}

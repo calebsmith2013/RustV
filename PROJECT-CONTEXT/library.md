@@ -31,6 +31,20 @@ processor core records and the x86-64 brand string where available. No helper
 process is started. Check `stdlib/packages/host_metrics/`, the package's
 unit tests and `tests/host_metrics.rv` for the data contract.
 
+## Windows performance counters
+
+The [Windows package](../stdlib/packages/windows_metrics/lib.rs) returns
+optional local measurements for three independently selected groups.
+[Sampling](../stdlib/packages/windows_metrics/sample.rs) shares one interval,
+validates counter statuses and limits overlapping calls. The [PDH adapter](../stdlib/packages/windows_metrics/windows.rs)
+owns the query and uses fixed English counter paths. See the [package guide](../docs/api/windows_metrics.md)
+for units and timeout behavior.
+
+After preparing the vendor mirror, run `cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p windows_metrics`
+for platform-independent query fixtures and the current host check.
+Compile `tests/windows_metrics.rv` with both portable drivers. Only a
+Windows run exercises the native provider.
+
 ## Pressure sources
 
 The [pressure package](../stdlib/packages/pressure_metrics/lib.rs)
