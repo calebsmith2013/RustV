@@ -95,11 +95,24 @@ def exercise(sdk, stage, work, primary, other, native):
     assert len(list(cache.rglob("*.rvc"))) == len(targets)
     entry, = (cache / "rustv-v1" / primary).glob("*.rvc")
     blob = entry.read_bytes()
+    # Check the v1 format independently of the driver's own reader.
+    assert blob[64:68] == (exe(primary).stat().st_mode & 0o777 if os.name == "posix"
+                          else 0).to_bytes(4, "little")
+    assert blob[68:] == exe(primary).read_bytes()
+    assert blob[32:64] == hashlib.sha256(blob[64:]).digest()
+    # Even a matching digest is insufficient if the payload is empty.
+    entry.write_bytes(blob[:32] + hashlib.sha256(blob[64:68]).digest() + blob[64:68])
+    build({other})
+    check_result("two\n")
+    entry.write_bytes(blob[:-1])
+    build({other})
     entry.write_bytes(blob[:-1] + bytes([blob[-1] ^ 1]))
     build({other})
     entry.write_bytes(b"truncated")
     build({other})
+    entry.write_bytes(blob)
     build(targets)
+    assert exe(primary).read_bytes() == blob[68:]
 
     # SDK metadata and any new candidate library affect only that target.
     with (packs / other / "sdk.version").open("a", encoding="utf-8") as f:

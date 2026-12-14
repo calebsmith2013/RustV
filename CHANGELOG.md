@@ -31,6 +31,7 @@
 
 ### Changed
 
+- Portable builds with [`--cache-dir`](docs/portable-sdk.md) now calculate the SHA-256 digest while copying the executable on both saves and restores. The file format is unchanged. The usual compiler change still invalidates old links.
 - `rustv doctor` checks installed target packs and prebuilt runtime digests. Its full check links all selected platforms and runs a test program only when a host target is present. Portable SDK preparation uses the correct target linker for Rust dependencies that produce shared libraries.
 - Development builds identify themselves as `0.0.3-dev`. Local installers accept development SDKs while the online installation commands keep using the latest stable release.
 - The development SDK exposes `rustv` alongside `rustv1`. The checkout's `./rustv` runs the native compiler after `make compiler`. Use `./rustv-prototype` for the historical Python subset.

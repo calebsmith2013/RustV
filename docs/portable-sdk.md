@@ -370,8 +370,9 @@ Each program name, working directory, source path set and target has
 one replaceable cache entry. The key includes source contents after Rust
 import, the generated code, embedded asset contents, optimization mode,
 the native driver, target manifest, library file stamps, selected compiler
-inputs and relevant environment settings. SHA-256 checks each
-staged copy before reuse. The compiler prints `reused TARGET PATH` on
+inputs and relevant environment settings. The compiler hashes executable bytes with
+SHA-256 as it copies them into or out of the cache. It verifies the
+digest before accepting a restored file. The compiler prints `reused TARGET PATH` on
 stderr for hits. Invalid entries and unsupported cache inputs fall back
 to linking. Cached and freshly linked files share the same staging rules.
 An explicit target linker disables reuse for that target. Setting
