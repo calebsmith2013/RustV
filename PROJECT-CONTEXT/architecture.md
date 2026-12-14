@@ -10,6 +10,26 @@
 - Ordinary source files share declarations but keep their imports local. Explicit namespaces begin with `module name;`. `bootstrap/modules.rs` binds file-local imports, checks visibility and preserves source offsets before callback discovery and constant folding. The browser interpreter receives these same tokens. Keep user-facing diagnostics and test case names readable. Exercise both paths with `python3 tests/local_modules.py build/rustv1` and `node tests/local_modules.cjs` after rebuilding the manual.
 - The compiler sorts inputs to keep module identities stable. `tools/rust-import/` also handles Cargo migration. Its existing `RustV.toml` workspace settings are described in [native projects](../docs/native-projects.md).
 
+## Direct awaits for value calls
+
+`bootstrap/parser.rs` keeps calls to record constructors and known SDK
+value operations as ordinary awaits. This removes the box and its cleanup
+from each call site while preserving the existing async interfaces for
+callbacks. `bootstrap/operations.rs` lists the eligible operations. Review
+this list when adding calls that can invoke application code. Keep I/O,
+arbitrary user calls and callbacks boxed. Even a cycle spanning several
+source files needs indirection for the backend to size its futures.
+
+`bootstrap/declarations.rs` discovers constructors and user function
+signatures across all files after module binding. Keep signatures with
+no callback slots too, so a function declared later can shadow a builtin.
+Check record names before lowering a borrowed `list_len` or variant
+inspection. A constructor must accept the same inputs whether the caller
+uses a literal, a variable or a field.
+Run `make build/rustv2` and `python3 tests/value_calls.py` to compare
+both input orders and execute the three compilers' output, including
+recursive shadowing. `tests/synchronous.py` covers direct host calls.
+
 ## Literal option comparisons
 
 The seed in [parser.rs](../bootstrap/parser.rs) and the regenerated

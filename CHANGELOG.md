@@ -70,6 +70,7 @@
 
 ### Changed
 
+- Native programs await record constructors and common in-memory text, math, JSON and collection operations directly. These calls no longer allocate a box for each future. Recursive functions and callbacks keep their existing indirection.
 - [Separate test files](docs/playground.md#run-project-tests) stay in downloaded projects. Regular playground runs and HTML exports skip `tests/*.rv` and top-level `*_test.rv` or `*.test.rv`, matching the CLI. Move any application helpers with these names to regular source files. Earlier playground ZIPs still open.
 - The playground's sprite editor recognizes shared RGB constants in the active source file. Recolor a single swatch in [Sprites](docs/lantern-sketch.md#paint-the-kitten) or edit the shared value in Tune. Both dialogs show the active file name.
 - Web export tests now check that `rustv web` leaves both `main.rv` and `RustV.toml` unchanged. Replay tests compare the active frame numbers and the final exit status on both browser players.
@@ -83,6 +84,7 @@
 
 ### Fixed
 
+- Records named `list_len`, `is_some`, `is_none`, `is_ok` or `is_err` now accept variables and fields in constructor calls, just like literals.
 - Commands run inside a project now recognize `src/lib.rv` and keep the package's tests, fixtures and dependencies when started from `src/` or `tests/`. Editor discovery stops at nested Git repositories.
 - Compiled web games accept a controller tap without a list of buttons still held, matching the playground.
 - Pearlight starts on the first tap or key press after you use the preview tools. Switching away during a round still pauses the game.

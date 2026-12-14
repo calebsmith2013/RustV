@@ -1069,9 +1069,13 @@ impl Parser {
         }
         let start = self.words.pos + 1;
         let args = self.call_arguments(&target, scope)?;
+        // A record can share a helper's name. Its constructor must take
+        // precedence for a variable or field just as it does for a literal.
+        let constructor = self.declarations.is_constructor(&target);
         // Inspect fields directly. Cloning a record's text or collection to
         // test its discriminant would make polling a large result expensive.
         let inspect = match target.as_str() {
+            _ if constructor => None,
             "rv_list_len" => Some("RvList::len"),
             "rv_is_some" => Some("::core::option::Option::is_some"),
             "rv_is_none" => Some("::core::option::Option::is_none"),
@@ -1104,6 +1108,12 @@ impl Parser {
         let call = self.test_call(pos, target, format!("{target}({args})"));
         Ok(if self.synchronous || target.starts_with("::") {
             call
+        } else if constructor
+            || (operations::value_call(target) && !self.declarations.is_function(target))
+        {
+            // Await the value directly. Keep indirection for possible
+            // recursive calls, callbacks and tasks with an opaque frame.
+            format!("{call}.await")
         } else {
             format!("Box::pin({call}).await")
         })
