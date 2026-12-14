@@ -22,6 +22,9 @@ query errors and usage errors.
 * [Local volumes](api/volume_metrics.md) provides native roots for separate
   capacity probes on Linux, macOS and Windows. The result says whether it
   excluded any entries. A native path need not be representable as text.
+* [Linux resource pressure](api/pressure_metrics.md) reads selected
+  system stall counters and the calling process's group limits. Keep
+  these sources separate when interpreting capacity.
 * On Linux, `mounts()` returns `result<list<Mount>>` from the current mount
   namespace. Mount records contain id, parent, major, minor, root, target,
   source and filesystem kind.

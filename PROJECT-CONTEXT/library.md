@@ -31,6 +31,21 @@ processor core records and the x86-64 brand string where available. No helper
 process is started. Check `stdlib/packages/host_metrics/`, the package's
 unit tests and `tests/host_metrics.rv` for the data contract.
 
+## Pressure sources
+
+The [pressure package](../stdlib/packages/pressure_metrics/lib.rs)
+keeps system PSI separate from the current process's group and retains
+kernel text, including large counters and local `max` limits.
+[Scope selection](../stdlib/packages/pressure_metrics/scope.rs) checks
+both sides of a sample for membership changes. The native reader only
+uses fixed files and directory-relative reads on verified filesystems.
+See [the guide](../docs/api/pressure_metrics.md) for selection flags.
+
+Run `cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p pressure_metrics`
+after preparing the vendor mirror. The group and mount fixtures run on
+any host. Build `tests/pressure_metrics.rv` with both portable drivers
+and run it on the matching host for the SDK contract.
+
 ## SDK package declarations
 
 Place workspace packages under `stdlib/packages/NAME`. Keep the directory,
