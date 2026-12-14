@@ -1,0 +1,9 @@
+module deliveries;
+
+// Files in a module share private helpers.
+pub fn reward(Stop stop) -> Reward {
+    if stop.score >= 3 {
+        return Reward::Coins::{amount: stop.score + bonus()};
+    }
+    return Reward::Badge;
+}

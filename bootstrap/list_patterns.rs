@@ -120,7 +120,7 @@ impl Coverage {
                         _ => false,
                     }))
             {
-                return Err("match with a list pattern needs a fallback for the remaining fields. Add a final _ arm".into());
+                return Err("match needs a fallback for the remaining fields. Add a final _ arm".into());
             }
         }
         Ok(())
@@ -157,17 +157,17 @@ pub(super) fn tuple(names: &BTreeSet<String>) -> String {
 }
 
 impl Case {
-    pub(super) fn has_list(&self) -> bool {
+    pub(super) fn needs_extraction(&self) -> bool {
         match self {
-            Self::List(_) => true,
-            Self::Positional(_, items) => items.iter().any(Self::has_list),
-            Self::Named(_, fields, _) => fields.values().any(Self::has_list),
+            Self::List(_) | Self::Capture(..) => true,
+            Self::Positional(_, items) => items.iter().any(Self::needs_extraction),
+            Self::Named(_, fields, _) => fields.values().any(Self::needs_extraction),
             _ => false,
         }
     }
 
-    // Match each list against its own slice, even inside a record or enum.
-    // Rust's match ergonomics borrow each bound value. Materialize the tuple
+    // Match lists against slices and borrow aliased records or variants so
+    // the whole and individual fields can coexist. Materialize the tuple
     // only after every length, literal and variant check has succeeded.
     pub(super) fn extract(&self, names: &BTreeSet<String>, subject: &str) -> String {
         let mut todo = Vec::new();

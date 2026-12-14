@@ -21,6 +21,11 @@ with tempfile.TemporaryDirectory(prefix="RustV format ") as tmp:
             assert result.returncode and error in result.stderr, (args, error, result)
         return result.stdout
 
+    pattern = work / "pattern.rv"
+    pattern.write_text("fn f(){let Row::{items:[x,..tail],..} as row=value;}")
+    formatted = run("fmt", "--stdout", pattern)
+    assert "Row::{items: [x, ..tail], ..} as row = value;" in formatted, formatted
+    pattern.unlink()
     (work / "lib").mkdir()
     (work / "tests").mkdir()
     dependency = work / "lib/lib.rv"

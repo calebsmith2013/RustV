@@ -11,6 +11,7 @@ mod lists;
 enum Case {
     Any,
     Binding(String),
+    Capture(String, Box<Case>),
     Text(String),
     List(lists::List),
     Bool(bool),
@@ -26,8 +27,15 @@ enum Case {
 }
 
 impl Case {
+    // An alias preserves the entire matched value without changing which
+    // inputs a pattern accepts. Coverage and guard precedence see the shape.
+    fn shape(&self) -> &Self {
+        if let Self::Capture(_, pattern) = self { pattern } else { self }
+    }
+
     fn family(&self) -> Option<&'static str> {
         Some(match self {
+            Self::Capture(_, pattern) => return pattern.family(),
             Self::Any | Self::Binding(_) => return None,
             Self::Text(_) => "text",
             Self::List(_) => "list",
@@ -46,6 +54,7 @@ impl Case {
 
     fn irrefutable(&self) -> bool {
         match self {
+            Self::Capture(_, pattern) => pattern.irrefutable(),
             Self::Any | Self::Binding(_) => true,
             Self::List(pattern) => pattern.any_length(),
             // Qualified records also contain :: in their lowered paths.
@@ -59,7 +68,7 @@ impl Case {
 
     // Aliases, field order and integer spelling cannot affect coverage.
     fn covers(&self, other: &Self) -> bool {
-        match (self, other) {
+        match (self.shape(), other.shape()) {
             (Self::Any | Self::Binding(_), _) => true,
             (Self::List(a), Self::List(b)) => a.covers(b),
             (
@@ -85,7 +94,7 @@ impl Case {
                         .iter()
                         .all(|(name, child)| child.covers(rest.get(name).unwrap_or(&Self::Any)))
             }
-            _ => self == other,
+            (a, b) => a == b,
         }
     }
 
@@ -93,6 +102,7 @@ impl Case {
         match self {
             Self::Any => "_".into(),
             Self::Binding(name) => format!("p_{name}"),
+            Self::Capture(name, pattern) => format!("p_{name} @ {}", pattern.render(special)),
             Self::Text(_) | Self::List(_) => special(self),
             Self::Bool(value) => value.to_string(),
             Self::Integer { signed, start, end } => {
@@ -144,7 +154,7 @@ impl Case {
     }
 
     fn test(&self, names: &BTreeSet<String>, value: String) -> String {
-        if self.has_list() {
+        if self.needs_extraction() {
             let bindings = lists::tuple(names);
             let test = self.extract(names, "pattern_subject");
             return format!("Option::Some({bindings}) = ({{ let pattern_subject = &({value}); {test} }})");
@@ -269,6 +279,7 @@ impl Coverage {
             return Err(UNREACHABLE.into());
         }
         match case {
+            Case::Capture(_, pattern) => return self.observe(pattern, guarded),
             Case::Any | Case::Binding(_) => self.complete = !guarded,
             Case::Bool(value) => {
                 let slot = usize::from(*value);
@@ -498,6 +509,25 @@ impl Parser {
         names: &mut BTreeSet<String>,
         depth: usize,
     ) -> Result<Case> {
+        let pattern = self.pattern_atom(token, names, depth)?;
+        if !self.at("as") { return Ok(pattern); }
+        self.take()?;
+        let name = self.name()?;
+        if Self::reserved_name(&name) {
+            return Err(format!("expected a binding name after as, got {name}"));
+        }
+        self.check_binding(&name)?;
+        bind(names, name.clone())?;
+        if self.at("as") { return Err("a pattern can have only one as binding".into()); }
+        Ok(Case::Capture(name, Box::new(pattern)))
+    }
+
+    fn pattern_atom(
+        &mut self,
+        token: String,
+        names: &mut BTreeSet<String>,
+        depth: usize,
+    ) -> Result<Case> {
         if depth > 96 {
             return Err("pattern nesting exceeds 96 levels".into());
         }
@@ -632,7 +662,7 @@ impl Parser {
         let mut names = BTreeSet::new();
         // Bare names bind just as they do inside a payload.
         let case = self.pattern(&mut names, 1)?;
-        let binding = if case.irrefutable() && !case.has_list() {
+        let binding = if case.irrefutable() && !case.needs_extraction() {
             case.lower().0
         } else if filter || case.irrefutable() {
             // Reuse the same pattern tests as let-else, including nested
@@ -662,7 +692,7 @@ impl Parser {
                 self.expect("=")?;
                 // A boolean or wildcard pattern can already match an entire
                 // logical expression, e.g. `if let false = ready && running`.
-                let minimum = if matches!(case, Case::Any | Case::Bool(_)) { 0 } else { and + 1 };
+                let minimum = if matches!(case.shape(), Case::Any | Case::Bool(_)) { 0 } else { and + 1 };
                 let value = self.expression(current, minimum)?;
                 tests.push(format!("let {}", case.test(&names, value)));
                 let inner = success.get_or_insert_with(|| scope.clone());
@@ -722,7 +752,7 @@ impl Parser {
             code.push_str(" else ");
             // Both the initializer and the failure block see the old scope.
             self.block(scope.clone(), code)?;
-        } else if case.has_list() {
+        } else if case.needs_extraction() {
             code.push_str(" else { unreachable!() }");
         }
         self.expect(";")?;
@@ -752,7 +782,7 @@ impl Parser {
                 }
                 self.take()?;
             }
-            if choices.len() > 1 && choices.contains(&Case::Any) {
+            if choices.len() > 1 && choices.iter().any(|case| matches!(case.shape(), Case::Any)) {
                 return Err("a wildcard must have its own match arm".into());
             }
             let guarded = self.at("if");
@@ -785,7 +815,7 @@ impl Parser {
             return Err("match needs an unconditional arm".into());
         }
         coverage.check(&mut self.declarations, pos)?;
-        if arms.iter().any(|arm| arm.choices.iter().any(Case::has_list)) {
+        if arms.iter().any(|arm| arm.choices.iter().any(Case::needs_extraction)) {
             coverage.check_projected()?;
             return Ok(lists::lower_match(value, arms));
         }

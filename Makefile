@@ -6,6 +6,9 @@ COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs bootst
 COMPILER_SOURCES += bootstrap/testing.rs
 COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs web/preview.html
+COMPILER_SOURCES += bootstrap/modules.rs
+COMPILER_SOURCES += bootstrap/syntax_seed.rs
+COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs)
 COMPILER_SOURCES += core/lantern_clock.rv core/lantern_rhythm.rv
 COMPILER_SOURCES += core/lantern_burst.rv core/lantern_sparks.rv
 COMPILER_SOURCES += core/lantern_terrain.rv core/editing.rv stdlib/modules/editing_types.rs
@@ -19,7 +22,7 @@ COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs
 COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/option.rs stdlib/modules/result.rs
 COMPILER_SOURCES += bootstrap/starters.rs $(wildcard examples/lantern/*.rv examples/lantern/*.json)
 COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tutorials/ferry/* docs/tutorials/post/*)
-COMPONENTS := scanner records expressions types
+COMPONENTS := scanner records expressions types syntax
 STAGE1 := $(addprefix build/,$(addsuffix .rs,$(COMPONENTS)))
 STAGE2 := $(addprefix build/,$(addsuffix -stage2.rs,$(COMPONENTS)))
 LIBRARIES := librustv_std.rlib librustv_modules.rlib librustv_audio.rlib librustv_parquet.rlib
@@ -106,6 +109,7 @@ $(call compile_staged,RUSTV_SCANNER_RS="$(abspath build/scanner$(1).rs)" \
 RUSTV_RECORDS_RS="$(abspath build/records$(1).rs)" \
 RUSTV_TYPES_RS="$(abspath build/types$(1).rs)" \
 RUSTV_EXPRESSIONS_RS="$(abspath build/expressions$(1).rs)" \
+RUSTV_SYNTAX_RS="$(abspath build/syntax$(1).rs)" \
 rustc --edition=2021 $(2) --cfg rv_scanner bootstrap/compiler.rs)
 endef
 
@@ -165,6 +169,10 @@ sdk: compiler build/sdk-deps.list
 bench: compiler
 	python3 tools/bench.py
 
+.PHONY: vsix
+vsix:
+	python3 tools/package_extension.py
+
 .PHONY: docs-toolchain docs lantern-starters check-docs check-docs-api
 docs-toolchain:
 	python3 tools/build_web_frontend.py --fetch
@@ -211,6 +219,9 @@ check-docs: docs compiler
 	node tests/completion.cjs
 	node tests/tune.cjs
 	node tests/docs_api.cjs
+	node tests/local_modules.cjs
+	node tests/generic_bounds.cjs
+	node tests/pattern_captures.cjs
 	python3 tests/playground_export.py
 	python3 tests/docs.py
 	node tests/lantern_raster.cjs
@@ -229,14 +240,13 @@ build/librustv_sys.rlib: native/sys.rs native/statvfs.c build/toolchain.id
 	$(AR) rcs build/librvstat.a build/rvstat.o
 	rustc --edition=2021 --crate-type=rlib --crate-name rustv_sys -L native=build native/sys.rs -o $@
 
-check-bootstrap: compiler build/rustv2 build/sound.rs build/lantern_api.rs
+.PHONY: bootstrap-report
+bootstrap-report: build/rustv2
+	python3 tools/bootstrap_report.py
+
+check-bootstrap: compiler build/rustv2 build/sound.rs build/lantern_api.rs bootstrap-report
 	build/rustv2 emit-module $(LANTERN_API) -o build/lantern_api-stage2.rs
 	cmp build/lantern_api.rs build/lantern_api-stage2.rs
-	@for component in $(COMPONENTS); do \
-		cmp build/$$component.rs build/$$component-stage2.rs || exit 1; \
-		build/rustv2 emit-module compiler/$$component.rv -o build/$$component-stage3.rs || exit 1; \
-		cmp build/$$component-stage2.rs build/$$component-stage3.rs || exit 1; \
-	done
 	@set -e; for module in $(GITBOX_STORAGE_MODULES); do \
 		build/rustv2 emit-module ports/gitbox/storage/$$module.rv -o build/gitbox_$$module-stage2.rs; \
 		cmp build/gitbox_$$module.rs build/gitbox_$$module-stage2.rs; \
@@ -262,11 +272,15 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/lantern_api.rs
 	build/rustv2 emit-module core/resample.rv -o build/resample-stage2.rs
 	cmp build/resample.rs build/resample-stage2.rs
 	python3 tests/aliases.py
+	python3 tests/local_modules.py
+	python3 tests/lsp.py
 	python3 tests/import_paths.py
 	python3 tests/type_parser.py
 	python3 tests/signatures.py
 	python3 tests/declarations.py
 	python3 tests/binary_expressions.py
+	python3 tests/syntax.py
+	python3 tests/generic_bounds.py
 	python3 tests/literals.py
 	python3 tests/constants.py
 	python3 tests/interpolation.py
@@ -381,9 +395,14 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/test-mesh
 	rustc --edition=2021 --test tests/stamp.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-stamp
 	build/test-stamp
+	rustc --edition=2021 --test stdlib/modules/watch.rs $(STD_FLAGS) \
+	    --extern notify=build/$$(grep '^stdlib-deps/libnotify-' build/sdk-deps.list) \
+	    --extern tokio=build/$$(grep '^stdlib-deps/libtokio-' build/sdk-deps.list) -o build/test-watch-events
+	build/test-watch-events
 	python3 tests/lantern_package.py
 	python3 tests/vendor_sources.py
 	python3 tests/standard.py
+	python3 tests/task_channels.py
 	python3 tests/sqlite_snapshot.py build/rustv0 build/rustv1
 	python3 tests/local_http.py build/rustv0 build/rustv1
 	cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p host_metrics
@@ -397,6 +416,9 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/checksums.py
 	python3 tests/http_server.py
 	python3 tests/streams.py
+	python3 tests/file_streams.py
+	python3 tests/net.py
+	python3 tests/crypto.py
 	python3 tests/data.py
 	python3 tests/terminal.py
 	build/rustv0 build tests/qr.rv -o build/test-qr-seed

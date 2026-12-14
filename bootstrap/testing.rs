@@ -16,12 +16,25 @@ const USAGE: &str =
 struct Case {
     location: String,
     boolean: bool,
+    symbol: String,
 }
 
 fn discover(file: &Path, prefix: &str, cases: &mut BTreeMap<String, Case>) -> Result<()> {
     let source = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let mut starts = vec![];
     let words = tokens(&source, &mut starts).map_err(|e| format!("{}: {e}", file.display()))?;
+    let namespace = match words.as_slice() {
+        [keyword, module, end, ..]
+            if keyword == "module"
+                && end == ";"
+                && module
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'_') =>
+        {
+            module.as_str()
+        }
+        _ => "",
+    };
     let mut depth = 0usize;
     for (i, word) in words.iter().enumerate() {
         match word.as_str() {
@@ -41,13 +54,26 @@ fn discover(file: &Path, prefix: &str, cases: &mut BTreeMap<String, Case>) -> Re
                     ));
                 }
                 let boolean = words[i + 4..].starts_with(&["-".into(), ">".into(), "bool".into()]);
-                if let Some(prior) = cases.get(name) {
+                let symbol = super::modules::symbol(namespace, name);
+                let name = if namespace.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{namespace}.{name}")
+                };
+                if let Some(prior) = cases.get(&name) {
                     return Err(format!(
                         "{location}: duplicate {name}, first declared at {}",
                         prior.location
                     ));
                 }
-                cases.insert(name.clone(), Case { location, boolean });
+                cases.insert(
+                    name,
+                    Case {
+                        location,
+                        boolean,
+                        symbol,
+                    },
+                );
             }
             _ => (),
         }
@@ -74,10 +100,11 @@ fn main() -> std::process::ExitCode {
     // Names are validated ASCII identifiers. No user strings or paths are
     // spliced into the generated source.
     for (name, case) in cases {
+        let symbol = &case.symbol;
         if case.boolean {
-            writeln!(code, "{name:?} => if rv_{name}().await {{ ExitCode::SUCCESS }} else {{ eprintln!(\"returned false\"); ExitCode::FAILURE }},").unwrap();
+            writeln!(code, "{name:?} => if rv_{symbol}().await {{ ExitCode::SUCCESS }} else {{ eprintln!(\"returned false\"); ExitCode::FAILURE }},").unwrap();
         } else {
-            writeln!(code, "{name:?} => rv_{name}().await.exit_status(),").unwrap();
+            writeln!(code, "{name:?} => rv_{symbol}().await.exit_status(),").unwrap();
         }
     }
     code.push_str("_ => return ExitCode::FAILURE, }; if std::hint::black_box(status) != ExitCode::SUCCESS { return status; } }\n");

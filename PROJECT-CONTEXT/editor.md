@@ -1,0 +1,10 @@
+# Editor tools
+
+The native driver starts the stdio server with `rustv lsp`. See [editor support](../docs/toolchain.md#editor-support) for configuration.
+
+- `bootstrap/lsp/protocol.rs` handles byte framing, UTF-16 positions and local file URIs. The symbol index uses the shared scanner and project resolver. Keep its incomplete-source handling useful during an edit.
+- `catalog.rs` reads `compiled/manual.js` from the selected SDK. Run `make docs` after API changes. A compiler built without the manual still supports project symbols, diagnostics and formatting.
+- `check.rs` sends the selected files and unsaved contents to an isolated compiler over stdin. It uses the real paths for assets and diagnostic locations. Snapshots force SDK-only checks so editor requests cannot start Cargo scripts. Diagnostics are versioned and discarded when superseded. Keep quick fixes limited to the exact identified token.
+- `.vscode/extensions/rustv` is a dependency-free workspace extension. Keep the syntax grammar usable in restricted mode. Only start the server from PATH or a machine-level absolute path and only in trusted workspaces.
+
+Run `python3 tests/lsp.py build/rustv1` for protocol and diagnostic tests. Repeat with the seed and stage two. Run `make vsix` with `@vscode/vsce` on PATH, then `python3 tests/vscode.py build/rustv1 build/rustv-0.2.0.vsix` in a graphical environment. On Linux use `xvfb-run -a` for an isolated display. The test uses a temporary profile and a disposable copy of the modules example. Omit the VSIX to test the checkout. Extension versions advance separately from the compiler version. Packaging does not publish an extension.

@@ -3,8 +3,12 @@
 ## Compiler
 
 - `bootstrap/compiler.rs` is the Rust driver and seed. The Makefile builds `rustv0`, which translates `compiler/*.rv` to Rust for `rustv1`. Stage one repeats the translation for `rustv2`. The seed must remain buildable before the generated modules exist.
-- `compiler/scanner.rv`, `records.rv`, `types.rv` and `expressions.rv` handle scanning, record syntax, types, signatures and binary expressions. See `bootstrap/parser.rs` for statement and primary expression handling. `bootstrap/diagnostics.rs` maps backend locations to RustV.
-- Ordinary source files share declarations but keep their imports local. The compiler sorts inputs to keep module identities stable. `tools/rust-import/` also handles Cargo migration. Its existing `RustV.toml` workspace settings are described in [native projects](../docs/native-projects.md).
+- `compiler/scanner.rv`, `records.rv`, `types.rv` and `expressions.rv` handle scanning, record syntax, types, signatures and binary expressions. `compiler/syntax.rv` parses statement forms and primary expressions. Its enums and cursor positions must match `bootstrap/syntax_seed.rs`. The shared `bootstrap/parser.rs` handles scope, nested blocks and lowering. `bootstrap/diagnostics.rs` maps backend locations to RustV.
+- Use `make bootstrap-report` to regenerate every RustV compiler source with all three stages. See `tools/bootstrap_report.py` and `tests/syntax.py`. Synchronize component names and generated environment variables in the Makefile, `bootstrap/compiler.rs`, `tools/build_web_frontend.py`, `tools/build_portable_sdk.py` and `tools/package_native_sdk.py` when adding a source.
+- Generic bounds are parsed by `compiler/types.rv` and the Rust seed in `bootstrap/parser.rs`. Keep `bootstrap/scalar.rs`, `bootstrap/pure.rs` and the browser value checks in `playground/values.js` aligned. The browser checks values at runtime. Native `send` requires Send, Sync and an owned lifetime. Test with `python3 tests/generic_bounds.py` and `node tests/generic_bounds.cjs`.
+- Pattern captures use `as` after a complete pattern. `bootstrap/patterns.rs` checks coverage without the alias. `bootstrap/list_patterns.rs` borrows the subject and clones successful captures to retain the whole and its fields. The playground publishes bindings together after matching. Test with `python3 tests/patterns.py` and `node tests/pattern_captures.cjs`.
+- Ordinary source files share declarations but keep their imports local. Explicit namespaces begin with `module name;`. `bootstrap/modules.rs` binds file-local imports, checks visibility and preserves source offsets before callback discovery and constant folding. The browser interpreter receives these same tokens. Keep user-facing diagnostics and test case names readable. Exercise both paths with `python3 tests/local_modules.py build/rustv1` and `node tests/local_modules.cjs` after rebuilding the manual.
+- The compiler sorts inputs to keep module identities stable. `tools/rust-import/` also handles Cargo migration. Its existing `RustV.toml` workspace settings are described in [native projects](../docs/native-projects.md).
 
 ## Libraries and targets
 
@@ -22,6 +26,13 @@ the manifest hashes, an incompatible kit and failed publication.
 The browser compiler uses the shared frontend compiled to WebAssembly. The interpreter in `playground/` executes the resulting tokens. A native type check alone cannot verify browser execution. `tools/build_docs.py` assembles `build/site/` and the offline ZIP from the manual, examples, frontend and runtime.
 
 ## Lantern
+
+Both the Makefile and `tools/build_portable_sdk.py` compile the output of
+`tools/lantern_interface.py` as a crate root for `--emit=metadata`.
+The included helpers refer to that root with `use crate as lantern`.
+The equivalent `use super as lantern` failed with E0432 on rustc 1.94
+while the release nightly accepted it. Recheck with
+`python3 tools/build_portable_sdk.py --output build/check-interface`.
 
 `core/lantern*.rv` and the portable SDK provide Lantern core. `web --playground` embeds the offline browser interpreter. The separate compiled web and native window backends use LanternEngine. See [the engine guide](../docs/lantern.md), `native/` and `tools/build_lantern.py`.
 

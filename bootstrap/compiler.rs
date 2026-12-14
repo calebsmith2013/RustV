@@ -4,6 +4,7 @@ mod assets;
 mod constants;
 mod declarations;
 mod literals;
+mod modules;
 mod interpolation;
 include!("json.rs");
 mod diagnostics;
@@ -13,6 +14,8 @@ mod launch;
 mod workspace;
 #[cfg(not(target_arch = "wasm32"))]
 mod format;
+#[cfg(not(target_arch = "wasm32"))]
+mod lsp;
 #[cfg(not(target_arch = "wasm32"))]
 mod testing;
 #[cfg(not(target_arch = "wasm32"))]
@@ -58,6 +61,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("bytes", StandardLibrary::Modules),
     ("cli", StandardLibrary::Modules),
     ("color", StandardLibrary::Modules),
+    ("crypto", StandardLibrary::Modules),
     ("csv", StandardLibrary::Modules),
     ("desktop", StandardLibrary::Modules),
     ("docopt", StandardLibrary::Modules),
@@ -81,6 +85,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("log", StandardLibrary::Modules),
     ("math", StandardLibrary::Modules),
     ("music", StandardLibrary::Modules),
+    ("net", StandardLibrary::Modules),
     ("option", StandardLibrary::Modules),
     ("parquet", StandardLibrary::Parquet),
     ("pcm", StandardLibrary::Modules),
@@ -261,6 +266,7 @@ impl Libraries {
 }
 
 fn source_error(input: &Path, source: &str, offset: usize, message: String) -> String {
+    let message = modules::display(message);
     let prefix = &source[..offset];
     let line = 1 + prefix.bytes().filter(|&b| b == b'\n').count();
     let column = 1 + prefix.rsplit('\n').next().unwrap().chars().count();
@@ -276,9 +282,16 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
         let mut starts = Vec::new();
         let words = tokens(source, &mut starts)
             .map_err(|message| source_error(input, source, starts.last().copied().unwrap_or(0), message))?;
-        declarations.discover_callbacks(&words);
         Ok(constants::Source { words, starts })
     }).collect::<Result<Vec<_>>>()?;
+    modules::bind(&mut files).map_err(|(index, token, message)| {
+        let (input, source) = &sources[index];
+        let source = source.as_ref();
+        source_error(input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
+    })?;
+    for file in &files {
+        declarations.discover_callbacks(&file.words);
+    }
     declarations.constants = constants::fold(&mut files).map_err(|(index, token, message)| {
         let (input, source) = &sources[index];
         let source = source.as_ref();
@@ -592,6 +605,14 @@ fn run() -> Result<()> {
 }
 
 fn run_args(args: Vec<std::ffi::OsString>, harness: Option<String>) -> Result<()> {
+    run_compiler(args, harness, None)
+}
+
+fn run_compiler(
+    args: Vec<std::ffi::OsString>,
+    harness: Option<String>,
+    buffers: Option<&std::collections::BTreeMap<std::path::PathBuf, String>>,
+) -> Result<()> {
     #[cfg(portable_sdk)]
     let (args, options) = targets::Options::parse(args)?;
     #[cfg(portable_sdk)]
@@ -606,7 +627,7 @@ fn run_args(args: Vec<std::ffi::OsString>, harness: Option<String>) -> Result<()
         #[cfg(not(portable_sdk))]
         launch::help();
         println!("\nWatch and share\n  rustv watch [check | build | test | run] [PROJECT] [--lib] [--interval MS]\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]");
-        println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path]");
+        println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path]");
         println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--bench [--iterations N]]\n  rustv check [--lib] [PROJECT]\n  rustv build [-O] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
     }
@@ -628,6 +649,7 @@ fn run_args(args: Vec<std::ffi::OsString>, harness: Option<String>) -> Result<()
     }
     #[cfg(not(target_arch = "wasm32"))]
     match args.first().and_then(|s| s.to_str()) {
+        Some("lsp") => return lsp::run(&args[1..]),
         Some("doctor") => return sdk::doctor(&args[1..]),
         Some("docs") => return sdk::docs(&args[1..]),
         Some("update") => return update::run(&args[1..]),
@@ -718,7 +740,8 @@ fn run_args(args: Vec<std::ffi::OsString>, harness: Option<String>) -> Result<()
         None
     };
     let application = checking || args.first().is_some_and(|arg| arg == "build");
-    let (mut optimize, mut sdk_only) = (false, false);
+    // Editor snapshots never execute a project's Cargo scripts.
+    let (mut optimize, mut sdk_only) = (false, buffers.is_some());
     if args.first().is_some_and(|arg| arg == "build") {
         while let Some(flag) = args.get(1).and_then(|arg| arg.to_str()) {
             match flag {
@@ -793,6 +816,10 @@ fn run_args(args: Vec<std::ffi::OsString>, harness: Option<String>) -> Result<()
         // Portable builds check the resolved output in each target directory.
         if !cfg!(portable_sdk) || !application {
             check_output(file, output)?;
+        }
+        if let Some(buffers) = buffers {
+            return buffers.get(file).map(|s| (file, s.clone()))
+                .ok_or_else(|| format!("missing editor buffer for {}", file.display()));
         }
         read_source(file, application).map(|source| (file, source))
     }).collect::<Result<_>>()?;
@@ -1206,8 +1233,21 @@ mod scanner {
 
     include!(env!("RUSTV_TYPES_RS"));
 
-    async fn rv_identifier_token(word: String) -> bool {
-        word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+    include!(env!("RUSTV_SYNTAX_RS"));
+
+    async fn rv_token_first_byte(word: String) -> u64 {
+        word.as_bytes().first().map_or(256, |b| u64::from(*b))
+    }
+
+    pub fn statement(words: Arc<Vec<String>>, pos: usize, in_loop: bool) -> (rv_Statement, usize) {
+        let parsed = block_on(rv_parse_statement(RvList(words), pos as u64, in_loop));
+        (parsed.p_form, parsed.p_next as usize)
+    }
+
+    pub fn primary(words: Arc<Vec<String>>, pos: usize, bound: bool, external: bool,
+                   synchronous: bool) -> (rv_Primary, usize) {
+        let parsed = block_on(rv_parse_primary(RvList(words), pos as u64, bound, external, synchronous));
+        (parsed.p_form, parsed.p_next as usize)
     }
 
     pub fn parse_type(
@@ -1231,6 +1271,13 @@ mod scanner {
         } else {
             Err(parsed.p_error)
         };
+        (parsed.p_next as usize, result)
+    }
+
+    pub fn parse_bounds(words: Arc<Vec<String>>, pos: usize, parameter: &str, freestanding: bool)
+        -> (usize, super::Result<String>) {
+        let parsed = block_on(rv_parse_bounds(RvList(words), pos as u64, parameter.to_owned(), freestanding));
+        let result = if parsed.p_error.is_empty() { Ok(parsed.p_code) } else { Err(parsed.p_error) };
         (parsed.p_next as usize, result)
     }
 

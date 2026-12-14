@@ -225,4 +225,4 @@ fn main() -> result<unit> {
 
 ### `encoding.open_aes256_gcm`
 
-Authenticate and decrypt AES-256-GCM ciphertext using a 32-byte key and 12-byte nonce. Supply the original associated data separately. Invalid lengths or a failed tag check return an error without plaintext.
+Authenticate and decrypt AES-256-GCM ciphertext using a 32-byte key and 12-byte nonce. Supply the original associated data separately. Invalid lengths or a failed tag check return an error without plaintext. To create a compatible message, use [`crypto.seal`](crypto.md#seal-a-message).

@@ -33,6 +33,11 @@ music = { path = "../music" }
 
 Paths start at the manifest directory. Listing `sources` switches off sibling discovery. The entry is always included, even with `sources = []`. A dependency points to a local library directory or a single `.rv` file. RustV follows nested dependencies, shares duplicate sources, and reports cycles and conflicting paths. It does not download packages or run build scripts to discover source files. The separate [Cargo migration workflow](native-projects.md) uses `[workspace]` and `rustv project`.
 
+Keep names from different libraries separate with [local modules](language.md#local-modules).
+A dependency key selects files. Import the name declared in those files with
+`use local`. For example, when the music library declares `module notes;`,
+write `use local notes as tune;` to call `tune.play()`.
+
 ### Format a package
 
 Run `rustv fmt` to update the package's source files, sibling `*_test.rv` or `*.test.rv` files, and direct `.rv` files under `tests/`. Local dependencies keep their own formatting. You can also pass one or more source paths.
@@ -69,6 +74,16 @@ Run `rustv test --bench --iterations 1000` for an optimized build. RustV measure
 Run `rustv watch` to check the project and repeat after a change. Use `rustv watch --lib` for libraries. Choose `rustv watch build`, `rustv watch test` or `rustv watch run` to repeat another command. The watcher waits for each command to finish and picks up edits made while that command was running.
 
 The watcher follows source files, local dependencies, manifests, new sibling files and paths named by `embed_text` and `embed_bytes`. Watching tests also includes test files and literal fixture names. The default interval is 300 ms. Set `--interval` in milliseconds or use `--once` to run one pass and return the command status. Stop watching with Ctrl+C. For game development use [the live browser preview](lantern-web.md#preview-a-game-while-you-edit).
+
+### Editor support
+
+Start `rustv lsp --stdio` from an editor that supports the Language Server Protocol. Associate `.rv` files with the `rustv` language. The compiler reads local file URIs and UTF-16 positions. Open a project containing `main.rv`, `lib.rv` or `RustV.toml` to navigate between files. Standalone files work too.
+
+Type a dot after an imported name to see module members. Hover over a call for its signature and documentation. The SDK's offline manual supplies standard-library and Lantern completions and shows which calls work in the playground. Run `make docs` in a source checkout, or set `RUSTV_DOCS` to the directory containing the matching manual's `index.html`.
+
+Use **Go to Definition**, **Find All References** and the outline to explore functions, variables and local modules. The server checks unsaved buffers together, reports source errors and offers quick fixes for suggested spellings and missing standard imports. **Format Document** returns the same edits as `rustv fmt`.
+
+Background checks never run the application or an external Cargo build. Run `rustv check` explicitly for projects using `use rust`. In VS Code, **RustV Language Tools** starts the server in trusted workspaces. Set `rustv.server.path` to the absolute path of a development compiler if it isn't on PATH. Set `rustv.server.enabled` to false for highlighting alone.
 
 ## Application builds
 
@@ -155,9 +170,13 @@ For a local web viewer, import [loopback HTTP](local-http.md) with `use sdk loca
 
 The Rust seed emits the scanner, record-layout parser and renderer, binary-expression parser, type parser and function signature parser from `compiler/*.rv`. Stage one runs those components when compiling applications. RustV's binary-expression parser implements precedence and left associativity, including short-circuit expressions. The RustV type parser resolves built-ins, nested collection and result types, and qualified standard, Lantern and Rust crate types to their Rust representations. It reads the shared token list and returns the next token position so malformed types retain their source location.
 
-The [signature parser](../compiler/types.rv) discovers callback arguments across source files before reading bodies. It records the type and position of each parameter and checks the return type. A partial signature keeps the name positions so an earlier duplicate wins over a later syntax error. The Rust driver still handles primary expressions, statements, scope checks, file I/O and backend invocation. Rust checks the resulting program's types.
+The [signature parser](../compiler/types.rv) discovers callback arguments across source files before reading bodies. It records the type and position of each parameter and checks the return type. A partial signature keeps the name positions so an earlier duplicate wins over a later syntax error.
 
-`make check-bootstrap` builds a second compiler using the regenerated components, compares their second- and third-stage output byte for byte, compares type spellings, [function signatures](../tests/signatures.py) and diagnostic positions across all three compilers, and executes word count through the second compiler. Full self-hosting requires moving the remaining parser, semantic checks, emitter and driver into RustV. Keep the Rust seed as a reproducible starting point and run the same language and diagnostic fixtures at each migration.
+The [syntax parser](../compiler/syntax.rv) identifies statements, recognizes assignments through nested indices and parses binding and return forms. It reads primary expressions such as literals, prefix operations and constructors. Each result carries the first unread token, including on errors. The driver can then enter a nested scope or read a function's arguments. The seed uses a [Rust implementation](../bootstrap/syntax_seed.rs) of the same interface. Rust still handles name resolution, nested control flow, scope checks, backend invocation and native type checks.
+
+Run `make bootstrap-report` for a per-component comparison. The command regenerates each component with all three compilers and fails if the output differs. It writes `build/bootstrap-progress.json` with source and output SHA-256 hashes, counts of declared functions, source lines excluding comments and blanks, and generated byte counts. These measurements describe the compiler components written in RustV. Full self-hosting also requires the remaining parser, semantic checks, emitter and driver.
+
+`make check-bootstrap` runs this comparison, checks type spellings, [function signatures](../tests/signatures.py) and diagnostic positions across all three compilers, and executes word count through the second compiler. Keep the Rust seed as a reproducible starting point and run the same language and diagnostic fixtures at each migration.
 
 ### Where diagnostics come from
 

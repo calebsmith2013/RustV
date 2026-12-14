@@ -22,12 +22,12 @@
     },
     {
       "name": "meta.import.rustv",
-      "begin": "\\buse\\b",
+      "begin": "\\b(?:use|module)\\b",
       "beginCaptures": { "0": { "name": "keyword.control.import.rustv" } },
       "end": ";",
       "patterns": [
         { "include": "#comment" },
-        { "name": "keyword.control.import.rustv", "match": "\\b(?:std|rust|sdk|as)\\b" },
+        { "name": "keyword.control.import.rustv", "match": "\\b(?:local|std|rust|sdk|as)\\b" },
         { "name": "entity.name.namespace.rustv", "match": "[A-Za-z_][A-Za-z0-9_]*" }
       ]
     },
@@ -53,7 +53,7 @@
       }
     },
     { "name": "storage.type.rustv", "match": "\\b(?:fn|struct|let|const)\\b" },
-    { "name": "storage.modifier.rustv", "match": "\\b(?:mut|copy|sparse(?=\\s+struct)|json(?=\\s+(?:sparse\\s+)?struct))\\b" },
+    { "name": "storage.modifier.rustv", "match": "\\b(?:pub|mut|copy|eq|sparse(?=\\s+struct)|json(?=\\s+(?:sparse\\s+)?struct))\\b" },
     { "name": "keyword.control.rustv", "match": "\\b(?:if|else|while|for|in|match|break|continue|return|spawn)\\b" },
     { "name": "constant.language.boolean.rustv", "match": "\\b(?:true|false)\\b" },
     { "name": "support.type.rustv", "match": "\\b(?:unit|bool|int|i64|f32|f64|text|bytes|path|image|model|Mount|Space|list|map|set|map_key_view|map_value_view|option|result)\\b" },

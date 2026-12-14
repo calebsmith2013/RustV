@@ -1,6 +1,6 @@
 # Coordinate concurrent work
 
-Use a channel for text messages, a group to receive job results, and shared handles for small pieces of state. Choose [sequential transforms](seq.md) for callbacks whose order matters.
+Use a bounded channel for messages, a group for job results and a shared token to stop waiting. Choose [sequential transforms](seq.md) for callbacks whose order matters.
 
 ## Exchange a bounded message
 
@@ -25,7 +25,7 @@ Create a bounded text queue and return its `sender` and `receiver` handles. Zero
 
 ### `task.send`
 
-Enqueue a text message, waiting for space when a bounded channel is full. The result is an error if the receiver is gone.
+Enqueue a message of the channel's type, waiting for space when the queue is full. Sending to a closed channel returns an error.
 
 ### `task.receive`
 
@@ -34,6 +34,107 @@ Wait for the next queued message. After all senders have gone and the queue is e
 ### `task.receive_timeout`
 
 Wait for a message for at most the requested milliseconds. Timeout and a closed, drained queue both yield `none()`. A later receive can still read future messages.
+
+## Listen to several queues
+
+Give the queue a message type. Here a scoreboard listens to two teams. `task.select` returns the original zero-based input index and the message together. Closing one input still lets the other team score.
+
+```rustv
+use std task;
+
+struct Goal(text player, int points);
+
+fn main() -> result<unit> {
+    let home: task.Channel<Goal> = task.channel_of(4)?;
+    let away: task.Channel<Goal> = task.channel_of(4)?;
+    let teams = ["Comets", "Owls"];
+    let feeds = [home.receiver, away.receiver];
+    if let some(warmup) = task.try_receive(home.receiver)? { print(warmup.player); }
+    task.close(home.receiver);
+    if !task.try_send(away.sender, Goal("Amal", 3))? { return err("Scoreboard busy"); }
+    task.close(away.receiver);
+    while let some(hit) = task.select(feeds) {
+        let goal = hit.value;
+        print(f"{teams[hit.index]} score {goal.points} through {goal.player}");
+    }
+    if let some(late) = task.select_timeout(feeds, 20) { print(late.value.player); }
+    return ok(());
+}
+```
+
+### `task.channel_of`
+
+Make a bounded `task.Channel<T>` with a `task.Sender<T>` and a `task.Receiver<T>`. Infer `T` from an annotation or from a later send. Omitting the type argument on a channel handle still means `text`.
+
+### `task.try_send`
+
+Try to enqueue immediately. Returns `ok(true)` on success, `ok(false)` if full or an error if closed.
+
+### `task.try_receive`
+
+Take the next message immediately. Returns `ok(none())` if empty or another reader is busy, and an error if the queue is closed and drained.
+
+### `task.close`
+
+Stop accepting new messages and wake waiting readers and writers. Existing messages can still be read. Closing a receiver twice is safe.
+
+### `task.select`
+
+Wait for one message from a list of same-type receivers. A `task.Selected<T>` holds `index` and `value`. Ties have no specified order. Only the selected message is consumed. An empty list or a list of closed, drained queues returns `none()`.
+
+### `task.select_timeout`
+
+Wait up to the given number of milliseconds. An expired wait returns `none()` and leaves pending messages available for the next call.
+
+## Stop waiting together
+
+Pass a token to each task that shares a lifetime. Cancellation is cooperative. It wakes operations using that token, including callers that started waiting earlier, and leaves the queues usable.
+
+```rustv
+use std task;
+
+fn main() -> result<unit> {
+    let inbox = task.channel(1)?;
+    let stop = task.cancellation();
+    if !task.send_until(inbox.sender, "next round", stop)? { return err("Stopped early"); }
+    task.cancel(stop);
+    task.wait_cancelled(stop);
+    if task.is_cancelled(stop) && task.receive_until(inbox.receiver, stop) == none() {
+        print("Round over");
+    }
+    let restart = task.cancellation();
+    if let some(hit) = task.select_until([inbox.receiver], restart) { print(hit.value); }
+    return ok(());
+}
+```
+
+### `task.cancellation`
+
+Create a fresh `task.Cancellation` token. Copies share a single one-way signal.
+
+### `task.cancel`
+
+Signal every waiter. Returns `true` for the first cancellation and `false` for subsequent calls.
+
+### `task.is_cancelled`
+
+Check whether the token has been cancelled without waiting.
+
+### `task.wait_cancelled`
+
+Wait for cancellation or return immediately if it already happened.
+
+### `task.send_until`
+
+Wait for room to send a value or for cancellation. A successful send returns `ok(true)`. Cancellation returns `ok(false)` without enqueuing. A closed channel returns an error.
+
+### `task.receive_until`
+
+Wait for a message or for cancellation. A previously cancelled token takes priority over buffered messages. Cancellation and a closed, drained channel both return `none()`.
+
+### `task.select_until`
+
+Wait for one of several receivers or for cancellation. Cancelling the wait returns `none()` without consuming a message.
 
 ## Choose input order or completion order
 

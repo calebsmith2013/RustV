@@ -1,0 +1,40 @@
+fn keep(option<text> item) -> text {
+    let some("teal" as tone) as whole = item else {
+        return "other";
+    };
+    return tone + "-" + option_unwrap_or(whole, "none");
+}
+
+fn main() {
+    print(keep(some("teal")));
+    print(keep(some("navy")));
+    let picks = [2, 5, 8];
+    match picks {
+        [1..=3 as value, ..] as all | [_, 4..=6 as value, ..] as all if value > 3 {
+            print(f"{value} from {list_len(all)}");
+        }
+        _ {
+            print("miss");
+        }
+    }
+    if let some(0..=7 as count) as part = some(6) && count < 7 {
+        print(f"{count} = {option_unwrap_or(part, 0)}");
+    }
+    let [_, ..tail] as board = picks else {
+        return;
+    };
+    print(f"{list_len(board)} with {list_len(tail)} left");
+    match "autumn" {
+        "spring" as season {
+            print(season);
+        }
+        _ as other {
+            print(other);
+        }
+    }
+    for let some(1..=3 as number) as turn in [some(3), none(), some(8)] {
+        print(f"{number} in {is_some(turn)}");
+    }
+    let _ as copy_value = "whole";
+    print(copy_value);
+}
