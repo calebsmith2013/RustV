@@ -570,21 +570,41 @@ function sdkBindings(vm, def) {
         const length = wasm.spark_points(origin.get("x"), origin.get("y"), read("seed", "int"),
             read("count", "int"), read("duration"), read("speed"), read("gravity"),
             read("direction"), read("spread"), read("radius"), age);
+        return unpackParticles(length, false, at);
+    });
+    def("lantern.particles", "lantern.Emitter f32", (effect, seconds, at) => {
+        const read = (field, type = "f32") => requireType(effect.fields.get(field), type, at);
+        const pair = field => {
+            const v = read(field, "lantern.Vec2").fields;
+            return [v.get("x"), v.get("y")];
+        };
+        vm.tick(at, 16);
+        const length = vm.wasm.emitter_points(...pair("origin"), ...pair("area"),
+            ...pair("velocity"), ...pair("scatter"), read("gravity"), read("duration"),
+            read("radius"), read("color", "int"), read("end_color", "int"), read("count", "int"),
+            read("seed", "int"), seconds);
+        return unpackParticles(length, true, at);
+    });
+    function unpackParticles(length, continuous, at) {
         if (length < 0) return err(transferError(length));
-        const count = length / 20;
+        const stride = continuous ? 28 : 20;
+        const count = length / stride, {wasm} = vm;
         vm.tick(at, count * 16);
-        vm.allocate(at, count * 384);
+        vm.allocate(at, count * (continuous ? 448 : 384));
         if (!count) return ok([]);
         const data = new DataView(wasm.memory.buffer, wasm.sdk_response(), length);
         const vector = i => new RecordValue("lantern.Vec2",
             [["x", data.getFloat32(i, true)], ["y", data.getFloat32(i + 4, true)]]);
         const points = [];
-        for (let i = 0; i < length; i += 20) {
-            points.push(new RecordValue("lantern.Spark", [["position", vector(i)],
-                ["tail", vector(i + 8)], ["radius", data.getFloat32(i + 16, true)]]));
+        for (let i = 0; i < length; i += stride) {
+            const fields = [["position", vector(i)], ["tail", vector(i + 8)],
+                ["radius", data.getFloat32(i + 16, true)]];
+            if (continuous) fields.push(["color", BigInt(data.getUint32(i + 20, true))],
+                ["phase", data.getFloat32(i + 24, true)]);
+            points.push(new RecordValue(continuous ? "lantern.Particle" : "lantern.Spark", fields));
         }
         return ok(points);
-    });
+    }
     function paintSpans(frame, length, color, at) {
         const wasm = vm.wasm, ptr = wasm.sdk_response();
         if (length < 0) {

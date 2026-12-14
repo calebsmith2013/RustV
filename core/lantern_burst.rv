@@ -10,3 +10,15 @@ copy struct Spark(Vec2 position, Vec2 tail, f32 radius);
 fn burst(Vec2 origin, int color, int seed) -> Burst {
     Burst(origin, color, seed, 18, 0.8, 90.0, 100.0, -math.pi() * 0.5, math.pi() * 2.0, 2.5)
 }
+
+// A steady stream. Each particle gets a new trajectory at the end of its
+// lifetime. Sampling is a pure function of the settings and the clock.
+copy struct Emitter(Vec2 origin, Vec2 area, Vec2 velocity, Vec2 scatter,
+                    f32 gravity, f32 duration, f32 radius,
+                    int color, int end_color, int count, int seed);
+copy struct Particle(Vec2 position, Vec2 tail, f32 radius, int color, f32 phase);
+
+fn emitter(Vec2 origin, int color, int seed) -> Emitter {
+    Emitter(origin, Vec2(6.0, 0.0), Vec2(0.0, -36.0), Vec2(15.0, 9.0),
+            24.0, 1.5, 2.0, color, color, 24, seed)
+}

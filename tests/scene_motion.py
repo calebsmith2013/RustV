@@ -52,4 +52,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="RustV motion ") as directory:
         work = Path(directory)
         program(work, ROOT / "tests/scene_motion.rv", "scene transitions and continuous motion\n")
+        program(work, ROOT / "tests/sparks.rv", "")
         compare(work)

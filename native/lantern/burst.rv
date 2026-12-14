@@ -9,3 +9,11 @@ fn draw_burst(lantern.Frame page, lantern.Burst effect, f32 age) -> result<unit>
     }
     ok(())
 }
+
+fn draw_emitter(lantern.Frame page, lantern.Emitter effect, f32 seconds) -> result<unit> {
+    for p in lantern.particles(effect, seconds)? {
+        lantern.line(page, p.tail.x, p.tail.y, p.position.x, p.position.y, p.color)?;
+        lantern.circle(page, p.position.x, p.position.y, p.radius, p.color)?;
+    }
+    ok(())
+}

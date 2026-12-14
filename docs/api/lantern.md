@@ -182,6 +182,124 @@ follows the same path when you rewind. The list is empty outside the
 effect's lifetime. The origin and sampled positions must stay within
 ±16384 pixels on each axis.
 
+## Float embers over a campfire
+
+A burst ends when the last spark goes out. For a fire that keeps going,
+use an emitter. Drag left or right to change the wind. Change `end_color`
+to `0x7799ff` to see where the oldest embers go.
+
+```rustv playground
+use lantern as art;
+use std math;
+
+fn main() -> result<unit> {
+    art.sketch("Night watch", 192, 108, |page, e| {
+        art.backdrop(page, 0x0b1534, 0x74456a)?;
+        for i in 0..36 {
+            let x = math.from_int((i * 71 + 9) % 192);
+            let y = math.from_int((i * 17 + 4) % 56);
+            art.set(page, x, y, 0xcfcbe3)?;
+        }
+        for i in 0..12 {
+            let x = math.from_int(i * 18);
+            art.circle(page, x, 89.0, 20.0 + math.from_int(i * 7 % 19), 0x1d1a38)?;
+        }
+        art.rect(page, 0.0, 84.0, 192, 24, 0x100e24)?;
+        for x in [55.0, 63.0, 130.0, 143.0] {
+            art.circle(page, x, 97.0, 2.5, 0x53436c)?;
+        }
+        art.rounded_rect(page, 69.0, 85.0, 51, 9, 4, 0x672c3c)?;
+        art.rounded_rect(page, 76.0, 90.0, 48, 10, 5, 0x381e31)?;
+        art.line(page, 82.0, 92.0, 114.0, 92.0, 0x98423b)?;
+        for p in [art.Vec2(73.0, 89.0), art.Vec2(119.0, 95.0)] {
+            art.circle(page, p.x, p.y, 4.5, 0xd57f52)?;
+            art.circle(page, p.x, p.y, 2.5, 0x693030)?;
+        }
+        let fire = art.Vec2(96.0, 83.0);
+        let wind = if e.left { (art.pointer(e).x - fire.x) * 0.4 } else { 7.0 };
+        let base = art.emitter(fire, 0xffed85, 215);
+        let embers = art.Emitter::{ area: art.Vec2(22.0, 2.0), end_color: 0xb44042,
+            velocity: art.Vec2(wind, -54.0), count: 44, radius: 1.5, ..base };
+        let flame = art.Emitter::{ area: art.Vec2(28.0, 5.0), duration: 0.6,
+            radius: 5.0, count: 60, end_color: 0xed4c28, ..base };
+        art.draw_emitter(page, embers, e.elapsed)?;
+        art.draw_emitter(page, flame, e.elapsed)?;
+        art.glow(page, [art.Light(fire, 53.0, 0xfa5211, 0.74)])
+    })
+}
+```
+
+### `lantern.emitter`
+
+Start a stream at a point with an RGB color and seed. The default
+24 particles rise from a six-pixel strip, slow under gravity and shrink
+over 1.5 seconds. Edit a copy to change their motion, number or colors.
+
+### `lantern.draw_emitter`
+
+Draw the stream at a time in seconds. Each trail starts at the particle's
+position up to 35 milliseconds earlier. A negative time draws nothing.
+An invalid setting or sampled position returns an error before drawing.
+Moving the origin moves the whole stream. Use the same seed between
+frames so each particle follows its path.
+
+## Sample a continuous stream
+
+Use `particles` for custom drawing, such as a sprite at the head of each
+trail. This example samples a falling drop, rewinds it and watches its
+replacement appear. When the list is empty, use a stationary marker.
+
+```rustv playground
+use lantern as art;
+
+fn main() -> result<unit> {
+    let start = art.Vec2(10.0, 8.0);
+    let zero = art.Vec2(0.0, 0.0);
+    let rain = art.Emitter(start, zero, zero, zero, 80.0, 1.0, 2.0,
+                           0xfafafa, 0x735aff, 4, 21);
+    let marker = art.Particle(start, start, 1.0, 0xffffff, 0.0);
+    for time in [0.5, 0.0, 0.5, 1.0] {
+        let drops = art.particles(rain, time)?;
+        let p = option_unwrap_or(list_first(drops), marker);
+        print(f"phase {p.phase:.1} at y={p.position.y:.1}");
+    }
+    ok(())
+}
+```
+
+```text
+phase 0.5 at y=18.0
+phase 0.0 at y=8.0
+phase 0.5 at y=18.0
+phase 0.0 at y=8.0
+```
+
+### `lantern.Emitter`
+
+Construct [the settings](../api-types.md#lanternemitter) in field order.
+`area` gives the width and height of a rectangle centered on `origin`.
+A zero size emits from a point. Each axis of `scatter` controls the maximum
+change to that axis of `velocity` in either direction. Use nonnegative
+dimensions and scatter, a positive lifetime in seconds, a radius in
+(0, 64] pixels, two 24-bit RGB colors and 0 to 256 particles. All numeric
+fields must be finite.
+
+### `lantern.Particle`
+
+Construct [a sample](../api-types.md#lanternparticle) with a position,
+trail endpoint, radius, current RGB color and phase. Phase starts at
+zero and approaches one as the particle shrinks and changes color.
+
+### `lantern.particles`
+
+Sample the whole stream without a window, including in a synchronous
+host. At time zero the particles already have evenly spaced ages.
+Each slot receives a new starting position and velocity when its phase
+wraps. Revisit a time to get the same list in the same order. A negative
+time returns an empty list. Use a finite time spanning fewer than 2⁶⁴
+lifetimes. The origin, heads and tails must stay within ±16384 pixels
+on each axis.
+
 ## Draw a pixel and keep a copy
 
 Paint a gold pixel at the top left of an offscreen frame. Save a snapshot, dim the frame halfway toward black, then clear it to transparent. The last two hexadecimal digits show the alpha channel. An opaque pixel ends in `FF`.

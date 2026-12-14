@@ -59,6 +59,14 @@ light by setting its center to the player's position. Draw the world, apply
 Draw the score and menus last. These CPU effects share a RustV implementation
 across the native window, playground and compiled web player.
 
+## Add particles
+
+Use [a burst](api/lantern.md#draw-a-burst-of-light) for a single impact.
+Use [an emitter](api/lantern.md#float-embers-over-a-campfire) for steady
+rain, smoke or sparks. Pass elapsed seconds and a seed to replay a moment
+exactly. [Sample the stream](api/lantern.md#sample-a-continuous-stream)
+to paint each particle with your own sprite.
+
 ## Save a drawing as a PNG
 
 [Weave a tile](index.html#play/loom), choose **Download** and save the source as `main.rv`. The Lantern SDK can render it without a window, sound device or game loop.

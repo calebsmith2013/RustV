@@ -51,6 +51,8 @@ assert manual["apiFields"]["lantern.Input"]["elapsed"] == "f32"
 for key in ["focused", "focus_lost", "focus_gained"]:
     assert manual["apiFields"]["lantern.Input"][key] == "bool"
 assert manual["apiFields"]["lantern.Burst"]["origin"] == "lantern.Vec2"
+assert manual["apiFields"]["lantern.Emitter"]["scatter"] == "lantern.Vec2"
+assert manual["apiFields"]["lantern.Particle"]["phase"] == "f32"
 assert manual["apiFields"]["lantern.Window"]["text_input"] == "bool"
 assert manual["apiFields"]["collections.Deque"]["left"] == "list<T>"
 assert api["collections.dequeue"]["returns"] == "option<collections.Job<T>>"

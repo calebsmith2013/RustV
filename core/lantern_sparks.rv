@@ -39,3 +39,58 @@ fn sparks(Burst effect, f32 age) -> result<list<Spark>> {
     }
     ok(points)
 }
+
+fn particles(Emitter effect, f32 seconds) -> result<list<Particle>> {
+    if effect.count > 256 { return err("an emitter supports up to 256 particles"); }
+    if effect.color > 0xffffff || effect.end_color > 0xffffff {
+        return err("emitter colors must be 24-bit RGB");
+    }
+    if !(math.finite(seconds) && math.finite(effect.duration) && effect.duration > 0.0 &&
+         effect.radius > 0.0 && effect.radius <= 64.0) {
+        return err("an emitter needs a finite time, positive finite duration and radius in (0, 64]");
+    }
+    if !(math.abs(effect.origin.x) <= 16384.0 && math.abs(effect.origin.y) <= 16384.0 &&
+         math.finite(effect.area.x) && math.finite(effect.area.y) && effect.area.x >= 0.0 && effect.area.y >= 0.0 &&
+         math.finite(effect.velocity.x) && math.finite(effect.velocity.y) && math.finite(effect.gravity) &&
+         math.finite(effect.scatter.x) && math.finite(effect.scatter.y) && effect.scatter.x >= 0.0 && effect.scatter.y >= 0.0) {
+        return err("invalid emitter origin, area, velocity, scatter or gravity");
+    }
+    let mut points = list<Particle>();
+    if seconds < 0.0 || effect.count == 0 { return ok(points); }
+
+    // Split the whole cycles off first so the stagger remains visible
+    // even on a long-running clock. Reserve eight seed bits for the slot.
+    let cycles = math.widen(seconds) / math.widen(effect.duration);
+    let some(whole) = math.floor_int(cycles) else { return err("emitter time is too large"); };
+    let offset = cycles - math.real(whole);
+    for i in 0..effect.count {
+        let progress = offset + math.real(i) / math.real(effect.count);
+        let wrapped = progress >= 1.0f64;
+        let cycle = if wrapped { math.wrapping_add(whole, 1) } else { whole };
+        let fraction = if wrapped { progress - 1.0f64 } else { progress };
+        let phase = math.min(math.narrow(fraction), math.from_bits(0x3f7fffff));
+        let seed = random.int_at(effect.seed, math.wrapping_mul(cycle, 256) + i);
+        let x = effect.origin.x + effect.area.x * (random.unit_at(seed, 0) - 0.5);
+        let y = effect.origin.y + effect.area.y * (random.unit_at(seed, 1) - 0.5);
+        let vx = effect.velocity.x + effect.scatter.x * (2.0 * random.unit_at(seed, 2) - 1.0);
+        let vy = effect.velocity.y + effect.scatter.y * (2.0 * random.unit_at(seed, 3) - 1.0);
+        let age = phase * effect.duration;
+        let previous = math.max(0.0, age - 0.035);
+        let head = Vec2(x + vx * age, y + vy * age + 0.5 * effect.gravity * age * age);
+        let tail = Vec2(x + vx * previous, y + vy * previous + 0.5 * effect.gravity * previous * previous);
+        if !(math.abs(head.x) <= 16384.0 && math.abs(head.y) <= 16384.0 &&
+             math.abs(tail.x) <= 16384.0 && math.abs(tail.y) <= 16384.0) {
+            return err("emitter coordinates must stay within ±16384 pixels");
+        }
+        let weight = math.saturating_int(phase * 256.0 + 0.5);
+        let mut color = 0;
+        for shift in [0, 8, 16] {
+            let a = (effect.color >> shift) & 255;
+            let b = (effect.end_color >> shift) & 255;
+            let channel = (a * (256 - weight) + b * weight + 128) >> 8;
+            color = color | (channel << shift);
+        }
+        push(points, Particle(head, tail, effect.radius * (1.0 - phase * phase), color, phase));
+    }
+    ok(points)
+}

@@ -4,6 +4,7 @@
 
 ### Added
 
+- [Add a continuous stream of particles](docs/api/lantern.md#float-embers-over-a-campfire) with Lantern emitters. Change the wind, spawn area and colors, or sample any time again to draw your own trails in a replay.
 - [Light a scene](docs/api/lantern.md#light-a-night-garden) with up to 64 colored point lights per pass. Lantern supports ambient lighting, additive glow, saturation, vignettes and scanlines in native games and both browser players.
 - [Recolor a sprite](docs/api/lantern.md#recolor-a-sprite-with-a-fragment-shader) with `lantern.shade`. A RustV fragment callback receives the coordinates and original RGBA value of each pixel and returns a new color.
 - [Customize movement and gamepad triggers](docs/api/lantern.md#adapt-movement-to-a-player) in Lantern. Sunskip keeps touch and controller buttons when you change the jump key and adjusts the prompt to fit longer names.

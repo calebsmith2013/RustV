@@ -42,6 +42,22 @@ runtime. Grid routing is also available to synchronous hosts.
 Run `build/rustv1 run tests/lantern_pattern.rv` and `tests/docs.py` for
 ordering, alpha, captured images and the browser comparison.
 
+## Particle effects
+
+`core/lantern_burst.rv` defines both the one-shot burst and the steady
+emitter. The shared RustV samplers in `core/lantern_sparks.rv` use the
+seed and elapsed seconds. A stream staggers the slots over one lifetime
+and selects a fresh path on each wrap. Keep this calculation independent
+of frame rate, previous calls and rendering. The worker uses the compiled
+samplers in `build/lantern_art.rs` and packs each trajectory into 20 bytes.
+A continuous particle adds an RGB word and an f32 phase. See
+`playground/bridge.rs` and `playground/sdk.js` for both ends of the format.
+
+After rebuilding all three compilers, run `python3 tests/scene_motion.py`
+for `tests/sparks.rv` on native and synchronous hosts. The browser checks
+also run it. `tests/lighting.rv` checks that invalid later particles leave
+the whole frame alone and compares a lit scene across all three players.
+
 ## Lighting
 
 `core/light_pass.rv` compiles with `emit-sync --slices` to `build/light_pass.rs`.

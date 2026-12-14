@@ -452,9 +452,15 @@ pub extern "C" fn outline_spans(width: u32, height: u32) -> i32 {
     })
 }
 
-// Sample all particles in a single call to the compiled RustV routine.
-// The wire format is five little-endian floats per spark, independent
-// of record layout or alignment. No handles survive to the next frame.
+// Both samplers return five little-endian floats per path. Continuous
+// emitters append an RGB word and the time within the particle's life.
+// The wire format is independent of Rust record layout or alignment.
+fn write_path(out: &mut Vec<u8>, pos: crate::art::rv_Vec2, tail: crate::art::rv_Vec2, radius: f32) {
+    for value in [pos.p_x, pos.p_y, tail.p_x, tail.p_y, radius] {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn spark_points(
     x: f32,
@@ -489,10 +495,56 @@ pub extern "C" fn spark_points(
         out.clear();
         out.reserve(points.len() * 20);
         for point in points.as_slice() {
-            let (pos, tail) = (point.p_position, point.p_tail);
-            for value in [pos.p_x, pos.p_y, tail.p_x, tail.p_y, point.p_radius] {
-                out.extend_from_slice(&value.to_le_bytes());
-            }
+            write_path(out, point.p_position, point.p_tail, point.p_radius);
+        }
+        out.len() as i32
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn emitter_points(
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    vx: f32,
+    vy: f32,
+    sx: f32,
+    sy: f32,
+    gravity: f32,
+    duration: f32,
+    radius: f32,
+    color: u64,
+    end_color: u64,
+    count: u64,
+    seed: u64,
+    seconds: f32,
+) -> i32 {
+    let vector = |p_x, p_y| crate::art::rv_Vec2 { p_x, p_y };
+    let effect = crate::art::rv_Emitter {
+        p_origin: vector(x, y),
+        p_area: vector(width, height),
+        p_velocity: vector(vx, vy),
+        p_scatter: vector(sx, sy),
+        p_gravity: gravity,
+        p_duration: duration,
+        p_radius: radius,
+        p_color: color,
+        p_end_color: end_color,
+        p_count: count,
+        p_seed: seed,
+    };
+    let points = match ready(crate::art::rv_particles(effect, seconds)) {
+        Ok(points) => points,
+        Err(reason) => return -(write_response(&reason) as i32),
+    };
+    RESPONSE.with_borrow_mut(|out| {
+        out.clear();
+        out.reserve(points.len() * 28);
+        for point in points.as_slice() {
+            write_path(out, point.p_position, point.p_tail, point.p_radius);
+            out.extend_from_slice(&(point.p_color as u32).to_le_bytes());
+            out.extend_from_slice(&point.p_phase.to_le_bytes());
         }
         out.len() as i32
     })

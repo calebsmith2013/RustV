@@ -63,6 +63,13 @@ fn main() -> result<unit> {
     art.stamp(other, art.sprite(cut), 8.0, 16.0, 2)?;
     art.illuminate(other, 0x102040, [cold, warm])?;
     if image_bytes(art.snapshot(other)?) != first { return err("light order"); }
+    let mist = art.emitter(art.Vec2(38.0, 42.0), 0xfed580, 937);
+    let bright = art.Emitter::{ end_color: 0x56327b, count: 17, ..mist };
+    let far = art.Emitter::{ gravity: 1000000.0, ..bright };
+    if is_ok(art.draw_emitter(page, far, 0.0)) || image_bytes(art.snapshot(page)?) != first {
+        return err("partial emitter");
+    }
+    art.draw_emitter(page, bright, 4.25)?;
     art.glow(page, [art.Light(art.Vec2(47.0, 18.0), 9.0, 0xff99bb, 0.7)])?;
     art.grade(page, 1.1, 0.7, 0.2)?;
     print("lighting");

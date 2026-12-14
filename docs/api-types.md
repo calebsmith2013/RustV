@@ -986,6 +986,24 @@ its head, or use the position to place a sprite.
 
 [`lantern.Vec2 position`](#lanternvec2) · [`lantern.Vec2 tail`](#lanternvec2) · `f32 radius`
 
+### `lantern.Emitter`
+
+Settings for a [continuous particle stream](api/lantern.md#float-embers-over-a-campfire).
+The origin is the center of the spawning rectangle. Position, size and radius
+use pixels. Velocity and scatter use pixels per second. Gravity adds vertical
+speed in pixels per second squared. Duration gives one particle's lifetime
+in seconds. Each particle blends from `color` to `end_color` over that time.
+
+[`lantern.Vec2 origin`](#lanternvec2) · [`lantern.Vec2 area`](#lanternvec2) · [`lantern.Vec2 velocity`](#lanternvec2) · [`lantern.Vec2 scatter`](#lanternvec2) · `f32 gravity` · `f32 duration` · `f32 radius` · `int color` · `int end_color` · `int count` · `int seed`
+
+### `lantern.Particle`
+
+One [sample from an emitter](api/lantern.md#sample-a-continuous-stream).
+The head and tail use frame coordinates. The radius is in pixels, the color
+is RGB and phase is the fraction of the current lifetime already elapsed.
+
+[`lantern.Vec2 position`](#lanternvec2) · [`lantern.Vec2 tail`](#lanternvec2) · `f32 radius` · `int color` · `f32 phase`
+
 ### `lantern.Camera2`
 
 A [2D camera](api/lantern.md#keep-a-map-under-the-pointer) maps its world target to an anchor in frame pixels. Zoom sets pixels per world unit. Positive angles rotate the image clockwise in radians.
