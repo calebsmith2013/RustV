@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Compare direct value awaits and recursive call boundaries across stages."""
+"""Compare record construction, value awaits and recursive calls across stages."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -18,6 +18,15 @@ fn main() -> result<unit> {
     let next = apply(first, transform);
     let generic = Pair(first, next);
     let via_callback = make(Row);
+    let empty = Empty();
+    spawn Empty();
+    let wrapper = Pair(Pair(Empty(), empty), Pair(empty, Empty()));
+    let multi = Group(first, Pair(n, via_callback.n));
+    let marked = Pair(mark(7), mark(2));
+    if marked.first != 7 || marked.second != 2 { return err("field order"); }
+    let nested = Boxed(table, Pair(multi, multi));
+    if nested.tail.first.right.second != 8 { return err("nested record"); }
+    if multi.right.first != 42 { return err("generic record"); }
     print(json.encode_record(generic.second)?);
     print(via_callback.label);
     print(int_text(descend(4)));
@@ -40,6 +49,10 @@ use std json;
 use std time;
 json sparse struct Row(text label, int n);
 struct Pair<T>(T first, T second);
+struct Group<T,U>(T left, Pair<U> right);
+struct Empty();
+struct Boxed<T>(map<text,int> table, Pair<T> tail);
+fn mark(int n) -> int { print(int_text(n)); return n; }
 // These names trigger borrowed inspection only for the SDK functions.
 struct list_len(int n);
 struct is_none(int n);
@@ -82,8 +95,14 @@ with tempfile.TemporaryDirectory(prefix="value calls ") as directory:
             module = output.read_text()
             assert expected in (None, module), stage
             expected = module
-            for name in ("rv_Row", "rv_Pair", "rv_list_len", "rv_is_none", "rv_is_some",
-                         "rv_is_ok", "rv_is_err", "rustv_modules::text::rv_trim",
+            for name in ("rv_Row", "rv_Pair", "rv_Empty", "rv_Group", "rv_list_len",
+                         "rv_is_none", "rv_is_some", "rv_is_ok", "rv_is_err"):
+                assert f"({name} {{ " in module, (stage, name)
+                assert f"pub async fn {name}" in module, (stage, name)
+                assert f"Box::pin({name}(" not in module, (stage, name)
+            assert "let child = rv_Empty();" in module
+            assert "(rv_Pair { p_first: (rv_Pair { p_first: " in module
+            for name in ("rustv_modules::text::rv_trim",
                          "rustv_modules::json::rv_encode_record", "rustv_modules::math::rv_real",
                          "rv_int_text", "rv_map_get", "rv_map_len", "rv_option_unwrap_or"):
                 assert f"{name}(" in module and f"Box::pin({name}(" not in module, (stage, name)
@@ -92,7 +111,7 @@ with tempfile.TemporaryDirectory(prefix="value calls ") as directory:
                 assert f"Box::pin({name}(" in module, (stage, name)
         subprocess.run([driver, "build", "--sdk-only", first, second, "-o", binary], check=True)
         assert subprocess.check_output([binary], timeout=10).splitlines() == [
-            b'{"label":"east","n":43}', b'west', b'24', b'42', b'3', b'1', b'210'
+            b'7', b'2', b'{"label":"east","n":43}', b'west', b'24', b'42', b'3', b'1', b'210'
         ]
 
 print("All three stages agree on value calls, callbacks and recursion")

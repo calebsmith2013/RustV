@@ -14,6 +14,37 @@ pub(super) struct Layout {
     pub(super) slots: Vec<CallbackSlot>,
 }
 
+// The seed mirrors compiler/records.rv. A comma inside a generic type
+// never ends a field. Invalid declarations are diagnosed by the parser.
+#[cfg(not(rv_scanner))]
+pub(super) fn record_names(record: &[String]) -> Vec<String> {
+    let mut names = Vec::new();
+    let Some(open) = record.iter().position(|token| token == "(") else { return names };
+    let mut depth = 0;
+    let mut start = open + 1;
+    for (i, token) in record.iter().enumerate().skip(start) {
+        match token.as_str() {
+            "<" => depth += 1,
+            ">" if depth > 0 => depth -= 1,
+            "," | ")" if depth == 0 => {
+                if i > start {
+                    names.push(format!("p_{}", record[i - 1]));
+                }
+                if token == ")" { break; }
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn record_names(record: &[String]) -> Vec<String> {
+    super::scanner::record_fields(record.to_vec()).unwrap_or_default()
+        .into_iter().map(|index| format!("p_{}", record[index])).collect()
+}
+
 pub(super) fn discover(words: &[String], mut register: impl FnMut(String, Layout)) {
     let mut input = words;
     while let [keyword, name, open, tail @ ..] = input {

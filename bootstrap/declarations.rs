@@ -37,7 +37,9 @@ pub(super) struct Declarations {
     // Include functions without callbacks. A user function can shadow a
     // runtime helper and recurse even when its definition follows the call.
     signatures: HashMap<String, Vec<CallbackSlot>>,
-    constructors: BTreeSet<String>,
+    // Field declaration order matters for positional calls. The normal
+    // record parser still checks every type, name and duplicate.
+    constructors: BTreeMap<String, Vec<String>>,
     pending: Vec<(usize, Usage)>,
 }
 
@@ -61,15 +63,17 @@ impl Declarations {
             debug_assert!(shape.slots.iter().all(|slot| slot.position < shape.count));
             self.signatures.insert(name, shape.slots);
         });
-        for pair in words.windows(2) {
-            if pair[0] == "struct" {
-                self.constructors.insert(format!("rv_{}", pair[1]));
-            }
+        for statement in words.split_inclusive(|token| token == ";") {
+            let Some(index) = statement.iter().position(|token| token == "struct") else { continue };
+            let record = &statement[index..];
+            let Some(name) = record.get(1) else { continue };
+            let fields = super::signatures::record_names(record);
+            self.constructors.entry(format!("rv_{name}")).or_insert(fields);
         }
     }
 
-    pub(super) fn is_constructor(&self, target: &str) -> bool {
-        self.constructors.contains(target)
+    pub(super) fn constructor_fields(&self, target: &str) -> Option<&[String]> {
+        self.constructors.get(target).map(Vec::as_slice)
     }
 
     pub(super) fn is_function(&self, target: &str) -> bool {
