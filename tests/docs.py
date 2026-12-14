@@ -151,6 +151,13 @@ for name in ("gzip.compress", "gzip.decompress", "host_metrics.memory", "host_me
     assert bool(item.get("awaitRust")) == (item["module"] != "host_metrics")
     assert item["statement"] == "use sdk " + item["module"] + ";"
     assert not item["browser"] and item["platform"] == "sdk"
+assert api["clock_metrics.linux_discipline"]["returns"] == "option<clock_metrics.Discipline>"
+assert api["clock_metrics.linux_discipline"]["statement"] == "use sdk clock_metrics;"
+assert not api["clock_metrics.linux_discipline"].get("awaitRust")
+assert not api["clock_metrics.linux_discipline"]["browser"]
+assert manual["apiFields"]["clock_metrics.Discipline"] == {
+    "state": "int", "status_flags": "int", "synchronized": "bool",
+}
 assert api["volume_metrics.local"]["awaitRust"]
 assert api["volume_metrics.local"]["statement"] == "use sdk volume_metrics;"
 assert api["volume_metrics.local"]["returns"] == "result<volume_metrics.Listing>"

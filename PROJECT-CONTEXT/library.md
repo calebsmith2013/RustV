@@ -21,6 +21,18 @@ Run `make build/rustv2 && python3 tests/synchronous.py` for Rust 2018,
 portable kit. The latter needs both rebuilt drivers. Installed runtime
 libraries can be reused.
 
+## Linux clock state
+
+The [clock package](../stdlib/packages/clock_metrics/lib.rs) uses one
+zero-initialized `adjtimex` query on Linux GNU and musl. Keep the API
+read-only and preserve `TIME_ERROR` as an observed state. A failed or
+unsupported query returns no value. [The guide](../docs/api/clock_metrics.md)
+explains the limits of this evidence.
+
+With the vendor mirror ready, run `cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p clock_metrics`.
+The status matrix runs on every host. Both portable drivers should
+compile `tests/clock_metrics.rv`. A Linux run exercises the kernel.
+
 ## Processor topology
 
 Use `host_metrics.topology()` for a local machine summary. Each field is optional.

@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk clock_metrics;
+use std env;
+
+fn main() -> int {
+    if let some(sample) = clock_metrics.linux_discipline() {
+        if env.os() != "linux" || sample.state > 5 || sample.status_flags > 0xffffffff {
+            stderr("invalid clock observation");
+            return 1;
+        }
+        let expected = sample.state != 5 && (sample.status_flags & 0x40) == 0;
+        if sample.synchronized != expected {
+            stderr("inconsistent clock assessment");
+            return 1;
+        }
+    }
+    return 0;
+}
