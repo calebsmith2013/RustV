@@ -19,6 +19,13 @@ eq enum History { Empty, Entry(Row) }
 eq struct Change<T>(T before, T after);
 eq enum Action<T> { Idle, Save(Change<T>) }
 
+struct Pending(text label);
+fn has_pending<T>(option<T> val) -> bool { return none() != val; }
+fn check_presence() -> bool {
+    let empty: option<Pending> = none();
+    return empty == none() && has_pending(some(Pending("new"))) && !has_pending(empty);
+}
+
 fn key(Point point) -> int { return point.id; }
 fn project<T, U>(T value, fn(T) -> U op) -> U { op(value) }
 fn before(Point a, Point b) -> bool { return a.id > b.id; }
@@ -244,6 +251,7 @@ mod host {
 }
 fn main() {
     use rustv::*;
+    assert!(rv_check_presence());
     let p = rv_Point(2, lantern::rv_Vec2(3., 4.));
     let active = [false, true, true];
     let data = String::from("a3雪!b");
