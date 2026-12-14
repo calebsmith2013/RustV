@@ -52,6 +52,8 @@ for key in ["focused", "focus_lost", "focus_gained"]:
     assert manual["apiFields"]["lantern.Input"][key] == "bool"
 assert manual["apiFields"]["lantern.Burst"]["origin"] == "lantern.Vec2"
 assert manual["apiFields"]["lantern.Window"]["text_input"] == "bool"
+assert manual["apiFields"]["collections.Deque"]["left"] == "list<T>"
+assert api["collections.dequeue"]["returns"] == "option<collections.Job<T>>"
 assert manual["apiFields"]["history.Timeline"]["past"] == "list<T>"
 assert manual["apiFields"]["grid.Grid"]["cells"] == "list<T>"
 assert api["grid.map_indexed"]["returns"] == "result<grid.Grid<U>>"
@@ -398,7 +400,7 @@ extra = [
     *((name, (ROOT / f"tests/{name}.rv").read_text())
       for name in ["aliases", "import_paths", "callbacks", "commas", "tween", "seeded", "interpolation", "grid", "indexed_writes", "literals", "nested_patterns", "seq", "sets", "ordered_keys", "updates",
                    "options", "outcomes", "sorting", "iteration", "rectangles", "camera", "text_edit", "utf8_ranges", "constants",
-                   "generic_functions", "generic_records", "history", "music", "list_patterns", "list_spread", "comprehensions",
+                   "generic_functions", "generic_records", "history", "collections", "music", "list_patterns", "list_spread", "comprehensions",
                    "let_chains", "filter_loops", "qualified_updates", "block_values", "rhythm",
                    "byte_search", "byte_runs", "byte_segments", "text_segments", "integer_fields", "ordered_search", "sparks"]),
     ("portable-sdl", (ROOT / "tests/sdl.rv").read_text()),

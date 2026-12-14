@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std collections as c;
+
+struct Ticket(text name);
+struct Deque(text label);
+struct Boxed<T>(Deque local, T value);
+
+fn main() -> result<unit> {
+    let boxed = Boxed(Deque("mine"), 1);
+    let nested: c.PriorityQueue<Boxed<int>> = c.enqueue(c.priority_queue(), 2, boxed);
+    let some(first) = c.dequeue(nested) else {
+        return err("empty nested queue");
+    };
+    if first.value.local.label != "mine" {
+        return err("local record shadowed");
+    }
+    let mut stops = map<int, text>();
+    if map_first_key(stops) != none() || map_last_key(stops) != none() {
+        return err("empty keys");
+    }
+    put(stops, 18446744073709551615, "end");
+    put(stops, 0, "start");
+    put(stops, 10, "mid");
+    if map_first_key(stops) != some(0) || map_last_key(stops) != some(18446744073709551615) {
+        return err("key extrema");
+    }
+    let original = c.deque(["B", "C"]);
+    let expanded = c.push_back(c.push_front(original, "A"), "D");
+    let some(a) = c.pop_front(expanded) else {
+        return err("front");
+    };
+    let some(d) = c.pop_back(a.rest) else {
+        return err("back");
+    };
+    if c.front(d.rest) != some("B") || c.back(d.rest) != some("C") {
+        return err("peek ends");
+    }
+    if c.values(expanded) != ["A", "B", "C", "D"] || c.values(original) != c.values(d.rest) {
+        return err("saved deck");
+    }
+    let mut deck = c.deque([1, 2, 3, 4, 5, 6, 7]);
+    let mut drawn = list<int>();
+    while c.size(deck) > 0 {
+        let item = if c.size(deck) % 2 == 0 {
+            c.pop_back(deck)
+        } else {
+            c.pop_front(deck)
+        };
+        let some(taken) = item else {
+            return err("lost card");
+        };
+        push(drawn, taken.value);
+        deck = taken.rest;
+    }
+    if drawn != [1, 7, 2, 6, 3, 5, 4] {
+        return err("rebalancing");
+    }
+    if let some(unused) = c.pop_back(deck) {
+        return err("empty deque");
+    }
+    if c.front(deck) != none() || c.back(deck) != none() {
+        return err("empty peek");
+    }
+
+    let mut tickets: c.PriorityQueue<Ticket> = c.priority_queue();
+    tickets = c.enqueue(tickets, 1, Ticket("Mai"));
+    tickets = c.enqueue(tickets, 8, Ticket("Em"));
+    tickets = c.enqueue(tickets, 8, Ticket("Ari"));
+    tickets = c.enqueue(tickets, 0, Ticket("Teo"));
+    let saved = tickets;
+    let mut names = list<text>();
+    while let some(job) = c.dequeue(tickets) {
+        if c.highest(tickets) != some(job.priority) {
+            return err("priority");
+        }
+        let some(next) = c.peek(tickets) else {
+            return err("peek");
+        };
+        if job.value.name != next.name {
+            return err("peek removed a job");
+        }
+        push(names, job.value.name);
+        tickets = job.rest;
+    }
+    if c.queued(saved) != 4 || c.queued(tickets) != 0 || c.highest(tickets) != none() {
+        return err("saved priority queue");
+    }
+    if names != ["Em", "Ari", "Mai", "Teo"] {
+        return err("ties");
+    }
+    let mut groups = saved.groups;
+    put(groups, 12, c.deque(list<Ticket>()));
+    let with_gap = c.PriorityQueue(groups);
+    if c.highest(with_gap) != some(8) {
+        return err("empty group");
+    }
+    let some(job) = c.dequeue(with_gap) else {
+        return err("gap");
+    };
+    if job.value.name != "Em" {
+        return err("recreated queue");
+    }
+    print(text_join(names, ", "));
+    return ok(());
+}

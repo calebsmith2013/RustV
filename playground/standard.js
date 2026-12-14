@@ -407,6 +407,8 @@ function standard(vm) {
         return found ? some(table.entries[index][1]) : none;
     });
     def("map_contains", "map *", (table, key, at) => table.locate(vm, key, at).found);
+    def("map_first_key", "map", table => table.size ? some(table.entries[0][0]) : none);
+    def("map_last_key", "map", table => table.size ? some(table.entries[table.size - 1][0]) : none);
     def("map_keys", "map", table => table.entries.map(pair => pair[0]));
     def("map_values", "map", table => table.entries.map(pair => pair[1]));
     def("map_iter_keys", "map", entries => new MapView(entries, true));

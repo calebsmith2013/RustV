@@ -173,7 +173,8 @@ class Parser {
         let name = this.take();
         if (this.eat(".")) name = (this.aliases.get(name) || name) + "." + this.take();
         const args = this.eat("<") ? this.items(">", () => this.type()) : [];
-        return {name, args};
+        // Record fields can be checked by a caller outside their library.
+        return {name, args, prefix: this.prefix};
     }
     startsCollection() {
         if (this.peek() !== "<") return false;
