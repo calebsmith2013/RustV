@@ -133,6 +133,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`toml` · Read and edit TOML configuration](api/toml.md)
 - [`uuid` · Generate, parse and inspect UUIDs](api/uuid.md)
 - [`xml` · Read XML elements and events](api/xml.md)
+- [`zip_writer` · Create a ZIP archive](api/zip_writer.md)
 
 ### Files and commands
 

@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk zip_writer;
+use std bytes;
+use std encoding;
+use std io;
+
+fn main() -> result<unit> {
+    let payload = zip_writer.entry("data/雪.bin", hex"00ff00fe");
+    let parts = [payload, zip_writer.entry("empty", b""),
+        zip_writer.entry("summary.txt", encoding.bytes("Résumé\n"))];
+    let archive = await_rust(zip_writer.create(parts, 4096))?;
+    let size = bytes.len(archive);
+    if await_rust(zip_writer.create(parts, size))? != archive { return err("unstable ZIP"); }
+    if let ok(_) = await_rust(zip_writer.create(parts, size - 1)) { return err("output limit"); }
+    if let ok(_) = await_rust(zip_writer.create([payload, payload], 4096)) { return err("duplicate"); }
+    if let ok(_) = await_rust(zip_writer.create([zip_writer.entry("../name", b"")], 4096)) {
+        return err("relative member");
+    }
+    io.write_bytes(archive)?;
+    return ok(());
+}

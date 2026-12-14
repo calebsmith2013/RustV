@@ -702,6 +702,10 @@ One [parameterized change](api/sqlite_store.md) and its required number of affec
 
 The result of a [committed batch](api/sqlite_store.md). The fields `list<int> changes` and `list<json.Value> last_insert_ids` record the direct row counts and SQLite last insert IDs after each change. Use an ID only for an insert known to create a row in a rowid table. The field `int total_changes` also counts foreign key cascades.
 
+### `zip_writer.Entry`
+
+A named byte buffer for an [in-memory ZIP archive](api/zip_writer.md). Make an entry with `zip_writer.entry` and pass the ordered list to `zip_writer.create`.
+
 ### `local_http.Listener`
 
 A handle to a [loopback listener](api/local_http.md). Its `int port` contains the bound port, including when the program requested an automatic assignment.

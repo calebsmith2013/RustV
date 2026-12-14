@@ -1,0 +1,19 @@
+[package]
+name = "zip_writer"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[package.metadata.rustv]
+portable = true
+release = true
+guide = "Text and data"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+rustv_std = { path = "../.." }
+# Use the same Rust DEFLATE backend as gzip, including standalone package tests.
+flate2 = { version = "=1.1.9", default-features = false, features = ["rust_backend"] }
+zip = { version = "=9.4.1", default-features = false, features = ["deflate-flate2"] }
