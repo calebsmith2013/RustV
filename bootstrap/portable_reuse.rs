@@ -115,6 +115,25 @@ fn name(hash: &mut Sha256, path: &Path) {
     field(hash, path.as_os_str().as_encoded_bytes());
 }
 
+// An incremental application can keep the same backend input after an
+// edit. Hash the resolved library sets too. An unused import can change
+// --extern without appearing anywhere in the generated source.
+fn translation_inputs(hash: &mut Sha256, plan: &super::LinkPlan<'_>) {
+    field(hash, b"RustV application translation 1");
+    let libraries = plan.libraries;
+    let mut modules: Vec<_> = libraries.standard.iter().collect();
+    modules.sort_unstable();
+    field(hash, &(modules.len() as u64).to_le_bytes());
+    for module in modules {
+        field(hash, module.as_bytes());
+    }
+    field(hash, &(libraries.packages.len() as u64).to_le_bytes());
+    for package in &libraries.packages {
+        field(hash, package.as_bytes());
+    }
+    field(hash, &[u8::from(plan.partition)]);
+}
+
 // SDKs and system toolchains are trusted build inputs. Detect additions,
 // removals and replacements in the library search paths without reading
 // gigabytes of identical library data on every invocation.
@@ -217,8 +236,19 @@ impl Cache {
             name(&mut hash, file);
         }
         let slot = program.unwrap_or_else(|| format!("{:x}", hash.clone().finalize()));
-        for (_, source) in sources {
-            field(&mut hash, source.as_bytes());
+        // Only ordinary incremental applications use the translated
+        // input key. Translation, diagnostics and pack validation have
+        // already run. Keep the source key for other link modes.
+        if plan.portable.incremental.is_some()
+            && !(plan.host || plan.native || plan.shared || plan.checking)
+            && !plan.libraries.lantern
+        {
+            translation_inputs(&mut hash, plan);
+        } else {
+            field(&mut hash, b"RustV source contents 1");
+            for (_, source) in sources {
+                field(&mut hash, source.as_bytes());
+            }
         }
         // The translation and the linker share an immutable snapshot of each
         // asset. Hash that snapshot even when the source itself is unchanged.

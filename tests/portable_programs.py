@@ -58,6 +58,8 @@ def edit_file_list(driver, work, target, native):
     helper.write_text("fn value() -> int { return 41; }\n", encoding="utf-8")
     original = '"main.rv", "nested/main.rv"'
     build(original, b"41")
+    helper.write_text("// unchanged\nfn value() -> int {\n    return 41;\n}\n", encoding="utf-8")
+    build(original, b"41", hit=True)
     link, = links.glob("*.rvc")
     module, = modules.iterdir()
     first = work / "added.rv"

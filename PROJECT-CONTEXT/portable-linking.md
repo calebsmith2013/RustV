@@ -114,13 +114,27 @@ link cache for arbitrary Rust hosts.
 
 For a plain `--programs` entry, `bootstrap/programs.rs` passes the
 canonical manifest through the child options. In `bootstrap/portable_reuse.rs`
-the slot uses that identity and the output name. The validity check still
-includes every source path and its contents. The incremental directory
+the slot uses that identity and the output name. The validity check
+includes every source path. The incremental directory
 also uses the manifest so a different first source keeps the same directory.
 For these incremental builds, `bootstrap/compiler.rs` gives each module in
 a multi-file program an ID from its project-relative path. Directory
 components distinguish equal basenames, and collisions advance to the
 next free ID. Other builds retain source order numbering.
+
+For ordinary incremental applications, `translation_inputs` hashes the
+sorted standard module and SDK package sets and the partition flag.
+An unused import can change the libraries passed to the backend even
+when no call occurs in the generated code. The driver translates before
+looking up a link. The complete generated source and embedded assets
+remain inputs, so a formatting edit can hit and a changed string with
+a comment marker must miss. If a new source-derived setting influences
+`link` in `bootstrap/compiler.rs`, include it here or exclude that mode
+from translation reuse. Other modes, including Lantern and ordinary
+non-incremental builds, keep the source contents in the key.
+Run `tests/portable_reuse.py` with two graphics-enabled packs to exercise
+the Lantern exception. Both profiles check reordered imports, failed
+translations and recovery of the previous link.
 
 With a changing stdin payload, one small edit can invalidate backend work
 throughout a multi-file application. `bootstrap/portable_reuse.rs` gives
