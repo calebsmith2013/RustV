@@ -224,17 +224,27 @@ A failure with an outer message and an optional chain of causes. Start with `err
 
 ### `task.Channel`
 
-The two endpoints of a bounded text queue returned by `task.channel`. Give producers a sender and consumers a receiver. Keeping the whole channel alive also keeps a sender alive.
+The two endpoints of a bounded queue. Use `task.channel` for text or `task.channel_of` for `task.Channel<T>`. Keeping the whole channel alive also keeps a sender alive. Use `task.close` to finish even when copies are still in scope.
 
-[`task.Sender sender`](#tasksender) · [`task.Receiver receiver`](#taskreceiver)
+[`task.Sender<T> sender`](#tasksender) · [`task.Receiver<T> receiver`](#taskreceiver)
 
 ### `task.Sender`
 
-An endpoint that enqueues text with `task.send`. Copies write to the same queue. A send waits for capacity and can fail when there are no receivers left.
+An endpoint that enqueues messages of type `T` with `task.send`. Copies write to the same queue. A send waits for capacity and can fail when the queue closes. A bare `task.Sender` sends text.
 
 ### `task.Receiver`
 
-A shared read endpoint for `task.receive` and `task.receive_timeout`. Each message is consumed once across all copies. A closed, drained queue has no next item.
+A shared read endpoint for `task.receive` and `task.receive_timeout`. Each message is consumed once across all copies. A closed, drained queue has no next item. A bare `task.Receiver` receives text.
+
+### `task.Selected`
+
+One message returned by `task.select`. The index refers to the position of the receiver in the original list, starting at zero.
+
+`int index` · `T value`
+
+### `task.Cancellation`
+
+A shared stop signal created with `task.cancellation`. A call to `task.cancel` wakes all current waiters and stays visible to future callers.
 
 ### `task.Group`
 

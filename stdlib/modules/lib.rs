@@ -540,10 +540,11 @@ mod seeded;
 pub mod random;
 pub mod time;
 mod task_cache;
+mod task_channels;
 pub mod task {
     pub use super::task_cache::*;
+    pub use super::task_channels::*;
     use super::*;
-    use tokio::sync::mpsc;
 
     pub async fn rv_cpu_count() -> u64 {
         num_cpus::get() as u64
@@ -633,33 +634,6 @@ pub mod task {
             result.push(task.await.expect("parallel task failed"));
         }
         RvList::from_vec(result)
-    }
-    pub type Sender = mpsc::Sender<String>;
-    pub type Receiver = Arc<tokio::sync::Mutex<mpsc::Receiver<String>>>;
-    #[derive(Clone)]
-    pub struct Channel {
-        pub p_sender: Sender,
-        pub p_receiver: Receiver,
-    }
-    pub async fn rv_channel(capacity: u64) -> Result<Channel, String> {
-        let n = usize::try_from(capacity).map_err(|_| "capacity too large")?;
-        if n == 0 || n > tokio::sync::Semaphore::MAX_PERMITS {
-            return Err("invalid channel capacity".into());
-        }
-        let (sender, receiver) = mpsc::channel(n);
-        Ok(Channel {
-            p_sender: sender,
-            p_receiver: Arc::new(tokio::sync::Mutex::new(receiver)),
-        })
-    }
-    pub async fn rv_send(sender: Sender, text: String) -> Result<(), String> {
-        sender.send(text).await.map_err(|e| e.to_string())
-    }
-    pub async fn rv_receive_timeout(receiver: Receiver,milliseconds:u64)->Option<String> {
-        tokio::time::timeout(std::time::Duration::from_millis(milliseconds),async {receiver.lock().await.recv().await}).await.ok().flatten()
-    }
-    pub async fn rv_receive(receiver: Receiver) -> Option<String> {
-        receiver.lock().await.recv().await
     }
 }
 

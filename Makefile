@@ -398,6 +398,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/lantern_package.py
 	python3 tests/vendor_sources.py
 	python3 tests/standard.py
+	python3 tests/task_channels.py
 	python3 tests/sqlite_snapshot.py build/rustv0 build/rustv1
 	python3 tests/local_http.py build/rustv0 build/rustv1
 	cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p host_metrics

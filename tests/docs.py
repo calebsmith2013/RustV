@@ -11,7 +11,7 @@ from lantern_pixels import rgba
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 SITE = BUILD / "site"
-DRIVER = BUILD / "rustv1"
+DRIVER = Path(os.getenv("RUSTV_DOCS_SDK", BUILD)) / "rustv1"
 ENGINE = Path(os.getenv("RUSTV_LANTERN_SDK", BUILD / "lantern-local")) / "rustv1"
 
 
