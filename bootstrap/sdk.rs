@@ -163,7 +163,7 @@ pub(super) fn doctor(args: &[OsString]) -> Result<()> {
         }
         let manifest = fs::read_to_string(root.join("sdk.version")).unwrap_or_default();
         if manifest.lines().any(|line| line == "prebuilt-runtime") {
-            prebuilt = true;
+            prebuilt |= !manifest.lines().any(|line| line == "host-toolchain");
             #[cfg(portable_sdk)]
             match super::platform_runtime::verify(root, target, &manifest) {
                 Ok(()) => check(true, "prebuilt runtime and LLD"),

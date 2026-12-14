@@ -123,23 +123,7 @@ impl Cache {
         let driver = super::driver_path().ok()?;
         name(&mut hash, &driver);
         field(&mut hash, &fs::read(&driver).ok()?);
-        let tools = driver.with_file_name("toolchain");
-        let sysroot = if tools.is_dir() {
-            tools.join("rust")
-        } else {
-            let result = super::targets::backend()
-                .ok()?
-                .args(["--print", "sysroot"])
-                .output()
-                .ok()?;
-            if !result.status.success() {
-                return None;
-            }
-            PathBuf::from(std::str::from_utf8(&result.stdout).ok()?.trim_end())
-        };
-        if !sysroot.is_absolute() {
-            return None;
-        }
+        let sysroot = super::targets::sysroot().ok()?;
         stamp(
             &mut hash,
             &sysroot

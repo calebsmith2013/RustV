@@ -76,6 +76,36 @@ class RuntimeInputs(unittest.TestCase):
             self.assertEqual(env["CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER"],
                              env["CC_x86_64_pc_windows_gnu"])
 
+    def test_arm64_linux_uses_lld_for_shared_libraries_and_apps(self):
+        from unittest.mock import patch
+        target = "aarch64-unknown-linux-gnu"
+        host = "x86_64-unknown-linux-gnu"
+        targets = {host, target, "x86_64-pc-windows-gnu"}
+        self.assertEqual(builder.runtime_targets(targets, False), {target})
+        self.assertEqual(builder.runtime_targets(targets, True), targets)
+        key = "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER"
+        driver = self.cache / "adapter"
+        driver.touch()
+        env = {"RUSTV_PORTABLE_HOST": host}
+        with (patch.object(builder, "BUILD", self.cache),
+              patch.object(builder.subprocess, "check_output", return_value=str(self.cache))):
+            builder.install_zig_wrappers(self.obj, target, env, driver, prebuilt=True)
+            self.assertEqual(Path(env[key]).stem, "rust-lld")
+            self.assertTrue(Path(env[key]).is_file())
+            self.assertNotEqual(env[key], env["CC_aarch64_unknown_linux_gnu"])
+            self.assertEqual(Path(env["RUSTV_SETUP_LIBS"]), self.obj / "runtime")
+            self.assertEqual(Path(env["RUSTV_SETUP_LLD"]),
+                             self.cache / "lib/rustlib" / host / "bin" / ("rust-lld" + builder.SUFFIX))
+            override = {"RUSTV_PORTABLE_HOST": host, key: "my-tool"}
+            builder.install_zig_wrappers(self.obj, target, override, driver, prebuilt=True)
+            self.assertEqual(override[key], "my-tool")
+            self.assertNotIn("RUSTV_SETUP_LLD", override)
+        for external in (True, False):
+            builder.write_manifest(self.obj, target, "rustc test\n", prebuilt=True, host_rust=external)
+            lines = (self.obj / "sdk.version").read_text(encoding="utf-8").splitlines()
+            self.assertIn("prebuilt-runtime", lines)
+            self.assertEqual("host-toolchain" in lines, external)
+
     def test_windows(self):
         ucrt = "api-ms-win-crt-runtime-l1-1-0.lib"
         trace = self.trace(self.windows | {ucrt, "ignored.lib"}, True).replace("/", "\\")

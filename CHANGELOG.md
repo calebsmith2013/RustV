@@ -40,6 +40,7 @@
 
 ### Fixed
 
+- ARM64 Linux GNU kits prepared with `--zig` or `--prebuilt-runtime` keep the Cortex-A53 linker workaround when linking shared dependencies and applications.
 - The playground resolves nested generic field types in the module where the record was declared. An application can use a record with the same name as a library type.
 - Portable SDK preparation can generate Lantern check metadata on stable Rust 1.94.
 - The offline source mirror check now accepts a temporary directory reached through a symbolic link, including the default macOS temporary directory.

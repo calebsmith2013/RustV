@@ -15,6 +15,19 @@ pub fn lld(root: &Path) -> PathBuf {
         .join(format!("rust-lld{}", env::consts::EXE_SUFFIX))
 }
 
+fn linker(manifest: &str) -> Result<PathBuf> {
+    let root = if manifest.lines().any(|line| line == "host-toolchain") {
+        super::targets::sysroot()?
+    } else {
+        super::driver_path()?
+            .with_file_name("toolchain")
+            .join("rust")
+    };
+    let path = lld(&root);
+    require(&path)?;
+    Ok(path)
+}
+
 fn require(path: &Path) -> Result<()> {
     if path.is_file() {
         return Ok(());
@@ -31,10 +44,7 @@ fn option(prefix: &str, path: &Path) -> OsString {
 /// A full runtime digest check belongs in doctor, outside the link hot path.
 pub fn verify(pack: &Path, target: &str, manifest: &str) -> Result<()> {
     use sha2::{Digest, Sha256};
-    let toolchain = super::driver_path()?
-        .with_file_name("toolchain")
-        .join("rust");
-    require(&lld(&toolchain))?;
+    linker(manifest)?;
     let mut files = std::collections::BTreeSet::new();
     for line in manifest.lines() {
         let Some((digest, name)) = line.split_once("  runtime/") else {
@@ -62,11 +72,7 @@ pub fn configure(backend: &mut Command, pack: &Path, target: &str) -> Result<boo
     if !manifest.lines().any(|line| line == "prebuilt-runtime") {
         return Ok(false);
     }
-    let rust = super::driver_path()?
-        .with_file_name("toolchain")
-        .join("rust");
-    let linker = lld(&rust);
-    require(&linker)?;
+    let linker = linker(&manifest)?;
     let runtime = pack.join("runtime");
     let darwin = target.ends_with("-apple-darwin");
     if !darwin && !runtime.is_dir() {
@@ -81,6 +87,8 @@ pub fn configure(backend: &mut Command, pack: &Path, target: &str) -> Result<boo
             let loader = if target.starts_with("x86_64-") {
                 "/lib64/ld-linux-x86-64.so.2"
             } else {
+                // rustc adds this workaround for GNU cc, but we use LLD directly.
+                backend.args(["-C", "link-arg=--fix-cortex-a53-843419"]);
                 "/lib/ld-linux-aarch64.so.1"
             };
             backend

@@ -40,6 +40,25 @@ fn triple(target: &str) -> Option<&'static str> {
 
 fn run() -> Result<ExitCode, String> {
     let exe = env::current_exe().map_err(|e| e.to_string())?;
+    // Cargo builds some target crates as both rlibs and shared objects.
+    // rustc detects this setup-only adapter by its rust-lld filename and
+    // supplies GNU LLD arguments, including its export version script.
+    if exe.file_stem().and_then(|s| s.to_str()) == Some("rust-lld") {
+        let linker = env::var_os("RUSTV_SETUP_LLD").ok_or("missing setup linker")?;
+        let runtime = env::var_os("RUSTV_SETUP_LIBS").ok_or("missing setup runtime")?;
+        let status = Command::new(linker)
+            .args(env::args_os().skip(1))
+            .arg("--fix-cortex-a53-843419")
+            .arg("-L")
+            .arg(runtime)
+            .status()
+            .map_err(|e| format!("cannot run the ARM64 setup linker: {e}"))?;
+        return Ok(if status.success() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
+    }
     let (target, tool) = exe
         .file_stem()
         .and_then(|s| s.to_str())

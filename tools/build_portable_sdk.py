@@ -167,7 +167,7 @@ ZIG_TARGETS = {
 }
 
 
-def install_zig_wrappers(sdk, target, env, native):
+def install_zig_wrappers(sdk, target, env, native, *, prebuilt=False):
     # cc-rs tracks CC and AR. Stable paths avoid rebuilding every C dependency.
     generated = BUILD / "portable-generated" / target
     generated.mkdir(parents=True, exist_ok=True)
@@ -185,6 +185,17 @@ def install_zig_wrappers(sdk, target, env, native):
                 # rustc resolves rust-lld from its host sysroot and selects
                 # the Mach-O flavor, preserving cdylib export visibility.
                 linker = "rust-lld" if target.endswith("-apple-darwin") else str(wrapper)
+                if prebuilt and target == "aarch64-unknown-linux-gnu" and key not in env:
+                    # Zig 0.14.1 does not accept rustc's Cortex-A53 linker
+                    # option through its cc frontend. Preserve it in LLD.
+                    shim = generated / ("rust-lld" + SUFFIX)
+                    shutil.copy2(native, shim)
+                    sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"],
+                                                          env=env, text=True).strip())
+                    env["RUSTV_SETUP_LLD"] = str(sysroot / "lib/rustlib" / env["RUSTV_PORTABLE_HOST"]
+                                                 / "bin" / ("rust-lld" + SUFFIX))
+                    env["RUSTV_SETUP_LIBS"] = str(sdk / "runtime")
+                    linker = str(shim)
                 env.setdefault(key, linker)
         env[tool.upper() + "_" + target.replace("-", "_")] = str(wrapper)
 
@@ -222,7 +233,14 @@ def embed_tools(sdk, host, targets, zig, cargo=False):
         shutil.copytree(source / "lib", dest / "lib", symlinks=True)
 
 
-def write_manifest(pack, target, version, *, prebuilt=False, data_libs=False):
+def runtime_targets(use_zig, prebuilt):
+    # On ARM64 Linux rustc passes --fix-cortex-a53-843419 to cc even
+    # for application links. Zig 0.14.1 only handles it in LLD. Stage
+    # Zig's startup and runtime files for that target in both modes.
+    return set(use_zig) if prebuilt else use_zig & {"aarch64-unknown-linux-gnu"}
+
+
+def write_manifest(pack, target, version, *, prebuilt=False, data_libs=False, host_rust=False):
     shutil.copy2(ROOT / "VERSION", pack)
     with (pack / "sdk.version").open("w", encoding="utf-8") as manifest:
         manifest.write(version)
@@ -231,6 +249,8 @@ def write_manifest(pack, target, version, *, prebuilt=False, data_libs=False):
             print("data-libs", file=manifest)
         if prebuilt:
             print("prebuilt-runtime", file=manifest)
+            if host_rust:
+                print("host-toolchain", file=manifest)
         print("portable", file=manifest)
         for file in sorted([*pack.glob("lib*.rlib"), *pack.glob("lib*.rmeta"),
                             *pack.glob("packages/lib*.rlib"), *pack.glob("runtime/*")]):
@@ -289,6 +309,8 @@ def main():
         parser.error("each Zig target must be selected and supported by the Zig adapter")
     if use_zig and not shutil.which(os.environ.get("ZIG", "zig")):
         parser.error("install Zig on PATH or set ZIG to its executable")
+    runtimes = runtime_targets(use_zig, args.prebuilt_runtime)
+    embed = args.embed_tools or args.prebuilt_runtime
     many = len(targets) > 1
     default = host if many else targets[0]
     output = (args.output or BUILD / "portable" / ("multi" if many else default)).absolute()
@@ -313,23 +335,23 @@ def main():
             pack = sdk / "targets" / target if many else sdk
             pack.mkdir(parents=True, exist_ok=True)
             env = base.copy()
+            if target in runtimes:
+                platform_runtime.install(pack, target, work, BUILD, ROOT)
             if target in use_zig:
-                install_zig_wrappers(pack, target, env, wrapper)
+                install_zig_wrappers(pack, target, env, wrapper, prebuilt=target in runtimes)
             install_libraries(pack, target, env, packages, data_libs=args.data_libs)
             install_lantern(pack, target, env)
-            if args.prebuilt_runtime:
-                platform_runtime.install(pack, target, work, BUILD, ROOT)
+            if target in runtimes:
                 (pack / (target + "-cc" + SUFFIX)).unlink()
                 # Test the installed backend, including when the setup host
                 # selects its own toolchain for Cargo build scripts.
                 base.pop("CARGO_TARGET_" + target.upper().replace("-", "_") + "_LINKER", None)
-            write_manifest(pack, target, version, prebuilt=args.prebuilt_runtime,
-                           data_libs=args.data_libs)
-        if args.embed_tools or args.prebuilt_runtime:
-            embed_tools(sdk, host, targets, set() if args.prebuilt_runtime else use_zig,
-                        cargo=args.embed_cargo)
-            if args.prebuilt_runtime:
-                platform_runtime.install_notices(sdk, targets)
+            write_manifest(pack, target, version, prebuilt=target in runtimes,
+                           data_libs=args.data_libs, host_rust=not embed)
+        if runtimes:
+            platform_runtime.install_notices(sdk, runtimes)
+        if embed:
+            embed_tools(sdk, host, targets, use_zig - runtimes, cargo=args.embed_cargo)
             base.pop("ZIG", None)
             base.pop("ZIG_LIB_DIR", None)
         # Check the same multi-target path used for application builds, but

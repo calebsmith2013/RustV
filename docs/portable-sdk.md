@@ -299,6 +299,10 @@ or foreign RustV driver runs during application compilation.
   for Rust dependencies that also produce shared libraries. macOS shared
   libraries use `rust-lld` to preserve their exported-symbol lists.
   Windows GNU passes the export definition to Zig as a file input.
+  ARM64 Linux GNU uses Zig to prepare its startup files and libraries
+  in both modes. Rust's LLD then links shared dependencies and programs
+  with the Cortex-A53 workaround enabled. With `--zig` this uses your
+  installed Rust toolchain unless you also select `--embed-tools`.
   Native build scripts and proc macros keep the host linker.
 
 ## Prepare native linker inputs once

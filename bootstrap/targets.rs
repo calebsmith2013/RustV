@@ -54,6 +54,21 @@ pub fn backend() -> Result<Command> {
     Ok(command)
 }
 
+pub(super) fn sysroot() -> Result<PathBuf> {
+    let tools = super::driver_path()?.with_file_name("toolchain");
+    if tools.is_dir() {
+        return Ok(tools.join("rust"));
+    }
+    let result = backend()?.args(["--print", "sysroot"]).output()
+        .map_err(|e| format!("cannot locate the host Rust toolchain: {e}"))?;
+    let path = PathBuf::from(std::str::from_utf8(&result.stdout)
+        .map_err(|_| "invalid Rust sysroot path")?.trim_end());
+    if !result.status.success() || !path.is_absolute() {
+        return Err("rustc did not report an absolute sysroot".into());
+    }
+    Ok(path)
+}
+
 fn valid_triple(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_alphanumeric())
         && s.bytes()

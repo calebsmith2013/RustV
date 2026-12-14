@@ -7,6 +7,17 @@ host builds separate from the foreign shared libraries some crates also
 produce. See `install_zig_wrappers` in `tools/build_portable_sdk.py` and
 the export-definition handling in `bootstrap/zig.rs`.
 
+## ARM64 Linux setup
+
+Zig 0.14.1's C driver rejects the Cortex-A53 linker flag from rustc.
+Both Zig modes stage Linux GNU runtime files for ARM64. During setup
+a `rust-lld` adapter in `bootstrap/zig.rs` gives Cargo the runtime search
+path for target shared libraries. Application links use LLD directly
+with the same workaround. A pack marked `host-toolchain` looks up the
+installed Rust sysroot when the driver has no embedded tools.
+Verify both modes with `--target aarch64-unknown-linux-gnu` and run the
+result on an ARM64 Linux system or in a matching emulator.
+
 ## Prebuilt runtimes
 
 The [setup guide](../docs/portable-sdk.md#prepare-native-linker-inputs-once)
