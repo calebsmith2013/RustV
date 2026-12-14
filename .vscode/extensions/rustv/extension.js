@@ -2,6 +2,7 @@
 'use strict';
 const vscode = require('vscode');
 const Client = require('./client');
+const path = require('node:path');
 
 const selector = { language: 'rustv', scheme: 'file' };
 const position = p => ({ line: p.line, character: p.character });
@@ -24,6 +25,45 @@ async function activate(context) {
     const diagnostics = languages.createDiagnosticCollection('rustv');
     const subscriptions = context.subscriptions;
     subscriptions.push(output, diagnostics);
+
+    // Only an explicit command runs a project. Pass the directory to the
+    // compiler as its working directory so discovery matches a terminal.
+    async function task(name, args) {
+        const doc = window.activeTextEditor?.document;
+        const folder = doc && active(doc) && workspace.getWorkspaceFolder(doc.uri);
+        if (!workspace.isTrusted || !folder) {
+            window.showWarningMessage('Open a RustV source file in a trusted workspace to run a project.');
+            return;
+        }
+        try {
+            const settings = workspace.getConfiguration('rustv', doc.uri);
+            const command = Client.executable(settings.get('server.path'));
+            const play = args[0] === 'play';
+            if (play) {
+                if (!settings.get('preview.openBrowser')) args.push('--no-open');
+                const port = settings.get('preview.port');
+                if (port) args.push('--port', String(port));
+            }
+            const cwd = path.dirname(doc.uri.fsPath);
+            const task = new vscode.Task(
+                { type: 'rustv', action: name, cwd }, folder, name, 'RustV',
+                new vscode.ProcessExecution(command, args, { cwd }),
+            );
+            if (!play) task.group = vscode.TaskGroup.Test;
+            task.presentationOptions = {
+                reveal: vscode.TaskRevealKind.Always, focus: false,
+                panel: vscode.TaskPanelKind.Dedicated, clear: true,
+            };
+            await vscode.tasks.executeTask(task);
+        } catch (error) {
+            window.showErrorMessage('Could not start ' + name + '. ' + error.message);
+        }
+    }
+    subscriptions.push(
+        commands.registerCommand('rustv.test', () => task('Run Project Tests', ['test'])),
+        commands.registerCommand('rustv.play', () => task('Play Lantern', ['play'])),
+        commands.registerCommand('rustv.playTests', () => task('Play Lantern with Tests', ['play', '--tests'])),
+    );
 
     function publish(method, params) {
         if (method !== 'textDocument/publishDiagnostics') return;

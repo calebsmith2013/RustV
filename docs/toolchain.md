@@ -123,6 +123,8 @@ Use **Go to Definition**, **Find All References** and the outline to explore fun
 
 Background checks never run the application or an external Cargo build. Run `rustv check` explicitly for projects using `use rust`. In VS Code, **RustV Language Tools** starts the server in trusted workspaces. Set `rustv.server.path` to the absolute path of a development compiler if it isn't on PATH. Set `rustv.server.enabled` to false for highlighting alone.
 
+To run saved code, open a source file in a trusted project and choose **Run RustV Project** in the VS Code editor toolbar. **Run Project Tests** starts `rustv test` from the file's directory. **Play Lantern** and [**Play Lantern with Tests**](lantern-web.md#test-movement-while-the-game-runs) start a live preview. The task terminal prints the address. Disable `rustv.preview.openBrowser` to open the URL yourself or choose a fixed port with `rustv.preview.port`. Press Ctrl+C in the terminal to stop the preview.
+
 ## Application builds
 
 `make compiler` builds the Rust seed, the compiler components written in RustV, and the host's standard libraries. Cargo uses the workspace lockfile under `stdlib/`. The Linux build needs GNU Make 4.3+, Git, Python 3.11+, rustc and Cargo from the same toolchain, a C compiler, an archiver, pkg-config, libc, OpenSSL and ALSA development files.

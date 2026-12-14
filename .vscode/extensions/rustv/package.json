@@ -1,9 +1,9 @@
 {
   "name": "rustv",
   "displayName": "RustV Language Tools",
-  "description": "RustV syntax, completions, signature help, navigation, diagnostics, quick fixes and formatting for RustV and Lantern projects.",
+  "description": "Edit and test RustV projects, navigate symbols, fix diagnostics and preview Lantern games while you work.",
   "publisher": "rustv",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "repository": {"type": "git", "url": "https://github.com/ktheindifferent/RustV.git", "directory": ".vscode/extensions/rustv"},
   "homepage": "https://github.com/ktheindifferent/RustV",
   "bugs": {"url": "https://github.com/ktheindifferent/RustV/issues"},
@@ -18,8 +18,29 @@
   },
   "contributes": {
     "commands": [
-      {"command": "rustv.restart", "category": "RustV", "title": "Restart Language Server"}
+      {"command": "rustv.restart", "category": "RustV", "title": "Restart Language Server"},
+      {"command": "rustv.test", "category": "RustV", "title": "Run Project Tests", "enablement": "isWorkspaceTrusted && resourceLangId == rustv && resourceScheme == file"},
+      {"command": "rustv.play", "category": "RustV", "title": "Play Lantern", "enablement": "isWorkspaceTrusted && resourceLangId == rustv && resourceScheme == file"},
+      {"command": "rustv.playTests", "category": "RustV", "title": "Play Lantern with Tests", "enablement": "isWorkspaceTrusted && resourceLangId == rustv && resourceScheme == file"}
     ],
+    "submenus": [
+      {"id": "rustv.project", "label": "Run RustV Project", "icon": "$(run-all)"}
+    ],
+    "menus": {
+      "editor/title": [
+        {"submenu": "rustv.project", "when": "isWorkspaceTrusted && resourceLangId == rustv && resourceScheme == file", "group": "navigation@5"}
+      ],
+      "rustv.project": [
+        {"command": "rustv.test", "group": "1_tests"},
+        {"command": "rustv.play", "group": "2_lantern@1"},
+        {"command": "rustv.playTests", "group": "2_lantern@2"}
+      ],
+      "commandPalette": [
+        {"command": "rustv.test", "when": "isWorkspaceTrusted && editorLangId == rustv"},
+        {"command": "rustv.play", "when": "isWorkspaceTrusted && editorLangId == rustv"},
+        {"command": "rustv.playTests", "when": "isWorkspaceTrusted && editorLangId == rustv"}
+      ]
+    },
     "configuration": {
       "title": "RustV",
       "properties": {
@@ -34,6 +55,19 @@
           "default": true,
           "scope": "machine",
           "description": "Start the RustV language server in trusted workspaces."
+        },
+        "rustv.preview.openBrowser": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open a browser when starting a Lantern preview. The terminal always shows the local address."
+        },
+        "rustv.preview.port": {
+          "type": "integer",
+          "scope": "resource",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 0,
+          "description": "Local port for Lantern previews. Use 0 to choose an available port or set a fixed port to reuse a browser bookmark."
         }
       }
     },

@@ -5,6 +5,7 @@ Edit RustV applications and Lantern games in Visual Studio Code. Open any `.rv` 
 - Complete standard-library and Lantern calls, local imports, constants and functions. Hover for signatures, nearby comments and playground support. Type a comma inside a call to see the active argument.
 - Use **Go to Definition**, **Find All References** and the Outline view across local project files.
 - Check unsaved sources for compiler errors, apply spelling and import quick fixes and run **Format Document**.
+- Run the project's tests or preview a Lantern game from the editor toolbar.
 
 ## Start
 
@@ -13,5 +14,15 @@ Edit RustV applications and Lantern games in Visual Studio Code. Open any `.rv` 
 3. After switching compilers choose **RustV: Restart Language Server**. Check the RustV output channel if the compiler is unavailable.
 
 The server uses local files and the SDK's offline manual. It does not run your program or Cargo build scripts. Check projects with external Rust imports explicitly from a terminal. Syntax highlighting works with the server disabled, including in restricted mode.
+
+## Run a project
+
+Save your changes and open a `.rv` file in a trusted project folder. Choose **Run RustV Project** in the editor toolbar or open the Command Palette.
+
+- **RustV: Run Project Tests** runs `rustv test` in the task terminal.
+- **RustV: Play Lantern** opens a live browser preview. The matching offline manual is required.
+- **RustV: Play Lantern with Tests** shows results beside the game. On a new project, choose **Add a test** and save `flight_test.rv` beside `main.rv`. Edit the test to see the result without restarting the game.
+
+Each task starts in the active file's directory. RustV selects the package just as it would from a terminal in that directory. The preview prints a loopback address. To reuse a bookmark, set `rustv.preview.port` to a fixed port. To open the URL yourself, disable `rustv.preview.openBrowser`. Stop a session with **Tasks: Terminate Task** or press Ctrl+C in its terminal.
 
 [Project and compiler guide](https://github.com/ktheindifferent/RustV/blob/main/docs/toolchain.md) · [Report an issue](https://github.com/ktheindifferent/RustV/issues) · [GPL-3.0-only](https://github.com/ktheindifferent/RustV/blob/main/LICENSE)

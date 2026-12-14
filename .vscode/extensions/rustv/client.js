@@ -6,16 +6,20 @@ const os = require('node:os');
 const path = require('node:path');
 
 class Client {
-    constructor(executable, log, notify) {
-        if (executable !== 'rustv' && !path.isAbsolute(executable)) {
+    static executable(value) {
+        if (value !== 'rustv' && (typeof value !== 'string' || !path.isAbsolute(value))) {
             throw new Error('Set rustv.server.path to rustv or the absolute path of a RustV compiler.');
         }
+        return value;
+    }
+
+    constructor(executable, log, notify) {
         this.next = 0;
         this.pending = new Map();
         this.buffer = Buffer.alloc(0);
         this.log = log;
         this.notify = notify;
-        this.child = spawn(executable, ['lsp', '--stdio'], {
+        this.child = spawn(Client.executable(executable), ['lsp', '--stdio'], {
             windowsHide: true, cwd: os.homedir(), stdio: 'pipe',
         });
         this.child.stdout.on('data', bytes => {

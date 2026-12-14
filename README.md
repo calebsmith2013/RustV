@@ -150,6 +150,8 @@ To build the full SDK from this working tree, run `make sdk-linux-full` and extr
 2. For language tools, run `make compiler` and set `rustv.server.path` in user settings to the absolute path of `build/rustv1`. Run `make docs` for the full offline API catalog. A development SDK with `rustv` on PATH includes both. Syntax highlighting also works without a compiler, including with the stable 0.0.2 SDK.
 3. In a trusted workspace open [examples/modules/main.rv](examples/modules/main.rv), hover over `day.score`, press F12 to visit its declaration, or try **Format Document**. The editor checks unsaved changes. Use Quick Fix to accept a suggested name or import.
 
+Choose **Run RustV Project** in the editor toolbar to run the project's tests. In a game project, choose **Play Lantern with Tests** to see each result as you edit. [Editor commands](.vscode/extensions/rustv/README.md#run-a-project)
+
 Other editors can start [`rustv lsp --stdio`](docs/toolchain.md#editor-support) for `.rv` files. To build a standalone VSIX, install `@vscode/vsce`, run `make vsix` and choose **Install from VSIX** in VS Code.
 
 ## Build and run

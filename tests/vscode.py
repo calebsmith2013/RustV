@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -21,14 +22,23 @@ with tempfile.TemporaryDirectory(prefix="rustv-editor-") as tmp:
     data = temp / "data"
     user = data / "User"
     user.mkdir(parents=True)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
     (user / "settings.json").write_text(json.dumps({
         "rustv.server.path": str(driver),
+        "rustv.preview.openBrowser": False,
+        "rustv.preview.port": port,
         "telemetry.telemetryLevel": "off", "extensions.autoUpdate": False,
         "extensions.autoCheckUpdates": False, "update.mode": "none",
         "workbench.startupEditor": "none", "window.restoreWindows": "none",
     }))
     folder = temp / "Score board"
     shutil.copytree(root / "examples/modules", folder, ignore=shutil.ignore_patterns(".rustv"))
+    game = folder / "Cloud & Moon"
+    subprocess.run([driver, "new", "--lantern", game], check=True, stdout=subprocess.PIPE, timeout=20)
+    (game / "tests").mkdir(exist_ok=True)
+    (game / "tests/flight.rv").write_text("fn test_score() -> bool { true }\n")
     if len(sys.argv) > 2:
         with zipfile.ZipFile(sys.argv[2]) as package:
             package.extractall(temp / "unpacked")
