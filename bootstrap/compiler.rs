@@ -1038,6 +1038,12 @@ fn link(
             backend.arg("-C").arg(option);
         }
     }
+    #[cfg(portable_sdk)]
+    if host && fs::read_to_string(lib.join("sdk.version"))
+        .is_ok_and(|version| version.lines().any(|line| line == "data-libs"))
+    {
+        backend.args(["--cfg", "rustv_data"]);
+    }
     if optimize || native {
         // Keep integer overflow behavior independent of the optimizer.
         backend.args(["-Copt-level=3", "-Coverflow-checks=yes"]);

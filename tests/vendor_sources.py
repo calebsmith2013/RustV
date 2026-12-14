@@ -38,7 +38,9 @@ def rejected(message):
 
 
 with tempfile.TemporaryDirectory() as td:
-    build = Path(td)
+    # vendor.toml uses a resolved path. On macOS the temporary directory
+    # may be reached through /var while Cargo reports /private/var.
+    build = Path(td).resolve()
     listed = list(vendor_sdk.inventory())
     assert vendor_sdk.graphics_pins(vendor_sdk.GRAPHICS) == vendor_sdk.GRAPHICS.read_bytes()
     # Detached checkout builds accept only an immutable commit identity.

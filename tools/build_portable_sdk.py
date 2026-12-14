@@ -91,13 +91,15 @@ def portable_packages():
             yield package["name"]
 
 
-def install_libraries(sdk, target, env, packages):
+def install_libraries(sdk, target, env, packages, *, data_libs=False):
     directory = BUILD / "portable-target"
     deps = sdk / "stdlib-deps"
     deps.mkdir()
     if packages:
         (sdk / "packages").mkdir()
     selected = [arg for name in sorted(packages) for arg in ("-p", name)]
+    if data_libs:
+        selected.extend(["--features", "rustv_modules/portable-data"])
     # Cargo reports host build dependencies alongside the target's libraries.
     # Only proc macros run on the host when compiling applications.
     for event in cargo_events("stdlib/Cargo.toml", directory, env, "-p", "rustv_modules",
@@ -232,6 +234,8 @@ def main():
                         help="repeat for a multi-target SDK, defaults to the host")
     parser.add_argument("--package", action="append", metavar="NAME", default=[],
                         help="include a portable workspace SDK package")
+    parser.add_argument("--data-libs", action="store_true",
+                        help="precompile serialization, date, database and logging support for Rust hosts")
     zig = parser.add_mutually_exclusive_group()
     zig.add_argument("--zig", action="store_true", help="use Zig for every selected target")
     zig.add_argument("--zig-target", action="append", default=[], metavar="TRIPLE",
@@ -276,6 +280,8 @@ def main():
         sdk.mkdir()
         vendor_sdk.prepare(BUILD)
         base = build_drivers(sdk, default, host, version)
+        if args.data_libs:
+            version += "data-libs\n"
         install_importer(sdk, host)
         shutil.copy2(ROOT / "LICENSE", sdk)
         if many:
@@ -290,7 +296,7 @@ def main():
             env = base.copy()
             if target in use_zig:
                 install_zig_wrappers(pack, target, env, wrapper)
-            install_libraries(pack, target, env, packages)
+            install_libraries(pack, target, env, packages, data_libs=args.data_libs)
             install_lantern(pack, target, env)
             write_manifest(pack, target, version)
         if args.embed_tools:
