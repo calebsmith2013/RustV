@@ -200,6 +200,7 @@ const run = (source, args = [], stdin = "") => execute({binary, source, args, st
     assert.equal(changes.status, 0, changes.error || changes.stderr);
     assert.equal(changes.stdout, "two 16\n");
     for (const [name, stdout] of [
+        ["collections", "Em, Ari, Mai, Teo\n"],
         ["grid", "6 cells, 3 islands\n"],
         ["music", "G4+B4 ~ | . ~ F4\n"],
         ["filter_loops", "once\n2 Pip / 4 Rae\n"],

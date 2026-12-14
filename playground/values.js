@@ -146,9 +146,9 @@ function typeCheck(vm, value, type, at) {
             ["list", "set", "option"].includes(type.name) ? 1 : value?.schema?.generics.length || 0;
         type.args = Array.from({length: count}, () => typeVariable(type.bound));
     }
-    const local = type.bound === undefined && vm.program.prefix && (vm.program.records.has(type.name) ||
-        vm.program.enumNames.has(type.name));
-    requireType(value, local ? vm.program.prefix + "." + type.name : type.name, at);
+    const owner = type.prefix && sdkLibrary(type.prefix);
+    const local = owner && (owner.records.has(type.name) || owner.enumNames.has(type.name));
+    requireType(value, local ? type.prefix + "." + type.name : type.name, at);
     if (type.bound?.includes("ord") && !["option", "result", "list", "set"].includes(type.name) &&
         !ORDERED_SCALARS.has(type.name)) {
         throw new Diagnostic(at, "expected a totally ordered type, received " + type.name);

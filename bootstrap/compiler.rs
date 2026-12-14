@@ -36,6 +36,8 @@ mod synchronous;
 mod targets;
 #[cfg(portable_sdk)]
 mod portable_reuse;
+#[cfg(portable_sdk)]
+mod platform_runtime;
 #[cfg(bundled_driver)]
 mod build_reuse;
 use self::parser::Parser;
@@ -60,6 +62,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("audio", StandardLibrary::Audio),
     ("bytes", StandardLibrary::Modules),
     ("cli", StandardLibrary::Modules),
+    ("collections", StandardLibrary::Modules),
     ("color", StandardLibrary::Modules),
     ("crypto", StandardLibrary::Modules),
     ("csv", StandardLibrary::Modules),
@@ -393,9 +396,9 @@ fn compile_file(
                 let module = parser.name().map_err(|e| parse_error(&parser, e))?;
                 imported = module.clone();
                 if libraries.synchronous && (kind != "std" || !matches!(module.as_str(),
-                    "editing" | "geo" | "grid" | "history" | "math" | "music" | "option" | "pcm" | "random" | "resample" | "result" | "seq" | "text" | "tween")) {
+                    "collections" | "editing" | "geo" | "grid" | "history" | "math" | "music" | "option" | "pcm" | "random" | "resample" | "result" | "seq" | "text" | "tween")) {
                     return Err(parse_error(&parser,
-                        "synchronous modules support use std math, use std seq, use std text, use std editing, use std grid, use std history, use std music, use std tween, use std geo, use std pcm, use std resample, use std random, use std option, use std result, use lantern, use lantern engine and use host".into()));
+                        "synchronous modules support use std math, use std seq, use std text, use std collections, use std editing, use std grid, use std history, use std music, use std tween, use std geo, use std pcm, use std resample, use std random, use std option, use std result, use lantern, use lantern engine and use host".into()));
                 }
                 if module == "lantern" && kind == "std" {
                     return Err(parse_error(&parser,
@@ -1030,10 +1033,11 @@ fn link(
         // Keep the driver native, even when the SDK's libraries are for another target.
         backend.arg("--target").arg(target);
         let name = target.replace('-', "_").to_ascii_uppercase();
-        let linker = env::var_os(format!("CARGO_TARGET_{name}_LINKER")).or_else(|| {
+        let mut linker = env::var_os(format!("CARGO_TARGET_{name}_LINKER"));
+        if linker.is_none() && !platform_runtime::configure(&mut backend, lib, target)? {
             let local = lib.join(format!("{target}-cc{}", env::consts::EXE_SUFFIX));
-            local.is_file().then(|| local.into_os_string())
-        });
+            linker = local.is_file().then(|| local.into_os_string());
+        }
         if let Some(linker) = linker {
             let mut option = std::ffi::OsString::from("linker=");
             option.push(linker);

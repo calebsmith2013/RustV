@@ -4,9 +4,10 @@
 
 ### Added
 
-- Create SQLite files and commit checked batches through [`sqlite_store`](docs/api/sqlite_store.md). This development SDK package reuses the bundled engine. The existing `sqlite` reader stays read-only.
+- Prepare [native linker inputs](docs/portable-sdk.md#prepare-native-linker-inputs-once) with `--prebuilt-runtime` for Linux GNU and macOS on x86-64 and ARM64 and Windows GNU on x86-64. A relocated kit can link applications with its own Rust backend and LLD. The host still supplies a macOS SDK for Apple targets.
 - Added a shared [project context index](PROJECT-CONTEXT/README.md) and [contributor instructions](AGENTS.md) for development decisions and verification.
 - Compress bytes and expand gzip members within an output limit with [the gzip SDK package](docs/api/gzip.md). [Extend an installed SDK](docs/portable-sdk.md#extend-an-installed-sdk-offline) offline using its precompiled dependencies.
+- Create SQLite files and commit checked batches through [`sqlite_store`](docs/api/sqlite_store.md). This development SDK package reuses the bundled engine. The existing `sqlite` reader stays read-only.
 - Create an application with `rustv new`, a library with `rustv new --lib` or a visual project with `rustv new --lantern`. [RustV.toml](docs/toolchain.md#rustv-projects) selects an entry, source files and local dependencies. Use `rustv sources` to inspect the result.
 - Edit multiple RustV files in the [offline playground](docs/playground.md), jump to errors across tabs and download a project that runs with the CLI. Export whole Lantern projects with `rustv web --playground`, including assets relative to each file.
 - Format sources and tests with `rustv fmt`. Use `--stdout` for a single-file preview or `--check` in CI. Formatting leaves local dependencies untouched.
@@ -22,9 +23,11 @@
 - [Read a file in the background](docs/api/fs.md#stream-a-file-in-the-background) with bounded `fs.lines` and `fs.chunks` queues. `fs.watch_next` reports individual edits, affected paths and when to rescan.
 - [Connect with `std net`](docs/api/net.md) for name resolution, TCP, UDP and WebSocket clients and servers. The native examples run on loopback and pick their own ports.
 - [Authenticate data with `std crypto`](docs/api/crypto.md) using random bytes, HMAC-SHA256, HKDF-SHA256, AES-256-GCM and Ed25519. Portable builds can now read existing `encoding.open_aes256_gcm` messages.
+- [Draw from either end of a deque or schedule work by priority](docs/api/collections.md) with `std collections`. Jobs of equal priority keep their arrival order. Use `map_first_key` and `map_last_key` to read the ends of an ordered map.
 
 ### Changed
 
+- `rustv doctor` checks installed target packs and prebuilt runtime digests. Its full check links all selected platforms and runs a test program only when a host target is present. Portable SDK preparation uses the correct target linker for Rust dependencies that produce shared libraries.
 - Development builds identify themselves as `0.0.3-dev`. Local installers accept development SDKs while the online installation commands keep using the latest stable release.
 - The development SDK exposes `rustv` alongside `rustv1`. The checkout's `./rustv` runs the native compiler after `make compiler`. Use `./rustv-prototype` for the historical Python subset.
 - Build a portable kit with the release selection using `--release-packages`. The SDK builder, archive checks and API guides read package metadata from the workspace manifests.
@@ -33,6 +36,7 @@
 
 ### Fixed
 
+- The playground resolves nested generic field types in the module where the record was declared. An application can use a record with the same name as a library type.
 - Portable SDK preparation can generate Lantern check metadata on stable Rust 1.94.
 
 ## [0.0.2](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2) — 2026-12-13

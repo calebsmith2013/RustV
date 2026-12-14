@@ -122,6 +122,8 @@ def exercise(dist, target):
                                        text=True, timeout=180) == "network\n"
         assert subprocess.check_output([primary, "run", ROOT / "tests/crypto.rv"], cwd=work,
                                        text=True, timeout=180) == "crypto\n"
+        assert subprocess.check_output([primary, "run", ROOT / "tests/collections.rv"], cwd=work,
+                                       text=True, timeout=180) == "Em, Ari, Mai, Teo\n"
         marker = kit / "keep local changes.txt"
         marker.write_text("unchanged")
         install(dist, prefix)

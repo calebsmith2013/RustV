@@ -40,9 +40,10 @@ Run `python3 tests/sqlite_store.py build/rustv0 build/rustv1` and
 `python3 tests/sqlite_snapshot.py build/rustv0 build/rustv1` with the
 two installed drivers. The store suite independently reads the committed
 files and checks rollback, row counts, concurrency and file preservation.
-The manual example linked for x86-64 and ARM64 Linux and macOS and
-x86-64 Windows GNU using precompiled packages. Only Intel macOS ran
-it locally. Release-kit qualification runs on each native host.
+The official 0.0.2 Linux x86-64 kit has the dependencies needed to extend
+it offline with both `sqlite_store` and `gzip`. Both drivers passed the
+store and snapshot suites in the extended kit. A custom kit built without
+`sqlite` can lack the precompiled `rusqlite` dependency.
 
 ## Lantern
 

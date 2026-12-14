@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The nearest item is at the end of each stack. Only rebalance when the
+// requested end is empty, keeping half the remaining items on each side.
+struct Deque<T>(list<T> left, list<T> right);
+struct Popped<T>(T value, Deque<T> rest);
+
+fn deque<T>(list<T> values) -> Deque<T> {
+    Deque(list<T>(), values)
+}
+
+fn size<T>(Deque<T> items) -> int {
+    list_len(items.left) + list_len(items.right)
+}
+
+fn values<T>(Deque<T> items) -> list<T> {
+    let mut first = items.left;
+    list_reverse(first);
+    [..first, ..items.right]
+}
+
+fn front<T>(Deque<T> items) -> option<T> {
+    if list_len(items.left) > 0 {
+        list_last(items.left)
+    } else {
+        list_first(items.right)
+    }
+}
+
+fn back<T>(Deque<T> items) -> option<T> {
+    if list_len(items.right) > 0 {
+        list_last(items.right)
+    } else {
+        list_first(items.left)
+    }
+}
+
+fn push_front<T>(Deque<T> items, T value) -> Deque<T> {
+    let mut left = items.left;
+    push(left, value);
+    Deque(left, items.right)
+}
+
+fn push_back<T>(Deque<T> items, T value) -> Deque<T> {
+    let mut right = items.right;
+    push(right, value);
+    Deque(items.left, right)
+}
+
+fn pop_front<T>(Deque<T> items) -> option<Popped<T>> {
+    let mut left = items.left;
+    let mut right = items.right;
+    if list_len(left) == 0 {
+        let n = list_len(right);
+        if n == 0 {
+            return none();
+        }
+        let split = n / 2 + n % 2;
+        left = right[..split];
+        list_reverse(left);
+        right = right[split..];
+    }
+    let some(value) = list_pop(left) else {
+        return none();
+    };
+    some(Popped(value, Deque(left, right)))
+}
+
+fn pop_back<T>(Deque<T> items) -> option<Popped<T>> {
+    let flipped = Deque(items.right, items.left);
+    let some(item) = pop_front(flipped) else {
+        return none();
+    };
+    some(Popped(item.value, Deque(item.rest.right, item.rest.left)))
+}
+
+// The ordered map stores each priority once. No insertion counter needs
+// to wrap and values with equal priority never need to be compared.
+struct PriorityQueue<T>(map<int, Deque<T>> groups);
+struct Job<T>(int priority, T value, PriorityQueue<T> rest);
+
+fn priority_queue<T>() -> PriorityQueue<T> {
+    PriorityQueue(map<int, Deque<T>>())
+}
+
+fn queued<T>(PriorityQueue<T> jobs) -> int {
+    let mut count = 0;
+    for group in map_iter_values(jobs.groups) {
+        count += size(group);
+    }
+    count
+}
+
+fn enqueue<T>(PriorityQueue<T> jobs, int priority, T value) -> PriorityQueue<T> {
+    let mut groups = jobs.groups;
+    let group = option_unwrap_or(map_take(groups, priority), deque(list<T>()));
+    put(groups, priority, push_back(group, value));
+    PriorityQueue(groups)
+}
+
+fn highest<T>(PriorityQueue<T> jobs) -> option<int> {
+    let mut groups = jobs.groups;
+    while let some(priority) = map_last_key(groups) {
+        let some(group) = map_get(groups, priority) else {
+            return none();
+        };
+        if size(group) > 0 {
+            return some(priority);
+        }
+        map_take(groups, priority);
+    }
+    none()
+}
+
+fn peek<T>(PriorityQueue<T> jobs) -> option<T> {
+    let some(priority) = highest(jobs) else {
+        return none();
+    };
+    let some(group) = map_get(jobs.groups, priority) else {
+        return none();
+    };
+    front(group)
+}
+
+fn dequeue<T>(PriorityQueue<T> jobs) -> option<Job<T>> {
+    let mut groups = jobs.groups;
+    while let some(priority) = map_last_key(groups) {
+        let some(group) = map_take(groups, priority) else {
+            return none();
+        };
+        let some(item) = pop_front(group) else {
+            continue;
+        };
+        if size(item.rest) > 0 {
+            put(groups, priority, item.rest);
+        }
+        return some(Job(priority, item.value, PriorityQueue(groups)));
+    }
+    none()
+}

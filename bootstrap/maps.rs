@@ -65,6 +65,14 @@ pub async fn rv_map_get_before<K: Ord, V: Clone>(values: RvMap<K, V>, end: K) ->
     values.0.range(..end).next_back().map(|(_, value)| value.clone())
 }
 
+pub async fn rv_map_first_key<K: Ord + Clone, V>(values: RvMap<K, V>) -> Option<K> {
+    values.0.first_key_value().map(|(key, _)| key.clone())
+}
+
+pub async fn rv_map_last_key<K: Ord + Clone, V>(values: RvMap<K, V>) -> Option<K> {
+    values.0.last_key_value().map(|(key, _)| key.clone())
+}
+
 pub async fn rv_map_keys<K: Ord + Clone, V>(values: RvMap<K, V>) -> RvList<K> {
     let items = match Arc::try_unwrap(values.0) {
         Ok(table) => table.into_keys().collect(),

@@ -128,6 +128,16 @@ def exercise(driver, root):
     run(INCREMENT, path=empty, reject=True)
     assert empty.read_bytes() == b""
 
+    example = Path(__file__).resolve().parents[1] / "docs/api/sqlite_store.md"
+    source = root / "guide.rv"
+    source.write_text(example.read_text(encoding="utf-8").split("```rustv\n", 1)[1].split("```", 1)[0],
+                      encoding="utf-8")
+    counter = root / "counter.sqlite"
+    subprocess.run([driver, "build", "--sdk-only", source, "-o", binary], check=True, timeout=180)
+    assert subprocess.check_output([binary, counter], text=True, timeout=20) == "1\n"
+    with closing(sqlite3.connect(counter)) as db:
+        assert db.execute("SELECT label,n FROM counts").fetchall() == [("visits", 1)]
+
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
