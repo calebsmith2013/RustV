@@ -702,6 +702,12 @@ and `bool filtered`. A filtered result omits at least one table entry.
 Pass `path root` directly to a space query. Display `option<text> filesystem`
 when the platform supplies it. A path need not be valid UTF-8.
 
+### `clock_metrics.Discipline`
+
+A [Linux clock observation](api/clock_metrics.md) has `int state`,
+`int status_flags` and `bool synchronized`. A reported fault preserves
+the kernel state and flags.
+
 ### `host_metrics.Memory`
 
 A [physical memory sample](api/host_metrics.md) in bytes. Read `int total` and `int available` for RAM. The fields `option<int> swap_total` and `option<int> swap_available` are absent when the system has no reliable measurement.

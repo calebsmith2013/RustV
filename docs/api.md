@@ -174,6 +174,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 
 ### System integration
 
+- [`clock_metrics` · Read Linux clock synchronization](api/clock_metrics.md)
 - [`desktop` · Render and control a desktop form](api/desktop.md)
 - [`document` · Extract text from documents](api/document.md)
 - [`host_metrics` · Read memory and CPU counters](api/host_metrics.md)
