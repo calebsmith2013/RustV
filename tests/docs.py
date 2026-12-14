@@ -374,6 +374,7 @@ guide_outputs = {
     "guide-greeting": "STAR FERRY\n",
     "guide-signed": "4\n",
     "guide-set-iteration": "added\n0 air\n1 sea\n2 sky\nsea, sky\n",
+    "guide-vacant": "Reserved for Mira\n",
     "guide-grid": "pine\n",
     "guide-record-base": "rain 3 2\n",
     "guide-loop-fields": "0 rain 3\n1 snow 1\n",
