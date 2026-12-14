@@ -57,6 +57,23 @@ for (const form of ["1, 1", "0, 2", "3, 2", "COLUMNS, 2", "2, 2 + n"]) {
     assert.equal(read(four.replace("2, 2", form)).entries[0].layout, undefined);
 }
 assert.equal(read(four.replace("sprite(p)", "sprite(other)")).entries[0].layout, undefined);
+// A sheet returned from a separate helper must retain its pose boundaries.
+const pixels = 'fn strip() -> result<image> { return a.pixel_art(["0011","1100"], [0,1]); }';
+const frames = 'fn walk() -> result<list<a.Sprite>> { return a.sheet(a.sprite(strip()?), 2, 1); }';
+for (const text of [pixels + frames, frames + pixels]) {
+    const source = "use lantern as a; " + text;
+    const art = read(source);
+    assert.equal(art.entries[0].name, "walk");
+    assert.deepEqual(sprite.pose(art.entries[0], 1), ["11", "00"]);
+    sprite.putPose(art.entries[0], 1, ["01", "11"]);
+    assert.equal(write(source, art), source.replace('"0011","1100"', '"0001","1111"'));
+}
+for (const use of [frames + "fn other() { strip()?; }", frames.replace("2, 1", "3, 1"),
+    frames.replace("2, 1", "n, 1"), frames.replace("strip()", "other()"), frames.replace("strip()", "strip(1)")]) {
+    const entry = read("use lantern as a; " + pixels + use).entries[0];
+    assert.equal(entry.name, "strip");
+    assert.equal(entry.layout, undefined);
+}
 const several = 'use lantern; fn pose() { let mut up: image = lantern.pixel_art(["0"], [1])?;' +
     ' let down = lantern.pixel_art(["0"], [1])?; } fn icon() { let pixel = lantern.pixel_art(["0"],[2])?; }';
 const sheet = read(several);

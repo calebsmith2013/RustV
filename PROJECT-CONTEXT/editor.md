@@ -19,6 +19,13 @@ with Playwright for the offline interface.
 
 ## Sprite palettes
 
+The sprite editor recognizes an adjacent pixel binding or a direct
+`sheet(sprite(image_helper()?), columns, rows)` return. For the latter
+use a zero-argument helper with one caller and a single literal
+`pixel_art` return. Keep ambiguous uses and computed dimensions as one
+image. `node tests/sprites.cjs` checks both declaration orders.
+`node tests/sprites_browser.cjs` paints and exports the Butterfly strip.
+
 `docs/sprites.js` reads literal rows in `pixel_art` calls. For named
 palette colors it reuses `tuneSource.read` from `docs/tune.js`. Only
 six-digit hex constants in the current file qualify. Keep a reference

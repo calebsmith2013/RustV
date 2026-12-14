@@ -89,6 +89,7 @@
 
 ### Fixed
 
+- The playground [sprite editor](docs/lantern-sketch.md#animate-a-pair-of-claws) recognizes sheets such as Butterfly when a separate function returns the artwork. You can edit one pose without changing the others.
 - The offline manual workflow now builds the project manifest reader before checking every Lantern starter on a clean runner.
 - [`rustv doctor`](docs/portable-sdk.md) and its quick check now name missing Lantern core files needed by `rustv check` and `rustv test`. Headless SDKs still omit Lantern.
 - Records named `list_len`, `is_some`, `is_none`, `is_ok` or `is_err` now accept variables and fields in constructor calls, just like literals.

@@ -19,28 +19,37 @@ const spriteSource = (() => {
             const color = field.type === "color" && !colorsByName.has(field.name) ? field.value : undefined;
             colorsByName.set(field.name, color);
         }
-        // Recognize an adjacent sheet(sprite(pixels), columns, rows) call.
-        // Keep computed layouts and other uses of the image intact.
-        function layout(cursor, local, width, height) {
+        // Recognize a sheet from either an adjacent pixel binding or a
+        // direct call to a zero-argument image helper. Never run user code.
+        function sheet(cursor, local) {
             const take = token => word(cursor) === token && ++cursor;
             const call = name => (take(prefix) || take("lantern")) && take(".") && take(name) && take("(");
             const count = () => /^\d+$/.test(word(cursor)) ? Number(word(cursor++)) : 0;
-            if (!take("?") || !take(";")) return;
-            if (take("let")) {
-                take("mut");
-                if (!/^[A-Za-z_]\w*$/.test(word(cursor++)) || !take("=")) return;
-            } else take("return");
-            if (!call("sheet") || !call("sprite") || !take(local)) return;
+            if (local) {
+                if (!take("?") || !take(";")) return;
+                if (take("let")) {
+                    take("mut");
+                    if (!/^[A-Za-z_]\w*$/.test(word(cursor++)) || !take("=")) return;
+                } else take("return");
+            }
+            if (!call("sheet") || !call("sprite")) return;
+            const image = word(cursor++);
+            if (local && image !== local) return;
+            if (!local && (!take("(") || !take(")") || !take("?"))) return;
             take(",");
             if (!take(")") || !take(",")) return;
             const columns = count();
             if (!take(",")) return;
             const rows = count();
             take(",");
-            if (take(")") && columns * rows > 1 && width % columns === 0 && height % rows === 0) {
-                return {columns, rows};
-            }
+            if (take(")") && columns * rows > 1) return {image, columns, rows};
         }
+        function layout(grid, pixels) {
+            if (!grid) return;
+            const {columns, rows} = grid;
+            if (pixels[0].length % columns === 0 && pixels.length % rows === 0) return {columns, rows};
+        }
+        const images = new Map(), sheets = new Map(), calls = new Map();
         function literal(start, name, binding) {
             let cursor = start + 4;
             const take = token => word(cursor) === token && ++cursor;
@@ -67,9 +76,12 @@ const spriteSource = (() => {
             if (colors.some(value => value > 0xffffff) ||
                 rows.some(row => row.length !== rows[0].length ||
                     [...row].some(key => index(key) >= colors.length))) return;
-            const geometry = binding && layout(cursor, binding, rows[0].length, rows.length);
-            return {name, layout: geometry, line: tokens[start].line, start: tokens[start].at, end: tokens[cursor - 1].at + 1,
+            const geometry = binding && layout(sheet(cursor, binding), rows);
+            const entry = {name, layout: geometry, line: tokens[start].line, start: tokens[start].at, end: tokens[cursor - 1].at + 1,
                 rowTokens, colorTokens, rows, colors: colors.map(hex)};
+            if (word(start - 2) === "{" && word(start - 1) === "return" &&
+                word(cursor) === ";" && word(cursor + 1) === "}") images.set(name, entry);
+            return entry;
         }
         // Single-sprite helpers are usually named for the picture. If a
         // function paints several, prefer each local binding over repeating
@@ -79,6 +91,11 @@ const spriteSource = (() => {
             if (word(i) === "fn" && word(i + 2) === "(") {
                 name = word(i + 1);
                 first = entries.length;
+            }
+            if (word(i + 1) === "(") calls.set(word(i), (calls.get(word(i)) || 0) + 1);
+            if (word(i) === "return" && word(i - 1) === "{") {
+                const grid = sheet(i + 1);
+                if (grid) sheets.set(grid.image, {name, grid});
             }
             if (![prefix, "lantern"].includes(word(i)) || word(i + 1) !== "." ||
                 word(i + 2) !== "pixel_art" || word(i + 3) !== "(" || word(i - 1) === ".") continue;
@@ -98,6 +115,16 @@ const spriteSource = (() => {
                 entry.name = label;
             }
             entries.push(entry);
+        }
+        for (const [helper, {name, grid}] of sheets) {
+            // Require a single definition and a single use, in either order.
+            const entry = images.get(helper);
+            if (!entry || calls.get(helper) !== 2) continue;
+            const geometry = layout(grid, entry.rows);
+            if (geometry) {
+                entry.name = name;
+                entry.layout = geometry;
+            }
         }
         return {entries, prefix, names};
     }
