@@ -71,8 +71,38 @@ fn sprites(lantern.Frame page) -> result<unit> {
     ok(())
 }
 
+fn maps(lantern.Frame page) -> result<unit> {
+    let grass = lantern.sprite(lantern.pixel_art(["0"], [0x72bd89])?);
+    let water = lantern.sprite(lantern.pixel_art(["0"], [0x357fa5])?);
+    let tiles = [grass, water];
+    let origin = lantern.Vec2(1.5, 0.5);
+    let park = lantern.tile_map(origin, 4, 5, tiles, [[1, 2, 1], [1, 0, 2]])?;
+    if let ok(_) = lantern.tile_map(origin, 4, 5, tiles, [[1], [1, 2]]) { return err("ragged"); }
+    if let ok(_) = lantern.tile_map(origin, 0, 5, tiles, [[1]]) { return err("map width"); }
+    if let ok(_) = lantern.tile_map(origin, 4, 5, tiles, [[1, ~0]]) { return err("map ID"); }
+    let stale = lantern.TileMap(park.layout, boards.transpose(park.board)?, tiles);
+    let missing = lantern.TileMap(park.layout, boards.from_rows([[1, 2, 1], [1, 0, 3]])?, tiles);
+    let spot = lantern.Vec2(10.0, 6.0);
+    if let ok(_) = lantern.draw_map(page, stale) { return err("stale map size"); }
+    if let ok(_) = lantern.draw_map(page, missing) { return err("missing sprite"); }
+    if lantern.pixel(page, 2, 1) != some(0x213044ff) { return err("partial map"); }
+    if let some(_) = lantern.pick_map(stale, spot) { return err("stale pick"); }
+    if let some(_) = lantern.pick_map(missing, spot) { return err("unknown pick"); }
+    if let some(_) = lantern.pick_map(park, lantern.Vec2(14.0, 6.0)) { return err("map edge"); }
+    let some(hit) = lantern.pick_map(park, spot) else { return err("missed water"); };
+    let some(hole) = lantern.pick_map(park, lantern.Vec2(9.999, 6.0)) else { return err("gap"); };
+    if hit.index != 5 || hit.value != 2 || hole.value != 0 { return err("map pick"); }
+    lantern.draw_map(page, park)?;
+    if lantern.pixel(page, 2, 1) != some(0x72bd89ff) ||
+       lantern.pixel(page, 9, 6) != some(0x213044ff) ||
+       lantern.pixel(page, 10, 6) != some(0x357fa5ff) { return err("map draw"); }
+    ok(())
+}
+
 fn main() -> result<unit> {
     let page = lantern.frame(19, 14)?;
+    lantern.clear(page, 0x213044);
+    maps(page)?;
     lantern.clear(page, 0x213044);
     sprites(page)?;
     lantern.clear(page, 0x213044);

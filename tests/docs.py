@@ -85,6 +85,12 @@ assert api["lantern.pixel_grid"]["returns"] == "result<grid.Grid<int>>"
 assert api["lantern.grid_image"]["returns"] == "result<image>"
 assert api["lantern.palette_sprite"]["types"] == ["grid.Grid<int>", "list<int>"]
 assert manual["apiFields"]["lantern.Tile"]["value"] == "T"
+assert manual["apiFields"]["lantern.TileMap"] == {
+    "layout": "lantern.TileGrid", "board": "grid.Grid<int>", "tiles": "list<lantern.Sprite>"}
+assert api["lantern.tile_map"]["types"] == [
+    "lantern.Vec2", "int", "int", "list<lantern.Sprite>", "list<list<int>>"]
+assert api["lantern.pick_map"]["returns"] == "option<lantern.Tile<int>>"
+assert api["lantern.draw_map"]["types"] == ["lantern.Frame", "lantern.TileMap"]
 assert api["history.try_edit"]["returns"] == "result<history.Timeline<T>, E>"
 assert api["history.try_edit"]["types"][1] == "fn(T) -> result<T, E>"
 assert api["list_first"]["returns"] == "option<T>"

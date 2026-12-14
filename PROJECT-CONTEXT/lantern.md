@@ -109,3 +109,16 @@ See [architecture](architecture.md) for the engine package boundary and
 [verification](verification.md) for build prerequisites. Use an isolated
 local engine SDK for native preview and compiled WebAssembly checks. Keep
 the portable core and offline playground usable without a window library.
+
+## Tile maps
+
+`native/lantern/board.rv` gives a `TileMap` the same one-based sprite
+IDs as `draw_tiles`. Zero leaves any earlier layer visible, and a hit on
+that cell still returns a tile. Keep the layout and the underlying
+`grid.Grid<int>` accessible for routing, collision checks and changing a
+palette. Check the dimensions before delegating to `draw_tiles`, since
+a transposed board can have the expected number of cells.
+
+Run `build/lantern-local/rustv1 run tests/tiles.rv` with a Lantern SDK.
+The manual and web checks exercise the same fixture. [Pocket Cove](../docs/api/lantern.md#paint-a-tile-map)
+uses a second sprite palette to conceal treasure without changing its ID.

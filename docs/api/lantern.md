@@ -1415,6 +1415,88 @@ board must be nonempty and have exactly one ID per cell. Invalid IDs or
 dimensions return an error before painting. The same limits as
 `lantern.blit` apply to tile positions and sizes.
 
+## Paint a tile map
+
+Find the hidden chest in **Pocket Cove**. Hold down the pointer and
+drag across the islands to dig. The sand and the treasure share one
+picture until you find tile 4. Move the 4 to a different square to
+play again, or add a second one to reveal two chests at once.
+
+```rustv playground
+use lantern as art;
+
+fn main() -> result<unit> {
+    let wave = art.sprite(art.pixel_art([
+        "........", "........", "....0...", ".011.10.",
+        "........", "........", "........", "........",
+    ], [0x49babc, 0x86ede0])?);
+    let sand = art.sprite(art.pixel_art([
+        "00000000", "00200000", "00000000", "00000100",
+        "00000000", "01000000", "00000020", "00000000",
+    ], [0xffdb89, 0xe6ab67, 0xffefb4])?);
+    let palm = art.sprite(art.pixel_art([
+        "00000220", "02222332", "23332300", "30031330",
+        "00001300", "00001000", "00011000", "00000000",
+    ], [0xffdb89, 0x9b5148, 0x6eca68, 0x147761])?);
+    let chest = art.sprite(art.pixel_art([
+        "00000000", "00111100", "01322310", "01111110",
+        "01233210", "01322310", "01111110", "00000000",
+    ], [0xffdb89, 0x653756, 0xcb5644, 0xffb944])?);
+    let cove = art.tile_map(art.Vec2(0.0, 0.0), 16, 16, [wave, sand, palm, chest], [
+        [0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+        [0, 0, 3, 2, 0, 0, 0, 1, 0, 0, 0, 0],
+        [1, 2, 2, 2, 3, 0, 0, 0, 3, 2, 0, 1],
+        [0, 0, 2, 3, 0, 1, 0, 2, 2, 4, 2, 0],
+        [0, 1, 0, 0, 0, 0, 0, 0, 2, 2, 0, 0],
+        [0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1],
+    ])?;
+    // Until the treasure is found, draw sand in its place.
+    let chart = art.TileMap(cove.layout, cove.board, [wave, sand, palm, sand]);
+    art.sketch("Pocket Cove", 192, 112, |page, e| {
+        art.backdrop(page, 0x238da8, 0x13416b)?;
+        art.draw_map(page, chart)?;
+        if e.left {
+            if let some(hit) = art.pick_map(chart, art.pointer(e)) {
+                let names = ["Sea", "Wave", "Sand", "Palm", "Treasure!"];
+                if hit.value == 4 { art.draw_map(page, cove)?; }
+                art.outline(page, hit.origin.x, hit.origin.y, 16, 16, 0xfff3b0)?;
+                let label = names[hit.value];
+                return art.caption(page, 100.0, 1, f"{label} at {hit.x}, {hit.y}", 0xfff3b0);
+            }
+        }
+        art.caption(page, 100.0, 1, "Touch the sand to dig", 0xc4fff0)
+    })
+}
+```
+
+### `lantern.tile_map`
+
+Turn rows of tile IDs into a [map](../api-types.md#lanterntilemap).
+Give the top left corner, the pixel size of one tile and the sprites
+in ID order. Zero leaves the background visible. One draws the first
+sprite. Each row must have the same positive length. The constructor
+checks every ID and applies the [layout limits](#pick-and-paint-a-tile).
+
+### `lantern.TileMap`
+
+Reuse an existing layout and board with another set of sprites.
+Pocket Cove uses sand for both IDs 2 and 4 on its treasure chart.
+You can also pass the board to [grid](grid.md) for edits and paths.
+
+### `lantern.draw_map`
+
+Draw a map at its origin. The layout must match the board. All IDs
+and dimensions are checked before any tile is painted, including on
+a map assembled with `TileMap`. Draw more maps in sequence to layer
+trees, fences or other scenery over the ground.
+
+### `lantern.pick_map`
+
+Look up a tile at a pixel position. An empty cell returns a tile with
+value zero. Outside the map, on an invalid layout or for a missing
+sprite at that position, the result is `none()`. The returned tile
+also gives the column, row, index, origin and center.
+
 ## Draw and pick a grid of values
 
 Paint a row of fruit and a row of leaves. A tap at (33, 17) adds a

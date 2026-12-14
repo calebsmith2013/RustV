@@ -1052,6 +1052,14 @@ one tile in pixels.
 
 [`lantern.Vec2 origin`](#lanternvec2) · `int columns` · `int rows` · `int width` · `int height`
 
+### `lantern.TileMap`
+
+A [tile map](api/lantern.md#paint-a-tile-map) keeps its layout, a grid of
+sprite IDs and the sprites together. Zero leaves a tile empty. ID 1 draws
+`tiles[0]`.
+
+[`lantern.TileGrid layout`](#lanterntilegrid) · [`grid.Grid<int> board`](#gridgrid) · `list<lantern.Sprite> tiles`
+
 ### `lantern.Tile`
 
 One [cell on the canvas](api/lantern.md#draw-and-pick-a-grid-of-values).

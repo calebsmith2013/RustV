@@ -706,6 +706,14 @@ let next = lantern.translate_rect(player, allowed);
 
 These calculations work without a window and in synchronous hosts. Try [Lily Lights](index.html#play/lily) and [follow a jump](lantern-sketch.md#jump-to-a-firefly) from a tap to the first contact with a lily pad.
 
+### Draw a map from rows
+
+[Dig for treasure in Pocket Cove](api/lantern.md#paint-a-tile-map).
+Use `lantern.tile_map` to turn a few rows of numbers into scenery.
+Draw the result with `lantern.draw_map`. Call `lantern.pick_map` with
+`lantern.pointer(event)` to find out which tile the player touched.
+Use the map’s `board` with the same grid tools as a puzzle or a path.
+
 ### Routes, collisions and mesh selections
 
 If your game already has a [grid](api/grid.md), pass it to

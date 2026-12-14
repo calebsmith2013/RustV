@@ -7,6 +7,32 @@ use std math;
 use std sdl;
 
 struct Tile<T>(int index, int x, int y, lantern.Vec2 origin, lantern.Vec2 center, T value);
+struct TileMap(TileGrid layout, grid.Grid<int> board, list<lantern.Sprite> tiles);
+
+// IDs follow draw_tiles. Keep the board available for paths and edits.
+fn tile_map(lantern.Vec2 origin, int width, int height, list<lantern.Sprite> tiles,
+            list<list<int>> rows) -> result<TileMap> {
+    let board = grid.from_rows(rows)?;
+    let layout = tiles_for(board, origin, width, height)?;
+    for i, id in board.cells {
+        if id > list_len(tiles) { return err(f"unknown tile {id} at index {i}"); }
+    }
+    ok(TileMap(layout, board, tiles))
+}
+
+fn draw_map(lantern.Frame page, TileMap layer) -> result<unit> {
+    if layer.layout.columns != layer.board.width || layer.layout.rows != layer.board.height {
+        return err("draw_map needs a board that fits the layout");
+    }
+    draw_tiles(page, layer.layout, layer.tiles, layer.board.cells)
+}
+
+fn pick_map(TileMap layer, lantern.Vec2 point) -> option<Tile<int>> {
+    if let err(_) = tile_bounds(layer.layout) { return none(); }
+    let tile = pick_tile(layer.layout, layer.board, point)?;
+    if tile.value > list_len(layer.tiles) { return none(); }
+    some(tile)
+}
 
 // One unsigned 0xRRGGBBAA word per cell. Keep the RGB channels even in
 // transparent pixels so editing and exporting a texture is lossless.
