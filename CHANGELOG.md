@@ -1,5 +1,9 @@
 # RustV changelog
 
+## Unreleased — 0.0.4-dev
+
+### Added
+
 ## [0.0.3](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.3) — 2026-12-14
 
 ### Added

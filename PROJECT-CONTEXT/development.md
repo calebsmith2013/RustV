@@ -1,6 +1,16 @@
 # Development status
 
-RustV 0.0.3 is the release baseline. The [changelog](../CHANGELOG.md) records user-facing changes. Start the next development section when work resumes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
+RustV 0.0.4-dev is in development on public main. RustV 0.0.3 is the release baseline. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
+
+## 0.0.4 goals
+
+Use a playable multi-level game as an integration test from the beginner course through an offline export. Check saves, music, menus, animated movement and replay tests. Also test a non-game application.
+
+- Share typed JSON and versioned saves across native, playground and WebAssembly. Extend collections, iteration, strings, file operations and async networking.
+- Improve inference, patterns, reusable generics, diagnostics and compiler performance. Move more parsing and SDL logic to RustV and measure bootstrap coverage.
+- Extend Lantern animation, scenes, physics, UI, tile editing, preview profiling, input restoration and replay checks.
+- Improve templates, project locking, incremental builds, editor completions and debugging. Connect the offline language reference to editable examples and compatibility information.
+- Verify optional components and compiled web exports on six hosts. Check native Windows and macOS support in their runners before advertising them. Keep stable installation links until release.
 
 ## What works on main
 
