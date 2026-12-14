@@ -19,7 +19,7 @@ def digest(path):
 
 
 def exercise(source, work, binding="gzip"):
-    dependency = {"gzip": "flate2", "clock_metrics": "libc"}[binding]
+    dependency = {"gzip": "flate2", "clock_metrics": "libc", "pressure_metrics": "libc"}[binding]
     tool = ROOT / "tools/extend_portable_sdk.py"
     output = work / "extended kit"
     original = {p: digest(p) for p in source.rglob("sdk.version")}
@@ -84,8 +84,10 @@ def exercise(source, work, binding="gzip"):
     run(binding, reject, f"exactly one precompiled {dependency}", sdk=damaged)
     deps = damaged / "stdlib-deps"
     deps.mkdir()
-    for suffix in ("one", "two"):
-        (deps / f"lib{dependency}-{suffix}.rlib").touch()
+    (deps / f"lib{dependency}-one.rlib").touch()
+    if binding == "pressure_metrics":
+        run(binding, reject, "exactly one precompiled rustv_std", sdk=damaged)
+    (deps / f"lib{dependency}-two.rlib").touch()
     run(binding, reject, f"exactly one precompiled {dependency}", sdk=damaged)
     assert not reject.exists()
     assert not list(work.glob(".extended-*"))
@@ -95,7 +97,7 @@ def exercise(source, work, binding="gzip"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sdk", type=Path, help="portable kit without the selected package")
-    parser.add_argument("--package", choices=("gzip", "clock_metrics"), default="gzip")
+    parser.add_argument("--package", choices=("gzip", "clock_metrics", "pressure_metrics"), default="gzip")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="RustV extend ") as directory:
         exercise(args.sdk.resolve(), Path(directory), args.package)

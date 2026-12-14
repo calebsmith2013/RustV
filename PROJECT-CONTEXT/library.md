@@ -78,6 +78,10 @@ Run `cargo test --locked --offline --config build/vendor.toml --manifest-path st
 after preparing the vendor mirror. The group and mount fixtures run on
 any host. Build `tests/pressure_metrics.rv` with both portable drivers
 and run it on the matching host for the SDK contract.
+The direct libc and `rustv_std` dependencies allow offline extension
+of compatible current and 0.0.2 kits. Run
+`python3 tests/extend_portable_sdk.py SDK --package pressure_metrics`
+with a kit that lacks the binding. No new package features are selected.
 
 ## SDK package declarations
 
