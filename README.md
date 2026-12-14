@@ -52,11 +52,9 @@ curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/ktheindi
 & ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/ktheindifferent/RustV/v0.0.2/install.ps1')))
 ```
 
-These commands run the versioned [shell](install.sh) or [PowerShell](install.ps1) script. Open a new terminal and check `rustv1 --version`, `rustc --version` and `cargo --version`.
+Open a new terminal and check `rustv1 --version`, `rustc --version` and `cargo --version`.
 
 Native builds use a system linker. Install a C compiler on Linux, Command Line Tools on macOS or the Visual Studio C++ Build Tools for your architecture on Windows. The offline playground runs in a browser.
-
-To install offline, save the script, your [platform archive](#choose-a-download) and `SHA256SUMS` together. Run `sh install.sh --from .` or `.\install.ps1 -From .`. The Unix installer links `~/.local/bin/rustv1` and adds that directory to your shell profile when needed. Windows adds the versioned directory under `%LOCALAPPDATA%\RustV` to your user PATH. Use `--no-path` or `-NoPath` to leave PATH alone.
 
 <details>
 <summary>Optional standalone Rust installation with Rustup</summary>
@@ -78,6 +76,17 @@ winget install --id Rustlang.Rustup --exact --source winget
 Open a new terminal and check `rustc --version` and `cargo --version`.
 
 </details>
+
+## Install RustV offline
+
+Save the [0.0.2 portable SDK for your platform](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2), [SHA256SUMS](https://github.com/ktheindifferent/RustV/releases/download/v0.0.2/SHA256SUMS) and the matching installer below in one folder. Keep the archive compressed and run the command from that folder.
+
+| System | Installer | Command |
+| --- | --- | --- |
+| Linux, macOS or WSL | [install.sh](https://github.com/ktheindifferent/RustV/releases/download/v0.0.2/install.sh) | `sh install.sh --from .` |
+| Windows PowerShell | [install.ps1](https://github.com/ktheindifferent/RustV/releases/download/v0.0.2/install.ps1) | `.\install.ps1 -From .` |
+
+The Unix installer links `~/.local/bin/rustv1` and adds that directory to your shell profile when needed. Windows adds the versioned directory under `%LOCALAPPDATA%\RustV` to your user PATH. Use `--no-path` or `-NoPath` to leave PATH alone.
 
 ## Learn RustV
 

@@ -29,6 +29,7 @@ Expect **2 passed** in the preview. Try [changing the harvest assertion](../docs
 ## Release boundaries
 
 - [0.0.2](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2) and the [GitHub Pages manual](https://ktheindifferent.github.io/RustV/) are the stable baseline for Linux, macOS and Windows on x86-64 and ARM64. Preview the development manual locally with `make docs`.
-- Online installers select the stable tag. For local development archives use `--from` or `-From`. The [native SDK workflow](../.github/workflows/portable-sdk.yml) builds a shared manual and exercises the installer on six hosts. A verification run does not publish a release or update Pages.
+- Pin the [offline installer links](../README.md#install-rustv-offline), checksum list and online commands to the same release. The scripts in `main` expect development kits for `--from` or `-From`. Test the three stable downloads together using a temporary `HOME` on Unix or `-InstallRoot` and `-NoPath` on Windows. Check the installed `rustv1 --version` against the tag.
+- The [native SDK workflow](../.github/workflows/portable-sdk.yml) builds a shared manual and exercises the installer on six hosts. A verification run does not publish a release or update Pages.
 - The offline playground runs Lantern games with the core SDK. Distribution of native and compiled web engine builds depends on the selected LanternEngine revision. Check [the packaging rules](architecture.md) and `tools/lantern_package.py` before including them. The engine license change is handled upstream.
 - `make vsix` produces a local extension for testing. Marketplace publication, version tags, release archives and Pages updates are separate release actions.
