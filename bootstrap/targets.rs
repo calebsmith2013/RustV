@@ -211,12 +211,19 @@ impl Options {
     }
 
     pub fn crates(&self) -> Result<()> {
+        use std::io::{self, Write};
         let exe = super::driver_path()?;
+        let mut out = io::stdout().lock();
         for pack in self.packs(exe.parent().ok_or("missing compiler directory")?, true)? {
             let index = super::rust_host::catalog(&pack.lib.join("stdlib-deps"))?;
             for (name, path) in index {
                 if path.is_some() {
-                    println!("{} {name}", pack.target);
+                    if let Err(error) = writeln!(out, "{} {name}", pack.target) {
+                        if error.kind() == io::ErrorKind::BrokenPipe {
+                            return Ok(());
+                        }
+                        return Err(error.to_string());
+                    }
                 }
             }
         }

@@ -13,7 +13,8 @@ Lantern host entry point and its engine dependencies.
 
 The driver reuses target selection, backend flags, link staging and alias
 checks. It rejects the source cache for arbitrary native inputs.
-`sdk-crates` lists only unambiguous rlib names. Crate names do not
+`sdk-crates` lists only unambiguous rlib names. An early pipe close
+ends the listing successfully. Other write errors still fail. Crate names do not
 guarantee available versions or features. Run
 `python3 tests/portable_host.py PATH_TO_KIT` on the two installed stages.
 The suite covers plain, mixed and test hosts, relative modules, reloaded

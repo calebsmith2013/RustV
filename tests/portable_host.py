@@ -2,6 +2,7 @@
 """Compile Rust crate roots and synchronous modules using only an installed kit."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,6 +18,11 @@ def exercise(sdk, driver, work):
     assert targets and "--rust-host" in "\n".join(run(driver, work, "--help"))
     inventory = run(driver, work, "sdk-crates")
     assert inventory == sorted(set(inventory)), inventory
+    # Consumers like head may close their input before the list is complete.
+    reader, writer = os.pipe()
+    os.close(reader)
+    with os.fdopen(writer, "wb") as pipe:
+        subprocess.run([driver, "sdk-crates"], cwd=work, stdout=pipe, check=True, timeout=30)
     for target in targets:
         for name in ("serde", "serde_json"):
             assert f"{target} {name}" in inventory
