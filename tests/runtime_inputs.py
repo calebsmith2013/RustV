@@ -38,6 +38,20 @@ class RuntimeInputs(unittest.TestCase):
         self.assertNotIn("unexpected.a", inputs)
         self.assertNotIn("probe.o", inputs)
 
+    def test_pack_features_preserve_the_compiler_identity(self):
+        target = "x86_64-unknown-linux-gnu"
+        version = f"rustc test\nhost: {target}\n"
+        for data in (False, True):
+            for prebuilt in (False, True):
+                with self.subTest(data=data, prebuilt=prebuilt):
+                    builder.write_manifest(self.obj, target, version, data_libs=data, prebuilt=prebuilt)
+                    lines = (self.obj / "sdk.version").read_text(encoding="utf-8").splitlines()
+                    split = lines.index("target: " + target)
+                    self.assertEqual(lines[:split], version.splitlines())
+                    flags = lines[split + 1:lines.index("portable")]
+                    self.assertEqual("data-libs" in flags, data)
+                    self.assertEqual("prebuilt-runtime" in flags, prebuilt)
+
     def test_cross_linker_is_target_specific(self):
         from unittest.mock import patch
         host = "x86_64-apple-darwin"

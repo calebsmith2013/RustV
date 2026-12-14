@@ -127,6 +127,38 @@ unit. Rebuild it after changing Rust versions. Inspect `sdk.version` for
 the toolchain, host, target and hashes of the top-level libraries and
 selected packages.
 
+### Precompile data libraries
+
+For Rust code that stores and reloads records, add `--data-libs` while
+preparing the kit. The builder resolves features once with all selected
+packages. This option works with one or more targets.
+
+```sh
+python3 tools/build_portable_sdk.py --data-libs --output build/data
+python3 tests/portable_data.py build/data
+```
+
+The kit records `data-libs` in each target's `sdk.version`. A
+[Rust host](#compile-a-rust-host) can use `#[cfg(rustv_data)]` for code
+that needs these features. Select its direct dependencies individually
+with `--sdk-crate`. The profile can be combined with `--prebuilt-runtime`.
+
+| Library | Available in this profile |
+| --- | --- |
+| chrono and chrono-tz | System clock and Serde for timestamps and named time zones |
+| uuid and ipnet | Serde for identifiers and IP network values |
+| rusqlite | Bundled SQLite, statement caching, progress hooks, backup and checked unsigned parameters |
+| tokio | Async file operations and Rust macros |
+| tracing | Events and spans with the standard library |
+
+This option prepares Rust dependencies. Use `--package sqlite` as well
+for RustV's [SQLite package](sqlite.md). Keep the libraries together as
+a unit. Swapping one rlib between kits can break type identity or cause
+the linker to select different features. The test round-trips a typed
+record through an in-memory database. It executes native code only.
+
+### Select SDK packages
+
 To include a precompiled package, repeat `--package NAME` for each
 selection. The builder accepts only workspace packages under
 `stdlib/packages` marked `portable = true` in `[package.metadata.rustv]`.

@@ -9,6 +9,7 @@
 - Compress bytes and expand gzip members within an output limit with [the gzip SDK package](docs/api/gzip.md). [Extend an installed SDK](docs/portable-sdk.md#extend-an-installed-sdk-offline) offline using its precompiled dependencies.
 - Create SQLite files and commit checked batches through [`sqlite_store`](docs/api/sqlite_store.md). This development SDK package reuses the bundled engine. The existing `sqlite` reader stays read-only.
 - Create an application with `rustv new`, a library with `rustv new --lib` or a visual project with `rustv new --lantern`. [RustV.toml](docs/toolchain.md#rustv-projects) selects an entry, source files and local dependencies. Use `rustv sources` to inspect the result.
+- Prepare [precompiled data libraries](docs/portable-sdk.md#precompile-data-libraries) with `--data-libs` for Serde timestamps, time zones, UUIDs and IP networks, SQLite statement caching and backup, async file access and tracing.
 - Edit multiple RustV files in the [offline playground](docs/playground.md), jump to errors across tabs and download a project that runs with the CLI. Export whole Lantern projects with `rustv web --playground`, including assets relative to each file.
 - Format sources and tests with `rustv fmt`. Use `--stdout` for a single-file preview or `--check` in CI. Formatting leaves local dependencies untouched.
 - Discover and run tests with `rustv test`, select cases with `--filter` and time benchmarks with `--bench`. New library projects include a test. [std test](docs/api/test.md) provides assertions for native and browser programs and fixture readers for native suites.
@@ -38,6 +39,7 @@
 
 - The playground resolves nested generic field types in the module where the record was declared. An application can use a record with the same name as a library type.
 - Portable SDK preparation can generate Lantern check metadata on stable Rust 1.94.
+- The offline source mirror check now accepts a temporary directory reached through a symbolic link, including the default macOS temporary directory.
 
 ## [0.0.2](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2) — 2026-12-13
 

@@ -92,13 +92,15 @@ def portable_packages():
             yield package["name"]
 
 
-def install_libraries(sdk, target, env, packages):
+def install_libraries(sdk, target, env, packages, *, data_libs=False):
     directory = BUILD / "portable-target"
     deps = sdk / "stdlib-deps"
     deps.mkdir()
     if packages:
         (sdk / "packages").mkdir()
     selected = [arg for name in sorted(packages) for arg in ("-p", name)]
+    if data_libs:
+        selected.extend(["--features", "rustv_modules/portable-data"])
     # Cargo reports host build dependencies alongside the target's libraries.
     # Only proc macros run on the host when compiling applications.
     for event in cargo_events("stdlib/Cargo.toml", directory, env, "-p", "rustv_modules",
@@ -223,11 +225,13 @@ def embed_tools(sdk, host, targets, zig, cargo=False):
         shutil.copytree(source / "lib", dest / "lib", symlinks=True)
 
 
-def write_manifest(pack, target, version, prebuilt=False):
+def write_manifest(pack, target, version, *, prebuilt=False, data_libs=False):
     shutil.copy2(ROOT / "VERSION", pack)
     with (pack / "sdk.version").open("w", encoding="utf-8") as manifest:
         manifest.write(version)
         print(f"target: {target}", file=manifest)
+        if data_libs:
+            print("data-libs", file=manifest)
         if prebuilt:
             print("prebuilt-runtime", file=manifest)
         print("portable", file=manifest)
@@ -246,6 +250,8 @@ def main():
                         help="repeat for a multi-target SDK, defaults to the host")
     parser.add_argument("--package", action="append", metavar="NAME", default=[],
                         help="include a portable workspace SDK package")
+    parser.add_argument("--data-libs", action="store_true",
+                        help="precompile serialization, date, database and logging support for Rust hosts")
     zig = parser.add_mutually_exclusive_group()
     zig.add_argument("--zig", action="store_true", help="use Zig for every selected target")
     zig.add_argument("--prebuilt-runtime", action="store_true",
@@ -308,7 +314,7 @@ def main():
             env = base.copy()
             if target in use_zig:
                 install_zig_wrappers(pack, target, env, wrapper)
-            install_libraries(pack, target, env, packages)
+            install_libraries(pack, target, env, packages, data_libs=args.data_libs)
             install_lantern(pack, target, env)
             if args.prebuilt_runtime:
                 platform_runtime.install(pack, target, work, BUILD, ROOT)
@@ -316,7 +322,8 @@ def main():
                 # Test the installed backend, including when the setup host
                 # selects its own toolchain for Cargo build scripts.
                 base.pop("CARGO_TARGET_" + target.upper().replace("-", "_") + "_LINKER", None)
-            write_manifest(pack, target, version, args.prebuilt_runtime)
+            write_manifest(pack, target, version, prebuilt=args.prebuilt_runtime,
+                           data_libs=args.data_libs)
         if args.embed_tools or args.prebuilt_runtime:
             embed_tools(sdk, host, targets, set() if args.prebuilt_runtime else use_zig,
                         cargo=args.embed_cargo)

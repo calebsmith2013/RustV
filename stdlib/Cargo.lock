@@ -635,6 +635,7 @@ checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
  "num-traits",
+ "serde",
  "windows-link 0.2.1",
 ]
 
@@ -646,6 +647,7 @@ checksum = "a6139a8597ed92cf816dfb33f5dd6cf0bb93a6adc938f11039f371bc5bcd26c3"
 dependencies = [
  "chrono",
  "phf",
+ "serde",
 ]
 
 [[package]]
@@ -1433,6 +1435,18 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+dependencies = [
+ "foldhash",
+]
+
+[[package]]
+name = "hashlink"
+version = "0.12.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb"
+dependencies = [
+ "hashbrown 0.17.2",
+]
 
 [[package]]
 name = "heck"
@@ -1816,6 +1830,9 @@ name = "ipnet"
 version = "2.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "is_ci"
@@ -3291,6 +3308,7 @@ dependencies = [
  "bitflags 2.13.2",
  "fallible-iterator",
  "fallible-streaming-iterator",
+ "hashlink",
  "libsqlite3-sys",
  "smallvec",
 ]
@@ -3422,6 +3440,7 @@ dependencies = [
  "bson",
  "byteorder",
  "chrono",
+ "chrono-tz",
  "clap",
  "clap_complete",
  "clap_mangen",
@@ -3443,6 +3462,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "image",
+ "ipnet",
  "memchr",
  "nanoid",
  "nom",
@@ -3461,6 +3481,7 @@ dependencies = [
  "reqwest 0.13.4",
  "resvg",
  "rqrr",
+ "rusqlite",
  "rustix",
  "rustls",
  "rustv_std",
@@ -3479,6 +3500,7 @@ dependencies = [
  "tokio-tungstenite",
  "toml 1.1.4+spec-1.1.0",
  "toml_edit 0.25.13+spec-1.1.0",
+ "tracing",
  "tree-sitter",
  "tree-sitter-c",
  "tree-sitter-cpp",
