@@ -45,7 +45,7 @@ def metadata(tree, revision):
     if "rustv" in manifest.get("features", {}):
         lines.append("The engine was compiled with the rustv feature and this SDK's compiler.")
     if (tree / "src/rustv_contacts.rs").is_file():
-        lines.append("RustV adds a Linux input observer to the staged engine.")
+        lines.append("RustV adds a desktop input observer to the staged engine.")
     lines.append("The web target adapts engine storage and audio for a worker.")
     return licensed, ("\n".join(lines) + "\n").encode()
 

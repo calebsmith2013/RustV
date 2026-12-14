@@ -20,6 +20,7 @@ const USAGE: &str = "rustv1 build [--sdk-only] [-O] [--target TRIPLE ... | --all
 
 pub(super) fn help() {
     println!("RustV {} (portable SDK)\n{USAGE}", include_str!("../VERSION").trim());
+    println!("rustv sdk list | sdk add lantern [--from DIRECTORY] | sdk verify lantern");
     println!("{}", super::rust_host::USAGE);
     println!("{}", programs::USAGE);
     println!("{}", target_export::USAGE);
@@ -139,6 +140,12 @@ pub struct Options {
 }
 
 impl Options {
+    // Lantern's native libraries are compiled against the host kit only.
+    pub(super) fn local_engine(&self) -> bool {
+        self.root.is_none() && DEFAULT == env!("RUSTV_PORTABLE_HOST")
+            && self.requested.iter().all(|target| target == DEFAULT)
+    }
+
     pub fn parse(args: Vec<OsString>) -> Result<(Vec<OsString>, Self)> {
         let mut options = Options {
             incremental: env::var_os("RUSTV_INCREMENTAL_DIR").filter(|s| !s.is_empty()).map(PathBuf::from),

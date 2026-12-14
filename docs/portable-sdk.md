@@ -26,6 +26,35 @@ archive by hand, open a terminal in its directory and use `./rustv1` or
 and run the included greeting. Open `site/index.html` to edit a lesson
 offline, or [make a Lantern game](#module-coverage).
 
+## Add Lantern to a release kit
+
+The base kit can run `rustv play` and export a self-contained HTML game
+with `rustv package`. RustV 0.0.4 development kits with a matching
+component can also open a native window, render a PNG preview and
+compile the game to WebAssembly. Check the kit first.
+
+```sh
+rustv sdk list
+rustv sdk add lantern
+rustv new --lantern --template pearlight --with-demo orchard
+rustv preview orchard --replay orchard/demo.json -o harvest.png
+rustv package --compiled orchard -o orchard.html
+rustv play --native orchard
+```
+
+Each optional archive belongs to one host and one RustV build. The SDK
+checks its SHA-256 digest before extraction and verifies each file before
+making the targets available. `rustv sdk verify lantern` checks an existing
+installation. A repeat `add` checks the files locally.
+
+For offline installation put the matching `rustv-…-lantern.tar.gz` in a
+folder and run `rustv sdk add lantern --from FOLDER`. Use this form for a
+development build. Both methods use `tar`. The online command also
+requires `curl`. Compiled web export uses the included Rust compiler and
+WebAssembly linker. Native programs still use the host C linker.
+A component belongs to its installation, so run `sdk add lantern` again
+after switching to a new SDK.
+
 ## Manage the SDK
 
 Use `rustv doctor` to find the active SDK, inspect its tools and libraries and compile, link and run a small program in a temporary directory. Use `rustv doctor --quick` to skip that last step. The manual and native Lantern window support are optional.

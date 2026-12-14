@@ -39,9 +39,9 @@ def windows_path(dist, prefix, kit):
 $ErrorActionPreference = 'Stop'
 $run = [scriptblock]::Create([IO.File]::ReadAllText($env:INSTALLER))
 $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
-& $run -From $env:DIST -InstallRoot $env:PREFIX -SessionOnly
+& $run -From $env:DIST -InstallRoot $env:PREFIX -Release $env:TEST_RELEASE -SessionOnly
 $first = $env:Path
-& $run -From $env:DIST -InstallRoot $env:PREFIX -SessionOnly
+& $run -From $env:DIST -InstallRoot $env:PREFIX -Release $env:TEST_RELEASE -SessionOnly
 if ($first -ne $env:Path) { throw 'PATH changed on repeat install' }
 $selected = @{}
 foreach ($name in 'cargo.exe', 'rustc.exe', 'rustv1.exe', 'rustv.exe') {
@@ -54,7 +54,7 @@ foreach ($name in 'cargo.exe', 'rustc.exe', 'rustv1.exe', 'rustv.exe') {
 """
     report = prefix / "resolved-paths.json"
     env = dict(os.environ, INSTALLER=str(ROOT / "install.ps1"), RESOLVED_PATHS=str(report),
-               DIST=str(dist), PREFIX=str(prefix))
+               DIST=str(dist), PREFIX=str(prefix), TEST_RELEASE=(ROOT / "VERSION").read_text().strip())
     subprocess.run([shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-NonInteractive",
                     "-Command", script], env=env, timeout=120, check=True)
     # TEMP may use a short (8.3) username while PowerShell reports the long path.
@@ -87,6 +87,9 @@ def exercise(dist, target):
                 env["SHELL"] = ""  # Bash sets an unset SHELL from the user database.
             if no_path:
                 command.append("--no-path")
+        if version.endswith("-dev"):
+            # Development builds keep the public installers pinned to stable.
+            command.extend(["-Release" if windows else "--release", version])
         run = subprocess.run(command, capture_output=True, text=True, timeout=600, env=env)
         if result is None:
             assert run.returncode == 0, (run.stdout, run.stderr)
@@ -226,6 +229,9 @@ def exercise(dist, target):
                        cwd=work, check=True, timeout=180)
         assert library.is_file() and library.stat().st_size > 1000
         qualify(kit, target)
+        if (kit / "components/lantern.sha256").exists():
+            from lantern_component import verify
+            verify(kit, primary, dist, work)
         print(f"{platform} passed portable installation, checksum failures and repeat installation")
 
 

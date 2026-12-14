@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Private SDK binding to the owner's LanternEngine. Portable Lantern records
+//! RustV SDK binding to LanternEngine. Portable Lantern records
 //! and asset functions keep the same types in both SDK configurations.
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, clippy::too_many_arguments)]

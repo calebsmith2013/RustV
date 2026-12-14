@@ -65,7 +65,7 @@ def web_engine():
         staging.rename(WEB_ENGINE)
 
 
-def compile_target(destination, target_root):
+def compile_target(destination, target_root, *, drivers=BUILD, generated=BUILD, suffix=""):
     inputs = ["lantern_math.rv", "lantern_clock.rv", "lantern_rhythm.rv",
               "lantern_scene.rv", "lantern_motion.rv",
               "lantern_burst.rv", "lantern_sparks.rv",
@@ -73,11 +73,11 @@ def compile_target(destination, target_root):
               "lantern_movement.rv", "lantern_rect.rv", "lantern_camera.rv", "lantern_art.rv", "lantern_pattern.rv", "texture_pixel.rv"]
     sources = [ROOT / "core" / name for name in inputs]
     module = BUILD / "web_lantern.rs"
-    subprocess.run([BUILD / "rustv0", "emit-module", *sources, "-o", module], check=True)
+    subprocess.run([drivers / ("rustv0" + suffix), "emit-module", *sources, "-o", module], check=True)
     flags = ["--sysroot=" + str(target_root), "--remap-path-prefix=" + str(ROOT) + "=rustv",
              "-Cmetadata=rustv-lantern-web", '--cfg=getrandom_backend="unsupported"']
-    env = {**os.environ, "RUSTV_CORE_DIR": str(BUILD),
-           "RUSTV_WEB_CORE": str(module), "RUSTV_SDL_SLICES_RS": str(BUILD / "sdl_slices.rs"),
+    env = {**os.environ, "RUSTV_CORE_DIR": str(generated),
+           "RUSTV_WEB_CORE": str(module), "RUSTV_SDL_SLICES_RS": str(generated / "sdl_slices.rs"),
            "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags)}
     key_flags = []
     input_api = (SOURCE / "src/input.rs").read_text()
@@ -89,7 +89,7 @@ def compile_target(destination, target_root):
         key_flags.append("--cfg=lantern_font_stack")
     features = []
     if rustv_engine():
-        env["RUSTV_COMPILER"] = str(BUILD / "rustv1")
+        env["RUSTV_COMPILER"] = str(drivers / ("rustv1" + suffix))
         features = ["--features", "lantern_engine/rustv"]
     artifacts = subprocess.check_output([
         "cargo", "rustc", "--offline", "--locked", "--config", BUILD / "vendor.toml",
@@ -116,10 +116,27 @@ def compile_target(destination, target_root):
             shutil.copy2(file, target / file.name)
 
 
-def build(repository):
+def assemble(staging, native, root, before, temp, **options):
     from docs_licenses import write_notices
     from web_player import template
 
+    compile_target(staging, root, **options)
+    lantern_package.stamp(staging, WEB_ENGINE, REVISION, before)
+    if (staging / "NOTICE").read_bytes() != (native / "NOTICE").read_bytes():
+        raise RuntimeError("Lantern Web and desktop notices differ")
+    write_notices(temp, "web")
+    page = template((WEB / "worker.js").read_text(), temp, (native / "NOTICE").read_text())
+    (staging / "player.html").write_text(page)
+    shutil.copy2(native / "SDL", staging / "SDL")
+    with (staging / "SHA256SUMS").open("w") as listing:
+        for file in sorted(staging.rglob("*")):
+            if not file.is_file() or file == staging / "SHA256SUMS":
+                continue
+            digest = hashlib.sha256(file.read_bytes()).hexdigest()
+            listing.write(f"{digest}  {file.relative_to(staging).as_posix()}\n")
+
+
+def build(repository):
     root = sysroot(False)
     native = LOCAL / "lantern-engine"
     if not repository:
@@ -133,20 +150,7 @@ def build(repository):
     with tempfile.TemporaryDirectory(dir=BUILD) as temp:
         staging = Path(temp) / "lantern-web"
         staging.mkdir()
-        compile_target(staging, root)
-        lantern_package.stamp(staging, WEB_ENGINE, REVISION, before)
-        if (staging / "NOTICE").read_bytes() != (native / "NOTICE").read_bytes():
-            raise RuntimeError("Lantern Web and desktop notices differ")
-        write_notices(Path(temp), "web")
-        page = template((WEB / "worker.js").read_text(), Path(temp), (native / "NOTICE").read_text())
-        (staging / "player.html").write_text(page)
-        shutil.copy2(native / "SDL", staging / "SDL")
-        with (staging / "SHA256SUMS").open("w") as listing:
-            for file in sorted(staging.rglob("*")):
-                if not file.is_file() or file == staging / "SHA256SUMS":
-                    continue
-                digest = hashlib.sha256(file.read_bytes()).hexdigest()
-                listing.write(f"{digest}  {file.relative_to(staging)}\n")
+        assemble(staging, native, root, before, Path(temp))
         target = LOCAL / "lantern-web"
         if target.exists():
             target.rename(Path(temp) / "old")

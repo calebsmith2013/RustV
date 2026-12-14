@@ -45,10 +45,10 @@ def verify():
     return lock
 
 
-def configure(build, engine, env):
+def configure(build, engine, env, compiler=None):
     """Select the downstream sources while preserving the engine's Linux settings."""
     lock = verify()
-    compiler = build / "rustv1"
+    compiler = compiler or (build / "rustv1")
     toolchain = build / "rustv-sdl.cmake"
 
     def literal(path):

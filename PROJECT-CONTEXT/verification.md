@@ -12,6 +12,7 @@ Run commands from the repository root. See [toolchain prerequisites](../docs/too
 | Offline Linux kit | `make sdk-linux-playground` runs the staged Sky Parade tests and exports the game with an empty PATH. |
 | Manual and browser | `make docs-toolchain` for setup, then `make docs`, `make check-docs` and `make check-docs-api` |
 | Native engine and compiled web | `make check-lantern` and `make check-lantern-web` with the engine prerequisites |
+| Optional native and web component | After building the single-host release kit, run `python3 tools/build_lantern_component.py build/kit HOST --engine ENGINE_CHECKOUT` before packaging the kit. Run `python3 tests/lantern_component.py build/kit build/dist` on a disposable copy. The six-host workflow also tests it after installation. |
 | Full Linux acceptance | `make check-sdk-linux-full` |
 
 Linux archives ship package sources with their unit tests. Keep the package file patterns in `tools/package_backend.py` and `LINUX_SDK_INPUTS` aligned when adding modules. `tools/check_staged_sdk.py` checks the extracted archive for nested metrics tests.

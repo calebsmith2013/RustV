@@ -51,7 +51,7 @@ def inspect_kit(kit, target):
     return version
 
 
-def add_notices(stage):
+def add_notices(stage, workspaces=("stdlib", "tools/portable-driver", "tools/rust-import")):
     # Retain attribution for the entire locked dependency set, including
     # conditional dependencies and the macros used by the compiler host.
     notices = stage / "licenses"
@@ -59,7 +59,7 @@ def add_notices(stage):
     for path in (ROOT / "stdlib/sdl").glob("LICENSE*.txt"):
         shutil.copyfile(path, notices / ("SDL-" + path.name))
     packages = {}
-    for workspace in ("stdlib", "tools/portable-driver", "tools/rust-import"):
+    for workspace in workspaces:
         lock = ROOT / workspace / "Cargo.lock"
         shutil.copyfile(lock, notices / (lock.parent.name + ".lock"))
         for package in tomllib.loads(lock.read_text())["package"]:
@@ -125,8 +125,10 @@ Create a Lantern project, then open song.html in your browser.
 
 Keep the kit together. Its Rust compiler and Cargo live in toolchain/rust/bin.
 If either command is missing, the installer adds this directory to PATH.
-The native window engine is a separate build. This kit supports Lantern
-core and the offline HTML exporter.
+The offline player and Lantern core are ready. Run {binary} sdk list
+to check for optional native windows, audio and compiled web exports.
+Add them with {binary} sdk add lantern, or use --from DIRECTORY with
+the matching Lantern archive. Then try {binary} package --compiled song.
 
 RustV uses GPL-3.0-only. See LICENSE and licenses/ for the locked packages
 and their notices, and toolchain/rust/share/doc/ for the Rust toolchain.
@@ -170,7 +172,15 @@ def package(kit, manual, target, output):
                     with path.open("rb") as data:
                         stream.addfile(info, data)
         digest = sha256(archive)
-        (work / "SHA256SUMS").write_bytes(f"{digest}  {filename}\n".encode())
+        sums = f"{digest}  {filename}\n"
+        component = kit / "components/lantern.sha256"
+        if component.exists():
+            name = f"rustv-{HOSTS[target]}-lantern.tar.gz"
+            pin = f"{sha256(output / name)}  {name}"
+            if component.read_text().splitlines()[0] != pin:
+                raise ValueError(f"component digest mismatch for {name}")
+            sums += pin + "\n"
+        (work / "SHA256SUMS").write_bytes(sums.encode())
         archive.replace(output / filename)
         (work / "SHA256SUMS").replace(output / "SHA256SUMS")
     print(f"Packaged {len(items)} files in {filename} ({digest})")

@@ -2,6 +2,8 @@
 
 Turn a drawing or a [Lantern game](lantern.md#start-a-game) into a single HTML file. Open it in a modern browser, even offline. A drawing comes with a PNG download. Games include controls, a replay reader and sound.
 
+To enable compiled exports with a portable kit, [add its Lantern component](portable-sdk.md#add-lantern-to-a-release-kit). Use `rustv package --compiled PROJECT` to build the entire game as a single page.
+
 [Play Aurora Post](index.html#play/aurora) to try a bitmap puzzle with a recorded solution. To compile it from the SDK root with its picture embedded, run the following command.
 
 ```sh

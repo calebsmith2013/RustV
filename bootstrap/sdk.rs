@@ -242,10 +242,15 @@ pub(super) fn doctor(args: &[OsString]) -> Result<()> {
     }
     if headless {
         println!("  No Lantern in headless packs.");
-    } else if kit.join("lantern-engine/librustv_visual.rlib").is_file() {
+    } else if super::lantern_target(kit, "lantern-engine").join("librustv_visual.rlib").is_file() {
         println!("  ok  Lantern native windows");
     } else {
         println!("  Lantern core. Use rustv web --playground for the browser. Native windows need an engine build.");
+    }
+    if super::lantern_target(kit, "lantern-web").join("lib/librustv_web.rlib").is_file() {
+        println!("  ok  Lantern compiled WebAssembly");
+    } else if kit.join("components/lantern.sha256").is_file() {
+        println!("  optional  Add native and compiled web targets with rustv sdk add lantern");
     }
     if !quick {
         let scratch = launch::Work::new(&env::temp_dir())?;

@@ -176,6 +176,20 @@ fn compile(
         compiler.arg(flag("-Clinker=", &backend.join("rustv-linker")));
         compiler
     } else {
+        #[cfg(portable_sdk)]
+        {
+            let root = super::targets::sysroot()?;
+            let compiler = root.join("bin").join(format!("rustc{}", std::env::consts::EXE_SUFFIX));
+            let linker = root.join("lib/rustlib").join(env!("RUSTV_PORTABLE_HOST"))
+                .join("bin").join(format!("rust-lld{}", std::env::consts::EXE_SUFFIX));
+            if !compiler.is_file() || !linker.is_file() {
+                return Err("compiled web builds need rustc and rust-lld in the host toolchain".into());
+            }
+            let mut cmd = Command::new(compiler);
+            cmd.arg(flag("-Clinker=", &linker));
+            cmd
+        }
+        #[cfg(not(portable_sdk))]
         Command::new("rustc")
     };
     libraries.assets.stage(&work.0, &mut command)?;
@@ -278,10 +292,10 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
         let options = options(&program_args, controls, replay, &out, true)?;
         return Playground::new(&sdk, sources, entry, out, options).map(Some);
     }
-    let target = sdk.with_file_name("lantern-web");
+    let target = super::lantern_target(sdk.parent().ok_or("missing compiler directory")?, "lantern-web");
     if !target.join("lib/librustv_web.rlib").is_file() {
         return Err(
-            "web builds require the Lantern Web SDK. Build it with make compiler-lantern-web or use --playground with the offline manual"
+            "web builds require the Lantern Web SDK. Run rustv sdk add lantern in a portable release kit, make compiler-lantern-web in a checkout or use --playground with the offline manual"
                 .into(),
         );
     }

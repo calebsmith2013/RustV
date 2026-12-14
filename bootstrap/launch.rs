@@ -248,8 +248,7 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
     super::workspace::expand(&mut args, capture.as_ref().map(|(file, _)| file.as_path()))?;
     let driver = super::driver_path()?;
     if (preview || record.is_some() || replay.is_some())
-        && !driver
-            .with_file_name("lantern-engine")
+        && !super::lantern_target(driver.parent().ok_or("missing compiler directory")?, "lantern-engine")
             .join("librustv_visual.rlib")
             .is_file()
     {

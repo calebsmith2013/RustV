@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Linux-only extension compiled into the staged engine by build_lantern.py.
+//! Desktop extension compiled into the staged engine by build_lantern.py.
 //! Observe the events the game actually polled, after logical presentation.
 //! An SDL event watch would run before conversion, sometimes on another thread.
 use sdl3_sys::{

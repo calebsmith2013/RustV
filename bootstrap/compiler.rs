@@ -33,6 +33,8 @@ mod signatures;
 pub(crate) mod spelling;
 mod synchronous;
 #[cfg(portable_sdk)]
+mod components;
+#[cfg(portable_sdk)]
 mod targets;
 #[cfg(portable_sdk)]
 mod rust_host;
@@ -606,6 +608,16 @@ fn driver_path() -> Result<std::path::PathBuf> {
     Ok(path)
 }
 
+// A release kit installs both targets in a single atomic component. Local
+// builds and the combined Linux kit keep them beside the driver.
+fn lantern_target(kit: &Path, target: &str) -> std::path::PathBuf {
+    if cfg!(portable_sdk) {
+        kit.join("components/lantern").join(target)
+    } else {
+        kit.join(target)
+    }
+}
+
 fn read_source(file: &Path, import_rust: bool) -> Result<String> {
     if !import_rust || file.extension().is_none_or(|ext| ext != "rs") {
         return fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
@@ -694,6 +706,8 @@ fn compile_command(
     #[cfg(not(target_arch = "wasm32"))]
     match args.first().and_then(|s| s.to_str()) {
         Some("lsp") => return lsp::run(&args[1..]),
+        #[cfg(portable_sdk)]
+        Some("sdk") => return components::run(&args[1..]),
         Some("doctor") => return sdk::doctor(&args[1..]),
         Some("docs") => return sdk::docs(&args[1..]),
         Some("update") => return update::run(&args[1..]),
@@ -743,8 +757,8 @@ fn compile_command(
         }
     }
     if args.len() == 1 && args[0] == "--sdl" {
-        let path = driver_path()?
-            .with_file_name("lantern-engine");
+        let exe = driver_path()?;
+        let path = lantern_target(exe.parent().ok_or("missing compiler directory")?, "lantern-engine");
         if path.join("librustv_visual.rlib").is_file() {
             let info = fs::read_to_string(path.join("SDL"))
                 .map_err(|e| format!("missing SDL identity: {e}"))?;
@@ -760,8 +774,8 @@ fn compile_command(
             println!("No Lantern (headless SDK)");
             return Ok(());
         }
-        let path = driver_path()?
-            .with_file_name("lantern-engine");
+        let exe = driver_path()?;
+        let path = lantern_target(exe.parent().ok_or("missing compiler directory")?, "lantern-engine");
         if path.join("librustv_visual.rlib").is_file() {
             let revision = fs::read_to_string(path.join("REVISION")).map_err(|e| e.to_string())?;
             println!("LanternEngine {}", revision.trim());
@@ -968,8 +982,10 @@ fn compile_command(
     let shared = cfg!(target_os = "linux") && !cfg!(portable_sdk) && !libraries.external
         && libraries.uses_standard_library(StandardLibrary::Parquet)
         && bundled.join("lib/librustv_sdk.so").is_file();
-    let visual = lib.join("lantern-engine");
+    let visual = lantern_target(lib, "lantern-engine");
     let with_engine = !synchronous && libraries.lantern && visual.join("librustv_visual.rlib").is_file();
+    #[cfg(portable_sdk)]
+    let with_engine = with_engine && options.local_engine();
     // A test executable enters the selected case, never the game's main.
     // Only that disposable executable may link the engine-free interface.
     // Portable kits check the file in the selected target pack below.
@@ -979,7 +995,7 @@ fn compile_command(
         _ => None,
     }.filter(|name| cfg!(portable_sdk) || lib.join(name).is_file());
     if libraries.game_loop && libraries.lantern && !with_engine && interface.is_none() {
-        return Err("lantern.run and lantern.sketch need the Lantern SDK. Check this compiler with rustv1 --lantern, or run the source in the HTML playground.".into());
+        return Err("lantern.run and lantern.sketch need the Lantern SDK. Check this compiler with rustv1 --lantern. A portable release kit can install the engine with rustv sdk add lantern. You can also use the HTML playground.".into());
     }
     let mut code = String::from("#![forbid(unsafe_code)]\nuse rustv_std::prelude::*;\n");
     if shared {
@@ -1183,7 +1199,7 @@ fn link(
         if let Some(name) = interface {
             library.push(lib.join(name));
         } else {
-            let visual = lib.join("lantern-engine");
+            let visual = lantern_target(lib, "lantern-engine");
             library.push(visual.join("librustv_visual.rlib"));
             backend.arg("-L").arg(&visual);
         }

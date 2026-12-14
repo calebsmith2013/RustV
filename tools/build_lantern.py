@@ -46,7 +46,7 @@ def engine_artifacts(output):
 
 
 def add_input_bridge(entries):
-    """Attach one Linux-only observer to the staged event loop, never the checkout."""
+    """Attach one desktop observer to the staged event loop, never the checkout."""
     source = entries["src/sdl.rs"].decode()
     union = "    union SDL_Event {\n"
     poll = """                        let _ = SDL_ConvertEventToRenderCoordinates(presenter.renderer, &mut event);
@@ -56,13 +56,13 @@ def add_input_bridge(entries):
         raise RuntimeError("unrecognized LanternEngine SDL event loop")
     # Name the binding's typed event as another member of the same C union.
     # No raw byte parsing, parallel poll loop or global SDL event watcher.
-    source = source.replace(union, union + """        #[cfg(target_os = "linux")]
+    source = source.replace(union, union + """        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         sdk_event: sdl3_sys::events::SDL_Event,
 """).replace(poll, poll + """
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
                     crate::rustv_contacts::capture(self.window.cast(), &event.sdk_event);""")
     entries["src/sdl.rs"] = source.encode()
-    entries["src/lib.rs"] += b'\n#[cfg(target_os = "linux")]\npub mod rustv_contacts;\n'
+    entries["src/lib.rs"] += b'\n#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]\npub mod rustv_contacts;\n'
     entries["src/rustv_contacts.rs"] = (ROOT / "native/contact_stream.rs").read_bytes()
 
 
@@ -79,7 +79,25 @@ impl AudioClip {
 """
 
 
-def export(repository):
+def desktop_sdl(entries):
+    """Build pinned static SDL on macOS and Windows in the staged source.
+
+    Upstream selects no-link plus a system SDL there. Keep the original
+    wasm32 choice, and use the locked source archive on desktop hosts.
+    """
+    manifest = entries["Cargo.toml"]
+    cfg = b'target_os = "linux"'
+    if manifest.count(cfg) != 2:
+        raise RuntimeError("unrecognized target conditions in the engine manifest")
+    entries["Cargo.toml"] = manifest.replace(cfg, b'any(target_os = "linux", target_os = "macos", target_os = "windows")')
+    script = entries["build.rs"]
+    old = b'matches!(os.as_str(), "linux" | "android")'
+    if script.count(old) != 1:
+        raise RuntimeError("unrecognized engine build script")
+    entries["build.rs"] = script.replace(old, b'matches!(os.as_str(), "linux" | "android" | "macos" | "windows")')
+
+
+def export(repository, *, static_desktop=False):
     """Read committed objects only, leaving working files and local edits alone."""
     if not re.fullmatch("[a-f0-9]{40}", REVISION):
         raise SystemExit("LANTERN_ENGINE_REVISION must be a full lowercase Git commit ID.")
@@ -107,6 +125,8 @@ def export(repository):
         add_input_bridge(entries)
     if b"pub fn stereo_frames(" not in entries["src/audio.rs"]:
         add_clip_bridge(entries)
+    if static_desktop:
+        desktop_sdl(entries)
     if SOURCE.is_symlink():
         raise RuntimeError("engine staging directory is a symlink")
     existing = {p.relative_to(SOURCE).as_posix() for p in SOURCE.rglob("*") if p.is_file()}
@@ -126,7 +146,7 @@ def export(repository):
         staging.rename(SOURCE)
 
 
-def compile_engine(folder):
+def compile_engine(folder, *, compiler=None, upstream_sdl=False):
     before = lantern_package.source_manifest(SOURCE)
     if vendor_sdk.graphics_pins(SOURCE / "Cargo.lock") != vendor_sdk.GRAPHICS.read_bytes():
         raise RuntimeError("engine Cargo.lock differs from the pinned graphics sources")
@@ -135,27 +155,36 @@ def compile_engine(folder):
     env = {**os.environ, "CARGO_PROFILE_DEV_OPT_LEVEL": "2", "CARGO_PROFILE_DEV_DEBUG": "0"}
     key, separator = (("CARGO_ENCODED_RUSTFLAGS", "\x1f") if "CARGO_ENCODED_RUSTFLAGS" in env
                       else ("RUSTFLAGS", " "))
-    sdl_key, object_hash = rustv_sdl.configure(BUILD, SOURCE, env)
+    if not upstream_sdl:
+        sdl_key, object_hash = rustv_sdl.configure(BUILD, SOURCE, env, compiler)
     # Separate the first fingerprint-aware build from earlier installations
     # whose SDL build scripts did not yet track RUSTV_SDL_INPUT.
     flag = "-Cmetadata=rustv_lantern_sdl_v1_" + REVISION[:12]
     env[key] = separator.join(filter(None, (env.get(key), flag)))
     features = []
     if rustv_engine():
-        env["RUSTV_COMPILER"] = str(BUILD / "rustv1")
+        env["RUSTV_COMPILER"] = str(compiler or BUILD / "rustv1")
         features = ["--features", "rustv"]
     output = subprocess.check_output([
         "cargo", "build", "--locked", "--offline", "--config", BUILD / "vendor.toml",
         "--lib", *features, "--target-dir", BUILD / "lantern-cargo",
         "--message-format=json-render-diagnostics",
     ], cwd=SOURCE, env=env, text=True)
+    static_binding = False
     for event in engine_artifacts(output):
+        if event["target"]["name"] == "sdl3_sys":
+            static_binding = "build-from-source-static" in event["features"] and "no-link" not in event["features"]
         for file in map(Path, event["filenames"]):
-            if file.suffix == ".rlib":
+            if file.suffix == ".rlib" or ("proc-macro" in event["target"]["kind"] and file.suffix in (".dll", ".dylib", ".so")):
                 shutil.copy2(file, folder / file.name)
     if not (folder / "liblantern_engine.rlib").is_file():
         raise RuntimeError("missing compiled LanternEngine library")
-    rustv_sdl.verify_binding(folder, object_hash, sdl_key)
+    if upstream_sdl:
+        if not static_binding:
+            raise RuntimeError("LanternEngine must link the locked static SDL3 sources")
+        (folder / "SDL").write_bytes(f"SDL {rustv_sdl.VERSION} (static upstream)\n".encode())
+    else:
+        rustv_sdl.verify_binding(folder, object_hash, sdl_key)
     lantern_package.stamp(folder, SOURCE, REVISION, before)
 
 
@@ -206,6 +235,35 @@ def test_contacts(sdk, visual, work):
         raise RuntimeError("recording leaked a hardware identifier")
 
 
+def bind_engine(staging, visual, tokio, replay_libs):
+    # Older compatible engines have no F6 variant in their key enum.
+    input_api = (SOURCE / "src/input.rs").read_text()
+    key_flags = ["--cfg", "lantern_key_f6"] if re.search(r"^\s*F6\s*=", input_api, re.M) else []
+    if (SOURCE / "src/rustv/pointer.rv").is_file():
+        key_flags += ["--cfg", "lantern_native_contacts"]
+    if "fn set_gamepad_button_down(" in input_api:
+        key_flags += ["--cfg", "lantern_gamepad_edges"]
+    if "pub fn from_faces(" in (SOURCE / "src/typeface.rs").read_text():
+        key_flags += ["--cfg", "lantern_font_stack"]
+    if "pub fn set_clipboard_text(" in (SOURCE / "src/engine.rs").read_text():
+        key_flags += ["--cfg", "lantern_clipboard"]
+    binding = [
+        "rustc", "--edition=2021", "--crate-name=rustv_visual",
+        *key_flags,
+        "--extern", f"rustv_std={staging / 'librustv_std.rlib'}",
+        "--extern", f"rustv_modules={staging / 'librustv_modules.rlib'}",
+        "--extern", f"rustv_lantern={staging / 'librustv_lantern.rlib'}",
+        "--extern", f"lantern_engine={visual / 'liblantern_engine.rlib'}",
+        "--extern", f"tokio={tokio}",
+        *replay_libs,
+        "-L", staging, "-L", staging / "stdlib-deps", "-L", visual,
+        ROOT / "native/lantern.rs",
+    ]
+    subprocess.run([*binding, "--crate-type=rlib", "-Copt-level=2",
+                    "-o", visual / "librustv_visual.rlib"], check=True, cwd=ROOT)
+    return binding
+
+
 def build(repository, test=False):
     if not repository:
         raise SystemExit("Set LANTERN_ENGINE_DIR to an authorized LanternEngine Git checkout.")
@@ -219,31 +277,7 @@ def build(repository, test=False):
         matched = dict(line.split() for line in (staging / "packages/host-libraries.txt").read_text().splitlines())
         replay_libs = [flag for name in ("serde", "serde_json")
                        for flag in ("--extern", f"{name}={staging / 'stdlib-deps' / matched[name]}")]
-        # Older compatible engines have no F6 variant in their key enum.
-        input_api = (SOURCE / "src/input.rs").read_text()
-        key_flags = ["--cfg", "lantern_key_f6"] if re.search(r"^\s*F6\s*=", input_api, re.M) else []
-        if (SOURCE / "src/rustv/pointer.rv").is_file():
-            key_flags += ["--cfg", "lantern_native_contacts"]
-        if "fn set_gamepad_button_down(" in input_api:
-            key_flags += ["--cfg", "lantern_gamepad_edges"]
-        if "pub fn from_faces(" in (SOURCE / "src/typeface.rs").read_text():
-            key_flags += ["--cfg", "lantern_font_stack"]
-        if "pub fn set_clipboard_text(" in (SOURCE / "src/engine.rs").read_text():
-            key_flags += ["--cfg", "lantern_clipboard"]
-        binding = [
-            "rustc", "--edition=2021", "--crate-name=rustv_visual",
-            *key_flags,
-            "--extern", f"rustv_std={staging / 'librustv_std.rlib'}",
-            "--extern", f"rustv_modules={staging / 'librustv_modules.rlib'}",
-            "--extern", f"rustv_lantern={staging / 'librustv_lantern.rlib'}",
-            "--extern", f"lantern_engine={visual / 'liblantern_engine.rlib'}",
-            "--extern", f"tokio={tokio}",
-            *replay_libs,
-            "-L", staging, "-L", staging / "stdlib-deps", "-L", visual,
-            ROOT / "native/lantern.rs",
-        ]
-        subprocess.run([*binding, "--crate-type=rlib", "-Copt-level=2",
-                        "-o", visual / "librustv_visual.rlib"], check=True, cwd=ROOT)
+        binding = bind_engine(staging, visual, tokio, replay_libs)
         if test:
             probe = Path(directory) / "test-visual"
             subprocess.run([*binding, "--test", "-o", probe], check=True, cwd=ROOT)
