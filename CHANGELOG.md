@@ -28,6 +28,10 @@
 - Check, run and build commands accept the current project. Directory inputs discover sibling sources. Use an explicit file list or set `package.sources` for a smaller selection.
 - The compiler now parses statement forms and primary expressions in RustV. [`make bootstrap-report`](docs/toolchain.md#bootstrap) measures the RustV components and checks that three compiler stages generate identical code.
 
+### Fixed
+
+- Portable SDK preparation can generate Lantern check metadata on stable Rust 1.94.
+
 ## [0.0.2](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2) — 2026-12-13
 
 - Shipped portable SDKs for x86-64 and ARM64 Linux, macOS and Windows, with matching Rust and Cargo tools and one-command installers.
