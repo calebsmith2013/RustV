@@ -1,5 +1,6 @@
 """Check the SDK's native engine selection and the older input bridge."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,6 +18,18 @@ notice = (sdk.LOCAL / "lantern-engine/NOTICE").read_text()
 assert revision == sdk.REVISION and revision in notice
 sdk.lantern_package.verify(sdk.LOCAL / "lantern-engine", sdk.SOURCE)
 assert ("compiled with the rustv feature" in notice) == sdk.rustv_engine()
+# A desktop-only build may precede make docs. Once it exists, the same
+# manual must be available to the two local compilers without an override.
+site = sdk.LOCAL / "site"
+assert site.readlink() == Path("../site")
+index = sdk.BUILD / "site/index.html"
+if index.is_file():
+    env = os.environ.copy()
+    env.pop("RUSTV_DOCS", None)
+    url = subprocess.check_output([sdk.LOCAL / "rustv", "docs", "--gallery", "--print"],
+                                  env=env, text=True, timeout=10).strip()
+    assert url == index.resolve().as_uri() + "#gallery", url
+
 if (sdk.SOURCE / "src/rustv/pointer.rv").is_file():
     assert not (sdk.SOURCE / "src/rustv_contacts.rs").exists()
     for name in ["src/lib.rs", "src/input.rs", "src/sdl.rs", "src/audio.rs", "build.rs"]:

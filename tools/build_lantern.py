@@ -256,6 +256,10 @@ def build(repository, test=False):
             for lib in sorted(visual.glob("*.rlib")):
                 digest = hashlib.sha256(lib.read_bytes()).hexdigest()
                 version.write(f"{digest}  lantern-engine/{lib.name}\n")
+        # Only the checkout SDK lives one level below the manual. Link
+        # relative to its final location so make docs can run in either
+        # order and replace the site without rebuilding the engine.
+        (staging / "site").symlink_to("../site", target_is_directory=True)
         if LOCAL.exists():
             LOCAL.rename(Path(directory) / "previous")
         staging.rename(LOCAL)
