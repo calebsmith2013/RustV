@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 from multi_target import run, snapshot
-from portable_sdk import SUFFIX, check_target
+from portable_sdk import SUFFIX, cache_environment, check_target
 
 
 MANIFEST = """[[program]]
@@ -31,9 +31,7 @@ def edit_file_list(driver, work, target, native):
     exe = output / target / ("edit.exe" if "-windows-" in target else "edit")
     links = cache / "rustv-v1" / target
     modules = cache / "rustv-incremental/edit" / target / "rustv-app"
-    env = os.environ.copy()
-    for key in ("RUSTV_FORCE_REBUILD", "RUSTV_INCREMENTAL_DIR", "RUSTV_TARGET_DIR"):
-        env.pop(key, None)
+    env = cache_environment(target)
 
     def build(sources, value, *, hit=False, manifest="app.toml", incremental=True):
         file = work / manifest

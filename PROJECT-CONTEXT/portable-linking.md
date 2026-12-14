@@ -136,7 +136,13 @@ diagnostics and cleanup. `tests/portable_programs.py KIT` covers selection
 within a mixed manifest and adding, reordering, renaming and removing
 files across two manifests. It also switches off `--incremental`, rejects
 a broken new source and restores the previous link after the list reverts.
-Run `python3 tests/portable_programs.py KIT` to check both drivers.
+
+Use `cache_environment(*targets)` from `tests/portable_sdk.py` for child
+processes that must produce a cache hit. Hosted Python can set
+`LD_LIBRARY_PATH`, which deliberately disables link reuse. To reproduce
+this case, run `LD_LIBRARY_PATH=/nonexistent python3 tests/portable_programs.py KIT`
+on Linux. Both drivers should pass. Keep explicit bypass checks in
+`tests/portable_reuse.py` after filtering the inherited environment.
 Compare an initial build, a repeat and multiple single-source edits with
 a separate private cache for each mode.
 

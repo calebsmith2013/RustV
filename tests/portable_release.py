@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-from portable_sdk import check_cache_entry
+from portable_sdk import cache_environment, check_cache_entry
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,12 +21,7 @@ def cached_link(driver, target, work):
     source, program = work / "cached.rv", work / ("cached" + SUFFIX)
     source.write_text('fn main() { print("restored"); }\n', encoding="utf-8")
     command = [driver, "build", "--sdk-only", "--cache-dir", cache, source, "-o", program]
-    env = {key: value for key, value in os.environ.items()
-           if not key.upper().startswith(("LD_", "DYLD_", "LLD_", "LLVM_", "RUSTC_", "LIBRARY_PATH",
-                                          "COMPILER_PATH", "GCC_EXEC_PREFIX"))}
-    for key in ("RUSTV_FORCE_REBUILD", "RUSTV_INCREMENTAL_DIR", "RUSTV_TARGET_DIR",
-                "CARGO_TARGET_" + target.upper().replace("-", "_") + "_LINKER"):
-        env.pop(key, None)
+    env = cache_environment(target)
     subprocess.run(command, cwd=work, check=True, timeout=180, env=env)
     entry, = (cache / "rustv-v1" / target).glob("*.rvc")
     blob = check_cache_entry(entry, program)

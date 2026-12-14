@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-from portable_sdk import SUFFIX, check_cache_entry, check_target
+from portable_sdk import SUFFIX, cache_environment, check_cache_entry, check_target
 
 
 def exercise(sdk, stage, work, primary, other, native):
@@ -25,9 +25,7 @@ def exercise(sdk, stage, work, primary, other, native):
     output = work / "outputs"
     targets = {primary, other}
     driver = sdk / (stage + SUFFIX)
-    env = os.environ.copy()
-    for key in ("RUSTV_FORCE_REBUILD", "RUSTV_INCREMENTAL_DIR", "RUSTV_TARGET_DIR"):
-        env.pop(key, None)
+    env = cache_environment(*targets)
 
     def exe(target):
         return output / target / ("demo.exe" if "-windows-" in target else "demo")
@@ -138,6 +136,7 @@ def exercise(sdk, stage, work, primary, other, native):
             build(targets)
     build(set(), RUSTV_FORCE_REBUILD="1")
     build(set(), RUSTV_INCREMENTAL_DIR=str(work / "incremental"))
+    build(set(), LD_LIBRARY_PATH=str(work / "other-libs"))
     build(targets)
 
     # Intermediate compilation and exact executable restores can coexist.

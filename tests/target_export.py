@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Use a detached prebuilt target with a compiler missing that target's rust-std."""
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 
-from portable_sdk import SUFFIX, check_target
+from portable_sdk import SUFFIX, cache_environment, check_target
 
 
 def exercise(sdk, work):
@@ -19,11 +18,8 @@ def exercise(sdk, work):
     targets = [next(v.split()[1] for v in p.read_text(encoding="utf-8").splitlines()
                     if v.startswith("target: ")) for p in manifests]
     target = next((name for name in targets if name != host), host)
-    env = dict(os.environ, PATH="", CARGO_HOME=str(work / "no-cargo"),
+    env = dict(cache_environment(target), PATH="", CARGO_HOME=str(work / "no-cargo"),
                CARGO_NET_OFFLINE="true", ZIG=str(work / "no-zig"))
-    for name in ["RUSTV_INCREMENTAL_DIR", "RUSTV_FORCE_REBUILD", "RUSTV_TARGET_DIR",
-                 "CARGO_TARGET_" + target.upper().replace("-", "_") + "_LINKER"]:
-        env.pop(name, None)
     if target.endswith("-apple-darwin") and not env.get("SDKROOT"):
         env["SDKROOT"] = subprocess.check_output(
             ["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()

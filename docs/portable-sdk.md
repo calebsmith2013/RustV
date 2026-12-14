@@ -624,9 +624,15 @@ SHA-256 as it copies them into or out of the cache. It verifies the
 digest before accepting a restored file. The compiler prints `reused TARGET PATH` on
 stderr for hits. Invalid entries and unsupported cache inputs fall back
 to linking. Cached and freshly linked files share the same staging rules.
-An explicit target linker disables reuse for that target. Setting
-`RUSTV_FORCE_REBUILD` or using a nonempty `RUSTV_INCREMENTAL_DIR` skips
-the cache for the entire build.
+
+If two identical builds both link, check the environment. An explicit
+target linker disables reuse for that target. Setting `RUSTV_FORCE_REBUILD`
+or using a nonempty `RUSTV_INCREMENTAL_DIR` skips the link cache for the
+entire build. RustV also skips it when a variable starts with `LD_`,
+`DYLD_`, `LLD_`, `LLVM_`, `RUSTC_`, `LIBRARY_PATH`, `COMPILER_PATH` or
+`GCC_EXEC_PREFIX`. These settings can change which tools or libraries
+the linker uses. For example, some CI runners set `LD_LIBRARY_PATH`
+when installing Python. Keep any settings your application needs.
 
 Use a trusted cache and immutable SDKs. A checksum detects accidental
 damage. Anyone who can write this directory can supply executable code.

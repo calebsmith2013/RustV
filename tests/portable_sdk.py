@@ -15,6 +15,19 @@ ROOT = Path(__file__).resolve().parents[1]
 SUFFIX = ".exe" if os.name == "nt" else ""
 
 
+def cache_environment(*targets):
+    """Isolate cache-hit assertions from host toolchain and linker overrides."""
+    # Match Cache::open and Cache::entry in bootstrap/portable_reuse.rs.
+    # Hosted Python can set LD_LIBRARY_PATH before the tests even start.
+    prefixes = ("LD_", "DYLD_", "LLD_", "LLVM_", "RUSTC_", "LIBRARY_PATH",
+                "COMPILER_PATH", "GCC_EXEC_PREFIX")
+    excluded = {"RUSTV_FORCE_REBUILD", "RUSTV_INCREMENTAL_DIR", "RUSTV_TARGET_DIR"}
+    for target in targets:
+        excluded.add("CARGO_TARGET_" + target.upper().replace("-", "_") + "_LINKER")
+    return {key: value for key, value in os.environ.items()
+            if not key.upper().startswith(prefixes) and key not in excluded}
+
+
 def check_cache_entry(entry, program):
     """Read v1 independently of the driver on both Unix and Windows hosts."""
     blob = entry.read_bytes()

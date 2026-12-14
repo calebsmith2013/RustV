@@ -97,6 +97,7 @@
 
 ### Fixed
 
+- The portable SDK tests now check [link cache reuse](docs/portable-sdk.md#reuse-unchanged-target-links) even when the CI runner sets a library search path. Builds with a library override still relink.
 - Type errors in borrowed JSON reads, list lengths and option or result checks now point to the offending argument, including repeated uses of the same field.
 - After `make docs`, the local Lantern SDK finds the manual for `rustv docs`, `rustv play` and `rustv web --playground`. You can build the manual and engine in either order.
 - Linux SDK archives now include the nested unit tests that accompany the pressure and Windows metrics source files.
