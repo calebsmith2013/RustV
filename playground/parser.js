@@ -13,6 +13,8 @@ const MAX_INT = (1n << 64n) - 1n;
 class Diagnostic extends Error {
     constructor(at, message) {
         super((at?.file || "main.rv") + ":" + (at?.line || 1) + ":" + (at?.column || 1) + ": " + message);
+        this.at = at;
+        this.detail = message;
     }
 }
 

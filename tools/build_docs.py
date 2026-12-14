@@ -484,6 +484,7 @@ def main():
                      "sprites.css", "sprites.js", "paint.js", "completion.js", "completion.css", "tune.js", "tune.css",
                      "trace.css", "trace.js", "tiles.js", "maps.js", "challenges.css", "challenges.js",
                      "targets.css", "targets.js",
+                     "project-tests.css", "project-tests.js",
                      "melody.css", "melody.js", "compose.js"):
             shutil.copy2(DOCS / item, output / item)
         shutil.copytree(DOCS / "assets", output / "assets")

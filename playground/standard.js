@@ -141,7 +141,7 @@ function standard(vm) {
         if (!data) return err(path + ": fixture is not attached");
         vm.tick(at, Math.ceil(data.length / 64));
         vm.allocate(at, data.length);
-        if (!asText) return ok(data.slice());
+        if (!asText) return ok(new Uint8Array(data));
         try { return ok(decode.decode(data)); }
         catch { return err("expected a UTF-8 fixture: " + name); }
     }

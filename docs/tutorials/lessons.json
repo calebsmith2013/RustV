@@ -114,11 +114,11 @@
   {
     "id": "test-a-sign",
     "title": "Test a station sign",
-    "description": "Load a greeting from a project file. Check the sign and the original bytes in two separate test functions.",
+    "description": "Choose Run tests below the editor. One test checks the sign and the other counts the bytes in the original greeting.",
     "path": "docs/tutorials/test-a-sign.rv",
     "assets": ["tests/fixtures/greeting.txt"],
     "output": "HELLO\n",
-    "challenge": "The station needs an exclamation mark. Change sign so it adds one after converting the greeting to capitals. Keep the input file as it is.",
+    "challenge": "Change sign to add an exclamation mark after converting the greeting to capitals. Keep the file as it is. Check both tests, then press Run to show the sign.",
     "goal": "HELLO!\n"
   },
   {
