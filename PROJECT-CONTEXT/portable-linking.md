@@ -64,6 +64,32 @@ or more targets, also run `python3 tests/multi_target.py KIT` and
 do not prove that an executable runs on another system. Cross-check on
 the destination platform before shipping.
 
+## Exported targets
+
+An external SDK root originally supplied RustV libraries while rustc
+still expected the target's Rust standard library in the host installation.
+The development command [`targets --export`](../docs/portable-sdk.md#export-prebuilt-targets)
+copies installed prebuilt packs and their target libraries into a new
+directory. `bootstrap/target_export.rs` includes the standard library
+under `target-std/lib/rustlib/<target>/lib` and adds the `target-std`
+manifest line. Keep the full target directory, including self-contained
+runtime objects. The compiler, LLD and input importer stay in the host kit.
+
+`bootstrap/targets.rs` validates the original host, compiler and SDK
+identities before selecting the target-specific sysroot. Use that same
+path for library stamps in `bootstrap/portable_reuse.rs`. Continue to
+resolve the linker and compiler from the host toolchain. Existing packs
+without the marker keep the host sysroot.
+
+Run `python3 tests/target_export.py KIT` on a multi-target prebuilt kit.
+The test excludes foreign standard libraries from a separate host copy.
+Both stages build mixed programs against the export with PATH empty.
+It checks destination collisions, missing libraries, cache invalidation
+and re-export with an incomplete neighbor. Selection must happen before
+opening unrelated packs. `tests/portable_release.py` checks the setup hint
+on ordinary host kits. Also run `tests/prebuilt_runtime.py` and
+`tests/portable_programs.py` on the original prebuilt kit.
+
 ## Link cache
 
 For ordinary applications, `--cache-dir DIR --incremental` enables

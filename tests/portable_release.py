@@ -67,6 +67,12 @@ def qualify(kit, target):
                                        encoding="utf-8")
         binary = work / ("mixed" + SUFFIX)
         for driver in drivers:
+            if "prebuilt-runtime" not in identity:
+                dest = work / "extra targets"
+                result = subprocess.run([driver, "targets", "--export", dest, "--target", target],
+                                        cwd=work, capture_output=True, text=True, timeout=30)
+                assert result.returncode and "--prebuilt-runtime" in result.stderr, result.stderr
+                assert not dest.exists()
             cached_link(driver, target, work)
             subprocess.run([driver, "build", "--sdk-only", "main.rv", "other.rs", "-o", binary],
                            cwd=work, check=True, timeout=180)

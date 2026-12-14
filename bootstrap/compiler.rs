@@ -1085,7 +1085,7 @@ fn link(
     }
     let runtime_backend = runtime_lib.join("backend");
     #[cfg(portable_sdk)]
-    let mut backend = targets::backend()?;
+    let mut backend = targets::backend(Some(lib))?;
     #[cfg(not(portable_sdk))]
     let mut backend = if use_bundle {
         bundled_backend(&bundled, &runtime_backend)?
