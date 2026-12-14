@@ -378,13 +378,14 @@ class ReturnValue { constructor(value) { this.value = value; } }
 const BREAK = Symbol("break"), CONTINUE = Symbol("continue");
 
 function bindPattern(vm, scope, pattern, value) {
-    if (pattern.binding) { scope.bind(pattern.binding, value); return true; }
-    if (pattern.any) return true;
+    if (!pattern.capture && pattern.binding) { scope.bind(pattern.binding, value); return true; }
+    if (!pattern.capture && pattern.any) return true;
     // Only publish bindings after every child has matched. In particular a
     // failed let-else must preserve the enclosing scope for its failure block.
     const pending = [];
     function matches(p, v) {
         vm.tick(p.at);
+        if (p.capture) pending.push([p.capture, v]);
         if (p.any) return true;
         if (p.binding) { pending.push([p.binding, v]); return true; }
         if (p.before) {

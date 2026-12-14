@@ -1451,6 +1451,39 @@ converts an `f32` and `math.narrow` rounds back to single precision.
 
 To store the representation of a value, use `math.bits(x)` for `f32`, `math.bits64(x)` for `f64` or `math.i64_bits(x)` for a signed integer. Read those bits back with `math.from_bits(n)`, `math.from_bits64(n)` and `math.i64_from_bits(n)`. For example, `math.from_bits(0x3f800000)` gives `1.0`. Each uses the low bits of an unsigned `int`. Use `math.swap_bytes16(n)`, `math.swap_bytes32(n)` or `math.swap_bytes64(n)` to reverse the bytes within that width. These calls also work in the browser. NaN payloads can change in floating-point operations.
 
+### Keep a matched value
+
+Write `pattern as name` to keep the value that matched. The name is
+available to the guard and body after the pattern succeeds. This works
+inside payloads, record fields and lists, and in `let`, `if let`,
+`while let` and `for let` patterns.
+
+```rustv playground id=keep-a-match
+fn main() {
+    let scores = [3, 2, 5];
+    match scores {
+        [1..=5 as first, ..rest] as all if list_len(rest) >= 2 {
+            print(f"Opened with {first} across {list_len(all)} games");
+        }
+        _ { print("Waiting for scores"); }
+    }
+    for let 3..=5 as score in scores {
+        print(f"Bonus for {score}");
+    }
+}
+```
+
+```text
+Opened with 3 across 3 games
+Bonus for 3
+Bonus for 5
+```
+
+Try a first score of 6 to see the fallback arm. The `as` name
+doesn't change the values a pattern covers. Each alternative in a
+shared arm must bind the same names. The [scorecard example](../examples/pattern_captures.rv)
+also keeps the record containing the scores.
+
 ## Early exits and literal matches
 
 Use `let … else` to unpack a value when the other case ends the current

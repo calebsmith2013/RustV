@@ -89,6 +89,9 @@ fn opening_generic(words: &[String], index: usize, adjacent: bool) -> bool {
 }
 
 fn space(prev: &str, word: &str, adjacent: bool) -> bool {
+    if prev == "," && word == ".." {
+        return true;
+    }
     if matches!(word, ")" | "]" | "," | ";" | "?" | "." | ".." | "..=" | ":")
         || matches!(prev, "(" | "[" | "." | ".." | "..=" | "!" | "~")
         || word == "{" && prev == ":"
@@ -196,7 +199,7 @@ pub(super) fn format(source: &str) -> Result<String> {
             || prev == "}"
                 && !matches!(
                     word,
-                    "else" | "{" | ";" | "," | "." | "?" | ":" | "::" | "+" | "-" | "*" | "/"
+                    "else" | "as" | "{" | ";" | "," | "." | "?" | ":" | "::" | "+" | "-" | "*" | "/"
                 )
         {
             out.newline();

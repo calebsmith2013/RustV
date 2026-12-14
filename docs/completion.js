@@ -217,6 +217,12 @@ const rustvCalls = (() => {
         // visible outer name even when its new type is still incomplete.
         function bind(pattern, type, depth = 0) {
             if (depth > 12 || pattern === "_" || !pattern) return;
+            const alias = /^([\s\S]+?)\s+as\s+([a-zA-Z_]\w*)$/.exec(pattern);
+            if (alias) {
+                names.set(alias[2], type);
+                bind(alias[1], type, depth + 1);
+                return;
+            }
             if (/^[a-zA-Z_]\w*$/.test(pattern)) {
                 names.set(pattern, type);
                 return;

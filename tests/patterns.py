@@ -33,6 +33,11 @@ def check(stage, work):
     actual = subprocess.check_output([app], text=True, timeout=15)
     assert actual.splitlines() == ["read", "9", "9", "agree", "4", "other", "first",
                                    "first", "second", "2", "9"], (stage, actual)
+    actual = subprocess.check_output([stage, "run", ROOT / "tests/pattern_captures.rv"], text=True, timeout=60)
+    assert actual.splitlines() == ["teal-teal", "other", "5 from 3", "6 = 6", "3 with 2 left",
+                                   "autumn", "3 in true", "whole"], (stage, actual)
+    actual = subprocess.check_output([stage, "run", ROOT / "examples/pattern_captures.rv"], text=True, timeout=60)
+    assert actual.splitlines() == ["Comets opened with 3 and played 2 more games", "Bonus for 3", "Bonus for 5"]
     subprocess.run([stage, "build", ROOT / "tests/sparse_records.rv", "-o", app], check=True)
     subprocess.run([app], check=True, timeout=15)
     subprocess.run([stage, "build", ROOT / "tests/filter_loops.rv", "-o", app], check=True)
@@ -177,6 +182,12 @@ def check(stage, work):
         ('match "y" { "y" | _ {} }', "wildcard"),
         ('match 2 { 2 | "a" {} _ {} }', "matching literal"),
         ('match "a" { "a" if x {} _ {} }', "unknown value x"),
+        ('match 2 { 1..=5 as n {} 2 {} _ {} }', "duplicate or unreachable match arm"),
+        ('match some(2) { some(n) as n {} _ {} }', "duplicate binding n"),
+        ('match 3 { 3 as _ {} _ {} }', "expected a binding name after as"),
+        ('match 3 { 3 as a as b {} _ {} }', "only one as binding"),
+        ('match 3 { 1 as a | 2 as b {} _ {} }', "must bind the same names"),
+        ('match 3 { 3 as a {} _ {} } print(int_text(a));', "unknown value a"),
     ]
     for body, message in bad:
         source.write_text("fn main() { " + body + " }")

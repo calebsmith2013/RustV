@@ -317,6 +317,8 @@ guide_outputs = {
     "guide-callback-types": "3 open seats\n",
     "guide-mutable-callbacks": "3, 7 after 4 calls\n",
     "guide-generic-functions": "Mai wins with 9\nLongest word is rainbow\nRain count 2\n",
+    "guide-combine-bounds": "Score: 11\nTeam: Blue Birds\n",
+    "guide-keep-a-match": "Opened with 3 across 3 games\nBonus for 3\nBonus for 5\n",
     "guide-generic-data": "Pip earned 8\nRae earned a comet\n",
     "guide-greeting": "STAR FERRY\n",
     "guide-signed": "4\n",
@@ -366,7 +368,8 @@ guide_outputs = {
     "guide-tile-paint": "",
     "guide-koi": "",
 }
-assert {item["id"] for item in manual["guideExamples"]} == guide_outputs.keys()
+ids = {item["id"] for item in manual["guideExamples"]}
+assert ids == guide_outputs.keys(), (ids - guide_outputs.keys(), guide_outputs.keys() - ids)
 for item in manual["guideExamples"]:
     assert item.get("output", "") == guide_outputs[item["id"]], item["id"]
     cases.append({**item, "output": item.get("output", "")})

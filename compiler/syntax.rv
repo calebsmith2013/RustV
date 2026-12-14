@@ -55,7 +55,7 @@ fn binding_statement(list<text> tokens, int start) -> ParsedStatement {
     let next = type_token(tokens, pos + 1);
     let head = token_first_byte(name);
     let pattern = name == "true" || name == "false" || name == "-" || name == "[" ||
-        digit(head) || head == 34 || (name == "_" && next == "=") || next == "(" ||
+        digit(head) || head == 34 || (name == "_" && (next == "=" || next == "as")) || next == "(" ||
         (next == ":" && type_token(tokens, pos + 2) == ":");
     if !pattern && !letter(head) {
         return ParsedStatement(Statement::Failure("expected identifier, got " + name), pos + 1);

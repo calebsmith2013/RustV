@@ -111,7 +111,7 @@ pub(super) fn statement(
             }
             let pattern = matches!(name, "true" | "false" | "-" | "[")
                 || name.starts_with(|c: char| c.is_ascii_digit() || c == '"')
-                || name == "_" && at(i + 1) == "="
+                || name == "_" && matches!(at(i + 1), "=" | "as")
                 || at(i + 1) == "("
                 || at(i + 1) == ":" && at(i + 2) == ":";
             if !pattern && !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {

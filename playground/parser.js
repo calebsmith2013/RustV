@@ -312,6 +312,11 @@ class Parser {
         return negative ? new Signed(-value.value, at) : value;
     }
     pattern(nested = false) {
+        const pattern = this.patternAtom(nested);
+        if (this.eat("as")) pattern.capture = this.take();
+        return pattern;
+    }
+    patternAtom(nested) {
         const at = this.at();
         let tag = this.take();
         if (tag === "_") return {any: true, at};
@@ -407,7 +412,7 @@ class Parser {
         if (this.eat("let")) {
             node.mutable = this.eat("mut");
             if (this.constants.has(this.peek()) || ["true", "false", "-", "["].includes(this.peek()) || /^["0-9]/.test(this.peek()) ||
-                (this.peek() === "_" && this.peek(1) === "=") || this.peek(1) === "(" ||
+                (this.peek() === "_" && ["=", "as"].includes(this.peek(1))) || this.peek(1) === "(" ||
                 (this.peek(1) === "." && this.peek(3) === ":") ||
                 (this.peek(1) === ":" && this.peek(2) === ":")) {
                 node.pattern = this.pattern();
