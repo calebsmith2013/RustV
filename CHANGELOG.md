@@ -17,6 +17,7 @@
 - [Combine generic bounds](docs/language.md#combine-bounds) on functions, records and enums. Use `add` for addition, `number` for arithmetic, `show` for interpolation and `send` for native task values. Compiler errors suggest missing bounds.
 - [Keep the whole matched value](docs/language.md#keep-a-matched-value) with `pattern as name` while unpacking lists, records and variants. Use captured values in guards and filtered loops. Editor completions now suggest unused generic bounds.
 - [Send typed messages](docs/api/task.md#listen-to-several-queues), wait on several queues, close and drain a channel or cancel a group of waits with `std task`. Existing text channels keep their original spelling.
+- [Read a file in the background](docs/api/fs.md#stream-a-file-in-the-background) with bounded `fs.lines` and `fs.chunks` queues. `fs.watch_next` reports individual edits, affected paths and when to rescan.
 
 ### Changed
 

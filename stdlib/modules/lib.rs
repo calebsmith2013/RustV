@@ -706,15 +706,17 @@ pub mod process;
 pub mod bytes;
 
 mod scoped_fs;
+mod file_stream;
 mod watch;
 mod file_stamp;
 mod stamped_read;
 mod staged_text;
 pub mod fs {
+    pub use super::file_stream::*;
     pub use super::stamped_read::{rv_find_stamped, rv_read_range_stamped, rv_read_stamped, rv_sha256_stamped};
     pub use super::staged_text::{StagedText, rv_stage_text, rv_publish_staged};
     pub use super::file_stamp::{DirectoryEntry, FileStamp, rv_entries, rv_entry_exists, rv_file_stamp, rv_remove_stamped};
-    pub use super::watch::{Watcher, rv_watcher, rv_watch_paths, rv_watch_change};
+    pub use super::watch::*;
     pub use super::scoped_fs::*;
     use super::*;
     pub fn rv_permissions(path: PathBuf) -> TaskFuture<Result<Option<u64>,String>> {

@@ -6,6 +6,10 @@
 - Add user-facing calls to `docs/api/<module>.md`. Each second-level heading has a paragraph and a complete RustV example, followed by a third-level heading per call. Mark browser examples `rustv playground` and include deterministic output where possible. Check `docs/standard.md`, `docs/api.md`, `tools/docs_guides.py` and `tools/docs_api.py` when adding a module.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/docs_api.cjs` and `python3 tests/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Files
+
+`stdlib/modules/file_stream.rs` uses the shared `io.Reader` and a bounded task queue. The producer waits for space outside the blocking worker. Bad input sends a final error before closing. `stdlib/modules/watch.rs` shares one notification queue between `watch_change` (coalesced) and `watch_next` (one event). If detail is lost the consumer gets a rescan request. Run `python3 tests/file_streams.py` and `python3 tests/streams.py`.
+
 ## Tasks
 
 `stdlib/modules/task_channels.rs` backs the text and typed RustV APIs with one bounded queue implementation. Unparameterized handles default to text for compatibility. Selection polls receives in one task and stops after the first message, since separate consumers could remove messages from losing queues. Closing first signals the task holding the receive lock so an idle reader can finish. Cancellation is sticky and cooperative. Run `python3 tests/task_channels.py` after `make compiler build/rustv2`.

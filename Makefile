@@ -395,6 +395,10 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/test-mesh
 	rustc --edition=2021 --test tests/stamp.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-stamp
 	build/test-stamp
+	rustc --edition=2021 --test stdlib/modules/watch.rs $(STD_FLAGS) \
+	    --extern notify=build/$$(grep '^stdlib-deps/libnotify-' build/sdk-deps.list) \
+	    --extern tokio=build/$$(grep '^stdlib-deps/libtokio-' build/sdk-deps.list) -o build/test-watch-events
+	build/test-watch-events
 	python3 tests/lantern_package.py
 	python3 tests/vendor_sources.py
 	python3 tests/standard.py
@@ -410,6 +414,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/checksums.py
 	python3 tests/http_server.py
 	python3 tests/streams.py
+	python3 tests/file_streams.py
 	python3 tests/data.py
 	python3 tests/terminal.py
 	build/rustv0 build tests/qr.rv -o build/test-qr-seed

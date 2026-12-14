@@ -170,6 +170,8 @@ def type_name(group, raw):
         return f"{prefix}<{', '.join(parts)}>"
     if word in ("Reader", "Writer") and group in ("regex", "hash"):
         return "io." + word
+    if word in ("task::Receiver", "task::Sender"):
+        return word.replace("::", ".")
     if group == "docopt" and word == "Diagnostic":
         return "cli.Diagnostic"
     if group in ("csv", "stats") and word in ("Row", "Rows"):

@@ -494,7 +494,13 @@ An exclusive lock held by a shared file or directory handle. Keep a copy alive t
 
 ### `fs.Watcher`
 
-A native source of change notifications. Create one with `fs.watcher`, register locations using `fs.watch_paths` and wait for changes with `fs.watch_change`.
+A native source of change notifications. Create one with `fs.watcher`, register locations using `fs.watch_paths` and wait using `fs.watch_change` or `fs.watch_next`. Copies share the queue.
+
+### `fs.Change`
+
+An edit from `fs.watch_next`. The kind is `create`, `modify`, `remove`, `rename`, `other` or `rescan`. A rename may include both old and new paths. The paths depend on the platform. For `rescan` the message describes why the listing should be refreshed.
+
+`text kind` · `list<path> paths` · `text message`
 
 ### `glob.Paths`
 
