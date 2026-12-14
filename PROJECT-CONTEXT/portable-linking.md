@@ -72,6 +72,16 @@ backend reuse on cache misses. `bootstrap/targets.rs` validates the flag.
 `RUSTV_INCREMENTAL_DIR` behavior separate and continue to bypass the
 link cache for arbitrary Rust hosts.
 
+For a plain `--programs` entry, `bootstrap/programs.rs` passes the
+canonical manifest through the child options. In `bootstrap/portable_reuse.rs`
+the slot uses that identity and the output name. The validity check still
+includes every source path and its contents. The incremental directory
+also uses the manifest so a different first source keeps the same directory.
+For these incremental builds, `bootstrap/compiler.rs` gives each module in
+a multi-file program an ID from its project-relative path. Directory
+components distinguish equal basenames, and collisions advance to the
+next free ID. Other builds retain source order numbering.
+
 With a changing stdin payload, one small edit can invalidate backend work
 throughout a multi-file application. `bootstrap/portable_reuse.rs` gives
 the generated source a stable name in a target and application directory.
@@ -83,7 +93,8 @@ current job's file. A busy application path falls back to stdin.
 Run `python3 tests/portable_reuse.py KIT` with at least two targets for
 cache mode changes, asset edits, output restoration, file collisions,
 diagnostics and cleanup. `tests/portable_programs.py KIT` covers selection
-within a mixed manifest. Compare an initial build, a repeat and multiple
+within a mixed manifest and adding, reordering, renaming and removing
+files across two manifests. Compare an initial build, a repeat and multiple
 single-source edits with a separate private cache for each mode.
 
 `bootstrap/portable_reuse.rs` hashes each chunk during the copy. A v1

@@ -240,6 +240,8 @@ fn check_output(input: &Path, output: &Path) -> Result<()> {
 
 #[derive(Default)]
 struct Libraries {
+    #[cfg(portable_sdk)]
+    incremental_project: Option<std::path::PathBuf>,
     #[cfg(browser_frontend)]
     browser_tokens: Vec<constants::Source>,
     origins: Option<diagnostics::Sources>,
@@ -305,8 +307,15 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
         let source = source.as_ref();
         source_error(input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
     })?;
+    #[cfg(portable_sdk)]
+    let mut used = std::collections::BTreeSet::new();
     for (index, ((input, source), file)) in sources.iter().zip(files).enumerate() {
-        let unit = (sources.len() > 1).then_some(index);
+        let unit = (sources.len() > 1).then_some(index as u64);
+        #[cfg(portable_sdk)]
+        let unit = match (&libraries.incremental_project, unit) {
+            (Some(root), Some(_)) => Some(portable_reuse::module_id(root, input, &mut used)),
+            _ => unit,
+        };
         let (code, pending) = compile_file(input, source.as_ref(), file, libraries, unit, &mut declarations)?;
         items.push_str(&code);
         checks.push(pending);
@@ -324,7 +333,7 @@ fn compile_file(
     source: &str,
     file: constants::Source,
     libraries: &mut Libraries,
-    unit: Option<usize>,
+    unit: Option<u64>,
     declarations: &mut declarations::Declarations,
 ) -> Result<(String, declarations::Checks)> {
     let diagnostic = |offset, message| source_error(input, source, offset, message);
@@ -845,6 +854,11 @@ fn compile_command(
     }
     let synchronous = native || host.is_some() || args[0] == "emit-sync";
     let mut libraries = Libraries { sdk_only, synchronous, abi: native.then(|| abi::Interface::new(slices)), ..Default::default() };
+    #[cfg(portable_sdk)]
+    if options.incremental.is_some() {
+        libraries.incremental_project = options.program_manifest.as_deref()
+            .and_then(Path::parent).map(Path::to_owned);
+    }
     libraries.test_harness = harness.is_some();
     if source_map {
         if args.len() != 4 || input.extension().is_none_or(|s| s != "rv") {

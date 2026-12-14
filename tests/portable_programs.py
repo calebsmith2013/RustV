@@ -24,6 +24,56 @@ sources = ["shared value.rv"]
 """
 
 
+def edit_file_list(driver, work, target, native):
+    work.mkdir()
+    cache = work / "cache"
+    output = work / "out"
+    exe = output / target / ("edit.exe" if "-windows-" in target else "edit")
+    links = cache / "rustv-v1" / target
+    modules = cache / "rustv-incremental/edit" / target / "rustv-app"
+    env = os.environ.copy()
+    for key in ("RUSTV_FORCE_REBUILD", "RUSTV_INCREMENTAL_DIR", "RUSTV_TARGET_DIR"):
+        env.pop(key, None)
+
+    def build(sources, value, hit=False, manifest="app.toml"):
+        file = work / manifest
+        file.write_text(f'[[program]]\nname = "edit"\nsources = [{sources}]\n', encoding="utf-8")
+        args = [driver, "build", "--programs", file, "--out-dir", output,
+                "--target", target, "--cache-dir", cache, "--incremental"]
+        result = subprocess.run(args, cwd=work, env=env, capture_output=True, timeout=180, text=True)
+        assert result.returncode == 0, result.stderr
+        assert (f"reused {target} " in result.stderr) == hit, result.stderr
+        check_target(exe, target)
+        if native:
+            assert subprocess.check_output([exe], timeout=15).strip() == value
+        exe.unlink()
+
+    (work / "main.rv").write_text("fn main() { print(int_text(value())); }\n", encoding="utf-8")
+    (work / "nested").mkdir()
+    helper = work / "nested/main.rv"
+    helper.write_text("fn value() -> int { return 41; }\n", encoding="utf-8")
+    original = '"main.rv", "nested/main.rv"'
+    build(original, b"41")
+    link, = links.glob("*.rvc")
+    module, = modules.iterdir()
+    first = work / "added.rv"
+    first.write_text("fn extra() -> int { return 1; }\n", encoding="utf-8")
+    helper.write_text("fn value() -> int { return 41 + extra(); }\n", encoding="utf-8")
+    build('"added.rv", ' + original, b"42")
+    build(original + ', "added.rv"', b"42", hit=True)
+    first.rename(work / "other.rv")
+    build('"other.rv", ' + original, b"42")
+    helper.write_text("fn value() -> int { return 43; }\n", encoding="utf-8")
+    build(original, b"43")
+    assert list(links.glob("*.rvc")) == [link] and list(modules.iterdir()) == [module]
+
+    # The same name in a different manifest owns its own link and intermediates.
+    build(original, b"43", manifest="another.toml")
+    assert len(list(links.glob("*.rvc"))) == len(list(modules.iterdir())) == 2
+    build(original, b"43", hit=True)
+    assert not list(cache.rglob("*.rs"))
+
+
 def exercise(kit, driver, work):
     help_text = "\n".join(run(driver, work, "--help"))
     assert "--programs" in help_text and "--program NAME" in help_text
@@ -33,6 +83,7 @@ def exercise(kit, driver, work):
     lines = (pack / "sdk.version").read_text(encoding="utf-8").splitlines()
     host, = [s.split()[1] for s in lines if s.startswith("host: ")]
     primary = host if host in targets else targets[0]
+    edit_file_list(driver, work / "file edits", primary, primary == host)
 
     project = work / "source π"
     project.mkdir()

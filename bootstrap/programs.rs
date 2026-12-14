@@ -29,7 +29,7 @@ struct Program {
     config: rust_host::Config,
 }
 
-fn read(driver: &Path, manifest: &Path) -> Result<Vec<Program>> {
+fn read(driver: &Path, manifest: &Path) -> Result<(PathBuf, Vec<Program>)> {
     if !manifest.symlink_metadata().is_ok_and(|m| m.is_file()) {
         return Err(format!(
             "expected a regular manifest: {}",
@@ -86,7 +86,7 @@ fn read(driver: &Path, manifest: &Path) -> Result<Vec<Program>> {
     if programs.is_empty() {
         return Err("empty program manifest".into());
     }
-    Ok(programs)
+    Ok((manifest, programs))
 }
 
 // Selected programs check their own sources and embedded files at link time.
@@ -137,7 +137,7 @@ impl Drop for Stage {
 impl Options {
     pub(crate) fn build_programs(&self, manifest: &Path, flags: &[OsString]) -> Result<()> {
         let driver = driver_path()?;
-        let programs = read(&driver, manifest)?;
+        let (canonical, programs) = read(&driver, manifest)?;
         for name in &self.selected {
             if !programs.iter().any(|p| &p.name == name) {
                 return Err(format!(
@@ -231,6 +231,7 @@ impl Options {
                 };
                 if program.host.is_none() {
                     options.cache = self.cache.clone();
+                    options.program_manifest = Some(canonical.clone());
                 } else if env::var_os("RUSTV_INCREMENTAL_DIR").is_none()
                     && env::var_os("RUSTV_FORCE_REBUILD").is_none()
                 {

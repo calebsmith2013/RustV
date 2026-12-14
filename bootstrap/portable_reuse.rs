@@ -11,6 +11,25 @@ use std::path::{Path, PathBuf};
 
 type Hash = [u8; 32];
 
+// Inserting a file before a module should not change its generated symbol
+// names. Use the whole project-relative path, including nested directories.
+pub(super) fn module_id(
+    root: &Path,
+    path: &Path,
+    used: &mut std::collections::BTreeSet<u64>,
+) -> u64 {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    let mut hash = Sha256::new();
+    for component in relative.components() {
+        field(&mut hash, component.as_os_str().as_encoded_bytes());
+    }
+    let mut id = u64::from_le_bytes(hash.finalize()[..8].try_into().unwrap());
+    while !used.insert(id) {
+        id = id.wrapping_add(1);
+    }
+    id
+}
+
 // rustc tracks source paths as well as their contents.
 // Reuse the name, never the contents. A busy or stale name belongs to
 // someone else, so that build can still use the normal private stage.
@@ -59,7 +78,12 @@ pub(super) fn application(
 ) -> super::Result<Option<ModuleFile>> {
     let mut hash = Sha256::new();
     name(&mut hash, &env::current_dir().map_err(|e| e.to_string())?);
-    name(&mut hash, plan.input);
+    if let Some(manifest) = &plan.portable.program_manifest {
+        field(&mut hash, b"program");
+        name(&mut hash, manifest);
+    } else {
+        name(&mut hash, plan.input);
+    }
     field(
         &mut hash,
         output.file_name().unwrap_or_default().as_encoded_bytes(),
@@ -173,13 +197,26 @@ impl Cache {
             return None;
         }
         let mut hash = Sha256::new();
-        field(&mut hash, b"RustV portable link 1");
+        let manifest = plan.portable.program_manifest.as_deref();
+        if manifest.is_some() {
+            field(&mut hash, b"RustV manifest link 1");
+        } else {
+            field(&mut hash, b"RustV portable link 1");
+        }
         name(&mut hash, &env::current_dir().ok()?);
         field(&mut hash, output.file_name()?.as_encoded_bytes());
+        // Replace the program's previous link on a source-list edit. The
+        // complete list remains part of the validity check inside that slot.
+        let program = manifest.map(|manifest| {
+            name(&mut hash, manifest);
+            let slot = format!("{:x}", hash.clone().finalize());
+            field(&mut hash, &(sources.len() as u64).to_le_bytes());
+            slot
+        });
         for (file, _) in sources {
             name(&mut hash, file);
         }
-        let slot = format!("{:x}", hash.clone().finalize());
+        let slot = program.unwrap_or_else(|| format!("{:x}", hash.clone().finalize()));
         for (_, source) in sources {
             field(&mut hash, source.as_bytes());
         }

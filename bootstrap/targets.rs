@@ -106,6 +106,8 @@ fn valid_triple(s: &str) -> bool {
 #[derive(Default)]
 pub struct Options {
     pub(super) programs: Option<PathBuf>,
+    // Identity of an already selected plain program, not a dispatch request.
+    pub(super) program_manifest: Option<PathBuf>,
     selected: BTreeSet<String>,
     pub(super) incremental: Option<PathBuf>,
     destinations: Option<std::sync::Arc<[PathBuf]>>,

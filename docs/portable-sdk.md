@@ -536,8 +536,13 @@ If you already set `RUSTV_INCREMENTAL_DIR`, unset it before selecting
 `--incremental`. The environment variable alone keeps the previous
 backend-only mode and bypasses whole-executable restores.
 
-Each program name, working directory, source path set and target has
-one replaceable cache entry. The key includes source contents after Rust
+Within a working directory, each plain `--programs` entry gets one
+replaceable link per manifest, program name and target. Adding, moving
+or removing a source file rebuilds the link in that slot. With
+`--incremental`, unchanged files in a multi-file program keep their
+generated module names even when another file sorts before them.
+Builds with an explicit list on the command line still use the source
+path set to distinguish slots. The key includes source paths and contents after Rust
 import, the generated code, embedded asset contents, optimization and incremental modes,
 the native driver, target manifest, library file stamps, selected compiler
 inputs and relevant environment settings. The compiler hashes executable bytes with
