@@ -71,6 +71,15 @@ fn test_harvest() {
 
 Start a round. Change `12` to `11` in the test and save. The panel points to `harvest_test.rv:4:5`. Restore `12` and save again. Both tests pass and you keep playing the same round.
 
+Run the same two tests from a terminal in the folder that contains `orchard`.
+
+```sh
+rustv test orchard
+rustv test orchard --filter harvest
+```
+
+The first command reports **2 passed, 0 failed**. The second checks only the harvest. The development SDK runs the game's rules without opening a window or calling `main`. A test that reaches an engine call such as `lantern.frame` fails by name and the remaining cases still run. Use the [Lantern SDK](lantern.md#build-the-development-sdk) for native rendering.
+
 ## Share a drawing
 
 Open [Signal Reef](index.html#play/reef). Change the receiver from `nv21` to `nv12` and press **Run**. In the Canvas tab, choose **PNG** for the 472 × 224 image or **HTML** for a copy that redraws the scene offline. The HTML file includes your source, inputs and attachments. Review them before sharing.

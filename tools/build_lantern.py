@@ -166,8 +166,9 @@ def snapshot_sdk(staging):
     libraries = [name for name in entries if name.startswith(("stdlib-deps/", "packages/"))]
     libraries.extend(("librustv_std.rlib", "librustv_lantern.rlib", "librustv_modules.rlib",
                       "librustv_audio.rlib", "librustv_parquet.rlib"))
-    if "  build/librustv_visual_check.rmeta" in version:
-        libraries.append("librustv_visual_check.rmeta")
+    for name in ("librustv_visual_check.rmeta", "librustv_visual_check.rlib"):
+        if f"  build/{name}" in version:
+            libraries.append(name)
     for name in libraries:
         target = staging / name
         target.parent.mkdir(parents=True, exist_ok=True)

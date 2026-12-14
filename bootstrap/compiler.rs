@@ -956,19 +956,22 @@ fn compile_command(
         && bundled.join("lib/librustv_sdk.so").is_file();
     let visual = lib.join("lantern-engine");
     let with_engine = !synchronous && libraries.lantern && visual.join("librustv_visual.rlib").is_file();
-    // The public SDK ships the RustV binding's types as metadata. Only a
-    // check can use them. Builds, previews and runs still need the engine.
-    let interface = lib.join("librustv_visual_check.rmeta");
-    let check_visual = checking && libraries.lantern && !with_engine
-        && (cfg!(portable_sdk) || interface.is_file());
-    if libraries.game_loop && libraries.lantern && !with_engine && !check_visual {
+    // A test executable enters the selected case, never the game's main.
+    // Only that disposable executable may link the engine-free interface.
+    // Portable kits check the file in the selected target pack below.
+    let interface = match (libraries.lantern && !with_engine, checking, libraries.test_harness) {
+        (true, true, _) => Some("librustv_visual_check.rmeta"),
+        (true, _, true) => Some("librustv_visual_check.rlib"),
+        _ => None,
+    }.filter(|name| cfg!(portable_sdk) || lib.join(name).is_file());
+    if libraries.game_loop && libraries.lantern && !with_engine && interface.is_none() {
         return Err("lantern.run and lantern.sketch need the Lantern SDK. Check this compiler with rustv1 --lantern, or run the source in the HTML playground.".into());
     }
     let mut code = String::from("#![forbid(unsafe_code)]\nuse rustv_std::prelude::*;\n");
     if shared {
         code.push_str("use rustv_sdk::{core as rustv_std, modules as rustv_modules, parquet as rustv_parquet, audio as rustv_audio, lantern as rustv_lantern};\n");
     }
-    if with_engine || check_visual {
+    if with_engine || interface.is_some() {
         code.push_str("use rustv_visual as lantern;\n");
     } else if libraries.lantern {
         code.push_str("use rustv_lantern as lantern;\n");
@@ -1008,7 +1011,7 @@ fn compile_command(
         portable: &options,
         partition: sources.len() > 1,
         checking, optimize, native, host: host.is_some(), host_tests, shared,
-        with_engine, check_visual,
+        with_engine, interface,
     };
     #[cfg(portable_sdk)]
     options.build(lib, output, &sources, &plan, |library, target, staged| {
@@ -1038,7 +1041,7 @@ struct LinkPlan<'a> {
     host_tests: bool,
     shared: bool,
     with_engine: bool,
-    check_visual: bool,
+    interface: Option<&'static str>,
 }
 
 fn link(
@@ -1052,7 +1055,7 @@ fn link(
         #[cfg(portable_sdk)]
         portable,
         input, code, libraries, partition, checking, optimize, native, host, host_tests,
-        shared, with_engine, check_visual,
+        shared, with_engine, interface,
     } = *plan;
     let bundled = lib.join("backend");
     let use_bundle = !cfg!(portable_sdk) && !libraries.external && bundled.is_dir();
@@ -1161,14 +1164,14 @@ fn link(
             backend.arg("--extern").arg(arg);
         }
     }
-    if with_engine || check_visual {
+    if with_engine || interface.is_some() {
         let mut library = std::ffi::OsString::from("rustv_visual=");
-        if with_engine {
+        if let Some(name) = interface {
+            library.push(lib.join(name));
+        } else {
             let visual = lib.join("lantern-engine");
             library.push(visual.join("librustv_visual.rlib"));
             backend.arg("-L").arg(&visual);
-        } else {
-            library.push(lib.join("librustv_visual_check.rmeta"));
         }
         backend.arg("--extern").arg(library);
     }
@@ -1263,7 +1266,7 @@ fn link(
         status.success()
     };
     if !success {
-        if !with_engine && !check_visual && libraries.lantern && !libraries.synchronous {
+        if !with_engine && interface.is_none() && libraries.lantern && !libraries.synchronous {
             eprintln!("This SDK includes Lantern core. For windows and sound, use rustv1 from the Lantern SDK. Check with rustv1 --lantern.");
         }
         return Err(if checking { "type check failed" } else { "native compilation failed" }.into());

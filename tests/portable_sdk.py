@@ -55,7 +55,7 @@ def check_profile(driver, packs, work, env):
             headless.append(pack)
             for crate in ("image", "qrcode", "resvg", "rqrr", "rav1e"):
                 assert not list((pack / "stdlib-deps").glob(f"lib{crate}-*.rlib")), crate
-        for name in ("librustv_lantern.rlib", "librustv_visual_check.rmeta"):
+        for name in ("librustv_lantern.rlib", "librustv_visual_check.rmeta", "librustv_visual_check.rlib"):
             assert (pack / name).exists() == ("headless" not in lines), (pack, name)
     if not headless:
         assert graphics <= modules

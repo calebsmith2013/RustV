@@ -143,7 +143,7 @@ def install_libraries(sdk, target, env, packages, *, data_libs=False, headless=F
 
 
 def install_lantern(pack, target, env):
-    """Compile the RustV-only library and public type information for game exports."""
+    """Build Lantern core and the RustV-only interface for checks and isolated tests."""
     generated = Path(env["RUSTV_CORE_DIR"])
     rustc = ["rustc", "--edition=2021", "--target", target, "-L", pack,
              "-L", pack / "stdlib-deps", "--extern", f"rustv_std={pack / 'librustv_std.rlib'}",
@@ -152,9 +152,9 @@ def install_lantern(pack, target, env):
     subprocess.run([*rustc, "-Aunused", "-Anonstandard_style", "--crate-type=rlib",
                     "--crate-name=rustv_lantern", generated / "lantern.rs", "-o", library],
                    env=env, cwd=ROOT, check=True)
-    subprocess.run([*rustc, "--crate-type=lib", "--crate-name=rustv_visual_check", "--emit=metadata",
+    subprocess.run([*rustc, "--crate-type=lib", "--crate-name=rustv_visual_check", "--emit=metadata,link",
                     "--extern", f"rustv_lantern={library}", generated / "interface.rs",
-                    "-o", pack / "librustv_visual_check.rmeta"], env=env, cwd=ROOT, check=True)
+                    "--out-dir", pack], env=env, cwd=ROOT, check=True)
 
 
 def install_importer(sdk, host):

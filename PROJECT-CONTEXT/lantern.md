@@ -108,7 +108,9 @@ uses the starter's own `quota` function. To reproduce the preview in
 `docs/assets/lantern-tests.png`, run `rustv play orchard --tests`, save
 the offered movement test beside `main.rv` and add `harvest_test.rv`.
 Editing only the expected total should rerun both tests without replacing
-the game frame.
+the game frame. Run `rustv test orchard` to check the same two cases
+from the terminal. `tests/lantern_tests.py` exercises the preview sample,
+the guide example and engine failures in core and portable SDKs.
 
 A tap can return focus from the test panel and start Pearlight in the same
 tick. Keep the pause on focus loss during play. `tests/pearlight.cjs`

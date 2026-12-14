@@ -54,7 +54,8 @@ def qualify(kit, target):
         assert subprocess.check_output([driver, "--version"], text=True).strip() == f"rustv {version}"
         assert subprocess.check_output([driver, "targets"], text=True).strip() == target
         assert subprocess.check_output([driver, "--lantern"], text=True).strip() == "Lantern core"
-    for suite, arguments in [("portable_sdk", [kit]), ("zip_writer", [kit]), ("sqlite_snapshot", drivers),
+    for suite, arguments in [("portable_sdk", [kit]), ("lantern_tests", [drivers[1]]),
+                             ("zip_writer", [kit]), ("sqlite_snapshot", drivers),
                              ("sqlite_store", drivers), ("local_http", drivers)]:
         subprocess.run([sys.executable, ROOT / "tests" / (suite + ".py"), *arguments],
                        cwd=ROOT, check=True, timeout=1200)

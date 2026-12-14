@@ -338,8 +338,8 @@ impl Options {
             }
             if imports.lantern {
                 pack.require("librustv_lantern.rlib")?;
-                if plan.check_visual {
-                    pack.require("librustv_visual_check.rmeta")?;
+                if let Some(interface) = plan.interface {
+                    pack.require(interface)?;
                 }
             }
             for package in &imports.packages {

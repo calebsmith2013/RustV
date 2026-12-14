@@ -28,6 +28,7 @@
 
 #### Lantern games
 
+- Run `rustv test` and `rustv watch test` on Lantern games with a core SDK. [Test movement and scoring](docs/lantern-web.md#check-the-harvest-in-pearlight) without a display. A case that needs the native engine identifies the call and fails without interrupting other cases.
 - [Play and inspect a Lantern game](docs/lantern-web.md#preview-a-game-while-you-edit) with `rustv play`. Sample colors, inspect frame timing and reload game assets on save. With [`--tests`](docs/lantern-web.md#test-movement-while-the-game-runs), download a movement test and [check Pearlight's harvest](docs/lantern-web.md#check-the-harvest-in-pearlight) without restarting the game. Run `rustv package` to share one offline HTML file.
 - [Play Pearlight](docs/lantern-sketch.md#bring-the-harvest-home), a three-grove Lantern game with keyboard, touch and controller input. Create a local copy and its perfect run with `rustv new --lantern --template pearlight --with-demo orchard`.
 - [Dig for treasure in Pocket Cove](docs/api/lantern.md#paint-a-tile-map). Turn rows of sprite IDs into a Lantern map with `tile_map`. Use the same map for drawing, pointer input and paths across the board.

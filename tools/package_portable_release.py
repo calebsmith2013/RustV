@@ -33,8 +33,8 @@ def inspect_kit(kit, target):
         raise ValueError(f"expected a native {target} kit")
     if (kit / "VERSION").read_text().strip() != version:
         raise ValueError(f"expected RustV {version}")
-    expected = {"librustv_lantern.rlib", "librustv_visual_check.rmeta", "librustv_std.rlib",
-                "librustv_modules.rlib"}
+    expected = {"librustv_lantern.rlib", "librustv_visual_check.rmeta", "librustv_visual_check.rlib",
+                "librustv_std.rlib", "librustv_modules.rlib"}
     expected.update(f"packages/lib{name}.rlib" for name in sdk_packages.RELEASE)
     for line in fields[fields.index("portable") + 1:]:
         digest, name = line.split("  ", 1)

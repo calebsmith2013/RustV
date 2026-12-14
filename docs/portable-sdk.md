@@ -542,7 +542,11 @@ existing [`encoding.open_aes256_gcm`](api/encoding.md#open-an-authenticated-mess
 messages. Use a full build for this operation on 0.0.2.
 
 Kits prepared without `--headless` include `qr`, `raster`, `sdl`, Lantern
-core and the public types for checking games.
+core and the public types for checking games. In development kits,
+[run game logic tests](lantern-web.md#check-the-harvest-in-pearlight)
+with `rustv test`. You can test movement and scoring without a display.
+Native engine calls need the Lantern SDK.
+
 The release kits can export a playable page right away. If you built your own
 kit, extract the [offline manual](README.md) into a folder named `site`
 beside `rustv1` or set `RUSTV_DOCS` to the extracted folder.

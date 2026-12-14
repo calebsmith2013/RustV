@@ -1,8 +1,8 @@
-"""Extract the public Lantern signatures for metadata-only RustV checks.
+"""Extract public Lantern signatures for RustV checks and game logic tests.
 
-Use the RustV binding, never a checkout of the engine. The generated crate
-is compiled only with --emit=metadata. No bodies or private handle layouts
-from LanternEngine are needed for type checking.
+Only use the RustV binding. A test can link a game's main without entering
+it. A case that actually calls the engine must fail, even in a spawned task.
+Never synthesize engine results or import private handle layouts.
 """
 from pathlib import Path
 import re
@@ -44,19 +44,25 @@ def declarations(path):
         yield "}"
     for match in re.finditer(r"^pub async fn (rv_\w+)[^{;]*\{", source, re.M):
         exported.remove(match[1])
-        yield match[0] + " unreachable!() }"
+        yield match[0] + ' unavailable("lantern.' + match[1].removeprefix("rv_") + '") }'
     if exported:
         raise ValueError(f"missing Lantern declarations in {path}: {sorted(exported)}")
 
 
 def interface(root):
-    yield """// RustV check metadata only. Generated from native/*.rs.
+    yield """// RustV checks and isolated tests only. Generated from native/*.rs.
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_snake_case, unused)]
 pub use rustv_lantern::*;
 use rustv_std::{Image, RvList};
 use rustv_modules::sdl;
 use std::{future::Future, sync::Arc};
+
+#[cold]
+fn unavailable(call: &str) -> ! {
+    eprintln!("rustv test: {call} requires the Lantern SDK. Try rustv play --tests for supported browser calls.");
+    std::process::exit(1)
+}
 """
     for path in bindings(root):
         yield from declarations(path)

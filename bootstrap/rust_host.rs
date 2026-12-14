@@ -271,7 +271,7 @@ pub(super) fn build(options: &targets::Options, host: &Path, mut args: &[OsStrin
         host_tests: options.host_config.tests,
         shared: false,
         with_engine: false,
-        check_visual: false,
+        interface: None,
     };
     let driver = driver_path()?;
     let lib = driver.parent().ok_or("missing compiler directory")?;

@@ -29,7 +29,7 @@ COMPONENTS := scanner records expressions types syntax
 STAGE1 := $(addprefix build/,$(addsuffix .rs,$(COMPONENTS)))
 STAGE2 := $(addprefix build/,$(addsuffix -stage2.rs,$(COMPONENTS)))
 LIBRARIES := librustv_std.rlib librustv_modules.rlib librustv_audio.rlib librustv_parquet.rlib
-SDK_LIBS := $(LIBRARIES) librustv_lantern.rlib librustv_visual_check.rmeta
+SDK_LIBS := $(LIBRARIES) librustv_lantern.rlib librustv_visual_check.rmeta librustv_visual_check.rlib
 SDK_GUIDES := stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv examples/embedded/*.rv examples/embedded/*.rs examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
 STD_FLAGS := --extern rustv_std=build/librustv_std.rlib -L build -L build/stdlib-deps
 GITBOX_PORT_FILES := $(wildcard ports/gitbox/*.rv ports/gitbox/examples/*.rv ports/gitbox/gui/*.rv ports/gitbox/gui/*.desktop ports/gitbox/gui/icons/hicolor/*/apps/*.png ports/gitbox/storage/*.rs ports/gitbox/storage/*.rv ports/gitbox/compat/src/*.rs ports/gitbox/compat/tests/*.rs) ports/gitbox/compat/build.rs ports/gitbox/compat/Cargo.toml ports/gitbox/compat/Cargo.lock ports/gitbox/compat/README.md ports/gitbox/LICENSE stdlib/packages/gitbox_storage/Cargo.toml
@@ -194,17 +194,18 @@ LANTERN_API := $(sort $(wildcard native/lantern/*.rv))
 build/lantern_api.rs: $(LANTERN_API) build/rustv0 Makefile
 	build/rustv0 emit-module $(LANTERN_API) -o $@
 
-# Public type information only. No engine checkout or window system required.
-build/librustv_visual_check.rmeta: tools/lantern_interface.py $(wildcard native/*.rs) build/lantern_api.rs build/librustv_lantern.rlib
+# Public types for checks and a fail-on-use interface for isolated tests.
+build/librustv_visual_check.rmeta build/librustv_visual_check.rlib &: tools/lantern_interface.py $(wildcard native/*.rs) build/lantern_api.rs build/librustv_lantern.rlib
 	@set -eu; \
 	work=$$(mktemp -d "$(@D)/.rustv-interface.XXXXXXXX"); \
 	trap 'rm -rf "$$work"' EXIT; \
 	python3 tools/lantern_interface.py > "$$work/interface.rs"; \
 	cp build/lantern_api.rs "$$work/"; \
-	rustc --edition=2021 --crate-type=lib --crate-name rustv_visual_check --emit=metadata $(STD_FLAGS) \
+	rustc --edition=2021 --crate-type=lib --crate-name rustv_visual_check --emit=metadata,link $(STD_FLAGS) \
 	    --extern rustv_modules=build/librustv_modules.rlib --extern rustv_lantern=build/librustv_lantern.rlib \
-	    "$$work/interface.rs" -o "$$work/$(@F)"; \
-	mv -f "$$work/$(@F)" "$@"
+	    "$$work/interface.rs" --out-dir "$$work"; \
+	mv -f "$$work/librustv_visual_check.rmeta" "$(@D)/"; \
+	mv -f "$$work/librustv_visual_check.rlib" "$(@D)/"
 
 build/lantern_art.rs: core/lantern_art.rv core/lantern_math.rv core/lantern_burst.rv core/lantern_sparks.rv build/rustv0 Makefile
 	build/rustv0 emit-module $(filter %.rv,$^) -o $@
@@ -321,6 +322,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/projects.py
 	python3 tests/format.py
 	python3 tests/test_runner.py
+	python3 tests/lantern_tests.py
 	python3 tests/sdk_commands.py
 	python3 tests/runtime_inputs.py
 	python3 tests/sdk_package_list.py

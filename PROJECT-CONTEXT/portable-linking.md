@@ -14,7 +14,7 @@ for programs without QR, raster, SDL or Lantern imports. The full feature
 and ordinary portable builder select `rustv_modules/graphics`. Keep this
 feature explicit in portable builds using `--no-default-features`.
 `tools/build_portable_sdk.py` also skips the generated graphics modules
-and Lantern type metadata on headless builds. Each pack records its own
+and Lantern check and test libraries on headless builds. Each pack records its own
 choice. `bootstrap/targets.rs` checks the selected packs, including
 external roots, before starting a link. The installed module list is the
 intersection of the packs beside the driver.

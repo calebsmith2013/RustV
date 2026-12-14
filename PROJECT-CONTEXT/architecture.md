@@ -111,7 +111,15 @@ store and snapshot suites in the extended kit. A custom kit built without
 ## Lantern
 
 Both the Makefile and `tools/build_portable_sdk.py` compile the output of
-`tools/lantern_interface.py` as a crate root for `--emit=metadata`.
+`tools/lantern_interface.py` as a crate root with `--emit=metadata,link`.
+When no engine is present, `rustv check` uses the metadata. Only the
+isolated runner in `bootstrap/testing.rs` may link the corresponding
+`.rlib` to test game logic. It enters a case without calling `main`.
+Every unavailable engine call names itself and exits the case, including
+calls in spawned tasks. Do not return dummy values or allow the test
+library in normal builds. Run `python3 tests/lantern_tests.py` against
+a core SDK and `python3 tests/launch.py build/lantern-local` for the engine.
+
 The included helpers refer to that root with `use crate as lantern`.
 The equivalent `use super as lantern` failed with E0432 on rustc 1.94
 while the release nightly accepted it. Recheck with

@@ -49,7 +49,7 @@ class PackageList(unittest.TestCase):
                 (kit / exe).parent.mkdir(exist_ok=True, parents=True)
                 (kit / exe).touch()
             fixed = ["librustv_std.rlib", "librustv_modules.rlib", "librustv_lantern.rlib",
-                     "librustv_visual_check.rmeta"]
+                     "librustv_visual_check.rmeta", "librustv_visual_check.rlib"]
             (kit / "packages").mkdir()
 
             def manifest(names):

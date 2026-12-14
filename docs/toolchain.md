@@ -84,6 +84,8 @@ RustV finds top-level functions named `test_*` in the package's sources and test
 
 Each case takes no parameters. Return `unit`, a boolean, a process status (`int`) or a `result<unit>` or `result<int>`. A failed assertion, `false`, a nonzero status or an error fails the case. RustV compiles one executable and runs each case in a separate process from the package root. A suite does not call the application's `main`. Use `rustv test --filter double` for names containing `double`. See [the test library](api/test.md) for assertions and fixture files.
 
+A development SDK with Lantern core can [test a game's rules](lantern-web.md#check-the-harvest-in-pearlight) even when its `main` opens a window. Call your scoring, movement or collision functions directly. A case that calls an engine function fails with the name of the call. Use the [Lantern SDK](lantern.md#build-the-development-sdk) for cases that require native frames or sound.
+
 To practice reading failures, create a library with `rustv new --lib scores`.
 In `scores/lib_test.rv`, change the expected value from `42` to `43` and run
 `rustv test scores`. Look for the location of the failed assertion.
