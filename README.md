@@ -29,6 +29,8 @@ rustv play
 
 Edit `main.rv` and save to reload the game. Choose **Inspect** to check frame timing and sample colors. Press Ctrl+C in the terminal, then run `rustv package` to create `.rustv/dist/mygame.html`. [Lantern preview and packaging](docs/lantern-web.md#preview-a-game-while-you-edit)
 
+For a short [practice project](docs/toolchain.md#start-a-practice-project), use the same development SDK and offline manual. Run `rustv new --exercise fares tickets`, then `rustv test tickets`. The starter gets some fares wrong. Edit `tickets/main.rv` until all seven tests pass. See the other exercises with `rustv new --exercise --list`.
+
 ## Install RustV with one command
 
 **One command installs the RustV compiler and portable SDK**, including Lantern core, the offline manual and playground, SQLite, loopback HTTP and host metrics. The installer selects the x86-64 or ARM64 download for your system and checks it against the release's `SHA256SUMS`.

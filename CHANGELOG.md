@@ -5,7 +5,7 @@
 ### Added
 
 - [See where a project can run](docs/playground.md#run-a-downloaded-project). The playground checks every source tab for native imports and calls, links to their first use and offers terminal commands for your project.
-- [Practice with function checks](docs/playground.md#practice-with-function-checks) in six new lessons. Trace a missed case, save your progress in the browser and download the same 38 examples as `rustv test` projects.
+- [Practice with function checks](docs/playground.md#practice-with-function-checks) in six new lessons. Trace a missed case, save your progress in the browser and download the same 38 examples as `rustv test` projects. Use [`rustv new --exercise --list`](docs/toolchain.md#start-a-practice-project) to start from the terminal with the offline manual.
 - [Paint a Lantern tile map](docs/lantern-sketch.md#hide-treasure-on-a-map) in the playground. Draw with sprites, fill regions, undo a brush stroke and save a transparent PNG. Edits update the selected source file and travel with project downloads. Undo also restores the active file and selection after opening a different project.
 - [Read binary records in synchronous modules](docs/embedded.md#read-binary-records-from-a-host). `emit-sync` and `--rust-host` accept `use std bytes;` for buffer operations and lazy line iteration without extra host dependencies.
 - [Dig for treasure in Pocket Cove](docs/api/lantern.md#paint-a-tile-map). Turn rows of sprite IDs into a Lantern map with `tile_map`. Use the same map for drawing, pointer input and paths across the board.

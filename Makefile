@@ -23,7 +23,7 @@ COMPILER_SOURCES += stdlib/modules/seeded.rs
 COMPILER_SOURCES += bootstrap/byte_search.rs stdlib/modules/bytes.rs stdlib/modules/byte_runs.rs stdlib/modules/byte_segments.rs
 COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs
 COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/option.rs stdlib/modules/result.rs
-COMPILER_SOURCES += bootstrap/starters.rs $(wildcard examples/lantern/*.rv examples/lantern/*.json)
+COMPILER_SOURCES += bootstrap/starters.rs bootstrap/exercises.rs $(wildcard examples/lantern/*.rv examples/lantern/*.json)
 COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tutorials/ferry/* docs/tutorials/post/*)
 COMPONENTS := scanner records expressions types syntax
 STAGE1 := $(addprefix build/,$(addsuffix .rs,$(COMPONENTS)))
@@ -235,6 +235,7 @@ check-docs: docs compiler
 	node tests/trace.cjs
 	node tests/lesson_checks.cjs
 	python3 tests/lesson_checks.py
+	python3 tests/exercises.py
 	python3 tests/playground_export.py
 	python3 tests/docs.py
 	node tests/lantern_raster.cjs

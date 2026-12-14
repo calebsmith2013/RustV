@@ -184,6 +184,12 @@ def exercise(dist, target):
         manual = subprocess.check_output([primary, "docs", "--print", "--play", "jelly"],
                                          cwd=work, text=True).strip()
         assert manual.endswith("/site/index.html#play/jelly"), manual
+        # Resolve exercises through the installed command, away from the repository.
+        subprocess.run([primary, "new", "--exercise", "fares", "local lesson"], cwd=work,
+                       check=True, timeout=60)
+        cases = subprocess.check_output([primary, "test", "--list"], cwd=work / "local lesson",
+                                        text=True, timeout=60)
+        assert cases.count("test_fare_") == 7, cases
         subprocess.run([primary, "update", "--check", "--from", dist], cwd=work, check=True)
         subprocess.run([primary, "update", "--from", dist, "--prefix", prefix, "--no-path"],
                        cwd=work, check=True, timeout=180)

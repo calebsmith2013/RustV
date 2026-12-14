@@ -38,6 +38,29 @@ A dependency key selects files. Import the name declared in those files with
 `use local`. For example, when the music library declares `module notes;`,
 write `use local notes as tune;` to call `tune.play()`.
 
+### Start a practice project
+
+With the matching offline manual installed, choose a
+[function exercise](playground.md#practice-with-function-checks).
+From a checkout, run `make docs` once first.
+
+```sh
+rustv new --exercise --list
+rustv new --exercise fares tickets
+cd tickets
+rustv test
+```
+
+The first run shows which prices the ferry charges incorrectly. Read
+`README.md` for the fare rules and a hint. Edit `fare` in `main.rv` and
+run `rustv test` until all seven cases pass. To run the tests on every
+save, use `rustv watch test`. Press Ctrl+C to stop.
+
+`rustv run` prints the result for a single passenger. The tests in
+`tests/exercise.rv` call the function at each age, including the exact
+birthdays when prices change. Each new project starts from the original
+lesson. Browser drafts stay in the browser.
+
 ### Format a package
 
 Run `rustv fmt` to update the package's source files, sibling `*_test.rv` or `*.test.rv` files, and direct `.rv` files under `tests/`. Local dependencies keep their own formatting. You can also pass one or more source paths.

@@ -153,7 +153,7 @@ impl Starter {
     }
 }
 
-pub(super) fn create(root: &Path, files: Vec<File>) -> Result<()> {
+pub(super) fn create(root: &Path, files: Vec<(&'static str, &[u8])>) -> Result<()> {
     // Publish the entry point last. On a collision remove only files
     // and empty asset directories created during this attempt.
     fs::create_dir_all(root).map_err(|e| format!("cannot create {}: {e}", root.display()))?;

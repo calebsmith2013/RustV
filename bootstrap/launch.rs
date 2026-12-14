@@ -10,6 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 #[path = "starters.rs"]
 mod starters;
+#[path = "exercises.rs"]
+mod exercises;
 pub(super) use starters::controls as starter_controls;
 
 const USAGE: &str = "usage: rustv1 new --lantern [--template NAME] [--with-demo] DIRECTORY | new --lantern --list | run [-O] SOURCE... [-- ARG...] | preview [-O] [--frame N] SOURCE... -o IMAGE.png [-- ARG...]";
@@ -63,11 +65,14 @@ Inspect the SDK
 }
 
 pub(super) fn new(args: &[OsString]) -> Result<()> {
+    if args.first().is_some_and(|arg| arg == "--exercise") {
+        return exercises::create(&args[1..]);
+    }
     if args.first().is_none_or(|arg| arg != "--lantern") {
         let (path, lib) = match args {
             [dir] => (dir, false),
             [flag, dir] if flag == "--lib" => (dir, true),
-            _ => return Err("usage: rustv new [--lib | --lantern] DIRECTORY".into()),
+            _ => return Err("usage: rustv new [--lib | --lantern | --exercise NAME] DIRECTORY".into()),
         };
         if path.is_empty() || path.as_encoded_bytes().starts_with(b"-") {
             return Err("expected a project directory".into());

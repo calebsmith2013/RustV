@@ -199,6 +199,11 @@ the same calls in a `tests/` folder. Extract it and run
 parent with a development SDK. Try changing a return value and running
 the tests again.
 
+To start from a fresh copy at the terminal, use
+[`rustv new --exercise fares tickets`](toolchain.md#start-a-practice-project).
+The terminal and playground use the same cases. Choose **Project with tests**
+to take your own edits with you.
+
 ## Follow the lessons
 
 | Lesson | Practice |

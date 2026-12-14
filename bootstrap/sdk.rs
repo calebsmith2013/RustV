@@ -15,6 +15,20 @@ pub(super) fn site(driver: &Path) -> PathBuf {
         .unwrap_or_else(|| driver.with_file_name("site"))
 }
 
+// Read the packaged data as JSON only. The editor and exercise command
+// share this catalog even when the SDK has moved to another directory.
+pub(super) fn manual() -> Result<json::Value> {
+    let file = site(&driver_path()?).join("compiled/manual.js");
+    let text = fs::read_to_string(&file).map_err(|e| {
+        format!(
+            "cannot read {}: {e}. Run make docs or set RUSTV_DOCS to the matching offline manual.",
+            file.display()
+        )
+    })?;
+    let (_, data) = text.split_once(" = ").ok_or("invalid manual")?;
+    json::parse(data.trim().trim_end_matches(';').as_bytes())
+}
+
 pub(super) fn open(url: &str) -> Result<()> {
     #[cfg(target_os = "windows")]
     let mut app = {

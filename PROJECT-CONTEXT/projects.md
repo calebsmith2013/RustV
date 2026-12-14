@@ -70,6 +70,19 @@ alias handling and failures before publication.
 - `bootstrap/format.rs` formats raw source spans and compares the expanded token streams before writing. Check idempotence and the boundary between owned sources, tests and dependencies with `python3 tests/format.py build/rustv1`. `Project::tests` supplements the owned files only for development commands.
 - `bootstrap/testing.rs` discovers functions through the shared token scanner. The compiler accepts a generated entry point only through the internal `run_args` call. The harness runs one child per case at the package root. Keep ordinary build caches separate from test executables. Run `python3 tests/test_runner.py build/rustv1` for examples, process isolation, dependency selection and benchmarks. The installed SDK check also exercises the library starter.
 
+### Exercise projects
+
+`rustv new --exercise --list` reads the same `compiled/manual.js` as the
+language server. `bootstrap/sdk.rs` parses the data as JSON. Match the
+compiler version before creating an exercise. `bootstrap/exercises.rs`
+uses fixed filenames and the existing starter rollback path. It never
+runs the generated program. The tests and prompts come from
+`tools/lesson_checks.py` and `docs/tutorials/lessons.json`. After
+`make compiler docs`, run `python3 tests/exercises.py build/rustv1` to
+compare every project with its offline ZIP. Test collisions and a missing
+or mismatched manual there. See [editor context](editor.md#function-exercises)
+for the browser checks.
+
 ## Browser files
 
 The playground keeps `main.rv` in the editor draft and passes other sources as UTF-8 `.rv` attachments. The frontend accepts an array of filename and source pairs through `compile_project`. Tokens carry a file index for local imports, diagnostics and embeds. Keep the single-file protocol compatible. Project ZIPs add a derived `RustV.toml` with explicit helper names, so nested sources work after extraction.
