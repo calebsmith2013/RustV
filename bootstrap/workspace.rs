@@ -92,24 +92,47 @@ pub(super) fn default_name(root: &Path) -> String {
     }
 }
 
-pub(super) fn current() -> Result<PathBuf> {
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    for dir in cwd.ancestors() {
-        if dir.join(MANIFEST).exists()
-            || dir == cwd
-                && ["main.rv", "src/main.rv", "lib.rv"]
-                    .iter()
-                    .any(|f| dir.join(f).is_file())
-        {
-            return Ok(if dir == cwd {
-                ".".into()
-            } else {
-                dir.to_owned()
-            });
+fn default_entry(dir: &Path) -> Option<PathBuf> {
+    ["main.rv", "src/main.rv", "lib.rv", "src/lib.rv"]
+        .iter()
+        .map(|p| dir.join(p))
+        .find(|p| p.is_file())
+}
+
+// Source files, tests and fixtures share a package root. Stop looking for
+// manifests at the repository boundary, including a worktree's .git file.
+pub(super) fn root(start: &Path) -> Option<&Path> {
+    for dir in start.ancestors() {
+        if dir.join(MANIFEST).is_file() {
+            return Some(dir);
         }
         if dir.join(".git").exists() {
             break;
         }
+    }
+    if let Some(parent) = start.parent().filter(|_| !start.join(".git").exists()) {
+        if start.ends_with("tests") && default_entry(parent).is_some()
+            || start.ends_with("src")
+                && default_entry(parent).is_some_and(|p| p.parent() == Some(start))
+        {
+            return Some(parent);
+        }
+    }
+    default_entry(start).map(|_| start)
+}
+
+pub(super) fn current() -> Result<PathBuf> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    // A nested standalone project still works from its own directory.
+    if !cwd.ends_with("src") && !cwd.ends_with("tests") && default_entry(&cwd).is_some() {
+        return Ok(".".into());
+    }
+    if let Some(dir) = root(&cwd) {
+        return Ok(if dir == cwd {
+            ".".into()
+        } else {
+            dir.to_owned()
+        });
     }
     Err(
         "usage: select a .rv file or project directory, or start a project with rustv new NAME"
@@ -210,16 +233,12 @@ impl Graph {
         let entry = if let Some(entry) = package.entry {
             root.join(entry)
         } else {
-            ["main.rv", "src/main.rv", "lib.rv", "src/lib.rv"]
-                .iter()
-                .map(|p| root.join(p))
-                .find(|p| p.is_file())
-                .ok_or_else(|| {
-                    format!(
-                        "{} needs main.rv, lib.rv or a [package] entry in RustV.toml",
-                        root.display()
-                    )
-                })?
+            default_entry(root).ok_or_else(|| {
+                format!(
+                    "{} needs main.rv, lib.rv or a [package] entry in RustV.toml",
+                    root.display()
+                )
+            })?
         };
         self.add(entry.clone(), &id)?;
         if package.explicit {

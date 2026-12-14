@@ -78,6 +78,36 @@ with tempfile.TemporaryDirectory(prefix="RustV projects ") as tmp:
     if os.name != "nt":
         (single / "ignore.rv").symlink_to(root / "old.rv")
     assert run("run", single) == "ready"
+    # A src-only library has the same entry, tests and fixtures when
+    # selected from the root, from src, or from its tests directory.
+    layout = work / "layout"
+    source = layout / "src"
+    cases = layout / "tests"
+    source.mkdir(parents=True)
+    (cases / "fixtures").mkdir(parents=True)
+    (source / "lib.rv").write_text('fn tag() -> text { return "ready"; }\n')
+    (cases / "fixtures/label.txt").write_bytes(b"ready")
+    (cases / "title.rv").write_text('''use std test;
+fn test_title() -> result<unit> {
+    test.equal(tag(), test.fixture("label.txt")?);
+    return ok(());
+}
+''')
+    for cwd in [layout, source, cases]:
+        listing = run("sources", cwd=cwd).replace("\\", "/")
+        assert listing.startswith("layout\nentry ") and listing.endswith("/src/lib.rv"), listing
+        assert run("test", "--list", cwd=cwd).startswith("test_title")
+    assert "1 passed" in run("test", cwd=source)
+    (layout / "RustV.toml").write_text('[package]\nname = "nested"\n[dependencies]\ncounter = "../counter/lib.rv"\n')
+    for cwd in [source, cases]:
+        listing = run("sources", cwd=cwd)
+        assert listing.startswith("nested\n") and "dependency " in listing, listing
+    isolated = layout / "separate"
+    isolated.mkdir()
+    (isolated / ".git").write_text("gitdir: unused")
+    run("sources", cwd=isolated, error="select a .rv file or project")
+    (isolated / "main.rv").write_text("fn main() {}")
+    assert run("sources", cwd=isolated).startswith("separate\n")
     run("new", "--lantern", "--template", "garden", "song")
     game = work / "song/main.rv"
     original_game = game.read_text()

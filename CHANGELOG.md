@@ -64,6 +64,7 @@
 
 ### Fixed
 
+- Commands run inside a project now recognize `src/lib.rv` and keep the package's tests, fixtures and dependencies when started from `src/` or `tests/`. Editor discovery stops at nested Git repositories.
 - Compiled web games accept a controller tap without a list of buttons still held, matching the playground.
 - Portable Windows SDK builds no longer warn about the unused vault helper or the Unix directory sync import.
 - Windows creates save files and locks with the current user as owner, including when running as an administrator. The installed SDK test checks ownership and permissions after concurrent saves without loading a PowerShell module.

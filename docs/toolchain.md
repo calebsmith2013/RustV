@@ -18,6 +18,8 @@ The executable goes in `.rustv/build/`. Pass `-o FILE` to choose another locatio
 
 Without an explicit entry, RustV looks for `main.rv`, `src/main.rv`, `lib.rv` or `src/lib.rv`, in that order. It includes ordinary `.rv` files beside the entry, skipping hidden files, symlinks, `*_test.rv` and `*.test.rv`. Run `rustv sources` before sharing a project. An explicit file list such as `rustv check main.rv helpers.rv` continues to mean exactly those files.
 
+Run `rustv test` from the project root, `src/` or `tests/` to use the same package fixtures. The compiler and editor stop searching for a manifest at a Git repository boundary. If a directory inside another package is a separate project, pass it explicitly with `rustv test .` or give it its own `RustV.toml`.
+
 To select sources yourself, edit `RustV.toml`. For example, this package uses an entry point in `src`, one additional source and a local dependency.
 
 ```toml

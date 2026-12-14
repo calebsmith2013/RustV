@@ -189,6 +189,24 @@ fn bonus() -> int { return 2; }
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module
         assert not (folder / ".rustv").exists()
+        # A nested repository must not inherit the outer manifest. A test
+        # opened in tests/ can still navigate into its sibling src/library.
+        child = folder / "nested"
+        (child / "src").mkdir(parents=True)
+        (child / "tests").mkdir()
+        (child / ".git").write_text("gitdir: unused")
+        lib = child / "src/lib.rv"
+        lib.write_text("fn score(int n) -> int { n * 2 }\n")
+        example = child / "tests/score.rv"
+        body = "fn test_score() -> bool { score(3) == 6 }\n"
+        example.write_text(body)
+        target = example.as_uri()
+        send("textDocument/didOpen", dict(textDocument=dict(uri=target, version=1, text=body)))
+        assert diagnostics(1, target) == []
+        found = ask("textDocument/definition", dict(textDocument=dict(uri=target), position=position(body, "score(3)", 1)))
+        assert found["uri"] == lib.as_uri(), found
+        send("textDocument/didClose", dict(textDocument=dict(uri=target)))
+        assert diagnostics(None, target) == []
         assert ask("shutdown") is None
         send("exit")
         assert proc.wait(timeout=10) == 0, proc.stderr.read().decode()

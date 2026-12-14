@@ -361,30 +361,12 @@ pub(super) struct Index {
     pub paths: Vec<PathBuf>,
 }
 
-fn root(path: &Path) -> Option<PathBuf> {
-    let dir = path.parent()?;
-    let fallback = if dir.ends_with("tests") {
-        dir.parent()?
-    } else {
-        dir
-    };
-    for folder in dir.ancestors() {
-        if folder.join("RustV.toml").is_file() {
-            return Some(folder.to_owned());
-        }
-    }
-    ["main.rv", "lib.rv"]
-        .iter()
-        .any(|s| fallback.join(s).is_file())
-        .then(|| fallback.to_owned())
-}
-
 impl Index {
     pub fn new(path: &Path, open: &BTreeMap<PathBuf, Open>) -> Self {
         let mut selected = BTreeSet::new();
         let mut paths = vec![];
-        if let Some(folder) = root(path) {
-            if let Ok(project) = workspace::Project::load(&folder) {
+        if let Some(folder) = path.parent().and_then(workspace::root) {
+            if let Ok(project) = workspace::Project::load(folder) {
                 let tests = project
                     .tests()
                     .unwrap_or_default()
