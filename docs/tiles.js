@@ -10,7 +10,28 @@ const tileSource = (() => {
         ? Number(text.replaceAll("_", "")) : NaN;
     const id = key => sprites.index(key) + 1;
 
-    function read(source) {
+    // Only read assets named by a literal embed_text. No RustV code runs
+    // in the editor. Keep byte-for-byte layout around every changed ID.
+    function boardAsset(asset, bytes, count) {
+        if (!bytes || bytes.length > 131072) return;
+        let original, matrix;
+        try {
+            original = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(bytes);
+            if (/[^\d, \t\r\n\[\]]/.test(original)) return;
+            matrix = JSON.parse(original);
+        } catch { return; }
+        if (!Array.isArray(matrix) || !matrix.length || matrix.length > 64) return;
+        const rows = [];
+        for (const row of matrix) {
+            if (!Array.isArray(row) || !row.length || row.length > 64 || row.length !== matrix[0].length ||
+                !row.every(n => Number.isInteger(n) && n >= 0 && n <= count)) return;
+            rows.push(row.map(n => sprites.mark(n - 1)).join(""));
+        }
+        const cells = Array.from(original.matchAll(/\d+/g), m => ({at: m.index, text: m[0]}));
+        return {asset, original, rows, cells};
+    }
+
+    function read(source, files = [], file = "main.rv") {
         const {tokens, names, prefix} = scan(source);
         const entries = [];
         if (!prefix) return {entries, names};
@@ -26,11 +47,20 @@ const tileSource = (() => {
 
         // Preview immutable local stamps. Computed sprites can still be
         // painted by ID, without evaluating any of the user's code.
-        const scopes = [new Map()];
-        function picture(name) {
+        const scopes = [new Map()], assets = new Map(files);
+        const directory = file.slice(0, file.lastIndexOf("/") + 1);
+        function binding(name) {
             for (let i = scopes.length - 1; i >= 0; --i) {
                 if (scopes[i].has(name)) return scopes[i].get(name);
             }
+        }
+        function embedded(i) {
+            const kind = [":", "list", "<", "list", "<", "int", ">", ">", "=", "json", ".", "decode", "(", "embed_text", "("];
+            if (!kind.every((text, j) => word(i + j) === text)) return;
+            i += kind.length;
+            const match = /^"([^"\\]+\.json)"$/.exec(word(i++));
+            if (!match || ![")", ")", "?", ";"].every((text, j) => word(i + j) === text)) return;
+            return directory + match[1];
         }
         function stamp(i) {
             if (!call(i, "sprite") || !call(i + 4, "pixel_art")) return;
@@ -57,10 +87,21 @@ const tileSource = (() => {
             while (cursor < tokens.length && word(cursor) !== "]") {
                 const key = word(cursor++);
                 if (tiles.length === 16 || !/^[A-Za-z_]\w*$/.test(key)) return;
-                tiles.push({name: key, image: picture(key)});
+                tiles.push({name: key, image: binding(key)?.picture});
                 if (!take(",")) break;
             }
-            if (!tiles.length || !take("]") || !take(",") || !take("[")) return;
+            if (!tiles.length || !take("]") || !take(",")) return;
+            if (word(cursor) !== "[") {
+                const asset = binding(word(cursor++))?.asset;
+                if (!asset || entries.some(entry => entry.asset === asset)) return;
+                take(",");
+                if (!take(")")) return;
+                const data = boardAsset(asset, assets.get(asset), tiles.length);
+                if (!data) return;
+                return {name, line: tokens[i].line, start: tokens[i].at, end: tokens[cursor - 1].at + 1,
+                    width, height, tiles, ...data};
+            }
+            take("[");
             const rows = [], cells = [];
             while (take("[")) {
                 let row = "";
@@ -89,7 +130,10 @@ const tileSource = (() => {
             if (word(i) === "}" && scopes.length > 1) scopes.pop();
             if (word(i) === "let") {
                 const key = i + (word(i + 1) === "mut" ? 2 : 1);
-                scopes.at(-1).set(word(key), key === i + 1 && word(key + 1) === "=" ? stamp(key + 2) : undefined);
+                scopes.at(-1).set(word(key), key === i + 1 ? {
+                    picture: word(key + 1) === "=" ? stamp(key + 2) : undefined,
+                    asset: embedded(key + 1)
+                } : undefined);
             }
             if (!call(i, "tile_map")) continue;
             const bound = word(i - 1) === "=" &&
@@ -139,6 +183,7 @@ const tileSource = (() => {
         const parts = [], helpers = [];
         let offset = 0;
         for (const entry of entries) {
+            if (entry.asset) continue;
             if (!entry.cells) { helpers.push(helper(prefix, entry)); continue; }
             const keys = entry.rows.join("");
             entry.cells.forEach((token, i) => {
@@ -156,6 +201,16 @@ const tileSource = (() => {
         }
         return parts.join("");
     }
-    return {read, create, write, id};
+    function writeFiles(files, {entries}) {
+        const edits = new Map();
+        for (const entry of entries) {
+            if (!entry.asset) continue;
+            const text = write(entry.original, {entries: [{...entry, asset: null}]});
+            if (text !== entry.original) edits.set(entry.asset, new TextEncoder().encode(text));
+        }
+        if (!edits.size) return files;
+        return files.map(pair => edits.has(pair[0]) ? [pair[0], edits.get(pair[0])] : pair);
+    }
+    return {read, create, write, writeFiles, id};
 })();
 if (typeof module !== "undefined") module.exports = tileSource;

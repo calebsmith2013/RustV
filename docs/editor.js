@@ -372,9 +372,10 @@ function playground(id, shared, openTool) {
         if (focus) editor.focus({preventScroll: true});
     }
     const panelVisibility = active => running?.player?.setVisible(active && currentView === "canvas");
-    function applySource(text, play, selection) {
-        if (text !== editor.value) {
+    function applySource(text, play, selection, assets = attachments.read()) {
+        if (text !== editor.value || assets !== attachments.read()) {
             const previous = snapshot();
+            if (assets !== previous.assets) attachments.load(assets);
             hints.hide();
             editor.value = text;
             if (selection) {
@@ -393,7 +394,7 @@ function playground(id, shared, openTool) {
     const closeSprites = paintSprites(editor, panelVisibility,
         (text, play, which) => applySource(text, play, spriteSource.read(text).entries[which]), () => activeFile);
     tuneProgram(editor, panelVisibility, applySource, () => activeFile);
-    const closeTiles = editTiles(editor, panelVisibility, applySource, () => activeFile);
+    const closeTiles = editTiles(editor, panelVisibility, applySource, () => activeFile, attachments.read);
     const closeMelody = editMelodies(editor, panelVisibility, applySource, () => activeFile);
     const inspection = traceInspector({
         editor, current: () => activeFile, text: sourceText, show: showSource, position,

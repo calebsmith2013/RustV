@@ -74,3 +74,41 @@ assert.ok(lesson.entries[0].tiles.every(t => t.image));
 assert.deepEqual(sprite.read(cove).entries.map(t => t.name), ["wave", "sand", "palm", "chest"]);
 assert.equal(lesson.entries[0].rows[3][9], "3");
 console.log("Map IDs, sprite previews, literal edits, helpers and Pocket Cove round trips passed");
+
+// A typed, immutable binding to an embedded level can be edited as a map.
+// Apply rewrites changed numeric tokens and keeps the other files intact.
+const cloud = [
+    "use lantern as art; use std json;",
+    "fn shore() -> result<art.TileMap> {",
+    "    let reef: list<list<int>> = json.decode(embed_text(\"levels/reef.json\"))?;",
+    "    let up = art.sprite(art.pixel_art([\"0\"], [0xffcc53])?);",
+    "    let coast = art.tile_map(p, 16, 16, [up, sea], reef)?;",
+    "    return ok(coast);",
+    "}",
+].join("\n");
+const bytes = text => new TextEncoder().encode(text);
+const original = "[\r\n [0, 1,2],\r\n [2,0,1]\r\n]\r\n";
+const assets = [["maps/levels/reef.json", bytes(original)], ["maps/levels/sky.json", bytes("[[1]]")]];
+const readCloud = (code = cloud, files = assets) => tiles.read(code, files, "maps/maps.rv");
+const room = readCloud();
+assert.deepEqual(room.entries.map(e => e.asset), ["maps/levels/reef.json"]);
+assert.deepEqual(room.entries[0].rows, [".01", "1.0"]);
+assert.equal(room.entries[0].tiles[0].image.colors[0], "#ffcc53");
+assert.equal(tiles.writeFiles(assets, room), assets);
+sprite.stroke(room.entries[0].rows, {x: 0, y: 0}, {x: 1, y: 0}, 1);
+const edited = tiles.writeFiles(assets, room);
+assert.equal(edited[1], assets[1]);
+assert.deepEqual(edited[0][1], bytes(original.replace("0, 1", "2, 2")));
+assert.deepEqual(assets[0][1], bytes(original));
+assert.equal(tiles.write(cloud, room), cloud);
+assert.deepEqual(readCloud(cloud, edited).entries[0].rows, ["111", "1.0"]);
+for (const value of ["[[0],[1,1]]", "[[1, 3]]", "[]", "[[]]", "{}", "[[1.0]]", "[[-0]]", "[[0e1]]",
+    "[[true]]", "[[1],]", '[[1,"2"]]', "[[[1]]]", JSON.stringify([Array(65).fill(1)])]) {
+    assert.equal(readCloud(cloud, [[assets[0][0], bytes(value)]]).entries.length, 0, value);
+}
+assert.equal(tiles.read(cloud, assets).entries.length, 0);
+assert.equal(readCloud(cloud.replace("let reef", "let mut reef")).entries.length, 0);
+assert.equal(readCloud(cloud.replace("let coast", "let reef = new_rows(); let coast")).entries.length, 0);
+assert.equal(readCloud(cloud.replace("let coast", "{ let reef = other(); } let coast")).entries.length, 1);
+assert.equal(readCloud(cloud.replace("let coast", "let same = art.tile_map(p, 16, 16, [up, sea], reef)?; let coast")).entries.length, 1);
+console.log("Embedded JSON map lookup, changed cells, shadowing, validation and undo snapshots passed");

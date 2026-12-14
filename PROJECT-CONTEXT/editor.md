@@ -43,7 +43,8 @@ numbered brushes for other named sprites. Grid marks reuse the sprite
 editor's stroke and fill. Dot is ID 0 and marks 0 through F are IDs 1
 through 16. Update just the changed number tokens and append new maps as
 functions. `docs/maps.js` owns the dialog and keeps history per map.
-Compare both the filename and source before applying a visual edit.
+Compare the filename, source and attachment snapshot before applying a visual edit.
+`docs/tiles.js` recognizes typed `list<list<int>>` bindings to `json.decode(embed_text(...))?` relative to the open source tab. Keep file selection static, validate integer rows, preserve whitespace and replace changed attachments in one undoable operation. `docs/editor.js` passes the same snapshot to the file panel, draft and ZIP exporter.
 
 Run `node tests/tiles.cjs` and, after `make docs`, `node tests/tiles_browser.cjs`.
 `tools/build_docs.py` checks links to tools after all guide and API examples

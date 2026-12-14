@@ -219,6 +219,28 @@ adds a helper such as `landscape()`. With `use lantern as art;`, draw it
 by adding `art.draw_map(page, landscape()?)?;` after clearing the frame.
 For a game, build the map once and keep it in your state.
 
+### Edit an embedded level
+
+Keep a level in a UTF-8 JSON file such as `levels/reef.json`. A small
+example is `[[1, 1, 0], [0, 2, 1]]`. Attach it in **Files** next to the
+source that loads it. Use `use std json;` and `use lantern as art;`.
+Give `tile_map` its own named rows so the editor can find the file.
+
+```rustv
+let reef: list<list<int>> = json.decode(embed_text("levels/reef.json"))?;
+let coast = art.tile_map(art.Vec2(0.0, 0.0), 16, 16, [grass, sand], reef)?;
+```
+
+Open **Tiles** and select the filename. **Apply** updates just the
+numbers you changed. The project keeps the same source, line breaks and
+spacing. **Undo** in the playground restores the old file. **Download**
+saves the updated level in the ZIP with your program.
+
+The editor recognizes the immutable declaration above with a literal
+relative path ending in `.json`. Keep all rows the same size. Write tile
+IDs as nonnegative whole numbers, with zero for air and one through the
+number of sprites for tiles. The same 64 by 64 limit applies.
+
 ## Compose a tune
 
 Open [Moon Garden](index.html#play/garden), choose **Melody** and add

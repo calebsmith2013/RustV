@@ -25,12 +25,12 @@ function tilePanel() {
         '<button class="button primary" id="tile-run">' + icon("play") + 'Apply &amp; run</button></footer></dialog>';
 }
 
-function editTiles(editor, visible, apply, currentFile) {
+function editTiles(editor, visible, apply, currentFile, currentFiles) {
     const dialog = $("#tile-panel"), grid = $("#tile-grid"), bed = grid.parentElement;
     const choice = $("#tile-choose"), palette = $("#tile-palette"), info = $("#tile-info"), cell = $("#tile-cell");
     const lines = $("#tile-lines"), png = $("#tile-png"), tools = $$("[data-tile-mode]");
     const undo = $("#tile-undo"), redo = $("#tile-redo");
-    let project, source, file, map, point, brush, mode, drag, hover, pictures;
+    let project, source, file, files, map, point, brush, mode, drag, hover, pictures;
     const resize = new ResizeObserver(paint);
     const size = entry => entry.rows[0].length + " × " + entry.rows.length;
 
@@ -118,7 +118,7 @@ function editTiles(editor, visible, apply, currentFile) {
         choice.replaceChildren();
         for (const [i, layer] of project.entries.entries()) {
             const at = layer.line ? " · line " + layer.line : " · new";
-            choice.add(new Option(layer.name + " · " + size(layer) + at, String(i)));
+            choice.add(new Option((layer.asset || layer.name) + " · " + size(layer) + at, String(i)));
         }
         for (const dims of ["8 × 8", "12 × 6", "16 × 9", "24 × 16", "32 × 18"]) {
             choice.add(new Option("+ New map · " + dims, dims));
@@ -145,7 +145,7 @@ function editTiles(editor, visible, apply, currentFile) {
         info.textContent = added.length ?
             "Apply adds " + added.join(", ") + " to " + file + ". Draw with " +
                 project.prefix + ".draw_map(page, " + added.at(-1) + "?)?;" :
-            "Apply changes tile IDs in " + file + ". Empty tiles show the background." +
+            "Apply changes tile IDs in " + (map.asset || file) + ". Empty tiles show the background." +
                 (missing ? " Numbers stand in for computed sprites. Run to see them." : "");
         paint();
     }
@@ -234,7 +234,8 @@ function editTiles(editor, visible, apply, currentFile) {
     $("#open-tiles").onclick = () => {
         source = editor.value;
         file = currentFile();
-        project = tileSource.read(source);
+        files = currentFiles();
+        project = tileSource.read(source, files, file);
         if (!project.prefix) return notify("Import Lantern in this file to edit a tile map.");
         const current = project.entries.find(layer => editor.selectionStart >= layer.start && editor.selectionStart <= layer.end);
         visible(false);
@@ -268,8 +269,8 @@ function editTiles(editor, visible, apply, currentFile) {
     };
     function save(run) {
         finish();
-        if (file !== currentFile() || source !== editor.value) {
-            info.textContent = "The source changed. Reopen the tile editor to load the current code.";
+        if (file !== currentFile() || source !== editor.value || files !== currentFiles()) {
+            info.textContent = "The project changed. Reopen the tile editor to load the current files.";
             return;
         }
         const text = tileSource.write(source, project);
@@ -277,8 +278,11 @@ function editTiles(editor, visible, apply, currentFile) {
             info.textContent = "This file would exceed 32 KiB. Save a PNG or choose a smaller map.";
             return;
         }
+        const updated = tileSource.writeFiles(files, project);
+        try { validateFiles(updated); }
+        catch (error) { info.textContent = error.message; return; }
         dialog.close();
-        apply(text, run, tileSource.read(text).entries[project.entries.indexOf(map)]);
+        apply(text, run, tileSource.read(text, updated, file).entries[project.entries.indexOf(map)], updated);
     }
     $("#tile-apply").onclick = () => save(false);
     $("#tile-run").onclick = () => save(true);

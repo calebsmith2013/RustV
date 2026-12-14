@@ -13,6 +13,7 @@
 - A [matching Lantern component](docs/portable-sdk.md#add-lantern-to-a-release-kit) adds native windows, sound, preview rendering and compiled WebAssembly exports to a portable release kit. Use `rustv sdk list` to check availability, `rustv sdk add lantern` to install it and `rustv sdk verify lantern` to check the files offline. The installers and `rustv update` can include the engine in one step.
 - Drive [named animation clips](docs/api/lantern.md#queue-a-landing-animation), [pause a slide](docs/api/lantern.md#pause-a-sliding-scene) and [jump from ledges](docs/api/lantern.md#jump-from-a-ledge) in Lantern. The controllers also work in tests without a window.
 - Add a [keyboard, gamepad and touch menu](docs/api/lantern.md#choose-from-a-menu), draw progress meters, [turn solid tiles into platforms](docs/api/lantern.md#turn-tiles-into-platforms) and [select a sprite by animation frame](docs/api/lantern.md#draw-the-current-pose).
+- [Paint embedded JSON levels](docs/playground.md#edit-an-embedded-level) directly in **Tiles**. Apply several maps together, undo in one step and download the edited files with the game.
 - [Lock local dependencies](docs/toolchain.md#lock-local-dependencies) with `rustv lock`. A `--locked` build checks nested libraries and embedded assets while leaving your application's own code free to change.
 
 ### Changed
