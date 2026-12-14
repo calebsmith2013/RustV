@@ -35,6 +35,8 @@ mod synchronous;
 #[cfg(portable_sdk)]
 mod targets;
 #[cfg(portable_sdk)]
+mod rust_host;
+#[cfg(portable_sdk)]
 mod portable_reuse;
 #[cfg(portable_sdk)]
 mod platform_runtime;
@@ -622,6 +624,14 @@ fn run_compiler(
     if args.first().is_some_and(|a| a == "targets") {
         return options.list();
     }
+    #[cfg(portable_sdk)]
+    if args.first().is_some_and(|a| a == "sdk-crates") {
+        return options.crates();
+    }
+    #[cfg(portable_sdk)]
+    if let Some(host) = options.rust_host.as_deref() {
+        return rust_host::build(&options, host, &args[1..]);
+    }
     let mut args = args;
     #[cfg(not(target_arch = "wasm32"))]
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
@@ -963,6 +973,8 @@ fn run_compiler(
     }
     let plan = LinkPlan {
         input, code: &code, libraries: &libraries,
+        #[cfg(portable_sdk)]
+        rust_host: None,
         partition: sources.len() > 1,
         checking, optimize, native, host: host.is_some(), host_tests, shared,
         with_engine, check_visual,
@@ -982,6 +994,8 @@ fn run_compiler(
 
 // One translation and one snapshot of the embedded data for every backend.
 struct LinkPlan<'a> {
+    #[cfg(portable_sdk)]
+    rust_host: Option<&'a rust_host::Config>,
     input: &'a Path,
     code: &'a str,
     libraries: &'a Libraries,
@@ -1004,6 +1018,8 @@ fn link(
     #[cfg(bundled_driver)] key: Option<build_reuse::BuildKey>,
 ) -> Result<()> {
     let LinkPlan {
+        #[cfg(portable_sdk)]
+        rust_host,
         input, code, libraries, partition, checking, optimize, native, host, host_tests,
         shared, with_engine, check_visual,
     } = *plan;
@@ -1057,6 +1073,10 @@ fn link(
         {
             backend.arg(format!("-Zthreads={workers}"));
         }
+    }
+    #[cfg(portable_sdk)]
+    if let Some(config) = rust_host {
+        return config.link(backend, input, lib, code, output);
     }
     if native {
         backend.args(["--crate-type=staticlib", "-Cpanic=abort", "-Ccodegen-units=1",

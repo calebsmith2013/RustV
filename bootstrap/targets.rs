@@ -15,6 +15,7 @@ const USAGE: &str = "rustv1 build [--sdk-only] [-O] [--target TRIPLE ... | --all
 
 pub(super) fn help() {
     println!("RustV {} (portable SDK)\n{USAGE}", include_str!("../VERSION").trim());
+    println!("{}", super::rust_host::USAGE);
     println!("Use --out-dir with multiple targets. Run rustv1 --modules to list standard modules.");
     println!("Try rustv1 new --lantern --template garden song, then rustv1 web --playground song -o song.html.");
 }
@@ -61,6 +62,8 @@ fn valid_triple(s: &str) -> bool {
 
 #[derive(Default)]
 pub struct Options {
+    pub(super) rust_host: Option<PathBuf>,
+    pub(super) host_config: super::rust_host::Config,
     cache: Option<PathBuf>,
     root: Option<PathBuf>,
     requested: Vec<String>,
@@ -72,7 +75,7 @@ pub struct Options {
 impl Options {
     pub fn parse(args: Vec<OsString>) -> Result<(Vec<OsString>, Self)> {
         let mut options = Options::default();
-        let list = args.first().is_some_and(|s| s == "targets");
+        let list = args.first().is_some_and(|s| s == "targets" || s == "sdk-crates");
         if !list && args.first().is_none_or(|s| s != "build") {
             return Ok((args, options));
         }
@@ -89,6 +92,14 @@ impl Options {
                     options.root = Some(value()?.into())
                 }
                 _ if list => return Err(USAGE.into()),
+                Some("--rust-host") if options.rust_host.is_none() => {
+                    options.rust_host = Some(value()?.into());
+                }
+                Some("--sdk-crate") => options.host_config.add(value()?)?,
+                Some("--test") if !options.host_config.tests => options.host_config.tests = true,
+                Some("--deny-warnings") if !options.host_config.strict => {
+                    options.host_config.strict = true;
+                }
                 Some("--sdk-only" | "--optimize" | "-O") => rest.push(flag),
                 Some("--all-targets") if !options.all && options.requested.is_empty() => {
                     options.all = true
@@ -120,6 +131,12 @@ impl Options {
                     break;
                 }
             }
+        }
+        if options.rust_host.is_none() && options.host_config.requested() {
+            return Err(format!("expected --rust-host FILE.rs\n{}", super::rust_host::USAGE));
+        }
+        if options.rust_host.is_some() && options.cache.is_some() {
+            return Err("--cache-dir cannot track Rust host modules and embedded files".into());
         }
         if options.all && options.dir.is_none() {
             return Err("--all-targets requires --out-dir".into());
@@ -189,6 +206,26 @@ impl Options {
         let exe = super::driver_path()?;
         for pack in self.packs(exe.parent().ok_or("missing compiler directory")?, true)? {
             println!("{}", pack.target);
+        }
+        Ok(())
+    }
+
+    pub fn crates(&self) -> Result<()> {
+        use std::io::{self, Write};
+        let exe = super::driver_path()?;
+        let mut out = io::stdout().lock();
+        for pack in self.packs(exe.parent().ok_or("missing compiler directory")?, true)? {
+            let index = super::rust_host::catalog(&pack.lib.join("stdlib-deps"))?;
+            for (name, path) in index {
+                if path.is_some() {
+                    if let Err(error) = writeln!(out, "{} {name}", pack.target) {
+                        if error.kind() == io::ErrorKind::BrokenPipe {
+                            return Ok(());
+                        }
+                        return Err(error.to_string());
+                    }
+                }
+            }
         }
         Ok(())
     }

@@ -44,6 +44,66 @@ Use `rustv update --check` to compare versions without installing anything. It q
 
 Use `--version 0.0.2` to request that specific release, including a deliberate downgrade. Use `--from DIRECTORY` to install offline from a trusted directory with the platform archive and checksum list. Offline selection defaults to the running compiler's version. Supply `--version` for a different kit. Choose `--prefix DIRECTORY` for a separate installation, and `--no-path` to leave shell profiles and the Windows user PATH unchanged. On Windows, open a new terminal after an update.
 
+## Compile a Rust host
+
+In development portable kits, use `rustv1 sdk-crates` to list one target
+and crate name per line. The list contains each uniquely named Rust
+library in a target's `stdlib-deps`. Availability and compiled features
+depend on the kit. Use the exact name shown, including underscores.
+Select a different pack directory with `--sdk-root DIR`, as for
+`rustv1 targets`.
+
+Save the following function in `counter.rv`.
+
+```rustv
+fn next_count(int value) -> int {
+    return value + 1;
+}
+```
+
+Save the Rust entry point in `host.rs`. The include makes the synchronous
+module available at compile time. Rust still resolves `mod` declarations
+and relative file paths from the original crate root.
+
+```rust
+include!(env!("RUSTV_MODULE"));
+
+fn main() {
+    let count = rustv::rv_next_count(41);
+    println!("{}", serde_json::json!({"count": count}));
+}
+```
+
+Pick a kit with `serde_json` on the desired targets. The first build uses
+the default target. The second creates one executable per target.
+
+```sh
+rustv1 sdk-crates
+rustv1 build --rust-host host.rs --sdk-crate serde_json counter.rv -o counter
+rustv1 build --rust-host host.rs --sdk-crate serde_json --all-targets --out-dir out counter.rv -o counter
+```
+
+The driver translates the RustV inputs together once, then passes the
+generated [synchronous module](embedded.md) to each target compiler as
+`RUSTV_MODULE`. The path exists only during compilation. Omit the include
+and the `.rv` inputs for a plain Rust entry point. Each Rust host uses
+edition 2024, the crate name `rustv_host` and `cfg(rustv_host)`.
+Use trusted Rust sources and SDKs. Native Rust and proc macros keep their
+usual compiler privileges.
+
+- Repeat `--sdk-crate NAME` before the RustV file list for each direct
+  dependency. The driver requires one prebuilt rlib for that name per
+  selected target. Missing or ambiguous crates stop the build.
+- Add `--test` to build a Rust test executable. Run it only on its matching
+  platform. Use `--deny-warnings` for strict checks or `-O` for optimization.
+- Host builds always use the SDK. They do not evaluate Cargo manifests,
+  run build scripts or select new dependency features. Provide required
+  generated files and build environment variables before invoking the
+  compiler. `--sdk-only` is accepted for consistency.
+- `--cache-dir` is unavailable for this mode. A Rust host can pull in
+  additional source files, assets and environment values that a RustV
+  source cache cannot track. Existing outputs survive a failed link.
+
 ## Prepare the host SDK
 
 Install Python 3.11 or newer, rustc and Cargo from one toolchain and the
