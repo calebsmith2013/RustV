@@ -19,12 +19,22 @@ impl<K: Ord, V> RvMap<K, V> {
         }
     }
 
+    /// Borrow the ordered index without cloning any keys or values.
+    pub fn as_map(&self) -> &std::collections::BTreeMap<K, V> {
+        &self.0
+    }
+
     pub fn entries(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.0.iter()
+        self.as_map().iter()
     }
 }
 
 impl<K: Ord + Clone, V: Clone> RvMap<K, V> {
+    /// Recover the host index. A unique result keeps the existing tree.
+    pub fn into_map(self) -> std::collections::BTreeMap<K, V> {
+        Arc::unwrap_or_clone(self.0)
+    }
+
     pub fn pairs(&self) -> impl Iterator<Item = (K, V)> + '_ {
         self.entries()
             .map(|(key, value)| (key.clone(), value.clone()))

@@ -80,8 +80,38 @@ RustV source uses its regular names. In Rust, import only the callbacks and type
 | `host.delta()` | `crate::host::rv_delta()` |
 | `int`, `i64`, `f32` | `u64`, `i64`, `f32` |
 | `text`, `option<T>`, `result<T>` | `String`, `Option<T>`, `Result<T, String>` |
+| `list<T>`, `map<K,V>` | `rustv::RvList<T>`, `rustv::RvMap<K,V>` |
 
 `use host;` exposes functions and types defined in the application's `host` module. Give functions an `rv_` prefix and make them public within the crate. Each source file declares its own imports.
+
+## Share an ordered map with Rust
+
+When the host already has a `BTreeMap`, move it into `RvMap::from`. Use
+`as_map()` for borrowed lookups, ranges or serialization. A RustV function
+can return a new index to its caller.
+
+```rustv
+fn with_price(map<text,int> prices, text item, int cost) -> map<text,int> {
+    let mut updated = prices;
+    put(updated, item, cost);
+    return updated;
+}
+```
+
+```rust
+let prices = std::collections::BTreeMap::from([(String::from("apple"), 3_u64)]);
+let index = rustv::RvMap::from(prices);
+assert_eq!(index.as_map()["apple"], 3);
+let result = rustv::rv_with_price(index, "pear".into(), 4);
+let prices = result.into_map();
+assert_eq!(prices["pear"], 4);
+```
+
+`into_map()` consumes the result. With a single owner it returns the
+existing tree and its allocations. When another snapshot shares the
+tree, it clones the entries so each owner can edit independently. For
+lists, the corresponding operations are `from_vec`, `as_slice` and
+`into_vec`.
 
 ## Read from a host iterator
 
