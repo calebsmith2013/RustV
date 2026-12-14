@@ -656,6 +656,7 @@ function playground(id, shared, openTool) {
             const input = read();
             input.args = testing ? [] : parseArgs(command.value);
             if (testing) input.stdin = "";
+            else input.assets = applicationFiles(input.assets);
             run.innerHTML = icon("stop") + "Stop";
             message(testing ? "Running tests…" : "Running…", "busy");
             const binary = await prepareCompiler();

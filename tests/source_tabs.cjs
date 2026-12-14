@@ -68,6 +68,17 @@ async function check(engine, width) {
         await page.waitForFunction(() => document.querySelector("#console").textContent === "score 42\n");
         await page.click('[data-view="rust"]');
         assert.match(await page.textContent("#rust"), /mod source_1/);
+        // An unfinished test must stay editable without breaking the game.
+        const testFile = "tests/score.rv", broken = "fn test_score() { unfinished( }";
+        await page.click("#open-files");
+        await page.fill("#source-name", testFile);
+        await page.click("#add-source button");
+        await page.waitForFunction(name => document.querySelector("#source-label").textContent === name, testFile);
+        await page.fill("#editor", broken);
+        await page.click("#run-tests");
+        await page.waitForFunction(() => document.querySelector("#console").textContent.includes("tests/score.rv:1:"));
+        await page.click("#run");
+        await page.waitForFunction(() => document.querySelector("#console").textContent === "score 42\n");
         const pending = page.waitForEvent("download");
         await page.click("#download");
         const archive = path.join(tmp, "project.zip");
@@ -75,13 +86,31 @@ async function check(engine, width) {
         execFileSync("python3", ["-c", "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])",archive,tmp]);
         assert.equal(fs.readFileSync(path.join(tmp, "main.rv"), "utf8"), entry);
         assert.equal(fs.readFileSync(path.join(tmp, file), "utf8"), helper);
+        assert.equal(fs.readFileSync(path.join(tmp, testFile), "utf8"), broken);
+        assert.equal(fs.readFileSync(path.join(tmp, "RustV.toml"), "utf8"), '[package]\nsources = ["logic/score.rv"]\n');
         assert.equal(execFileSync(compiler, ["run", tmp], {encoding:"utf8"}).trim(), "score 42");
         await page.click("#reset");
         await page.click("#open-files");
         await page.setInputFiles("#project-zip", archive);
         await page.waitForFunction(() => document.querySelector("#status").textContent === "Project opened");
         await page.click("#source-tabs button:last-child");
+        assert.equal(await page.inputValue("#editor"), broken);
+        await page.locator("#source-tabs button", {hasText: file}).click();
         assert.equal(await page.inputValue("#editor"), helper);
+        // Earlier archives made tests explicit sources. Accept their exact
+        // bytes and keep validating the directory and checksums.
+        await page.evaluate(async ({entry, helper, file, testFile, broken}) => {
+            const text = new TextEncoder();
+            const assets = [[file, text.encode(helper)], [testFile, text.encode(broken)]];
+            const blob = projectArchive(entry, assets, true);
+            const opened = await readProject(blob);
+            if (opened.assets.length !== 2 || opened.assets[1][0] !== testFile) throw Error("Lost a previous test");
+            const bytes = new Uint8Array(await blob.arrayBuffer());
+            bytes[bytes.length - 7] ^= 1;
+            try { await readProject(new Blob([bytes])); }
+            catch { return; }
+            throw Error("Accepted a modified archive");
+        }, {entry, helper, file, testFile, broken});
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
         fs.writeFileSync(path.join(tmp, "logic/title.txt"), "Moon garden");
         fs.writeFileSync(path.join(tmp, file), 'fn title() -> text { return embed_text("title.txt"); }\n');

@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {scan, commands} = require("../docs/targets.js");
-const {projectFiles} = require("../docs/project.js");
+const {projectFiles, projectPage, isTestSource, applicationFiles} = require("../docs/project.js");
 const site = process.env.RUSTV_DOCS || path.join(__dirname, "../build/site");
 const source = fs.readFileSync(path.join(site, "compiled/manual.js"), "utf8");
 const manual = JSON.parse(source.slice(source.indexOf(" = ") + 3).trim().replace(/;$/, ""));
@@ -20,6 +20,18 @@ const files = obj => Object.entries(obj).map(([key, data]) => [key, Buffer.from(
 const library = inspect('fn name() -> text { "fn test_fake() {}" } // fn test_comment() {}',
     files({"tests/numbers.rv": "fn test_one() {} fn\ntest_two() {} fn bench_three() {}"}));
 assert.equal(library.testCount, 2);
+assert.equal(library.testFiles, 1);
+for (const file of ["tests/score.rv", "a.test.rv", "score_test.rv", "_test.rv"]) assert.ok(isTestSource(file), file);
+for (const file of ["tests/.hidden.rv", "tests/example/demo.rv", "lib/score.test.rv", ".hidden_test.rv",
+    "src/tests/preview.rv", "tests/fixtures/score.txt", "testing.rv", "test.rv"]) assert.ok(!isTestSource(file), file);
+const mixedFiles = files({"score_test.rv": "use std http; fn test_score() { http.get(); }",
+    "logic/score.rv": "fn score() -> int { 42 }", "tests/fixtures/a.txt": "hello"});
+assert.deepEqual(applicationFiles(mixedFiles), mixedFiles.slice(1));
+const running = inspect("use lantern; fn main() { lantern.sketch(game); }", mixedFiles);
+assert.ok(running.playable && !running.blockers.size && running.testCount === 1);
+assert.ok(commands(running).includes("rustv test"));
+const page = JSON.parse(projectPage("@@OPTIONS@@", "", {source: "", assets: mixedFiles}));
+assert.deepEqual(projectFiles(page.files).map(([name]) => name), ["logic/score.rv", "tests/fixtures/a.txt"]);
 assert.deepEqual(commands(library), ["rustv check --lib", "rustv test"]);
 assert.deepEqual(commands(library, true), ["rustv check --lib", "rustv test"]);
 const helper = [

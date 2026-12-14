@@ -88,6 +88,14 @@ for the browser checks.
 
 The playground keeps `main.rv` in the editor draft and passes other sources as UTF-8 `.rv` attachments. The frontend accepts an array of filename and source pairs through `compile_project`. Tokens carry a file index for local imports, diagnostics and embeds. Keep the single-file protocol compatible. Project ZIPs add a derived `RustV.toml` with explicit helper names, so nested sources work after extraction.
 
+Keep `isTestSource` in `docs/project.js` in sync with `Project::tests`.
+Regular editor runs, target hints and game exports skip separate test files.
+The ZIP includes them but omits them from the generated source list.
+`docs/files.js` verifies both the current ZIP and the previous all-sources
+format byte for byte. A standalone player can receive an explicit source
+list from the CLI. Preserve it when saving the project from that player.
+Check `tests/targets.cjs`, `tests/source_tabs.cjs` and `tests/challenges_browser.cjs`.
+
 After `make docs`, use `python3 tests/playground_export.py` for CLI export parity and `node tests/source_tabs.cjs build` with Playwright's Chromium and Firefox to exercise the actual offline player, editor and native compiler. Run `node tests/project_browser.cjs build/lantern-local` for desktop preview with a local engine.
 
 ## SDK maintenance

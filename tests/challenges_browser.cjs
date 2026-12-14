@@ -67,6 +67,7 @@ async function test(engine, width) {
         await file.saveAs(archive);
         execFileSync("python3", ["-c", "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])", archive, work]);
         assert.equal(fs.readFileSync(path.join(work, "main.rv"), "utf8"), answer);
+        assert.equal(fs.readFileSync(path.join(work, "RustV.toml"), "utf8"), "[package]\nsources = []\n");
         assert.match(fs.readFileSync(path.join(work, "tests/fare.rv"), "utf8"), /test\.equal\(fare\(65\), 3\)/);
         assert.match(execFileSync(compiler, ["test", work], {encoding: "utf8", timeout: 120000}), /7 passed, 0 failed/);
         assert.equal(execFileSync(compiler, ["run", work], {encoding: "utf8", timeout: 120000}), "0\n");

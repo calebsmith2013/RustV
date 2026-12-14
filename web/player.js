@@ -67,7 +67,8 @@ function playLantern() {
     $("#replay-panel").innerHTML = replayPanel();
     $("#source").hidden = !source;
     if (assets.length) $("#source").textContent = "Save RustV project";
-    if (source) $("#source").onclick = () => saveProject(source, assets);
+    // The CLI may have supplied an explicit list of source files.
+    if (source) $("#source").onclick = () => saveProject(source, assets, true);
     const lesson = {id: "lantern", exampleReplay: tape};
     let worker, game, timer;
     const saveKey = "rustv.saves.v1." + location.pathname;

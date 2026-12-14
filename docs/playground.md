@@ -89,8 +89,8 @@ project before pressing **Run**.
 
 ## Run a downloaded project
 
-Open **Run this project** below the editor. It reads all the RustV tabs
-and looks up calls in the offline API index. Choose a call to open its
+Open **Run this project** below the editor. It looks up application calls
+in the offline API index, skipping separate test files. Choose a call to open its
 reference or choose a filename to select the first use. The list updates
 when you edit a helper or open another project.
 
@@ -137,6 +137,14 @@ environments with empty input and arguments. They skip `main`, so a
 library can run tests too. Put shared input under `tests/fixtures/`.
 The console reports the whole run. Each row shows a short preview of
 that test’s output and any error. Editing a file clears the results.
+
+To keep an unfinished test separate from your program, add `tests/sign.rv`
+under **Files**. You can also use `sign_test.rv` or `sign.test.rv` beside
+`main.rv`. **Run tests** includes those files. **Run** and HTML exports
+skip them. The project ZIP keeps all the files, and `rustv test` discovers
+the tests after extraction. If an older project used one of these names
+for a helper called by `main`, move the helper into a regular file such
+as `sign.rv`.
 
 Return `unit`, `true`, `0` or a successful `result<unit>` or `result<int>`
 with the same values to pass. Failed assertions, `false`, nonzero exit

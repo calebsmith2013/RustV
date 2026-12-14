@@ -48,13 +48,15 @@ async function readProject(file) {
     if (source === undefined) throw invalid();
     // Derived source manifests are recreated on the next download. Verify
     // the byte-for-byte archive including that entry before accepting it.
+    let explicit = false;
     if (assets.at(-1)?.[0] === "RustV.toml") {
-        const names = assets.map(([name]) => name).filter(name => name.endsWith(".rv"));
-        if (names.length && text.decode(assets.at(-1)[1]) === "[package]\nsources = " + JSON.stringify(names) + "\n") {
-            assets.pop();
-        }
+        const manifest = text.decode(assets.at(-1)[1]);
+        // Previous downloads listed every .rv file, including tests.
+        // Verify that exact format too, before applying the current rules.
+        explicit = manifest === sourceManifest(assets, true);
+        if (explicit || manifest === sourceManifest(assets, false)) assets.pop();
     }
-    const encoded = new Uint8Array(await projectArchive(source, assets).arrayBuffer());
+    const encoded = new Uint8Array(await projectArchive(source, assets, explicit).arrayBuffer());
     if (encoded.length !== data.length || encoded.some((value, i) => value !== data[i])) throw invalid();
     return {source, args: "", stdin: "", assets};
 }

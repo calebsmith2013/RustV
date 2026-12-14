@@ -5,6 +5,7 @@
 
 const projectTargets = (() => {
     const syntax = typeof module === "undefined" ? {sourceDeclarations, callSites} : require("./highlight.js");
+    const testFile = typeof module === "undefined" ? isTestSource : require("./project.js").isTestSource;
 
     function scan({source, assets = []}, entries, profiles) {
         const decoder = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
@@ -15,7 +16,7 @@ const projectTargets = (() => {
         const calls = new Map(), blockers = new Map();
         const full = new Set(), graphics = new Set(), excluded = new Set();
         const packages = new Set(), crates = new Set();
-        let main = false, native = false, host = false, engine = false, testCount = 0;
+        let main = false, native = false, host = false, engine = false, testCount = 0, testFiles = 0;
         function standard(name) {
             if (profiles.full.includes(name)) full.add(name);
             if (profiles.graphics.includes(name)) graphics.add(name);
@@ -23,8 +24,9 @@ const projectTargets = (() => {
         }
         for (const [file, text] of sources) {
             const declarations = syntax.sourceDeclarations(text);
-            main ||= /\bfn\s+main\s*\(/.test(declarations.program);
             testCount += (declarations.program.match(/\bfn\s+test_\w*\s*[(<]/g) || []).length;
+            if (testFile(file)) { testFiles++; continue; }
+            main ||= /\bfn\s+main\s*\(/.test(declarations.program);
             function record(group, key, site, label, api) {
                 if (group.has(key)) return;
                 const {start, end} = site;
@@ -68,7 +70,7 @@ const projectTargets = (() => {
         const drawing = ["lantern.run", "lantern.sketch", "lantern.frame"].some(name => calls.has(name));
         const playable = main && drawing && !blockers.size;
         return {files: sources.length, calls, blockers, full, graphics, excluded, packages,
-            crates, main, native, host, engine, drawing, playable, testCount};
+            crates, main, native, host, engine, drawing, playable, testCount, testFiles};
     }
 
     function commands(report, tests) {
@@ -173,7 +175,8 @@ function targetControls(read, select, tests, discoverTests) {
             "Extract the downloaded ZIP" : "Download <code>main.rv</code>";
         body.innerHTML = '<section><h2>Playground</h2><p>' + browser(report) + '</p>' +
             (rows.length ? '<ul>' + rows.join("") + '</ul>' : '') +
-            '<p class="target-note">This list covers recognized calls across all files, including unused code. ' +
+            '<p class="target-note">This list covers recognized calls in application files, including unused code. ' +
+            (report.testFiles ? 'Separate test files run only with Run tests. ' : '') +
             'It cannot verify types, inputs or <a href="#guide/playground/understand-the-browser-target">runtime limits</a>.</p></section>' +
             '<section><h2>Development SDK</h2><p>' + local(report) + '</p><p>' + download +
             ' and open a terminal in its folder.</p><pre><code>' + html(commands) + '</code>' +
