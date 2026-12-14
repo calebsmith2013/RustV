@@ -147,6 +147,10 @@ Use the [Lantern Web SDK](lantern-web.md) to compile a game to WebAssembly. `rus
 
 ## Requiring precompiled dependencies
 
+Inside a project, `rustv build --sdk-only -o app` checks the selected
+application sources and local dependencies. Separate tests stay out of
+the build. Use `rustv sources` to inspect the selection.
+
 Use `rustv1 build --sdk-only main.rv helpers.rv -o app` to keep application
 builds on the direct compiler path. A `use rust` import in any source reports
 the file, line, column and crate before starting Cargo or writing generated

@@ -15,6 +15,12 @@ def exercise(compiler, work):
             cwd=work, capture_output=True, text=True, timeout=60,
         )
 
+    # No input selects the current project. An empty directory still
+    # reports usage and must not create an artifact.
+    result = build()
+    assert result.returncode != 0 and "usage:" in result.stderr, result.stderr
+    assert not output.exists()
+
     (work / "main.rv").write_text(
         'use std text;\n// use rust url;\nfn main() { print(text.trim(label())); }\n'
     )
@@ -24,11 +30,17 @@ def exercise(compiler, work):
     result = build("main.rv", "label.rs")
     assert result.returncode == 0, result.stderr
     assert subprocess.check_output([output], text=True) == "use rust url;\n"
+
+    (work / "label.rv").write_text('fn label() -> text { return " project "; }\n')
+    (work / "ignored_test.rv").write_text("use rust ignored;\n")
+    result = build()
+    assert result.returncode == 0, result.stderr
+    assert subprocess.check_output([output], text=True) == "project\n"
     previous = output.read_bytes()
 
     # Even an unused import in a different translation unit selects Cargo.
     (work / "other.rv").write_text("// detail\nuse rust url;\nfn extra() {}\n")
-    for files in (["other.rv"], ["main.rv", "other.rv"], ["other.rv", "main.rv"]):
+    for files in ([], ["."], ["other.rv"], ["main.rv", "other.rv"], ["other.rv", "main.rv"]):
         result = build(*files)
         assert result.returncode != 0
         assert "other.rv:2:10: use rust url requires Cargo" in result.stderr, result.stderr
@@ -40,9 +52,9 @@ def exercise(compiler, work):
     result = build("missing.rv")
     assert result.returncode != 0
     assert "package uninstalled is missing from the installed SDK" in result.stderr
-    for files in ([], ["--sdk-only", "main.rv"]):
-        result = build(*files)
-        assert result.returncode != 0 and "usage:" in result.stderr, result.stderr
+    result = build("--sdk-only", "main.rv")
+    assert result.returncode != 0 and "usage:" in result.stderr, result.stderr
+    assert output.read_bytes() == previous
 
 
 if __name__ == "__main__":
