@@ -25,4 +25,4 @@ RustV is developed in this public repository. Check `VERSION` and the changelog 
 
 Run focused tests during development. Use the [build and verification guide](PROJECT-CONTEXT/verification.md) for wider coverage. Check examples, documentation and SDK packaging when changing a public API. Keep generated builds in `build/`.
 
-Commit tested milestones directly on `main` with the current development version at the start of the subject, for example `0.0.3-dev Add project discovery to the compiler`. Review the staged diff, fetch current changes, integrate compatible upstream work and push normally. Preserve public history and existing tags. Development commits and release publication are separate operations.
+Commit tested milestones directly on `main` with the current development version at the start of the subject, for example `0.0.4-dev Add project discovery to the compiler`. Review the staged diff, fetch current changes, integrate compatible upstream work and push normally. Preserve public history and existing tags. Development commits and release publication are separate operations.

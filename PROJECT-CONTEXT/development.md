@@ -1,15 +1,12 @@
 # Development status
 
-RustV 0.0.4-dev is in development on public main. RustV 0.0.3 is the release baseline. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
+RustV 0.0.4 is the current release line on public main. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
 
-## 0.0.4 goals
+## 0.0.4 verification
 
-Prioritize language expressiveness, reusable libraries, diagnostics and developer tooling. Keep game samples and new tutorials out of this release's remaining work. The [changelog](../CHANGELOG.md) tracks shipped changes on main.
-
-- Build on tuple values, destructuring and generic type aliases with better inference and explicit type arguments. Check local modules, diagnostics and parity across all compiler stages and the browser.
-- Expand the standard library with operations that make the new types useful. Measure compiler coverage and performance against repeatable workloads.
-- Improve compiler and editor feedback, project workflows and debugging for ordinary RustV programs. Maintain the technical language and API references alongside changes.
-- Exercise the SDK and optional components on all six release hosts. Keep stable install links pinned through development.
+- The language work covers tuples, generic aliases, partial type inference, explicit and named arguments, collection literals, value-producing loops, local `try` blocks and interpolation. Keep the language and standard library at the center of further work. New games and tutorials are on hold.
+- [The inventory fixture](../tests/portable_language.rv) combines these features with typed JSON, ordered maps and callback patterns. [The installer tests](../tests/installers.py) run it natively and export HTML. [The component tests](../tests/lantern_component.py) compile it to WebAssembly. All targets should print `milk 00->04, tea 02->05`.
+- [The verification guide](verification.md) covers cross-stage, browser and SDK checks. Run `make bootstrap-report` to compare the six RustV compiler components. Native code generation still uses Rust.
 
 ## What works on main
 
@@ -24,21 +21,21 @@ Prioritize language expressiveness, reusable libraries, diagnostics and develope
 
 ## Check the development workflow
 
-From a source checkout, run `make compiler docs` and add the absolute path of `build/` to PATH. Use a scratch folder for generated projects.
+From a source checkout, run `make compiler docs` and add the absolute path of `build/` to PATH. From the root, use the generated compiler to check an ordinary command-line program.
 
 ```sh
 rustv doctor --quick
-rustv new --lantern --template pearlight --with-demo --with-tests orchard
-rustv test orchard
-rustv play orchard --tests
+rustv run tests/portable_language.rv
+rustv web --console --playground tests/portable_language.rv -o build/inventory.html
+node tests/web_console.cjs build/rustv1
 ```
 
-Expect **2 passed** in the preview. Try [changing the harvest assertion](../docs/lantern-web.md#check-the-harvest-in-pearlight) in `orchard/harvest_test.rv`, restore it, then stop with Ctrl+C and run `rustv package orchard`. The exported page should contain the game, with its separate tests left in the project. See [verification](verification.md) for the longer checks. `make bootstrap-report` compares all three compiler stages. Native code generation still uses Rust.
+The HTML file can run offline. For the compiled runtime, build `make compiler-lantern-web` and run `node tests/web_console.cjs build/lantern-local/rustv1 --compiled`. Add `--browser` to either test with Playwright, Chromium and Firefox installed.
 
 ## Release boundaries
 
-- [0.0.3](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.3) and the [GitHub Pages manual](https://ktheindifferent.github.io/RustV/) are the stable baseline for Linux, macOS and Windows on x86-64 and ARM64. Preview the development manual locally with `make docs`.
+- [0.0.4](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.4) and the [GitHub Pages manual](https://ktheindifferent.github.io/RustV/) are the stable baseline for Linux, macOS and Windows on x86-64 and ARM64. Preview the development manual locally with `make docs`.
 - Pin the [offline installer links](../README.md#install-rustv-offline), checksum list and online commands to the same release. At release time, `VERSION`, the importer manifest and lock, and both installers’ online and offline defaults must agree. Test the three stable downloads together using a temporary `HOME` on Unix or `-InstallRoot` and `-NoPath` on Windows. Check the installed `rustv1 --version` against the tag.
 - The [native SDK workflow](../.github/workflows/portable-sdk.yml) builds a shared manual and exercises the installer on six hosts. A verification run does not publish a release or update Pages.
-- Portable kits include Lantern core and the offline playground. The [combined Linux SDK](../docs/lantern.md#use-the-linux-lantern-sdk) adds native and compiled web targets. Check [the engine pin and source inventories](architecture.md) when packaging them.
+- Portable kits include the data libraries, Lantern core and the offline playground. `rustv sdk add lantern` installs matching native and compiled web targets on all six hosts. The [combined Linux SDK](../docs/lantern.md#use-the-linux-lantern-sdk) adds native and compiled web targets. Check [the engine pin and source inventories](architecture.md) when packaging them.
 - `make vsix` produces a standalone extension with its own version number. Marketplace publication, version tags, release archives and Pages updates are separate release actions.

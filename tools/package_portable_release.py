@@ -2,6 +2,7 @@
 """Package a single-host RustV kit and offline manual for the release installers."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path, PurePosixPath
 import shutil
@@ -105,20 +106,30 @@ def extras(stage, manual, version, windows):
                 "compiled/compiler.js", "compiled/worker.js", "compiled/player.js"}
     if missing := required - seen:
         raise ValueError(f"incomplete offline manual, missing {sorted(missing)}")
+    metadata = json.loads((stage / "site/compiled/playground.json").read_bytes())
+    if not isinstance(metadata, dict) or metadata.get("version") != version:
+        raise ValueError(f"expected the offline manual for RustV {version}")
     add_notices(stage)
     binary = ".\\rustv.exe" if windows else "./rustv"
     (stage / "hello.rv").write_text('fn main() { print("Hello, RustV!"); }\n', encoding="utf-8")
     (stage / "README.txt").write_text(f"""RustV {version}
 
-Open site/index.html to run lessons offline. Try the Lantern music garden
-by choosing a starter in the playground. Open site/read/index.html for the
-printable manual.
+Open site/index.html for the offline playground and language reference.
+Open site/read/index.html for the printable manual.
 
 From this folder, use a terminal with a system C linker to run a program.
 
     {binary} --version
     {binary} run hello.rv
     {binary} --modules
+
+Export a console program to a standalone HTML file with editable arguments
+and standard input. Open hello.html locally in a browser.
+
+    {binary} web --console --playground hello.rv -o hello.html
+
+This SDK includes precompiled data libraries for mixed RustV and Rust
+projects. See the portable SDK guide for --rust-host and --sdk-crate.
 
 Create a Lantern project, then open song.html in your browser.
 

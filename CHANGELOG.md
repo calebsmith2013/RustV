@@ -1,38 +1,50 @@
 # RustV changelog
 
-## Unreleased — 0.0.4-dev
+## [0.0.4](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.4) — 2026-12-14
 
 ### Added
 
-- [Export a console program](docs/cli.md#export-a-console-program) as a standalone HTML file from the playground or `rustv web --console --playground`. With the compiled web target, use `rustv web --console` for HTML or a raw WebAssembly module. The console supports arguments, line input, separate output streams and exit codes.
-- Use [ordinary quoted strings inside interpolated fields](docs/language.md#put-values-into-text), including `f"{text_join(names, ", ")}"`, nested formatting and named arguments. The earlier escaped quotes still work.
-- [Update, transform and merge maps](docs/api/collections.md#transform-map-values), group keys by value and compare snapshots with `collections.changes`. Fallible callbacks stop at the first error in key order.
-- [Keep failures local](docs/language.md#handle-failure-in-a-block) with `try option` and `try result` blocks. A failed `?` ends the block and preserves the original error.
-- [Name arguments](docs/language.md#named-arguments) at calls to RustV functions. Pass labels in any order after positional values, with signature help, navigation to parameters and diagnostics for duplicate or missing arguments.
-- [Trace a later loop iteration](docs/playground.md#trace-a-program) by choosing a source line and visit number. Step out of a call to inspect the next recorded step in its caller.
-- Build [maps and sets](docs/language.md#map-and-set-literals) with `map[key => value]`, `set[item]`, spreads and comprehensions. Add types directly to list, set and map literals. Signature help accounts for nested type arguments, and playground field suggestions follow collection elements.
-- Distinguish NaN from either infinity with [`math.is_nan` and `math.is_infinite`](docs/api/math.md#classify-floating-point-values) and their `f64` variants. The Rust importer translates the matching methods. Generated embedded helpers avoid self-comparisons that trigger Clippy.
-- Combine [options](docs/api/option.md#pairs-and-lists) and [results](docs/api/result.md#pairs-and-lists) with `zip` and `collect`. Split optional pairs with `option.unzip`, combine successes with `result.zip_with` and keep all errors with `result.partition`.
-- Use [`loop` expressions](docs/language.md#loop-expressions) to produce values with `break value;`. A loop can return a tuple, propagate an error with `?` or supply the last value of a function.
-- Catch misspelled types and incorrect type argument counts in [compiler diagnostics](docs/language.md#read-a-compiler-error), including unused code. `rustv check` and editor diagnostics can show several locations together. Apply unambiguous name fixes in the editor or playground.
-- Infer [parts of a local type](docs/language.md#partial-type-inference) with `_` in annotations, collection constructors, callback results and nested call arguments. RustV now parses generic parameter lists and explicit call arguments in its own compiler sources. Deeply nested types report a source error.
-- Destructure tuples and records in [inline callbacks](docs/language.md#inline-callbacks) such as `seq.map(pairs, |(name, count)| count)`. Use `as` to retain the whole value. Editor navigation and field suggestions follow the parameter bindings.
-- Combine lists with [`seq.zip` and `seq.zip_exact`](docs/api/seq.md#tuple-operations), split pairs with `seq.unzip` and retain positions with `seq.enumerate`. Convert [ordered maps to pairs and back](docs/api/collections.md#ordered-map-entries) with a choice of replacing or rejecting duplicate keys.
-- Choose [type arguments at a call](docs/language.md#explicit-type-arguments), including `json.decode::<Config>(raw)` and `none::<int>()`. Use `_` to infer individual slots. Signature help skips commas inside a type list.
-- Give a type a reusable name with [`type` and `pub type`](docs/language.md#type-aliases). Generic aliases support forward references and local modules. Editor suggestions follow aliases through record and tuple fields.
+#### Language and type checking
+
 - Return several typed values with [tuples](docs/language.md#tuples). Read and update fields by position, unpack nested patterns in bindings, loops and matches, and use tuples as ordered keys or typed JSON arrays. The language server follows names introduced by destructuring.
-- Portable release builds include [precompiled data libraries](docs/portable-sdk.md#precompile-data-libraries) for Rust hosts. Use `--sdk-crate` to select timestamp and identifier serialization, time zones, SQLite, Tokio or tracing without rebuilding dependencies. The installed SDK check now runs a typed SQLite round trip.
-- Load typed levels and records with [json.decode and json.from_value](docs/api/json.md#decode-a-known-shape) in the playground and compiled Lantern games. Keep 64-bit IDs, ordered maps, sets, nested records and missing optional fields when sharing data with desktop programs. Compressed file snapshots still need the full native SDK.
-- [Upgrade a versioned save](docs/api/storage.md#upgrade-a-save) with `storage.load_versioned` and `storage.save_versioned`. A damaged slot or newer version stops an older game from overwriting progress.
+- Give a type a reusable name with [`type` and `pub type`](docs/language.md#type-aliases). Generic aliases support forward references and local modules. Editor suggestions follow aliases through record and tuple fields.
+- Choose [type arguments at a call](docs/language.md#explicit-type-arguments), including `json.decode::<Config>(raw)` and `none::<int>()`. Use `_` to infer individual slots. Signature help skips commas inside a type list.
+- Infer [parts of a local type](docs/language.md#partial-type-inference) with `_` in annotations, collection constructors, callback results and nested call arguments. RustV now parses generic parameter lists and explicit call arguments in its own compiler sources. Deeply nested types report a source error.
+- [Name arguments](docs/language.md#named-arguments) at calls to RustV functions. Pass labels in any order after positional values, with signature help, navigation to parameters and diagnostics for duplicate or missing arguments.
+- Destructure tuples and records in [inline callbacks](docs/language.md#inline-callbacks) such as `seq.map(pairs, |(name, count)| count)`. Use `as` to retain the whole value. Editor navigation and field suggestions follow the parameter bindings.
+- Build [maps and sets](docs/language.md#map-and-set-literals) with `map[key => value]`, `set[item]`, spreads and comprehensions. Add types directly to list, set and map literals. Signature help accounts for nested type arguments, and playground field suggestions follow collection elements.
+- Use [`loop` expressions](docs/language.md#loop-expressions) to produce values with `break value;`. A loop can return a tuple, propagate an error with `?` or supply the last value of a function.
+- [Keep failures local](docs/language.md#handle-failure-in-a-block) with `try option` and `try result` blocks. A failed `?` ends the block and preserves the original error.
+- Use [ordinary quoted strings inside interpolated fields](docs/language.md#put-values-into-text), including `f"{text_join(names, ", ")}"`, nested formatting and named arguments. The earlier escaped quotes still work.
+- [Read a typed pattern](docs/language.md#read-a-level-with-a-typed-pattern), try alternatives in `if let`, `while let` and `let … else`, and share record loaders with the `json` generic bound. Compiler errors and editor suggestions identify the bound.
+- Catch misspelled types and incorrect type argument counts in [compiler diagnostics](docs/language.md#read-a-compiler-error), including unused code. `rustv check` and editor diagnostics can show several locations together. Apply unambiguous name fixes in the editor or playground.
+
+#### Standard library
+
+- Combine lists with [`seq.zip` and `seq.zip_exact`](docs/api/seq.md#tuple-operations), split pairs with `seq.unzip` and retain positions with `seq.enumerate`. Convert [ordered maps to pairs and back](docs/api/collections.md#ordered-map-entries) with a choice of replacing or rejecting duplicate keys.
+- [Update, transform and merge maps](docs/api/collections.md#transform-map-values), group keys by value and compare snapshots with `collections.changes`. Fallible callbacks stop at the first error in key order.
+- Combine [options](docs/api/option.md#pairs-and-lists) and [results](docs/api/result.md#pairs-and-lists) with `zip` and `collect`. Split optional pairs with `option.unzip`, combine successes with `result.zip_with` and keep all errors with `result.partition`.
+- Load typed records and collections with [json.decode and json.from_value](docs/api/json.md#decode-a-known-shape) in the playground and compiled web programs. Keep 64-bit IDs, ordered maps, sets, nested records and missing optional fields when sharing data with desktop programs. Compressed file snapshots still need the full native SDK.
+- Distinguish NaN from either infinity with [`math.is_nan` and `math.is_infinite`](docs/api/math.md#classify-floating-point-values) and their `f64` variants. The Rust importer translates the matching methods. Generated embedded helpers avoid self-comparisons that trigger Clippy.
 - Use [bounded deques](docs/api/collections.md#keep-a-short-history), [stable partitions, reverse search and uneven zips](docs/api/seq.md#split-a-team-and-pair-the-players) to keep move histories and build teams. [Wrap dialogue, remove indentation and stream nonblank lines](docs/api/text.md#lay-out-a-dialogue-box) in native and browser programs.
 - [Send and receive complete TCP messages](docs/api/net.md#exchange-complete-messages) or request an exact byte count. A timed-out read leaves partial data available to the next reader. [Limit queue sends and cancellation waits](docs/api/task.md#limit-a-wait) with timeouts.
 - Read a [bounded UTF-8 file](docs/api/fs.md#load-a-small-utf-8-file) with `fs.read_text_bounded`.
-- [Read a typed pattern](docs/language.md#read-a-level-with-a-typed-pattern), try alternatives in `if let`, `while let` and `let … else`, and share record loaders with the `json` generic bound. Compiler errors and editor suggestions identify the bound.
+- [Upgrade a versioned save](docs/api/storage.md#upgrade-a-save) with `storage.load_versioned` and `storage.save_versioned`. A damaged slot or newer version stops an older game from overwriting progress.
+
+#### Projects, SDK and browser tools
+
+- [Export a console program](docs/cli.md#export-a-console-program) as a standalone HTML file from the playground or `rustv web --console --playground`. With the compiled web target, use `rustv web --console` for HTML or a raw WebAssembly module. The console supports arguments, line input, separate output streams and exit codes.
+- [Lock local dependencies](docs/toolchain.md#lock-local-dependencies) with `rustv lock`. A `--locked` build checks nested libraries and embedded assets while leaving your application's own code free to change.
+- [Trace a later loop iteration](docs/playground.md#trace-a-program) by choosing a source line and visit number. Step out of a call to inspect the next recorded step in its caller.
+- Portable release builds include [precompiled data libraries](docs/portable-sdk.md#precompile-data-libraries) for Rust hosts. Use `--sdk-crate` to select timestamp and identifier serialization, time zones, SQLite, Tokio or tracing without rebuilding dependencies. The installed SDK check now runs a typed SQLite round trip.
 - A [matching Lantern component](docs/portable-sdk.md#add-lantern-to-a-release-kit) adds native windows, sound, preview rendering and compiled WebAssembly exports to a portable release kit. Use `rustv sdk list` to check availability, `rustv sdk add lantern` to install it and `rustv sdk verify lantern` to check the files offline. The installers and `rustv update` can include the engine in one step. macOS exports locate the bundled LLVM library even when launched outside a Rust shell.
+- [RustV Language Tools 0.4.0](.vscode/extensions/rustv) supports the new syntax, completion and navigation through tuple patterns and aliases, and signature help for generic and named calls.
+
+#### Lantern
+
 - Drive [named animation clips](docs/api/lantern.md#queue-a-landing-animation), [pause a slide](docs/api/lantern.md#pause-a-sliding-scene) and [jump from ledges](docs/api/lantern.md#jump-from-a-ledge) in Lantern. The controllers also work in tests without a window.
 - Add a [keyboard, gamepad and touch menu](docs/api/lantern.md#choose-from-a-menu), draw progress meters, [turn solid tiles into platforms](docs/api/lantern.md#turn-tiles-into-platforms) and [select a sprite by animation frame](docs/api/lantern.md#draw-the-current-pose).
 - [Paint embedded JSON levels](docs/playground.md#edit-an-embedded-level) directly in **Tiles**. Apply several maps together, undo in one step and download the edited files with the game.
-- [Lock local dependencies](docs/toolchain.md#lock-local-dependencies) with `rustv lock`. A `--locked` build checks nested libraries and embedded assets while leaving your application's own code free to change.
 
 ### Changed
 
@@ -40,6 +52,10 @@
 - Compare plain bindings and fields without cloning their values. Computed operands keep snapshot semantics. The compiler reuses type imports within each file and skips unnecessary callback scans. Run `make bench-frontend` to compare translation across all three stages.
 - RustV now parses pattern heads, variant paths and field selectors in [a sixth self-hosted compiler component](compiler/patterns.rv).
 - Native calls to collection operations and callback-free sequence, grid, music, history, option and result helpers avoid boxing a future per call.
+
+### Fixed
+
+- Portable release packaging rejects a mismatched offline manual before it can ship with the compiler and break HTML exports.
 
 ## [0.0.3](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.3) — 2026-12-14
 

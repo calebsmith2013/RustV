@@ -5,13 +5,14 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from docs_api import SDK_PACKAGES
 from docs_guides import GROUPS
-from package_portable_release import inspect_kit, sha256
+from package_portable_release import extras, inspect_kit, sha256
 from sdk_packages import GUIDES, PORTABLE, RELEASE, WORKSPACE, declarations
 
 
@@ -38,6 +39,19 @@ class PackageList(unittest.TestCase):
                 path.write_text(base + bad + "\n", encoding="utf-8")
                 with self.assertRaises(ValueError):
                     dict(declarations(root))
+
+    def test_release_rejects_a_stale_playground(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            manual = stage / "manual.zip"
+            with zipfile.ZipFile(manual, "w") as archive:
+                for name in ("index.html", "read/index.html", "compiled/manual.js", "compiled/compiler.js",
+                             "compiled/worker.js", "compiled/player.js"):
+                    archive.writestr(name, "")
+                archive.writestr("compiled/playground.json", '{"version":"1.2.3-dev"}')
+            with self.assertRaisesRegex(ValueError, "offline manual for RustV 1.2.3"):
+                extras(stage, manual, "1.2.3", False)
+            self.assertFalse((stage / "README.txt").exists())
 
     def test_kit_requires_every_selected_package_and_no_others(self):
         with tempfile.TemporaryDirectory() as directory:

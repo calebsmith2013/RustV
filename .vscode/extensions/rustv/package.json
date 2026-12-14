@@ -3,7 +3,7 @@
   "displayName": "RustV Language Tools",
   "description": "Edit and test RustV projects, navigate symbols, fix diagnostics and preview Lantern games while you work.",
   "publisher": "rustv",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "repository": {"type": "git", "url": "https://github.com/ktheindifferent/RustV.git", "directory": ".vscode/extensions/rustv"},
   "homepage": "https://github.com/ktheindifferent/RustV",
   "bugs": {"url": "https://github.com/ktheindifferent/RustV/issues"},

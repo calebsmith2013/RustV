@@ -2,7 +2,7 @@
 
 ## RustV projects
 
-In 0.0.3, `rustv new garden` creates `RustV.toml` and `main.rv`. Choose `rustv new --lib music` for a library with `lib.rv` or `rustv new --lantern --template garden song` for a game. The commands below use the SDK on PATH. From a checkout, build with `make compiler` and add its `build` directory to PATH.
+In 0.0.4, `rustv new garden` creates `RustV.toml` and `main.rv`. Choose `rustv new --lib music` for a library with `lib.rv` or `rustv new --lantern --template garden song` for a game. The commands below use the SDK on PATH. From a checkout, build with `make compiler` and add its `build` directory to PATH.
 
 ```sh
 rustv new concert
@@ -243,7 +243,7 @@ Run `make check-interop` for an executable test of successful and failed URL par
 [SQLite snapshots](sqlite.md) provide parameterized, read-only queries on
 existing local databases through `use sdk sqlite;`. The SDK builds the
 SQLite engine and Rust adapter together.
-In RustV 0.0.3, [SQLite transactions](api/sqlite_store.md) add
+In RustV 0.0.4, [SQLite transactions](api/sqlite_store.md) add
 creation and checked write batches with `use sdk sqlite_store;`.
 
 For a local web viewer, import [loopback HTTP](local-http.md) with `use sdk local_http;`. Choose the package when preparing a [portable SDK](portable-sdk.md). The compiler passes its rlib directly to the matched backend. The Rust type and calling conventions above apply, including `await_rust` for a package function returning a future. A project can combine SDK packages with `use rust` dependencies. A package name must have one resolution method throughout a build. The compiler reports a missing installed package before invoking the backend.
@@ -347,7 +347,7 @@ Download all numbered third-party source parts from the same release. From the d
 
 ```sh
 mkdir upstream-sources
-cat rustv-0.0.3-third-party-sources.tar.part-* | tar -x -C upstream-sources
+cat rustv-0.0.4-third-party-sources.tar.part-* | tar -x -C upstream-sources
 ```
 
 To regenerate the source mirror, use the packaged SDK or its archive. The inventory reads installed Debian source metadata and resolves historical versions through the Debian snapshot archive. The mirror verifies every file against the manifest before writing the numbered assets.
