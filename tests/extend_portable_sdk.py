@@ -10,11 +10,11 @@ import subprocess
 import sys
 import tempfile
 
-from portable_sdk import ROOT, SUFFIX, check_file_metadata, check_target
+from portable_sdk import ROOT, SUFFIX, check_directory_reader, check_file_metadata, check_target
 
 
 DEPENDENCIES = {"gzip": "flate2", "clock_metrics": "libc", "pressure_metrics": "libc",
-                "file_metadata": "chrono"}
+                "directory_reader": "libc", "file_metadata": "chrono"}
 
 
 def digest(path):
@@ -73,7 +73,9 @@ def exercise(source, work, bindings):
                                timeout=180, check=True)
                 check_target(program, target)
                 if host == target:
-                    if name == "file_metadata":
+                    if name == "directory_reader":
+                        check_directory_reader(program, work)
+                    elif name == "file_metadata":
                         check_file_metadata(program, work)
                     else:
                         subprocess.run([program], cwd=work, check=True, timeout=20)
@@ -98,7 +100,7 @@ def exercise(source, work, bindings):
     deps = damaged / "stdlib-deps"
     deps.mkdir()
     (deps / f"lib{dependency}-one.rlib").touch()
-    if binding in ("pressure_metrics", "file_metadata"):
+    if binding in ("pressure_metrics", "file_metadata", "directory_reader"):
         run(binding, reject, "exactly one precompiled rustv_std", sdk=damaged)
     (deps / f"lib{dependency}-two.rlib").touch()
     run(binding, reject, f"exactly one precompiled {dependency}", sdk=damaged)

@@ -21,6 +21,26 @@ Run `make build/rustv2 && python3 tests/synchronous.py` for Rust 2018,
 portable kit. The latter needs both rebuilt drivers. Installed runtime
 libraries can be reused.
 
+## Bounded directory reads
+
+[directory_reader](../stdlib/packages/directory_reader/lib.rs) provides
+a worker-backed cursor. Reads advance the shared iterator by a bounded
+number of observations in filesystem order. End of stream closes the
+iterator. `next_paths` uses that cursor without querying child metadata,
+so a name filter only has to inspect selected entries. `open_if_present`
+preserves errors other than a missing directory. Regular file reads
+derive age and byte count from the open handle, with a one-byte probe
+to detect growth. The
+[guide](../docs/api/directory_reader.md) describes the limits of these
+observations. Run the native package tests and
+`python3 tests/extend_portable_sdk.py SDK --package directory_reader`
+on a compatible kit without this binding. Both drivers compile
+`tests/directory_reader.rv` for each pack. Native probes include future
+timestamps and, on Unix, symbolic links and a FIFO. Package tests cover
+concurrent callers and native paths with non-UTF-8 bytes. In the
+`check-standard` recipe, keep the shell loop variable as `$$stage` so
+Make passes it through to each compiler command.
+
 ## File metadata
 
 [The native package](../stdlib/packages/file_metadata/lib.rs) inspects a

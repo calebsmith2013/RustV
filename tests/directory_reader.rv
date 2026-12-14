@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk directory_reader;
+use std fs;
+
+fn main() -> result<unit> {
+    let folder = path(".");
+    let reader = await_rust(directory_reader.open(folder))?;
+    if let ok(page) = await_rust(directory_reader.next(reader, 0)) {
+        return err("accepted empty batch size");
+    }
+    if let ok(page) = await_rust(directory_reader.next(reader, 4097)) {
+        return err("accepted an oversized batch");
+    }
+    if list_len(args()) == 0 {
+        let page = await_rust(directory_reader.next(reader, 1))?;
+        if list_len(page.entries) + page.skipped > 1 { return err("oversized batch"); }
+        return ok(());
+    }
+    let mut finished = false;
+    while !finished {
+        let batch = await_rust(directory_reader.next(reader, 1))?;
+        if batch.skipped != 0 || list_len(batch.entries) > 1 { return err("batch size"); }
+        for entry in batch.entries {
+            let name = path_text(option_ok_or(fs.file_name(entry.path), "missing name")?)?;
+            print(text_join([name, entry.kind], " "));
+            if name == "sample" {
+                if entry.size != 3 || entry.age_seconds == none() { return err("file metadata"); }
+                if let ok(value) = await_rust(directory_reader.read_regular(entry.path, 2)) {
+                    return err("exceeded limit");
+                }
+                let row = await_rust(directory_reader.read_regular(entry.path, 3))?;
+                if row.data != hex"00ff61" || row.age_seconds == none() { return err("bad sample"); }
+            } else if name == "future" {
+                let row = await_rust(directory_reader.read_regular(entry.path, 0))?;
+                if row.data != b"" || row.age_seconds != none() { return err("bad future age"); }
+            } else if let ok(value) = await_rust(directory_reader.read_regular(entry.path, 4096)) {
+                return err("read non-file");
+            }
+        }
+        finished = batch.finished;
+    }
+    let end = await_rust(directory_reader.next(reader, 1))?;
+    if !end.finished || list_len(end.entries) != 0 { return err("restarted at end"); }
+    if let ok(cursor) = await_rust(directory_reader.open(path("missing"))) { return err("missing directory"); }
+    let missing = await_rust(directory_reader.open_if_present(path("missing")))?;
+    if is_some(missing) { return err("missing optional directory"); }
+    if let ok(value) = await_rust(directory_reader.open_if_present(path("sample"))) {
+        return err("file accepted as optional directory");
+    }
+    let cursor = option_ok_or(await_rust(directory_reader.open_if_present(folder))?, "lost directory")?;
+    let first = await_rust(directory_reader.next_paths(cursor, 2))?;
+    if first.finished || first.skipped != 0 || list_len(first.paths) != 2 { return err("path batch"); }
+    let tail = await_rust(directory_reader.next(cursor, 4096))?;
+    if !tail.finished || tail.skipped != 0 || list_len(tail.entries) == 0 { return err("metadata batch"); }
+    for row in tail.entries {
+        if row.path == first.paths[0] || row.path == first.paths[1] { return err("repeated path"); }
+    }
+    return ok(());
+}

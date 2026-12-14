@@ -105,6 +105,28 @@ def check_file_metadata(program, work):
             assert inspect(link.name)[:2] == ["symlink", str(link.lstat().st_size)]
 
 
+def check_directory_reader(program, work):
+    """Drive the cursor through a complete tree using one entry per batch."""
+    with tempfile.TemporaryDirectory(dir=work) as directory:
+        folder = Path(directory)
+        sample = folder / "sample"
+        sample.write_bytes(b"\x00\xffa")
+        os.utime(sample, (946684800, 946684800))
+        future = folder / "future"
+        future.touch()
+        stamp = int(time.time()) + 86400
+        os.utime(future, (stamp, stamp))
+        (folder / "sub").mkdir()
+        expected = ["sample file", "future file", "sub directory"]
+        if os.name == "posix":
+            (folder / "alias").symlink_to(sample.name)
+            (folder / "broken").symlink_to("missing")
+            os.mkfifo(folder / "pipe")
+            expected.extend(["alias symlink", "broken symlink", "pipe other"])
+        rows = subprocess.check_output([program, "fixtures"], cwd=folder, text=True, timeout=15)
+        assert sorted(rows.splitlines()) == sorted(expected), rows
+
+
 def check_pack(sdk, pack, driver, work):
     lines = (pack / "sdk.version").read_text(encoding="utf-8").splitlines()
     assert "portable" in lines
@@ -128,7 +150,7 @@ def check_pack(sdk, pack, driver, work):
             subprocess.run([driver, "web", "--playground", project, "-o", html],
                            cwd=work, check=True, timeout=120)
             assert html.is_file() and html.stat().st_size > 100_000
-    for package in ("clock_metrics", "file_metadata", "host_metrics", "volume_metrics",
+    for package in ("clock_metrics", "directory_reader", "file_metadata", "host_metrics", "volume_metrics",
                     "pressure_metrics", "windows_metrics", "gzip"):
         if not (pack / f"packages/lib{package}.rlib").exists():
             continue
@@ -136,6 +158,9 @@ def check_pack(sdk, pack, driver, work):
                         "-o", program], cwd=work, check=True, timeout=120)
         check_target(program, target)
         if host == target:
+            if package == "directory_reader":
+                check_directory_reader(program, work)
+                continue
             if package == "file_metadata":
                 check_file_metadata(program, work)
                 continue

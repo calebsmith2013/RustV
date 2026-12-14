@@ -441,10 +441,12 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/sqlite_snapshot.py build/rustv0 build/rustv1
 	python3 tests/sqlite_store.py build/rustv0 build/rustv1
 	python3 tests/local_http.py build/rustv0 build/rustv1
-	cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p clock_metrics -p file_metadata -p host_metrics -p volume_metrics -p pressure_metrics -p windows_metrics
+	cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p clock_metrics -p directory_reader -p file_metadata -p host_metrics -p volume_metrics -p pressure_metrics -p windows_metrics
 	@set -e; for stage in 0 1 2; do \
 		build/rustv$$stage build --sdk-only tests/clock_metrics.rv -o build/test-clock-metrics; \
 		build/test-clock-metrics; \
+		build/rustv$$stage build --sdk-only tests/directory_reader.rv -o build/test-directory-reader; \
+		build/test-directory-reader; \
 		build/rustv$$stage build --sdk-only tests/file_metadata.rv -o build/test-file-metadata; \
 		build/test-file-metadata; \
 		build/rustv$$stage build --sdk-only tests/host_metrics.rv -o build/test-host-metrics; \

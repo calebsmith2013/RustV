@@ -340,6 +340,10 @@ build/metrics-kit/rustv1 build --sdk-only tests/clock_metrics.rv -o build/clock-
 build/metrics-kit/rustv1 build --sdk-only tests/pressure_metrics.rv -o build/pressure-sample
 ```
 
+For [bounded directory visits](api/directory_reader.md), select
+`--package directory_reader`. It uses the precompiled `libc` and
+`rustv_std` in each compatible kit, including version 0.0.2.
+
 To add [file observations](api/file_metadata.md), select
 `--package file_metadata`. Each pack needs one precompiled `chrono`
 and the matching `rustv_std`. Current and 0.0.2 kits can use this binding.
