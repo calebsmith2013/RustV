@@ -18,11 +18,13 @@ Public `main` develops `0.0.3-dev`. The [unreleased changelog](../CHANGELOG.md#0
 From a source checkout, run `make compiler docs` and add the absolute path of `build/` to PATH. Use a scratch folder for generated projects.
 
 ```sh
-rustv new --lantern --template pearlight --with-demo orchard
+rustv doctor --quick
+rustv new --lantern --template pearlight --with-demo --with-tests orchard
+rustv test orchard
 rustv play orchard --tests
 ```
 
-In the preview choose **Add a test** and save `flight_test.rv` beside `main.rv`. Edit the test while playing, then stop with Ctrl+C and run `rustv package orchard`. The exported page should contain the game, with its separate tests left in the project. See [verification](verification.md) for the longer checks. `make bootstrap-report` compares all three compiler stages. Native code generation still uses Rust.
+Expect **2 passed** in the preview. Try [changing the harvest assertion](../docs/lantern-web.md#check-the-harvest-in-pearlight) in `orchard/harvest_test.rv`, restore it, then stop with Ctrl+C and run `rustv package orchard`. The exported page should contain the game, with its separate tests left in the project. See [verification](verification.md) for the longer checks. `make bootstrap-report` compares all three compiler stages. Native code generation still uses Rust.
 
 ## Release boundaries
 

@@ -474,8 +474,11 @@ component notices before redistributing an SDK. See
 check using both stages with an empty PATH.
 
 On the development branch, `rustv doctor --quick` checks each installed
-target pack and the recorded runtime digests. `rustv doctor` also links a
-sample for every installed target and runs only an exact host match.
+target pack and the recorded runtime digests. For Lantern core, it also
+checks the files needed to check a game and run its tests. If either file
+is missing, reinstall the matching SDK. Headless packs omit both files.
+`rustv doctor` also links a sample for every installed target and runs
+only an exact host match.
 To test a foreign-only kit, use explicit target flags or `--all-targets`.
 The unqualified multi-target build still selects the host by default.
 

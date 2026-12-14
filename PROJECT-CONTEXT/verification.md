@@ -8,6 +8,7 @@ Run commands from the repository root. See [toolchain prerequisites](../docs/too
 | Seed and regenerated compiler | `make check-bootstrap` and `make check-language` |
 | Library and interop | `make check-standard` and `make check-interop` |
 | CLI and Lantern starters | `python3 tests/launch.py build` |
+| SDK diagnostics | `python3 tests/sdk_commands.py build/rustv1` |
 | Manual and browser | `make docs-toolchain` for setup, then `make docs`, `make check-docs` and `make check-docs-api` |
 | Native engine and compiled web | `make check-lantern` and `make check-lantern-web` with the engine prerequisites |
 | Full Linux acceptance | `make check-sdk-linux-full` |

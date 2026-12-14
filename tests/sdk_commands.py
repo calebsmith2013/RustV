@@ -44,7 +44,21 @@ with tempfile.TemporaryDirectory(prefix="RustV SDK ") as tmp:
     shutil.copy2(driver, detached)
     run("doctor", "--quick", cmd=detached, fail="SDK checks failed")
     assert "compile, link and run" in run("doctor")
-    assert "compile, link and run" not in run("doctor", "--quick")
+    quick = run("doctor", "--quick")
+    assert "compile, link and run" not in quick
+    if "Lantern core." in quick:
+        for suffix in ("rmeta", "rlib"):
+            name = "librustv_visual_check." + suffix
+            assert "ok  " + name in quick, quick
+        # The native driver can inspect a detached core without a target manifest.
+        if "  target: " not in quick:
+            for file in ("rustv-import", "sdk.version", "librustv_std.rlib", "librustv_modules.rlib",
+                         "librustv_lantern.rlib", "librustv_visual_check.rmeta"):
+                (work / file).touch()
+            run("doctor", "--quick", cmd=detached, fail="librustv_visual_check.rlib")
+            (work / "librustv_visual_check.rlib").touch()
+            (work / "librustv_visual_check.rmeta").unlink()
+            run("doctor", "--quick", cmd=detached, fail="librustv_visual_check.rmeta")
     env.pop("RUSTV_DOCS")
     dest = work / "chosen kit"
     assert "newer SDK" in run("update", "--check", "--version", "9.9.9", "--prefix", dest)

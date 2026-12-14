@@ -176,7 +176,14 @@ pub(super) fn doctor(args: &[OsString]) -> Result<()> {
             headless = true;
             println!("  headless  QR, raster, SDL and Lantern omitted");
         } else {
-            check(root.join("librustv_lantern.rlib").is_file(), "librustv_lantern.rlib");
+            let core = "librustv_lantern.rlib";
+            check(root.join(core).is_file(), core);
+            // Core kits use separate interfaces for checking a game and running its tests.
+            if cfg!(portable_sdk) || !root.join("lantern-engine/librustv_visual.rlib").is_file() {
+                for file in ["librustv_visual_check.rmeta", "librustv_visual_check.rlib"] {
+                    check(root.join(file).is_file(), file);
+                }
+            }
         }
         if manifest.lines().any(|line| line == "prebuilt-runtime") {
             prebuilt |= !manifest.lines().any(|line| line == "host-toolchain");
