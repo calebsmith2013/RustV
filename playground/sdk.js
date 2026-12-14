@@ -157,6 +157,22 @@ function sdkBindings(vm, def) {
         }
     }
     const fallible = (names, sig, convert = identity) => bind(names, sig, convert, true);
+    // Only standalone players supply a snapshot. The editor starts
+    // each program with fresh memory, including between two runs.
+    if (typeof vm.saves === "string") {
+        vm.invalidSaves = !request("restore-saves", [vm.saves], null).Ok;
+        vm.takeSaves = () => request("take-saves", [], null).Ok;
+    }
+    const changed = convert => value => {
+        vm.checkSaves = true;
+        return convert(value);
+    };
+    bind("storage.persistent", "");
+    fallible("storage.load", "text text", optional());
+    fallible("storage.keys", "text");
+    fallible("storage.save", "text text text", changed(identity));
+    fallible("storage.remove", "text text", changed(identity));
+    fallible("storage.best", "text text int", changed(BigInt));
     const bits = n => BigInt.asUintN(64, n);
     def("random.int_at", "int int", (seed, index) => bits(vm.wasm.random_bits(seed, index)));
     def("random.unit_at", "int int", (seed, index) => vm.wasm.random_unit(seed, index));

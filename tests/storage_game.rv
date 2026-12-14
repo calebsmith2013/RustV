@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise frame-boundary saves through the compiled and playground players.
+use lantern;
+use std storage;
+use std pcm;
+use std raster;
+
+fn draw(lantern.Frame page, lantern.Input input) -> result<unit> {
+    if input.frame == 0 {
+        let tone = pcm.tone(440.0, 7040, 16)?;
+        if pcm.dominant_frequency(tone, 7040)? != some(440f64) {
+            return err("expected A");
+        }
+        let ink = image_from_pixels(2, 1, [0xff0000ff, 0x0000ff00])?;
+        if image_bytes(raster.blur(ink, 1)?) != hex"ff000080ff000080" {
+            return err("expected red");
+        }
+    }
+    if input.frame == 0 || lantern.pressed(input, "Space") {
+        let mut visits = 0;
+        if let some(value) = storage.load("demo", "visits")? {
+            visits = parse_int(value)?;
+        }
+        let count = storage.best("demo", "visits", visits + 1)?;
+        let mode = if storage.persistent() {
+            "saved"
+        } else {
+            "practice"
+        };
+        print(f"{mode} {count}");
+    }
+    if lantern.pressed(input, "Backspace") {
+        storage.remove("demo", "visits")?;
+    }
+    lantern.clear(page, 0x224433);
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    return lantern.sketch("Game Saves", 96, 64, draw);
+}

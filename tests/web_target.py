@@ -368,6 +368,9 @@ fn main() -> result<unit> {
     return ui.run(screen, ink()?, show);
 }
 ''')
+    page("saves", ROOT / "tests/storage_game.rv")
+    if options.browser and options.compare_playground:
+        call("web", "--playground", ROOT / "tests/storage_game.rv", "-o", root / "saves-playground.html")
     page("custom", custom, extra, args=(controls, "", "日本語"))
     call("web", extra, custom, "-o", root / "combined.wasm")
     assert (root / "combined.wasm").read_bytes() == (root / "custom.wasm").read_bytes()
@@ -404,3 +407,4 @@ fn main() -> result<unit> {
     if options.browser:
         subprocess.run(["node", ROOT / "tests/web_browser.cjs", root], check=True, timeout=240)
         subprocess.run(["node", ROOT / "tests/pocket_player.cjs", root], check=True, timeout=180)
+        subprocess.run(["node", ROOT / "tests/storage_player.cjs", root], check=True, timeout=180)

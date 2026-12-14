@@ -15,6 +15,7 @@ struct Options {
     args: Vec<PathBuf>,
     replay: Option<String>,
     record: bool,
+    saves: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -44,6 +45,10 @@ struct Response {
     segment: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     recorded: Option<Step>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    saves: Option<crate::storage::Saves>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    invalid_saves: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     buttons: Option<&'static [&'static str]>,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -168,15 +173,22 @@ impl<T: WebExit> WebExit for Result<T, String> {
 
 pub fn start<T: WebExit>(main: impl Future<Output = T> + 'static) -> usize {
     let options = STATE.with_borrow(|b| serde_json::from_slice::<Options>(&b.bytes));
-    let options = match options {
+    let mut options = match options {
         Ok(value) => value,
         Err(error) => return respond(Err(error.to_string())),
     };
+    let saves = if options.record || options.replay.is_some() {
+        None
+    } else {
+        options.saves.take()
+    };
+    let invalid_saves = !crate::storage::restore(saves.as_deref());
     STATE.replace(Browser {
         options,
         input: Some(Step::default()),
         reply: Response {
             buttons: Some(&BUTTONS),
+            invalid_saves,
             ..Response::default()
         },
         ..Browser::default()
@@ -252,6 +264,9 @@ fn respond(result: Result<Option<u8>, String>) -> usize {
         match result {
             Ok(status) => reply.status = status,
             Err(message) => reply.error = Some(message),
+        }
+        if reply.error.is_none() && reply.status.unwrap_or_default() == 0 {
+            reply.saves = crate::storage::take_changes();
         }
         if reply.status.is_some() || reply.error.is_some() {
             reply.game = None;

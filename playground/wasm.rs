@@ -72,6 +72,8 @@ mod csv_format;
 mod docopt;
 #[path = "../stdlib/modules/stats.rs"]
 mod stats;
+#[path = "../stdlib/modules/storage.rs"]
+mod storage;
 #[allow(unused_imports)]
 #[path = "../stdlib/modules/text.rs"]
 mod text_ops;

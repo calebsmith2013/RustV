@@ -28,6 +28,8 @@
 - [Draw from either end of a deque or schedule work by priority](docs/api/collections.md) with `std collections`. Jobs of equal priority keep their arrival order. Use `map_first_key` and `map_last_key` to read the ends of an ordered map.
 - Generate tones and [measure audio frequencies](docs/api/pcm.md#find-a-note) with RustV FFTs, inverse transforms, spectra, Hann windows and spectrograms. The same source runs in the playground and synchronous callbacks.
 - [Color and layer images](docs/api/raster.md#make-a-two-color-sprite) with grayscale, threshold, tint, blur, pixelation and clipped overlays. Averaging a region ignores colors from fully transparent pixels.
+- [Save settings and high scores](docs/api/storage.md) with `std storage` on desktop and in standalone Lantern games. Editing, recording and replaying a game use temporary saves. A web player warns if an existing save is unreadable or another window changed it.
+- [Copy and paste text or request desktop notifications](docs/api/system.md) with `std system` on Linux, macOS and Windows. Native applications can handle missing helpers and unavailable desktop sessions as ordinary errors.
 
 ### Changed
 

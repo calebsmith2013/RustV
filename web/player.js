@@ -70,6 +70,46 @@ function playLantern() {
     if (source) $("#source").onclick = () => saveProject(source, assets);
     const lesson = {id: "lantern", exampleReplay: tape};
     let worker, game, timer;
+    const saveKey = "rustv.saves.v1." + location.pathname;
+    const warning = $("#save-warning");
+    let lastSave;
+    function readSaves(options) {
+        warning.hidden = true;
+        lastSave = undefined;
+        if (options.record || options.replay != null) return;
+        try {
+            lastSave = localStorage.getItem(saveKey);
+            // Let the SDK check the schema and budget. Reject oversized
+            // entries before sending them to the game worker.
+            return lastSave === null ? "{}" : lastSave.length <= 128 * 1024 * 6 + 16 * 1024 ? lastSave : "";
+        } catch {
+            // Private browsing and sandboxed iframes may deny storage.
+        }
+    }
+    function warnSaves(reason) {
+        lastSave = undefined;
+        warning.textContent = reason + " Progress stays in this session.";
+        warning.hidden = false;
+    }
+    function writeSaves(result) {
+        if (result.invalidSaves) return warnSaves("Saved data could not be read.");
+        if (!result.saves || lastSave === undefined) return;
+        try {
+            if (localStorage.getItem(saveKey) !== lastSave) {
+                return warnSaves("Another window changed this save.");
+            }
+            const next = JSON.stringify(result.saves);
+            if (next === "{}") {
+                localStorage.removeItem(saveKey);
+                lastSave = null;
+            } else {
+                localStorage.setItem(saveKey, next);
+                lastSave = next;
+            }
+        } catch {
+            warnSaves("The browser could not store the save.");
+        }
+    }
     const recordings = replays(lesson, play, held => game?.setVisible(!held));
     function message(text, type = "") {
         $("#status").className = type;
@@ -133,6 +173,7 @@ function playLantern() {
             again.hidden = false;
             return;
         }
+        if (!result.status) writeSaves(result);
         if (result.status) offerOutput($("#save-file"));
         else if (result.file) offerOutput($("#save-file"), result.file);
         const {frame} = result;
@@ -181,7 +222,7 @@ function playLantern() {
             worker.onerror = worker.onmessageerror = () => {
                 if (worker === session) fail("The browser could not start the game worker.");
             };
-            send({binary: bytes(RUSTV_GAME), args, source, assets, stdin, ...options});
+            send({binary: bytes(RUSTV_GAME), args, source, assets, stdin, ...options, saves: readSaves(options)});
         } catch (error) { fail(error.message); }
     }
     again.onclick = () => play();

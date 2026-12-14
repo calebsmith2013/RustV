@@ -44,6 +44,15 @@ function sdkLibrary(prefix) {
 // The current browser output is a snapshot. Never let a transfer detach
 // the original bytes, even if a program holds the same buffer for later.
 function takeOutput(vm, result) {
+    if (vm.invalidSaves) {
+        result.invalidSaves = true;
+        vm.invalidSaves = false;
+    }
+    if (vm.checkSaves && vm.takeSaves && !result.error && !result.status) {
+        vm.checkSaves = false;
+        const saves = vm.takeSaves();
+        if (saves) result.saves = saves;
+    }
     if (vm.outputFile) {
         result.file = vm.outputFile;
         vm.outputFile = null;

@@ -253,4 +253,6 @@ For a background, draw on a frame once and call `lantern.freeze(frame)?`. This c
 
 ## Keep a copy
 
+[Saved progress](api/storage.md) lives in memory while you edit. Each run starts fresh. A downloaded standalone game can keep its own settings and scores in your browser. Its HTML file contains the program and its assets. Saved values stay in the browser.
+
 The site stores lesson completion and appearance preferences in this browser when storage is available. Use **Download** to keep your source and files. Custom attachments stay out of **Share** links. A **Share** link includes the editor contents and inputs in its URL fragment. Treat that link as a copy of the program. Keep sensitive information out of shared links.

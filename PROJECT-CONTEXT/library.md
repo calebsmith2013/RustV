@@ -24,6 +24,14 @@ changing the declarations. Check the actual binding on all intended targets.
 
 The playground parses a bundled library with its own prefix in `playground/worker.js`. Type annotations keep this prefix when a generic record crosses into an application. The same-named records in `tests/collections.rv` exercise the distinction.
 
+## Saves and desktop integration
+
+`stdlib/modules/storage.rs` serializes named text values. On native systems a per-namespace lock covers reading, comparing a score and atomically publishing the result. Use an absolute `RUSTV_STORAGE_DIR` in tests. Frame captures, recordings, replays and the editor have temporary storage. A standalone page reads just its own snapshot and publishes changes after successful frames. The worker and compiled game share the same validator. Avoid silently replacing damaged data or a newer save from another tab.
+
+Run `python3 tests/storage.py` for the three native stages. `tests/game_storage.cjs` exercises the two workers. `tests/storage_player.cjs` checks both export modes in actual browsers as part of `python3 tests/web_target.py build/lantern-local --browser --compare-playground`.
+
+`stdlib/modules/system.rs` uses fixed desktop helpers and bounded text. `python3 tests/desktop_actions.py` passes invalid input before invoking a desktop helper and tests Linux calls with a temporary PATH. Keep automated tests isolated from the user's clipboard and notifications.
+
 ## Sound and images
 
 `core/pcm.rv` implements an iterative radix-2 transform. The forward FFT keeps all complex bins. `pcm.spectrum` combines the two sides except at DC and Nyquist. The spectrogram uses a periodic Hann window with gain compensation. Run `python3 tests/frequency.py` to check the inverse and compare with the direct Fourier definition on nine input sizes.

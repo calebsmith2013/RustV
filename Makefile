@@ -179,7 +179,7 @@ vsix:
 docs-toolchain:
 	python3 tools/build_web_frontend.py --fetch
 
-WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs decimal.rs docopt.rs hash.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs toml.rs toml_document.rs uuid.rs) bootstrap/texture.rs
+WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs decimal.rs docopt.rs hash.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs storage.rs toml.rs toml_document.rs uuid.rs) bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_runs.rs byte_segments.rs ip.rs) build/grid.rs
 build/sound.rs: core/sound.rv core/notes.rv build/rustv0
 	build/rustv0 emit-sync --slices $(filter %.rv,$^) -o $@
@@ -411,6 +411,8 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/queue_values.py
 	python3 tests/frequency.py
 	python3 tests/raster_filters.py
+	python3 tests/storage.py
+	python3 tests/desktop_actions.py
 	python3 tests/task_channels.py
 	python3 tests/sqlite_snapshot.py build/rustv0 build/rustv1
 	python3 tests/sqlite_store.py build/rustv0 build/rustv1

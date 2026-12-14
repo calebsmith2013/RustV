@@ -19,6 +19,7 @@ class Runtime {
         this.wasm = wasm;
         this.replay = input.replay;
         this.record = input.record === true;
+        if (!this.record && this.replay == null) this.saves = input.saves;
         this.sdk = standard(this);
     }
     tick(at, cost = 1) {

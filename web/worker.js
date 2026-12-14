@@ -11,7 +11,8 @@ function compiledGame(binary) {
     let buttons, stdout = "", stderr = "";
     return input => {
         const first = input.type !== "step";
-        const event = first ? {args: input.args, replay: input.replay, record: !!input.record} : {...input.devices};
+        const event = first ? {args: input.args, replay: input.replay, record: !!input.record,
+            saves: input.saves} : {...input.devices};
         if (event.pad) {
             const pad = event.pad;
             event.pad = {...pad, buttons: buttons.filter((_, i) => pad.buttons[i])};
@@ -52,6 +53,7 @@ function compiledGame(binary) {
         }
         if (game) game.mixed = true;
         return {frame, game, effects, stdout, stderr, status, recorded: result.recorded,
+            ...(result.saves && {saves: result.saves}), ...(result.invalid_saves && {invalidSaves: true}),
             ...(result.still && {still: true}), ...(file && {file})};
     };
 }

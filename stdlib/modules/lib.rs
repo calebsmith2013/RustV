@@ -23,6 +23,8 @@ pub mod seq;
 pub mod option;
 pub mod result;
 pub mod stats;
+pub mod storage;
+pub mod system;
 pub mod terminal;
 pub mod test;
 #[path = "../output_file.rs"]
@@ -1098,9 +1100,9 @@ pub mod env {
     }
 }
 
-#[cfg(all(feature = "full", unix))]
+#[cfg(unix)]
 mod private_state;
-#[cfg(all(feature = "full", windows))]
+#[cfg(windows)]
 #[path = "private_state_windows.rs"]
 mod private_state;
 #[cfg(all(feature = "full", any(unix, windows)))]

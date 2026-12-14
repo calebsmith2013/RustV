@@ -1,7 +1,7 @@
-//! Private per-user state shared by the SDK timer and vault.
+//! Private per-user state shared by the SDK timer, vault and game saves.
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
-    io::{self, Write},
+    io::{self, Read, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
@@ -47,4 +47,21 @@ pub fn publish(path: &Path, data: &[u8]) -> io::Result<()> {
     file.as_file().sync_all()?;
     file.persist(path)?;
     File::open(parent)?.sync_all()
+}
+
+pub fn read_regular(path: &Path, max: usize) -> io::Result<Vec<u8>> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
+        .open(path)?;
+    let m = file.metadata()?;
+    if !m.is_file() || m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o077 != 0 {
+        return Err(io::Error::other("invalid private data file"));
+    }
+    let mut bytes = Vec::new();
+    file.take((max + 1) as u64).read_to_end(&mut bytes)?;
+    if bytes.len() > max {
+        return Err(io::Error::other("private file exceeds size limit"));
+    }
+    Ok(bytes)
 }

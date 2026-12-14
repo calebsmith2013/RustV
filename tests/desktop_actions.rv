@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std system;
+use std text;
+
+fn main() -> result<unit> {
+    if list_len(args()) == 0 {
+        // Running the test by itself cannot change the desktop.
+        if let ok(done) = system.notify("  ", "body") {
+            return err("blank title");
+        }
+        if let ok(done) = system.notify(text.repeat("é", 65), "") {
+            return err("long title");
+        }
+        if let ok(done) = system.notify("title", text.repeat("é", 2049)) {
+            return err("long body");
+        }
+        if let ok(done) = system.notify("title", "\u{0}") {
+            return err("body with NUL");
+        }
+        if let ok(done) = system.copy_text("x\u{0}y") {
+            return err("clipboard with NUL");
+        }
+        if let ok(done) = system.copy_text(text.repeat("x", 1048577)) {
+            return err("large clipboard");
+        }
+        print("desktop input checks passed");
+        return ok(());
+    }
+    let mode = path_text(args()[0])?;
+    if mode == "copy" {
+        system.copy_text(path_text(args()[1])?)?;
+    } else if mode == "paste" {
+        print(system.clipboard_text()?);
+    } else if mode == "notice" {
+        system.notify(path_text(args()[1])?, path_text(args()[2])?)?;
+    } else {
+        return err("expected copy, paste or notice");
+    }
+    return ok(());
+}

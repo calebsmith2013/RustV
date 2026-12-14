@@ -144,6 +144,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`glob` · Match and discover paths](api/glob.md)
 - [`io` · Stream files, terminal input and local messages](api/io.md)
 - [`process` · Run programs and communicate with children](api/process.md)
+- [`storage` · Save progress and preferences](api/storage.md)
 - [`terminal` · Adapt output to the terminal](api/terminal.md)
 
 ### Network and repositories
@@ -177,4 +178,5 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`host_metrics` · Read memory and CPU counters](api/host_metrics.md)
 - [`native` · Borrow byte buffers from a host](api/native.md)
 - [`service` · Manage a Linux user timer](api/service.md)
+- [`system` · Use the clipboard and notifications](api/system.md)
 - [`vault` · Manage named values in a private vault](api/vault.md)

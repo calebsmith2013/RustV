@@ -63,6 +63,21 @@ To send a solution to [Jelly Jam](index.html#play/jelly), choose **Replays → R
 
 **My recording** is off each time you open the dialog. Anyone with a copy of the file can read the recorded input, including key presses and text entered in the game. A shared source link always leaves recordings out.
 
+## Save a personal best
+
+A standalone game can [remember progress](api/storage.md) between visits. Call
+`storage.best("comet-club", "score", points)?` when a run ends. The desktop
+app saves under the user's data directory. An exported page saves in the
+browser for that origin and path. Renaming the HTML file starts a separate
+save. The editor, recordings and replays use temporary data so practice
+runs cannot change live scores.
+
+On the web, a successful frame sends updated values to the page. A storage
+quota error or a conflicting update in a second tab leaves the previous
+save alone. The player displays a warning and keeps the session running.
+If the browser blocks access from the start, `storage.persistent()` returns
+`false`. An HTML download or a replay never includes saved values.
+
 ## Export from the terminal
 
 With the core development SDK and the offline manual, you can make a
@@ -177,9 +192,9 @@ The last command adds the recorded route to the five sparks. Start the game norm
 | Drawing | LanternEngine's software framebuffer, shapes, text, labels, pixel art, sprite sheets, [sprite rotation](sdl.md#rotate-an-image), [textured meshes](lantern.md#bend-a-sprite), animations, vectors and snapshots. |
 | Input | [Focus changes](lantern.md#pause-when-the-player-leaves), focused keys, text input, primary pointer, scrolling, [multiple touches and pen pressure](lantern.md#draw-with-touch-or-a-pen) and a standard browser gamepad. Use `lantern.movement` to accept keys, D-pad or stick. |
 | Audio | Enable `window.audio` for tones, noise, [notes, melodies, WAV and PCM clips](lantern-music.md). The engine mixes stereo samples at 44,100 Hz. Web Audio plays the buffers. |
-| Standard modules | `bytes`, `color`, `editing`, `encoding`, `geo`, [`grid`](api/grid.md), [`history`](api/history.md), `math`, [`music`](api/music.md), [`option`](api/option.md), `pcm`, [seeded random draws and noise](api/random.md#replay-any-turn), `raster`, `resample`, [`result`](api/result.md), `sdl`, `seq`, `text`, [`tween`](api/tween.md) and [`url.ip`](api/url.md#read-a-numeric-address). Use PNG, BMP or QOI for browser images, up to 512 pixels on each side in `raster`. |
+| Standard modules | `bytes`, [`collections`](api/collections.md), `color`, `editing`, `encoding`, `geo`, [`grid`](api/grid.md), [`history`](api/history.md), `math`, [`music`](api/music.md), [`option`](api/option.md), `pcm`, [seeded random draws and noise](api/random.md#replay-any-turn), `raster`, `resample`, [`result`](api/result.md), `sdl`, `seq`, [`storage`](api/storage.md), `text`, [`tween`](api/tween.md) and [`url.ip`](api/url.md#read-a-numeric-address). Use PNG, BMP or QOI for browser images, up to 512 pixels on each side in `raster`. |
 | Byte data | [Edit bytes](language.md#edit-an-element) and export a tile with `encoding.hex`. Text, UTF-16, Base64, hexadecimal, SHA-1 and SHA-256 calls work offline. `encoding.open_aes256_gcm` requires the native SDK. |
-| Storage | Use `embed_bytes` and `embed_text` for build-time assets or `lantern.pixel_art` to draw in code. A path in the source cannot load a file from the player's computer. |
+| Assets | Use `embed_bytes` and `embed_text` for build-time assets or `lantern.pixel_art` to draw in code. A path in the source cannot load a file from the player's computer. |
 | File output | `write_bytes(name, bytes)` offers a [Save button](playground.md#save-bytes-from-a-program) for the last file, up to 8 MiB in a compiled game. A player chooses whether to download it. |
 | Replays | Save and load the [same JSON format as desktop](lantern.md#write-an-input-sequence). An example can be up to 2 MiB. |
 
@@ -201,6 +216,14 @@ A raw module has no host imports. You supply the player. The [worker implementat
 4. Each call returns a byte length. Read the UTF-8 JSON response at `message()`. A nonempty `error` ends the run. A non-null `game` describes a running callback. A completed program returns its exit `status`. For a drawing, `start()` returns `still: true` and `status: 0` in the response. Read the image once and skip `step()`.
 5. When a frame is present, copy `width × height × 4` bytes in RGBA order from `pixels()`. Read `samples` interleaved 32-bit floats from `samples()` for stereo sound. Copy both buffers before the next update. The final response can still contain a drawing.
 6. When `file` is present, it contains a filename and a byte count. Copy that many bytes from `file_bytes()` before the next `reserve`. Keep the latest offer until it is replaced or the program restarts. Download only in response to a user action. Treat the filename as untrusted data.
+
+For optional persistent [saves](api/storage.md), pass a `saves` string
+to `start`. The string is JSON that maps each namespace to its text slots,
+such as `{"demo":{"score":"12"}}`. Use `"{}"` on a first visit. If a
+successful response includes a `saves` object, serialize it as JSON for
+the next visit. Omitted input selects temporary storage. An invalid snapshot
+sets `invalid_saves` and the program runs with empty temporary storage.
+Recording and replay ignore the snapshot.
 
 ## Build the Web SDK from source
 

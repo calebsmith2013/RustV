@@ -10,6 +10,13 @@ assert.deepEqual(WebAssembly.Module.imports(binary), []);
 assert.equal(execute({binary: bytes, source: 'fn main() { print("ok"); }', args: [], stdin: ""}).stdout, "ok\n");
 
 const run = (source, args = [], stdin = "") => execute({binary, source, args, stdin});
+require("./game_storage.cjs")(options => {
+    const session = createRunner();
+    const source = fs.readFileSync(path.join(__dirname, "storage_game.rv"), "utf8");
+    const first = session({binary, source, args: [], stdin: "", ...options});
+    assert.ok(first.game, first.error);
+    return {first, step: devices => session({type: "step", devices})};
+});
 {
     const session = createRunner();
     const source = 'use lantern as a; fn main() -> result<unit> { a.sketch("Silent", 8, 8, |_, _| ok(())) }';
@@ -203,6 +210,7 @@ const run = (source, args = [], stdin = "") => execute({binary, source, args, st
         ["collections", "Em, Ari, Mai, Teo\n"],
         ["spectrum", "440 Hz, 3 windows\n"],
         ["filters", "RGBA filters and overlays\n"],
+        ["storage", "storage checks passed\n"],
         ["grid", "6 cells, 3 islands\n"],
         ["music", "G4+B4 ~ | . ~ F4\n"],
         ["filter_loops", "once\n2 Pip / 4 Rae\n"],

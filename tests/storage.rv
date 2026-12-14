@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std storage;
+use std text;
+
+fn commands(list<path> arguments) -> result<unit> {
+    let task = path_text(arguments[0])?;
+    let app = "score-demo";
+    if task == "best" {
+        let score = parse_int(path_text(arguments[1])?)?;
+        print(int_text(storage.best(app, "points", score)?));
+    } else if task == "load" {
+        match storage.load(app, "points")? {
+            some(score) {
+                print(score);
+            }
+            none() {
+                print("missing");
+            }
+        }
+    } else if task == "mode" {
+        if storage.persistent() {
+            print("disk");
+        } else {
+            print("memory");
+        }
+    } else if task == "save" {
+        storage.save(app, path_text(arguments[1])?, path_text(arguments[2])?)?;
+    } else if task == "remove" {
+        if !storage.remove(app, "points")? {
+            return err("no score");
+        }
+    } else if task == "budget" {
+        let long = text.repeat("a", 32768);
+        for key in ["a", "b", "c"] {
+            storage.save("limit", key, long)?;
+        }
+        if let ok(ignored) = storage.save("limit", "d", long) {
+            return err("total limit");
+        }
+        if storage.keys("limit")? != ["a", "b", "c"] {
+            return err("failed save changed slots");
+        }
+        for i in 0..128 {
+            storage.save("slots", int_text(i), "")?;
+        }
+        if let ok(ignored) = storage.save("slots", "more", "") {
+            return err("slot limit");
+        }
+        if list_len(storage.keys("slots")?) != 128 {
+            return err("wrong number of saved slots");
+        }
+    } else {
+        return err("unknown command");
+    }
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    if list_len(args()) > 0 {
+        return commands(args());
+    }
+    let app = "test.orchard-3";
+    if storage.load(app, "name")? != none() || storage.remove(app, "absent")? {
+        return err("missing key");
+    }
+    storage.save(app, "name", "Lumi\n🍎")?;
+    storage.save(app, "audio", "")?;
+    if storage.load(app, "audio")? != some("") ||
+        storage.load(app, "name")? != some("Lumi\n🍎") ||
+        storage.load("other", "name")? != none() ||
+        storage.keys(app)? != ["audio", "name"] {
+        return err("text or key order");
+    }
+    if let ok(ignored) = storage.best(app, "name", 3) {
+        return err("non-numeric score");
+    }
+    if storage.best(app, "points", 0)? != 0 ||
+        storage.best(app, "points", 25)? != 25 ||
+        storage.best(app, "points", 4)? != 25 ||
+        storage.best(app, "points", 0xffff_ffff_ffff_ffff)? != 0xffff_ffff_ffff_ffff ||
+        storage.load(app, "points")? != some("18446744073709551615") {
+        return err("score went backwards");
+    }
+    if let ok(ignored) = storage.save(app, "name", text.repeat("é", 16385)) {
+        return err("UTF-8 size limit");
+    }
+    if storage.load(app, "name")? != some("Lumi\n🍎") {
+        return err("failed save replaced text");
+    }
+    for bad in ["", ".", "..", "/dir", "A", "a/b", "a\\b", "-a", "naïve", text.repeat("k", 65)] {
+        if let ok(ignored) = storage.keys(bad) {
+            return err("bad namespace");
+        }
+        if let ok(ignored) = storage.save(app, bad, "") {
+            return err("bad key");
+        }
+    }
+    for key in storage.keys(app)? {
+        if !storage.remove(app, key)? || storage.remove(app, key)? {
+            return err("key not removed");
+        }
+    }
+    if list_len(storage.keys(app)?) != 0 {
+        return err("nonempty storage");
+    }
+    print("storage checks passed");
+    return ok(());
+}

@@ -1,45 +1,21 @@
 //! Authenticated local storage for explicitly supplied, named secrets.
 use super::private_state::{directory, lockfile, publish};
 #[cfg(unix)]
-use super::private_state::data_home;
+use super::private_state::{data_home, read_regular as private_read};
 #[cfg(unix)]
 use openssl::{
     rand::rand_bytes,
     symm::{Cipher, decrypt_aead, encrypt_aead},
 };
 use rustv_std::{RvList, RvMap, prelude::TaskFuture, worker};
-use std::{
-    collections::BTreeMap,
-    fs::{File, OpenOptions},
-    io::{self, Read, Write},
-
-    path::{Path, PathBuf},
-};
-
+use std::{collections::BTreeMap, io, path::PathBuf};
 #[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::{fs::File, io::Write};
 
 type Secrets = BTreeMap<String, String>;
 #[cfg(unix)]
 const MAGIC: &[u8] = b"RustV vault v1\0";
 const LIMIT: usize = 8 * 1024 * 1024;
-#[cfg(unix)]
-fn private_read(path: &Path, max: usize) -> io::Result<Vec<u8>> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
-        .open(path)?;
-    let m = file.metadata()?;
-    if !m.is_file() || m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o077 != 0 {
-        return Err(io::Error::other("invalid private vault file"));
-    }
-    let mut bytes = Vec::new();
-    file.take((max + 1) as u64).read_to_end(&mut bytes)?;
-    if bytes.len() > max {
-        return Err(io::Error::other("vault size limit exceeded"));
-    }
-    Ok(bytes)
-}
 #[cfg(unix)]
 fn key(create: bool) -> io::Result<[u8; 32]> {
     let root = data_home()?.join("rustv/vault");

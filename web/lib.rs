@@ -48,6 +48,8 @@ pub mod math;
 pub mod random;
 #[path = "../stdlib/modules/raster.rs"]
 pub mod raster;
+#[path = "../stdlib/modules/storage.rs"]
+pub mod storage;
 #[path = "../stdlib/modules/sdl.rs"]
 pub mod sdl;
 #[path = "../stdlib/modules/seq.rs"]

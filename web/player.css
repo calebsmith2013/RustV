@@ -54,7 +54,8 @@ header {margin:0 0 19px}
 #save-frame {border-color:var(--line); background:var(--raised); padding:6px 10px; min-height:36px; font-size:13px; gap:5px}
 #save-frame .icon {width:15px; height:15px}
 #status {color:var(--muted); font-size:13px; overflow-wrap:anywhere}
-#status.warn,#replay-error {color:var(--red)}
+#status.warn,#replay-error,#save-warning {color:var(--red)}
+#save-warning {margin:.4rem 0; font-size:.93rem}
 #output {border-left:3px solid var(--line); color:var(--muted); font:13px/1.45 ui-monospace,monospace; margin-top:14px; padding-left:12px; max-height:15em; overflow:auto; overflow-wrap:anywhere; white-space:pre-wrap}
 #output.error {color:var(--red); border-color:var(--red); max-height:30vh}
 #console-actions {display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:14px}

@@ -588,6 +588,22 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
     let base64 = base64::engine::general_purpose::STANDARD;
     match op {
         _ if op.starts_with("bytes.") => buffers::dispatch(op, v).await,
+        "restore-saves" => Ok(json!(crate::storage::restore(Some(string(a)?)))),
+        "take-saves" => Ok(json!(crate::storage::take_changes())),
+        "storage.persistent" => Ok(json!(crate::storage::rv_persistent().await)),
+        "storage.load" => Ok(json!(crate::storage::rv_load(text(a)?, text(b)?).await?)),
+        "storage.keys" => Ok(json!(crate::storage::rv_keys(text(a)?)
+            .await?
+            .elements()
+            .collect::<Vec<_>>())),
+        "storage.save" => {
+            crate::storage::rv_save(text(a)?, text(b)?, text(c)?).await?;
+            Ok(Value::Null)
+        }
+        "storage.best" => Ok(json!(crate::storage::rv_best(text(a)?, text(b)?, number(c)?)
+            .await?
+            .to_string())),
+        "storage.remove" => Ok(json!(crate::storage::rv_remove(text(a)?, text(b)?).await?)),
         "random.order" => {
             let size = number(a)?;
             if size > 16384 {

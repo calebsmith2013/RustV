@@ -74,6 +74,8 @@ assert manual["apiFields"]["music.Step"]["keys"] == "list<int>"
 assert manual["apiFields"]["pcm.Bin"] == {"real": "f64", "imaginary": "f64"}
 assert api["pcm.fft"]["returns"] == "result<list<pcm.Bin>>"
 assert api["raster.overlay"]["types"] == ["image", "image", "i64", "i64"]
+assert api["storage.load"]["returns"] == "result<option<text>>"
+assert api["system.notify"]["types"] == ["text", "text"]
 assert api["lantern.draw_grid"]["types"][-1] == "fn(lantern.Frame, lantern.Tile<T>) -> result<unit>"
 assert api["lantern.pick_tile"]["returns"] == "option<lantern.Tile<T>>"
 assert api["lantern.grid_sprite"]["types"] == ["grid.Grid<int>"]
@@ -403,7 +405,7 @@ extra = [
     *((name, (ROOT / f"tests/{name}.rv").read_text())
       for name in ["aliases", "import_paths", "callbacks", "commas", "tween", "seeded", "interpolation", "grid", "indexed_writes", "literals", "nested_patterns", "seq", "sets", "ordered_keys", "updates",
                    "options", "outcomes", "sorting", "iteration", "rectangles", "camera", "text_edit", "utf8_ranges", "constants",
-                   "generic_functions", "generic_records", "history", "collections", "music", "spectrum", "filters", "list_patterns", "list_spread", "comprehensions",
+                   "generic_functions", "generic_records", "history", "collections", "music", "spectrum", "filters", "storage", "list_patterns", "list_spread", "comprehensions",
                    "let_chains", "filter_loops", "qualified_updates", "block_values", "rhythm",
                    "byte_search", "byte_runs", "byte_segments", "text_segments", "integer_fields", "ordered_search", "sparks"]),
     ("portable-sdl", (ROOT / "tests/sdl.rv").read_text()),
@@ -770,6 +772,7 @@ with tempfile.TemporaryDirectory() as temp:
             matched += 1
             continue
         run = subprocess.run([program, *case.get("args", [])], cwd=work, input=case.get("stdin", "").encode(),
+                             env=dict(os.environ, RUSTV_STORAGE_DIR=str(work / "saves")),
                              capture_output=True, timeout=12)
         expected = output["stdout"].encode()
         assert run.stdout == expected and run.stderr.decode() == output["stderr"] and run.returncode == output["status"], (

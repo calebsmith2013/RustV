@@ -14,10 +14,10 @@ GROUPS = {
                            "seq", "task", "test", "time", "tween"],
     "Text and data": ["bytes", "crypto", "csv", "editing", "encoding", "hash", "ids", "json", "parquet",
                       "regex", "stats", "syntax", "text", "toml", "uuid", "xml"],
-    "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "terminal"],
+    "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "storage", "terminal"],
     "Network and repositories": ["git", "http", "lfs", "net", "url"],
     "Graphics and sound": ["audio", "color", "engine", "geo", "lantern", "music", "pcm", "qr", "raster", "resample", "sdl", "wav"],
-    "System integration": ["desktop", "document", "native", "service", "vault"],
+    "System integration": ["desktop", "document", "native", "service", "system", "vault"],
 }
 for package, category in GUIDES.items():
     if category not in GROUPS:

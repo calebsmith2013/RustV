@@ -15,6 +15,7 @@ function open(name, options = {}, allowError = false) {
     if (!allowError) assert.ok(!first.error, first.error);
     return {first, step: (devices = {}) => game({type: "step", devices})};
 }
+require("./game_storage.cjs")(options => open("saves", options));
 function save(name, number, result, tape) {
     const {frame: {width, height, data}, stdout} = result;
     const id = name + "-" + number + "-" + (checks[name] || []).length + ".rgba";
