@@ -70,8 +70,9 @@ def qualify(kit, target):
             subprocess.run([driver, "build", "--sdk-only", "main.rv", "other.rs", "-o", binary],
                            cwd=work, check=True, timeout=180)
             assert subprocess.check_output([binary], cwd=work, text=True, timeout=15) == "42\n"
-    subprocess.run([sys.executable, ROOT / "tests/portable_host.py", kit],
-                   cwd=ROOT, check=True, timeout=1200)
+    for test in ("portable_host", "portable_programs"):
+        subprocess.run([sys.executable, ROOT / "tests" / (test + ".py"), kit],
+                       cwd=ROOT, check=True, timeout=1200)
     print(f"RustV {version} verified on {target}")
 
 

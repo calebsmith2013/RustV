@@ -10,12 +10,16 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
+#[path = "programs.rs"]
+mod programs;
+
 const DEFAULT: &str = env!("RUSTV_PORTABLE_TARGET");
 const USAGE: &str = "rustv1 build [--sdk-only] [-O] [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--out-dir DIR] [--cache-dir DIR] [--jobs N] SOURCE ... -o OUTPUT | targets [--sdk-root DIR]";
 
 pub(super) fn help() {
     println!("RustV {} (portable SDK)\n{USAGE}", include_str!("../VERSION").trim());
     println!("{}", super::rust_host::USAGE);
+    println!("{}", programs::USAGE);
     println!("Use --out-dir with multiple targets. Run rustv1 --modules to list standard modules.");
     println!("Try rustv1 new --lantern --template garden song, then rustv1 web --playground song -o song.html.");
 }
@@ -77,6 +81,9 @@ fn valid_triple(s: &str) -> bool {
 
 #[derive(Default)]
 pub struct Options {
+    pub(super) programs: Option<PathBuf>,
+    pub(super) incremental: Option<PathBuf>,
+    destinations: Option<std::sync::Arc<[PathBuf]>>,
     pub(super) rust_host: Option<PathBuf>,
     pub(super) host_config: super::rust_host::Config,
     cache: Option<PathBuf>,
@@ -89,7 +96,10 @@ pub struct Options {
 
 impl Options {
     pub fn parse(args: Vec<OsString>) -> Result<(Vec<OsString>, Self)> {
-        let mut options = Options::default();
+        let mut options = Options {
+            incremental: env::var_os("RUSTV_INCREMENTAL_DIR").filter(|s| !s.is_empty()).map(PathBuf::from),
+            ..Options::default()
+        };
         let list = args.first().is_some_and(|s| s == "targets" || s == "sdk-crates");
         if !list && args.first().is_none_or(|s| s != "build") {
             return Ok((args, options));
@@ -107,6 +117,9 @@ impl Options {
                     options.root = Some(value()?.into())
                 }
                 _ if list => return Err(USAGE.into()),
+                Some("--programs") if options.programs.is_none() => {
+                    options.programs = Some(value()?.into());
+                }
                 Some("--rust-host") if options.rust_host.is_none() => {
                     options.rust_host = Some(value()?.into());
                 }
@@ -146,6 +159,17 @@ impl Options {
                     break;
                 }
             }
+        }
+        if options.programs.is_some()
+            && (options.dir.is_none()
+                || options.rust_host.is_some()
+                || options.host_config.requested()
+                || rest
+                    .iter()
+                    .skip(1)
+                    .any(|arg| arg != "--sdk-only" && arg != "--optimize" && arg != "-O"))
+        {
+            return Err(programs::USAGE.into());
         }
         if options.rust_host.is_none() && options.host_config.requested() {
             return Err(format!("expected --rust-host FILE.rs\n{}", super::rust_host::USAGE));
@@ -254,6 +278,16 @@ impl Options {
         link: impl Fn(&Path, &str, &Path) -> Result<()> + Sync,
     ) -> Result<()> {
         let imports = plan.libraries;
+        // A program set links to a private directory. Protect every final
+        // destination against inputs of every program, including assets.
+        if let Some(destinations) = &self.destinations {
+            for dest in destinations.iter() {
+                for (source, _) in sources {
+                    check_output(source, dest)?;
+                }
+                imports.assets.check_output(dest)?;
+            }
+        }
         let packs = self.packs(lib, false)?;
         let mut jobs = Vec::new();
         let mut outputs = BTreeSet::new();
@@ -368,7 +402,7 @@ impl Options {
         for job in &jobs {
             fs::rename(&job.staged, &job.output)
                 .map_err(|e| format!("{}: {e}", job.output.display()))?;
-            if self.dir.is_some() {
+            if self.dir.is_some() && self.destinations.is_none() {
                 println!("{} {}", job.pack.target, job.output.display());
             }
         }
@@ -476,33 +510,36 @@ impl Job {
         if output.symlink_metadata().is_ok_and(|m| !m.is_file()) {
             return Err(format!("refusing to replace non-file {}", output.display()));
         }
-        let builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        let builder = {
-            use std::os::unix::fs::DirBuilderExt;
-            let mut builder = builder;
-            builder.mode(0o700);
-            builder
-        };
-        for i in 0..128 {
-            let dir = parent.join(format!(".rustv-{}-{i}", std::process::id()));
-            match builder.create(&dir) {
-                Ok(()) => {
-                    return Ok(Self {
-                        pack,
-                        output,
-                        staged: dir.join(name),
-                    })
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(format!("{}: {e}", dir.display())),
-            }
-        }
-        Err(format!(
-            "cannot create staging directory in {}",
-            parent.display()
-        ))
+        let dir = staging_dir(&parent)?;
+        Ok(Self {
+            pack,
+            output,
+            staged: dir.join(name),
+        })
     }
+}
+
+fn staging_dir(parent: &Path) -> Result<PathBuf> {
+    let builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    let builder = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = builder;
+        builder.mode(0o700);
+        builder
+    };
+    for i in 0..128 {
+        let dir = parent.join(format!(".rustv-{}-{i}", std::process::id()));
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", dir.display())),
+        }
+    }
+    Err(format!(
+        "cannot create staging directory in {}",
+        parent.display()
+    ))
 }
 
 impl Drop for Job {

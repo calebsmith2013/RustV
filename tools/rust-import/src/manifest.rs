@@ -26,15 +26,19 @@ fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
 }
 
 fn source<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
+    source_path(value, key, ".rv")
+}
+
+fn source_path<'a>(value: &'a Value, key: &str, suffix: &str) -> Result<&'a str, String> {
     let name = string(value, key)?;
     if name.contains(['\\', ':'])
-        || !name.ends_with(".rv")
+        || !name.ends_with(suffix)
         || !Path::new(name)
             .components()
             .all(|p| matches!(p, Component::Normal(_)))
     {
         return Err(format!(
-            "{key} needs a relative .rv file inside this project"
+            "{key} needs a relative {suffix} file inside this project"
         ));
     }
     Ok(name)
@@ -110,7 +114,87 @@ fn parse(raw: &str) -> Result<Vec<u8>, String> {
     Ok(output)
 }
 
-pub(super) fn read(path: &Path) -> Result<(), String> {
+// Keep the TOML dependency in the existing native helper. Only validated
+// data crosses the boundary, never compiler flags or command strings.
+fn programs(raw: &str) -> Result<Vec<u8>, String> {
+    let root = raw.parse::<Table>().map_err(|e| e.to_string())?;
+    fields(&root, &["program"], "program manifest")?;
+    let rows = root
+        .get("program")
+        .and_then(Value::as_array)
+        .filter(|rows| !rows.is_empty())
+        .ok_or("expected at least one [[program]]")?;
+    let mut names = std::collections::BTreeSet::new();
+    let mut output = Vec::new();
+    let mut pair = |key: &str, value: &str| {
+        output.extend_from_slice(key.as_bytes());
+        output.push(0);
+        output.extend_from_slice(value.as_bytes());
+        output.push(0);
+    };
+    for row in rows {
+        let row = row.as_table().ok_or("expected [[program]] tables")?;
+        fields(
+            row,
+            &[
+                "name",
+                "sources",
+                "rust-host",
+                "sdk-crates",
+                "deny-warnings",
+            ],
+            "program",
+        )?;
+        let name = string(row.get("name").ok_or("missing program name")?, "name")?;
+        let folded = name.to_ascii_uppercase();
+        let reserved = matches!(folded.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || matches!(
+                folded.as_bytes(),
+                [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9']
+            );
+        if !package_name(name) || reserved || !names.insert(folded) {
+            return Err(format!("invalid or duplicate program name {name:?}"));
+        }
+        pair("program", name);
+        if let Some(host) = row.get("rust-host") {
+            pair("host", source_path(host, "rust-host", ".rs")?);
+            if let Some(crates) = row.get("sdk-crates") {
+                for dep in crates
+                    .as_array()
+                    .ok_or("sdk-crates needs an array of names")?
+                {
+                    pair("crate", string(dep, "sdk-crates")?);
+                }
+            }
+            if let Some(strict) = row.get("deny-warnings") {
+                if strict.as_bool().ok_or("deny-warnings needs a boolean")? {
+                    pair("strict", "true");
+                }
+            }
+        } else if row.contains_key("sdk-crates") || row.contains_key("deny-warnings") {
+            return Err("sdk-crates and deny-warnings require rust-host".into());
+        }
+        let mut sources = std::collections::BTreeSet::new();
+        if let Some(files) = row.get("sources") {
+            for file in files
+                .as_array()
+                .ok_or("sources needs an array of .rv files")?
+            {
+                let path = source(file, "sources")?;
+                if !sources.insert(Path::new(path)) {
+                    return Err(format!("duplicate source {path:?} in {name}"));
+                }
+                pair("source", path);
+            }
+        }
+        if !row.contains_key("rust-host") && sources.is_empty() {
+            return Err(format!("program {name} needs sources or a rust-host"));
+        }
+    }
+    Ok(output)
+}
+
+pub(super) fn read(path: &Path, group: bool) -> Result<(), String> {
     use std::io::Read;
     let mut raw = String::new();
     let error = |e: io::Error| format!("{}: {e}", path.display());
@@ -120,8 +204,9 @@ pub(super) fn read(path: &Path) -> Result<(), String> {
         .read_to_string(&mut raw)
         .map_err(error)?;
     if raw.len() as u64 > LIMIT {
-        return Err("RustV.toml exceeds 64 KiB".into());
+        return Err(format!("{} exceeds 64 KiB", path.display()));
     }
-    let result = parse(&raw).map_err(|msg| format!("{}: {msg}", path.display()))?;
+    let result = (if group { programs(&raw) } else { parse(&raw) })
+        .map_err(|msg| format!("{}: {msg}", path.display()))?;
     io::stdout().write_all(&result).map_err(|e| e.to_string())
 }
