@@ -145,8 +145,7 @@ function requireEquality(vm, name, at) {
     }
 }
 
-// Two empty options have no payload to inspect. A binding can still
-// supply an explicit type, including nested option or collection types.
+// A container can have a known element type even when empty.
 function checkEqualityType(vm, type, at) {
     if (!type?.name) return;
     vm.tick(at);
@@ -169,6 +168,16 @@ function typeCheck(vm, value, type, at) {
         throw new Diagnostic(at, "expected a totally ordered type, received " + type.name);
     }
     if (type.bound?.includes("eq")) requireEquality(vm, type.name, at);
+    if (vm.typeHints && type.args?.length && value !== none &&
+        (value instanceof Variant || Array.isArray(value) || value instanceof OrderedMap)) {
+        const known = vm.typeHints.get(value);
+        if (!known && type.args.some(arg => arg.name)) vm.typeHints.set(value, type);
+        if (known) {
+            for (let i = 0; i < type.args.length; i++) {
+                if (type.args[i].bound?.includes("eq")) checkEqualityType(vm, known.args[i], at);
+            }
+        }
+    }
     if (type.bound?.length && !["int", "i64", "f32", "f64"].includes(type.name)) {
         if (type.bound.includes("number")) {
             throw new Diagnostic(at, "the `number` bound requires int, i64, f32 or f64");
@@ -237,10 +246,13 @@ function equal(vm, a, b, at) {
     vm.tick(at);
     const type = kind(a);
     if (type !== kind(b)) return false;
+    if (vm.typeHints && typeof a === "object") {
+        const left = vm.typeHints.get(a), right = vm.typeHints.get(b);
+        checkEqualityType(vm, left, at);
+        if (left !== right) checkEqualityType(vm, right, at);
+    }
     if (a instanceof RecordValue || a instanceof Variant) {
         requireEquality(vm, type, at);
-        // Equal tags compare payloads below. Otherwise only the nonempty
-        // operand can reveal an option's payload type at runtime.
         if (type === "option" && a.tag !== b.tag && vm.program.noEquality.size) {
             const value = a.tag === "some" ? a : b;
             typeCheck(vm, value.items[0], typeVariable(["eq"]), at);

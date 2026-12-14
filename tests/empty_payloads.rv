@@ -1,0 +1,46 @@
+use std json;
+use std option;
+use std result;
+
+struct Guest(text name);
+json struct Seat(option<int> number);
+json sparse struct Ticket(option<int> number);
+
+fn guest() -> option<Guest> { none() }
+fn lookup() -> result<Guest> { err("vacant") }
+
+// The success type changes on the way out of both functions.
+fn seat() -> option<int> {
+    let rider = guest()?;
+    return some(1);
+}
+
+fn ticket() -> result<int> {
+    let rider = lookup()?;
+    return ok(1);
+}
+
+fn count(Guest rider) -> int {
+    print("unexpected callback");
+    return 1;
+}
+
+fn main() -> result<unit> {
+    let absent = guest();
+    let vacant: option<int> = none();
+    if absent == none() && seat() == vacant && option.map(absent, count) == vacant {
+        print("vacant");
+    }
+    let missing: result<int> = err("vacant");
+    if ticket() == missing && result.map(lookup(), count) == missing {
+        print("no ticket");
+    }
+    let items = list<int>();
+    let prices = map<text,int>();
+    if list_first(items) == vacant && map_get(prices, "pear") == vacant {
+        print("empty");
+    }
+    print(json.encode_record(Seat(vacant))?);
+    print(json.encode_record(Ticket(vacant))?);
+    return ok(());
+}

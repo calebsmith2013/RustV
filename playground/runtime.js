@@ -11,6 +11,9 @@ class Runtime {
         this.budget = WORK_LIMIT;
         this.space = SPACE_LIMIT;
         this.checkedScalarLists = new WeakSet();
+        // Empty options and collections cannot reveal their elements at run time.
+        // Track declared types for this run without keeping the values alive.
+        this.typeHints = program.noEquality.size ? new WeakMap() : null;
         this.depth = 0;
         this.stdout = "";
         this.stderr = "";
@@ -30,6 +33,17 @@ class Runtime {
     allocate(at, cost) {
         this.space -= cost;
         if (this.space < 0) throw new Diagnostic(at, "playground allocation limit reached");
+    }
+    argumentType(value, index = 0) {
+        return this.typeHints?.get(value)?.args[index];
+    }
+    emptyOption(at, payload) {
+        if (!this.typeHints) return none;
+        // A shared SDK sentinel cannot carry different types for two callers.
+        this.allocate(at, 32);
+        const value = new Variant("none");
+        if (payload?.name) this.typeHints.set(value, {name: "option", args: [payload]});
+        return value;
     }
     track(value, at) {
         if (typeof value === "string" || value instanceof Uint8Array) {
@@ -180,6 +194,7 @@ class Runtime {
                         typeCheck(this, value, type.result, at);
                         return value;
                     };
+                    checked.resultType = type.result;
                     scope.bind(parameter, checked, false, type);
                 } else {
                     typeCheck(this, args[i], type, at);
@@ -250,7 +265,18 @@ class Runtime {
                 return named.get(field);
             });
         }
-        return this.track(operation(args, at), at);
+        const result = operation(args, at);
+        return result === none ? this.emptyOption(at) : this.track(result, at);
+    }
+    // A skipped callback must never run to discover its output type. Use only
+    // declared returns and direct constructors that need no evaluation.
+    declaredResult(name, scope) {
+        const local = scope.lookup(name);
+        if (local?.type?.name === "fn") return local.type.result;
+        if (this.program.records.has(name)) return {name, args: []};
+        if (this.program.variants.has(name)) return {name: name.split("::")[0], args: []};
+        const fn = this.program.functions.get(name);
+        if (fn && !fn.generics.length) return fn.result;
     }
     callback(node, arity, scope) {
         const localCallback = node.kind === "variable" && scope.lookup(node.name);
@@ -260,7 +286,7 @@ class Runtime {
         }
         if (node.kind === "callback") {
             if (node.params.length !== arity) throw new Diagnostic(node.at, "wrong inline callback arity");
-            return (...args) => {
+            const callback = (...args) => {
                 this.tick(node.at);
                 if (++this.depth > 96) throw new Diagnostic(node.at, "call depth exceeds 96");
                 const inner = new Scope(scope);
@@ -285,6 +311,11 @@ class Runtime {
                 if (node.result) typeCheck(this, value, inner.resolve(node.result), node.at);
                 return value;
             };
+            if (this.typeHints) {
+                if (node.result) callback.resultType = scope.resolve(node.result);
+                else if (node.body.kind === "call") callback.resultType = this.declaredResult(node.body.name, scope);
+            }
+            return callback;
         }
         const name = node.kind === "variable" ? node.name :
             node.kind === "field" && node.base.kind === "variable"
@@ -301,7 +332,9 @@ class Runtime {
         if (count !== undefined && count !== arity) {
             throw new Diagnostic(node.at, name + " must take " + arity + (arity === 1 ? " argument" : " arguments"));
         }
-        return (...args) => this.invoke(name, args, node.at);
+        const callback = (...args) => this.invoke(name, args, node.at);
+        if (this.typeHints && !helper) callback.resultType = this.declaredResult(name, scope);
+        return callback;
     }
     // Evaluate each subscript once, before the right side. Resolve the
     // resulting path afterwards since the right side can edit the same list.
@@ -416,7 +449,7 @@ class Runtime {
             next = new OrderedMap();
         } else if (name === "put" || name === "map_take" || name === "map_set") {
             const {index, found} = requireType(next, "map", at).locate(this, key, at);
-            if (name === "map_take" && !found) return none;
+            if (name === "map_take" && !found) return this.emptyOption(at, this.argumentType(next, 1));
             if (name !== "put") result = found ? some(next.entries[index][1]) : none;
             const entries = next.entries.slice();
             if (name === "map_take") entries.splice(index, 1);
@@ -488,7 +521,9 @@ class Runtime {
             }
         }
         target.set(this.track(next, at));
-        return result;
+        if (result !== none) return result;
+        const index = target.value instanceof OrderedMap ? 1 : 0;
+        return this.emptyOption(at, this.argumentType(target.value, index));
     }
     evaluate(scope, node, returning = false) {
         const {kind: op, at} = node;
@@ -649,14 +684,7 @@ class Runtime {
                 const left = read(node.left);
                 if (node.op === "&&" && !requireType(left, "bool", at)) return false;
                 if (node.op === "||" && requireType(left, "bool", at)) return true;
-                const right = read(node.right);
-                if (left === none && right === none && this.program.noEquality.size &&
-                    (node.op === "==" || node.op === "!=")) {
-                    for (const expr of [node.left, node.right]) {
-                        if (expr.kind === "variable") checkEqualityType(this, scope.lookup(expr.name)?.type, at);
-                    }
-                }
-                return binary(this, left, node.op, right, at);
+                return binary(this, left, node.op, read(node.right), at);
             }
             case "choose": {
                 const inner = this.test(scope, node.condition);
@@ -668,7 +696,9 @@ class Runtime {
             case "try": {
                 const value = read(node.expr);
                 if (!["result", "option"].includes(kind(value))) throw new Diagnostic(at, "? expects an option or result");
-                if (["err", "none"].includes(value.tag)) throw new ReturnValue(value);
+                // The enclosing function supplies its own success type.
+                if (value.tag === "err") throw new ReturnValue(err(value.items[0]));
+                if (value.tag === "none") throw new ReturnValue(this.emptyOption(at));
                 return value.items[0];
             }
             default: throw new Diagnostic(at, "unsupported expression");

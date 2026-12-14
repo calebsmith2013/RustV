@@ -37,7 +37,7 @@ function recordJson(vm, root, pretty, invoke, at, asValue = false) {
     function write(value, depth) {
         vm.tick(at);
         if (depth > 96) throw new Diagnostic(at, "JSON nesting exceeds 96 levels");
-        if (value === null || value === none) return put("null");
+        if (value === null) return put("null");
         if (typeof value === "bigint" || typeof value === "boolean" || value instanceof Signed) return put(String(value));
         if (typeof value === "string") return put(JSON.stringify(value));
         if (value instanceof PathValue) return put(JSON.stringify(value.name));
@@ -61,6 +61,7 @@ function recordJson(vm, root, pretty, invoke, at, asValue = false) {
         }
         if (value instanceof OrderedMap) return object(value, depth);
         if (value instanceof Variant) {
+            if (value.tag === "none") return put("null");
             if (value.tag === "some") return write(value.items[0], depth + 1);
             if (value.tag === "ok" || value.tag === "err") {
                 return object([[value.tag === "ok" ? "Ok" : "Err", value.items[0]]], depth);
@@ -72,7 +73,7 @@ function recordJson(vm, root, pretty, invoke, at, asValue = false) {
             const entries = [];
             for (const {name, type} of fields) {
                 const item = value.fields.get(name);
-                if (sparse && type.name === "option" && item === none) continue;
+                if (sparse && type.name === "option" && item.tag === "none") continue;
                 entries.push([name, item]);
             }
             return object(entries, depth);

@@ -452,6 +452,7 @@ extra = [
     ("sdl-streams", (ROOT / "tests/sdl_streams.rv").read_text()),
     ("sdl-clock", (ROOT / "tests/sdl_time.rv").read_text()),
     ("indexed-writes", (ROOT / "tests/index_writes.rv").read_text()),
+    ("empty-payloads", (ROOT / "tests/empty_payloads.rv").read_text()),
     ("pattern-order", (ROOT / "tests/lantern_pattern.rv").read_text()),
     ("signature-calls", (ROOT / "tests/signature_calls.rv").read_text()),
     ("conditional-values", r"""

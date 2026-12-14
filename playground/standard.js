@@ -359,20 +359,30 @@ function standard(vm) {
     def("none", "", () => none);
     def("ok", "*", v => ok(v));
     def("err", "*", v => err(v));
-    def("bool_then_some", "bool *", (test, value) => test ? some(value) : none);
+    function discarded(value, at) {
+        // Retain the type of the discarded item without retaining its contents.
+        if (!vm.typeHints) return none;
+        const known = vm.typeHints.get(value);
+        if (known) return vm.emptyOption(at, known);
+        const payload = typeVariable();
+        typeCheck(vm, value, payload, at);
+        return vm.emptyOption(at, payload);
+    }
+    def("bool_then_some", "bool *", (test, value, at) => test ? some(value) : discarded(value, at));
     def("is_some", "option", v => v.tag === "some");
     def("is_none", "option", v => v.tag === "none");
     def("is_ok", "result", v => v.tag === "ok");
     def("is_err", "result", v => v.tag === "err");
     def("option_unwrap_or", "option *", (v, fallback) => v.tag === "some" ? v.items[0] : fallback);
     def("option_ok_or", "option *", (v, message) => v.tag === "some" ? ok(v.items[0]) : err(message));
-    def("option.map", "option fn1", (v, transform) => v.tag === "some" ? some(transform(v.items[0])) : none);
+    def("option.map", "option fn1", (v, transform, at) =>
+        v.tag === "some" ? some(transform(v.items[0])) : vm.emptyOption(at, transform.resultType));
     def("option.and_then", "option fn1", (v, next, at) =>
-        v.tag === "some" ? requireType(next(v.items[0]), "option", at) : none);
+        v.tag === "some" ? requireType(next(v.items[0]), "option", at) : vm.emptyOption(at, next.resultType?.args[0]));
     def("option.filter", "option fn1", (v, keep, at) =>
-        v.tag === "some" && requireType(keep(v.items[0]), "bool", at) ? v : none);
-    def("option.zip_with", "option option fn2", (a, b, combine) =>
-        a.tag === "some" && b.tag === "some" ? some(combine(a.items[0], b.items[0])) : none);
+        v.tag === "none" || requireType(keep(v.items[0]), "bool", at) ? v : discarded(v.items[0], at));
+    def("option.zip_with", "option option fn2", (a, b, combine, at) =>
+        a.tag === "some" && b.tag === "some" ? some(combine(a.items[0], b.items[0])) : vm.emptyOption(at, combine.resultType));
     def("option.is_some_and", "option fn1", (v, test, at) =>
         v.tag === "some" && requireType(test(v.items[0]), "bool", at));
     def("option.is_none_or", "option fn1", (v, test, at) =>
@@ -381,18 +391,32 @@ function standard(vm) {
         v.tag === "none" ? requireType(fallback(), "option", at) : v);
     def("option.unwrap_or_else", "option fn0", (v, fallback) => v.tag === "some" ? v.items[0] : fallback());
     def("option.ok_or_else", "option fn0", (v, failure) => v.tag === "some" ? ok(v.items[0]) : err(failure()));
-    def("option.flatten", "option", (v, at) => v.tag === "some" ? requireType(v.items[0], "option", at) : none);
+    def("option.flatten", "option", (v, at) => v.tag === "some"
+        ? requireType(v.items[0], "option", at) : vm.emptyOption(at, vm.argumentType(v)?.args[0]));
     def("option.transpose", "option", (v, at) => {
-        if (v.tag === "none") return ok(none);
+        if (v.tag === "none") return ok(vm.emptyOption(at, vm.argumentType(v)?.args[0]));
         const r = requireType(v.items[0], "result", at);
-        return r.tag === "ok" ? ok(some(r.items[0])) : r;
+        return r.tag === "ok" ? ok(some(r.items[0])) : err(r.items[0]);
     });
-    def("result.map", "result fn1", (v, transform) => v.tag === "ok" ? ok(transform(v.items[0])) : v);
-    def("result.map_err", "result fn1", (v, transform) => v.tag === "err" ? err(transform(v.items[0])) : v);
+    // A skipped callback can still change the type of the absent branch.
+    // Rewrap the payload so the input keeps its original type.
+    function skipped(v, output, chained = false) {
+        const copy = v.tag === "err" ? err(v.items[0]) : ok(v.items[0]);
+        if (vm.typeHints && output) {
+            const args = v.tag === "err" ? [output, vm.argumentType(v, 1) || typeVariable()] :
+                [vm.argumentType(v) || typeVariable(), output];
+            vm.typeHints.set(copy, chained ? output : {name: "result", args});
+        }
+        return copy;
+    }
+    def("result.map", "result fn1", (v, transform) =>
+        v.tag === "ok" ? ok(transform(v.items[0])) : skipped(v, transform.resultType));
+    def("result.map_err", "result fn1", (v, transform) =>
+        v.tag === "err" ? err(transform(v.items[0])) : skipped(v, transform.resultType));
     def("result.and_then", "result fn1", (v, next, at) =>
-        v.tag === "ok" ? requireType(next(v.items[0]), "result", at) : v);
+        v.tag === "ok" ? requireType(next(v.items[0]), "result", at) : skipped(v, next.resultType, true));
     def("result.or_else", "result fn1", (v, recover, at) =>
-        v.tag === "err" ? requireType(recover(v.items[0]), "result", at) : v);
+        v.tag === "err" ? requireType(recover(v.items[0]), "result", at) : skipped(v, recover.resultType, true));
     def("result.unwrap_or_else", "result fn1", (v, recover) => v.tag === "err" ? recover(v.items[0]) : v.items[0]);
     def("result.is_ok_and", "result fn1", (v, test, at) =>
         v.tag === "ok" && requireType(test(v.items[0]), "bool", at));
@@ -400,20 +424,25 @@ function standard(vm) {
         v.tag === "err" && requireType(test(v.items[0]), "bool", at));
     def("result.ok", "result", v => v.tag === "ok" ? some(v.items[0]) : none);
     def("result.err", "result", v => v.tag === "err" ? some(v.items[0]) : none);
-    def("result.flatten", "result", (v, at) => v.tag === "ok" ? requireType(v.items[0], "result", at) : v);
+    def("result.flatten", "result", (v, at) => v.tag === "ok" ? requireType(v.items[0], "result", at) : err(v.items[0]));
     def("result.transpose", "result", (v, at) => {
-        if (v.tag === "err") return some(v);
+        if (v.tag === "err") return some(err(v.items[0]));
         const o = requireType(v.items[0], "option", at);
-        return o.tag === "some" ? some(ok(o.items[0])) : none;
+        if (o.tag === "some") return some(ok(o.items[0]));
+        const item = vm.argumentType(o), error = vm.argumentType(v, 1);
+        return vm.emptyOption(at, item && {name: "result", args: error ? [item, error] : [item]});
     });
     def("list_len", "list", items => BigInt(items.length));
-    def("list_first", "list", items => opt(items[0]));
-    def("list_last", "list", items => opt(items.at(-1)));
+    function listItem(items, value, at) {
+        return value === undefined ? vm.emptyOption(at, vm.argumentType(items)) : some(value);
+    }
+    def("list_first", "list", (items, at) => listItem(items, items[0], at));
+    def("list_last", "list", (items, at) => listItem(items, items.at(-1), at));
     def("list_is_sorted", "list", (items, at) => {
         checkOrdered(vm, items, at);
         return items.every((item, i) => !i || compare(vm, items[i - 1], item, at) <= 0);
     });
-    def("list_get", "list int", (items, index) => opt(indexOfSequence(items, index)));
+    def("list_get", "list int", (items, index, at) => listItem(items, indexOfSequence(items, index), at));
     def("list_contains", "list *", (items, value, at) => items.some(item => equal(vm, item, value, at)));
     for (const [name, type] of [["list_get_range", "list"], ["text.get_range", "text"], ["bytes.get_range", "bytes"]]) {
         def(name, type + " int option bool", (seq, start, end, inclusive, at) => {
@@ -425,7 +454,7 @@ function standard(vm) {
     def("map_len", "map", entries => BigInt(entries.size));
     def("map_get", "map *", (table, key, at) => {
         const {index, found} = table.locate(vm, key, at);
-        return found ? some(table.entries[index][1]) : none;
+        return found ? some(table.entries[index][1]) : vm.emptyOption(at, vm.argumentType(table, 1));
     });
     def("map_contains", "map *", (table, key, at) => table.locate(vm, key, at).found);
     def("map_first_key", "map", table => table.size ? some(table.entries[0][0]) : none);
@@ -436,7 +465,7 @@ function standard(vm) {
     def("map_iter_values", "map", entries => new MapView(entries, false));
     def("map_get_before", "map *", (table, end, at) => {
         const {index} = table.locate(vm, end, at);
-        return index ? some(table.entries[index - 1][1]) : none;
+        return index ? some(table.entries[index - 1][1]) : vm.emptyOption(at, vm.argumentType(table, 1));
     });
     def("set_from", "list", (items, at) => {
         for (const value of items) checkOrdered(vm, value, at);

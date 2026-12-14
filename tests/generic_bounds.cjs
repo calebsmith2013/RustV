@@ -33,6 +33,50 @@ fn main() {
 }`);
 assert.ok(!snapshots.error, snapshots.error);
 assert.equal(snapshots.stdout, "ok\n");
+const empty = run(fs.readFileSync(path.join(__dirname, "empty_payloads.rv"), "utf8"));
+assert.ok(!empty.error, empty.error);
+assert.equal(empty.stdout, 'vacant\nno ticket\nempty\n{"number":null}\n{}\n');
+
+// Unlike a literal presence check, these operations require equality on
+// Reading even when no Reading was created. Do not run a skipped callback.
+const declarations = `use std option;
+use std result;
+struct Reading(text label);
+struct Shelf<T>(option<T> slot);
+fn blank() -> option<Reading> { none() }
+fn require_eq<T: eq>(T item) -> bool { true }
+fn make(int item) -> Reading { print("unexpected callback"); Reading("hi") }
+fn missing() -> result<int> { err("missing") }
+fn converted() -> result<Reading> { let number = missing()?; ok(make(number)) }
+fn vacant() -> option<Reading> { let number: option<int> = none(); some(make(number?)) }
+`;
+for (const body of [
+    "let same = blank() == blank();",
+    "let a = blank(); let alias = a; let same = alias == alias;",
+    "let a: Shelf<Reading> = Shelf(none()); let same = a.slot == a.slot;",
+    "let a: option<option<Reading>> = some(none()); let same = a == a;",
+    "let a: list<option<Reading>> = [none()]; let same = a[0] == a[0];",
+    "let a = list<Reading>(); let same = list_first(a) == list_get(a, 0);",
+    "let mut a = list<Reading>(); let same = list_last(a) == list_pop(a);",
+    "let mut a = map<int,Reading>(); let same = map_get(a, 2) == map_take(a, 2);",
+    'let mut a = map<int,Reading>(); let old = map_set(a, 2, Reading("A")); let same = old == old;',
+    "let a = list<Reading>(); let same = a == a;",
+    "let a: option<option<Reading>> = none(); let b = option.flatten(a); let same = b == b;",
+    "let a = option.filter(blank(), |x| false); let same = a == a;",
+    "let a: option<int> = none(); let b = option.map(a, make); let same = b == b;",
+    "let a = result.map(missing(), make); let same = a == a;",
+    "let same = converted() == converted();",
+    "let same = vacant() == vacant();",
+    "let a: option<result<Reading>> = none(); if let ok(v) = option.transpose(a) { let same = v == v; }",
+    "let a: result<option<Reading>> = ok(none()); let b = result.transpose(a); let same = b == b;",
+    'let a = result.map(missing(), |n| Reading("hi")); let same = a == a;',
+    'let a = bool_then_some(false, Reading("hi")); let same = a == a;',
+    "let same = require_eq(blank());",
+]) {
+    const output = run(declarations + "fn main() { " + body + " }");
+    assert.match(output.error || "", /Reading needs an eq or copy/, body);
+    assert.doesNotMatch(output.stdout || "", /unexpected callback/, body);
+}
 for (const [source, expected] of [
     [readings + 'fn main() { let a = some(Reading("x")); let same = a == a; }', /Reading needs an eq or copy/],
     [readings + 'fn main() { let a: option<Reading> = none(); let same = a == a; }', /Reading needs an eq or copy/],

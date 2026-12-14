@@ -1169,10 +1169,15 @@ fn main() {
 Reserved for Mira
 ```
 
-To compare two reservations, use `eq struct Guest(text name);` and
-compare the two options with `==`. The playground checks the values
-and types it can see at runtime. Use `rustv check` to check all paths,
-including generic functions that the program never calls.
+To compare two reservations with `first == second`, declare
+`eq struct Guest(text name);`. RustV needs to know how to compare
+guests even when both seats happen to be empty. To check whether
+both seats are free, use `vacant(first) && vacant(second)` instead.
+
+The playground uses the types it can see at runtime, including
+function return types and the element type of an empty list.
+Use `rustv check` to check every path, including callbacks the
+program never calls.
 
 ### Look up a value in a map
 

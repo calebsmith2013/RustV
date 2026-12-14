@@ -20,17 +20,25 @@ The shared parser can borrow a complete variable or field operand.
 Larger expressions must keep their evaluation order and grouping. Two
 empty literals fold to a boolean because there is no type to infer.
 
-The playground parser marks literal comparisons before evaluation.
+The playground parser separates literal checks before evaluation.
 `playground/runtime.js` evaluates the other operand once. For ordinary
-comparisons `playground/values.js` checks record and enum declarations
-against visible values, or binding annotations for two empty options.
-An untyped empty result can still hide a payload at runtime. Keep native
-checks for generic constraints and unexecuted branches.
+equality, `playground/values.js` checks visible values and declared types.
+A per-run weak map keeps the types of empty options, results, lists and
+maps across bindings and function returns. Never attach a payload type to
+the shared `none` sentinel. Check its tag in JSON and sparse records.
+
+In `playground/standard.js`, a skipped callback can change the type of
+a result. Use available declarations or direct constructors without
+invoking the callback. Rewrap an early return from `?` so the enclosing
+function can supply its own success type. The interpreter cannot infer
+every unexecuted expression. Use `rustv check` for static checks.
 
 Run `make bootstrap-report`, `python3 tests/binary_expressions.py` and
 `python3 tests/synchronous.py` with the native SDK libraries installed.
-After `make docs` run `node tests/generic_bounds.cjs` and try the
-[seat example](../docs/language.md#check-for-an-empty-seat).
+After `make docs`, run `node tests/generic_bounds.cjs` for equality errors,
+`?`, callback isolation and JSON output. `tests/docs.py` also compares
+`tests/empty_payloads.rv` and the [seat example](../docs/language.md#check-for-an-empty-seat)
+with the native compiler.
 
 ## Libraries and targets
 
