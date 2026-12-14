@@ -3,13 +3,13 @@
   "width": 16,
   "height": 12,
   "frames": [
-    {},
-    { "keys": ["Space"] },
-    { "keys": ["Space"], "pad": { "buttons": ["South"] } },
-    { "pad": { "buttons": ["South"] } },
+    { "pad": { "axes": [0.10, -0.10, 0.625, 0, 0, 0.45] } },
+    { "keys": ["Space"], "pad": { "axes": [0.25, 0, 0.625, 0, 0, 0.75] } },
+    { "keys": ["Space"], "pad": { "buttons": ["South"], "axes": [0, 0, 0, 0, 0, 0.4] } },
+    { "pad": { "buttons": ["South"], "axes": [0, 0, 0, 0, 0, 0.25] } },
     {},
     { "leftPressed": true, "leftReleased": true },
-    { "keys": ["Space", "S"], "left": true },
+    { "keys": ["Space", "S"], "left": true, "pad": { "buttons": ["DpadRight"], "axes": [0, 0, 1] } },
     {}
   ]
 }

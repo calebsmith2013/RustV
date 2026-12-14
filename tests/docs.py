@@ -151,6 +151,9 @@ assert manual["apiFields"]["sqlite_store.Receipt"]["last_insert_ids"] == "list<j
 assert api["toml.get_json"]["returns"] == "result<option<text>>"
 assert api["lantern.action"]["types"] == ["lantern.Input", "list<text>"]
 assert api["lantern.action"]["returns"] == "result<lantern.Button>"
+assert manual["apiFields"]["lantern.MoveBindings"]["right"] == "list<text>"
+assert api["lantern.trigger"]["types"] == ["lantern.Input", "text", "bool", "f32", "f32"]
+assert api["lantern.bound_movement"]["returns"] == "result<lantern.Vec2>"
 assert api["lantern.metronome"]["returns"] == "result<lantern.BeatClock>"
 assert api["lantern.advance_beats"]["types"] == ["lantern.BeatClock", "f32"]
 assert api["lantern.change_scene"]["types"] == ["lantern.Scene", "text", "f32"]

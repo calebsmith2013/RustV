@@ -31,6 +31,19 @@ links the examples to game development tasks.
   `tests/docs.py` runs the same RustV cases in the offline playground and
   `tests/installers.py` exercises the installed SDK on each host.
 
+## Input
+
+`native/lantern/controls.rv` implements remapping, movement profiles and
+trigger thresholds in RustV. Keep `move_bindings` in step with `movement` in
+`native/gamepad.rs` and `playground/game.js`. A held digital control wins
+even when opposite inputs cancel. `rebind` replaces one control family.
+Use `trigger` with last frame's `down` value to avoid repeated presses.
+
+Run `tests/controls.rv` with `tests/controls.json` via `tests/launch.py`.
+`tests/controls.cjs` shares the same tape across `tests/docs_worker.cjs`
+and `tests/web_target.cjs`. Sunskip's longer replay also switches controller
+labels and rebinds the jump key before completing all five jumps.
+
 ## Backends
 
 See [architecture](architecture.md) for the engine package boundary and

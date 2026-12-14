@@ -530,6 +530,12 @@ A contact in a recording is held until its final sample. Include held tips in ev
 
 Try [Sunskip](index.html#play/sunskip). Jump when the red cue appears, then press P to change the controller label. Press R and pick a new jump button, or press R again to restore all three defaults. The [example replay](../examples/lantern/sunskip.json) uses Space, a controller, a tap and a new binding to catch five rings.
 
+Changing the jump key in Sunskip keeps the gamepad and touch bindings.
+Use `lantern.rebind(controls, key)?` to do this for your own actions. For
+movement, start with `lantern.move_bindings()` and [adapt the controls](api/lantern.md#adapt-movement-to-a-player).
+The example switches sticks and uses two pressure thresholds so an unsteady
+trigger squeeze still gives one boost.
+
 [Star Ferry](index.html#play/ferry) turns around and sounds its horn on a key press, a controller button or a tap. Give that action a name in your update function and use the same controls to draw the prompt.
 
 ```rust

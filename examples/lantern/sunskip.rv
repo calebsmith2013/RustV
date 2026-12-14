@@ -1,5 +1,5 @@
 // Sunskip. Leap through the rings, change the controller legend with P
-// or press R and choose any new jump button. No external art or audio.
+// or press R and replace one device's jump button. No external art or audio.
 use lantern;
 use std math;
 
@@ -200,11 +200,16 @@ fn draw(lantern.Frame page, Swim s) -> result<unit> {
         let models = ["standard", "ps5", "switchpro"];
         let mut line = "JUMP  ";
         text_append(line, lantern.action_prompt(s.controls, models[s.model])?);
-        lantern.text(page, 16.0, 162.0, 1, line, 0xfff7d4)?;
-        lantern.rect(page, 190.0, 161.0, 1, 9, 0x5a9bad)?;
-        lantern.text(page, 202.0, 162.0, 1, "R BIND", 0xffeb95)?;
-        lantern.rect(page, 253.0, 161.0, 1, 9, 0x5a9bad)?;
-        lantern.text(page, 265.0, 162.0, 1, "P PAD", 0xffeb95)?;
+        if lantern.measure(line, 1)?.x > 168.0 {
+            caption(page, line, 162.0, 1)?;
+            lantern.text(page, 121.0, 13.0, 1, "R BIND  P PAD", 0x183858)?;
+        } else {
+            lantern.text(page, 16.0, 162.0, 1, line, 0xfff7d4)?;
+            lantern.rect(page, 190.0, 161.0, 1, 9, 0x5a9bad)?;
+            lantern.text(page, 202.0, 162.0, 1, "R BIND", 0xffeb95)?;
+            lantern.rect(page, 253.0, 161.0, 1, 9, 0x5a9bad)?;
+            lantern.text(page, 265.0, 162.0, 1, "P PAD", 0xffeb95)?;
+        }
     }
     if s.score == 5 {
         lantern.rounded_rect(page, 76.0, 44.0, 168, 47, 12, 0x183858)?;
@@ -228,7 +233,7 @@ fn update(lantern.Frame page, lantern.Input event, Swim s) -> result<option<Swim
             if key == "R" {
                 next.controls = defaults();
             } else if key != "P" {
-                next.controls = [key];
+                next.controls = lantern.rebind(s.controls, key)?;
             }
             next.listening = false;
         }

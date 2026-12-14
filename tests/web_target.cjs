@@ -261,18 +261,7 @@ assert.deepEqual(pickups, [[13, 1], [42, 1], [72, 1], [102, 1], [131, 1]]);
 assert.equal(car.stdout, "All five aboard!\n");
 assert.equal(car.status, 0);
 const pad = {pad: {buttons: [true], axes: [-0.75, 0, 0, 0, 0, 0]}};
-const actionsFile = path.join(__dirname, "controls.json");
-const actions = open("actions", {replay: fs.readFileSync(actionsFile, "utf8")});
-let action = actions.first;
-assert.equal(action.game.replay, 8);
-for (let tick = 0; tick < 8; tick++) {
-    if (tick) action = actions.step();
-    assert.ok(!action.error, action.error);
-    save("actions", tick, action, actionsFile);
-}
-assert.equal(action.status, 0);
-assert.equal(action.stdout, "Space / Cross / Tap\nstart\nforward\nSpace\nforward\nSouth\n" +
-    "forward\nend\nstart\nend\nTap\nstart\nS\nend\n");
+require("./controls.cjs")(options => open("actions", options), save);
 record("glow", [right, right, right, {}, pad, {left: true, x: 44, y: 10}, {x: 44, y: 10}]);
 record("kingfisher", [{pressed: ["Space"]}, {leftPressed: true, leftReleased: true}, pad, {}]);
 require("./aurora.cjs")(open("aurora", {args: ["--silent"]}));

@@ -48,6 +48,10 @@ function compare(name, file, steps, assets = [], options = {}) {
 compare("music", "lantern_music.rv", [{}, {}, {}]);
 const tea = fs.readFileSync(path.join(__dirname, "../docs/tutorials/tea.json"), "utf8");
 assert.equal(compare("tea", "../docs/tutorials/tea.rv", playbackSteps(tea), [], {replay: tea}).total, 105840);
+const jumps = fs.readFileSync(path.join(__dirname, "../examples/lantern/sunskip.json"), "utf8");
+const rings = compare("sunskip", "../examples/lantern/sunskip.rv", playbackSteps(jumps), [], {replay: jumps});
+assert.equal(rings.stdout, "High five!\n");
+assert.equal(rings.total, 198450);
 const loopLab = fs.readFileSync(path.join(__dirname, "../docs/tutorials/loop_lab.json"), "utf8");
 compare("loop", "../docs/tutorials/loop_lab.rv", playbackSteps(loopLab), [], {replay: loopLab});
 compare("stars", "../docs/tutorials/stars.rv", [{}, {dt: 0.035}, {x: 18, y: 5, left: true}, {}]);

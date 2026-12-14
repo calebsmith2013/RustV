@@ -4,7 +4,56 @@ use lantern;
 struct Button(int value);
 fn action() -> Button { return Button(4); }
 
-fn update(lantern.Frame page, lantern.Input event, int tick) -> result<option<int>> {
+fn check_bindings(lantern.Input event, bool was_down) -> result<bool> {
+    let tick = event.frame;
+    let standard = lantern.move_bindings();
+    let motion = lantern.bound_movement(event, standard)?;
+    if motion != lantern.movement(event) { return err("default movement"); }
+    let empty = list<text>();
+    let other = lantern.MoveBindings(["Space"], ["S"], empty, empty, "right", 0.25);
+    let alternative = lantern.bound_movement(event, other)?;
+    let analog = lantern.trigger(event, "RightTrigger", was_down, 0.75, 0.25)?;
+    if analog.down != (tick == 1 || tick == 2) ||
+       analog.pressed != (tick == 1) || analog.released != (tick == 3) {
+        return err("trigger thresholds");
+    }
+    let zero = lantern.Vec2(0.0, 0.0);
+    if tick == 0 {
+        if motion != zero || alternative != lantern.Vec2(0.5, 0.0) { return err("choose stick"); }
+        let disabled = lantern.MoveBindings::{stick: "off", ..other};
+        if lantern.bound_movement(event, disabled)? != zero { return err("disabled stick"); }
+        let keys = ["A", "South", "B", "Tap"];
+        let rebound = lantern.rebind(keys, "Space")?;
+        if keys != ["A", "South", "B", "Tap"] || rebound != ["Space", "South", "Tap"] ||
+           lantern.rebind(rebound, "North")? != ["Space", "North", "Tap"] ||
+           lantern.rebind(rebound, "MouseRight")? != ["Space", "South", "MouseRight"] ||
+           lantern.rebind(["Tap"], "A")? != ["Tap", "A"] || lantern.rebind(empty, "A")? != ["A"] {
+            return err("rebind one device");
+        }
+        if let ok(value) = lantern.rebind(["DpadOops"], "A") { return err("bad binding"); }
+        if let ok(value) = lantern.rebind(keys, "DpadOops") { return err("bad replacement"); }
+        let bad_stick = lantern.MoveBindings::{stick: "unknown", ..other};
+        let bad_zone = lantern.MoveBindings::{dead_zone: 1.0, ..other};
+        let bad_key = lantern.MoveBindings::{up: ["DpadOops"], ..other};
+        for invalid in [bad_stick, bad_zone, bad_key] {
+            if let ok(value) = lantern.bound_movement(event, invalid) { return err("bad bindings"); }
+        }
+        if let ok(value) = lantern.trigger(event, "LeftX", false, 0.5, 0.2) { return err("bad trigger"); }
+        if let ok(value) = lantern.trigger(event, "LeftTrigger", false, 0.5, 0.5) { return err("thresholds"); }
+        if lantern.trigger(event, "LeftTrigger", true, 1.0, 0.0)?.down { return err("release at zero"); }
+    } else if tick == 1 {
+        if motion.x <= 0.0 || alternative != lantern.Vec2(-1.0, 0.0) { return err("keyboard priority"); }
+    } else if tick == 6 {
+        if motion.x < 0.707 || motion.x > 0.708 || motion.x != motion.y || alternative != zero {
+            return err("diagonal or opposing controls");
+        }
+    }
+    return ok(analog.down);
+}
+
+fn update(lantern.Frame page, lantern.Input event, bool was_down) -> result<option<bool>> {
+    let held = check_bindings(event, was_down)?;
+    let tick = event.frame;
     if action().value != 4 { return err("user namespace"); }
     let keys = ["Space", "South", "Tap"];
     let boost = lantern.action(event, keys)?;
@@ -20,10 +69,10 @@ fn update(lantern.Frame page, lantern.Input event, int tick) -> result<option<in
     if lantern.axis(brake, boost) > 0.0 { print("forward"); }
     if let some(name) = lantern.first_pressed(event) { print(name); }
     lantern.rect(page, 1.0, 1.0, tick + 1, 6, if boost.down { 0xffddbb } else { 0x838fc4 })?;
-    return ok(some(tick + 1));
+    return ok(some(held));
 }
 
 fn main() -> result<unit> {
     let window = lantern.window("Test controls", 16, 12);
-    return lantern.run(window, 0, update);
+    return lantern.run(window, false, update);
 }

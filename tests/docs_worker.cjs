@@ -1058,7 +1058,7 @@ function testLivePrograms() {
 }
 testLivePrograms();
 
-for (const name of ["contacts", "focus"]) {
+for (const name of ["contacts", "controls", "focus"]) {
     require("./" + name + ".cjs")(options => {
         const session = createRunner();
         const source = fs.readFileSync(path.join(__dirname, name + ".rv"), "utf8");

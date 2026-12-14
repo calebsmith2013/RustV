@@ -55,3 +55,65 @@ fn action_prompt(list<text> controls, text model) -> result<text> {
     }
     return ok(prompt);
 }
+
+// Replace the controls for one family where the first used to be.
+// A player changing the jump key should still be able to tap to jump.
+fn rebind(list<text> controls, text replacement) -> result<list<text>> {
+    let family = lantern.control_kind(replacement)?;
+    let mut changed = list<text>();
+    let mut inserted = false;
+    for name in controls {
+        if lantern.control_kind(name)? != family {
+            push(changed, name);
+        } else if !inserted {
+            push(changed, replacement);
+            inserted = true;
+        }
+    }
+    if !inserted { push(changed, replacement); }
+    return ok(changed);
+}
+
+struct MoveBindings(list<text> left, list<text> right, list<text> up, list<text> down,
+                    text stick, f32 dead_zone);
+
+fn move_bindings() -> MoveBindings {
+    return MoveBindings(["Left", "A", "DpadLeft"], ["Right", "D", "DpadRight"],
+                        ["Up", "W", "DpadUp"], ["Down", "S", "DpadDown"], "left", 0.18);
+}
+
+// Pressing opposite directions deliberately cancels movement, including
+// a tilted stick. Empty directions are useful for one-axis games.
+fn bound_movement(lantern.Input event, MoveBindings bindings) -> result<lantern.Vec2> {
+    if bindings.stick != "left" && bindings.stick != "right" && bindings.stick != "off" {
+        return err("movement stick must be left, right or off");
+    }
+    if !(bindings.dead_zone >= 0.0 && bindings.dead_zone <= 0.95) {
+        return err("movement dead zone must be between 0 and 0.95");
+    }
+    let idle = Button(false, false, false);
+    let left = if list_len(bindings.left) == 0 { idle } else { action(event, bindings.left)? };
+    let right = if list_len(bindings.right) == 0 { idle } else { action(event, bindings.right)? };
+    let up = if list_len(bindings.up) == 0 { idle } else { action(event, bindings.up)? };
+    let down = if list_len(bindings.down) == 0 { idle } else { action(event, bindings.down)? };
+    if left.down || right.down || up.down || down.down {
+        return ok(lantern.normalize(lantern.Vec2(axis(left, right), axis(up, down))));
+    }
+    if bindings.stick == "right" { return ok(lantern.right_stick(event, bindings.dead_zone)); }
+    if bindings.stick == "left" { return ok(lantern.left_stick(event, bindings.dead_zone)); }
+    return ok(lantern.Vec2(0.0, 0.0));
+}
+
+// Use distinct press and release thresholds so small changes near one
+// threshold cannot trigger a second press.
+fn trigger(lantern.Input event, text name, bool was_down, f32 press_at, f32 release_at) -> result<Button> {
+    if name != "LeftTrigger" && name != "RightTrigger" {
+        return err("expected LeftTrigger or RightTrigger");
+    }
+    if !(0.0 <= release_at && release_at < press_at && press_at <= 1.0) {
+        return err("trigger thresholds need 0 <= release < press <= 1");
+    }
+    let value = lantern.gamepad_axis(event, name);
+    let held = if was_down { value > release_at } else { value >= press_at };
+    return ok(Button(held, held && !was_down, !held && was_down));
+}

@@ -2067,6 +2067,78 @@ Identify a control as `"key"`, `"pad"` or `"pointer"`. A misspelling returns an 
 
 Return the name of a newly pressed key, controller button or pointer button, or `none()`. Keys take precedence when multiple devices activate in one tick.
 
+## Adapt movement to a player
+
+Steer with J and L, the up and down keys, the D-pad or the **right** stick.
+Squeeze the right trigger to speed up. Try changing `"right"` to `"off"` to
+use only the buttons. The first two calls to `rebind` replace the keyboard
+controls and keep the D-pad.
+
+```rustv playground
+use lantern;
+
+struct Pilot(lantern.MoveBindings controls, f32 x, f32 y, bool boosting);
+
+fn steer(lantern.Frame page, lantern.Input event, Pilot p) -> result<option<Pilot>> {
+    if lantern.pressed(event, "Escape") { return ok(none()); }
+    let direction = lantern.bound_movement(event, p.controls)?;
+    let boost = lantern.trigger(event, "RightTrigger", p.boosting, 0.7, 0.3)?;
+    let speed = if boost.down { 130.0 } else { 65.0 };
+    let x = clamp(p.x + direction.x * speed * event.dt, 8.0, 184.0);
+    let y = clamp(p.y + direction.y * speed * event.dt, 8.0, 100.0);
+    lantern.clear(page, 0x173246);
+    lantern.circle(page, x, y, 7.0, if boost.down { 0xffcd72 } else { 0x94ede4 })?;
+    return ok(some(Pilot(p.controls, x, y, boost.down)));
+}
+
+fn main() -> result<unit> {
+    let keys = lantern.move_bindings();
+    let left = lantern.rebind(keys.left, "J")?;
+    let right = lantern.rebind(keys.right, "L")?;
+    let pad = lantern.MoveBindings(left, right, keys.up, keys.down, "right", 0.2);
+    print(lantern.action_prompt(pad.left, "standard")?);
+    let pilot = Pilot(pad, 96.0, 54.0, false);
+    return lantern.run(lantern.window("Glide", 192, 108), pilot, steer);
+}
+```
+
+```text
+J / DpadLeft
+```
+
+### `lantern.rebind`
+
+Return a new control list. Replace all entries of the new control's family
+(keyboard, pointer or gamepad) at the first matching position. If none match,
+append the control. The other families keep their order. All old and new names
+must be valid. Combine this with `first_pressed` on a settings screen.
+
+### `lantern.move_bindings`
+
+Start with the defaults used by `movement`. They include the arrow keys,
+WASD, D-pad and left stick with a radial dead zone of 0.18.
+
+### `lantern.MoveBindings`
+
+Choose the [four direction lists](../api-types.md#lanternmovebindings), stick
+and dead zone. Set the stick to `"left"`, `"right"` or `"off"`. The radius
+must be in 0 through 0.95. An empty list disables digital input for one
+direction. The stick still controls both axes.
+
+### `lantern.bound_movement`
+
+Read a direction with the selected bindings. A held direction takes priority
+over either stick. Opposing buttons cancel and diagonals have unit length.
+Invalid controls, stick names or radii return an error.
+
+### `lantern.trigger`
+
+Treat `"LeftTrigger"` or `"RightTrigger"` as a button with two thresholds.
+Pass last frame’s `down` flag. Pressure at or above the press threshold
+activates the button. Pressure at or below the release threshold releases it.
+This keeps a slightly uneven squeeze from causing extra presses. Use
+`0 <= release_at < press_at <= 1`.
+
 ## Steer a marker in a window
 
 Focus the canvas and use the arrow keys, WASD or a gamepad. Hold Space to enlarge the marker, release it to restore its size and press Escape to close. A key repeat or release turns the marker white for one frame. Movement uses the elapsed seconds in `event.dt` to keep speed independent of frame rate.

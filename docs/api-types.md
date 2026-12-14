@@ -1239,6 +1239,14 @@ the beginning of the visible text.
 
 `text visible` · `int start` · `int caret_x` · `int left` · `int right`
 
+### `lantern.MoveBindings`
+
+[Customize movement](api/lantern.md#adapt-movement-to-a-player) with one
+list of digital controls per direction, an analog stick and a radial dead
+zone. Start with `lantern.move_bindings()` for the standard layout.
+
+`list<text> left` · `list<text> right` · `list<text> up` · `list<text> down` · `text stick` · `f32 dead_zone`
+
 ### `lantern.TextEntry`
 
 One line of text and a caret measured in Unicode scalars. A cursor of zero sits before the first character. Pass the entry to [`lantern.edit_text`](api/lantern.md#edit-a-name) on each update while the field has focus.
