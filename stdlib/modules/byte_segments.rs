@@ -73,7 +73,7 @@ impl RvSequence for Lines {
             .split_inclusive(|&b| b == b'\n')
             .skip(self.skip)
             .take(self.count)
-            .map(|raw| {
+            .map(move |raw| {
                 let line = if self.keep_terminator {
                     raw
                 } else if let Some(body) = raw.strip_suffix(b"\n") {

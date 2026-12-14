@@ -55,6 +55,29 @@ fn text_module() -> String {
         .replace("pub async fn ", "pub fn ")
 }
 
+// Share the SDK byte operations, including lazy iterators. Standalone
+// callers have no package dependencies or relative source files.
+fn bytes_module() -> String {
+    let mut module = include_str!("../stdlib/modules/bytes.rs")
+        .replace("\r\n", "\n")
+        .replace("rustv_std::", "super::super::")
+        .replace("memchr::memmem::", "search::");
+    for (name, source) in [
+        ("runs", include_str!("../stdlib/modules/byte_runs.rs")),
+        ("segments", include_str!("../stdlib/modules/byte_segments.rs")),
+    ] {
+        let nested = source.replace("rustv_std::", "super::super::super::");
+        module = module.replace(
+            &format!("#[path = \"byte_{name}.rs\"]\nmod {name};"),
+            &format!("mod {name} {{\n{nested}\nuse std::convert::TryFrom as _;\n}}"),
+        );
+    }
+    let search = include_str!("byte_search.rs");
+    format!("mod search {{\n{search}\n}}\nuse std::convert::TryFrom as _;\n{module}")
+        .replace("pub async fn ", "pub fn ")
+        .replace(".await", "")
+}
+
 pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Result<String> {
     // RustV's explicit returns, expression precedence and decimal notation
     // survive lowering. Exempt only the generated module from style checks.
@@ -100,8 +123,19 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         }
         code.push_str("\n}\n");
     }
-    if libraries.standard.contains("text") || libraries.standard.contains("editing") || libraries.standard.contains("music") {
-        code.push_str("use super::RvList;\npub mod text {\n");
+    let text = libraries.standard.contains("text")
+        || libraries.standard.contains("editing")
+        || libraries.standard.contains("music");
+    if text || libraries.standard.contains("bytes") {
+        code.push_str("use super::RvList;\n");
+    }
+    if libraries.standard.contains("bytes") {
+        code.push_str("pub mod bytes {\n");
+        code.push_str(&bytes_module());
+        code.push_str("\n}\n");
+    }
+    if text {
+        code.push_str("pub mod text {\n");
         code.push_str(&text_module());
         code.push_str("\nuse std::convert::{TryFrom as _, TryInto as _};\n");
         code.push_str("\n}\n");
