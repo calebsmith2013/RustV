@@ -4,6 +4,7 @@
 
 ### Added
 
+- [Light a scene](docs/api/lantern.md#light-a-night-garden) with up to 64 colored point lights per pass. Lantern supports ambient lighting, additive glow, saturation, vignettes and scanlines in native games and both browser players.
 - [Recolor a sprite](docs/api/lantern.md#recolor-a-sprite-with-a-fragment-shader) with `lantern.shade`. A RustV fragment callback receives the coordinates and original RGBA value of each pixel and returns a new color.
 - [Customize movement and gamepad triggers](docs/api/lantern.md#adapt-movement-to-a-player) in Lantern. Sunskip keeps touch and controller buttons when you change the jump key and adjusts the prompt to fit longer names.
 - [Switch scenes during a fade](docs/api/lantern.md#switch-scenes-during-a-fade) and [slide or bounce through a frame](docs/api/lantern.md#slide-or-bounce-through-a-frame) with Lantern. Movement reports floor support, contact normals and unused time after eight impacts.

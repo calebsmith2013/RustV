@@ -140,7 +140,7 @@ fn main() -> result<int> {
 }
 ''')
     drawings = {"reef": lessons / "signal_reef.rv", "loom": lessons / "loom.rv", "postcard": postcard,
-                "tiles": ROOT / "tests/tiles.rv"}
+                "tiles": ROOT / "tests/tiles.rv", "lighting": ROOT / "tests/lighting.rv"}
     for name, source_file in drawings.items():
         page(name, source_file)
     call("web", postcard, "-o", root / "drawing.wasm")

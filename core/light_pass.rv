@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// CPU lighting shared by desktop games and both browser players. Keep the
+// pixels in ARGB and accumulate just one row of red, green and blue energy.
+use native;
+use std math;
+
+fn valid_frame(native.U32View pixels, int width, int height) -> bool {
+    return width > 0 && width <= 32768 && height > 0 && height <= 32768 &&
+        width * height == native.u32_length(pixels);
+}
+
+fn bounded_channel(int n) -> int {
+    return if n > 255 { 255 } else { n };
+}
+
+// Energy is in 1/1024 steps. Accumulate before rounding and clipping so
+// reordering lights cannot change the output at an overlapping edge.
+fn lit_channel(int value, int energy, bool glow) -> int {
+    if glow { return bounded_channel(value + (energy + 512) / 1024); }
+    return bounded_channel((value * energy + 130560) / 261120);
+}
+
+fn rounded(f32 value) -> int {
+    return math.saturating_int64(math.widen(value) + 0.5f64);
+}
+
+// A light occupies five native words: x, y, radius, RGB and intensity.
+// Validate the entire list before touching the first pixel.
+fn valid_lights(native.View lamps) -> bool {
+    if native.length(lamps) % 20 != 0 || native.length(lamps) > 64 * 20 { return false; }
+    for i in 0..(native.length(lamps) / 20) {
+        let base = i * 20;
+        let radius = native.f32(lamps, base + 8);
+        let intensity = native.f32(lamps, base + 16);
+        if !(math.abs(native.f32(lamps, base)) <= 16384.0 &&
+             math.abs(native.f32(lamps, base + 4)) <= 16384.0 &&
+             radius >= 0.125 && radius <= 16384.0 && intensity >= 0.0 &&
+             intensity <= 4.0 && native.u32(lamps, base + 12) <= 0xffffff) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn limit_column(f32 value, int width) -> int {
+    return math.saturating_int(clamp(value, 0.0, math.from_int(width)));
+}
+
+// Return a work count for the playground budget. Zero indicates bad input.
+export fn illuminate(native.U32Buffer pixels, int width, int height,
+                     int logical_width, int logical_height, native.View lamps,
+                     native.U32Buffer row, int ambient, bool glow) -> int {
+    let input = native.u32_view(pixels);
+    let energy = native.u32_view(row);
+    if !valid_frame(input, width, height) || native.u32_length(energy) < width * 3 ||
+       logical_width == 0 || logical_height == 0 || logical_width > 32768 || logical_height > 32768 ||
+       ambient > 0xffffff || !valid_lights(lamps) { return 0; }
+    let dx = math.from_int(logical_width) / math.from_int(width);
+    let dy = math.from_int(logical_height) / math.from_int(height);
+    let red = (ambient >> 16) * 1024;
+    let green = ((ambient >> 8) & 255) * 1024;
+    let blue = (ambient & 255) * 1024;
+    let count = native.length(lamps) / 20;
+    let mut work = width * height;
+    if count == 0 && ((glow && ambient == 0) || (!glow && ambient == 0xffffff)) {
+        return work;
+    }
+    for y in 0..height {
+        for x in 0..width {
+            native.u32_set(row, 3 * x, red);
+            native.u32_set(row, 3 * x + 1, green);
+            native.u32_set(row, 3 * x + 2, blue);
+        }
+        // Integer coordinates denote pixel centers. A high-density screen
+        // can cover more than one physical pixel per logical unit.
+        let py = (math.from_int(y) + 0.5) * dy - 0.5;
+        for i in 0..count {
+            let base = 20 * i;
+            let radius = native.f32(lamps, base + 8);
+            let vertical = py - native.f32(lamps, base + 4);
+            if math.abs(vertical) >= radius { continue; }
+            let cx = native.f32(lamps, base);
+            let rgb = native.u32(lamps, base + 12);
+            let power = native.f32(lamps, base + 16) * 1024.0;
+            let start = limit_column((cx - radius + 0.5) / dx - 0.5, width);
+            let end = limit_column((cx + radius + 0.5) / dx + 0.5, width);
+            work += end - start;
+            let inverse = 1.0 / (radius * radius);
+            for x in start..end {
+                let horizontal = (math.from_int(x) + 0.5) * dx - 0.5 - cx;
+                let falloff = 1.0 - (horizontal * horizontal + vertical * vertical) * inverse;
+                if falloff <= 0.0 { continue; }
+                let amount = rounded(falloff * falloff * power);
+                let at = x * 3;
+                native.u32_set(row, at, native.u32_get(energy, at) + amount * (rgb >> 16));
+                native.u32_set(row, at + 1, native.u32_get(energy, at + 1) + amount * ((rgb >> 8) & 255));
+                native.u32_set(row, at + 2, native.u32_get(energy, at + 2) + amount * (rgb & 255));
+            }
+        }
+        for x in 0..width {
+            let at = y * width + x;
+            let c = native.u32_get(input, at);
+            let r = lit_channel((c >> 16) & 255, native.u32_get(energy, 3 * x), glow);
+            let g = lit_channel((c >> 8) & 255, native.u32_get(energy, 3 * x + 1), glow);
+            let b = lit_channel(c & 255, native.u32_get(energy, 3 * x + 2), glow);
+            native.u32_set(pixels, at, (c & 0xff000000) | (r << 16) | (g << 8) | b);
+        }
+    }
+    return work;
+}
+
+fn grade_channel(f32 value, f32 gray, f32 saturation, f32 gain) -> int {
+    return rounded(clamp((gray + (value - gray) * saturation) * gain, 0.0, 255.0));
+}
+
+export fn grade(native.U32Buffer pixels, int width, int height, int logical_height,
+                f32 saturation, f32 vignette, f32 scanlines) -> bool {
+    let input = native.u32_view(pixels);
+    if !valid_frame(input, width, height) || logical_height == 0 || logical_height > 32768 ||
+       !(saturation >= 0.0 && saturation <= 2.0 && vignette >= 0.0 && vignette <= 1.0 &&
+         scanlines >= 0.0 && scanlines <= 1.0) { return false; }
+    if saturation == 1.0 && vignette == 0.0 && scanlines == 0.0 { return true; }
+    let half_width = math.from_int(width - 1) * 0.5;
+    let half_height = math.from_int(height - 1) * 0.5;
+    let sx = 1.0 / math.max(0.5, half_width);
+    let sy = 1.0 / math.max(0.5, half_height);
+    for y in 0..height {
+        let dy = (math.from_int(y) - half_height) * sy;
+        let odd = ((y * 2 + 1) * logical_height / (height * 2)) % 2 == 1;
+        let scan = if odd { 1.0 - scanlines } else { 1.0 };
+        for x in 0..width {
+            let at = y * width + x;
+            let c = native.u32_get(input, at);
+            let dx = (math.from_int(x) - half_width) * sx;
+            let distance = (dx * dx + dy * dy) * 0.5;
+            let gain = scan * (1.0 - vignette * distance * distance);
+            let r = math.from_int((c >> 16) & 255);
+            let g = math.from_int((c >> 8) & 255);
+            let b = math.from_int(c & 255);
+            let gray = (54.0 * r + 183.0 * g + 19.0 * b) / 256.0;
+            let red = grade_channel(r, gray, saturation, gain);
+            let green = grade_channel(g, gray, saturation, gain);
+            let blue = grade_channel(b, gray, saturation, gain);
+            native.u32_set(pixels, at, (c & 0xff000000) | (red << 16) | (green << 8) | blue);
+        }
+    }
+    return true;
+}

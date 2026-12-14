@@ -42,6 +42,22 @@ runtime. Grid routing is also available to synchronous hosts.
 Run `build/rustv1 run tests/lantern_pattern.rv` and `tests/docs.py` for
 ordering, alpha, captured images and the browser comparison.
 
+## Lighting
+
+`core/light_pass.rv` compiles with `emit-sync --slices` to `build/light_pass.rs`.
+Both web players and the native window use the same RustV code. The
+`native/light_pass.rs` adapter operates on physical ARGB pixels. Keep logical
+dimensions separate so a light stays centered on high-density windows.
+`native/lighting.rs` builds a table of five native words per light. The
+browser uses the same layout in `playground/sdk.js` and `playground/bridge.rs`,
+where worker RGBA bytes convert to and from ARGB. Validate all inputs before
+drawing or selecting the target frame.
+
+Run `make check-bootstrap` for the three-stage comparison and the independent
+tests in `tests/light_pass.rs`. `tests/lighting.rv` checks full API behavior.
+`tests/docs.py` and `tests/web_target.py` compare the resulting frame with
+a native preview. See [verification](verification.md) for commands.
+
 ## Input
 
 `native/lantern/controls.rv` implements remapping, movement profiles and

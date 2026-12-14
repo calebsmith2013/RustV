@@ -491,6 +491,91 @@ Fit an [editing line](editing.md) to a pixel width. The visible range always con
 
 Use the face, size and layout you just drew. Pass the horizontal distance from the text origin in logical pixels, clamped to zero on the left. The result is the nearest scalar position in the full text. Clicks past the right edge select the end of the visible range. For a Shift-click keep your original anchor and move only the caret.
 
+## Light a night garden
+
+Two hanging lamps light the same garden in different colors. Draw the
+scenery first, then apply `illuminate` to let each flower reflect the
+nearby lights. Add a smaller glow over the glass. Set the final three
+arguments to `grade` to `1.0, 0.0, 0.0` to compare the original colors.
+
+```rustv playground
+use lantern as art;
+use std math;
+
+fn main() -> result<unit> {
+    let page = art.frame(224, 128)?;
+    art.gradient(page, 0.0, 0.0, 224, 128, 0x394765, 0xbbdee6)?;
+    for i in 0..46 {
+        let x = math.from_int((i * 71 + 9) % 224);
+        let y = math.from_int((i * 29 + 8) % 84);
+        art.set(page, x, y, 0xe7ffff)?;
+    }
+    for i in 0..12 {
+        let x = math.from_int(i * 21);
+        art.circle(page, x, 104.0, 26.0 + math.from_int(i % 4) * 4.0, 0x2e7483)?;
+    }
+    art.rect(page, 0.0, 86.0, 224, 42, 0x1d524a)?;
+    for i in 0..48 {
+        let x = 3.0 + math.from_int((i * 83 + 11) % 218);
+        let y = 78.0 + math.from_int((i * i * 13 + i * 7) % 41);
+        art.line(page, x, y, x + 2.0, y + 14.0, 0x76be77)?;
+        art.circle(page, x + 3.0, y + 8.0, 2.0, 0x80c098)?;
+        art.circle(page, x, y, 2.5, if i % 3 == 0 { 0xffbed1 } else { 0xfef5a4 })?;
+        art.set(page, x, y, 0xff9419)?;
+    }
+    let gold = art.Vec2(60.0, 45.0);
+    let mint = art.Vec2(160.0, 61.0);
+    for p in [gold, mint] {
+        art.line(page, p.x, 0.0, p.x, p.y, 0x10263e)?;
+        art.rounded_rect(page, p.x - 11.0, p.y - 12.0, 23, 25, 8, 0xfff8db)?;
+        for band in 0..3 {
+            let y = p.y - 6.0 + 6.0 * math.from_int(band);
+            art.line(page, p.x - 10.0, y, p.x + 10.0, y, 0x936657)?;
+        }
+        art.rect(page, p.x - 7.0, p.y - 15.0, 15, 4, 0x253548)?;
+        art.rect(page, p.x - 7.0, p.y + 11.0, 15, 4, 0x253548)?;
+        art.line(page, p.x, p.y + 15.0, p.x, p.y + 21.0, 0xff9250)?;
+    }
+    let lamps = [art.Light(gold, 78.0, 0xffac57, 1.5),
+                 art.Light(mint, 68.0, 0x52ffda, 1.35)];
+    art.illuminate(page, 0x745795, lamps)?;
+    art.glow(page, [art.Light(gold, 27.0, 0xffbb57, 0.48),
+                    art.Light(mint, 26.0, 0x52f6eb, 0.44)])?;
+    art.grade(page, 1.05, 0.48, 0.08)?;
+    return ok(());
+}
+```
+
+### `lantern.Light`
+
+Describe a [point light](../api-types.md#lanternlight) with a center in
+logical pixels, a radius from 0.125 to 16,384, an RGB color and an
+intensity from 0 to 4. Each coordinate must be within ±16,384. Intensity
+falls smoothly to zero at the radius. Use a list of up to 64 lights per
+pass. The order of the lights does not affect the result.
+
+### `lantern.illuminate`
+
+Multiply each pixel by the sum of the ambient RGB and the lights at its
+position. Use black for darkness outside the lights. White ambient with
+an empty light list preserves the original colors. A black surface stays
+black even under a bright light.
+
+### `lantern.glow`
+
+Add light to the existing colors, including black. Use this for a flame,
+a halo or a trail. Draw multiple lights in one call to scan the frame
+once. Light passes preserve alpha, so start with an opaque background
+to make a glow visible everywhere.
+
+### `lantern.grade`
+
+Set saturation from 0 (grayscale) through 1 (original) to 2 (extra vivid).
+Choose a vignette from 0 to 1 to darken the corners and a scanline strength
+from 0 to 1 to darken alternate logical rows. Apply this before drawing
+text to keep the text crisp. All three operations validate their arguments
+before changing any pixels.
+
 ## Recolor a sprite with a fragment shader
 
 Give a moth a second wing pattern. The callback leaves transparent pixels

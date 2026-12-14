@@ -20,6 +20,8 @@ use std::{
 mod clips;
 mod effects;
 mod gamepad;
+mod light_pass;
+mod lighting;
 mod polygons;
 mod replay;
 mod replay_format;
@@ -33,6 +35,7 @@ pub mod web;
 pub use web::rv_run;
 pub use effects::*;
 pub use gamepad::*;
+pub use lighting::*;
 pub use sprites::*;
 pub use typeface::*;
 pub use widgets::*;

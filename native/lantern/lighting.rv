@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern;
+
+// Center and radius are measured in logical pixels. All lights in a pass
+// share a coordinate system, including in a scaled game window.
+copy struct Light(lantern.Vec2 center, f32 radius, int color, f32 intensity);

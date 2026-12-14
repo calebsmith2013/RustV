@@ -775,6 +775,41 @@ function sdkBindings(vm, def) {
                 new Uint8Array(wasm.memory.buffer, ptr + prefix, count));
             return ok(null);
         });
+    function framePass(frame, lights, mode, ambient, saturation, vignette, scanlines, at) {
+        if (lights.length > 64) return err("expected up to 64 lights");
+        if (ambient > 0xffffffn) return err("expected a 24-bit RGB ambient color");
+        const {wasm} = vm, offset = lights.length * 20, size = offset + frame.data.length;
+        vm.tick(at, lights.length * 16 + Math.ceil(frame.data.length / 64));
+        const ptr = wasm.sdk_request(size);
+        if (!ptr) return err("lighting exceeds playground memory limit");
+        const view = new DataView(wasm.memory.buffer, ptr, offset);
+        for (let i = 0; i < lights.length; ++i) {
+            const fields = lights[i].fields, pos = i * 20;
+            const center = requireType(fields.get("center"), "lantern.Vec2", at).fields;
+            const color = requireType(fields.get("color"), "int", at);
+            if (color > 0xffffffn) return err("expected a 24-bit RGB light color");
+            view.setFloat32(pos, requireType(center.get("x"), "f32", at), true);
+            view.setFloat32(pos + 4, requireType(center.get("y"), "f32", at), true);
+            view.setFloat32(pos + 8, requireType(fields.get("radius"), "f32", at), true);
+            view.setUint32(pos + 12, Number(color), true);
+            view.setFloat32(pos + 16, requireType(fields.get("intensity"), "f32", at), true);
+        }
+        new Uint8Array(wasm.memory.buffer, ptr + offset, frame.data.length).set(frame.data);
+        const result = wasm.frame_pass(frame.width, frame.height, mode, Number(ambient),
+            saturation, vignette, scanlines);
+        if (result < 0) return err(transferError(result));
+        vm.tick(at, Math.ceil(result / 16));
+        // Reacquire the view after the pass in case WebAssembly grew its memory.
+        frame.data.set(new Uint8Array(wasm.memory.buffer, ptr + offset, frame.data.length));
+        return ok(null);
+    }
+    def("lantern.illuminate", "lantern.Frame int list<lantern.Light>",
+        (frame, ambient, lights, at) => framePass(frame, lights, 0, ambient, 1, 0, 0, at));
+    def("lantern.glow", "lantern.Frame list<lantern.Light>",
+        (frame, lights, at) => framePass(frame, lights, 1, 0n, 1, 0, 0, at));
+    def("lantern.grade", "lantern.Frame f32 f32 f32",
+        (frame, saturation, vignette, scanlines, at) =>
+            framePass(frame, [], 2, 0n, saturation, vignette, scanlines, at));
     def("lantern.draw_mesh", "lantern.Frame lantern.Sprite list<sdl.Vertex> list<int>",
         (frame, sprite, vertices, indices, at) => {
             if (vertices.length > 4096 || indices.length > 12288) {

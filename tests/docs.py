@@ -173,6 +173,10 @@ assert api["lantern.pattern"]["types"] == ["int", "int", "fn(int, int) -> int"]
 assert api["lantern.pattern"]["returns"] == "result<image>" and api["lantern.pattern"]["browser"]
 assert api["lantern.shade"]["types"] == ["image", "fn(int, int, int) -> int"]
 assert api["lantern.shade"]["returns"] == "result<image>" and api["lantern.shade"]["browser"]
+assert manual["apiFields"]["lantern.Light"]["center"] == "lantern.Vec2"
+assert api["lantern.illuminate"]["types"] == ["lantern.Frame", "int", "list<lantern.Light>"]
+for effect in ("illuminate", "glow", "grade"):
+    assert api["lantern." + effect]["browser"]
 assert api["lantern.sheet"]["returns"] == "result<list<lantern.Sprite>>"
 assert api["lantern.rotate_sprite"]["returns"] == "result<lantern.Sprite>"
 assert api["lantern.draw_rotated"]["types"] == ["lantern.Frame", "lantern.Sprite", "lantern.Vec2", "f32", "text"]
@@ -707,7 +711,7 @@ fn main() {
 """),
 ]
 cases.extend({"id": label, "source": source} for label, source in extra)
-for name in ["drawing", "shapes", "tiles", "sprites", "labels", "textured_mesh", "tinted", "paths", "burst"]:
+for name in ["drawing", "shapes", "tiles", "sprites", "labels", "textured_mesh", "tinted", "paths", "burst", "lighting"]:
     cases.append({"id": name, "visual": True, "source": (ROOT / f"tests/{name}.rv").read_text()})
 # One process renders every lesson, including the full input recordings.
 # Reserve wall time for every launch as well as each replay. Each program

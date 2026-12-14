@@ -1230,6 +1230,13 @@ All active contacts for one update. The center and movement are in frame pixels.
 
 `int count` · `f32 x` · `f32 y` · `f32 dx` · `f32 dy` · `f32 zoom` · `f32 rotation`
 
+### `lantern.Light`
+
+A radial light for [lighting or glow](api/lantern.md#light-a-night-garden).
+The center and radius are in logical pixels. Color is `0xRRGGBB`.
+
+`lantern.Vec2 center` · `f32 radius` · `int color` · `f32 intensity`
+
 ### `lantern.LineLayout`
 
 The visible part of a single-line field from `lantern.line_layout`. The

@@ -174,7 +174,7 @@ for (let tick = 0; tick < 139; tick++) {
 assert.equal(photo.stdout, "Photo of AMBER\nPhoto of TIDE\nPhoto of PLUM\n");
 assert.equal(photo.status, 0);
 
-for (const name of ["postcard", "loom", "reef", "tiles"]) {
+for (const name of ["postcard", "loom", "reef", "tiles", "lighting"]) {
     const {first, step} = open(name);
     assert.equal(first.still, true);
     assert.equal(first.status, 0);
@@ -182,6 +182,7 @@ for (const name of ["postcard", "loom", "reef", "tiles"]) {
     assert.deepEqual(first.effects, []);
     assert.match(step().error, /stopped/);
     save(name, 0, first);
+    if (name === "lighting") assert.equal(first.stdout, "lighting\n");
     if (name === "postcard") {
         assert.deepEqual(first.file, {name: "out.bin", data: Uint8Array.of(0, 255, 128, 127)});
         assert.equal(first.stdout, "postcard\n");

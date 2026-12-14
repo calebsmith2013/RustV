@@ -10,6 +10,8 @@ use std::sync::Arc;
 mod bridge;
 #[path = "../native/clips.rs"]
 mod clips;
+#[path = "../native/light_pass.rs"]
+mod light_pass;
 mod frontend;
 #[path = "../native/polygons.rs"]
 mod polygons;

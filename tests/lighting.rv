@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std math;
+
+fn checks() -> result<unit> {
+    let page = art.frame(5, 5)?;
+    art.clear(page, 0xffffff);
+    let center = art.Vec2(2.0, 2.0);
+    let red = art.Light(center, 2.0, 0xff0000, 1.0);
+    let empty = list<art.Light>();
+    art.illuminate(page, 0xffffff, empty)?;
+    art.glow(page, empty)?;
+    art.grade(page, 1.0, 0.0, 0.0)?;
+    if art.pixel(page, 0, 1) != some(0xffffffff) { return err("identity lighting"); }
+    art.illuminate(page, 0x002040, [red])?;
+    if art.pixel(page, 2, 2) != some(0xff2040ff) || art.pixel(page, 3, 2) != some(0x8f2040ff) ||
+       art.pixel(page, 4, 2) != some(0x002040ff) { return err("radial illumination"); }
+    let blue = art.Light(center, 2.0, 0x0000ff, 1.0);
+    art.glow(page, [blue, red])?;
+    if art.pixel(page, 2, 2) != some(0xff20ffff) { return err("additive light"); }
+    let before = image_bytes(art.snapshot(page)?);
+    let nan = math.from_bits(0x7fc00000);
+    for invalid in [art.Light(center, 0.0, 0, 0.5), art.Light(center, 12.0, 0xffffffff, 0.5),
+                    art.Light(center, 0.125, 0x100000000, 0.0), art.Light(center, 10.0, 0, nan),
+                    art.Light(art.Vec2(nan, 0.0), 10.0, 0, 1.0), art.Light(center, 1.0, 0, 4.01)] {
+        if let ok(_) = art.glow(page, [blue, invalid]) { return err("invalid light"); }
+    }
+    if let ok(_) = art.illuminate(page, 0x100000000, empty) { return err("invalid ambient"); }
+    if let ok(_) = art.illuminate(page, 0, [red; 65]) { return err("limit"); }
+    if let ok(_) = art.grade(page, nan, 0.0, 0.0) { return err("invalid saturation"); }
+    if let ok(_) = art.grade(page, 1.0, 1.5, 0.0) { return err("invalid vignette"); }
+    if let ok(_) = art.grade(page, 1.0, 0.0, -0.1) { return err("invalid scanlines"); }
+    if before != image_bytes(art.snapshot(page)?) { return err("partial effect"); }
+    art.clear(page, 0xff0000);
+    art.grade(page, 0.0, 1.0, 1.0)?;
+    if art.pixel(page, 2, 2) != some(0x363636ff) || art.pixel(page, 2, 1) != some(0x000000ff) ||
+       art.pixel(page, 0, 0) != some(0x000000ff) { return err("grading"); }
+
+    art.transparent(page);
+    art.stamp(page, art.rgba_sprite(1, 1, hex"0a142880")?, 2.0, 2.0, 1)?;
+    art.illuminate(page, 0, [blue])?;
+    art.glow(page, [red])?;
+    art.grade(page, 1.0, 0.5, 0.3)?;
+    if art.pixel(page, 2, 2) != some(0xff002880) || art.pixel(page, 0, 0) != some(0) {
+        return err("alpha preservation");
+    }
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    checks()?;
+    let page = art.frame(72, 44)?;
+    art.gradient(page, 0.0, 0.0, 72, 44, 0x255e78, 0xc1edfc)?;
+    let warm = art.Light(art.Vec2(14.5, 20.0), 28.0, 0xff9037, 2.5);
+    let cold = art.Light(art.Vec2(45.5, 24.0), 32.5, 0x698cff, 1.6);
+    let stars = art.pattern(5, 5, |x, y| if x == 2 || y == 2 { 0xffebbfff } else { 0 })?;
+    let cut = art.shade(stars, |x, y, rgba| if (x + y) % 2 == 0 { rgba } else { rgba & 0xffffff80 })?;
+    art.stamp(page, art.sprite(cut), 8.0, 16.0, 2)?;
+    art.illuminate(page, 0x102040, [warm, cold])?;
+    let first = image_bytes(art.snapshot(page)?);
+    let other = art.frame(72, 44)?;
+    art.gradient(other, 0.0, 0.0, 72, 44, 0x255e78, 0xc1edfc)?;
+    art.stamp(other, art.sprite(cut), 8.0, 16.0, 2)?;
+    art.illuminate(other, 0x102040, [cold, warm])?;
+    if image_bytes(art.snapshot(other)?) != first { return err("light order"); }
+    art.glow(page, [art.Light(art.Vec2(47.0, 18.0), 9.0, 0xff99bb, 0.7)])?;
+    art.grade(page, 1.1, 0.7, 0.2)?;
+    print("lighting");
+    return ok(());
+}

@@ -49,6 +49,16 @@ The change happens behind the darkest part of the fade. [Try the
 scene clock](api/lantern.md#switch-scenes-during-a-fade) with half-second
 steps, then [trace a frame](playground.md#trace-a-program).
 
+## Light a scene
+
+[Hang two lamps over a garden](api/lantern.md#light-a-night-garden) to
+see the effect of ambient light, reflection and glow. In a game, move a
+light by setting its center to the player's position. Draw the world, apply
+`lantern.illuminate`, then add luminous details with `lantern.glow`. Use
+`lantern.grade` to change saturation, darken corners or add scanlines.
+Draw the score and menus last. These CPU effects share a RustV implementation
+across the native window, playground and compiled web player.
+
 ## Save a drawing as a PNG
 
 [Weave a tile](index.html#play/loom), choose **Download** and save the source as `main.rv`. The Lantern SDK can render it without a window, sound device or game loop.

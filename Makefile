@@ -182,6 +182,10 @@ docs-toolchain:
 
 WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs decimal.rs docopt.rs hash.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs storage.rs toml.rs toml_document.rs uuid.rs) bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_runs.rs byte_segments.rs ip.rs) build/grid.rs
+WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs
+build/light_pass.rs: core/light_pass.rv build/rustv0
+	build/rustv0 emit-sync --slices $< -o $@
+
 build/sound.rs: core/sound.rv core/notes.rv build/rustv0
 	build/rustv0 emit-sync --slices $(filter %.rv,$^) -o $@
 
@@ -248,7 +252,7 @@ build/librustv_sys.rlib: native/sys.rs native/statvfs.c build/toolchain.id
 bootstrap-report: build/rustv2
 	python3 tools/bootstrap_report.py
 
-check-bootstrap: compiler build/rustv2 build/sound.rs build/lantern_api.rs bootstrap-report
+check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/lantern_api.rs bootstrap-report
 	build/rustv2 emit-module $(LANTERN_API) -o build/lantern_api-stage2.rs
 	cmp build/lantern_api.rs build/lantern_api-stage2.rs
 	@set -e; for module in $(GITBOX_STORAGE_MODULES); do \
@@ -298,6 +302,10 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/lantern_api.rs boots
 	cmp build/sdl_slices.rs build/sdl_slices-stage2.rs
 	build/rustv2 emit-sync --slices core/sound.rv core/notes.rv -o build/sound-stage2.rs
 	cmp build/sound.rs build/sound-stage2.rs
+	build/rustv2 emit-sync --slices core/light_pass.rv -o build/light_pass-stage2.rs
+	cmp build/light_pass.rs build/light_pass-stage2.rs
+	rustc --edition=2021 --test tests/light_pass.rs -o build/test-light-pass
+	build/test-light-pass
 	build/rustv2 emit-sync --slices core/checksum.rv -o build/checksum-stage2.rs
 	cmp build/checksum.rs build/checksum-stage2.rs
 	python3 tests/launch.py
@@ -579,7 +587,7 @@ sdk-linux-playground: $(LINUX_SDK_INPUTS) docs
 
 # Selecting an engine is optional. Its pinned manifest controls source packaging.
 .PHONY: compiler-lantern sdk-linux-lantern check-lantern
-compiler-lantern: compiler build/sound.rs build/lantern_api.rs native/clips.rs native/lantern.rs native/contact_stream.rs native/gamepad.rs native/effects.rs native/sprites.rs native/typeface.rs native/widgets.rs native/polygons.rs native/replay.rs native/replay_format.rs tools/build_lantern.py tools/rustv_sdl.py tools/lantern_sdl.cmake stdlib/sdl.lock
+compiler-lantern: compiler build/sound.rs build/light_pass.rs build/lantern_api.rs native/lighting.rs native/light_pass.rs native/clips.rs native/lantern.rs native/contact_stream.rs native/gamepad.rs native/effects.rs native/sprites.rs native/typeface.rs native/widgets.rs native/polygons.rs native/replay.rs native/replay_format.rs tools/build_lantern.py tools/rustv_sdl.py tools/lantern_sdl.cmake stdlib/sdl.lock
 	python3 tools/build_lantern.py "$(LANTERN_ENGINE_DIR)" $(LANTERN_BINDING_TESTS)
 
 check-lantern: LANTERN_BINDING_TESTS := --test

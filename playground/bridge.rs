@@ -303,6 +303,41 @@ fn canvas_size(w: u64, h: u64) -> bool {
     (1..=1024).contains(&w) && (1..=1024).contains(&h) && w * h <= CANVAS_PIXELS as u64
 }
 
+// A compact light table followed by the worker's RGBA bytes. Keep the
+// browser's original surface unchanged unless the entire pass succeeds.
+#[no_mangle]
+pub extern "C" fn frame_pass(
+    w: usize, h: usize, mode: u32, ambient: u32,
+    saturation: f32, vignette: f32, scanlines: f32,
+) -> i32 {
+    use crate::light_pass::Pass;
+    let result = REQUEST.with_borrow_mut(|wire| -> Result<u64, String> {
+        if !canvas_size(w as u64, h as u64) || wire.len() < w * h * 4 {
+            return Err("invalid lighting dimensions".into());
+        }
+        let offset = wire.len() - w * h * 4;
+        let (lamps, rgba) = wire.split_at_mut(offset);
+        let pass = match mode {
+            0 => Pass::Lighting { lamps, ambient: u64::from(ambient), glow: false },
+            1 => Pass::Lighting { lamps, ambient: 0, glow: true },
+            2 if lamps.is_empty() => Pass::Grade { saturation, vignette, scanlines },
+            _ => return Err("invalid lighting pass".into()),
+        };
+        let mut pixels: Vec<_> = rgba.chunks_exact(4)
+            .map(|p| u32::from_be_bytes([p[3], p[0], p[1], p[2]]))
+            .collect();
+        let work = pass.apply(&mut pixels, (w, h), (w, h))?;
+        for (dest, pixel) in rgba.chunks_exact_mut(4).zip(pixels) {
+            dest.copy_from_slice(&pixel.rotate_left(8).to_be_bytes());
+        }
+        Ok(work)
+    });
+    match result {
+        Ok(work) => work as i32,
+        Err(message) => -(write_response(&message) as i32),
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn mesh_request(size: usize) -> *mut u8 {
     // Largest canvas, texture, vertex stream and index stream together.
