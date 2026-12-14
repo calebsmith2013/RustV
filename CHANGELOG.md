@@ -44,6 +44,7 @@
 
 ### Fixed
 
+- Windows creates save files and locks with the current user as owner, including when running as an administrator.
 - Fixed the Windows compiler build after the link cache change. Its cache entries keep the four-byte zero permissions field on both x86-64 and ARM64.
 - ARM64 Linux GNU kits prepared with `--zig` or `--prebuilt-runtime` keep the Cortex-A53 linker workaround when linking shared dependencies and applications.
 - The playground resolves nested generic field types in the module where the record was declared. An application can use a record with the same name as a library type.

@@ -13,6 +13,24 @@ from module_examples import ROOT, STAGES, SUFFIX, examples
 MEMORY = ("RUSTV_LANTERN_PREVIEW_FILE", "RUSTV_LANTERN_RECORD", "RUSTV_LANTERN_REPLAY")
 
 
+def windows_owner(root):
+    # An elevated account can have a default owner different from its SID.
+    # Inspect both the persistent lock and the last atomically replaced file.
+    script = r"""
+$ErrorActionPreference = "Stop"
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+foreach ($file in ".", "app-score-demo.lock", "app-score-demo.json") {
+    $security = Get-Acl -LiteralPath $file
+    $owner = $security.GetOwner([Security.Principal.SecurityIdentifier])
+    if (!$user.Equals($owner) -or !$security.AreAccessRulesProtected) {
+        throw "Wrong owner or inherited permissions on $file"
+    }
+}
+"""
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                   cwd=root, timeout=45, check=True)
+
+
 def exercise(work, stage):
     exe = work / ("saves" + SUFFIX)
     work.mkdir()
@@ -56,6 +74,8 @@ def exercise(work, stage):
         list(pool.map(high, [3, 12, 5, 4, 6, 1, 7, 11, 2, 9, 0, 10, 8]))
     slots = json.loads(target.read_bytes())
     assert slots == {"points": "512", **{f"slot{i}": str(i) for i in range(13)}}, slots
+    if os.name == "nt":
+        windows_owner(root)
     assert run("load") == "512"
     run("remove")
     assert run("load") == "missing"

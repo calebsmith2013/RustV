@@ -30,6 +30,13 @@ The playground parses a bundled library with its own prefix in `playground/worke
 
 Run `python3 tests/storage.py` for the three native stages. `tests/game_storage.cjs` exercises the two workers. `tests/storage_player.cjs` checks both export modes in actual browsers as part of `python3 tests/web_target.py build/lantern-local --browser --compare-playground`.
 
+On Windows, inheriting the directory's permissions alone can leave a file
+owned by the Administrators group. Use `with_attributes` at creation in
+`private_state_windows.rs` for the directory, lock and temporary data file.
+Keep the owner, permissions and reparse checks on existing files. The
+installed SDK tests check the resulting owner and protected DACL on each
+Windows host after concurrent saves.
+
 `stdlib/modules/system.rs` uses fixed desktop helpers and bounded text. `python3 tests/desktop_actions.py` passes invalid input before invoking a desktop helper and tests Linux calls with a temporary PATH. Keep automated tests isolated from the user's clipboard and notifications.
 
 ## Sound and images
