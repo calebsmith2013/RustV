@@ -165,7 +165,10 @@ selection. The builder accepts only workspace packages under
 The package and library must share the same Rust identifier. Cargo resolves
 the selected packages with the standard modules so that exported types
 use the same dependency versions. Applications import them with
-`use sdk NAME;`. No package is selected by default. For example, include
+`use sdk NAME;`. No package is selected by default. Use `--release-packages`
+to select every package marked `release = true` and `portable = true`.
+Combine it with `--package NAME` to add a development package.
+For example, include
 [SQLite](sqlite.md), [host metrics](host-metrics.md) and [loopback HTTP](local-http.md) together.
 
 ```sh

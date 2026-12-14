@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Validate SDK package selection and a synthetic release manifest, without publishing."""
+
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+from docs_api import SDK_PACKAGES
+from docs_guides import GROUPS
+from package_portable_release import inspect_kit, sha256
+from sdk_packages import GUIDES, PORTABLE, RELEASE, WORKSPACE, declarations
+
+
+class PackageList(unittest.TestCase):
+    def test_in_tree(self):
+        self.assertTrue({"host_metrics", "local_http", "sqlite"} <= RELEASE <= PORTABLE)
+        self.assertIn("gitbox_storage", WORKSPACE)
+        self.assertNotIn("gitbox_storage", PORTABLE)
+        self.assertEqual(set(SDK_PACKAGES), set(GUIDES))
+        for name, category in GUIDES.items():
+            self.assertEqual(GROUPS[category].count(name), 1)
+
+    def test_release_requires_an_explicit_portable_declaration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "sample/Cargo.toml"
+            path.parent.mkdir()
+            base = '[package]\nname="sample"\n[package.metadata.rustv]\n'
+            path.write_text(base + 'portable=true\n', encoding="utf-8")
+            self.assertEqual(dict(declarations(root)), {"sample": {"portable": True}})
+            for bad in ('release=true', 'portable="true"', 'guide=""', 'release=42',
+                        'portable=true\n[lib]\nname="other"'):
+                path.write_text(base + bad + "\n", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    dict(declarations(root))
+
+    def test_kit_requires_every_selected_package_and_no_others(self):
+        with tempfile.TemporaryDirectory() as directory:
+            kit = Path(directory)
+            target = "x86_64-unknown-linux-gnu"
+            version = (ROOT / "VERSION").read_text().strip()
+            (kit / "VERSION").write_text(version, encoding="utf-8")
+            for exe in ("rustv0", "rustv1", "rustv", "rustv-import", "toolchain/rust/bin/rustc",
+                        "toolchain/rust/bin/rustdoc", "toolchain/rust/bin/cargo"):
+                (kit / exe).parent.mkdir(exist_ok=True, parents=True)
+                (kit / exe).touch()
+            fixed = ["librustv_std.rlib", "librustv_modules.rlib", "librustv_lantern.rlib",
+                     "librustv_visual_check.rmeta"]
+            (kit / "packages").mkdir()
+
+            def manifest(names):
+                lines = [f"host: {target}", f"target: {target}", "portable"]
+                for name in fixed + [f"packages/lib{p}.rlib" for p in sorted(names)]:
+                    file = kit / name
+                    file.write_bytes(name.encode())
+                    lines.append(f"{sha256(file)}  {name}")
+                (kit / "sdk.version").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            manifest(RELEASE)
+            self.assertEqual(inspect_kit(kit, target), version)
+            for name in RELEASE:
+                manifest(RELEASE - {name})
+                with self.assertRaisesRegex(ValueError, "missing libraries"):
+                    inspect_kit(kit, target)
+            manifest(RELEASE | {"unexpected"})
+            with self.assertRaisesRegex(ValueError, "unexpected"):
+                inspect_kit(kit, target)
+
+
+if __name__ == "__main__":
+    unittest.main()

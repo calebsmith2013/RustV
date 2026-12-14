@@ -2,10 +2,11 @@
 from pathlib import Path
 import re
 from lantern_interface import bindings
+import sdk_packages
 
 ROOT = Path(__file__).resolve().parents[1]
 STDLIB = ROOT / "stdlib/modules"
-SDK_PACKAGES = ("gzip", "host_metrics", "local_http", "sqlite", "sqlite_store")
+SDK_PACKAGES = tuple(sdk_packages.GUIDES)
 
 
 def modules():

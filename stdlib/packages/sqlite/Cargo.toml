@@ -6,6 +6,8 @@ license = "GPL-3.0-only"
 
 [package.metadata.rustv]
 portable = true
+release = true
+guide = "Text and data"
 
 [lib]
 path = "lib.rs"

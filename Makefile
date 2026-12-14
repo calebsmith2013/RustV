@@ -128,8 +128,9 @@ build/sdl_slices.rs: $(SDL_KERNELS) $(SDL_SUPPORT) build/rustv0
 	python3 tools/rustv_sdl.py
 	build/rustv0 emit-sync --slices $(SDL_KERNELS) -o $@
 
-SDK_PACKAGES := build/packages/libgitbox_storage.rlib build/packages/gitbox_storage.sha256 build/packages/libsqlite.rlib build/packages/libsqlite_store.rlib \
-	build/packages/liblocal_http.rlib build/packages/libhost_metrics.rlib build/packages/libgzip.rlib
+SDK_INPUTS += tools/sdk_packages.py
+SDK_PACKAGES := $(patsubst stdlib/packages/%/Cargo.toml,build/packages/lib%.rlib,$(wildcard stdlib/packages/*/Cargo.toml)) \
+	build/packages/gitbox_storage.sha256
 HOST_MANIFEST := build/packages/host-libraries.txt
 HOST_RLIBS = $(addprefix build/stdlib-deps/,$(filter %.rlib,$(file <$(HOST_MANIFEST))))
 GITBOX_STORAGE_MODULES := research binary checkouts
@@ -303,6 +304,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/lantern_api.rs boots
 	python3 tests/test_runner.py
 	python3 tests/sdk_commands.py
 	python3 tests/runtime_inputs.py
+	python3 tests/sdk_package_list.py
 	python3 tests/watch.py
 	python3 tests/records.py
 	python3 tests/diagnostics.py

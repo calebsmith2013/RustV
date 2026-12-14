@@ -5,19 +5,26 @@ import re
 import subprocess
 
 from docs_api import ROOT
+from sdk_packages import GUIDES
 
 DIRECTORY = ROOT / "docs/api"
 TYPE_NAME = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?")
 GROUPS = {
     "Language and tasks": ["core", "collections", "error", "grid", "history", "log", "math", "option", "random", "result",
                            "seq", "task", "test", "time", "tween"],
-    "Text and data": ["bytes", "crypto", "csv", "editing", "encoding", "gzip", "hash", "ids", "json", "parquet",
-                      "regex", "sqlite", "sqlite_store", "stats", "syntax", "text", "toml", "uuid", "xml"],
+    "Text and data": ["bytes", "crypto", "csv", "editing", "encoding", "hash", "ids", "json", "parquet",
+                      "regex", "stats", "syntax", "text", "toml", "uuid", "xml"],
     "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "terminal"],
-    "Network and repositories": ["git", "http", "lfs", "local_http", "net", "url"],
+    "Network and repositories": ["git", "http", "lfs", "net", "url"],
     "Graphics and sound": ["audio", "color", "engine", "geo", "lantern", "music", "pcm", "qr", "raster", "resample", "sdl", "wav"],
-    "System integration": ["desktop", "document", "host_metrics", "native", "service", "vault"],
+    "System integration": ["desktop", "document", "native", "service", "vault"],
 }
+for package, category in GUIDES.items():
+    if category not in GROUPS:
+        raise ValueError(f"{package}: unknown API guide category {category}")
+    GROUPS[category].append(package)
+    GROUPS[category].sort()
+
 BUILD_SECTIONS = {"native": "build-a-native-library", "engine": "compile-an-engine-callback"}
 
 

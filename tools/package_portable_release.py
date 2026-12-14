@@ -11,6 +11,7 @@ import tomllib
 import zipfile
 
 from docs_licenses import LICENSE_NAMES
+import sdk_packages
 import vendor_sdk
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,9 +34,8 @@ def inspect_kit(kit, target):
     if (kit / "VERSION").read_text().strip() != version:
         raise ValueError(f"expected RustV {version}")
     expected = {"librustv_lantern.rlib", "librustv_visual_check.rmeta", "librustv_std.rlib",
-                "librustv_modules.rlib", "packages/libsqlite.rlib", "packages/libsqlite_store.rlib",
-                "packages/liblocal_http.rlib",
-                "packages/libhost_metrics.rlib", "packages/libgzip.rlib"}
+                "librustv_modules.rlib"}
+    expected.update(f"packages/lib{name}.rlib" for name in sdk_packages.RELEASE)
     for line in fields[fields.index("portable") + 1:]:
         digest, name = line.split("  ", 1)
         if name not in expected or sha256(kit / name) != digest:

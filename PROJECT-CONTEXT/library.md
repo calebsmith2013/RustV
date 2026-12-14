@@ -6,6 +6,18 @@
 - Add user-facing calls to `docs/api/<module>.md`. Each second-level heading has a paragraph and a complete RustV example, followed by a third-level heading per call. Mark browser examples `rustv playground` and include deterministic output where possible. Check `docs/standard.md`, `docs/api.md`, `tools/docs_guides.py` and `tools/docs_api.py` when adding a module.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/docs_api.cjs` and `python3 tests/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## SDK package declarations
+
+Place workspace packages under `stdlib/packages/NAME`. Keep the directory,
+Cargo package and library names identical. The [package list](../tools/sdk_packages.py)
+reads each manifest's `[package.metadata.rustv]`. Set `portable = true`
+to allow selection with `--package NAME`. Set `release = true` as well
+to include a package in native archives and their manifest checks. Use
+`guide = "Text and data"` or another category in `tools/docs_guides.py`
+for a public API guide. The full SDK collects all workspace packages.
+Run `python3 tests/sdk_package_list.py` and rebuild the manual after
+changing the declarations. Check the actual binding on all intended targets.
+
 ## Collections
 
 `core/collections.rv` implements deques and priority queues for native, synchronous and browser programs. The front stack is reversed. Rebalance when a requested end is empty. Priority groups use an ordered map with one deque per priority so ties stay in arrival order. Run `python3 tests/queue_values.py` to compare with Python's deque and stable sort and compile a synchronous Rust host. Keep the map key operations in `bootstrap/maps.rs` and `playground/standard.js` in sync.
