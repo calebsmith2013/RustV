@@ -37,6 +37,9 @@ pub(super) struct Document {
     pub namespace: String,
     pub imports: BTreeMap<String, (bool, String)>,
     pub definitions: Vec<Definition>,
+    // Last token of a callback header -> opening pipe. Signature help
+    // skips both the parameter commas and an optional result annotation.
+    pub callback_headers: BTreeMap<usize, usize>,
 }
 
 fn identifier(s: &str) -> bool {
@@ -68,6 +71,7 @@ impl Document {
             namespace,
             imports: BTreeMap::new(),
             definitions: vec![],
+            callback_headers: BTreeMap::new(),
         };
         doc.collect();
         doc
@@ -185,14 +189,16 @@ impl Document {
 
     // Index the names introduced by a destructuring pattern even when the
     // initializer or arm is still being edited. Skip paths, field labels,
-    // constructors, constants and explicit captures (handled at "as").
+    // constructors and constants. In a callback, index captures here too
+    // so their scope ends at the next argument even for expression bodies.
     fn pattern_bindings(&mut self, open: usize, close: usize, end: usize) {
         if close >= self.names.len() { return; }
         for i in open + 1..close {
             let name = self.word(i);
             if !identifier(name)
                 || matches!(name, "true" | "false" | "as")
-                || matches!(self.word(i - 1), "as" | ".")
+                || self.word(i - 1) == "."
+                || self.word(i - 1) == "as" && self.word(open) != "|"
                 || i > 1 && self.word(i - 1) == ":" && self.word(i - 2) == ":"
                 || matches!(self.word(i + 1), "(" | "." | ":")
                 || self.definitions.iter().any(|item| item.kind == 14 && item.name == name)
@@ -201,6 +207,46 @@ impl Document {
             }
             self.binding(i, end, self.text_span(open, close + 1));
         }
+    }
+
+    fn callback(&mut self, open: usize, closing: &[usize]) -> Option<usize> {
+        let count = closing.len();
+        let close = if self.word(open) == "||" {
+            open
+        } else {
+            let mut p = open + 1;
+            while p < count && self.word(p) != "|" {
+                match self.word(p) {
+                    "(" | "{" | "[" => p = closing[p],
+                    ")" | "}" | "]" | ";" => return None,
+                    _ => (),
+                }
+                p += 1;
+            }
+            if p >= count { return None; }
+            p
+        };
+        let mut body = close + 1;
+        if self.word(body) == "-" && self.word(body + 1) == ">" {
+            body = (body + 2..count).find(|&p| matches!(self.word(p), "{" | ";" | "}"))?;
+            if self.word(body) != "{" { return None; }
+        }
+        self.callback_headers.insert(body - 1, open);
+        let mut end = body;
+        let mut types = 0usize;
+        while end < count {
+            match self.word(end) {
+                "(" | "[" | "{" => end = closing[end],
+                "<" if types > 0 || end > 0 && matches!(self.word(end - 1), ":" | "list" | "map" | "set") => types += 1,
+                ">" => types = types.saturating_sub(1),
+                "," if types == 0 => break,
+                ")" | "]" | "}" | ";" => break,
+                _ => (),
+            }
+            end += 1;
+        }
+        self.pattern_bindings(open, close, end);
+        Some(body)
     }
 
     fn collect(&mut self) {
@@ -228,6 +274,12 @@ impl Document {
                     blocks.pop();
                 }
                 "use" if blocks.is_empty() => self.import(i),
+                "|" | "||" if i > 0 && matches!(self.word(i - 1), "(" | ",") => {
+                    if let Some(body) = self.callback(i, &closing) {
+                        i = body;
+                        continue;
+                    }
+                }
                 "as" if !blocks.is_empty() => {
                     self.binding(
                         i + 1,

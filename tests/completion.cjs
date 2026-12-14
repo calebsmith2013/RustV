@@ -33,6 +33,13 @@ assert.equal(lookup(tupleFn + "get(measure, ▏").call.arg, 1);
 assert.equal(apply(tupleFn + "let (ok, m) = get(measure, 1); m.t▏", "m.ticks"),
     tupleFn + "let (ok, m) = get(measure, 1); m.ticks▏");
 assert.equal(lookup("type A = B; type B = A; fn f(A x) { x.▏").matches, undefined);
+const unpack = aliasTypes + "fn visit(fn((int, Meter)) -> int read, int scale) {} fn use_rows(list<Info> rows) { ";
+assert.equal(lookup(unpack + "visit(|(_, m)| m.t▏").matches[0].name, "m.ticks");
+assert.equal(lookup(unpack + "visit(|(_, m)| { m.ticks }, ▏").call.arg, 1);
+assert.equal(lookup(unpack + "visit(|(_, m)| m.ticks, m.t▏").matches, undefined);
+assert.equal(lookup(unpack + "seq.map(rows, |(_, m)| { m.t▏").matches[0].name, "m.ticks");
+assert.equal(lookup(unpack + "seq.fold(rows, 0, |total, (_, m)| total + m.t▏").matches[0].name, "m.ticks");
+assert.equal(lookup(unpack + "seq.map(rows, |(_, Meter::{ticks: val}) as r| r.1.t▏").matches[0].name, "r.1.ticks");
 const calls = "fn combine<T, U>(T a, U b) -> (T, U) { (a, b) } fn main() { ";
 assert.equal(lookup(calls + "combine::<list<(text, int)>, bool>(items, ▏").call.arg, 1);
 assert.equal(lookup(calls + "combine(combine::<int, bool>(1, false), ▏").call.arg, 1);

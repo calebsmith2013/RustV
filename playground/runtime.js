@@ -321,11 +321,14 @@ class Runtime {
                 this.tick(node.at);
                 if (++this.depth > 96) throw new Diagnostic(node.at, "call depth exceeds 96");
                 const inner = new Scope(scope);
-                node.params.forEach((name, i) => inner.bind(name, args[i]));
                 const trace = this.program.prefix ? null : this.trace;
                 trace?.stack.push("callback");
                 let value;
                 try {
+                    node.params.forEach((pattern, i) => {
+                        if (!bindPattern(this, inner, pattern, args[i]))
+                            throw new Diagnostic(pattern.at, "callback argument does not match the parameter pattern");
+                    });
                     if (!node.block) trace?.record(this, node.at, inner, "callback");
                     value = node.block ? this.block(node.body, inner, node) : this.evaluate(inner, node.body);
                 } catch (signal) {

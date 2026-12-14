@@ -8,6 +8,7 @@ const binary = new WebAssembly.Module(fs.readFileSync(path.join(__dirname, "../b
 const run = source => createRunner()({source, binary, args: [], stdin: ""});
 for (const [file, expected] of [
     ["tuples", "red 12 14 ok\na 4\nb 3\nred 4 8\n10 2\n"],
+    ["callback_patterns", "a7 c5 12 2\n"],
     ["pair_operations", "seq.zip_exact needs equal lengths, got 3 and 2\n10 3\nduplicate key at entry 2\nb 2\n"],
     ["tuple_json", '{"pair":["A",18446744073709551615],"units":[[0],[1]]}\n7 a true\n']
 ]) {
@@ -28,6 +29,17 @@ for (const [body, pattern] of [
     const result = run("fn main() { " + body + " }");
     assert.notEqual(result.status, 0, body);
     assert.match(result.error || result.stderr, pattern, body);
+}
+for (const [pattern, problem] of [
+    ["(x, x)", /duplicate binding x/],
+    ["(_, true)", /a callback pattern must always match/],
+    ["some(value)", /a callback pattern must always match/],
+    ["[first, ..]", /a callback pattern must always match/],
+    ["(x, y, z)", /tuple pattern/]
+]) {
+    const result = run("use std seq; fn main() { seq.map([(1, true)], |" + pattern + "| 0); }");
+    assert.notEqual(result.status, 0, pattern);
+    assert.match(result.error || result.stderr, problem, pattern);
 }
 for (const input of ["[1]", "[(1,)]", "[(1, 2, 3)]"]) {
     const result = run("use std seq; fn main() { let pair = seq.unzip(" + input + "); }");

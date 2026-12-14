@@ -194,6 +194,10 @@ fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Str
     let mut i = end;
     while i > 0 {
         i -= 1;
+        if let Some(&open) = doc.callback_headers.get(&i) {
+            i = open;
+            continue;
+        }
         match doc.word(i) {
             ">" if depth == 0 && doc.word(i + 1) == "(" => {
                 if let Some(open) = type_arguments_start(doc, i) { i = open; }

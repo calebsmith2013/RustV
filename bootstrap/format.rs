@@ -199,6 +199,7 @@ pub(super) fn format(source: &str) -> Result<String> {
         } else if prev == ";"
             || prev == "{" && !matches!(stack.last(), Some((_, _, true)))
             || prev == "}"
+                && !(parameters && word == "|")
                 && !matches!(
                     word,
                     "else" | "as" | "{" | ";" | "," | "." | "?" | ":" | "::" | "+" | "-" | "*" | "/"

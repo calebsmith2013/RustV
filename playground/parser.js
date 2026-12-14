@@ -551,7 +551,7 @@ class Parser {
         if (word === "|" || word === "||") {
             // The front end restricts callbacks to the appropriate argument
             // slot and checks names, parameter count and capture mutability.
-            const params = word === "||" ? [] : this.items("|", () => this.take());
+            const params = word === "||" ? [] : this.items("|", () => this.pattern(true));
             let result;
             if (this.peek() === "-" && this.peek(1) === ">") {
                 this.take("-");

@@ -88,7 +88,7 @@ const rustvCalls = (() => {
     // parameters, callback result types, nested records, collection literals and other calls.
     function enclosing(before, entries, imports, local) {
         const stack = [];
-        const pattern = /\|\s*(?:\w+\s*,\s*)*\w+\s*(?:,\s*)?\||::\s*<[\w.,()\s<>]*?>(?=\s*(?:\(|::))|->\s*[\w.]+\s*<[\w.,\s<>]*>|(?:list|map|set)<[\w.,()\s<>]+>\s*\(\s*\)|[()[\]{},]/g;
+        const pattern = /(?<=[(,])\s*\|[\w.,\s:()[\]{}]+\||::\s*<[\w.,()\s<>]*?>(?=\s*(?:\(|::))|->\s*[\w.]+\s*<[\w.,()\s<>]*>|(?:list|map|set)<[\w.,()\s<>]+>\s*\(\s*\)|[()[\]{},]/g;
         for (const token of before.matchAll(pattern)) {
             const value = token[0];
             if ("([{".includes(value)) stack.push({value, start: token.index, arg: 0, last: token.index});
@@ -369,22 +369,22 @@ const rustvCalls = (() => {
             }
         }
         function callback(head, block) {
-            const pattern = /(?:^|[(,])\s*\|([\w,\s]+)\|\s*(?:->\s*[\w.,<>\s]+)?/g;
+            const pattern = /(?:^|[(,])\s*\|([\w.,\s:()[\]{}]+)\|\s*(?:->\s*[\w.,()<>\s]+)?/g;
             for (const match of head.matchAll(pattern)) {
                 const after = head.slice(match.index + match[0].length);
                 if (block && after.trim()) continue;
                 let depth = 0, closed = false;
                 for (const ch of after) {
-                    if (ch === "(") depth++;
-                    if (ch === ")" && --depth < 0) { closed = true; break; }
+                    if ("([{".includes(ch)) depth++;
+                    if ((")]}".includes(ch) && --depth < 0) || (ch === "," && !depth)) { closed = true; break; }
                 }
                 if (closed) continue;
                 const prefix = head.slice(0, match.index + match[0].indexOf("|"));
                 const call = enclosing(prefix, entries, imports, local);
                 const signature = call?.entry.types[call.arg];
-                const raw = /^(?:mut )?fn\(([^()]*)\)/.exec(signature)?.[1];
+                const raw = /^(?:mut )?fn\((.*)\)\s*->/.exec(signature)?.[1];
                 const types = raw && splitItems(specialize(call.entry, prefix.slice(call.start + 1), raw, 0));
-                match[1].split(",").forEach((name, i) => names.set(name.trim(), types?.[i]));
+                splitItems(match[1]).forEach((pattern, i) => bind(pattern, types?.[i]));
             }
         }
         for (const block of stack) {

@@ -883,18 +883,10 @@ impl Parser {
             }
         }
         let mut params = Vec::new();
+        let mut setup = String::new();
         if self.take()? == "|" {
             while !self.at("|") {
-                let name = self.name()?;
-                if name == "_" {
-                    params.push(name);
-                } else {
-                    self.check_binding(&name)?;
-                    if inner.bindings.insert(name.clone(), Binding::Immutable).is_some() {
-                        return Err(format!("duplicate binding {name}"));
-                    }
-                    params.push(format!("p_{name}"));
-                }
+                params.push(self.callback_pattern(&mut inner, params.len(), &mut setup)?);
                 if !self.at(",") { break; }
                 self.take()?;
             }
@@ -921,6 +913,7 @@ impl Parser {
         } else {
             format!("{{ {} }}", self.expression(&inner, 0)?)
         };
+        let body = if setup.is_empty() { body } else { format!("{{ {setup}{body} }}") };
         let prefix = if self.synchronous { "" } else { "async " };
         let annotation = result.map_or_else(String::new, |ty| format!(" -> {ty}"));
         Ok(format!("{prefix}|{}|{annotation} {body}", params.join(",")))

@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+
+struct Row(text name, (int, int) span);
+
+fn visit((Row, int) entry, mut fn((Row, int)) -> int inspect) -> int {
+    inspect(entry) + inspect(entry)
+}
+
+fn main() -> result<unit> {
+    let rows = [Row("a", (2, 9)), Row("b", (7, 8)), Row("c", (4, 9))];
+    let spans = seq.map(rows, |Row::{span: (start, end), ..}| end - start);
+    if spans != [7, 1, 5] { return err("record fields"); }
+    let ranked = seq.zip(rows, spans);
+    let picked = seq.filter(ranked, |(_, n)| n > 2);
+    let labels = seq.map(picked, |(Row::{name, ..}, size) as entry| -> text {
+        if entry.1 != size { return "bad"; }
+        f"{name}{size}"
+    });
+    let total = seq.fold(picked, 0, |sum, (_, n)| sum + n);
+    if labels != ["a7", "c5"] || total != 12 { return err("capture"); }
+    let mut count = 0;
+    let value = visit(ranked[0], |(row, n)| {
+        count += 1;
+        row.span.0 + n
+    });
+    if count != 2 || value != 18 { return err("mutable"); }
+    let nested = seq.map([[(2, 3)], [], [(3, 4)]], |[..pairs]| seq.map(pairs, |(x, y)| x * y));
+    if nested != [[6], [], [12]] { return err("nested"); }
+    let sorted = sorted_by(ranked, |(_, n)| n);
+    if sorted[0].0.name != "b" { return err("sort"); }
+    let singles = seq.map([(4,), (3,)], |(first,)| first);
+    if singles != [4, 3] { return err("single"); }
+    print(f"{labels[0]} {labels[1]} {total} {count}");
+    ok(())
+}

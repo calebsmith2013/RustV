@@ -732,6 +732,32 @@ impl Parser {
         })
     }
 
+    // A closure must consume every argument. Plain bindings and product
+    // patterns can go in the signature. Captures and list views need the
+    // same extraction as a let binding, once the closure has been invoked.
+    pub(super) fn callback_pattern(
+        &mut self,
+        scope: &mut Scope,
+        index: usize,
+        setup: &mut String,
+    ) -> Result<String> {
+        let mut names = BTreeSet::new();
+        let case = self.pattern(&mut names, 1)?;
+        if !case.irrefutable() {
+            return Err("a callback pattern must always match. Use if let or match inside the callback".into());
+        }
+        let pattern = if case.needs_extraction() {
+            let slot = format!("callback_arg_{index}");
+            let test = case.test(&names, slot.clone());
+            setup.push_str(&format!("let {test} else {{ unreachable!() }};\n"));
+            slot
+        } else {
+            case.lower().0
+        };
+        bind_locals(scope, names)?;
+        Ok(pattern)
+    }
+
     pub(super) fn loop_pattern(
         &mut self,
         scope: &mut Scope,

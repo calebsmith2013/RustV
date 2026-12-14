@@ -211,6 +211,22 @@ fn main() { let value = combine(combine::<(int, int), bool>((2, 3), true), 4); }
         for argument in ["true", "4);"]:
             sig = ask("textDocument/signatureHelp", dict(textDocument=doc, position=position(sample, argument)))
             assert sig["activeParameter"] == 1 and "combine" in sig["signatures"][0]["label"], sig
+        sample = """struct Item(int code);
+fn apply(fn(int, (Item, bool)) -> int adjust, int a, int b) -> int { adjust(a, (Item(b), true)) }
+fn main() {
+    let x = apply(|acc, (Item::{code: id}, _) as pair| acc + id + pair.0.code, 27, 4);
+    let id = 99;
+    print(int_text(id));
+}"""
+        edit(14, sample)
+        assert diagnostics(14) == []
+        for name, offset, use in [("|acc", 1, "acc +"), ("code: id", 6, "id +"),
+                                  ("as pair", 3, "pair.0"), ("let id", 4, "id))")]:
+            found = ask("textDocument/definition", dict(textDocument=doc, position=position(sample, use)))
+            assert found["range"]["start"] == position(sample, name, offset), (use, found)
+        for arg, use in enumerate(["acc +", "27,", "4);"]):
+            sig = ask("textDocument/signatureHelp", dict(textDocument=doc, position=position(sample, use)))
+            assert sig["activeParameter"] == arg, sig
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

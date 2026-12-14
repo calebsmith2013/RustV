@@ -312,7 +312,15 @@ to see how a test inside a module exercises private helpers.
 ## Inline callbacks
 
 Write the parameters between vertical bars and follow them with an
-expression or a block. The operation supplies the types. In this example each call
+expression or a block. The operation supplies the types. Each parameter
+can be a name, `_` or a pattern that always matches its input type.
+For example, `seq.fold(pairs, 0, |sum, (_, count)| sum + count)`
+takes two arguments. The second is a pair. Record patterns such as
+`|Row::{name, ..}| name` bind fields by name. Use `as` to retain the whole
+value alongside the parts. Parameter bindings are immutable. For a pattern
+that can fail, such as `some(n)`, use `if let` or `match` inside the callback.
+
+In this example each call
 to `filter` reads the same cutoff, and `map_indexed` receives the index
 before the score. Raise the cutoff to 9 and run it again.
 
