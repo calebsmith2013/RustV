@@ -50,9 +50,11 @@ Check two `f64` values using the same absolute tolerance rule.
 
 ## Read a fixture
 
-Save the five bytes `hello` without a newline in `tests/fixtures/greeting.txt` in the project directory. The native runner starts each case in that directory's project root.
+The example includes the five bytes `hello` without a newline in
+`tests/fixtures/greeting.txt`. The native runner looks in the project
+directory. The playground reads attached files under the same name.
 
-```rustv
+```rustv playground assets=test-a-sign
 use std bytes;
 use std test;
 
@@ -71,7 +73,9 @@ fn main() -> result<unit> {
 
 ### `test.fixture`
 
-Read a UTF-8 text file under `tests/fixtures/`. Report unreadable files and invalid text as errors. Use [embedded text](../embedded.md) for a fixture that also works in a browser.
+Read a UTF-8 text file under `tests/fixtures/`. Missing files and invalid
+text return errors. In the playground, use **Files** to attach a fixture
+under that directory. The browser has no access to your local filesystem.
 
 ### `test.fixture_bytes`
 

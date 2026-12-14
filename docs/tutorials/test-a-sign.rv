@@ -1,0 +1,24 @@
+use std bytes;
+use std test;
+use std text;
+
+fn sign(text word) -> text {
+    return text.upper(word);
+}
+
+fn test_greeting() -> result<unit> {
+    let word = test.fixture("greeting.txt")?;
+    test.equal(sign(word), "HELLO!");
+    return ok(());
+}
+
+fn test_source_size() -> result<unit> {
+    let data = test.fixture_bytes("greeting.txt")?;
+    test.equal(bytes.len(data), 5);
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    print(sign(test.fixture("greeting.txt")?));
+    return ok(());
+}

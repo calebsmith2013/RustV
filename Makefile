@@ -225,6 +225,7 @@ check-docs: docs compiler
 	node tests/sprites.cjs
 	node tests/tiles.cjs
 	node tests/targets.cjs
+	node tests/browser_fixtures.cjs
 	node tests/melody.cjs
 	node tests/completion.cjs
 	node tests/tune.cjs

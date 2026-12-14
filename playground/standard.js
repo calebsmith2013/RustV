@@ -110,7 +110,11 @@ function standard(vm) {
         return null;
     });
     def("test.equal", "* *", (actual, expected, at) => {
-        if (!equal(vm, actual, expected, at)) throw new Diagnostic(at, "expected equal values");
+        if (!equal(vm, actual, expected, at)) {
+            const display = new ExecutionTrace();
+            const want = display.preview(expected).value, got = display.preview(actual).value;
+            throw new Diagnostic(at, want === got ? "expected equal values" : "expected " + want + ", received " + got);
+        }
         return null;
     });
     def("test.not_equal", "* *", (actual, other, at) => {
@@ -126,6 +130,23 @@ function standard(vm) {
     }
     def("test.close", "f32 f32 f32", (a, b, d, at) => close(a, b, d, at, true));
     def("test.close64", "f64 f64 f64", (a, b, d, at) => close(a.value, b.value, d.value, at, false));
+    // Test cases run from the project root. Only read attached fixtures,
+    // including when the caller lives in a nested source file.
+    function fixture(name, asText, at) {
+        if (/[\\:\0]/.test(name) || name.split("/").some(part => !part || part === "." || part === "..")) {
+            return err("expected a relative path inside tests/fixtures");
+        }
+        const path = "tests/fixtures/" + name;
+        const data = vm.program.assets.get(path);
+        if (!data) return err(path + ": fixture is not attached");
+        vm.tick(at, Math.ceil(data.length / 64));
+        vm.allocate(at, data.length);
+        if (!asText) return ok(data.slice());
+        try { return ok(decode.decode(data)); }
+        catch { return err("expected a UTF-8 fixture: " + name); }
+    }
+    def("test.fixture", "text", (name, at) => fixture(name, true, at));
+    def("test.fixture_bytes", "text", (name, at) => fixture(name, false, at));
     def("write_bytes", "text bytes", (name, data, at) => {
         vm.tick(at, Math.ceil(data.length / 64));
         vm.allocate(at, data.length);

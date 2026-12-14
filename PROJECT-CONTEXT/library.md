@@ -33,6 +33,16 @@ for a public API guide. The full SDK collects all workspace packages.
 Run `python3 tests/sdk_package_list.py` and rebuild the manual after
 changing the declarations. Check the actual binding on all intended targets.
 
+## Test fixtures
+
+The native test runner starts each test in its project root. Read
+fixtures below `tests/fixtures/` there and in the playground. The browser
+uses its attachment map and never requests a path from the host.
+Keep UTF-8 failures separate from missing files. The station sign lesson
+and the `std test` reference share `docs/tutorials/tests/fixtures/greeting.txt`.
+Preserve its five bytes. Run `python3 tests/test_runner.py` and, after
+`make docs`, `node tests/browser_fixtures.cjs`.
+
 ## ZIP output
 
 [zip_writer](../stdlib/packages/zip_writer/lib.rs) uses zip 9.4.1 with

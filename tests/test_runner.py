@@ -46,7 +46,7 @@ fn bench_double() -> bool { return double(3) == 6; }
     fixtures.mkdir(parents=True)
     fixtures.joinpath("greeting.txt").write_bytes(b"hello")
     fixtures.joinpath("raw").write_bytes(b"\xff")
-    examples = re.findall(r'^\x60{3}rustv(?: playground)?\n(.*?)^\x60{3}', (ROOT / "docs/api/test.md").read_text(),
+    examples = re.findall(r'^\x60{3}rustv(?: playground[^\n]*)?\n(.*?)^\x60{3}', (ROOT / "docs/api/test.md").read_text(),
                           re.MULTILINE | re.DOTALL)
     for index, source in enumerate(examples):
         (sub / f"example{index}.rv").write_text(source.split("fn main()")[0])

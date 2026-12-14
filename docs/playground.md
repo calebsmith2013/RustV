@@ -220,6 +220,7 @@ to take your own edits with you.
 | [Handle a failure](index.html#play/errors) | Match a recoverable parse error. |
 | [Welcome a second player](index.html#play/guest) | Call a fallback only when a name is missing or empty. |
 | [Match an enum](index.html#play/enums) | Construct and unpack variants. |
+| [Test a station sign](index.html#play/test-a-sign) | Read a fixture as text and as bytes. |
 | [Track unique stations](index.html#play/ordered-sets) | Find missing names with set difference. |
 | [Check a reading](index.html#play/readings) | Match a range inside an optional record field. |
 | [Report missing stations](index.html#play/station-report) | Filter readings and count stations with named callbacks. |
