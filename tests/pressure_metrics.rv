@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk pressure_metrics;
+use std env;
+use std text;
+
+fn bounded(option<text> input) -> bool {
+    if let some(value) = input { return text.byte_len(value) <= 16384; }
+    return true;
+}
+
+fn check() -> result<unit> {
+    let empty = await_rust(pressure_metrics.system(false, false, false));
+    if is_some(empty.cpu) || is_some(empty.memory) || is_some(empty.io) {
+        return err("unrequested data");
+    }
+    let memory = await_rust(pressure_metrics.system(false, true, false));
+    if is_some(memory.cpu) || is_some(memory.io) || !bounded(memory.memory) {
+        return err("invalid pressure selection");
+    }
+    let local = await_rust(pressure_metrics.current_group());
+    if env.os() != "linux" && (is_some(local) || is_some(memory.memory)) {
+        return err("unexpected platform data");
+    }
+    if let some(group) = local {
+        if !bounded(group.pressure.cpu) || !bounded(group.pressure.io) ||
+            !bounded(group.pressure.memory) || !bounded(group.memory_current) ||
+            !bounded(group.memory_max) || !bounded(group.cpu_max) || !bounded(group.cpu_stat) {
+            return err("unbounded file");
+        }
+    }
+    return ok(());
+}
+
+fn main() -> int {
+    match check() {
+        ok(done) { return 0; }
+        err(reason) { stderr(reason); return 1; }
+    }
+}

@@ -678,6 +678,20 @@ The outgoing message a request handler returns to `http.serve`. Use `http.plain`
 
 ## Precompiled packages
 
+### `pressure_metrics.Pressure`
+
+[Pressure stall records](api/pressure_metrics.md) in the kernel's text format.
+Read `option<text> cpu`, `option<text> memory` and `option<text> io`
+independently. An absent file provides no measurement.
+
+### `pressure_metrics.Group`
+
+The verified process group has `pressure_metrics.Pressure pressure` and
+`bool non_root`. The latter distinguishes a membership path below the
+visible root. Read `option<text> memory_current`, `option<text> memory_max`,
+`option<text> cpu_max` and `option<text> cpu_stat` for the available
+cgroup v2 controller files.
+
 ### `volume_metrics.Listing`
 
 A [local volume listing](api/volume_metrics.md) has `list<volume_metrics.Volume> volumes`

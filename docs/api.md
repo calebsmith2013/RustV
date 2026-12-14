@@ -178,6 +178,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`document` · Extract text from documents](api/document.md)
 - [`host_metrics` · Read memory and CPU counters](api/host_metrics.md)
 - [`native` · Borrow byte buffers from a host](api/native.md)
+- [`pressure_metrics` · Read Linux pressure and group limits](api/pressure_metrics.md)
 - [`service` · Manage a Linux user timer](api/service.md)
 - [`system` · Use the clipboard and notifications](api/system.md)
 - [`vault` · Manage named values in a private vault](api/vault.md)
