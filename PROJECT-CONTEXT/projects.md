@@ -2,6 +2,26 @@
 
 See [RustV projects](../docs/toolchain.md#rustv-projects) for user-facing syntax.
 
+## Portable Rust hosts
+
+The [portable host path](../bootstrap/rust_host.rs) starts from an explicit
+`build --rust-host FILE.rs`. It keeps that file as rustc's crate root.
+Any `.rv` files form one synchronous module, exposed through
+`include!(env!("RUSTV_MODULE"))` in the host. Ordinary mixed source builds
+still send `.rs` files to the importer. Keep this path separate from the
+Lantern host entry point and its engine dependencies.
+
+The driver reuses target selection, backend flags, link staging and alias
+checks. It rejects the source cache for arbitrary native inputs.
+`sdk-crates` lists only unambiguous rlib names. Crate names do not
+guarantee available versions or features. Run
+`python3 tests/portable_host.py PATH_TO_KIT` on the two installed stages.
+The suite covers plain, mixed and test hosts, relative modules, reloaded
+assets, ambiguous or missing dependencies, output preservation and all
+available target headers. Only the exact native binary runs.
+
+## Project selection and commands
+
 - `bootstrap/workspace.rs` resolves directories, defaults and local dependencies. Explicit file lists keep their historical meaning. Tools that edit a package should use its owned files and leave dependency files alone.
 - Application manifests reuse the TOML parser already built into the SDK's `rustv-import` executable. The driver reads NUL-delimited pairs from `--manifest`. This keeps the seed build independent of Cargo. The importer is needed beside a compiler that opens a manifest. A plain directory with `main.rv` still works without it.
 - `bootstrap/launch.rs` launches builds without a shell. `bootstrap/starters.rs` writes new projects with exclusive file creation and cleans up only files created in the failed attempt.

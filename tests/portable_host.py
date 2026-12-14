@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Compile Rust crate roots and synchronous modules using only an installed kit."""
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from multi_target import run, snapshot
+from portable_sdk import SUFFIX, check_target
+
+
+def exercise(sdk, driver, work):
+    targets = run(driver, work, "targets")
+    assert targets and "--rust-host" in "\n".join(run(driver, work, "--help"))
+    inventory = run(driver, work, "sdk-crates")
+    assert inventory == sorted(set(inventory)), inventory
+    for target in targets:
+        for name in ("serde", "serde_json"):
+            assert f"{target} {name}" in inventory
+    first = targets[0]
+    pack = sdk / "targets" / first if (sdk / "targets").is_dir() else sdk
+    manifest = (pack / "sdk.version").read_text(encoding="utf-8")
+    host = next(line.split()[1] for line in manifest.splitlines() if line.startswith("host: "))
+    primary = host if host in targets else first
+    suffix = ".exe" if "-windows-" in primary else ""
+    source = work / "main file.rs"
+    other = work / "other.rs"
+    module = work / "tool.rv"
+    helper = work / "helper.rv"
+    note = work / "note.txt"
+    out = work / "out dir"
+    source.write_text('''#![forbid(unsafe_code)]
+mod other;
+include!(env!("RUSTV_MODULE"));
+#[derive(serde::Serialize)]
+struct Report { value: u64, note: &'static str }
+fn report() -> Report {
+    Report { value: rustv::rv_total(other::start()), note: include_str!("note.txt") }
+}
+fn main() { println!("{}", serde_json::to_string(&report()).unwrap()); }
+#[test]
+fn mixed() { assert_eq!(report().value, 42); }
+''', encoding="utf-8")
+    note.write_text("hello", encoding="utf-8")
+    other.write_text('pub fn start() -> u64 { 40 }\n', encoding="utf-8")
+    module.write_text('fn total(int value) -> int { return value + step(); }\n', encoding="utf-8")
+    helper.write_text('fn step() -> int { return 2; }\n', encoding="utf-8")
+    mixed = ["build", "--rust-host", source, "--sdk-only", "--sdk-crate", "serde",
+             "--sdk-crate", "serde_json", "--deny-warnings"]
+    run(driver, work, *mixed, "--all-targets", "--jobs", "2", "--out-dir", out,
+        module, helper, "-o", "report")
+    for target in targets:
+        program = out / target / ("report.exe" if "-windows-" in target else "report")
+        check_target(program, target)
+        if target == host:
+            assert json.loads(subprocess.check_output([program], timeout=20)) == {"value": 42, "note": "hello"}
+    before = snapshot(out)
+    assert len(before) == len(targets)
+
+    # Relative mod and asset paths stay relative to the crate root.
+    output = work / ("program" + suffix)
+    chosen = ["--target", primary]
+    run(driver, work, *mixed, *chosen, "--test", helper, module, "-o", output)
+    check_target(output, primary)
+    if primary == host:
+        subprocess.run([output], check=True, timeout=20)
+    note.write_text("second", encoding="utf-8")
+    other.write_text('pub fn start() -> u64 { 47 }\n', encoding="utf-8")
+    run(driver, work, *mixed, *chosen, "-O", module, helper, "-o", output)
+    check_target(output, primary)
+    if primary == host:
+        assert json.loads(subprocess.check_output([output], timeout=20)) == {"value": 49, "note": "second"}
+
+    plain = work / "plain.rs"
+    plain.write_text('fn main(){ assert!(option_env!("RUSTV_MODULE").is_none()); }\n', encoding="utf-8")
+    run(driver, work, "build", *chosen, "--rust-host", plain, "-o", output, RUSTV_MODULE="unused")
+    if primary == host:
+        subprocess.run([output], check=True, timeout=20)
+    original = output.read_bytes()
+    for args, error in [
+        (["--rust-host", plain, "--cache-dir", work / "cache"], "--cache-dir"),
+        (["--rust-host", module], "ending in .rs"),
+        (["--rust-host", plain, "--sdk-crate", "unknown_package"], "no precompiled SDK crate"),
+        (["--rust-host", plain, "--sdk-crate", "serde", "--sdk-crate", "serde"], "duplicate SDK crate"),
+        (["--rust-host", plain, "--sdk-crate", "serde=foo"], "invalid SDK crate"),
+        (["--rust-host", plain, "--sdk-crate", "../lib"], "invalid SDK crate"),
+        (["--rust-host", plain, other], "synchronous .rv"),
+        (["--sdk-crate", "serde"], "expected --rust-host"),
+        (["--test"], "expected --rust-host"),
+        (["--deny-warnings"], "expected --rust-host"),
+    ]:
+        run(driver, work, "build", *chosen, *args, "-o", output, fail=error)
+    for alias in [source, module]:
+        run(driver, work, *mixed, *chosen, module, helper, "-o", alias, fail="output aliases source")
+    plain.write_text("fn main() { let unused = 1; }\n", encoding="utf-8")
+    run(driver, work, "build", *chosen, "--rust-host", plain, "--deny-warnings", "-o", output,
+        fail="Rust host compiler failed")
+    plain.write_text("fn main() {}\n", encoding="utf-8")
+    bad = work / "bad.rv"
+    bad.write_text("fn broken(", encoding="utf-8")
+    run(driver, work, "build", *chosen, "--rust-host", plain, bad, "-o", output, fail="rustv:")
+    assert original == output.read_bytes()
+
+    # An ambiguous package must be diagnosed before a backend runs.
+    fixture = work / "ambiguous"
+    deps = fixture / "stdlib-deps"
+    deps.mkdir(parents=True)
+    for tag in ("aabb", "ccdd"):
+        (deps / f"libdemo-{tag}.rlib").touch()
+    for name in ("librustv_std.rlib", "librustv_modules.rlib"):
+        (fixture / name).touch()
+    shutil.copy2(pack / "VERSION", fixture / "VERSION")
+    (fixture / "sdk.version").write_text(manifest.replace("prebuilt-runtime\n", ""), encoding="utf-8")
+    for name in ("libone-11.rlib", "libtwo-invalid.rlib", "libnot-a-crate-444.rlib", "libinfo-abcd.rmeta"):
+        (deps / name).touch()
+    assert run(driver, work, "sdk-crates", "--sdk-root", fixture) == [f"{first} one"]
+    run(driver, work, "build", "--sdk-root", fixture, "--target", first, "--rust-host", plain,
+        "--sdk-crate", "demo", "-o", output, fail="ambiguous SDK crate")
+    if len(targets) > 1:
+        foreign = next(t for t in targets if t != primary)
+        key = "CARGO_TARGET_" + foreign.replace("-", "_").upper() + "_LINKER"
+        run(driver, work, *mixed, *chosen, "--target", foreign, "--out-dir", out,
+            module, helper, "-o", "report", fail=foreign, **{key: str(work / "missing-linker")})
+    assert before == snapshot(out) and original == output.read_bytes()
+    assert not list(work.rglob(".rustv-*"))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("usage: python3 tests/portable_host.py SDK")
+    kit = Path(sys.argv[1]).resolve()
+    for name in ("rustv0", "rustv1"):
+        with tempfile.TemporaryDirectory(prefix="portable host ") as directory:
+            exercise(kit, kit / (name + SUFFIX), Path(directory))
+        print(name, "passed Rust host checks")

@@ -5,6 +5,11 @@ use ordinary synchronous RustV or the explicit native profile. This workflow
 keeps Cargo dependencies, platform bindings, build scripts and the existing
 test suite available while you move algorithms into portable RustV.
 
+For a standalone crate root that uses only the standard library or
+installed SDK crates, [compile a Rust host](portable-sdk.md#compile-a-rust-host)
+directly with the development portable driver. The same command can link
+a synchronous RustV module on several targets.
+
 ## Import and verify
 
 The SDK's `rustv1` and `rustv-import` executables belong together. The
