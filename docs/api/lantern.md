@@ -820,6 +820,78 @@ Draw at the sprite’s native size around a `lantern.Vec2` center. For odd dimen
 
 Return the original sprite width and height as the `x` and `y` components of a vector.
 
+## Queue a landing animation
+
+Let a character land on frames 3 and 4, then return to breathing on
+frames 0, 1 and 2. Change the step from 0.25 to 0.75 seconds and check
+where the breathing cycle starts.
+
+```rustv playground
+use lantern as art;
+
+fn main() -> result<unit> {
+    let idle = art.Animation("breathe", [0, 1, 2, 1], 4.0, true);
+    let land = art.Animation("land", [3, 4], 4.0, false);
+    let bank = art.animator([idle, land])?;
+    let start = art.play_animation(bank, "land")?;
+    let mut pose = art.queue_animation(start, "breathe")?;
+    for i in 0..4 {
+        print(f"{pose.clip.name} {pose.frame}");
+        pose = art.advance_animation(pose, 0.25)?;
+    }
+    let first = art.restart_animation(pose);
+    let copy = art.Animator(first.clips, first.clip, first.frame, first.position,
+                            first.next, first.finished, first.looped);
+    print(f"Back to frame {copy.frame}");
+    return ok(());
+}
+```
+
+```text
+land 3
+land 4
+breathe 0
+breathe 1
+Back to frame 0
+```
+
+### `lantern.Animation`
+
+Give a [clip](../api-types.md#lanternanimation) a unique name, a list of
+zero-based sheet indices, a rate in frames per second and a repeat flag.
+Repeat an index to hold a pose for an extra beat.
+
+### `lantern.animator`
+
+Check the names, nonempty frame lists and positive finite rates. Start
+the first clip. Keep the returned controller between ticks.
+
+### `lantern.Animator`
+
+Reconstruct a [controller](../api-types.md#lanternanimator) from all its
+fields. Use `animator` to create and validate a fresh one.
+
+### `lantern.play_animation`
+
+Switch to a named clip and clear the queue. Choosing the active clip
+preserves its progress and queue. An unknown name returns an error.
+
+### `lantern.restart_animation`
+
+Go to the first pose of the current clip. Clear the queue and both flags.
+
+### `lantern.queue_animation`
+
+Schedule one successor for the end of the current cycle. A new request
+replaces the pending choice. If the current clip has finished, the next
+one starts immediately. An unknown name returns an error.
+
+### `lantern.advance_animation`
+
+Advance by finite nonnegative seconds, carrying leftover time into a
+queued clip. One-shot clips hold the last pose with `finished` set.
+Repeating clips set `looped` on steps that wrap at least once.
+
 ## Choose poses from a sheet
 
 Try [animating a crab](../lantern-sketch.md#animate-a-pair-of-claws) to paint one pose at a time, play the animation and export a complete sheet in **Sprites**.
@@ -1279,6 +1351,66 @@ was no collision. At rest, `grounded` reports support under the rectangle
 at its final position. A move stops after eight impacts. If `remaining`
 is positive, use it in a later step or discard it to cap catch-up work.
 
+## Jump from a ledge
+
+The character stands on the last pixel of a ledge. Move right and press
+jump just after leaving it. Change `grace` to zero to try a stricter jump.
+
+```rustv playground
+use lantern as art;
+
+fn main() -> result<unit> {
+    let walls = [art.Rect2(0.0, 40.0, 26.0, 2.0)];
+    let body = art.Rect2(25.0, 30.0, 6.0, 10.0);
+    let hero = art.platformer(body, walls)?;
+    let usual = art.platform_defaults();
+    let rules = art.PlatformSettings(50.0, usual.jump, usual.gravity, 300.0, 0.08, 0.12);
+    let walking = art.step_platformer(hero, rules, 1.0, false, 0.05, walls)?;
+    if !walking.grounded { print("Past the ledge"); }
+    let airborne = art.Platformer(walking.body, walking.velocity, false,
+                                  walking.grace, 0.0, false, false);
+    let leaping = art.step_platformer(airborne, rules, 1.0, true, 0.02, walls)?;
+    if leaping.jumped { print("Jumped!"); }
+    return ok(());
+}
+```
+
+```text
+Past the ledge
+Jumped!
+```
+
+### `lantern.platformer`
+
+Place a stationary character and check for support beneath its feet.
+Use a valid rectangle that starts outside the walls.
+
+### `lantern.platform_defaults`
+
+Start with a run speed of 112 pixels per second, a jump speed of 230,
+gravity of 620 pixels per second squared and a fall limit of 460 pixels
+per second. Allow a jump 80 ms after leaving a ledge or 100 ms before landing.
+
+### `lantern.PlatformSettings`
+
+Set [movement and timing](../api-types.md#lanternplatformsettings) in
+pixels and seconds. Use zero to disable either jump allowance.
+
+### `lantern.Platformer`
+
+Restore a [character](../api-types.md#lanternplatformer) from its body,
+velocity, floor contact, timers and edge flags. Start with `platformer`
+when placing a new character.
+
+### `lantern.step_platformer`
+
+Pass a direction from −1 to 1, a jump **press**, elapsed seconds and
+solid rectangles. Positive y points down. The direction is clamped and
+each step uses up to eight sweeps to smooth motion. Use `jumped` and
+`landed` to trigger sounds once. Both can be true on a buffered jump.
+Negative or nonfinite settings and times, invalid moves and an exhausted
+contact limit return errors.
+
 ## Switch scenes during a fade
 
 Start on a title screen, then enter a garden halfway through a two-second
@@ -1339,6 +1471,61 @@ transition. Draw the scene first and fade over it last.
 Reconstruct a [scene clock](../api-types.md#lanternscene) from its six
 fields. For a settled scene set both names to the active name, set the
 duration and elapsed time to zero, and choose whether to run entry logic.
+
+## Pause a sliding scene
+
+Pause for five seconds during a one-second transition. The outgoing
+scene keeps its place. Draw at the returned horizontal offset to slide
+the next scene in from the right.
+
+```rustv playground
+use lantern as art;
+
+fn main() -> result<unit> {
+    let game = art.scene_stack("Hill");
+    let slide = art.change_scene(game.current, "Lake", 1.0);
+    let start = art.SceneStack(slide, game.paused);
+    let play = art.advance_stack(start, 0.25);
+    let menu = art.push_scene(play, "Pause");
+    let back = art.pop_scene(art.advance_stack(menu, 5.0))?;
+    for s in [back.current, art.advance_stack(back, 0.5).current] {
+        let x = art.slide_offset(s, 160.0);
+        print(f"{s.name} at {x:.0}");
+    }
+    return ok(());
+}
+```
+
+```text
+Hill at -80
+Lake at 80
+```
+
+### `lantern.scene_stack`
+
+Start a named scene with no suspended scenes.
+
+### `lantern.SceneStack`
+
+Pair the active clock with a [list of paused clocks](../api-types.md#lanternscenestack).
+Keep gameplay data alongside the stack.
+
+### `lantern.push_scene`
+
+Suspend the running clock and start another. Pause and help screens can nest.
+
+### `lantern.pop_scene`
+
+Resume the last paused clock with `entered` cleared. Popping the root returns an error.
+
+### `lantern.advance_stack`
+
+Advance the active clock by seconds. Paused clocks keep their ages and transition progress.
+
+### `lantern.slide_offset`
+
+Slide left by a distance over the outgoing half and return from the right
+over the incoming half. A negative distance reverses the direction.
 
 ## Pick and paint a tile
 

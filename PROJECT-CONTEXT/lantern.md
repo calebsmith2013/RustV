@@ -25,6 +25,8 @@ links the examples to game development tasks.
   Preserve the time left at the cap. Use `rect_against` for both collision
   placement and floor support so a rounded fractional edge stays stable.
   Equal rounded fractions on the same axis select the nearer surface.
+- `core/lantern_animation.rv` keeps sheet indices separate from textures. Carry time past one queued clip and handle long loops in constant time.
+- `SceneStack` suspends clocks, including transition progress. Resuming clears the entry flag. `step_platformer` uses screen coordinates, a jump press and up to eight sweeps per tick. `tests/animation.rv` and `tests/platformer.rv` exercise these helpers in all three stages and the playground.
 - Run `python3 tests/scene_motion.py` after `make compiler build/rustv2`.
   It compares three native stages and synchronous emission, then checks
   256 trajectories against an independent model of a reflecting box.

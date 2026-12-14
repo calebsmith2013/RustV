@@ -110,3 +110,58 @@ fn move_rect(Rect2 body, Vec2 velocity, f32 seconds, list<Rect2> walls, f32 boun
     }
     return ok(motion);
 }
+
+// A platform character uses screen coordinates, with positive Y downward.
+// Jump buffering and ledge grace use seconds, independent of the draw rate.
+copy struct PlatformSettings(f32 speed, f32 jump, f32 gravity, f32 fall_speed, f32 grace, f32 buffer);
+copy struct Platformer(Rect2 body, Vec2 velocity, bool grounded, f32 grace, f32 buffered, bool jumped, bool landed);
+
+fn platform_defaults() -> PlatformSettings {
+    return PlatformSettings(112.0, 230.0, 620.0, 460.0, 0.08, 0.10);
+}
+
+fn platformer(Rect2 body, list<Rect2> walls) -> result<Platformer> {
+    let start = move_rect(body, Vec2(0.0, 0.0), 0.0, walls, 0.0)?;
+    return ok(Platformer(body, start.velocity, start.grounded, 0.0, 0.0, false, false));
+}
+
+fn step_platformer(Platformer player, PlatformSettings rules, f32 axis, bool jump,
+                   f32 seconds, list<Rect2> walls) -> result<Platformer> {
+    if !math.finite(axis) || !math.finite(seconds) || seconds < 0.0 {
+        return err("step_platformer needs a finite direction and nonnegative seconds");
+    }
+    for d in [rules.speed, rules.jump, rules.gravity, rules.fall_speed, rules.grace, rules.buffer,
+              player.grace, player.buffered] {
+        if !math.finite(d) || d < 0.0 { return err("platform speeds and times must be finite and nonnegative"); }
+    }
+    let mut state = player;
+    state.jumped = false;
+    state.landed = false;
+    if seconds == 0.0 { return ok(state); }
+    // Split a slow frame into at most eight sweeps. Even when the cap
+    // applies, move_rect checks the full displacement against thin walls.
+    let count = clamp(math.ceil(seconds * 60.0), 1.0, 8.0);
+    let steps = option_unwrap_or(math.floor_int(math.widen(count)), 1);
+    let dt = seconds / math.from_int(steps);
+    if jump { state.buffered = rules.buffer; }
+    for i in 0..steps {
+        let mut vy = state.velocity.y;
+        if (state.grounded || state.grace > 0.0) && (state.buffered > 0.0 || (i == 0 && jump)) && rules.jump > 0.0 {
+            vy = -rules.jump;
+            state.grace = 0.0;
+            state.buffered = 0.0;
+            state.grounded = false;
+            state.jumped = true;
+        }
+        let speed = Vec2(clamp(axis, -1.0, 1.0) * rules.speed, math.min(rules.fall_speed, vy + rules.gravity * dt));
+        let motion = move_rect(state.body, speed, dt, walls, 0.0)?;
+        if motion.remaining > 0.0 { return err("platform movement exceeded the contact limit"); }
+        state.body = motion.body;
+        state.velocity = motion.velocity;
+        if !state.grounded && motion.grounded { state.landed = true; }
+        state.grace = if motion.grounded || state.grounded { rules.grace } else { math.max(0.0, state.grace - dt) };
+        state.grounded = motion.grounded;
+        state.buffered = math.max(0.0, state.buffered - dt);
+    }
+    return ok(state);
+}

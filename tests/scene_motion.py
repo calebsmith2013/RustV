@@ -53,4 +53,6 @@ if __name__ == "__main__":
         work = Path(directory)
         program(work, ROOT / "tests/scene_motion.rv", "scene transitions and continuous motion\n")
         program(work, ROOT / "tests/sparks.rv", "")
+        program(work, ROOT / "tests/animation.rv", "animations passed\n")
+        program(work, ROOT / "tests/platformer.rv", "jump and pause passed\n")
         compare(work)

@@ -48,3 +48,36 @@ fn transition_alpha(Scene current) -> f32 {
     let t = 1.0 - math.abs(2.0 * clamp(current.elapsed / current.duration, 0.0, 1.0) - 1.0);
     return t * t * (3.0 - 2.0 * t);
 }
+
+// Paused scenes keep their elapsed time and transition progress. Returning
+// to one must not re-run its entry logic or restart the music.
+eq struct SceneStack(Scene current, list<Scene> paused);
+
+fn scene_stack(text name) -> SceneStack {
+    return SceneStack(scene(name), list<Scene>());
+}
+
+fn push_scene(SceneStack stack, text name) -> SceneStack {
+    let mut paused = stack.paused;
+    push(paused, Scene::{entered: false, ..stack.current});
+    return SceneStack(scene(name), paused);
+}
+
+fn pop_scene(SceneStack stack) -> result<SceneStack> {
+    let mut paused = stack.paused;
+    let some(previous) = list_pop(paused) else { return err("no paused scene to resume"); };
+    return ok(SceneStack(previous, paused));
+}
+
+fn advance_stack(SceneStack stack, f32 seconds) -> SceneStack {
+    return SceneStack(advance_scene(stack.current, seconds), stack.paused);
+}
+
+// Move the outgoing scene left and the incoming scene in from the right.
+// Use a negative distance for a backwards transition.
+fn slide_offset(Scene current, f32 distance) -> f32 {
+    if !math.finite(distance) { return 0.0; }
+    let offset = transition_alpha(current) * distance;
+    if current.elapsed < current.duration * 0.5 { return -offset; }
+    return offset;
+}

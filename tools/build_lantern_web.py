@@ -67,7 +67,7 @@ def web_engine():
 
 def compile_target(destination, target_root, *, drivers=BUILD, generated=BUILD, suffix=""):
     inputs = ["lantern_math.rv", "lantern_clock.rv", "lantern_rhythm.rv",
-              "lantern_scene.rv", "lantern_motion.rv",
+              "lantern_scene.rv", "lantern_motion.rv", "lantern_animation.rv",
               "lantern_burst.rv", "lantern_sparks.rv",
               "lantern_collision.rv", "lantern_terrain.rv", "lantern_grid.rv", "lantern_mesh.rv",
               "lantern_movement.rv", "lantern_rect.rv", "lantern_camera.rv", "lantern_art.rv", "lantern_pattern.rv", "texture_pixel.rv"]

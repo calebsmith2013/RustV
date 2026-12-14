@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+
+fn main() -> result<unit> {
+    let rest = art.Animation("still", [0, 1, 2, 1], 4.0, true);
+    let jump = art.Animation("jump", [4, 3], 8.0, false);
+    let start = art.animator([rest, jump])?;
+    let step = art.advance_animation(start, 0.27)?;
+    if step.looped || step.frame != 1 || step.finished { return err("first pose"); }
+    if art.play_animation(step, "still")? != step { return err("lost progress"); }
+    let leap = art.play_animation(step, "jump")?;
+    if leap.frame != 4 || leap.clip.name != "jump" { return err("switch"); }
+    let landed = art.advance_animation(leap, 0.25)?;
+    if landed.frame != 3 || !landed.finished || art.advance_animation(landed, 1.0)? != landed {
+        return err("finished pose");
+    }
+    if art.restart_animation(landed) != leap { return err("restart"); }
+    let queued = art.queue_animation(leap, "still")?;
+    let moving = art.advance_animation(queued, 0.75)?;
+    if moving.frame != 2 || moving.position != 2.0f64 || moving.clip != rest || moving.next != none() {
+        return err("time past landing");
+    }
+    let cycled = art.advance_animation(moving, 600.5)?;
+    if cycled.frame != 0 || !cycled.looped || art.advance_animation(cycled, 0.0)?.looped {
+        return err("long loop");
+    }
+    if is_ok(art.advance_animation(queued, -0.1)) || is_ok(art.queue_animation(step, "missing")) ||
+        is_ok(art.animator([rest, rest])) || is_ok(art.animator([art.Animation("oops", list<int>(), 1.0, false)])) {
+        return err("validation");
+    }
+    print("animations passed");
+    return ok(());
+}

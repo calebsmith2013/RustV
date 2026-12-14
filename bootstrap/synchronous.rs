@@ -202,6 +202,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
                 (Path::new("core/lantern_mesh.rv"), include_str!("../core/lantern_mesh.rv")),
                 (Path::new("core/lantern_movement.rv"), include_str!("../core/lantern_movement.rv")),
                 (Path::new("core/lantern_clock.rv"), include_str!("../core/lantern_clock.rv")),
+                (Path::new("core/lantern_animation.rv"), include_str!("../core/lantern_animation.rv")),
                 (Path::new("core/lantern_scene.rv"), include_str!("../core/lantern_scene.rv")),
                 (Path::new("core/lantern_motion.rv"), include_str!("../core/lantern_motion.rv")),
                 (Path::new("core/lantern_terrain.rv"), include_str!("../core/lantern_terrain.rv")),

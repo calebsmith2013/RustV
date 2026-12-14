@@ -1187,6 +1187,39 @@ The first blocking contact returned by `lantern.sweep_aabb`. Multiply the reques
 
 `f32 fraction` · [`lantern.Vec3 normal`](#lanternvec3)
 
+### `lantern.Animation`
+
+A [named clip](api/lantern.md#queue-a-landing-animation) selects poses by sheet index.
+
+`text name` · `list<int> frames` · `f32 fps` · `bool repeat`
+
+### `lantern.Animator`
+
+The [animation controller](api/lantern.md#queue-a-landing-animation) stores the
+current sheet index in `frame` and the fractional place within the clip in `position`.
+
+`map<text, lantern.Animation> clips` · [`lantern.Animation clip`](#lanternanimation) · `int frame` · `f64 position` · `option<text> next` · `bool finished` · `bool looped`
+
+### `lantern.SceneStack`
+
+A [pause stack](api/lantern.md#pause-a-sliding-scene) keeps the most recently paused clock last.
+
+[`lantern.Scene current`](#lanternscene) · `list<lantern.Scene> paused`
+
+### `lantern.PlatformSettings`
+
+[Platform movement](api/lantern.md#jump-from-a-ledge) uses positive speeds,
+downward acceleration and two jump allowances in seconds.
+
+`f32 speed` · `f32 jump` · `f32 gravity` · `f32 fall_speed` · `f32 grace` · `f32 buffer`
+
+### `lantern.Platformer`
+
+A [platform character](api/lantern.md#jump-from-a-ledge) keeps its collision
+box, motion and timers between ticks. The last two flags describe the latest step.
+
+[`lantern.Rect2 body`](#lanternrect2) · [`lantern.Vec2 velocity`](#lanternvec2) · `bool grounded` · `f32 grace` · `f32 buffered` · `bool jumped` · `bool landed`
+
 ### `lantern.Scene`
 
 A [scene clock](api/lantern.md#switch-scenes-during-a-fade) with a

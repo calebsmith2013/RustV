@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Store sheet indices rather than textures. The same controller can drive
+// a different costume, a hit box, or a test without a window.
+use std math;
+
+eq struct Animation(text name, list<int> frames, f32 fps, bool repeat);
+eq struct Animator(map<text, Animation> clips, Animation clip, int frame, f64 position,
+                   option<text> next, bool finished, bool looped);
+
+fn animator(list<Animation> clips) -> result<Animator> {
+    let some(first) = list_first(clips) else { return err("an animator needs a clip"); };
+    let mut bank = map<text, Animation>();
+    for clip in clips {
+        if clip.name == "" || map_contains(bank, clip.name) {
+            return err("animation names must be nonempty and unique");
+        }
+        if list_len(clip.frames) == 0 || !math.finite(clip.fps) || clip.fps <= 0.0 {
+            return err("an animation needs frames and a positive finite frame rate");
+        }
+        put(bank, clip.name, clip);
+    }
+    return ok(Animator(bank, first, first.frames[0], 0.0f64, none(), false, false));
+}
+
+// Repeating a request every frame must not freeze a walking cycle.
+fn play_animation(Animator state, text name) -> result<Animator> {
+    if state.clip.name == name { return ok(state); }
+    let some(clip) = map_get(state.clips, name) else { return err(f"unknown animation {name}"); };
+    let some(first) = list_first(clip.frames) else { return err("animation has no frames"); };
+    return ok(Animator(state.clips, clip, first, 0.0f64, none(), false, false));
+}
+
+fn restart_animation(Animator state) -> Animator {
+    return Animator(state.clips, state.clip, option_unwrap_or(list_first(state.clip.frames), 0),
+                    0.0f64, none(), false, false);
+}
+
+// Switch after the last frame, even for a repeating clip. Only one
+// successor is pending. Scheduling a different one replaces it.
+fn queue_animation(Animator state, text name) -> result<Animator> {
+    if !map_contains(state.clips, name) { return err(f"unknown animation {name}"); }
+    if state.finished {
+        if state.clip.name == name { return ok(restart_animation(state)); }
+        return play_animation(state, name);
+    }
+    return ok(Animator::{next: some(name), ..state});
+}
+
+fn advance_animation(Animator state, f32 seconds) -> result<Animator> {
+    if !math.finite(seconds) || seconds < 0.0 { return err("animation needs finite nonnegative seconds"); }
+    let mut active = state;
+    active.looped = false;
+    if state.finished { return ok(active); }
+    let mut remaining = math.widen(seconds);
+    // At most one queued switch. Bound work even when a long delay
+    // spans thousands of loops or the user selects an extreme speed.
+    for _ in 0..2 {
+        let span = math.real(list_len(active.clip.frames));
+        let rate = math.widen(active.clip.fps);
+        if !math.finite64(rate) || rate <= 0.0f64 || !math.finite64(active.position) ||
+           active.position < 0.0f64 || active.position >= span {
+            return err("invalid animation state");
+        }
+        let progress = active.position + remaining * rate;
+        if progress >= span && let some(next) = active.next {
+            remaining = math.max64(0.0f64, remaining - (span - active.position) / rate);
+            active = restart_animation(play_animation(active, next)?);
+            continue;
+        }
+        if progress >= span && !active.clip.repeat {
+            active.position = span;
+            active.frame = active.clip.frames[list_len(active.clip.frames) - 1];
+            active.finished = true;
+        } else {
+            active.looped = progress >= span;
+            active.position = math.rem_euclid64(progress, span);
+            let some(index) = math.floor_int(active.position) else { return err("invalid animation position"); };
+            active.frame = active.clip.frames[index];
+        }
+        return ok(active);
+    }
+    return err("unexpected chained animation");
+}

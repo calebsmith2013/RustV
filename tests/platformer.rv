@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+
+fn main() -> result<unit> {
+    let rules = art.PlatformSettings(50.0, 120.0, 420.0, 300.0, 0.08, 0.12);
+    let ledge = art.Rect2(0.0, 40.0, 26.0, 2.0);
+    let floor = art.Rect2(0.0, 90.0, 240.0, 2.0);
+    let walls = [ledge, floor];
+    let hero = art.platformer(art.Rect2(25.0, 30.0, 6.0, 10.0), walls)?;
+    if !hero.grounded { return err("resting"); }
+    let falling = art.step_platformer(hero, rules, 3.0, false, 0.05, walls)?;
+    if falling.grounded || falling.grace <= 0.0 { return err("left ledge"); }
+    let jump = art.step_platformer(falling, rules, 1.0, true, 0.02, walls)?;
+    if !jump.jumped || jump.velocity.y >= 0.0 || jump.grace != 0.0 { return err("late jump"); }
+    let again = art.step_platformer(jump, rules, 1.0, true, 0.02, walls)?;
+    if again.jumped || again.velocity.y <= jump.velocity.y { return err("double jump"); }
+    let near = art.platformer(art.Rect2(72.0, 79.0, 6.0, 10.0), walls)?;
+    let buffered = art.step_platformer(near, rules, 0.0, true, 0.1, walls)?;
+    if !buffered.jumped || !buffered.landed || buffered.velocity.y >= 0.0 { return err("buffered jump"); }
+    let fast = art.step_platformer(near, art.platform_defaults(), 0.0, false, 2.0, walls)?;
+    if !fast.landed || !fast.grounded || fast.body.y != 80.0 { return err("thin floor"); }
+    if is_ok(art.step_platformer(hero, rules, 0.0, false, -1.0, walls)) { return err("negative time"); }
+    let stack = art.scene_stack("cliff");
+    if is_ok(art.pop_scene(stack)) { return err("pop root"); }
+    let switching = art.SceneStack(art.change_scene(stack.current, "bay", 2.0), stack.paused);
+    let partial = art.advance_stack(switching, 0.5);
+    let menu = art.push_scene(partial, "menu");
+    let help = art.push_scene(menu, "help");
+    let open = art.pop_scene(art.advance_stack(help, 18.0))?;
+    if open.current.name != "menu" || open.current.entered { return err("reentered"); }
+    let resumed = art.pop_scene(open)?;
+    if resumed != partial || art.slide_offset(resumed.current, 80.0) != -40.0 { return err("paused time"); }
+    let next = art.advance_stack(resumed, 1.0);
+    if !next.current.entered || next.current.name != "bay" || art.slide_offset(next.current, 80.0) != 40.0 {
+        return err("resume transition");
+    }
+    print("jump and pause passed");
+    return ok(());
+}

@@ -386,7 +386,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
     if not api:
         raise ValueError("missing Lantern helper library")
     for helper in ("lantern_pattern.rv", "lantern_grid.rv", "lantern_clock.rv", "lantern_rhythm.rv",
-                   "lantern_scene.rv"):
+                   "lantern_scene.rv", "lantern_animation.rv"):
         api.append((ROOT / "core" / helper).read_text())
     # Native builds put the vector and collision helpers in one module.
     # The browser supplies the vector primitives as qualified SDK calls.
