@@ -35,7 +35,9 @@ owned by the Administrators group. Use `with_attributes` at creation in
 `private_state_windows.rs` for the directory, lock and temporary data file.
 Keep the owner, permissions and reparse checks on existing files. The
 installed SDK tests check the resulting owner and protected DACL on each
-Windows host after concurrent saves.
+Windows host after concurrent saves. Use the built-in .NET Framework file
+and directory APIs from `powershell.exe`. On the ARM64 runner the `Get-Acl`
+module could not load in that shell.
 
 `stdlib/modules/system.rs` uses fixed desktop helpers and bounded text. `python3 tests/desktop_actions.py` passes invalid input before invoking a desktop helper and tests Linux calls with a temporary PATH. Keep automated tests isolated from the user's clipboard and notifications.
 

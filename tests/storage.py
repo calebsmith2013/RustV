@@ -15,12 +15,19 @@ MEMORY = ("RUSTV_LANTERN_PREVIEW_FILE", "RUSTV_LANTERN_RECORD", "RUSTV_LANTERN_R
 
 def windows_owner(root):
     # An elevated account can have a default owner different from its SID.
-    # Inspect both the persistent lock and the last atomically replaced file.
+    # Use the Windows PowerShell runtime's file APIs directly. A shell
+    # launched under pwsh can inherit an incompatible Get-Acl module.
     script = r"""
 $ErrorActionPreference = "Stop"
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
-foreach ($file in ".", "app-score-demo.lock", "app-score-demo.json") {
-    $security = Get-Acl -LiteralPath $file
+$root = $env:RUSTV_TEST_SAVE_ROOT
+foreach ($name in "", "app-score-demo.lock", "app-score-demo.json") {
+    $file = [IO.Path]::Combine($root, $name)
+    $security = if ($name) {
+        [IO.File]::GetAccessControl($file)
+    } else {
+        [IO.Directory]::GetAccessControl($file)
+    }
     $owner = $security.GetOwner([Security.Principal.SecurityIdentifier])
     if (!$user.Equals($owner) -or !$security.AreAccessRulesProtected) {
         throw "Wrong owner or inherited permissions on $file"
@@ -28,7 +35,7 @@ foreach ($file in ".", "app-score-demo.lock", "app-score-demo.json") {
 }
 """
     subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-                   cwd=root, timeout=45, check=True)
+                   env=dict(os.environ, RUSTV_TEST_SAVE_ROOT=str(root)), timeout=45, check=True)
 
 
 def exercise(work, stage):
