@@ -133,7 +133,7 @@ jobs:
           python tests/sdk_package_list.py
       - name: Build from the locked source mirror
         if: env.SELECTED == 'true'
-        run: python tools/build_portable_sdk.py --embed-tools --embed-cargo --release-packages --output build/kit
+        run: python tools/build_portable_sdk.py --embed-tools --embed-cargo --release-packages --data-libs --output build/kit
       - name: Build optional native and compiled web targets
         if: env.SELECTED == 'true'
         run: python tools/build_lantern_component.py build/kit ${{ matrix.target }} --engine build/engine --output build/dist

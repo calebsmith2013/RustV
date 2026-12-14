@@ -31,6 +31,8 @@ def inspect_kit(kit, target):
     fields = (kit / "sdk.version").read_text().splitlines()
     if not {"portable", f"host: {target}", f"target: {target}"} <= set(fields):
         raise ValueError(f"expected a native {target} kit")
+    if "data-libs" not in fields:
+        raise ValueError("portable release kits require --data-libs")
     if (kit / "VERSION").read_text().strip() != version:
         raise ValueError(f"expected RustV {version}")
     expected = {"librustv_lantern.rlib", "librustv_visual_check.rmeta", "librustv_visual_check.rlib",

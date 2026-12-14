@@ -53,8 +53,11 @@ class PackageList(unittest.TestCase):
                      "librustv_visual_check.rmeta", "librustv_visual_check.rlib"]
             (kit / "packages").mkdir()
 
-            def manifest(names):
-                lines = [f"host: {target}", f"target: {target}", "portable"]
+            def manifest(names, *, data=True):
+                lines = [f"host: {target}", f"target: {target}"]
+                if data:
+                    lines.append("data-libs")
+                lines.append("portable")
                 for name in fixed + [f"packages/lib{p}.rlib" for p in sorted(names)]:
                     file = kit / name
                     file.write_bytes(name.encode())
@@ -63,6 +66,9 @@ class PackageList(unittest.TestCase):
 
             manifest(RELEASE)
             self.assertEqual(inspect_kit(kit, target), version)
+            manifest(RELEASE, data=False)
+            with self.assertRaisesRegex(ValueError, "--data-libs"):
+                inspect_kit(kit, target)
             for name in RELEASE:
                 manifest(RELEASE - {name})
                 with self.assertRaisesRegex(ValueError, "missing libraries"):
