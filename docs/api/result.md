@@ -127,3 +127,45 @@ Keep the success as an option. A failure becomes `none()`, discarding the error.
 ### `result.err`
 
 Keep the error as an option. A success becomes `none()`, discarding its value.
+
+## Pairs and lists
+
+Choose `result.collect` for the first error or `result.partition` for every error. The error type can be any RustV type shared by the inputs.
+
+```rustv playground
+use std result;
+
+fn main() {
+    let rows: list<result<int, int>> = [ok(5), err(2), ok(7), err(4)];
+    let pair = result.zip(rows[0], rows[2]);
+    if let ok((x, y)) = pair { print(f"{x} and {y}"); }
+    let sum = result.zip_with(rows[0], rows[2], |x, y| x + y);
+    if let ok(total) = sum { print(f"total {total}"); }
+    if let err(line) = result.collect(rows) { print(f"first error {line}"); }
+    let (values, errors) = result.partition(rows);
+    print(f"{values[1]} and errors on {errors[0]}, {errors[1]}");
+}
+```
+
+```text
+5 and 7
+total 12
+first error 2
+7 and errors on 2, 4
+```
+
+### `result.zip`
+
+Combine `result<A, E>` and `result<B, E>` into `result<(A, B), E>`. When both fail, keep the left error. Both input expressions run before the call.
+
+### `result.zip_with`
+
+Call the combining function once when both inputs succeed. Return its value in `ok`. On failure, skip the callback and preserve the first error from left to right.
+
+### `result.collect`
+
+Turn `list<result<T, E>>` into `result<list<T>, E>`, preserving order. Return the first error or a successful list, including for an empty input. Use [`seq.try_map`](seq.md) to stop producing new results after a failure.
+
+### `result.partition`
+
+Return `(list<T>, list<E>)` with every success in the first list and every error in the second. Each list preserves the relative order of its inputs.

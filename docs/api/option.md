@@ -127,3 +127,35 @@ Remove one layer from `option<option<T>>`. The inner value survives only if both
 ### `option.transpose`
 
 Move a result outside an option. `none()` becomes `ok(none())`. A present success becomes `ok(some(value))` and a present failure becomes `err(error)`. [`result.transpose`](result.md#collect-the-values-that-exist) reverses this operation.
+
+## Pairs and lists
+
+These operations require every input to be present. They preserve the order and types of the contained values.
+
+```rustv playground
+use std option;
+
+fn main() {
+    let pair = option.zip(some("size"), some(8));
+    let (label, size) = option.unzip(pair);
+    let some(name) = label else { return; };
+    let some(values) = option.collect([size, some(12)]) else { return; };
+    print(f"{name} {values[0]} {values[1]}");
+}
+```
+
+```text
+size 8 12
+```
+
+### `option.zip`
+
+Combine `option<A>` and `option<B>` into `option<(A, B)>`. If either input is absent, the result is `none()`. Use `option.zip_with` to apply a function to the two values.
+
+### `option.unzip`
+
+Split `some((a, b))` into `(some(a), some(b))`. An absent pair becomes `(none(), none())`.
+
+### `option.collect`
+
+Turn `list<option<T>>` into `option<list<T>>`. Stop at the first `none()`. An empty input produces a present empty list.

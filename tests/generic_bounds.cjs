@@ -13,6 +13,13 @@ assert.match(run("fn a<T: json>(T v) {} fn main() {}").error, /the json bound re
 const demo = run(fs.readFileSync(path.resolve(__dirname, "../examples/generic_totals.rv"), "utf8"));
 assert.ok(!demo.error, demo.error);
 assert.equal(demo.stdout, "Score: 11\nTeam: Blue Birds\nGap: 12\nGap: 8\nGap: 1.5\nGap: 0.75\n");
+const outcomes = run(fs.readFileSync(path.join(__dirname, "outcome_pairs.rv"), "utf8"));
+assert.equal(outcomes.status, 0, outcomes.error || outcomes.stderr);
+assert.equal(outcomes.stdout, "combine\nid=8 3 2 4\n");
+for (const expr of ["option.unzip(some((2,)))", "option.collect([1])", "result.partition([some(1)])", "result.collect([false])"]) {
+    const bad = run("use std option; use std result; fn main() { " + expr + "; }");
+    assert.match(bad.error || "", /optional pair|expected option|expected result/, expr);
+}
 const readings = `struct Reading(text label);
 fn present<T>(option<T> value) -> bool { none() != value }
 fn measure() -> option<Reading> { print("once"); some(Reading("ready")) }
@@ -74,6 +81,13 @@ for (const body of [
     "let a: result<option<Reading>> = ok(none()); let b = result.transpose(a); let same = b == b;",
     'let a = result.map(missing(), |n| Reading("hi")); let same = a == a;',
     'let a = bool_then_some(false, Reading("hi")); let same = a == a;',
+    "let a = option.zip(blank(), some(1)); let same = a == a;",
+    "let (a, b) = option.unzip(option.zip(blank(), some(1))); let same = a == a;",
+    "let a = option.collect(list<option<Reading>>()); let same = a == a;",
+    "let a = result.zip(converted(), missing()); let same = a == a;",
+    "let a = result.zip_with(missing(), missing(), |a, b| -> Reading { make(a) }); let same = a == a;",
+    "let a = result.collect(list<result<Reading>>()); let same = a == a;",
+    "let (a, b) = result.partition(list<result<Reading>>()); let same = a == a;",
     "let same = require_eq(blank());",
 ]) {
     const output = run(declarations + "fn main() { " + body + " }");

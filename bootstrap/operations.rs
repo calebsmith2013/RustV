@@ -151,7 +151,8 @@ const SEQ: &[Group] = &[
 ];
 
 const OPTION: &[Group] = &[
-    (&["flatten", "transpose"], 1, &[]),
+    (&["flatten", "transpose", "unzip", "collect"], 1, &[]),
+    (&["zip"], 2, &[]),
     (&["or_else", "unwrap_or_else", "ok_or_else"], 2, &[(1, 0)]),
     (
         &["map", "and_then", "filter", "is_some_and", "is_none_or"],
@@ -162,7 +163,9 @@ const OPTION: &[Group] = &[
 ];
 
 const RESULT: &[Group] = &[
-    (&["ok", "err", "flatten", "transpose"], 1, &[]),
+    (&["ok", "err", "flatten", "transpose", "collect", "partition"], 1, &[]),
+    (&["zip"], 2, &[]),
+    (&["zip_with"], 3, &[(2, 2)]),
     (
         &[
             "map",

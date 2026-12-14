@@ -4,6 +4,7 @@
 
 ### Added
 
+- Combine [options](docs/api/option.md#pairs-and-lists) and [results](docs/api/result.md#pairs-and-lists) with `zip` and `collect`. Split optional pairs with `option.unzip`, combine successes with `result.zip_with` and keep all errors with `result.partition`.
 - Use [`loop` expressions](docs/language.md#loop-expressions) to produce values with `break value;`. A loop can return a tuple, propagate an error with `?` or supply the last value of a function.
 - Catch misspelled types and incorrect type argument counts in [compiler diagnostics](docs/language.md#read-a-compiler-error), including unused code. `rustv check` and editor diagnostics can show several locations together. Apply unambiguous name fixes in the editor or playground.
 - Infer [parts of a local type](docs/language.md#partial-type-inference) with `_` in annotations, collection constructors, callback results and nested call arguments. RustV now parses generic parameter lists and explicit call arguments in its own compiler sources. Deeply nested types report a source error.

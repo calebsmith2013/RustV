@@ -383,6 +383,52 @@ function standard(vm) {
         v.tag === "some" ? requireType(next(v.items[0]), "option", at) : vm.emptyOption(at, next.resultType?.args[0]));
     def("option.filter", "option fn1", (v, keep, at) =>
         v.tag === "none" || requireType(keep(v.items[0]), "bool", at) ? v : discarded(v.items[0], at));
+    // Preserve the type of an absent pair even when just one side is missing.
+    // Equality still depends on both payload types.
+    function pairType(left, right, at) {
+        if (!vm.typeHints) return;
+        const args = [left, right].map(v => {
+            const known = vm.argumentType(v);
+            if (known?.name) return known;
+            const item = typeVariable();
+            if (v.tag === "some" || v.tag === "ok") typeCheck(vm, v.items[0], item, at);
+            return item;
+        });
+        return {name: TUPLE, args};
+    }
+    function collected(items, wrapper, at) {
+        const payload = vm.argumentType(items)?.args[0];
+        const output = [];
+        for (const item of items) {
+            vm.tick(at);
+            requireType(item, wrapper, at);
+            if (item.tag === "none" || item.tag === "err") {
+                const type = payload || vm.argumentType(item);
+                const list = type && {name: "list", args: [type]};
+                return item.tag === "none" ? vm.emptyOption(at, list) : skipped(item, list);
+            }
+            output.push(item.items[0]);
+        }
+        if (payload) vm.typeHints.set(output, {name: "list", args: [payload]});
+        vm.track(output, at);
+        return wrapper === "option" ? some(output) : ok(output);
+    }
+    def("option.collect", "list", (items, at) => collected(items, "option", at));
+    def("option.zip", "option option", (a, b, at) =>
+        a.tag === "some" && b.tag === "some" ? some(tupleValue([a.items[0], b.items[0]])) :
+            vm.emptyOption(at, pairType(a, b, at)));
+    def("option.unzip", "option", (v, at) => {
+        if (v.tag === "none") {
+            const pair = vm.argumentType(v);
+            if (pair?.name && (pair.name !== TUPLE || pair.args.length !== 2)) {
+                throw new Diagnostic(at, "option.unzip expects an optional pair");
+            }
+            return tupleValue([0, 1].map(i => vm.emptyOption(at, pair?.args[i])));
+        }
+        const pair = v.items[0];
+        if (kind(pair) !== TUPLE || pair.fields.size !== 2) throw new Diagnostic(at, "option.unzip expects an optional pair");
+        return tupleValue([some(pair.fields.get("0")), some(pair.fields.get("1"))]);
+    });
     def("option.zip_with", "option option fn2", (a, b, combine, at) =>
         a.tag === "some" && b.tag === "some" ? some(combine(a.items[0], b.items[0])) : vm.emptyOption(at, combine.resultType));
     def("option.is_some_and", "option fn1", (v, test, at) =>
@@ -411,6 +457,25 @@ function standard(vm) {
         }
         return copy;
     }
+    def("result.zip", "result result", (a, b, at) =>
+        a.tag === "ok" && b.tag === "ok" ? ok(tupleValue([a.items[0], b.items[0]])) :
+            skipped(a.tag === "err" ? a : b, pairType(a, b, at)));
+    def("result.zip_with", "result result fn2", (a, b, combine) =>
+        a.tag === "ok" && b.tag === "ok" ? ok(combine(a.items[0], b.items[0])) :
+            skipped(a.tag === "err" ? a : b, combine.resultType));
+    def("result.collect", "list", (items, at) => collected(items, "result", at));
+    def("result.partition", "list", (items, at) => {
+        const values = [], errors = [];
+        vm.tick(at, items.length);
+        for (const item of items) {
+            requireType(item, "result", at);
+            (item.tag === "ok" ? values : errors).push(item.items[0]);
+        }
+        const type = vm.argumentType(items);
+        if (type?.args[0]) vm.typeHints.set(values, {name: "list", args: [type.args[0]]});
+        if (type?.args[1]) vm.typeHints.set(errors, {name: "list", args: [type.args[1]]});
+        return tupleValue([vm.track(values, at), vm.track(errors, at)]);
+    });
     def("result.map", "result fn1", (v, transform) =>
         v.tag === "ok" ? ok(transform(v.items[0])) : skipped(v, transform.resultType));
     def("result.map_err", "result fn1", (v, transform) =>

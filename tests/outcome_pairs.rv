@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std option;
+use std result;
+
+eq struct Issue(int row, text details);
+
+fn combine(text name, int value) -> text {
+    print("combine");
+    f"{name}={value}"
+}
+
+fn main() -> result<unit> {
+    let pair = option.zip(some("x"), some(3));
+    let (key, value) = option.unzip(pair);
+    if key != some("x") || value != some(3) { return err("pair"); }
+    let (absent, lost) = option.unzip(option.zip(none::<bool>(), value));
+    if absent != none() || lost != none() { return err("missing pair"); }
+    let complete = option.collect([some("a"), some("b")]);
+    if complete != some(["a", "b"]) { return err("option sequence"); }
+    if option.collect([some(1), none(), some(2)]) != none() { return err("missing"); }
+    if option.collect(list<option<int>>()) != some(list<int>()) { return err("empty option list"); }
+
+    let name: result<text, Issue> = ok("id");
+    let n: result<int, Issue> = ok(8);
+    let first: result<text, Issue> = err(Issue(1, "name"));
+    let second: result<int, Issue> = err(Issue(2, "value"));
+    if result.zip(name, n) != ok(("id", 8)) { return err("two values"); }
+    if result.zip(first, second) != err(Issue(1, "name")) { return err("left error"); }
+    if result.zip(name, second) != err(Issue(2, "value")) { return err("right error"); }
+    if result.zip_with(first, second, combine) != first { return err("first failure"); }
+    if result.zip_with(name, second, combine) != err(Issue(2, "value")) { return err("second failure"); }
+    let ok(text_value) = result.zip_with(name, n, combine) else { return err("missing value"); };
+    if result.zip_with(n, n, |a, b| a + b) != ok(16) { return err("inline callback"); }
+    let inputs = [n, second, ok(3), err(Issue(4, "value"))];
+    if result.collect(inputs) != err(Issue(2, "value")) { return err("first problem"); }
+    if result.collect([n, ok(2)]) != ok([8, 2]) { return err("result sequence"); }
+    if result.collect(list<result<int>>()) != ok(list<int>()) { return err("empty result list"); }
+    let (values, errors) = result.partition(inputs);
+    if values != [8, 3] || errors != [Issue(2, "value"), Issue(4, "value")] { return err("order"); }
+    let (a, b) = result.partition(list<result<int, Issue>>());
+    if list_len(a) != 0 || list_len(b) != 0 { return err("empty partition"); }
+    print(f"{text_value} {values[1]} {errors[0].row} {errors[1].row}");
+    ok(())
+}

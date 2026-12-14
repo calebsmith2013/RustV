@@ -1,6 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Combinators for optional values. An unselected callback never runs.
 
+use rustv_std::RvList;
+
+pub async fn rv_zip<T, U>(left: Option<T>, right: Option<U>) -> Option<(T, U)> {
+    left.zip(right)
+}
+
+pub async fn rv_unzip<T, U>(pair: Option<(T, U)>) -> (Option<T>, Option<U>) {
+    pair.unzip()
+}
+
+pub async fn rv_collect<T: Clone>(items: RvList<Option<T>>) -> Option<RvList<T>> {
+    items.elements().collect::<Option<Vec<_>>>().map(RvList::from_vec)
+}
+
 pub async fn rv_map<T, U>(value: Option<T>, transform: impl AsyncFn(T) -> U) -> Option<U> {
     Some(transform(value?).await)
 }

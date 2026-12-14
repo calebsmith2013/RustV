@@ -587,10 +587,15 @@ class Runtime {
                 this.tick(at, Number(count));
                 return this.track(Array(Number(count)).fill(item), at);
             }
-            case "empty":
-                if (node.type.name === "list") return [];
-                checkOrderedType(scope.resolve(node.type.args[0]), at);
-                return node.type.name === "set" ? new OrderedSet() : new OrderedMap();
+            case "empty": {
+                const type = scope.resolve(node.type);
+                if (type.name !== "list") checkOrderedType(type.args[0], at);
+                const value = type.name === "list" ? [] : type.name === "set" ? new OrderedSet() : new OrderedMap();
+                // Inline constructors can reach an operation without a let
+                // binding. Preserve their element types even on an empty input.
+                if (this.typeHints && type.args.some(arg => arg.name)) this.typeHints.set(value, type);
+                return value;
+            }
             case "list": {
                 const values = node.values.map(read);
                 for (const value of values) requireType(value, kind(values[0]), at);

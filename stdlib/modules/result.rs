@@ -1,6 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Preserve the error type unless the caller explicitly changes it.
 
+use rustv_std::RvList;
+
+pub async fn rv_zip<T, U, E>(left: Result<T, E>, right: Result<U, E>) -> Result<(T, U), E> {
+    Ok((left?, right?))
+}
+
+pub async fn rv_zip_with<T, U, V, E>(
+    left: Result<T, E>,
+    right: Result<U, E>,
+    combine: impl AsyncFn(T, U) -> V,
+) -> Result<V, E> {
+    Ok(combine(left?, right?).await)
+}
+
+pub async fn rv_collect<T: Clone, E: Clone>(items: RvList<Result<T, E>>) -> Result<RvList<T>, E> {
+    items.elements().collect::<Result<Vec<_>, _>>().map(RvList::from_vec)
+}
+
+pub async fn rv_partition<T: Clone, E: Clone>(items: RvList<Result<T, E>>) -> (RvList<T>, RvList<E>) {
+    let mut values = Vec::new();
+    let mut errors = Vec::new();
+    for item in items.elements() {
+        match item {
+            Ok(value) => values.push(value),
+            Err(error) => errors.push(error),
+        }
+    }
+    (RvList::from_vec(values), RvList::from_vec(errors))
+}
+
 pub async fn rv_map<T, U, E>(value: Result<T, E>, transform: impl AsyncFn(T) -> U) -> Result<U, E> {
     Ok(transform(value?).await)
 }
