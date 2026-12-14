@@ -112,3 +112,31 @@ fn draw_grid<T>(lantern.Frame page, TileGrid layout, grid.Grid<T> board,
     }
     ok(())
 }
+
+// Merge neighboring solid tiles on each row so crossing a tile seam
+// cannot catch the character. Zero always represents empty space.
+fn tile_walls(TileGrid layout, grid.Grid<int> board, list<int> solid) -> result<list<lantern.Rect2>> {
+    if !grid.valid(board) || layout.columns != board.width || layout.rows != board.height {
+        return err("tile_walls needs a board that fits the layout");
+    }
+    tile_bounds(layout)?;
+    let ids = set_from(solid);
+    if set_contains(ids, 0) { return err("zero is an empty tile"); }
+    let mut walls = list<lantern.Rect2>();
+    for y in 0..board.height {
+        let mut x = 0;
+        let row = y * board.width;
+        while x < board.width {
+            if !set_contains(ids, board.cells[row + x]) {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < board.width && set_contains(ids, board.cells[row + x]) { x += 1; }
+            let at = tile_origin(layout, lantern.GridPoint(start, y));
+            let width = math.from_int((x - start) * layout.width);
+            push(walls, lantern.Rect2(at.x, at.y, width, math.from_int(layout.height)));
+        }
+    }
+    return ok(walls);
+}

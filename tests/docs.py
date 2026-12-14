@@ -777,7 +777,7 @@ fn main() {
 """),
 ]
 cases.extend({"id": label, "source": source} for label, source in extra)
-for name in ["drawing", "shapes", "tiles", "sprites", "labels", "textured_mesh", "tinted", "paths", "burst", "lighting"]:
+for name in ["drawing", "shapes", "lantern_menu", "tiles", "sprites", "labels", "textured_mesh", "tinted", "paths", "burst", "lighting"]:
     cases.append({"id": name, "visual": True, "source": (ROOT / f"tests/{name}.rv").read_text()})
 # One process renders every lesson, including the full input recordings.
 # Reserve wall time for every launch as well as each replay. Each program

@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Use the same pixel boundaries for taps, drawing and automated tests.
+use lantern;
+use std math;
+
+eq struct Menu(TileGrid layout, list<text> labels, int selected, option<int> choice);
+
+fn menu(lantern.Vec2 origin, int width, int height, list<text> labels) -> result<Menu> {
+    let layout = TileGrid(origin, 1, list_len(labels), width, height);
+    tile_bounds(layout)?;
+    return ok(Menu(layout, labels, 0, none()));
+}
+
+// One movement per press, even if the button is held. A tap takes priority
+// over simultaneous keyboard input. Passing no input clears the last choice.
+fn menu_step(Menu view, bool up, bool down, bool accept, option<lantern.Vec2> tap) -> result<Menu> {
+    let count = list_len(view.labels);
+    if view.layout.columns != 1 || view.layout.rows != count || view.selected >= count {
+        return err("menu needs one row for each label and a selection in range");
+    }
+    tile_bounds(view.layout)?;
+    let mut index = view.selected;
+    let mut confirm = accept;
+    let mut hit: option<lantern.GridPoint> = none();
+    if let some(point) = tap { hit = tile_at(view.layout, point); }
+    if let some(cell) = hit {
+        index = cell.y;
+        confirm = true;
+    } else if down && !up {
+        index = (index + 1) % count;
+    } else if up && !down {
+        index = if index == 0 { count - 1 } else { index - 1 };
+    }
+    let choice: option<int> = if confirm { some(index) } else { none() };
+    return ok(Menu(view.layout, view.labels, index, choice));
+}
+
+fn menu_input(Menu view, lantern.Input event) -> result<Menu> {
+    let up = action(event, ["Up", "W", "DpadUp", "LeftStickUp"])?;
+    let down = action(event, ["Down", "S", "DpadDown", "LeftStickDown"])?;
+    let accept = action(event, ["Return", "Space", "South", "Start"])?;
+    let tap: option<lantern.Vec2> = if event.left_pressed { some(pointer(event)) } else { none() };
+    return menu_step(view, up.pressed, down.pressed, accept.pressed, tap);
+}
+
+fn draw_menu(lantern.Frame page, Menu view, int scale, int base, int ink, int accent) -> result<unit> {
+    menu_step(view, false, false, false, none())?;
+    let layout = view.layout;
+    let width = math.from_int(layout.width);
+    let height = math.from_int(layout.height);
+    for i, label in view.labels {
+        let size = lantern.measure(label, scale)?;
+        if size.x > width || size.y > height { return err(f"label {i} does not fit its menu row"); }
+        let at = tile_origin(layout, lantern.GridPoint(0, i));
+        let active = i == view.selected;
+        let paper = if active { accent } else { base };
+        let color = if active { base } else { ink };
+        lantern.rounded_rect(page, at.x, at.y, layout.width, layout.height, layout.height / 3, paper)?;
+        lantern.text(page, at.x + (width - size.x) * 0.5, at.y + (height - size.y) * 0.5,
+                     scale, label, color)?;
+    }
+    return ok(());
+}
+
+fn draw_meter(lantern.Frame page, lantern.Vec2 origin, int width, int height,
+              f32 fraction, int base, int fill) -> result<unit> {
+    if !math.finite(fraction) { return err("meter needs a finite fraction"); }
+    lantern.rounded_rect(page, origin.x, origin.y, width, height, height / 2, base)?;
+    let pixels = math.saturating_int(math.round(math.from_int(width) * clamp(fraction, 0.0, 1.0)));
+    if pixels > 0 {
+        lantern.rounded_rect(page, origin.x, origin.y, pixels, height, height / 2, fill)?;
+    }
+    return ok(());
+}

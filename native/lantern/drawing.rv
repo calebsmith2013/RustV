@@ -55,3 +55,10 @@ fn stroke(lantern.Frame page, list<lantern.Vec2> points, bool closed, int color)
     }
     return ok(());
 }
+
+fn animation_sprite(lantern.Animator pose, list<lantern.Sprite> sheet) -> result<lantern.Sprite> {
+    let some(sprite) = list_get(sheet, pose.frame) else {
+        return err(f"animation frame {pose.frame} is outside the sprite sheet");
+    };
+    return ok(sprite);
+}

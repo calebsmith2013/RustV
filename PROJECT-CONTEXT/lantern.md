@@ -33,6 +33,10 @@ links the examples to game development tasks.
   `tests/docs.py` runs the same RustV cases in the offline playground and
   `tests/installers.py` exercises the installed SDK on each host.
 
+## Menus and tile maps
+
+`native/lantern/menu.rv` uses a one-column `TileGrid` so a menu and its tap targets share rounded origins and half-open edges. `menu_step` accepts explicit actions to support custom bindings and headless tests. `tile_walls` in `native/lantern/board.rv` joins solid IDs on the same row. Recompute on edits, outside the frame loop. Run `build/rustv1 test tests/lantern_menu.rv` for logic. The same file has a rendering entry point for `tests/docs.py`.
+
 ## Image callbacks
 
 `core/lantern_pattern.rv` implements `pattern` and `shade` in RustV. Keep

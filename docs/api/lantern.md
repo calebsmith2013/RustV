@@ -926,6 +926,33 @@ Select a looping pose using elapsed seconds and frames per second. The list must
 
 Return a reflected copy of a sprite. The first flag reverses columns and the second reverses rows. Both can be set together.
 
+## Draw the current pose
+
+Switch costumes by changing the sheet. The animation keeps its time.
+Try choosing frame 2 to see how a missing pose is reported.
+
+```rustv playground
+use lantern as art;
+
+fn main() -> result<unit> {
+    let pixels = art.pixel_art([".0..0.", "000.1.", ".0..1."], [0xffed93, 0xff8762])?;
+    let sheet = art.sheet(art.sprite(pixels), 2, 1)?;
+    let start = art.animator([art.Animation("spark", [0, 1], 2.0, true)])?;
+    let pose = art.advance_animation(start, 0.5)?;
+    let page = art.frame(112, 64)?;
+    art.clear(page, 0x252448);
+    art.blit(page, art.animation_sprite(start, sheet)?, 8.0, 8.0, 48, 48)?;
+    art.blit(page, art.animation_sprite(pose, sheet)?, 56.0, 8.0, 48, 48)?;
+    return ok(());
+}
+```
+
+### `lantern.animation_sprite`
+
+Look up the controller's zero-based sheet index. An out-of-range
+frame returns an error. [Queue a landing animation](#queue-a-landing-animation)
+to move between clips.
+
 ## Move a point in two dimensions
 
 Subtract positions to obtain a displacement vector. Its length is five for this three-by-four triangle. Normalize the displacement, multiply by two and add the step to the starting position.
@@ -1601,6 +1628,37 @@ and so on. Each sprite scales to the dimensions of a single tile. The
 board must be nonempty and have exactly one ID per cell. Invalid IDs or
 dimensions return an error before painting. The same limits as
 `lantern.blit` apply to tile positions and sizes.
+
+## Turn tiles into platforms
+
+Tile IDs 1 and 2 are solid. Changing the list to `[2]` makes the first
+platform disappear. Use the same layout to draw the tiles and move a
+[platform character](#jump-from-a-ledge).
+
+```rustv playground
+use lantern as art;
+use std grid;
+
+fn main() -> result<unit> {
+    let level = grid.from_rows([[1, 1, 0, 0], [0, 1, 2, 1]])?;
+    let layout = art.tiles_for(level, art.Vec2(8.0, 32.0), 16, 16)?;
+    for wall in art.tile_walls(layout, level, [1, 2])? {
+        print(f"At {wall.x:.0} {wall.y:.0}, width {wall.width:.0}");
+    }
+    return ok(());
+}
+```
+
+```text
+At 8 32, width 32
+At 24 48, width 48
+```
+
+### `lantern.tile_walls`
+
+Group each horizontal run of solid tiles into a single wall. Adjacent
+IDs may differ. The result follows row order. Rebuild the walls after
+edits. Invalid layouts, mismatched dimensions and solid ID zero return errors.
 
 ## Paint a tile map
 
@@ -2726,6 +2784,70 @@ Detect a keyboard repeat event from the platform during this update. To erase on
 ### `lantern.released`
 
 Detect a key’s transition to the released state on this update. Check each frame to avoid missing the transition.
+
+## Choose from a menu
+
+Use the arrows, W and S or a gamepad to move. Press Return or Space
+to accept, or tap a row. The meter remembers the last choice. Press
+Escape to close the window.
+
+```rustv playground
+use lantern as art;
+use std math;
+
+struct Picker(art.Menu view, int level);
+
+fn tick(art.Frame page, art.Input event, Picker previous) -> result<option<Picker>> {
+    if art.pressed(event, "Escape") { return ok(none()); }
+    let view = art.menu_input(previous.view, event)?;
+    let level = option_unwrap_or(view.choice, previous.level);
+    let fill = math.from_int(level + 1) / 3.0;
+    art.clear(page, 0x1c203b);
+    art.draw_menu(page, view, 1, 0x303159, 0xffedc5, 0xffce68)?;
+    art.draw_meter(page, art.Vec2(16.0, 84.0), 112, 6, fill, 0x303159, 0x7ae9cf)?;
+    return ok(some(Picker(view, level)));
+}
+
+fn main() -> result<unit> {
+    let start = art.menu(art.Vec2(16.0, 10.0), 112, 22, ["COVE", "RIDGE", "PEAK"])?;
+    let down = art.menu_step(start, false, true, false, none())?;
+    let view = art.Menu(start.layout, start.labels, down.selected, none());
+    return art.run(art.window("Choose a trail", 144, 100), Picker(view, 0), tick);
+}
+```
+
+### `lantern.menu`
+
+Start on row zero. Supply a position, button width, row height and a
+nonempty list of labels. Dimensions follow `tile_bounds`.
+
+### `lantern.Menu`
+
+Restore a [menu](../api-types.md#lanternmenu) with one column, one row
+per label and a zero-based selection. A choice lasts one update.
+
+### `lantern.menu_step`
+
+Advance using up, down, confirm and an optional tap position. Movement
+wraps at both ends. Opposite directions cancel. A tap inside the menu
+selects and activates that row first. Use this for custom controls and tests.
+
+### `lantern.menu_input`
+
+Read the arrow keys, W/S, D-pad and left stick. Return, Space, South and
+Start confirm. A primary click or tap also works.
+
+### `lantern.draw_menu`
+
+Center each label at the chosen pixel font scale. Supply the normal
+background, text and highlight colors. The selected row uses the background
+color for its text. A label that exceeds its row returns an error.
+
+### `lantern.draw_meter`
+
+Draw a horizontal bar at a position with a width, height and two colors.
+The fraction must be finite. Values below zero draw an empty track and
+values above one fill it.
 
 ## Touch, pens and gestures
 

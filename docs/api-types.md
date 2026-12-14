@@ -1366,6 +1366,14 @@ The initial configuration for `lantern.run`. Use `lantern.window` to set a title
 - **Desktop layout** · `bool adaptive` · `bool borderless` · `int min_width` · `int min_height`
 - **Drag and resize** · `int drag_width` · `int drag_height` · `int resize_border`
 
+### `lantern.Menu`
+
+The [menu](api/lantern.md#choose-from-a-menu) shares a one-column layout
+between drawing and input. `selected` follows navigation. `choice` is
+present only on the update that activates a row.
+
+[`lantern.TileGrid layout`](#lanterntilegrid) · `list<text> labels` · `int selected` · `option<int> choice`
+
 ### `lantern.Button`
 
 An action or control during one update. `down` reports whether it is held. A press and release can both be true during a short tap. Create a snapshot with `lantern.Button` or combine bindings with `lantern.action`.

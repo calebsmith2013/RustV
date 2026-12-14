@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std grid;
+use std math;
+
+fn test_menu() -> result<unit> {
+    let origin = art.Vec2(2.1, 3.9);
+    let menu = art.menu(origin, 50, 16, ["A", "B", "C"])?;
+    let first = art.menu_step(menu, true, false, false, none())?;
+    if first.selected != 2 || first.choice != none() { return err("up wraps"); }
+    let second = art.menu_step(first, false, true, true, none())?;
+    if second.selected != 0 || second.choice != some(0) { return err("down wraps and activates"); }
+    let tap = art.menu_step(second, true, false, true, some(art.Vec2(2.0, 20.0)))?;
+    if tap.selected != 1 || tap.choice != some(1) { return err("tap wins"); }
+    let miss = art.menu_step(tap, true, true, false, some(art.Vec2(52.0, 4.0)))?;
+    if miss.selected != 1 || miss.choice != none() { return err("edge and clearing"); }
+    if is_ok(art.menu(origin, 4, 12, list<text>())) { return err("empty"); }
+    return ok(());
+}
+
+fn test_tile_walls() -> result<unit> {
+    let board = grid.from_rows([[1, 1, 2, 1, 0], [0, 3, 0, 2, 3]])?;
+    let layout = art.tiles_for(board, art.Vec2(2.1, 3.9), 6, 4)?;
+    let walls = art.tile_walls(layout, board, [2, 1, 2])?;
+    if walls != [art.Rect2(2.0, 4.0, 24.0, 4.0), art.Rect2(20.0, 8.0, 6.0, 4.0)] {
+        return err("merge solid neighbors without losing the rounded origin");
+    }
+    if is_ok(art.tile_walls(layout, board, [0])) || is_ok(art.tile_walls(
+        art.TileGrid::{columns: 8, ..layout}, board, [1])) { return err("invalid map"); }
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    test_menu()?;
+    test_tile_walls()?;
+    let view = art.menu(art.Vec2(4.0, 4.0), 64, 14, ["START", "BACK"])?;
+    let page = art.frame(72, 52)?;
+    art.clear(page, 0x20254e);
+    art.draw_menu(page, view, 1, 0x403762, 0xffffff, 0xffc764)?;
+    for i, value in [-0.2, 0.52, 1.1] {
+        art.draw_meter(page, art.Vec2(4.0, 34.0 + math.from_int(i) * 6.0),
+                       36, 4, value, 0x403762, 0x7beed1)?;
+    }
+    let sheet = art.sheet(art.sprite(art.pixel_art(["10", "01"], [0xfba560, 0xffe264])?), 2, 1)?;
+    let pose = art.animator([art.Animation("spark", [1, 2], 4.0, false)])?;
+    art.blit(page, art.animation_sprite(pose, sheet)?, 48.0, 34.0, 12, 14)?;
+    if is_ok(art.animation_sprite(art.advance_animation(pose, 0.25)?, sheet)) {
+        return err("unknown sheet frame");
+    }
+    return ok(());
+}
