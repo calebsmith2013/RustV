@@ -6,9 +6,60 @@ use std::collections::{hash_map::DefaultHasher, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+
+pub(super) const USAGE: &str = "rustv watch [check | build | test | run] [PROJECT] [--lib] [--locked] [--filter TEXT] [--incremental-dir DIR] [--interval MS] [--once]";
+
+// Sources and dependency locks must work on filesystems with coarse clocks
+// and when an editor preserves timestamps. Stream a bounded snapshot so a
+// concurrently growing file cannot keep a polling pass alive indefinitely.
+fn contents(path: &Path, mut remaining: u64) -> std::io::Result<u64> {
+    let mut file = fs::File::open(path)?;
+    let mut hash = DefaultHasher::new();
+    let mut buffer = [0; 16384];
+    while remaining != 0 {
+        let count = remaining.min(buffer.len() as u64) as usize;
+        file.read_exact(&mut buffer[..count])?;
+        hash.write(&buffer[..count]);
+        remaining -= count as u64;
+    }
+    Ok(hash.finish())
+}
+
+fn file_fingerprint(path: &Path, state: &mut DefaultHasher) {
+    path.hash(state);
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    meta.file_type().hash(state);
+    let meta = if meta.is_symlink() {
+        fs::read_link(path).ok().hash(state);
+        let Ok(target) = fs::metadata(path) else {
+            return;
+        };
+        target
+    } else {
+        meta
+    };
+    meta.len().hash(state);
+    // Keep large media files cheap to watch. All RustV sources, manifests
+    // and lock files use their contents, regardless of size.
+    let source = path.extension().is_some_and(|ext| ext == "rv")
+        || path
+            .file_name()
+            .is_some_and(|name| name == "RustV.toml" || name == super::lockfile::NAME);
+    if meta.is_file() && (source || meta.len() <= 131072) {
+        if let Ok(hash) = contents(path, meta.len()) {
+            Some(hash).hash(state);
+            return;
+        }
+    }
+    None::<u64>.hash(state);
+    meta.modified().ok().hash(state);
+}
 
 pub(super) struct Watch {
     files: BTreeSet<PathBuf>,
@@ -78,17 +129,7 @@ impl Watch {
     fn fingerprint(&self) -> u64 {
         let mut state = DefaultHasher::new();
         for path in &self.files {
-            path.hash(&mut state);
-            if let Ok(meta) = fs::metadata(path) {
-                meta.len().hash(&mut state);
-                meta.modified().ok().hash(&mut state);
-                // Small inputs can change on filesystems with coarse clocks.
-                if meta.is_file() && meta.len() <= 131072 {
-                    if let Ok(bytes) = fs::read(path) {
-                        bytes.hash(&mut state);
-                    }
-                }
-            }
+            file_fingerprint(path, &mut state);
         }
         for path in &self.folders {
             if let Ok(files) = workspace::siblings(path) {
@@ -133,10 +174,16 @@ pub(super) fn take(args: &mut Vec<OsString>, name: &str) -> bool {
 }
 
 pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
-    const USAGE: &str = "usage: rustv watch [check | build | test | run] [PROJECT] [--lib] [--interval MS] [--once]";
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("usage: {USAGE}\n  --lib selects a library check. --filter selects tests by name.\n  --locked verifies RustV.lock on each pass.\n  --incremental-dir reuses compiler data in the given directory.");
+        return Ok(());
+    }
     let interval = interval(&mut args)?;
     let once = take(&mut args, "--once");
     let library = take(&mut args, "--lib");
+    let locked = take(&mut args, "--locked");
+    let filter = option(&mut args, "--filter")?;
+    let incremental = option(&mut args, "--incremental-dir")?;
     let action = if args
         .first()
         .is_some_and(|arg| matches!(arg.to_str(), Some("check" | "build" | "run" | "test")))
@@ -145,19 +192,32 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
     } else {
         OsString::from("check")
     };
+    let tests = action == "test";
     if library && action != "check"
+        || filter.is_some() && !tests
+        || incremental.as_ref().is_some_and(|path| path.is_empty())
         || args
             .iter()
             .any(|arg| arg.as_encoded_bytes().starts_with(b"-"))
     {
-        return Err(USAGE.into());
+        return Err(format!("usage: {USAGE}"));
     }
-    let tests = action == "test";
+    // Keep observing the graph when a dependency edit invalidates the lock.
+    // The child checks the lock again on every pass, including after repair.
     let mut watch = Watch::new(&args, tests, &[])?;
     let mut cmd = Command::new(driver_path()?);
     cmd.arg(&action);
     if library {
         cmd.arg("--lib");
+    }
+    if locked {
+        cmd.arg("--locked");
+    }
+    if let Some(filter) = filter {
+        cmd.arg("--filter").arg(filter);
+    }
+    if let Some(directory) = incremental {
+        cmd.env("RUSTV_INCREMENTAL_DIR", directory);
     }
     cmd.args(&args);
     loop {

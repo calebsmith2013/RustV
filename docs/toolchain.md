@@ -56,7 +56,7 @@ rustv build --locked -O
 ```
 
 Use `--locked` with a project directory or manifest for `check`, `build`,
-`test`, `run`, `web`, `preview`, `play` and `package`. It checks the lock
+`test`, `run`, `watch`, `web`, `preview`, `play` and `package`. It checks the lock
 before compiling. Ordinary builds keep using the current local files.
 After changing a library, review the changes and run `rustv lock` again
 to accept them. A changed path, a new sibling source or different line
@@ -137,7 +137,13 @@ Run `rustv test --bench --iterations 1000` for an optimized build. RustV measure
 
 Run `rustv watch` to check the project and repeat after a change. Use `rustv watch --lib` for libraries. Choose `rustv watch build`, `rustv watch test` or `rustv watch run` to repeat another command. The watcher waits for each command to finish and picks up edits made while that command was running.
 
-The watcher follows source files, local dependencies, manifests, new sibling files and paths named by `embed_text` and `embed_bytes`. Watching tests also includes test files and literal fixture names. The default interval is 300 ms. Set `--interval` in milliseconds or use `--once` to run one pass and return the command status. Stop watching with Ctrl+C. For Lantern games, [`rustv play --tests`](lantern-web.md#test-movement-while-the-game-runs) shows test results in the browser. You can edit separate tests and their fixtures without restarting the game.
+The watcher follows source files, local dependencies, manifests, `RustV.lock`, new sibling files and paths named by `embed_text` and `embed_bytes`. Watching tests also includes test files and literal fixture names. It compares file contents, so touching a source file without editing it skips a rebuild. For assets larger than 128 KiB it uses file size and modification time.
+
+- `rustv watch test --filter parse` runs tests whose names contain `parse`.
+- `rustv watch check --locked` verifies the [dependency lock](#lock-local-dependencies) on each pass. After a dependency edit, updating `RustV.lock` triggers another check.
+- `rustv watch build --incremental-dir .rustv/cache` lets the compiler reuse intermediate work across edits. This option also works with `check`, `test` and `run`. Choose a writable directory relative to the current directory or use an absolute path. The first pass populates the cache. The option sets `RUSTV_INCREMENTAL_DIR` for the watched command. Builds with external packages or native library output can skip this cache.
+
+The default interval is 300 ms. Set `--interval` in milliseconds or use `--once` to run one pass and return the command status. Stop watching with Ctrl+C. For Lantern games, [`rustv play --tests`](lantern-web.md#test-movement-while-the-game-runs) shows test results in the browser. You can edit separate tests and their fixtures without restarting the game.
 
 ### Editor support
 

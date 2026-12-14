@@ -704,7 +704,7 @@ fn compile_command(
         targets::help();
         #[cfg(not(portable_sdk))]
         launch::help();
-        println!("\nWatch and share\n  rustv watch [check | build | test | run] [PROJECT] [--lib] [--interval MS]\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]");
+        println!("\nWatch and share\n  {}\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]", watch::USAGE);
         println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]");
         println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--bench [--iterations N]]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [PROJECT]\n  rustv build [-O] [--locked] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
@@ -1249,7 +1249,8 @@ fn link(
     let mut generated = None;
     if checking {
         backend.arg("--emit=metadata");
-    } else if !native && !libraries.external {
+    }
+    if !native && !libraries.external {
         #[cfg(portable_sdk)]
         let incremental = portable.incremental.as_deref();
         #[cfg(not(portable_sdk))]
@@ -1258,7 +1259,7 @@ fn link(
             #[cfg(portable_sdk)]
             {
                 let directory = directory.join(target);
-                if !host {
+                if !checking && !host {
                     generated = portable_reuse::application(&mut backend, &directory, plan, output)?;
                 } else {
                     let mut option = std::ffi::OsString::from("incremental=");

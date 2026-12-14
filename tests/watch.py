@@ -30,8 +30,15 @@ with tempfile.TemporaryDirectory(prefix="RustV watch ") as tmp:
     manifest = pond / "RustV.toml"
     manifest.write_text(manifest.read_text() + '\n[dependencies]\nlib = "../music"\n')
     (pond / "main.rv").write_text('fn main() { print(int_text(double(21))); }')
+    assert "--incremental-dir" in run("watch", "--help")
     run("watch", "--lib", "--once", "music")
     assert "42" in run("watch", "run", "pond", "--once")
+    run("watch", "--once", "pond", "--locked", fail="Run rustv lock first")
+    run("watch", "run", "pond", "--filter", "test", fail="usage")
+    run("watch", "test", "--filter", fail="expected a value")
+    run("watch", "--incremental-dir", "", fail="usage")
+    run("watch", "--once", "pond", "--incremental-dir", "check cache")
+    assert any(p.is_file() for p in (root / "check cache").rglob("*"))
     run("watch", "--interval", "0", fail="polling interval")
     run("watch", "build", "--lib", fail="usage")
     run("package", "--native", "pond")
@@ -76,6 +83,13 @@ fn test_score() -> result<unit> {
     return ok(());
 }
 ''')
+    run("watch", "test", "pond", "--filter", "absent", "--once", fail="no cases matched")
+    # Files above the small-asset threshold must still detect same-size
+    # source edits even if the timestamp never changes.
+    padded = "fn double(int value) -> int { return value * 2 + 0; }\n//" + "x" * (128 * 1024)
+    library.write_text(padded)
+    run("lock", "pond")
+    assert "1 passed" in run("watch", "test", "pond", "--filter", "score", "--locked", "--once")
     lines = Queue()
     log = []
 
@@ -98,15 +112,32 @@ fn test_score() -> result<unit> {
                 return
         raise AssertionError((marker, log[-18:]))
 
-    watch = subprocess.Popen([driver, "watch", "test", "--interval", "75"], cwd=pond,
+    watch = subprocess.Popen([driver, "watch", "test", "--interval", "75", "--locked",
+                              "--incremental-dir", ".rustv/test cache"], cwd=pond,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         threading.Thread(target=drain, args=(watch.stdout,), daemon=True).start()
         wait_for("Passed")
+        assert any(p.is_file() for p in (pond / ".rustv/test cache").rglob("*"))
+        for path in (library, fixture):
+            os.utime(path, (time.time() - 3600,) * 2)
+        try:
+            unexpected = lines.get(timeout=0.6)
+        except Empty:
+            pass
+        else:
+            raise AssertionError(("recompiled on a timestamp-only change", unexpected))
         fixture.write_text("43")
         wait_for("FAILED  test_score")
         wait_for("Failed")
-        library.write_text("fn double(int value) -> int { return value * 2 + 1; }\n")
+        modified = library.stat().st_mtime_ns
+        replacement = library.with_suffix(".tmp")
+        replacement.write_text(padded.replace("+ 0", "+ 1"))
+        os.utime(replacement, ns=(modified, modified))
+        replacement.replace(library)
+        wait_for("out of date")
+        wait_for("Failed")
+        run("lock", "pond")
         wait_for("Passed")
         before = manifest.read_text()
         manifest.write_text("invalid TOML")
@@ -123,4 +154,4 @@ fn test_score() -> result<unit> {
     finally:
         watch.terminate()
         watch.wait(timeout=15)
-    print(driver.name, "watch recovery, manifests, dependencies, fixtures, source discovery and packaging passed")
+    print(driver.name, "watch recovery, locks, filtering, incremental checks, large edits, fixtures and packaging passed")

@@ -185,6 +185,10 @@ def exercise(dist, target):
         subprocess.run([primary, "new", "--lib", "small library"], cwd=work, check=True, timeout=30)
         package = work / "small library"
         subprocess.run([primary, "fmt", "--check"], cwd=package, check=True, timeout=30)
+        subprocess.run([primary, "lock"], cwd=package, check=True, timeout=60)
+        subprocess.run([primary, "watch", "check", "--locked", "--lib", "--once",
+                        "--incremental-dir", ".rustv/check cache"], cwd=package, check=True, timeout=180)
+        assert any(p.is_file() for p in (package / ".rustv/check cache").rglob("*"))
         tests = subprocess.check_output([primary, "test"], cwd=package, text=True, timeout=180)
         assert "ok  test_double" in tests and "1 passed, 0 failed" in tests, tests
         subprocess.run([primary, "doctor"], cwd=work, check=True, timeout=180)
