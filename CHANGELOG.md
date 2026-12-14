@@ -89,6 +89,7 @@
 
 ### Fixed
 
+- The offline manual workflow now builds the project manifest reader before checking every Lantern starter on a clean runner.
 - [`rustv doctor`](docs/portable-sdk.md) and its quick check now name missing Lantern core files needed by `rustv check` and `rustv test`. Headless SDKs still omit Lantern.
 - Records named `list_len`, `is_some`, `is_none`, `is_ok` or `is_err` now accept variables and fields in constructor calls, just like literals.
 - Commands run inside a project now recognize `src/lib.rv` and keep the package's tests, fixtures and dependencies when started from `src/` or `tests/`. Editor discovery stops at nested Git repositories.

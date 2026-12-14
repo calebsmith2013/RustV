@@ -111,7 +111,10 @@ assets. Keep the RustV samples under `bootstrap/starter_tests/` and register
 them beside the corresponding starter in `bootstrap/starters.rs`. The
 live preview offers the same flight test when no cases exist. Run
 `node tests/lantern_starters.cjs` after `make docs compiler` to compare
-native discovery with the browser worker across all starters.
+native discovery with the browser worker across all starters. The shared
+manual job uses the seed driver. Run `make -j3 docs build/rustv-import`
+then `node tests/lantern_starters.cjs build/rustv0` on a fresh checkout.
+Listing tests reads each project's `RustV.toml` through the importer.
 
 The [harvest test](../docs/lantern-web.md#check-the-harvest-in-pearlight)
 uses the starter's own `quota` function. To reproduce the preview in

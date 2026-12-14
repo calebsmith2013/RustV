@@ -32,7 +32,7 @@ jobs:
         run: |
           rustup toolchain install nightly-2026-07-31 --profile minimal --target wasm32-unknown-unknown --no-self-update
           python -m pip install markdown-it-py==3.0.0 mdurl==0.1.2
-          make -j3 docs
+          make -j3 docs build/rustv-import
           python tests/docs_read.py
           node tests/docs_api.cjs
           node tests/lesson_checks.cjs
