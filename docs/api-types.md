@@ -725,6 +725,11 @@ An entry has a native `path path`, `text kind` (`file`, `directory`, `symlink`
 or `other`), `int size` in bytes and `option<int> age_seconds` since modification.
 An unavailable or future modification time has no age.
 
+### `directory_reader.Paths`
+
+A path batch holds `list<path> paths`, `int skipped` and `bool finished`.
+Each path includes the supplied directory. No file metadata is queried.
+
 ### `directory_reader.Sample`
 
 A regular file read returns `bytes data` and `option<int> age_seconds`

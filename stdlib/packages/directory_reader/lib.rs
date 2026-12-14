@@ -25,6 +25,13 @@ pub struct Batch {
 }
 
 #[derive(Clone)]
+pub struct Paths {
+    pub p_paths: RvList<PathBuf>,
+    pub p_skipped: u64,
+    pub p_finished: bool,
+}
+
+#[derive(Clone)]
 pub struct Sample {
     pub p_data: Arc<[u8]>,
     pub p_age_seconds: Option<u64>,
@@ -36,11 +43,22 @@ fn age(metadata: &Metadata) -> Option<u64> {
 
 /// Open a shared, forward-only directory cursor. Clones share the same position.
 pub fn open(path: PathBuf) -> TaskFuture<Result<Reader, String>> {
-    Box::pin(rustv_std::worker(move || open_reader(&path)))
+    Box::pin(rustv_std::worker(move || {
+        open_reader(&path).map_err(|e| e.to_string())
+    }))
 }
 
-fn open_reader(path: &Path) -> Result<Reader, String> {
-    let entries = fs::read_dir(path).map_err(|e| e.to_string())?;
+/// Return none for a missing directory, preserving other open failures.
+pub fn open_if_present(path: PathBuf) -> TaskFuture<Result<Option<Reader>, String>> {
+    Box::pin(rustv_std::worker(move || match open_reader(&path) {
+        Ok(cursor) => Ok(Some(cursor)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }))
+}
+
+fn open_reader(path: &Path) -> std::io::Result<Reader> {
+    let entries = fs::read_dir(path)?;
     Ok(Reader(Arc::new(Mutex::new(Some(entries)))))
 }
 
@@ -49,7 +67,16 @@ pub fn next(reader: Reader, limit: u64) -> TaskFuture<Result<Batch, String>> {
     Box::pin(rustv_std::worker(move || read_batch(reader, limit)))
 }
 
-fn read_batch(reader: Reader, limit: u64) -> Result<Batch, String> {
+/// Advance the same cursor without querying metadata for each child.
+pub fn next_paths(reader: Reader, limit: u64) -> TaskFuture<Result<Paths, String>> {
+    Box::pin(rustv_std::worker(move || read_paths(reader, limit)))
+}
+
+fn visit<T>(
+    reader: Reader,
+    limit: u64,
+    mut observe: impl FnMut(fs::DirEntry) -> std::io::Result<T>,
+) -> Result<(Vec<T>, u64, bool), String> {
     if !(1..=4096).contains(&limit) {
         return Err("directory batch limit must be between 1 and 4096".into());
     }
@@ -64,10 +91,26 @@ fn read_batch(reader: Reader, limit: u64) -> Result<Batch, String> {
             *cursor = None;
             break;
         };
-        let Ok((path, metadata)) = entry.and_then(|e| Ok((e.path(), e.metadata()?))) else {
-            skipped += 1;
-            continue;
-        };
+        match entry.and_then(&mut observe) {
+            Ok(item) => entries.push(item),
+            Err(_) => skipped += 1,
+        }
+    }
+    Ok((entries, skipped, cursor.is_none()))
+}
+
+fn read_paths(reader: Reader, limit: u64) -> Result<Paths, String> {
+    let (paths, skipped, finished) = visit(reader, limit, |entry| Ok(entry.path()))?;
+    Ok(Paths {
+        p_paths: RvList::new(paths),
+        p_skipped: skipped,
+        p_finished: finished,
+    })
+}
+
+fn read_batch(reader: Reader, limit: u64) -> Result<Batch, String> {
+    let (entries, skipped, finished) = visit(reader, limit, |entry| {
+        let metadata = entry.metadata()?;
         let kind = if metadata.file_type().is_symlink() {
             "symlink"
         } else if metadata.is_file() {
@@ -77,17 +120,17 @@ fn read_batch(reader: Reader, limit: u64) -> Result<Batch, String> {
         } else {
             "other"
         };
-        entries.push(Entry {
-            p_path: path,
+        Ok(Entry {
+            p_path: entry.path(),
             p_kind: kind.into(),
             p_size: metadata.len(),
             p_age_seconds: age(&metadata),
-        });
-    }
+        })
+    })?;
     Ok(Batch {
         p_entries: RvList::new(entries),
         p_skipped: skipped,
-        p_finished: cursor.is_none(),
+        p_finished: finished,
     })
 }
 
@@ -150,16 +193,20 @@ fn checked_bytes(file: impl Read, expected: u64) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     struct Fixture(PathBuf);
     impl Fixture {
         fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let number = NEXT.fetch_add(1, Ordering::Relaxed);
             let stamp = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let dir = std::env::temp_dir().join(format!("reader-{}-{stamp}", std::process::id()));
+            let dir = std::env::temp_dir()
+                .join(format!("reader-{}-{stamp}-{number}", std::process::id()));
             fs::create_dir(&dir).unwrap();
             Self(dir)
         }
@@ -207,6 +254,31 @@ mod tests {
             let batch = read_batch(cursor.clone(), 4096).unwrap();
             assert!(batch.p_finished && batch.p_entries.as_slice().is_empty());
         }
+    }
+
+    #[test]
+    fn path_visits_share_position_and_count_failures_against_the_limit() {
+        let dir = Fixture::new();
+        for name in ["a", "b", "c", "d"] {
+            fs::write(dir.0.join(name), []).unwrap();
+        }
+        let reader = open_reader(&dir.0).unwrap();
+        assert!(read_paths(reader.clone(), 0).is_err());
+        let first = read_paths(reader.clone(), 1).unwrap();
+        assert_eq!(first.p_paths.as_slice().len(), 1);
+        let (entries, skipped, finished) = visit::<()>(reader.clone(), 2, |_| {
+            Err(std::io::Error::other("fixture failure"))
+        })
+        .unwrap();
+        assert!(entries.is_empty() && !finished);
+        assert_eq!(skipped, 2);
+        let last = read_batch(reader, 2).unwrap();
+        assert!(last.p_finished);
+        assert_eq!(last.p_entries.as_slice().len(), 1);
+        assert_ne!(
+            first.p_paths.as_slice()[0],
+            last.p_entries.as_slice()[0].p_path
+        );
     }
 
     #[test]

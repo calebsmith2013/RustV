@@ -61,3 +61,37 @@ file, a size over the limit or a byte count different from the observed
 size. Earlier path components follow ordinary platform resolution. A file
 may change between listing and reading or during a read. For a read tied
 to an earlier observation use [file stamps](fs.md).
+
+## List names in an optional directory
+
+Save this example as `optional.rv`. Run `rustv run optional.rv -- notes`
+to print the first eight names if the directory exists.
+
+```rustv
+use sdk directory_reader;
+use std fs;
+
+fn main() -> result<unit> {
+    let folder = option_unwrap_or(list_get(args(), 0), path("."));
+    if let some(reader) = await_rust(directory_reader.open_if_present(folder))? {
+        let batch = await_rust(directory_reader.next_paths(reader, 8))?;
+        for name in batch.paths { print(fs.display(name)); }
+        if batch.skipped > 0 { stderr("Some names could not be read"); }
+    }
+    return ok(());
+}
+```
+
+### `directory_reader.open_if_present`
+
+Use this variant for an optional input directory. A missing directory
+returns `ok(none())`. A regular file in place of the directory or a
+permission failure returns an error.
+
+### `directory_reader.next_paths`
+
+Pass a reader and a limit from 1 to 4096. This call returns a
+[path batch](../api-types.md#directory_readerpaths) without a metadata
+query for each child. Use it to filter by name before inspecting a few
+matches. Both batch calls advance the same cursor and use the same
+end-of-directory rules.

@@ -39,5 +39,18 @@ fn main() -> result<unit> {
     let end = await_rust(directory_reader.next(reader, 1))?;
     if !end.finished || list_len(end.entries) != 0 { return err("restarted at end"); }
     if let ok(cursor) = await_rust(directory_reader.open(path("missing"))) { return err("missing directory"); }
+    let missing = await_rust(directory_reader.open_if_present(path("missing")))?;
+    if is_some(missing) { return err("missing optional directory"); }
+    if let ok(value) = await_rust(directory_reader.open_if_present(path("sample"))) {
+        return err("file accepted as optional directory");
+    }
+    let cursor = option_ok_or(await_rust(directory_reader.open_if_present(folder))?, "lost directory")?;
+    let first = await_rust(directory_reader.next_paths(cursor, 2))?;
+    if first.finished || first.skipped != 0 || list_len(first.paths) != 2 { return err("path batch"); }
+    let tail = await_rust(directory_reader.next(cursor, 4096))?;
+    if !tail.finished || tail.skipped != 0 || list_len(tail.entries) == 0 { return err("metadata batch"); }
+    for row in tail.entries {
+        if row.path == first.paths[0] || row.path == first.paths[1] { return err("repeated path"); }
+    }
     return ok(());
 }
