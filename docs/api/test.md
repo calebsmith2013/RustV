@@ -1,6 +1,6 @@
 # Check a RustV program
 
-Import `std test` to check exact results, compare measurements or explain why a condition must hold. In a development SDK, [run a suite](../toolchain.md#run-tests-and-benchmarks) with `rustv test`. You can also use the assertions directly in the playground.
+Import `std test` to check exact results, compare measurements or explain why a condition must hold. In a development SDK, [run a suite](../toolchain.md#run-tests-and-benchmarks) with `rustv test`. In the playground, choose [**Run tests**](../playground.md#run-project-tests) to run each `test_` function separately, or **Run** to start at `main`.
 
 ## Check a score and a timer
 

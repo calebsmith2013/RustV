@@ -118,6 +118,67 @@ function checkLesson(program, input, result) {
     });
 }
 
+// Match bootstrap/testing.rs and bootstrap/exit_status.rs. Discover cases in
+// the parsed project, never in comments, string literals or bundled helpers.
+function testProject(program, input) {
+    const cases = [];
+    for (const [symbol, fn] of program.functions) {
+        const name = traceLabel(symbol);
+        if (!name.split(".").at(-1).startsWith("test_")) continue;
+        if (fn.params.length || fn.generics.length) {
+            throw new Diagnostic(fn.at, "expected fn " + name + "() without parameters");
+        }
+        let type = fn.result;
+        while (type?.name === "result") {
+            if (type.args[1] && type.args[1].name !== "text") {
+                throw new Diagnostic(fn.at, "test errors must be text");
+            }
+            type = type.args[0];
+        }
+        if (fn.result.name !== "bool" && !["int", "unit"].includes(type?.name)) {
+            throw new Diagnostic(fn.at, "a test must return unit, bool, int, result<unit> or result<int>");
+        }
+        if (input.testName === undefined || name === input.testName) cases.push({name, symbol, fn});
+    }
+    if (!cases.length) throw Error("No matching test functions. Define fn test_example() to get started.");
+    if (cases.length > 64) throw Error("Use rustv test to run more than 64 tests.");
+    cases.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    const result = {tests: [], stdout: "", stderr: "", status: 0};
+    const binary = input.binary instanceof WebAssembly.Module ? input.binary : new WebAssembly.Module(input.binary);
+    const preview = text => text.length > 1024 ? text.slice(0, 1023) + "…" : text;
+    let failed = 0;
+    for (const {name, symbol, fn} of cases) {
+        // A fresh instance per case isolates I/O, allocation limits and SDK
+        // handles. Only the selected case can contribute a trace.
+        const vm = new Runtime(program, {args: [], stdin: ""}, new WebAssembly.Instance(binary).exports);
+        if (input.trace && input.testName === name) vm.trace = new ExecutionTrace();
+        let at = fn.at, error = "";
+        try {
+            let value = vm.invoke(symbol, [], at);
+            if (vm.game) throw new Diagnostic(at, "test game logic without starting a live game");
+            while (value instanceof Variant && value.tag === "ok") value = value.items[0];
+            if (value instanceof Variant && value.tag === "err") error = "Error: " + value.items[0];
+            else if (value === false) error = "returned false";
+            else if (typeof value === "bigint" && value !== 0n) error = "exit status " + (value > 255n ? 1n : value);
+        } catch (failure) {
+            if (failure instanceof Diagnostic && failure.at) at = failure.at;
+            error = (failure instanceof Diagnostic && failure.detail) || failureResult(failure).error || "Test failed";
+        }
+        takeTrace(vm, result);
+        const file = at.file || "main.rv", {line, column} = at;
+        const output = preview(vm.stdout + vm.stderr);
+        error = preview(error);
+        result.tests.push({name, file, line, column, output, error, pass: !error});
+        if (error) {
+            failed++;
+            result.stdout += "FAILED  " + name + " at " + file + ":" + line + ":" + column + "\n" + error + "\n";
+        } else result.stdout += "ok  " + name + "\n";
+    }
+    result.stdout += (cases.length - failed) + " passed, " + failed + " failed\n";
+    result.status = failed ? 1 : 0;
+    return result;
+}
+
 // A runner has at most one live game. Starting new source always creates
 // new WebAssembly memory, globals, interpreter handles and game state.
 function createRunner() {
@@ -144,7 +205,8 @@ function createRunner() {
             const module = frontend(input.binary, input.source, input.assets);
             rust = module.rust;
             if (input.checkOnly) return {rust};
-            const program = new Parser(module.tokens, input.assets).parse();
+            const program = new Parser(module.tokens, input.assets).parse(input.type === "tests");
+            if (input.type === "tests") return {...testProject(program, input), rust};
             vm = new Runtime(program, input, module.wasm);
             if (input.trace && input.traceCase === undefined) vm.trace = new ExecutionTrace();
             const result = takeTrace(vm, takeOutput(vm, vm.run()));

@@ -17,6 +17,11 @@ for (const [, key, anchor] of ui.matchAll(/href="#guide\/([\w-]+)(?:\/([\w-]+))?
 }
 const inspect = (source, assets) => scan({source, assets}, entries, manual.targetProfiles);
 const files = obj => Object.entries(obj).map(([key, data]) => [key, Buffer.from(data)]);
+const library = inspect('fn name() -> text { "fn test_fake() {}" } // fn test_comment() {}',
+    files({"tests/numbers.rv": "fn test_one() {} fn\ntest_two() {} fn bench_three() {}"}));
+assert.equal(library.testCount, 2);
+assert.deepEqual(commands(library), ["rustv check --lib", "rustv test"]);
+assert.deepEqual(commands(library, true), ["rustv check --lib", "rustv test"]);
 const helper = [
     "module distance;",
     "use std http as web;",

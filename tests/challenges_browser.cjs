@@ -73,8 +73,31 @@ async function test(engine, width) {
         await page.click("#open-files");
         await page.setInputFiles("#project-zip", archive);
         await page.waitForFunction(() => document.querySelector("#source-tabs").textContent.includes("tests/fare.rv"));
+        await page.tap("#run-tests");
+        await page.waitForFunction(() => document.querySelector("#test-summary")?.textContent === "7 passed, 0 failed");
+        assert.equal(await page.locator("#test-results li").count(), 7);
         await page.tap("#check-all");
         await grade(7);
+        await page.locator("#source-tabs button", {hasText: "tests/fare.rv"}).tap();
+        const edited = await page.inputValue("#editor") + "\nfn test_extra() -> bool { false }\n";
+        await page.fill("#editor", edited);
+        await page.tap("#run-tests");
+        await page.waitForFunction(() => document.querySelector("#test-summary")?.textContent === "7 passed, 1 failed");
+        await page.tap("#check-all");
+        await grade(7);
+        const again = page.waitForEvent("download");
+        await page.tap("#check-download");
+        await (await again).saveAs(archive);
+        const contents = execFileSync("python3", ["-c",
+            'import sys,zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read("tests/fare.rv"))',
+            archive], {encoding: "utf8"});
+        assert.equal(contents, edited);
+        await page.tap("#open-files");
+        await page.setInputFiles("#project-zip", archive);
+        await page.waitForFunction(() => document.querySelector("#status").textContent === "Project opened");
+        await page.tap("#run-tests");
+        await page.waitForFunction(() => document.querySelector("#test-summary")?.textContent === "7 passed, 1 failed");
+        assert.match(await page.textContent("#test-results"), /test_extra/);
         await page.selectOption("#lesson", "stamp-book");
         await page.waitForSelector("#lesson-checks [data-pass=false]");
         await layout();

@@ -15,7 +15,7 @@ const projectTargets = (() => {
         const calls = new Map(), blockers = new Map();
         const full = new Set(), graphics = new Set(), excluded = new Set();
         const packages = new Set(), crates = new Set();
-        let main = false, native = false, host = false, engine = false;
+        let main = false, native = false, host = false, engine = false, testCount = 0;
         function standard(name) {
             if (profiles.full.includes(name)) full.add(name);
             if (profiles.graphics.includes(name)) graphics.add(name);
@@ -24,6 +24,7 @@ const projectTargets = (() => {
         for (const [file, text] of sources) {
             const declarations = syntax.sourceDeclarations(text);
             main ||= /\bfn\s+main\s*\(/.test(declarations.program);
+            testCount += (declarations.program.match(/\bfn\s+test_\w*\s*[(<]/g) || []).length;
             function record(group, key, site, label, api) {
                 if (group.has(key)) return;
                 const {start, end} = site;
@@ -67,7 +68,7 @@ const projectTargets = (() => {
         const drawing = ["lantern.run", "lantern.sketch", "lantern.frame"].some(name => calls.has(name));
         const playable = main && drawing && !blockers.size;
         return {files: sources.length, calls, blockers, full, graphics, excluded, packages,
-            crates, main, native, host, engine, drawing, playable};
+            crates, main, native, host, engine, drawing, playable, testCount};
     }
 
     function commands(report, tests) {
@@ -77,7 +78,7 @@ const projectTargets = (() => {
             lines.push("rustv doctor --quick");
         }
         lines.push(report.main ? "rustv check" : "rustv check --lib");
-        if (tests) lines.push("rustv test");
+        if (tests || report.testCount) lines.push("rustv test");
         if (report.playable) lines.push("rustv play");
         else if (report.main) lines.push("rustv run");
         return lines;
@@ -92,7 +93,7 @@ function targetPanel() {
         '<div class="target-body"></div></details>';
 }
 
-function targetControls(read, select, tests) {
+function targetControls(read, select, tests, discoverTests) {
     const panel = $("#project-targets"), summary = panel.querySelector(".target-summary");
     const body = panel.querySelector(".target-body");
     const entries = new Map(MANUAL.api.map(entry => [entry.name, entry]));
@@ -125,6 +126,7 @@ function targetControls(read, select, tests) {
     function browser(report) {
         const {calls, blockers, drawing, excluded, playable} = report;
         if (blockers.size) return 'These imports or calls need a native toolchain. Choose a file to select the source.';
+        if (report.testCount && !report.main) return 'Choose <strong>Run tests</strong> to check this library without a main function.';
         if (!calls.size) return 'No calls from the API index found yet. Press Run to check the program.';
         let text = 'The playground supports the listed calls. Press Run to try this code.';
         if (playable) {
@@ -145,11 +147,13 @@ function targetControls(read, select, tests) {
         try {
             report = projectTargets.scan(draft, entries, MANUAL.targetProfiles);
         } catch (error) {
+            discoverTests(0);
             summary.textContent = "Check the source files";
             body.textContent = error.message;
             return;
         }
         const {files, calls, blockers} = report;
+        discoverTests(report.testCount);
         const sites = Array.from((blockers.size ? blockers : calls).values());
         const issue = blockers.size > 0;
         summary.textContent = files + (files === 1 ? " file" : " files") + " · " +

@@ -4,12 +4,12 @@
 
 ### Added
 
-- [Read processor details](docs/api/host_metrics.md#host_metricstopology) with `host_metrics.topology()`. Display the model, physical cores and online logical processors independently of the worker count available to a program.
-- [Test a station sign](docs/api/test.md#read-a-fixture) with attached text and binary files. The playground supports `test.fixture` and `test.fixture_bytes`, and shows expected and actual values for failed equality checks.
+- [Run project tests](docs/playground.md#run-project-tests) in the playground. Follow a failed assertion to its source or trace a single test. Try the station sign lesson with text and binary fixtures. Reopened exercise ZIPs keep your test edits.
 - [See where a project can run](docs/playground.md#run-a-downloaded-project). The playground checks every source tab for native imports and calls, links to their first use and offers terminal commands for your project.
 - [Practice with function checks](docs/playground.md#practice-with-function-checks) in six new lessons. Trace a missed case, save your progress in the browser and download the same 38 examples as `rustv test` projects. Use [`rustv new --exercise --list`](docs/toolchain.md#start-a-practice-project) to start from the terminal with the offline manual.
 - [Paint a Lantern tile map](docs/lantern-sketch.md#hide-treasure-on-a-map) in the playground. Draw with sprites, fill regions, undo a brush stroke and save a transparent PNG. Edits update the selected source file and travel with project downloads. Undo also restores the active file and selection after opening a different project.
 - [Read binary records in synchronous modules](docs/embedded.md#read-binary-records-from-a-host). `emit-sync` and `--rust-host` accept `use std bytes;` for buffer operations and lazy line iteration without extra host dependencies.
+- [Read processor details](docs/api/host_metrics.md#describe-the-processor) with `host_metrics.topology()`. Display the model, physical cores and online logical processors independently of the worker count available to a program.
 - [Dig for treasure in Pocket Cove](docs/api/lantern.md#paint-a-tile-map). Turn rows of sprite IDs into a Lantern map with `tile_map`. Use the same map for drawing, pointer input and paths across the board.
 - [Play Pearlight](docs/lantern-sketch.md#bring-the-harvest-home), a three-grove Lantern game with keyboard, touch and controller input. Create a local copy and its perfect run with `rustv new --lantern --template pearlight --with-demo orchard`.
 - [Add a continuous stream of particles](docs/api/lantern.md#float-embers-over-a-campfire) with Lantern emitters. Change the wind, spawn area and colors, or sample any time again to draw your own trails in a replay.
@@ -28,7 +28,7 @@
 - Edit multiple RustV files in the [offline playground](docs/playground.md), jump to errors across tabs and download a project that runs with the CLI. Export whole Lantern projects with `rustv web --playground`, including assets relative to each file.
 - [Trace a program](docs/playground.md#trace-a-program) in the playground. Step through statements, inspect locals and return values, jump between files and see which lines ran most often. Pause a Lantern game and trace one frame at a time.
 - Format sources and tests with `rustv fmt`. Use `--stdout` for a single-file preview or `--check` in CI. Formatting leaves local dependencies untouched.
-- Discover and run tests with `rustv test`, select cases with `--filter` and time benchmarks with `--bench`. New library projects include a test. [std test](docs/api/test.md) provides assertions for native and browser programs and fixture readers for native suites.
+- Discover and run tests with `rustv test`, select cases with `--filter` and time benchmarks with `--bench`. New library projects include a test. [std test](docs/api/test.md) provides assertions and fixture readers for native and browser programs.
 - [Manage the local SDK](docs/portable-sdk.md#manage-a-development-sdk) with `rustv doctor`, `rustv docs` and `rustv update`. Check for a newer stable release, install a selected version or verify an offline archive before switching kits.
 - [Play and inspect a Lantern game](docs/lantern-web.md#preview-a-game-while-you-edit) with `rustv play`. Saving sources or embedded assets reloads the game. View frame timing and sample pixel colors, then run `rustv package` to share one offline HTML file.
 - Repeat checks, builds, tests or runs after project edits with `rustv watch`. The watcher follows manifests, local dependencies and fixture changes.

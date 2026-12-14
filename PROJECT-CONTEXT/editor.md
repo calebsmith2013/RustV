@@ -59,6 +59,21 @@ run `node tests/lesson_checks.cjs`, `python3 tests/lesson_checks.py`
 and `node tests/challenges_browser.cjs`. Check that the starter fails,
 the solution passes and the downloaded tests still work after editing.
 
+## Playground project tests
+
+`docs/targets.js` counts potential `test_` declarations to show the panel.
+`playground/worker.js` discovers and sorts actual cases after parsing all
+source tabs. Match `bootstrap/testing.rs` and `bootstrap/exit_status.rs`.
+Start each case in a fresh runtime. Never run `main` or publish saves,
+downloads or a live player during tests. Only one selected case gets a
+trace. Keep lesson grading separate from editable tests in a project ZIP.
+
+`docs/project-tests.js` displays text previews. Use the original token
+location for assertions and the declaration for exit statuses. Convert
+Unicode columns with `rustvCalls.offset` and discard results on edits.
+After `make docs` run `node tests/playground_tests.cjs`,
+`node tests/playground_tests_browser.cjs` and `node tests/challenges_browser.cjs`.
+
 ## Playground target guidance
 
 `docs/targets.js` scans current source tabs, including unsaved helper edits,

@@ -118,6 +118,32 @@ The list includes calls in functions you never run. It can miss calls in
 unfinished code. Use **Run** to check the browser behavior and `rustv check`
 to check a native project.
 
+## Run project tests
+
+Open [Test a station sign](index.html#play/test-a-sign). **Run** prints
+`HELLO`. Choose **Run tests** below the editor. The byte count passes,
+but the sign is missing an exclamation mark.
+
+1. Choose the filename beside `test_greeting` to reach the failing
+   assertion. Choose **Trace** on that row to follow just that test.
+2. In `sign`, change the return line to `return text.upper(word) + "!";`.
+   Keep the [fixture](api/test.md#read-a-fixture) unchanged.
+3. Choose **Run tests** again. Both tests should pass. Press **Run** to
+   see `HELLO!` and finish the lesson.
+
+Add a function named `test_` followed by a description in any source tab.
+Use no parameters or type parameters. Tests run by name in separate
+environments with empty input and arguments. They skip `main`, so a
+library can run tests too. Put shared input under `tests/fixtures/`.
+The console reports the whole run. Each row shows a short preview of
+that test’s output and any error. Editing a file clears the results.
+
+Return `unit`, `true`, `0` or a successful `result<unit>` or `result<int>`
+with the same values to pass. Failed assertions, `false`, nonzero exit
+codes and errors fail that test. The next case still runs. For more
+than 64 tests, native calls or a suite longer than ten seconds, download
+the project and use [`rustv test`](toolchain.md#run-tests-and-benchmarks).
+
 ## Fix a spelling mistake
 
 In [Star Spiral](index.html#play/stars), try changing `art.star` to `art.stra` and press **Run**. The console points to the call. Choose **Use art.star** to repair that name, then run again. The editor keeps your `art` alias. You can undo a correction like any other edit.
@@ -198,6 +224,11 @@ the same calls in a `tests/` folder. Extract it and run
 [`rustv test`](toolchain.md#run-tests-and-benchmarks) from that folder’s
 parent with a development SDK. Try changing a return value and running
 the tests again.
+
+You can also reopen the ZIP in **Files** and choose
+[**Run tests**](#run-project-tests). Edit the cases in `tests/` to try
+your own inputs. **Project with tests** keeps those edits. **Check answers**
+continues to use the lesson’s original cases.
 
 To start from a fresh copy at the terminal, use
 [`rustv new --exercise fares tickets`](toolchain.md#start-a-practice-project).

@@ -218,7 +218,7 @@ function playground(id, shared, openTool) {
         '<div class="inputs"><label for="args">Command arguments</label>' +
         '<input id="args" autocomplete="off" placeholder="e.g. &quot;pear apple pear&quot;" spellcheck="false">' +
         '<label for="stdin">Standard input</label><textarea id="stdin" placeholder="Optional input lines" rows="3" spellcheck="false"></textarea></div></details></div></div>' +
-        targetPanel() +
+        projectTestPanel() + targetPanel() +
         (example?.intro || example?.after ? '<article class="example-notes"><h2>About this example</h2>' +
             (example.intro || "") + (example.after || "") + '</article>' : '') +
         (example ? '' : '<div class="exercise"><div><h2>Try it yourself</h2><p>' + html(lesson.challenge) +
@@ -292,14 +292,21 @@ function playground(id, shared, openTool) {
             message("Project opened", "");
         }, showSource);
     const read = () => ({source: entrySource, args: command.value, stdin: stdin.value, assets: attachments.read()});
-    const refreshTargets = targetControls(read, ({file, start, end, line}) => {
+    function selectSource({file, start, end, line, column}) {
         showSource(file);
-        editor.setSelectionRange(start, end);
+        const offset = start ?? rustvCalls.offset(editor.value, line, column);
+        editor.setSelectionRange(offset, end ?? offset);
         editor.scrollTop = Math.max(0, line - 3) * parseFloat(getComputedStyle(editor).lineHeight);
         editor.scrollLeft = 0;
         position();
         $(".source-panel").scrollIntoView({block: "start"});
-    }, !!lesson.checks);
+    }
+    const projectTests = projectTestControls(selectSource, testName => {
+        if (running?.testing) { stop("Tests stopped"); return; }
+        stop();
+        executeProgram(true, {type: "tests", testName, trace: testName !== undefined});
+    });
+    const refreshTargets = targetControls(read, selectSource, !!lesson.checks, projectTests.discover);
     const challenge = challengeControls(lesson, traceCase => {
         stop();
         executeProgram(true, {trace: traceCase !== undefined, traceCase});
@@ -375,10 +382,11 @@ function playground(id, shared, openTool) {
         editor, current: () => activeFile, text: sourceText, show: showSource, position,
         start: startTrace, advance: traceFrame
     });
+    let traceTarget;
     function startTrace() {
         stop();
         view("trace");
-        executeProgram(false, {trace: true});
+        executeProgram(false, {trace: true, ...traceTarget});
     }
     function traceFrame() {
         if (!running?.player || running.collecting) return;
@@ -432,6 +440,7 @@ function playground(id, shared, openTool) {
         editor.value = sourceText(activeFile);
         renderSources();
         redraw();
+        projectTests.clear();
         refreshTargets(true);
         if (data.selection) editor.focus({preventScroll: true});
         editor.setSelectionRange(...(data.selection || [0, 0]));
@@ -470,6 +479,7 @@ function playground(id, shared, openTool) {
         job?.player?.close();
         job?.cancel?.(Boolean(reason));
         if (job?.player) runner({type: "dispose"}, job.binary, () => {});
+        if (job?.testing) projectTests.busy(false);
         if (job) inspection.clear();
         run.innerHTML = icon("play") + "Run";
         if (reason) message(reason, "warn");
@@ -517,9 +527,10 @@ function playground(id, shared, openTool) {
             if (job.player && !result.rust) result.rust = rust;
             finish(result, performance.now() - job.start);
             if (result.trace?.steps.length) {
+                traceTarget = job.testing ? {type: "tests", testName: job.testName} : {traceCase: job.traceCase};
                 view("trace");
                 inspection.update(result);
-                if (job.traceCase !== undefined) $("#trace").scrollIntoView({block: "center"});
+                if (job.testing || job.traceCase !== undefined) $("#trace").scrollIntoView({block: "center"});
             }
             return;
         }
@@ -570,8 +581,10 @@ function playground(id, shared, openTool) {
         }
     }
     function finish(result, elapsed) {
-        const showDiagnostic = running?.focus && playFirst && narrow.matches;
+        const testing = running?.testing;
+        const showDiagnostic = running?.focus && (testing || playFirst) && narrow.matches;
         stop();
+        if (testing) projectTests.report(result);
         frame = result.frame;
         if (result.error || result.status) offerOutput($("#save-file"));
         if (result.still) supportsReplay = false;
@@ -625,8 +638,9 @@ function playground(id, shared, openTool) {
         consoleOutput(result);
         if (frame) draw(frame);
         view(frame && !result.status ? "canvas" : "console");
-        message("Exit " + result.status + "  ·  " + Math.round(elapsed) + " ms", result.status ? "warn" : "success");
-        evaluateGoal(result);
+        const label = testing ? result.status ? "Tests failed" : "Tests passed" : "Exit " + result.status;
+        message(label + "  ·  " + Math.round(elapsed) + " ms", result.status ? "warn" : "success");
+        if (!testing) evaluateGoal(result);
     }
     async function executeProgram(focus = false, options = {}) {
         if (running) { stop("Run stopped"); return; }
@@ -634,15 +648,20 @@ function playground(id, shared, openTool) {
         challenge?.clear();
         if (options.trace) inspection.loading();
         const start = performance.now();
-        const job = running = {start, focus, collecting: options.trace, traceCase: options.traceCase};
+        const testing = options.type === "tests";
+        const job = running = {start, focus, testing, testName: options.testName,
+            collecting: options.trace, traceCase: options.traceCase};
+        if (testing) projectTests.busy(true);
         try {
-            const args = parseArgs(command.value);
+            const input = read();
+            input.args = testing ? [] : parseArgs(command.value);
+            if (testing) input.stdin = "";
             run.innerHTML = icon("stop") + "Stop";
-            message("Running…", "busy");
+            message(testing ? "Running tests…" : "Running…", "busy");
             const binary = await prepareCompiler();
             if (job !== running) return;
             job.binary = binary;
-            job.cancel = runner({...read(), args, checks: lesson.checks, ...options}, binary,
+            job.cancel = runner({...input, checks: lesson.checks, ...options}, binary,
                 result => receive(job, result));
         } catch (error) {
             if (running === job) finish({error: error.message});
@@ -650,6 +669,7 @@ function playground(id, shared, openTool) {
     }
     function clearExports() {
         inspection.clear();
+        traceTarget = undefined;
         offerOutput($("#save-file"));
         exportKind = null;
         $("#export-game").hidden = true;
@@ -660,8 +680,9 @@ function playground(id, shared, openTool) {
         else attachments.update(activeFile, editor.value);
         refreshTargets();
         if (running) stop();
-        log.querySelector("#apply-fix")?.remove();
+        for (const button of log.querySelectorAll(".jump")) button.remove();
         clearExports();
+        projectTests.clear();
         challenge?.clear();
         if (feedback) feedback.textContent = "";
         undoReset = null;

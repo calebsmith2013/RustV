@@ -25,8 +25,8 @@ function challengeControls(lesson, execute, read) {
         try {
             const {source, assets} = read();
             const tests = ["tests/" + checks.name + ".rv", new TextEncoder().encode(checks.tests)];
-            const files = assets.some(([name, data]) => name === tests[0] && data.length === tests[1].length &&
-                data.every((byte, i) => byte === tests[1][i])) ? assets : [...assets, tests];
+            // A reopened exercise may have edits or extra cases in this file.
+            const files = assets.some(([name]) => name === tests[0]) ? assets : [...assets, tests];
             download(lesson.id + ".zip", projectArchive(source, files), "application/zip");
         } catch (error) { notify(error.message); }
     };
