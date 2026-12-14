@@ -615,9 +615,17 @@ file has a syntax error, undoing the edit can restore the last good build.
 With `--incremental`, unchanged files in a multi-file program keep their
 generated module names even when another file sorts before them.
 
+With `--incremental`, an ordinary application can also restore a link
+after a comment or formatting edit. The compiler reads and translates
+the edited files first. Reuse requires identical generated code,
+resolved module and package sets, source paths, embedded assets and
+other link inputs. Adding an unused import can still cause a rebuild.
+A syntax error is reported even when a previous executable exists.
+
 An explicit source list on the command line still uses the set of paths
-to distinguish cache entries. The key includes source paths and contents after Rust
-import, the generated code, embedded asset contents, optimization and incremental modes,
+to distinguish cache entries. Without `--incremental`, and for Lantern,
+the key also includes the source contents after Rust import.
+All modes check generated code, embedded asset contents, optimization and incremental modes,
 the native driver, target manifest, library file stamps, selected compiler
 inputs and relevant environment settings. The compiler hashes executable bytes with
 SHA-256 as it copies them into or out of the cache. It verifies the

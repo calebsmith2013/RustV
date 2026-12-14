@@ -67,6 +67,11 @@ def exercise(sdk, stage, work, primary, other, native):
     assert original == snapshot()
     check_result("one\n")
 
+    # The ordinary cache still tracks the full source bytes.
+    label.write_text('// one\nfn label() -> text { return "one"; }\n', encoding="utf-8")
+    build(set())
+    check_result("one\n")
+
     build(set(), optimize=True)
     build(targets, optimize=True)
     build(set())
@@ -159,6 +164,32 @@ def exercise(sdk, stage, work, primary, other, native):
         exe(target).unlink()
     build(targets, incremental=True)
     assert snapshot() == previous
+
+    # An incremental build translates first. An edit with identical
+    # backend inputs should restore both deleted executables.
+    formatted = '// π\nfn label() -> text {\n    return  "three"; // same result\n}\n'
+    label.write_text(formatted, encoding="utf-8")
+    shutil.rmtree(output)
+    build(targets, incremental=True)
+    assert snapshot() == previous
+    check_result("three\n")
+
+    # Changes to the import sets matter even without a reference in code.
+    label.write_text("use std text;\n" + formatted, encoding="utf-8")
+    build(set(), incremental=True)
+    build(targets, incremental=True)
+    if all((packs / target / "packages/libhost_metrics.rlib").is_file() for target in targets):
+        label.write_text("use std text;\nuse sdk host_metrics;\n" + formatted, encoding="utf-8")
+        build(set(), incremental=True)
+        build(targets, incremental=True)
+    # A comment marker inside a string is part of the program.
+    label.write_text(formatted.replace('"three"', '"// three"'), encoding="utf-8")
+    build(set(), incremental=True)
+    check_result("// three\n")
+    label.write_text(formatted, encoding="utf-8")
+    build(set(), incremental=True)
+    check_result("three\n")
+    previous = snapshot()
 
     # Keep locations on the original RustV file after staging the translation.
     label.write_text("fn label() -> text {\n    return 42;\n}\n", encoding="utf-8")

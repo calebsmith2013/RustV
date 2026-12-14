@@ -80,6 +80,7 @@
 
 ### Changed
 
+- With [portable incremental builds](docs/portable-sdk.md#reuse-unchanged-target-links), edits to comments or spacing can now restore the existing executable on every selected target. The compiler translates the edited source first and checks generated code, imports, embedded files and link inputs before accepting a hit.
 - [Extend exported target packs](docs/portable-sdk.md#extend-exported-packs) with `tools/extend_portable_sdk.py --sdk-root DIR`. The tool uses each pack’s Rust standard library and writes the extended packs to a new directory. The receiving SDK only needs its native target.
 - Adding, moving or removing files in a [portable program](docs/portable-sdk.md#reuse-unchanged-target-links) replaces the previous cached executable for that manifest, program and target. Reordering the list can reuse the existing build. With `--incremental`, unchanged files keep their generated module names across source list edits.
 - Native programs construct positional records directly in field order, removing a suspension point per value. When a field has the wrong type, the compiler now points to the argument, even in a nested constructor. Common in-memory text, math, JSON and collection operations use direct awaits. Constructors used as callbacks or spawned tasks retain their asynchronous interfaces. Recursive functions keep their existing indirection.
