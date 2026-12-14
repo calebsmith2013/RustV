@@ -14,7 +14,7 @@ GROUPS = {
     "Text and data": ["bytes", "csv", "editing", "encoding", "hash", "ids", "json", "parquet",
                       "regex", "sqlite", "stats", "syntax", "text", "toml", "uuid", "xml"],
     "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "terminal"],
-    "Network and repositories": ["git", "http", "lfs", "local_http", "url"],
+    "Network and repositories": ["git", "http", "lfs", "local_http", "net", "url"],
     "Graphics and sound": ["audio", "color", "engine", "geo", "lantern", "music", "pcm", "qr", "raster", "resample", "sdl", "wav"],
     "System integration": ["desktop", "document", "host_metrics", "native", "service", "vault"],
 }

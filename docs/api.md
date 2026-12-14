@@ -148,6 +148,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`http` · HTTP clients and local servers](api/http.md)
 - [`lfs` · Update a Git LFS checkout](api/lfs.md)
 - [`local_http` · Serve a page on loopback](api/local_http.md)
+- [`net` · Connect with TCP, UDP and WebSockets](api/net.md)
 - [`url` · Parse and resolve URLs](api/url.md)
 
 ### Graphics and sound

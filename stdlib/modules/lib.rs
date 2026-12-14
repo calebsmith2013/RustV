@@ -11,6 +11,7 @@ pub mod grid;
 pub mod hash;
 pub mod ids;
 pub mod music;
+pub mod net;
 pub mod pcm;
 pub mod qr;
 pub mod raster;

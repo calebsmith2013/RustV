@@ -1,0 +1,122 @@
+use std net;
+use std task;
+use std test;
+
+fn wait_for_listener(net.Listener listener) -> bool {
+    if let err(reason) = net.tcp_accept(listener, 60000) { return reason == "socket closed"; }
+    return false;
+}
+
+fn wait_for_stream(net.Connection connection) -> bool {
+    if let err(reason) = net.tcp_read(connection, 1024, 60000) { return reason == "socket closed"; }
+    return false;
+}
+
+fn check_tcp() -> result<unit> {
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    test.expect(listener.port > 0, "automatic port");
+    let addresses = net.resolve("127.0.0.1", listener.port, 5000)?;
+    test.equal(addresses, [listener.address]);
+    let local = net.resolve("localhost", listener.port, 5000)?;
+    test.expect(list_len(local) > 0, "loopback host");
+    if let ok(values) = net.resolve("localhost", 65536, 1000) { return err("port range"); }
+    if let some(unexpected) = net.tcp_accept(listener, 1)? { return err("empty accept"); }
+
+    let client = net.tcp_connect(listener.address, 5000)?;
+    let some(server) = net.tcp_accept(listener, 5000)? else { return err("no server"); };
+    test.equal(client.peer, server.address);
+    test.equal(client.address, server.peer);
+    test.equal(net.tcp_read(server, 1, 1)?, none());
+    if let ok(bad) = net.tcp_read(server, 0, 5000) { return err("read limit"); }
+    if let ok(bad) = net.tcp_read(server, 16777217, 5000) { return err("huge read"); }
+    net.tcp_write(client, hex"00ff", 5000)?;
+    net.tcp_finish(client, 5000)?;
+    test.equal(net.tcp_read(server, 1, 5000)?, some(hex"00"));
+    test.equal(net.tcp_read(server, 1, 5000)?, some(hex"ff"));
+    test.equal(net.tcp_read(server, 1, 5000)?, some(b""));
+    net.tcp_write(server, b"!", 5000)?;
+    test.equal(net.tcp_read(client, 1, 5000)?, some(b"!"));
+
+    let pending = task.group();
+    task.submit(pending, client, wait_for_stream);
+    task.submit(pending, listener, wait_for_listener);
+    test.equal(task.next_timeout(pending, 5)?, none());
+    net.listener_close(listener);
+    net.tcp_close(client);
+    net.tcp_close(client);
+    test.equal(task.next_timeout(pending, 5000)?, some(some(true)));
+    test.equal(task.next_timeout(pending, 5000)?, some(some(true)));
+    net.tcp_close(server);
+    if let ok(bad) = net.tcp_write(client, b"?", 5000) { return err("closed write"); }
+    return ok(());
+}
+
+fn check_udp() -> result<unit> {
+    let left = net.udp_bind("127.0.0.1:0")?;
+    let right = net.udp_bind("127.0.0.1:0")?;
+    test.not_equal(left.port, right.port);
+    if let some(hit) = net.udp_receive(left, 1)? { return err("empty UDP socket"); }
+    net.udp_send(left, right.address, hex"ff0061", 5000)?;
+    let some(first) = net.udp_receive(right, 5000)? else { return err("lost packet"); };
+    test.equal(first.data, hex"ff0061");
+    test.equal(first.peer, left.address);
+    net.udp_send(right, first.peer, b"", 5000)?;
+    let some(reply) = net.udp_receive(left, 5000)? else { return err("zero length"); };
+    test.equal(reply.data, b"");
+    test.equal(reply.peer, right.address);
+    net.udp_close(left);
+    net.udp_close(right);
+    if let ok(bad) = net.udp_receive(right, 1) { return err("closed datagram socket"); }
+    return ok(());
+}
+
+fn echo(net.Listener listener) -> result<text> {
+    let some(socket) = net.ws_accept(listener, 5000)? else { return err("no WebSocket"); };
+    let some(first) = net.ws_receive(socket, 5000)? else { return err("no text"); };
+    test.equal(first.kind, "text");
+    test.equal(first.text, "hello 🌱");
+    net.ws_text(socket, first.text, 5000)?;
+    let some(next) = net.ws_receive(socket, 5000)? else { return err("no binary"); };
+    test.equal(next.kind, "binary");
+    net.ws_binary(socket, next.data, 5000)?;
+    let some(last) = net.ws_receive(socket, 5000)? else { return err("missing close"); };
+    return ok(last.kind);
+}
+
+fn check_websocket() -> result<unit> {
+    for address in ["http://localhost/", "ws://user@localhost/", "ws://localhost/#x"] {
+        if let ok(unexpected) = net.ws_connect(address, 1) { return err("invalid WebSocket URL"); }
+    }
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    if let some(unexpected) = net.ws_accept(listener, 1)? { return err("idle listener"); }
+    let servers = task.group();
+    task.submit(servers, listener, echo);
+    let client = net.ws_connect(f"ws://{listener.address}/echo?name=sprout", 5000)?;
+    if let some(unexpected) = net.ws_receive(client, 2)? { return err("idle receive"); }
+    net.ws_text(client, "hello 🌱", 5000)?;
+    let some(text_reply) = net.ws_receive(client, 5000)? else { return err("missing text echo"); };
+    test.equal(text_reply.text, "hello 🌱");
+    net.ws_binary(client, hex"0001ff", 5000)?;
+    let some(reply) = net.ws_receive(client, 5000)? else { return err("missing binary echo"); };
+    test.equal(reply.data, hex"0001ff");
+    net.ws_close(client, 5000)?;
+    test.equal(task.next(servers)?, some(ok("close")));
+    net.listener_close(listener);
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    if list_len(args()) == 1 {
+        let port = path_text(args()[0])?;
+        let err(reason) = net.ws_connect(f"wss://127.0.0.1:{port}/", 5000) else {
+            return err("untrusted certificate accepted");
+        };
+        print(reason);
+        return ok(());
+    }
+    check_tcp()?;
+    check_udp()?;
+    check_websocket()?;
+    print("network");
+    return ok(());
+}

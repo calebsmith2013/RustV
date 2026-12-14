@@ -578,6 +578,40 @@ A numeric address from [`url.ip`](api/url.md#read-a-numeric-address). The fields
 
 An address parsed with `url.parse`. Keep the value to resolve relative links with `url.resolve` or inspect its host with `url.host`. Use `url.text` for the serialized address.
 
+### `net.Listener`
+
+A TCP listening socket opened by `net.tcp_listen`. Accept raw TCP or plain WebSocket connections with `net.tcp_accept` or `net.ws_accept`.
+
+`text address` · `int port`
+
+### `net.Connection`
+
+One TCP stream. The address is the local end of the stream. The peer is the remote address. Each includes a port.
+
+`text address` · `text peer`
+
+### `net.DatagramSocket`
+
+A UDP endpoint returned by `net.udp_bind`. Share copies between tasks to send and receive through one port.
+
+`text address` · `int port`
+
+### `net.Datagram`
+
+One UDP packet. Send a reply to `peer` with `net.udp_send`.
+
+`text peer` · `bytes data`
+
+### `net.WebSocket`
+
+A shared WebSocket endpoint from `net.ws_connect` or `net.ws_accept`. It preserves message boundaries and allows a read and write to progress concurrently.
+
+### `net.Message`
+
+One WebSocket message. For `"text"` use `text`, for `"binary"` use `data` and for `"close"` use `code` and the optional reason in `text`. Unused text and byte fields are empty. A code of zero means no close status was provided.
+
+`text kind` · `text text` · `bytes data` · `int code`
+
 ### `http.Response`
 
 A bounded text response from `http.get` or its retry variants. Check the HTTP status even when the call succeeded. Use `http.header` for individual header values and `http.link` for a related URL.
