@@ -678,6 +678,16 @@ The outgoing message a request handler returns to `http.serve`. Use `http.plain`
 
 ## Precompiled packages
 
+### `volume_metrics.Listing`
+
+A [local volume listing](api/volume_metrics.md) has `list<volume_metrics.Volume> volumes`
+and `bool filtered`. A filtered result omits at least one table entry.
+
+### `volume_metrics.Volume`
+
+Pass `path root` directly to a space query. Display `option<text> filesystem`
+when the platform supplies it. A path need not be valid UTF-8.
+
 ### `host_metrics.Memory`
 
 A [physical memory sample](api/host_metrics.md) in bytes. Read `int total` and `int available` for RAM. The fields `option<int> swap_total` and `option<int> swap_available` are absent when the system has no reliable measurement.

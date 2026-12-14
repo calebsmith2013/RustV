@@ -53,6 +53,21 @@ and the `std test` reference share `docs/tutorials/tests/fixtures/greeting.txt`.
 Preserve its five bytes. Run `python3 tests/test_runner.py` and, after
 `make docs`, `node tests/browser_fixtures.cjs`.
 
+## Local volume candidates
+
+[The package](../stdlib/packages/volume_metrics/lib.rs) returns native paths
+for the existing `space_with_timeout` call. Enumeration runs on the SDK worker
+pool and never probes capacity. Linux reuses the mount table parser in
+`bootstrap/system.rs`. macOS uses the cached local mount table. Windows
+selects fixed and RAM drives without opening removable media. Keep the
+filter flag when excluding paths so callers can distinguish a subset from
+the full table. See [the public contract](../docs/api/volume_metrics.md).
+
+Test with `cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p volume_metrics`.
+Check `tests/volume_metrics.rv` with both installed SDK drivers for each
+target, then run the native build. `tests/portable_sdk.py` includes this
+check whenever the package is installed.
+
 ## ZIP output
 
 [zip_writer](../stdlib/packages/zip_writer/lib.rs) uses zip 9.4.1 with

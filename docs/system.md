@@ -19,6 +19,9 @@ query errors and usage errors.
   `stdout_terminal` and `stderr` support command-line input and output.
   A unit main exits successfully. An integer main returns status 0–255,
   with an out-of-range value mapped to failure.
+* [Local volumes](api/volume_metrics.md) provides native roots for separate
+  capacity probes on Linux, macOS and Windows. The result says whether it
+  excluded any entries. A native path need not be representable as text.
 * On Linux, `mounts()` returns `result<list<Mount>>` from the current mount
   namespace. Mount records contain id, parent, major, minor, root, target,
   source and filesystem kind.

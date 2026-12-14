@@ -150,6 +150,13 @@ for name in ("gzip.compress", "gzip.decompress", "host_metrics.memory", "host_me
     assert bool(item.get("awaitRust")) == (item["module"] != "host_metrics")
     assert item["statement"] == "use sdk " + item["module"] + ";"
     assert not item["browser"] and item["platform"] == "sdk"
+assert api["volume_metrics.local"]["awaitRust"]
+assert api["volume_metrics.local"]["statement"] == "use sdk volume_metrics;"
+assert api["volume_metrics.local"]["returns"] == "result<volume_metrics.Listing>"
+assert manual["apiFields"]["volume_metrics.Listing"] == {
+    "volumes": "list<volume_metrics.Volume>", "filtered": "bool",
+}
+assert manual["apiFields"]["volume_metrics.Volume"] == {"root": "path", "filesystem": "option<text>"}
 assert manual["apiFields"]["host_metrics.Memory"]["swap_available"] == "option<int>"
 assert manual["apiFields"]["host_metrics.Topology"] == {
     "model": "option<text>", "physical_cores": "option<int>", "logical_processors": "option<int>",
