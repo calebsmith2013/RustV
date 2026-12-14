@@ -12,6 +12,7 @@ import tempfile
 import tomllib
 
 import lantern_interface
+import platform_runtime
 import rustv_sdl
 import vendor_sdk
 
@@ -176,6 +177,16 @@ def install_zig_wrappers(sdk, target, env, native):
         shutil.copy2(native, wrapper)
         if tool == "cc":
             shutil.copy2(wrapper, sdk)
+            # CC and AR cover C build scripts. Cargo also links target
+            # cdylibs (for example zune-jpeg) while preparing the rlibs.
+            # Never send host build scripts or proc macros to a foreign linker.
+            if target != env["RUSTV_PORTABLE_HOST"]:
+                key = "CARGO_TARGET_" + target.upper().replace("-", "_") + "_LINKER"
+                # Zig cc cannot forward rustc's -exported_symbols_list.
+                # rustc resolves rust-lld from its host sysroot and selects
+                # the Mach-O flavor, preserving cdylib export visibility.
+                linker = "rust-lld" if target.endswith("-apple-darwin") else str(wrapper)
+                env.setdefault(key, linker)
         env[tool.upper() + "_" + target.replace("-", "_")] = str(wrapper)
 
 
@@ -212,13 +223,16 @@ def embed_tools(sdk, host, targets, zig, cargo=False):
         shutil.copytree(source / "lib", dest / "lib", symlinks=True)
 
 
-def write_manifest(pack, target, version):
+def write_manifest(pack, target, version, prebuilt=False):
     shutil.copy2(ROOT / "VERSION", pack)
     with (pack / "sdk.version").open("w", encoding="utf-8") as manifest:
         manifest.write(version)
         print(f"target: {target}", file=manifest)
+        if prebuilt:
+            print("prebuilt-runtime", file=manifest)
         print("portable", file=manifest)
-        for file in sorted([*pack.glob("lib*.rlib"), *pack.glob("lib*.rmeta"), *pack.glob("packages/lib*.rlib")]):
+        for file in sorted([*pack.glob("lib*.rlib"), *pack.glob("lib*.rmeta"),
+                            *pack.glob("packages/lib*.rlib"), *pack.glob("runtime/*")]):
             with file.open("rb") as source:
                 digest = hashlib.file_digest(source, "sha256").hexdigest()
             print(f"{digest}  {file.relative_to(pack).as_posix()}", file=manifest)
@@ -234,6 +248,8 @@ def main():
                         help="include a portable workspace SDK package")
     zig = parser.add_mutually_exclusive_group()
     zig.add_argument("--zig", action="store_true", help="use Zig for every selected target")
+    zig.add_argument("--prebuilt-runtime", action="store_true",
+                     help="use Zig at setup, carry rustc, LLD and prebuilt runtime inputs")
     zig.add_argument("--zig-target", action="append", default=[], metavar="TRIPLE",
                      help="use Zig for this selected target only, repeatable")
     parser.add_argument("--output", type=Path, help="new SDK directory")
@@ -242,8 +258,8 @@ def main():
     parser.add_argument("--embed-cargo", action="store_true",
                         help="include the matching Cargo component with --embed-tools")
     args = parser.parse_args()
-    if args.embed_cargo and not args.embed_tools:
-        parser.error("--embed-cargo requires --embed-tools")
+    if args.embed_cargo and not (args.embed_tools or args.prebuilt_runtime):
+        parser.error("--embed-cargo requires --embed-tools or --prebuilt-runtime")
     packages = set(args.package)
     unknown = packages.difference(portable_packages())
     if unknown:
@@ -259,7 +275,9 @@ def main():
                                          text=True).strip()
         if not any(Path(libdir).glob("libstd-*.rlib")):
             parser.error(f"install the target standard library for {target}")
-    use_zig = set(targets if args.zig else args.zig_target)
+    if args.prebuilt_runtime and not set(targets) <= platform_runtime.TARGETS.keys():
+        parser.error("prebuilt runtimes support x86-64 and ARM64 Linux GNU and macOS, and x86-64 Windows GNU")
+    use_zig = set(targets if args.zig or args.prebuilt_runtime else args.zig_target)
     if not use_zig <= set(targets) & ZIG_TARGETS:
         parser.error("each Zig target must be selected and supported by the Zig adapter")
     if use_zig and not shutil.which(os.environ.get("ZIG", "zig")):
@@ -292,9 +310,18 @@ def main():
                 install_zig_wrappers(pack, target, env, wrapper)
             install_libraries(pack, target, env, packages)
             install_lantern(pack, target, env)
-            write_manifest(pack, target, version)
-        if args.embed_tools:
-            embed_tools(sdk, host, targets, use_zig, cargo=args.embed_cargo)
+            if args.prebuilt_runtime:
+                platform_runtime.install(pack, target, work, BUILD, ROOT)
+                (pack / (target + "-cc" + SUFFIX)).unlink()
+                # Test the installed backend, including when the setup host
+                # selects its own toolchain for Cargo build scripts.
+                base.pop("CARGO_TARGET_" + target.upper().replace("-", "_") + "_LINKER", None)
+            write_manifest(pack, target, version, args.prebuilt_runtime)
+        if args.embed_tools or args.prebuilt_runtime:
+            embed_tools(sdk, host, targets, set() if args.prebuilt_runtime else use_zig,
+                        cargo=args.embed_cargo)
+            if args.prebuilt_runtime:
+                platform_runtime.install_notices(sdk, targets)
             base.pop("ZIG", None)
             base.pop("ZIG_LIB_DIR", None)
         # Check the same multi-target path used for application builds, but

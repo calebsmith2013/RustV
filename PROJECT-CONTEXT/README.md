@@ -10,5 +10,6 @@ Read the files relevant to your change and keep them current as part of that cha
 | [Projects and CLI](projects.md) | Source selection, manifests, CLI names and project tests |
 | [Editor tools](editor.md) | Language server, offline API catalog, VS Code packaging and tests |
 | [Verification](verification.md) | Local build commands, target-specific tests, SDK and documentation checks |
+| [Portable linking](portable-linking.md) | Prebuilt runtime files, cross-host limitations and multi-target verification |
 
 For current interfaces, check the source and [manual](../docs/README.md). Use `git log -- PROJECT-CONTEXT` to trace decisions that have since changed.

@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Check the SDK builder's Zig trace reader without invoking a compiler."""
+
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import platform_runtime as runtime
+import build_portable_sdk as builder
+
+
+class RuntimeInputs(unittest.TestCase):
+    def setUp(self):
+        cache = tempfile.TemporaryDirectory(prefix="SDK cache (π) ")
+        self.addCleanup(cache.cleanup)
+        self.cache = Path(cache.name).resolve()
+        self.obj = self.cache / "o" / ("a" * 32)
+        self.obj.mkdir(parents=True)
+        self.linux = runtime.LINUX_START | {f"lib{x}.so.5" for x in runtime.LINUX_LIBS}
+        self.windows = runtime.WINDOWS_START | {f"{x}.lib" for x in runtime.WINDOWS_LIBS}
+
+    def trace(self, names, windows=False):
+        args = ["lld-link" if windows else "ld.lld"]
+        for name in sorted(names):
+            entry = self.obj / name
+            entry.touch()
+            args.append(str(entry))
+        return " ".join(args)
+
+    def test_linux(self):
+        trace = "ld.lld earlier probe\n" + self.trace(self.linux | {"probe.o", "unexpected.a"})
+        inputs = runtime.runtime_inputs(self.cache, trace, False)
+        self.assertEqual(inputs["libc.so"], self.obj / "libc.so.5")
+        self.assertEqual(inputs["libgcc_s.a"], self.obj / "libunwind.a")
+        self.assertNotIn("libunwind.a", inputs)
+        self.assertNotIn("unexpected.a", inputs)
+        self.assertNotIn("probe.o", inputs)
+
+    def test_cross_linker_is_target_specific(self):
+        from unittest.mock import patch
+        host = "x86_64-apple-darwin"
+        target = "aarch64-unknown-linux-gnu"
+        driver = self.cache / "adapter"
+        driver.touch()
+        key = "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER"
+        env = {"RUSTV_PORTABLE_HOST": host}
+        with patch.object(builder, "BUILD", self.cache):
+            builder.install_zig_wrappers(self.obj, host, env, driver)
+            self.assertNotIn("CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER", env)
+            builder.install_zig_wrappers(self.obj, target, env, driver)
+            self.assertEqual(env[key], env["CC_aarch64_unknown_linux_gnu"])
+            self.assertTrue(Path(env[key]).is_file())
+            env[key] = "my-tool"
+            builder.install_zig_wrappers(self.obj, target, env, driver)
+            self.assertEqual(env[key], "my-tool")
+            builder.install_zig_wrappers(self.obj, "aarch64-apple-darwin", env, driver)
+            self.assertEqual(env["CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER"], "rust-lld")
+            self.assertTrue(Path(env["CC_aarch64_apple_darwin"]).is_file())
+            builder.install_zig_wrappers(self.obj, "x86_64-pc-windows-gnu", env, driver)
+            self.assertEqual(env["CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER"],
+                             env["CC_x86_64_pc_windows_gnu"])
+
+    def test_windows(self):
+        ucrt = "api-ms-win-crt-runtime-l1-1-0.lib"
+        trace = self.trace(self.windows | {ucrt, "ignored.lib"}, True).replace("/", "\\")
+        inputs = runtime.runtime_inputs(self.cache, trace, True)
+        self.assertEqual(set(inputs), self.windows | {ucrt})
+        with self.assertRaisesRegex(RuntimeError, "missing Windows UCRT"):
+            runtime.runtime_inputs(self.cache, self.trace(self.windows, True), True)
+
+    def test_incomplete_or_foreign_trace(self):
+        trace = self.trace(self.linux)
+        with self.assertRaisesRegex(RuntimeError, "expected LLD"):
+            runtime.runtime_inputs(self.cache, trace, True)
+        for broken in (trace + "\nld.lld partial", trace.replace("a" * 32, "." * 32),
+                       trace.replace(str(self.cache), str(self.cache) + "-other"),
+                       trace.replace("Scrt1.o", "Scrt1.o/other")):
+            with self.assertRaisesRegex(RuntimeError, "missing Zig linker inputs"):
+                runtime.runtime_inputs(self.cache, broken, False)
+
+    def test_conflicting(self):
+        trace = self.trace(self.linux | {"libc.so.6"})
+        with self.assertRaisesRegex(RuntimeError, "conflicting"):
+            runtime.runtime_inputs(self.cache, trace, False)
+
+    def test_missing_or_redirected(self):
+        trace = self.trace(self.linux)
+        file = self.obj / "Scrt1.o"
+        file.unlink()
+        with self.assertRaisesRegex(RuntimeError, "invalid Zig"):
+            runtime.runtime_inputs(self.cache, trace, False)
+        try:
+            file.symlink_to(self.obj / "libc.so.5")
+        except OSError as error:
+            self.skipTest(str(error))
+        with self.assertRaisesRegex(RuntimeError, "invalid Zig"):
+            runtime.runtime_inputs(self.cache, trace, False)
+
+
+if __name__ == "__main__":
+    unittest.main()

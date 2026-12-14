@@ -61,12 +61,14 @@ pub(super) fn file_url(path: &Path) -> Result<String> {
             format!("/{}", raw.replace('\\', "/"))
         }
     };
+    #[cfg(windows)]
+    let text = text.as_str();
     let scheme = if text.starts_with("//") {
         "file:"
     } else {
         "file://"
     };
-    Ok(format!("{scheme}{}", escape(text.as_ref(), true)))
+    Ok(format!("{scheme}{}", escape(text, true)))
 }
 
 pub(super) fn docs(args: &[OsString]) -> Result<()> {
@@ -142,25 +144,48 @@ pub(super) fn doctor(args: &[OsString]) -> Result<()> {
             problems += 1;
         }
     };
-    for file in [
-        "sdk.version",
-        "librustv_std.rlib",
-        "librustv_modules.rlib",
-        "librustv_lantern.rlib",
-    ] {
-        check(kit.join(file).is_file(), file);
+    #[cfg(portable_sdk)]
+    let packs = super::targets::installed(kit).map_err(|e| format!("SDK checks failed. {e}"))?;
+    #[cfg(not(portable_sdk))]
+    let packs = vec![(String::new(), kit.to_owned())];
+    let mut prebuilt = false;
+    for (target, root) in &packs {
+        if !target.is_empty() {
+            println!("  target: {target}");
+        }
+        for file in [
+            "sdk.version",
+            "librustv_std.rlib",
+            "librustv_modules.rlib",
+            "librustv_lantern.rlib",
+        ] {
+            check(root.join(file).is_file(), file);
+        }
+        let manifest = fs::read_to_string(root.join("sdk.version")).unwrap_or_default();
+        if manifest.lines().any(|line| line == "prebuilt-runtime") {
+            prebuilt = true;
+            #[cfg(portable_sdk)]
+            match super::platform_runtime::verify(root, target, &manifest) {
+                Ok(()) => check(true, "prebuilt runtime and LLD"),
+                Err(reason) => check(false, &format!("{target} runtime ({reason})")),
+            }
+        }
     }
     check(
         kit.join(format!("rustv-import{suffix}")).is_file(),
         "RustV.toml reader",
     );
     let tools = kit.join("toolchain/rust/bin");
-    let identity = fs::read_to_string(kit.join("sdk.version")).unwrap_or_default();
+    let identity = fs::read_to_string(packs[0].1.join("sdk.version")).unwrap_or_default();
     if let Some(host) = identity.lines().find(|s| s.starts_with("host: ")) {
         println!("  {host}");
     }
-    if tools.is_dir() {
+    if tools.is_dir() || prebuilt {
         for tool in ["rustc", "cargo"] {
+            if prebuilt && tool == "cargo" && !tools.join(format!("cargo{suffix}")).exists() {
+                println!("  optional  Cargo omitted from the prebuilt runtime kit");
+                continue;
+            }
             let version = Command::new(tools.join(format!("{tool}{suffix}")))
                 .arg("--version")
                 .output();
@@ -199,29 +224,54 @@ pub(super) fn doctor(args: &[OsString]) -> Result<()> {
     }
     if !quick {
         let scratch = launch::Work::new(&env::temp_dir())?;
-        let app = scratch.0.join(format!("doctor{suffix}"));
         let file = scratch.0.join("doctor.rv");
         fs::write(
             &file,
             "use std text;\nfn main() { print(text.ascii_lower(\"RustV\")); }\n",
         )
         .map_err(|e| e.to_string())?;
-        let status = Command::new(&driver)
+        let mut build = Command::new(&driver);
+        build
             .current_dir(&scratch.0)
             .arg("build")
-            .arg(&file)
-            .arg("-o")
-            .arg(&app)
+            .env_remove("RUSTV_TARGET_DIR");
+        #[cfg(portable_sdk)]
+        let app = {
+            let out = scratch.0.join("output");
+            build
+                .args(["--all-targets", "--out-dir"])
+                .arg(&out)
+                .arg(&file)
+                .args(["-o", "doctor"]);
+            packs
+                .iter()
+                .find(|(target, _)| target == env!("RUSTV_PORTABLE_HOST"))
+                .map(|(target, _)| out.join(target).join(format!("doctor{suffix}")))
+        };
+        #[cfg(not(portable_sdk))]
+        let app = {
+            let path = scratch.0.join(format!("doctor{suffix}"));
+            build.arg(&file).arg("-o").arg(&path);
+            Some(path)
+        };
+        let status = build
             .status()
             .map_err(|e| format!("cannot run the compiler: {e}"))?;
-        check(
-            status.success()
-                && Command::new(&app)
-                    .current_dir(&scratch.0)
-                    .output()
-                    .is_ok_and(|o| o.status.success() && o.stdout == b"rustv\n"),
-            "compile, link and run a program",
-        );
+        if let Some(app) = app {
+            check(
+                status.success()
+                    && Command::new(&app)
+                        .current_dir(&scratch.0)
+                        .output()
+                        .is_ok_and(|o| o.status.success() && o.stdout == b"rustv\n"),
+                "compile, link and run a program",
+            );
+        } else {
+            check(
+                status.success(),
+                "compile and link all targets (no host target)",
+            );
+        }
     }
     if problems > 0 {
         return Err(format!("{problems} SDK checks failed. Reinstall the matching SDK or rebuild with make compiler."));

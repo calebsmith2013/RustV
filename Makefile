@@ -299,6 +299,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/lantern_api.rs boots
 	python3 tests/format.py
 	python3 tests/test_runner.py
 	python3 tests/sdk_commands.py
+	python3 tests/runtime_inputs.py
 	python3 tests/watch.py
 	python3 tests/records.py
 	python3 tests/diagnostics.py

@@ -36,6 +36,8 @@ mod synchronous;
 mod targets;
 #[cfg(portable_sdk)]
 mod portable_reuse;
+#[cfg(portable_sdk)]
+mod platform_runtime;
 #[cfg(bundled_driver)]
 mod build_reuse;
 use self::parser::Parser;
@@ -1030,10 +1032,11 @@ fn link(
         // Keep the driver native, even when the SDK's libraries are for another target.
         backend.arg("--target").arg(target);
         let name = target.replace('-', "_").to_ascii_uppercase();
-        let linker = env::var_os(format!("CARGO_TARGET_{name}_LINKER")).or_else(|| {
+        let mut linker = env::var_os(format!("CARGO_TARGET_{name}_LINKER"));
+        if linker.is_none() && !platform_runtime::configure(&mut backend, lib, target)? {
             let local = lib.join(format!("{target}-cc{}", env::consts::EXE_SUFFIX));
-            local.is_file().then(|| local.into_os_string())
-        });
+            linker = local.is_file().then(|| local.into_os_string());
+        }
         if let Some(linker) = linker {
             let mut option = std::ffi::OsString::from("linker=");
             option.push(linker);

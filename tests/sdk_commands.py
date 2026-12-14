@@ -13,7 +13,9 @@ release = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
 version = (ROOT / "VERSION").read_text().strip()
 
 with tempfile.TemporaryDirectory(prefix="RustV SDK ") as tmp:
-    work = Path(tmp)
+    # The CLI canonicalizes file URLs. macOS often puts TMPDIR under
+    # /var/folders, which resolves to /private/var/folders.
+    work = Path(tmp).resolve()
     site = work / "manual #1 + 100% ✓"
     site.mkdir()
     index = site / "index.html"

@@ -186,6 +186,60 @@ or foreign RustV driver runs during application compilation.
   adapter uses Zig's C runtime and unwind library. Windows MSVC requires
   a separately configured MSVC-compatible toolchain. Keep Zig's global
   cache between runs. An explicit Cargo linker variable takes precedence.
+  When preparing a foreign pack, the builder selects the target linker
+  for Rust dependencies that also produce shared libraries. macOS shared
+  libraries use `rust-lld` to preserve their exported-symbol lists.
+  Windows GNU passes the export definition to Zig as a file input.
+  Native build scripts and proc macros keep the host linker.
+
+## Prepare native linker inputs once
+
+Use `--prebuilt-runtime` in place of `--zig` to put the installed Rust
+compiler, its LLD linker and prebuilt target runtime files in the kit.
+This avoids running Zig, a C compiler or a shell to link applications.
+It also avoids rebuilding C runtime files when the kit moves or Zig's
+global cache is empty. This mode is opt-in. The standard release
+archives retain their original native linker requirements.
+
+```sh
+python3 tools/build_portable_sdk.py --output build/native-kit --prebuilt-runtime \
+    --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu \
+    --target x86_64-pc-windows-gnu
+build/native-kit/rustv1 build --sdk-only --all-targets --out-dir build/out examples/word_count.rv -o words
+python3 tests/prebuilt_runtime.py build/native-kit
+```
+
+Prepare a separate kit for each build host. Install the chosen rustup
+target libraries and use Zig 0.14.1 for setup. From an Intel or ARM Mac
+with its platform SDK, add `--target x86_64-apple-darwin` and
+`--target aarch64-apple-darwin` as needed. The Apple SDK remains external.
+Set `SDKROOT` to its absolute path when `xcrun` is unavailable. No foreign
+program runs during preparation. Keep the native driver and target packs
+together. Matching backend versions alone cannot make proc macros from
+one build host usable on another.
+
+On Linux GNU, the kit carries startup objects, link-time glibc stubs and
+unwind support. Executables still need glibc and the platform loader at
+runtime. For Windows GNU, a native adapter selects the MinGW startup
+object and UCRT import libraries. Other Windows libraries may require
+a separate linker. macOS uses the Mach-O linker directly. This option
+supports exactly the five triples above. Use a configured toolchain for
+other targets. An explicit `CARGO_TARGET_..._LINKER` bypasses the prebuilt
+runtime on that target and disables link reuse for it.
+
+The builder checks a sample link for each selected target. A missing
+runtime input stops preparation. Runtime file digests appear in each
+`sdk.version`. The builder records the Zig version and available component
+notices in `runtime-notices` for kits with Zig runtime files. Review
+component notices before redistributing an SDK. See
+[the compiler tests](../tests/prebuilt_runtime.py) for a clean environment
+check using both stages with an empty PATH.
+
+On the development branch, `rustv doctor --quick` checks each installed
+target pack and the recorded runtime digests. `rustv doctor` also links a
+sample for every installed target and runs only an exact host match.
+To test a foreign-only kit, use explicit target flags or `--all-targets`.
+The unqualified multi-target build still selects the host by default.
 
 ## Reuse unchanged target links
 

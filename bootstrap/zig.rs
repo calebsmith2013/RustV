@@ -70,6 +70,16 @@ fn run() -> Result<ExitCode, String> {
                     continue;
                 }
                 if target.ends_with("-windows-gnu") {
+                    // rustc sends the export definition for a cdylib through
+                    // -Wl, but Zig accepts it only as a direct linker input.
+                    if let Some(file) = arg
+                        .to_str()
+                        .and_then(|s| s.strip_prefix("-Wl,"))
+                        .filter(|s| s.ends_with(".def") && !s.contains(','))
+                    {
+                        command.arg(file);
+                        continue;
+                    }
                     // Zig resolves -l as a DLL reference, while windows-targets
                     // ships versioned MinGW import archives in rustc's -L paths.
                     if let Some(version) = arg

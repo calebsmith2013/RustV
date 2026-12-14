@@ -340,6 +340,25 @@ fn field<'a>(manifest: &'a str, key: &str) -> Result<&'a str> {
     Ok(value)
 }
 
+/// Diagnostic checks describe the kit next to the driver, even when a
+/// particular project selects additional targets with RUSTV_TARGET_DIR.
+pub(super) fn installed(kit: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let targets = kit.join("targets");
+    let options = Options {
+        root: Some(if targets.is_dir() {
+            targets
+        } else {
+            kit.to_owned()
+        }),
+        ..Options::default()
+    };
+    Ok(options
+        .packs(kit, true)?
+        .into_iter()
+        .map(|pack| (pack.target, pack.lib))
+        .collect())
+}
+
 struct Pack {
     lib: PathBuf,
     target: String,
