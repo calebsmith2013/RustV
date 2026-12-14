@@ -328,6 +328,14 @@ python3 tools/extend_portable_sdk.py --sdk build/host --package sqlite_store --p
 
 Use a normal SDK build if your kit lacks the reader's compiled dependencies.
 
+To add [Linux clock status](api/clock_metrics.md) to a 0.0.2 or current
+kit with a single precompiled libc in each pack, use
+
+```sh
+python3 tools/extend_portable_sdk.py --sdk build/host --package clock_metrics --output build/clock-kit
+build/clock-kit/rustv1 build --sdk-only tests/clock_metrics.rv -o build/clock-sample
+```
+
 The extension tool copies the trusted SDK, compiles only the new binding
 as an rlib for each installed target and records each digest in
 `sdk.version`. It uses the kit's embedded compiler if present, otherwise

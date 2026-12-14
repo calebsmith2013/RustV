@@ -32,6 +32,11 @@ explains the limits of this evidence.
 With the vendor mirror ready, run `cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p clock_metrics`.
 The status matrix runs on every host. Both portable drivers should
 compile `tests/clock_metrics.rv`. A Linux run exercises the kernel.
+The binding uses a single direct dependency on all platforms so the
+[extension tool](../tools/extend_portable_sdk.py) can reuse an existing
+libc. Run `python3 tests/extend_portable_sdk.py SDK --package clock_metrics`
+on a portable kit without the binding to check the hashes, both drivers,
+version checks and missing or ambiguous dependencies.
 
 ## Processor topology
 
