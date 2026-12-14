@@ -6,6 +6,12 @@
 - Add user-facing calls to `docs/api/<module>.md`. Each second-level heading has a paragraph and a complete RustV example, followed by a third-level heading per call. Mark browser examples `rustv playground` and include deterministic output where possible. Check `docs/standard.md`, `docs/api.md`, `tools/docs_guides.py` and `tools/docs_api.py` when adding a module.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/docs_api.cjs` and `python3 tests/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Collections
+
+`core/collections.rv` implements deques and priority queues for native, synchronous and browser programs. The front stack is reversed. Rebalance when a requested end is empty. Priority groups use an ordered map with one deque per priority so ties stay in arrival order. Run `python3 tests/queue_values.py` to compare with Python's deque and stable sort and compile a synchronous Rust host. Keep the map key operations in `bootstrap/maps.rs` and `playground/standard.js` in sync.
+
+The playground parses a bundled library with its own prefix in `playground/worker.js`. Type annotations keep this prefix when a generic record crosses into an application. The same-named records in `tests/collections.rv` exercise the distinction.
+
 ## Cryptography
 
 `stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.

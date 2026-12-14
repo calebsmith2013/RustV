@@ -84,6 +84,32 @@ A snapshot returned by `map_iter_keys`. It retains the map’s key and value typ
 
 The values of a map snapshot in key order. Iterate the result of `map_iter_values` directly or use `map_values` for an indexable list.
 
+### `collections.Deque`
+
+A [double-ended queue](api/collections.md). The front half is stored in
+reverse order. Use `collections.values` to read everything in order.
+
+`list<T> left` · `list<T> right`
+
+### `collections.Popped`
+
+The item taken from one end and the remaining deque.
+
+`T value` · [`collections.Deque<T> rest`](#collectionsdeque)
+
+### `collections.PriorityQueue`
+
+A [queue ordered by priority](api/collections.md#keep-equal-priorities-in-arrival-order).
+Each group keeps its items in arrival order.
+
+`map<int, collections.Deque<T>> groups`
+
+### `collections.Job`
+
+The next job and all remaining work after taking it from the queue.
+
+`int priority` · `T value` · [`collections.PriorityQueue<T> rest`](#collectionspriorityqueue)
+
 ### `grid.Cell`
 
 A column and row in a [grid](api/grid.md). Coordinates start at zero in

@@ -18,7 +18,9 @@ function sdkLibrary(prefix) {
     library.enumNames = new Set();
     for (const file of RUSTV_LIBRARIES[prefix]) {
         const tokens = file.map(([word, level, line, column]) => ({word, level, line, column}));
-        const part = new Parser(tokens).parse(true);
+        const part = new Parser(tokens);
+        part.prefix = prefix;
+        part.parse(true);
         if (part.jsonRecords.size || part.functions.has("main")) {
             throw new Error(prefix + " helper files can declare only records, enums and functions.");
         }

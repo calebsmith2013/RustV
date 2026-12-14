@@ -591,6 +591,9 @@ fn main() {
     put(stops, 20, "hill");
     put(stops, 10, "lake");
     if let some(place) = map_get_before(stops, 20) { print(place); }
+    if let some(low) = map_first_key(stops) {
+        if let some(high) = map_last_key(stops) { print(f"From {low} to {high}"); }
+    }
     let keys = map_keys(stops);
     print(int_text(keys[0]));
     print(text_join(map_values(stops), ", "));
@@ -604,6 +607,7 @@ fn main() {
 
 ```text
 lake
+From 10 to 20
 10
 lake, hill
 10
@@ -615,6 +619,14 @@ hill
 ### `map_get_before`
 
 Return the value at the greatest key strictly less than `end`. An exact match for the boundary is excluded. Without a smaller key the option is empty.
+
+### `map_first_key`
+
+Return the smallest key in map order, or `none()` for an empty map. This avoids collecting a list of keys.
+
+### `map_last_key`
+
+Return the largest key in map order, or `none()` for an empty map.
 
 ### `map_keys`
 

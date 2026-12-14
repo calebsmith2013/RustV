@@ -54,7 +54,7 @@ def build_drivers(sdk, target, host, version):
 
     for name in ("scanner", "expressions", "types", "records", "syntax"):
         translate(name, [ROOT / "compiler" / (name + ".rv")], "emit-module")
-    for name in ("csv", "editing", "geo", "glob", "grid", "history", "music", "pcm",
+    for name in ("collections", "csv", "editing", "geo", "glob", "grid", "history", "music", "pcm",
                  "resample", "time", "tween"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "music":

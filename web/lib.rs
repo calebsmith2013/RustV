@@ -30,6 +30,8 @@ include!("../bootstrap/texture.rs");
 pub mod bytes;
 #[path = "../stdlib/modules/encoding.rs"]
 pub mod encoding;
+#[path = "../stdlib/modules/collections.rs"]
+pub mod collections;
 #[path = "../stdlib/modules/color.rs"]
 pub mod color;
 #[path = "../stdlib/modules/pcm.rs"]

@@ -9,7 +9,7 @@ from docs_api import ROOT
 DIRECTORY = ROOT / "docs/api"
 TYPE_NAME = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?")
 GROUPS = {
-    "Language and tasks": ["core", "error", "grid", "history", "log", "math", "option", "random", "result",
+    "Language and tasks": ["core", "collections", "error", "grid", "history", "log", "math", "option", "random", "result",
                            "seq", "task", "test", "time", "tween"],
     "Text and data": ["bytes", "crypto", "csv", "editing", "encoding", "gzip", "hash", "ids", "json", "parquet",
                       "regex", "sqlite", "stats", "syntax", "text", "toml", "uuid", "xml"],

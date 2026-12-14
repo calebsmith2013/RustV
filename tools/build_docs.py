@@ -386,6 +386,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
     libraries = {"lantern": api, "editing": [(ROOT / "core/editing.rv").read_text()],
                  "geo": [(ROOT / "core/geo.rv").read_text()],
                  "grid": [(ROOT / "core/grid.rv").read_text()],
+                 "collections": [(ROOT / "core/collections.rv").read_text()],
                  "history": [(ROOT / "core/history.rv").read_text()],
                  "music": [(ROOT / "core/music.rv").read_text(), (ROOT / "core/notes.rv").read_text()],
                  "pcm": [(ROOT / "core/pcm.rv").read_text()],
