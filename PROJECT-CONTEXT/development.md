@@ -1,22 +1,32 @@
 # Development status
 
-## Version boundaries
+Public `main` develops `0.0.3-dev`. The [unreleased changelog](../CHANGELOG.md#003-dev--unreleased) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
 
-Public `main` develops `0.0.3-dev`. [0.0.2](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2) is the stable baseline. Its tagged installers and [GitHub Pages manual](https://ktheindifferent.github.io/RustV/) cover Linux, macOS and Windows on x86-64 and ARM64. The Pages branch contains the generated stable manual. Preview changes locally with `make docs`.
+## What works on main
 
-The development installers select the checkout version for local archives supplied with `--from` or `-From`. The default online download stays pinned to the stable tag. Check both paths before changing the release version.
+| Area | Starting point | Implementation notes |
+| --- | --- | --- |
+| Projects | `rustv new`, `sources`, `fmt`, `test`, `watch`, `doctor`, `docs` and `update` | [Project selection, fixtures and installed tools](projects.md) |
+| Language | Local modules, generic bounds and pattern captures. RustV parses statement forms and primary expressions. | [Compiler stages, seed and browser frontend](architecture.md) |
+| Editors | `rustv lsp --stdio`, VS Code project tasks, a multi-file playground, traces, runnable exercises and a tile editor | [Editor and playground checks](editor.md) |
+| Standard library | Collections, task channels, file streams, networking, cryptography, audio analysis, images, desktop integration and storage | [API registration, examples and tests](library.md) |
+| Lantern | `rustv play --tests`, `rustv package`, scenes, gamepad profiles, collision response, lighting, particles and game saves | [Game APIs, Pearlight and replay comparisons](lantern.md) |
+| Portable SDK | Package selection, offline extensions, mixed Rust and RustV programs, target packs and headless builds | [Portable linking and target verification](portable-linking.md) |
 
-## Goals for 0.0.3
+## Check the development workflow
 
-These are planned outcomes. Check the [unreleased changelog](../CHANGELOG.md) for implemented behavior.
+From a source checkout, run `make compiler docs` and add the absolute path of `build/` to PATH. Use a scratch folder for generated projects.
 
-- Make one project work with directory-based checks, native builds, tests, formatting, editor tools and offline HTML export. Preserve explicit source lists and the existing Cargo migration workflow.
-- Give the SDK a single `rustv` entry point with project creation, environment checks, watching, documentation, updates and game packaging. Keep existing `rustv1` commands usable.
-- Develop local modules, generics, pattern matching and diagnostics. Move more parsing into RustV, retaining a working seed and comparing generated stages.
-- Extend the language server and VS Code integration with completions, hover, navigation, diagnostics and formatting.
-- Expand the library for tasks, networking, file watching, audio, images, testing, cryptography, system integration, saved data and collections.
-- Improve Lantern iteration, input, effects, scenes, physics, game saves and inspection. Validate with a complete original game. Provide editable multi-file projects, challenges, debugging, visual editing, downloads and target guidance in the browser.
+```sh
+rustv new --lantern --template pearlight --with-demo orchard
+rustv play orchard --tests
+```
 
-## Project compatibility
+In the preview choose **Add a test** and save `flight_test.rv` beside `main.rv`. Edit the test while playing, then stop with Ctrl+C and run `rustv package orchard`. The exported page should contain the game, with its separate tests left in the project. See [verification](verification.md) for the longer checks. `make bootstrap-report` compares all three compiler stages. Native code generation still uses Rust.
 
-Keep directory discovery, the browser player, the editor and downloaded projects working together. `tests/projects.py` covers native selection. `tests/source_tabs.cjs` exercises the round trip offline and checks that a nested helper can use a sibling asset in a browser export.
+## Release boundaries
+
+- [0.0.2](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2) and the [GitHub Pages manual](https://ktheindifferent.github.io/RustV/) are the stable baseline for Linux, macOS and Windows on x86-64 and ARM64. Preview the development manual locally with `make docs`.
+- Online installers select the stable tag. For local development archives use `--from` or `-From`. The [native SDK workflow](../.github/workflows/portable-sdk.yml) builds a shared manual and exercises the installer on six hosts. A verification run does not publish a release or update Pages.
+- The offline playground runs Lantern games with the core SDK. Distribution of native and compiled web engine builds depends on the selected LanternEngine revision. Check [the packaging rules](architecture.md) and `tools/lantern_package.py` before including them. The engine license change is handled upstream.
+- `make vsix` produces a local extension for testing. Marketplace publication, version tags, release archives and Pages updates are separate release actions.

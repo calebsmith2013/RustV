@@ -4,50 +4,67 @@
 
 ### Added
 
-- [Run project tests](docs/playground.md#run-project-tests) in the playground. Follow a failed assertion to its source or trace a single test. Try the station sign lesson with text and binary fixtures. Reopened exercise ZIPs keep your test edits.
+#### RustV projects, language and editor
+
+- Create an application with `rustv new`, a library with `rustv new --lib` or a visual project with `rustv new --lantern`. [RustV.toml](docs/toolchain.md#rustv-projects) selects an entry, source files and local dependencies. Use `rustv sources` to inspect the result.
+- Split a project into [local modules](docs/language.md#local-modules) with private helpers, `pub` declarations and per-file aliases. Native and browser programs resolve the same names. Existing files without a module keep the shared namespace.
+- [Combine generic bounds](docs/language.md#combine-bounds) on functions, records and enums. Use `add` for addition, `number` for arithmetic, `show` for interpolation and `send` for native task values. Compiler errors suggest missing bounds.
+- [Keep the whole matched value](docs/language.md#keep-a-matched-value) with `pattern as name` while unpacking lists, records and variants. Use captured values in guards and filtered loops. Editor completions now suggest unused generic bounds.
+- [Read binary records in synchronous modules](docs/embedded.md#read-binary-records-from-a-host). `emit-sync` and `--rust-host` accept `use std bytes;` for buffer operations and lazy line iteration without extra host dependencies.
+- Format sources and tests with `rustv fmt`. Use `--stdout` for a single-file preview or `--check` in CI. Formatting leaves local dependencies untouched.
+- [Run tests](docs/toolchain.md#run-tests-and-benchmarks) with `rustv test`, select cases with `--filter` and time benchmarks with `--bench`. Failed assertions point to the RustV file, line and column, including inside helpers. New library projects include a test. [std test](docs/api/test.md) provides assertions and fixture readers for native and browser programs.
+- Repeat checks, builds, tests or runs after project edits with `rustv watch`. The watcher follows manifests, local dependencies and fixture changes.
+- [Manage the local SDK](docs/portable-sdk.md#manage-a-development-sdk) with `rustv doctor`, `rustv docs` and `rustv update`. Check for a newer stable release, install a selected version or verify an offline archive before switching kits.
+- Use [`rustv lsp --stdio`](docs/toolchain.md#editor-support) or the [VS Code extension](.vscode/extensions/rustv) for completions, hover, signature help, navigation, references, an outline, diagnostics, quick fixes and formatting. Unsaved project files are checked together. Run project tests or launch a live Lantern preview from the editor toolbar. Build the extension with `make vsix`.
+
+#### Offline playground and lessons
+
+- Edit multiple RustV files in the [offline playground](docs/playground.md), jump to errors across tabs and download a project that runs with the CLI. Export whole Lantern projects with `rustv web --playground`, including assets relative to each file.
 - [See where a project can run](docs/playground.md#run-a-downloaded-project). The playground checks every source tab for native imports and calls, links to their first use and offers terminal commands for your project.
 - [Practice with function checks](docs/playground.md#practice-with-function-checks) in six new lessons. Trace a missed case, save your progress in the browser and download the same 38 examples as `rustv test` projects. Use [`rustv new --exercise --list`](docs/toolchain.md#start-a-practice-project) to start from the terminal with the offline manual.
+- [Run project tests](docs/playground.md#run-project-tests) in the playground. Follow a failed assertion to its source or trace a single test. Try the station sign lesson with text and binary fixtures. Reopened exercise ZIPs keep your test edits.
+- [Trace a program](docs/playground.md#trace-a-program) in the playground. Step through statements, inspect locals and return values, jump between files and see which lines ran most often. Pause a Lantern game and trace one frame at a time.
 - [Paint a Lantern tile map](docs/lantern-sketch.md#hide-treasure-on-a-map) in the playground. Draw with sprites, fill regions, undo a brush stroke and save a transparent PNG. Edits update the selected source file and travel with project downloads. Undo also restores the active file and selection after opening a different project.
-- [Read binary records in synchronous modules](docs/embedded.md#read-binary-records-from-a-host). `emit-sync` and `--rust-host` accept `use std bytes;` for buffer operations and lazy line iteration without extra host dependencies.
-- [Read processor details](docs/api/host_metrics.md#describe-the-processor) with `host_metrics.topology()`. Display the model, physical cores and online logical processors independently of the worker count available to a program.
-- [Dig for treasure in Pocket Cove](docs/api/lantern.md#paint-a-tile-map). Turn rows of sprite IDs into a Lantern map with `tile_map`. Use the same map for drawing, pointer input and paths across the board.
+
+#### Lantern games
+
+- [Play and inspect a Lantern game](docs/lantern-web.md#preview-a-game-while-you-edit) with `rustv play`. Sample colors, inspect frame timing and reload game assets on save. With [`--tests`](docs/lantern-web.md#test-movement-while-the-game-runs), download a movement test and see failures as you edit tests and fixtures without restarting the game. Run `rustv package` to share one offline HTML file.
 - [Play Pearlight](docs/lantern-sketch.md#bring-the-harvest-home), a three-grove Lantern game with keyboard, touch and controller input. Create a local copy and its perfect run with `rustv new --lantern --template pearlight --with-demo orchard`.
+- [Dig for treasure in Pocket Cove](docs/api/lantern.md#paint-a-tile-map). Turn rows of sprite IDs into a Lantern map with `tile_map`. Use the same map for drawing, pointer input and paths across the board.
+- [Switch scenes during a fade](docs/api/lantern.md#switch-scenes-during-a-fade) and [slide or bounce through a frame](docs/api/lantern.md#slide-or-bounce-through-a-frame) with Lantern. Movement reports floor support, contact normals and unused time after eight impacts.
+- [Customize movement and gamepad triggers](docs/api/lantern.md#adapt-movement-to-a-player) in Lantern. Sunskip keeps touch and controller buttons when you change the jump key and adjusts the prompt to fit longer names.
 - [Add a continuous stream of particles](docs/api/lantern.md#float-embers-over-a-campfire) with Lantern emitters. Change the wind, spawn area and colors, or sample any time again to draw your own trails in a replay.
 - [Light a scene](docs/api/lantern.md#light-a-night-garden) with up to 64 colored point lights per pass. Lantern supports ambient lighting, additive glow, saturation, vignettes and scanlines in native games and both browser players.
 - [Recolor a sprite](docs/api/lantern.md#recolor-a-sprite-with-a-fragment-shader) with `lantern.shade`. A RustV fragment callback receives the coordinates and original RGBA value of each pixel and returns a new color.
-- [Customize movement and gamepad triggers](docs/api/lantern.md#adapt-movement-to-a-player) in Lantern. Sunskip keeps touch and controller buttons when you change the jump key and adjusts the prompt to fit longer names.
-- [Switch scenes during a fade](docs/api/lantern.md#switch-scenes-during-a-fade) and [slide or bounce through a frame](docs/api/lantern.md#slide-or-bounce-through-a-frame) with Lantern. Movement reports floor support, contact normals and unused time after eight impacts.
-- Prepare [native linker inputs](docs/portable-sdk.md#prepare-native-linker-inputs-once) with `--prebuilt-runtime` for Linux GNU and macOS on x86-64 and ARM64 and Windows GNU on x86-64. A relocated kit can link applications with its own Rust backend and LLD. The host still supplies a macOS SDK for Apple targets.
-- Prepare [headless portable SDKs](docs/portable-sdk.md#skip-graphics-for-command-line-programs) for command-line applications. `--headless` skips QR, raster, SDL and Lantern dependencies for every selected target.
-- Added a shared [project context index](PROJECT-CONTEXT/README.md) and [contributor instructions](AGENTS.md) for development decisions and verification.
-- Compress bytes and expand gzip members within an output limit with [the gzip SDK package](docs/api/gzip.md). [Extend an installed SDK](docs/portable-sdk.md#extend-an-installed-sdk-offline) offline using its precompiled dependencies.
-- Create SQLite files and commit checked batches through [`sqlite_store`](docs/api/sqlite_store.md). This development SDK package reuses the bundled engine. The existing `sqlite` reader stays read-only.
-- [Find local volume roots](docs/api/volume_metrics.md) on Linux, macOS and Windows with `volume_metrics.local()`. Use the precompiled SDK package to see which roots to check, then request capacity with a timeout for each path.
-- Create [ZIP files](docs/api/zip_writer.md) from named byte buffers with `zip_writer`. The writer uses consistent timestamps and file modes across platforms. Portable kits can precompile this package and the Rust `zip` crate for every selected target.
-- Create an application with `rustv new`, a library with `rustv new --lib` or a visual project with `rustv new --lantern`. [RustV.toml](docs/toolchain.md#rustv-projects) selects an entry, source files and local dependencies. Use `rustv sources` to inspect the result.
-- Prepare [precompiled data libraries](docs/portable-sdk.md#precompile-data-libraries) with `--data-libs` for Serde timestamps, time zones, UUIDs and IP networks, SQLite statement caching and backup, async file access and tracing.
-- Edit multiple RustV files in the [offline playground](docs/playground.md), jump to errors across tabs and download a project that runs with the CLI. Export whole Lantern projects with `rustv web --playground`, including assets relative to each file.
-- [Trace a program](docs/playground.md#trace-a-program) in the playground. Step through statements, inspect locals and return values, jump between files and see which lines ran most often. Pause a Lantern game and trace one frame at a time.
-- Format sources and tests with `rustv fmt`. Use `--stdout` for a single-file preview or `--check` in CI. Formatting leaves local dependencies untouched.
-- [Run tests](docs/toolchain.md#run-tests-and-benchmarks) with `rustv test`, select cases with `--filter` and time benchmarks with `--bench`. Failed assertions point to the RustV file, line and column, including inside helpers. New library projects include a test. [std test](docs/api/test.md) provides assertions and fixture readers for native and browser programs.
-- [Manage the local SDK](docs/portable-sdk.md#manage-a-development-sdk) with `rustv doctor`, `rustv docs` and `rustv update`. Check for a newer stable release, install a selected version or verify an offline archive before switching kits.
-- [Play and inspect a Lantern game](docs/lantern-web.md#preview-a-game-while-you-edit) with `rustv play`. Sample colors, inspect frame timing and reload game assets on save. With [`--tests`](docs/lantern-web.md#test-movement-while-the-game-runs), download a movement test and see failures as you edit tests and fixtures without restarting the game. Run `rustv package` to share one offline HTML file.
-- Repeat checks, builds, tests or runs after project edits with `rustv watch`. The watcher follows manifests, local dependencies and fixture changes.
-- Split a project into [local modules](docs/language.md#local-modules) with private helpers, `pub` declarations and per-file aliases. Native and browser programs resolve the same names. Existing files without a module keep the shared namespace.
-- Use [`rustv lsp --stdio`](docs/toolchain.md#editor-support) or the [VS Code extension](.vscode/extensions/rustv) for completions, hover, signature help, navigation, references, an outline, diagnostics, quick fixes and formatting. Unsaved project files are checked together. Run project tests or launch a live Lantern preview from the editor toolbar. Build the extension with `make vsix`.
-- [Build several programs](docs/portable-sdk.md#build-several-programs) with one portable compiler invocation. A TOML manifest can mix RustV applications and Rust hosts, share sources and name precompiled libraries. Repeat `--program NAME` to build a subset without requiring other programs' SDK packages. A failed build preserves the previous set of executables.
-- Link a Rust crate root and synchronous RustV modules with [`build --rust-host`](docs/portable-sdk.md#compile-a-rust-host). Use `sdk-crates` to inspect the portable kit and repeat `--sdk-crate NAME` to select its installed libraries. The listing supports consumers that close their pipe early. Set `RUSTV_INCREMENTAL_DIR` to reuse intermediate compiler work across edits, separated by target, host source and test mode.
-- [Combine generic bounds](docs/language.md#combine-bounds) on functions, records and enums. Use `add` for addition, `number` for arithmetic, `show` for interpolation and `send` for native task values. Compiler errors suggest missing bounds.
-- [Keep the whole matched value](docs/language.md#keep-a-matched-value) with `pattern as name` while unpacking lists, records and variants. Use captured values in guards and filtered loops. Editor completions now suggest unused generic bounds.
+
+#### Standard library
+
 - [Send typed messages](docs/api/task.md#listen-to-several-queues), wait on several queues, close and drain a channel or cancel a group of waits with `std task`. Existing text channels keep their original spelling.
+- [Draw from either end of a deque or schedule work by priority](docs/api/collections.md) with `std collections`. Jobs of equal priority keep their arrival order. Use `map_first_key` and `map_last_key` to read the ends of an ordered map.
 - [Read a file in the background](docs/api/fs.md#stream-a-file-in-the-background) with bounded `fs.lines` and `fs.chunks` queues. `fs.watch_next` reports individual edits, affected paths and when to rescan.
 - [Connect with `std net`](docs/api/net.md) for name resolution, TCP, UDP and WebSocket clients and servers. The native examples run on loopback and pick their own ports.
 - [Authenticate data with `std crypto`](docs/api/crypto.md) using random bytes, HMAC-SHA256, HKDF-SHA256, AES-256-GCM and Ed25519. Portable builds can now read existing `encoding.open_aes256_gcm` messages.
-- [Draw from either end of a deque or schedule work by priority](docs/api/collections.md) with `std collections`. Jobs of equal priority keep their arrival order. Use `map_first_key` and `map_last_key` to read the ends of an ordered map.
 - Generate tones and [measure audio frequencies](docs/api/pcm.md#find-a-note) with RustV FFTs, inverse transforms, spectra, Hann windows and spectrograms. The same source runs in the playground and synchronous callbacks.
 - [Color and layer images](docs/api/raster.md#make-a-two-color-sprite) with grayscale, threshold, tint, blur, pixelation and clipped overlays. Averaging a region ignores colors from fully transparent pixels.
 - [Save settings and high scores](docs/api/storage.md) with `std storage` on desktop and in standalone Lantern games. Editing, recording and replaying a game use temporary saves. A web player warns if an existing save is unreadable or another window changed it.
 - [Copy and paste text or request desktop notifications](docs/api/system.md) with `std system` on Linux, macOS and Windows. Native applications can handle missing helpers and unavailable desktop sessions as ordinary errors.
+
+#### Portable SDK and packages
+
+- [Build several programs](docs/portable-sdk.md#build-several-programs) with one portable compiler invocation. A TOML manifest can mix RustV applications and Rust hosts, share sources and name precompiled libraries. Repeat `--program NAME` to build a subset without requiring other programs' SDK packages. A failed build preserves the previous set of executables.
+- Link a Rust crate root and synchronous RustV modules with [`build --rust-host`](docs/portable-sdk.md#compile-a-rust-host). Use `sdk-crates` to inspect the portable kit and repeat `--sdk-crate NAME` to select its installed libraries. The listing supports consumers that close their pipe early. Set `RUSTV_INCREMENTAL_DIR` to reuse intermediate compiler work across edits, separated by target, host source and test mode.
+- Prepare [headless portable SDKs](docs/portable-sdk.md#skip-graphics-for-command-line-programs) for command-line applications. `--headless` skips QR, raster, SDL and Lantern dependencies for every selected target.
+- Prepare [native linker inputs](docs/portable-sdk.md#prepare-native-linker-inputs-once) with `--prebuilt-runtime` for Linux GNU and macOS on x86-64 and ARM64 and Windows GNU on x86-64. A relocated kit can link applications with its own Rust backend and LLD. The host still supplies a macOS SDK for Apple targets.
+- Prepare [precompiled data libraries](docs/portable-sdk.md#precompile-data-libraries) with `--data-libs` for Serde timestamps, time zones, UUIDs and IP networks, SQLite statement caching and backup, async file access and tracing.
+- Compress bytes and expand gzip members within an output limit with [the gzip SDK package](docs/api/gzip.md). [Extend an installed SDK](docs/portable-sdk.md#extend-an-installed-sdk-offline) offline using its precompiled dependencies.
+- Create [ZIP files](docs/api/zip_writer.md) from named byte buffers with `zip_writer`. The writer uses consistent timestamps and file modes across platforms. Portable kits can precompile this package and the Rust `zip` crate for every selected target.
+- Create SQLite files and commit checked batches through [`sqlite_store`](docs/api/sqlite_store.md). This development SDK package reuses the bundled engine. The existing `sqlite` reader stays read-only.
+- [Read processor details](docs/api/host_metrics.md#describe-the-processor) with `host_metrics.topology()`. Display the model, physical cores and online logical processors independently of the worker count available to a program.
+- [Find local volume roots](docs/api/volume_metrics.md) on Linux, macOS and Windows with `volume_metrics.local()`. Use the precompiled SDK package to see which roots to check, then request capacity with a timeout for each path.
+
+#### Contributing
+
+- Added a shared [project context index](PROJECT-CONTEXT/README.md) and [contributor instructions](AGENTS.md) for development decisions and verification.
 
 ### Changed
 
