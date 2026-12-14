@@ -86,6 +86,52 @@ fn mixed() { assert_eq!(report().value, 42); }
     if primary == host:
         subprocess.run([output], check=True, timeout=20)
     original = output.read_bytes()
+    # Native roots use backend incremental compilation, never binary cache
+    # hits. The same module file can be translated into any of the packs.
+    cache = work / "incremental work"
+    edited = work / "edited"
+    env = {"RUSTV_INCREMENTAL_DIR": cache.name}
+    run(driver, work, *mixed, "--all-targets", "--out-dir", edited,
+        module, helper, "-o", "report", **env)
+    assert {p.name for p in cache.iterdir()} == set(targets)
+    for target in targets:
+        slots = cache / target / "rust-host"
+        slot, = slots.iterdir()
+        assert any(p.is_file() for p in slot.rglob("*"))
+
+    def rebuild(expected, text):
+        run(driver, work, *mixed, *chosen, "--out-dir", edited, module, helper, "-o", "report", **env)
+        program = edited / primary / ("report" + suffix)
+        check_target(program, primary)
+        if primary == host:
+            assert json.loads(subprocess.check_output([program], timeout=20)) == {"value": expected, "note": text}
+
+    rebuild(49, "second")
+    # A second process owns the usual module name. Never read, overwrite
+    # or delete its file when compiling the next revision.
+    slot, = (cache / primary / "rust-host").iterdir()
+    busy = slot / "rustv-module.rs"
+    busy.write_bytes(b"compile_error!(\"busy\");\n")
+    helper.write_text("fn step() -> int { return 3; }\n", encoding="utf-8")
+    rebuild(50, "second")
+    assert busy.read_bytes() == b"compile_error!(\"busy\");\n"
+    busy.unlink()
+    note.write_text("revised", encoding="utf-8")
+    rebuild(50, "revised")
+    other.write_text('pub fn start() -> u64 { 39 }\n', encoding="utf-8")
+    rebuild(42, "revised")
+    run(driver, work, *mixed, *chosen, "--test", module, helper, "-o", work / ("tests" + suffix), **env)
+    run(driver, work, "build", *chosen, "--rust-host", plain, "-o", work / ("plain" + suffix), **env)
+    assert len(list((cache / primary / "rust-host").iterdir())) == 3
+    saved = snapshot(edited)
+    other.write_text("pub fn start() -> u64 { false }\n", encoding="utf-8")
+    run(driver, work, *mixed, *chosen, "--out-dir", edited, module, helper, "-o", "report",
+        fail="Rust host compiler failed", **env)
+    assert saved == snapshot(edited)
+    assert not list(cache.rglob("*.rs"))
+    other.write_text('pub fn start() -> u64 { 40 }\n', encoding="utf-8")
+    rebuild(43, "revised")
+    assert not list(cache.rglob("*.rs"))
     for args, error in [
         (["--rust-host", plain, "--cache-dir", work / "cache"], "--cache-dir"),
         (["--rust-host", module], "ending in .rs"),

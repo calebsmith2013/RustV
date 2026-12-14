@@ -1084,7 +1084,7 @@ fn link(
     }
     #[cfg(portable_sdk)]
     if let Some(config) = rust_host {
-        return config.link(backend, input, lib, code, output);
+        return config.link(backend, input, lib, target, code, output);
     }
     if native {
         backend.args(["--crate-type=staticlib", "-Cpanic=abort", "-Ccodegen-units=1",

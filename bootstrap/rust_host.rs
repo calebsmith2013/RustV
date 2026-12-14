@@ -5,15 +5,55 @@ use super::{
     compile_sources, driver_path, link, read_source, synchronous, targets, Libraries, LinkPlan,
     Result,
 };
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    env,
     ffi::OsString,
     fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     process::Command,
 };
 
 pub(super) const USAGE: &str = "rustv1 build --rust-host HOST.rs [--sdk-crate NAME ...] [--test] [--deny-warnings] [TARGET OPTIONS] [MODULE.rv ...] -o OUTPUT | rustv1 sdk-crates [--sdk-root DIR]";
+
+// include!(env!("RUSTV_MODULE")) tracks the path as well as the contents.
+// Reuse the name, never the contents. A busy or stale name belongs to
+// someone else, so that build can still use the normal private stage.
+struct ModuleFile(PathBuf);
+
+impl ModuleFile {
+    fn claim(dir: &Path, module: &str) -> Result<Option<Self>> {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let path = std::path::absolute(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?
+            .join("rustv-module.rs");
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = match options.open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(None),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        let owned = Self(path);
+        let result = file.write_all(module.as_bytes());
+        drop(file);
+        result.map_err(|e| format!("{}: {e}", owned.0.display()))?;
+        Ok(Some(owned))
+    }
+}
+
+impl Drop for ModuleFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Config {
@@ -47,6 +87,7 @@ impl Config {
         mut rustc: Command,
         host: &Path,
         lib: &Path,
+        target: &str,
         module: &str,
         staged: &Path,
     ) -> Result<()> {
@@ -62,6 +103,26 @@ impl Config {
         }
         if self.strict {
             rustc.arg("-Dwarnings");
+        }
+        // Every host uses the rustv_host crate name. Separate source roots
+        // and test builds so unrelated programs can share a parent cache.
+        // rustc still sees the live files and performs every final link.
+        let mut incremental = None;
+        if let Some(root) = env::var_os("RUSTV_INCREMENTAL_DIR").filter(|s| !s.is_empty()) {
+            let mut hash = Sha256::new();
+            hash.update([u8::from(self.tests)]);
+            hash.update(host.as_os_str().as_encoded_bytes());
+            let slot = format!("{:x}", hash.finalize());
+            let dir = Path::new(&root)
+                .join(target)
+                .join("rust-host")
+                .join(&slot[..24]);
+            let mut option = OsString::from("incremental=");
+            option.push(&dir);
+            // Avoid spawning hundreds of tiny codegen units for each
+            // target when the driver is already linking in parallel.
+            rustc.arg("-C").arg(option).arg("-Ccodegen-units=8");
+            incremental = Some(dir);
         }
         let deps = lib.join("stdlib-deps");
         let mut search = OsString::from("dependency=");
@@ -88,7 +149,13 @@ impl Config {
             }
         }
         rustc.env_remove("RUSTV_MODULE");
-        if !module.is_empty() {
+        let owned = match incremental {
+            Some(dir) if !module.is_empty() => ModuleFile::claim(&dir, module)?,
+            _ => None,
+        };
+        if let Some(file) = &owned {
+            rustc.env("RUSTV_MODULE", &file.0);
+        } else if !module.is_empty() {
             // Job::stage creates a private directory per target, removed
             // after all links (including the generated modules) have closed.
             let mut file = staged.with_file_name("rustv-module.rs");
