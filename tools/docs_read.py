@@ -220,27 +220,30 @@ def chapter(pages, name, html):
     return start + html + f'<nav class="pager" aria-label="Chapters">{previous}{following}</nav>'
 
 
-def code(value, rustv=False):
-    language = ' class="language-rustv"' if rustv else ""
-    return f'<pre><code tabindex="0"{language}>{escape(value)}</code></pre>'
+def code(value, language=""):
+    kind = f' class="language-{language}"' if language else ""
+    return f'<pre><code tabindex="0"{kind}>{escape(value)}</code></pre>'
 
 
 def highlight_sources(root, entries):
     """Highlight the reader's escaped source blocks in a single Node invocation."""
-    block = re.compile(r'(<pre><code tabindex="0" class="language-rustv?">)([^<]*)(</code></pre>)')
+    block = re.compile(r'<pre><code tabindex="0" class="language-(rustv?)">([^<]*)</code></pre>')
     pages, snippets = {}, {}
     for path in root.rglob("*.html"):
         text = path.read_text()
         for match in block.finditer(text):
             pages[path] = text
-            snippets[match[2]] = unescape(match[2])
+            # The same snippet may appear in both languages. Only RustV
+            # examples link to RustV calls.
+            snippets[match.groups()] = (match[1], unescape(match[2]))
     # Only the renderer above produces this markup. The highlighter escapes
     # every token, so literal tags stay visible in programs and comments.
     script = """
 const {highlight} = require("./highlight.js");
 const {sources, links} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const calls = new Map(Object.entries(links));
-process.stdout.write(JSON.stringify(sources.map(source => highlight(source, null, calls))));
+process.stdout.write(JSON.stringify(sources.map(([language, source]) =>
+    highlight(source, null, language === "rustv" ? calls : null))));
 """
     links = {name: {"href": f'module-{item["module"]}.html#{name}', "title": item["summary"], "types": item["types"]}
              for name, item in entries.items()}
@@ -251,8 +254,10 @@ process.stdout.write(JSON.stringify(sources.map(source => highlight(source, null
     for path, text in pages.items():
         prefix = "../" * len(path.parent.relative_to(root).parts)
         def render(match):
-            body = highlighted[match[2]].replace('href="module-', f'href="{prefix}module-')
-            return match[1] + body + match[3]
+            label = "RustV" if match[1] == "rustv" else "Rust"
+            body = highlighted[match.groups()].replace('href="module-', f'href="{prefix}module-')
+            return (f'<pre role="group" aria-label="{label}"><code tabindex="0" '
+                    f'class="language-{match[1]}">{body}</code></pre>')
         path.write_text(block.sub(render, text))
 
 
@@ -346,7 +351,7 @@ def lesson(item, downloads):
                     '<p>With the compiler and <a href="../lantern-web.html#export-from-the-terminal">offline manual</a>, '
                     'make a fresh copy and export it to HTML.</p>' + code(item["starterCommands"]) +
                     f'<p>Open <code>my-{escape(item["id"])}/game.html</code> in a browser.</p></details>')
-    body.append(code(item["source"], rustv=True))
+    body.append(code(item["source"], "rustv"))
     if item.get("args"):
         body.append("<h2>Arguments</h2><ol>" + "".join(f'<li><code>{escape(arg)}</code></li>'
                                                       for arg in item["args"]) + "</ol>")
@@ -467,7 +472,7 @@ def module_page(name, guide, entries, routes, downloads, types, uses):
     for topic in guide["topics"]:
         anchor = topic["id"]
         body.extend([f'<h2 id="topic-{anchor}">{escape(topic["title"])}</h2>',
-                     prose(topic["html"]), code(topic["source"], rustv=True)])
+                     prose(topic["html"]), code(topic["source"], "rustv")])
         if "output" in topic:
             body.append(example_output(topic["output"]))
         build = reading_link(topic["build"], routes) if "build" in topic else None
@@ -530,8 +535,9 @@ def write_reading_view(site, manual, chapters, renderer):
             label = (f'<a href="{prefix}{guide}.html#{section["anchor"]}">'
                      f'← {escape(manual["pages"][guide]["label"])}</a>')
         controls = actions(lessons[key], downloads, True, prefix) if key in lessons else ""
+        language = {".rv": "rustv", ".rs": "rust"}.get(Path(key).suffix, "")
         page(root, "sources/" + key + ".html", key,
              f'<div class="eyebrow">{label}</div><h1 class="read-file">{escape(key)}</h1>'
-             + controls + code(source, rustv=key.endswith(".rv")),
+             + controls + code(source, language),
              version, "source/" + quote(key))
     highlight_sources(root, entries)

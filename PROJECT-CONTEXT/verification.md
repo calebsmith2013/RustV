@@ -16,6 +16,8 @@ For a compiled Lantern SDK, `python3 tests/web_target.py build/lantern-local --b
 
 For a long manual comparison during SDK development, set `RUSTV_DOCS_SDK` to a complete, matched native SDK directory and `RUSTV_LANTERN_SDK` to its engine-enabled counterpart. `python3 tests/docs.py` uses those drivers while comparing each example. Replacing libraries in the active build directory during a comparison can mix versions.
 
+Use `rustv` for RustV code fences and `rust` for host code. Only RustV snippets get links to lessons and API entries. The [ordered map example](../docs/embedded.md#share-an-ordered-map-with-rust) contains both languages. After `make docs`, run `python3 tests/docs_read.py` and, with Playwright installed, `node tests/docs_read_browser.cjs` to check the interactive and script-free editions in Chromium and Firefox.
+
 When adding a [runnable example to a chapter](../docs/README.md#maintain-the-guides), include its `guide-` ID and exact output in `guide_outputs` in `tests/docs.py`. A successful site build and link check alone leave this comparison untested.
 
 In `tests/docs_api.py`, select the SDK from the example's resolved `uses`. The `calls` list only identifies the entries the topic documents. The `lantern.shade` example exercises this distinction by rendering its result with `lantern.frame`. Without a Lantern SDK, the core driver can still type-check the program.

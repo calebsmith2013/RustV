@@ -4,7 +4,7 @@ Use `std qr` for QR symbols and `std raster` for still-image conversion. Both mo
 
 ## Make a scannable image
 
-```rust
+```rustv
 use std encoding;
 use std io;
 use std qr;
@@ -36,7 +36,7 @@ The margin is in modules on each side. A quiet border of four modules and a posi
 
 ## Read one or more symbols
 
-```rust
+```rustv
 use std io;
 use std qr;
 use std raster;

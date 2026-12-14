@@ -10,7 +10,7 @@ The full development SDK includes `local_http`. Select `--package local_http`
 when preparing a [portable SDK](portable-sdk.md). Application builds link precompiled Hyper and Tokio. See
 [the executable fixture](../tests/local_http.rv) for a complete example.
 
-```rust
+```rustv
 use sdk local_http;
 
 fn main() -> result<unit> {

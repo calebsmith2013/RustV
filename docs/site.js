@@ -99,12 +99,13 @@ function decorateCode() {
         const language = code.className.slice(9);
         const top = document.createElement("div");
         top.className = "code-tools";
-        const isRv = language === "rust" || language === "rustv";
-        top.innerHTML = '<span>' + html(isRv ? "RustV" : (language || "text")) + '</span>';
-        if (isRv) {
-            code.innerHTML = highlight(codeText, null, apiIndex().links);
-            const id = code.dataset.example;
-            if (id) top.innerHTML += '<a href="#play/' + id + '">' + icon("play") + 'Run</a>';
+        const isRv = language === "rustv";
+        const isRust = language === "rust" || language === "rs";
+        const label = isRv ? "RustV" : isRust ? "Rust" : language || "text";
+        top.innerHTML = '<span>' + html(label) + '</span>';
+        if (isRv || isRust) code.innerHTML = highlight(codeText, null, isRv ? apiIndex().links : null);
+        if (isRv && code.dataset.example) {
+            top.innerHTML += '<a href="#play/' + code.dataset.example + '">' + icon("play") + 'Run</a>';
         }
         top.innerHTML += '<button type="button" title="Copy code" aria-label="Copy code">' + icon("copy") + '</button>';
         top.querySelector("button").onclick = () => copy(codeText, "Code copied");

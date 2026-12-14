@@ -156,7 +156,7 @@ The output is `ready draft`, a line break, then `ready` with no final newline. A
 
 ## Publish a completed file
 
-```rust
+```rustv
 use std io;
 
 fn main() -> result<unit> {

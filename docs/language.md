@@ -760,7 +760,7 @@ and use the low six bits of the count. Shifting by 64 leaves the word
 unchanged. Bit operations also accept `i64` values. A signed right shift
 copies the sign bit. A shift count always has type `int`. Use `!`, `&&` and `||` for boolean expressions.
 
-```rust
+```rustv
 let header = 0xb4;
 let version = header >> 4;
 let flags = header & 0x0f;
@@ -800,7 +800,7 @@ one value of the same type. Include a final `else` for the case where all
 conditions fail. Conditions run in source order and stop at the first
 match. A pattern binding stays in its own arm.
 
-```rust
+```rustv
 let route = if closed { "wait" }
     else if let some(turn) = detour { turn }
     else if distance > 80 { "ride" }
@@ -868,7 +868,7 @@ records and nested lists. Index expressions run once from left to right,
 then the right side runs, then the assignment updates the destination.
 Copies retain their previous values.
 
-```rust
+```rustv
 let mut cells = [[0; 4]; 3];
 let original = cells;
 cells[1][2] += 7;
@@ -1068,7 +1068,7 @@ so ties keep their input order. RustV uses a stable merge sort and leaves
 the source list unchanged. Lists also support lexicographic comparisons
 when their elements are ordered. Try the [signed readings lesson](index.html#play/changes).
 
-```rust
+```rustv
 let mut pending = ["first", "second"];
 while let some(item) = list_pop(pending) {
     print(item);
@@ -1135,7 +1135,7 @@ in the matching branch. An `else` or `else if` sees the enclosing scope.
 The same forms work in value-producing `if` expressions and in `while let`
 loops, which evaluate the right side again on each iteration.
 
-```rust
+```rustv
 let label = if let some(name) = list_get(names, 0) { name } else { "unknown" };
 while let some(entry) = glob.next(entries)? {
     push(found, entry);
@@ -1242,7 +1242,7 @@ An enum can carry distinct types in each variant. Declare positional payloads
 in parentheses and named payload fields in braces. Match on a variant to
 bind its payload. A wildcard arm handles any remaining variant.
 
-```rust
+```rustv
 enum Transfer {
     Ready,
     Error(text),
@@ -1606,7 +1606,7 @@ the same names to values of compatible types. A following `if` tests
 each matching alternative. RustV moves to the next arm only after all
 alternatives in this arm have failed.
 
-```rust
+```rustv
 enum Job { Copy(int), Move(int), Done }
 
 fn describe(Job item) -> text {
@@ -1655,7 +1655,7 @@ fn main() {
 
 Import `std json` to define a JSON record. In a `json struct`, an absent optional field encodes as `null`. Use `json sparse struct` to omit fields whose outer type is `option` and whose value is `none()`. Present values such as `some(false)` and `some(0)` remain visible. The choice applies to each record definition independently.
 
-```rust
+```rustv
 use std json;
 
 json sparse struct Item(text name, option<int> count);

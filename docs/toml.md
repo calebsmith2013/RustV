@@ -44,7 +44,7 @@ The example edits a snapshot. Changes do not reach disk until the caller explici
 
 Use `toml.key(query, name)?` and `toml.index(query, i)?` to append steps without interpolating input into a query string. A dot or bracket in the key stays part of its name. Each call returns a new query.
 
-```rust
+```rustv
 let packages = toml.query("workspace.dependencies")?;
 let target = toml.key(packages, "plugin.name")?;
 let source = toml.key(target, "path")?;
@@ -71,7 +71,7 @@ For named table operations, `toml.is_table_at(raw, keys)?` recognizes regular ta
 
 For a regular file, use the [staged writer](cli.md#publish-a-completed-file) for a same-directory replacement.
 
-```rust
+```rustv
 let output = io.stage(filename)?;
 io.write(output, encoding.bytes(toml.render(edited)))?;
 io.commit(output)?;

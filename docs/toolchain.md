@@ -186,7 +186,7 @@ path = ".rustv/main.rs"
 url = "2"
 ```
 
-```rust
+```rustv
 use rust url;
 
 fn host(text input) -> result<text> {

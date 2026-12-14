@@ -201,7 +201,7 @@ build/window
 
 The [postcard](../examples/lantern/postcard.rv) uses an offscreen `lantern.Frame`. It needs no display. A frame handle can be passed to helpers or copied. All copies draw into the same surface. Take an immutable `image` snapshot before modifying the frame again.
 
-```rust
+```rustv
 use lantern;
 use std io;
 
@@ -430,7 +430,7 @@ The [mesh rules and limits](sdl.md#draw-textured-triangles) apply to both helper
 
 The engine and playground include a pixel font and three sizes of Noto Sans Mono. [Moon Garden](index.html#play/garden) draws its instrument controls and notes with the pixel font. Create a `lantern.TextStyle` with `lantern.typeface(font, scale)`. Choose `"pixel"`, `"ui"`, `"readable"` or `"comfortable"`. Use the same style to measure and draw a label.
 
-```rust
+```rustv
 let mut style = lantern.typeface("readable", 1);
 style.width = 280;
 style.align = "center";
@@ -560,7 +560,7 @@ trigger squeeze still gives one boost.
 
 [Star Ferry](index.html#play/ferry) turns around and sounds its horn on a key press, a controller button or a tap. Give that action a name in your update function and use the same controls to draw the prompt.
 
-```rust
+```rustv
 let controls = ["Space", "South", "Tap"];
 let horn = lantern.action(event, controls)?;
 let hint = lantern.action_prompt(controls, "ps5")?;
@@ -577,7 +577,7 @@ Press Space and keep holding it while you press the bottom controller button. Th
 
 For horizontal movement, bind each direction separately. `lantern.axis` returns −1, 0 or 1. Holding both sides cancels the movement.
 
-```rust
+```rustv
 let left = lantern.action(event, ["Left", "A", "DpadLeft"])?;
 let right = lantern.action(event, ["Right", "D", "DpadRight"])?;
 let dx = lantern.axis(left, right) * 120.0 * event.dt;
@@ -591,7 +591,7 @@ For a settings screen, start listening on the tick after the player selects a bi
 
 Use `lantern.movement(event)` for top-down games. The arrow keys, WASD and D-pad share the same directions. Diagonals move at the same speed as horizontal movement. Digital input takes priority, so opposite keys cancel even if a stick is moving. With no keys or D-pad held, the left stick controls direction and speed. A radial dead zone of 0.18 filters drift.
 
-```rust
+```rustv
 let direction = lantern.movement(event);
 let travel = lantern.scale(direction, 140.0 * event.dt);
 let next = lantern.add(position, travel);
@@ -603,7 +603,7 @@ Choose a face button by position, then [get its printed label](sdl.md#map-a-cont
 
 Use `lantern.gamepad_axis(event, "RightX")` for raw values. Stick axes run from −1 to 1. Triggers run from 0 to 1. The virtual trigger buttons activate at 0.5 and the stick directions at 0.55. Read both filtered axes at once with `lantern.left_stick(event, 0.2)` or `lantern.right_stick(event, 0.2)`. Missing inputs return zero or false.
 
-```rust
+```rustv
 if lantern.gamepad_pressed(event, "South") {
     lantern.rumble(event, 0.15, 0.35, 80)?;
 }
@@ -620,7 +620,7 @@ Rumble is best effort on supported devices. Set both strengths from 0 to 1 and t
 
 Before calling `lantern.run`, set `settings.audio = true;` to open the default audio device. Set `settings.volume` from 0 to 1. Leave audio off to run without a device. The following lines belong inside the frame callback.
 
-```rust
+```rustv
 if event.audio && (event.left_pressed || lantern.pressed(event, "Space")) {
     lantern.tone(event, 660.0, 0.12, 0.25)?;
     lantern.tone(event, 990.0, 0.16, 0.12)?;
@@ -631,7 +631,7 @@ A tone takes frequency in hertz, seconds and gain. Calls in the same update over
 
 For recorded sounds, decode once before the loop with `lantern.sound(wav_bytes)?`. It accepts mono and stereo WAV recordings, including 8-bit PCM, float, A-law, μ-law and ADPCM. `lantern.sound_seconds(sound)` gives the duration. [Try Loop Lab](index.html#play/loop) to hear a selection repeat. [Measure the levels, draw a waveform or export a selection](lantern-music.md#trim-a-clip) with `lantern.sound_info`, `lantern.waveform`, `lantern.sound_slice` and `lantern.sound_wav`. Store the resulting `lantern.Sound` in the game state. Each copy shares the decoded clip and keeps independent playback settings.
 
-```rust
+```rustv
 let mut cue = state.chime;
 cue.pan = -0.5;
 cue.rate = 1.25;
@@ -674,7 +674,7 @@ Keep the world and the score in separate coordinate systems. Put the
 player in the middle of the frame and draw a coin at its projected
 location. The score stays eight pixels from the top left.
 
-```rust
+```rustv
 let view = lantern.Camera2(player, lantern.center(page), 2.0, 0.0);
 let pixel = lantern.world_to_screen(view, coin);
 lantern.circle(page, pixel.x, pixel.y, 3.0 * view.zoom, 0xffd868)?;
@@ -698,7 +698,7 @@ For adjacent buttons, [`lantern.rect_contains`](api/lantern.md#pick-a-button-on-
 
 In a game, multiply velocity by `event.dt` to get the desired movement this frame. [Trace the whole movement](api/lantern.md#stop-a-sprite-at-a-thin-wall) with `lantern.sweep_rect` for a bouncing object. For a character, ask `lantern.clip_rect` how far it can move before an obstacle blocks each axis.
 
-```rust
+```rustv
 let step = lantern.scale(velocity, event.dt);
 let allowed = lantern.clip_rect(player, step, walls);
 let next = lantern.translate_rect(player, allowed);

@@ -9,7 +9,7 @@ The separate development package [`sqlite_store`](api/sqlite_store.md)
 creates databases and commits checked batches. A reader can keep using
 just `sqlite`.
 
-```rust
+```rustv
 use sdk sqlite;
 use std json;
 

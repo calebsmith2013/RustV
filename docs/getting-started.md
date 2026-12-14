@@ -6,7 +6,7 @@ Write a greeting in one file. You can run it in the browser, change the message,
 
 Choose **Run here** in the interactive guide to see the output below the code.
 
-```rust
+```rustv
 fn main() {
     let name = "RustV";
     let greeting = "Hello, " + name;

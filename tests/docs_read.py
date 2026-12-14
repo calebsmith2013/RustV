@@ -14,6 +14,7 @@ class Document(HTMLParser):
     def __init__(self, name, contents):
         super().__init__()
         self.ids, self.links, self.code = set(), set(), []
+        self.languages = []
         self.outputs, self.references = [], set()
         self.type_calls, self.current_type = {}, None
         self.in_output = False
@@ -40,7 +41,9 @@ class Document(HTMLParser):
         if tag == "pre":
             self.in_block = True
             self.code.append("")
+            self.languages.append(attrs.get("aria-label"))
         if self.in_block and tag == "a" and attrs.get("class") == "code-ref":
+            assert self.languages[-1] == "RustV", (self.name, attrs["href"])
             self.references.add(attrs["href"])
         if tag == "samp":
             self.in_output = True
@@ -121,6 +124,14 @@ with zipfile.ZipFile(build / "rustv-docs.zip") as archive:
             assert item["output"] in doc.outputs, key
     for name in ["language", "lessons/readings", "module-seq", "sources/examples/station_report.rv"]:
         assert b'class="tok-keyword"' in archive.read(f"read/{name}.html"), name
+    embedded = docs["read/embedded.html"]
+    prices = [(lang, text) for lang, text in zip(embedded.languages, embedded.code, strict=True)
+              if "with_price(" in text]
+    assert [lang for lang, _ in prices] == ["RustV", "Rust"], prices
+    for key in manual["sources"]:
+        expected = {".rv": "RustV", ".rs": "Rust"}.get(Path(key).suffix)
+        if expected:
+            assert docs["read/sources/" + key + ".html"].languages == [expected], key
     # The greeting uses +. The follow-up in the prose links to text_join.
     assert "module-core.html#text_join" in docs["read/getting-started.html"].links
     for name, link in [

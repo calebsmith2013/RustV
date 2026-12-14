@@ -209,7 +209,7 @@ class Manual:
         lesson_id = {"getting-started": "hello", "language": "sign"}.get(key)
         if lesson_id:
             expected = next(item["source"] for item in self.lessons if item["id"] == lesson_id)
-            if not any(t.type == "fence" and t.info in ("rust", "rustv")
+            if not any(t.type == "fence" and t.info == "rustv"
                        and t.content.strip() == expected.strip() for t in tokens):
                 raise ValueError(f"Keep the {lesson_id} example in {key}.md in sync with its lesson")
         sections, seen, headings = [], Counter(), []
@@ -235,7 +235,7 @@ class Manual:
                     tokens[i + 1] = Token("html_block", "", 0, content=example_output(output))
                     following += 1
                 notes.append((example, i, following))
-            elif token.type == "fence" and token.info in ("rustv", "rust"):
+            elif token.type == "fence" and token.info == "rustv":
                 # Link exact lesson copies in both editions. Partial snippets
                 # must never offer to run a different, longer program.
                 if lesson := self.lesson_sources.get(token.content.strip()):

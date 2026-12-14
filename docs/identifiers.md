@@ -15,7 +15,7 @@ Choose an identifier by how you need to use it. Keep the typed value while parsi
 
 [Run this example in your browser](index.html#play/names). The DNS namespace and the bytes of `example.com` select the same UUID on every run.
 
-```rust
+```rustv
 use std uuid;
 
 fn main() -> result<unit> {
@@ -52,7 +52,7 @@ The browser supports the deterministic constructors and inspection. Clock and ra
 
 `uuid.timestamp(value)` returns `option<uuid.Timestamp>` with `seconds` and `nanos` since the Unix epoch. `uuid.unix_ms` combines them and drops the submillisecond part. A value without a timestamp or one earlier than the Unix epoch returns `none()`. A timestamp can stay readable at its original precision with `time.format_utc(seconds, nanos)?`.
 
-```rust
+```rustv
 use std time;
 use std uuid;
 
@@ -69,7 +69,7 @@ fn main() -> result<unit> {
 
 Use `ids.ulid()` for an independent value. To generate an increasing series, create one `ids.Sequence` and pass it to `ids.next`. Copies share the same sequence. Use the returned order within a process. Other generators have independent state.
 
-```rust
+```rustv
 use std ids;
 
 fn main() -> result<unit> {

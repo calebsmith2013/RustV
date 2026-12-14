@@ -114,6 +114,10 @@ The [Lantern web guide](lantern-web.md) covers the two export paths. With a matc
 
 Edit the Markdown files here. Add new pages to the navigation in `tools/build_docs.py`. Keep repository links relative to the guide. The generator checks headings and copies linked source examples for offline reading. Document each new standard module in the reference and add a test that calls it through RustV.
 
+Mark RustV snippets with `rustv` and Rust host code with `rust`. The
+interactive guide and reading view label both languages. Only RustV
+blocks get links to RustV calls and matching lessons.
+
 For a complete program in a chapter, start the code fence with
 `rustv playground id=escaped-text`. Choose a unique, stable ID so bookmarks
 survive edits. Append `assets=ferry` to include the files from that lesson.

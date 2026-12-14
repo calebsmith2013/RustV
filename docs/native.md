@@ -6,7 +6,7 @@ Move a calculation into RustV while keeping a C application in charge of the win
 
 The [glide example](../examples/embedded/glide.rv) moves a point from a start position to a target. It accelerates at the beginning and slows down near the end. A C game can supply the elapsed fraction of the animation on each frame.
 
-```rust
+```rustv
 copy struct Point(f32 x, f32 y);
 
 fn ease(f32 t) -> f32 {
@@ -72,7 +72,7 @@ The [native interface tests](../tests/native_library.py) build and run C99 and C
 
 A host can pass image rows, sample data or arrays of C points to a native library. Include `use native;` in each file that uses the memory helpers. Pass borrowed windows directly as `native.View` or `native.Buffer`. The compiler rejects them in exported record fields. A function with no borrowed parameters can also [return a static view](#return-a-read-only-table).
 
-```rust
+```rustv
 use native;
 
 export fn brighten(native.Buffer row, int amount) {
@@ -177,7 +177,7 @@ With `emit-sync --slices`, the Rust function returns `&'static [u8]`. For exampl
 
 Use a smaller window into a buffer to keep a drawing operation inside a row. The window borrows the original memory. Changes are visible immediately.
 
-```rust
+```rustv
 use native;
 
 export fn paint_strip(native.Buffer pixels, int start) -> bool {

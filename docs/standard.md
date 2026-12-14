@@ -394,7 +394,7 @@ Use `fs` to append a suffix without converting a native Unix filename to UTF-8. 
 
 Use `regex` to validate text and `time` to label diagnostics with UTC timestamps. The SDK precompiles the underlying `regex` and `chrono` crates.
 
-```rust
+```rustv
 use std regex;
 use std time;
 

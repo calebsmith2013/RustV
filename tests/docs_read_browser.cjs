@@ -88,6 +88,12 @@ async function read(browser) {
     await page.click(".chapter-menu summary");
     await page.click('.chapter-menu a[href="#topic-separate-a-header-from-the-data"]');
     assert.match(await page.locator(":target").textContent(), /header/);
+    await page.goto(root + "read/embedded.html#share-an-ordered-map-with-rust");
+    await fits(page);
+    const hosts = page.locator('pre[aria-label="Rust"]');
+    assert.equal(await hosts.filter({hasText: "rv_with_price("}).count(), 1);
+    assert.equal(await hosts.locator(".code-ref").count(), 0);
+    assert.equal(await page.locator('pre[aria-label="RustV"]').filter({hasText: "fn with_price("}).count(), 1);
     assert.ok(requests.every(url => url.startsWith(root) && !url.endsWith(".js")), requests);
     await page.goto(root + "read/standard.html");
     assert.ok(await page.locator('pre code[tabindex="0"] .tok-keyword').count() > 0);
@@ -465,6 +471,14 @@ async function navigate(browser) {
     await page.waitForSelector("#inspect-optional-data:focus");
     await page.click(".reading-link");
     await page.waitForURL("**/read/collections.html*");
+    await fits(page);
+    await page.goto(root + "index.html#guide/embedded/share-an-ordered-map-with-rust");
+    const prices = page.locator("article pre").filter({hasText: "fn with_price("});
+    const shop = page.locator("article pre").filter({hasText: "rv_with_price("});
+    assert.equal(await prices.locator(".code-tools span").textContent(), "RustV");
+    assert.equal(await shop.locator(".code-tools span").textContent(), "Rust");
+    assert.equal(await shop.locator(".code-ref, .run-here, .code-tools a").count(), 0);
+    assert.equal(await shop.locator('button[title="Copy code"]').count(), 1);
     await fits(page);
     assert.deepEqual(errors, []);
     await page.close();

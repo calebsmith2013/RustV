@@ -10,7 +10,7 @@ Use this mode when you already have an event loop. For a new program with a Rust
 
 The [RustV source](../examples/embedded/motion.rv) defines a copyable body. At four units per second, starting at x = 1, one quarter-second step ends at x = 2.
 
-```rust
+```rustv
 use host;
 use lantern;
 
@@ -158,7 +158,7 @@ consumed. Use a cloned iterator when the caller needs to roll back a read.
 
 `engine.Color` passes a LanternEngine color between RustV and the host by value. Use `engine.rgb(red, green, blue)` for channels from 0 to 255. Larger values saturate. `engine.rgb24(pixel)` reads the low 24 bits of a packed `0xRRGGBB` value and `engine.pixel(color)` packs it again. Read individual channels with `engine.red`, `engine.green` and `engine.blue`.
 
-```rust
+```rustv
 use lantern engine;
 
 fn evening_tint(engine.Color base, f32 light) -> engine.Color {
@@ -181,7 +181,7 @@ fn overlay(frame: &mut lantern_engine::Frame) {
 }
 ```
 
-```rust
+```rustv
 // RustV
 use lantern engine;
 
@@ -206,7 +206,7 @@ Use `engine.rect`, `engine.rect_outline`, `engine.rounded_rect` and `engine.vert
 
 The synchronous compiler includes the [text module](standard.md) when a file imports it. It shares the normal SDK's UTF-8 slicing, line and word iterators, integer formatting and decimal rounding. This example formats a single-precision speed to one decimal place. Widening an `f32` preserves its exact value. The fallback covers nonfinite measurements.
 
-```rust
+```rustv
 use std math;
 use std text;
 
@@ -222,7 +222,7 @@ Pass `speed_label(8.75)` to `engine.label` to draw `8.8 M/S`. For a timer, `text
 
 The host can pass a borrowed LanternEngine `&Input` to a callback that accepts `engine.Input`. Read the controls while the callback runs. To carry information across ticks, return ordinary values such as a direction or a pressed flag.
 
-```rust
+```rustv
 use lantern engine;
 
 fn move_forward(engine.Input input) -> bool {
@@ -245,7 +245,7 @@ The compiler accepts native unit variants in values and patterns, including `eng
 
 `use lantern engine;` provides the portable vector functions and the synchronous `engine` namespace. An emitting host needs a compatible `lantern_engine` crate. Direct builds get it from the Lantern SDK. `engine.Mat4` and `engine.Quat` are the real engine types. Engine `Vec2` and `Vec3` values convert to their RustV counterparts with Rust's `.into()`.
 
-```rust
+```rustv
 use lantern engine;
 
 fn local_to_world(lantern.Vec3 offset, engine.Quat orientation, lantern.Vec3 point) -> lantern.Vec3 {
@@ -265,7 +265,7 @@ An `engine.Camera` contains `position`, `yaw`, `pitch`, vertical `fov`, `near` a
 
 To project a world position into a viewport, build a view-projection matrix once per frame. `engine.project(matrix, world, viewport)` returns `some(engine.Projected)` for a finite projection in front of the camera. Its `pixel` field uses the same top-left origin as `screen_ray`. The signed `depth` runs from −1 at the near plane to 1 at the far plane. The `inside` flag covers both the viewport and depth range. An off-screen point can still supply coordinates for a directional marker. A nonpositive viewport size, a point behind a perspective camera or a nonfinite result gives `none()`.
 
-```rust
+```rustv
 use lantern engine;
 
 fn label(engine.Camera camera, lantern.Vec3 point, lantern.Vec2 size) -> option<lantern.Vec2> {
@@ -284,7 +284,7 @@ Build an axis-aligned box with `engine.bounds(minimum, maximum)` or `engine.cent
 
 For a group of objects, construct one `engine.Frustum` with `engine.frustum(view_projection)`. Use `engine.visible(frustum, world_bounds)` for a box in world coordinates or `engine.visible_instance(frustum, local_bounds, model)` for an instance of a mesh. A true result means the bounds intersect the camera volume. Geometry may still be hidden by another object.
 
-```rust
+```rustv
 use lantern engine;
 
 fn pick(engine.Camera camera, lantern.Vec2 pixel, lantern.Vec2 viewport,
@@ -300,7 +300,7 @@ Pass a finite, nonnegative search distance. If the ray starts inside the box, th
 
 ## First-person movement
 
-```rust
+```rustv
 use lantern engine;
 
 fn floor(f32 height, lantern.Vec3 point) -> f32 {
