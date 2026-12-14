@@ -552,6 +552,28 @@ with `--programs`, `--rust-host` and `--cache-dir`. Use `--target` or
 command reads the packs installed beside the driver and leaves that
 installation unchanged.
 
+### Extend exported packs
+
+Suppose the [export above](#export-prebuilt-targets) lacks
+[`directory_reader`](api/directory_reader.md). From a RustV source
+checkout, use a matching host SDK to add the package offline. Here
+`build/host` is the directory containing `rustv` and `toolchain`.
+Choose a new output directory outside both inputs.
+
+```sh
+python3 tools/extend_portable_sdk.py --sdk build/host \
+    --sdk-root build/extra-packs --package directory_reader --output build/readers
+build/host/rustv build --sdk-only --sdk-root build/readers --all-targets \
+    --out-dir build/out tests/directory_reader.rv -o visit-test
+```
+
+The tool checks that the packs match the host SDK. It uses the host
+compiler, each exported standard library and the dependencies already
+in each pack. The extended directory keeps the notices and works with
+`--sdk-root` just like the original. Neither input changes. To copy
+and [extend a whole SDK](#extend-an-installed-sdk-offline), omit
+`--sdk-root`.
+
 ## Reuse unchanged target links
 
 For local development pass a private directory to `--cache-dir` before

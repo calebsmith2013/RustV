@@ -22,12 +22,13 @@ def digest(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def exercise(source, work, bindings):
+def exercise(source, work, bindings, sdk_root=None):
     binding = bindings[0]
     dependency = DEPENDENCIES[binding]
     tool = ROOT / "tools/extend_portable_sdk.py"
     output = work / "extended kit"
-    original = {p: digest(p) for p in source.rglob("sdk.version")}
+    root = sdk_root or source
+    original = {p: digest(p) for p in root.rglob("sdk.version")}
     assert original
     env = dict(os.environ, CARGO_NET_OFFLINE="true", CARGO_HOME=str(work / "no-cargo"))
     for name in ("RUSTV_TARGET_DIR", "RUSTV_INCREMENTAL_DIR"):
@@ -36,8 +37,10 @@ def exercise(source, work, bindings):
     if (source / "toolchain").is_dir():
         setup["PATH"] = ""
 
-    def run(package, destination, error=None, sdk=source, extra=()):
+    def run(package, destination, error=None, sdk=source, extra=(), packs=sdk_root):
         command = [sys.executable, tool, "--sdk", sdk, "--output", destination]
+        if packs is not None:
+            command.extend(["--sdk-root", packs])
         for name in (package, *extra):
             command.extend(["--package", name])
         result = subprocess.run(command, cwd=work, env=setup, text=True, capture_output=True, timeout=240)
@@ -48,14 +51,25 @@ def exercise(source, work, bindings):
 
     run(binding, source, "new output")
     run(binding, source / "nested", "new output")
+    if sdk_root:
+        run(binding, sdk_root / "nested", "new output")
     run("../" + binding, output, "invalid package")
     run("sqlite", output, "normal SDK build")
     assert not output.exists()
     run(binding, output, extra=bindings[1:])
     assert not (work / "no-cargo").exists()
+    drivers = output
+    flags = []
+    if sdk_root:
+        drivers = source
+        flags = ["--sdk-root", output]
+        assert not (output / "toolchain").exists()
+        for notice in ("LICENSE", "runtime-notices/zig-version.txt", "rust-notices/COPYRIGHT.html"):
+            if (root / notice).is_file():
+                assert digest(root / notice) == digest(output / notice)
     for file, checksum in original.items():
         assert digest(file) == checksum
-        manifest = output / file.relative_to(source)
+        manifest = output / file.relative_to(root)
         lines = manifest.read_text(encoding="utf-8").splitlines()
         target = next(s.split()[1] for s in lines if s.startswith("target: "))
         host = next(s.split()[1] for s in lines if s.startswith("host: "))
@@ -68,7 +82,7 @@ def exercise(source, work, bindings):
         for name in bindings:
             for driver in ("rustv0", "rustv1"):
                 program = work / ("roundtrip.exe" if "-windows-" in target else "roundtrip")
-                subprocess.run([output / (driver + SUFFIX), "build", "--sdk-only", "--target", target,
+                subprocess.run([drivers / (driver + SUFFIX), "build", "--sdk-only", *flags, "--target", target,
                                 ROOT / f"tests/{name}.rv", "-o", program], cwd=work, env=env,
                                timeout=180, check=True)
                 check_target(program, target)
@@ -81,8 +95,17 @@ def exercise(source, work, bindings):
                         subprocess.run([program], cwd=work, check=True, timeout=20)
     # Simulate a damaged SDK on a private copy. No partial output is published.
     reject = work / "incomplete"
-    run(binding, reject, "already installed", sdk=output, extra=bindings[1:])
+    run(binding, reject, "already installed", sdk=drivers, extra=bindings[1:],
+        packs=output if sdk_root else None)
     assert not reject.exists()
+    if sdk_root:
+        # The driver must reject a broken pack before the extension tool writes anything.
+        manifest = next(output.rglob("sdk.version"))
+        (manifest.parent / "librustv_std.rlib").unlink()
+        run(binding, reject, "librustv_std.rlib", packs=output)
+        assert not reject.exists() and not list(work.glob(".extended-*"))
+        print(f"extended {len(original)} external packs with {bindings} and checked both compilers")
+        return
     damaged = work / "incompatible"
     damaged.mkdir()
     shutil.copy2(source / ("rustv1" + SUFFIX), damaged)
@@ -111,11 +134,13 @@ def exercise(source, work, bindings):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("sdk", type=Path, help="portable kit without the selected packages")
+    parser.add_argument("sdk", type=Path, help="portable host kit")
+    parser.add_argument("--sdk-root", type=Path, help="extend these external packs with the host kit")
     parser.add_argument("--package", action="append", choices=tuple(DEPENDENCIES),
                         help="repeat to install several packages together (default: gzip)")
     args = parser.parse_args()
     if args.package and len(set(args.package)) != len(args.package):
         parser.error("select each package once")
     with tempfile.TemporaryDirectory(prefix="RustV extend ") as directory:
-        exercise(args.sdk.resolve(), Path(directory), args.package or ["gzip"])
+        exercise(args.sdk.resolve(), Path(directory), args.package or ["gzip"],
+                 args.sdk_root.resolve() if args.sdk_root else None)

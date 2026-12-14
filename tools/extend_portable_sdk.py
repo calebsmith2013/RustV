@@ -70,6 +70,14 @@ def extend(pack, compiler, identity, packages):
             raise ValueError(f"{name} already installed in {pack}")
         args = [compiler, "--edition", edition, "--target", target, "--crate-type", "rlib",
                 "--crate-name", name, "-C", "opt-level=2", "-L", pack, "-L", pack / "stdlib-deps"]
+        if "target-std" in lines:
+            # The driver and rustc stay on the host. An exported pack carries
+            # the foreign target's standard library, even on a native-only kit.
+            root = pack / "target-std"
+            libs = root / "lib/rustlib" / target / "lib"
+            if not any(p.is_file() for p in libs.glob("libstd-*.rlib")):
+                raise ValueError(f"missing target standard library in {libs}")
+            args.extend(["--sysroot", root])
         for dep in dependencies:
             args.extend(["--extern", f"{dep}={library(pack, dep)}"])
         subprocess.run([*args, source, "-o", output], check=True)
@@ -80,23 +88,32 @@ def extend(pack, compiler, identity, packages):
     manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def prepare(sdk, output, names):
+def prepare(sdk, output, names, *, sdk_root=None):
     sdk = sdk.resolve(strict=True)
+    source = sdk if sdk_root is None else sdk_root.resolve(strict=True)
     output = output.absolute()
-    if output.exists() or output.is_symlink() or output.resolve().is_relative_to(sdk):
-        raise ValueError("choose a new output directory outside the original SDK")
+    if (output.exists() or output.is_symlink() or output.resolve().is_relative_to(sdk)
+            or output.resolve().is_relative_to(source)):
+        raise ValueError("choose a new output directory outside the original SDK and target packs")
     packages = {name: package(name) for name in names}
     if not packages or len(packages) != len(names):
         raise ValueError("select one or more distinct packages")
-    if not (sdk / ("rustv1" + SUFFIX)).is_file():
+    driver = sdk / ("rustv1" + SUFFIX)
+    if not driver.is_file():
         raise ValueError(f"missing portable driver in {sdk}")
+    if sdk_root is not None:
+        # Validate the host, compiler and SDK version before copying an export.
+        subprocess.run([driver, "targets", "--sdk-root", source], check=True, stdout=subprocess.DEVNULL)
     compiler = sdk / "toolchain/rust/bin" / ("rustc" + SUFFIX) if (sdk / "toolchain").is_dir() else "rustc"
     identity = subprocess.check_output([compiler, "-vV"], text=True).splitlines()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".extended-", dir=output.parent) as directory:
         stage = Path(directory) / "kit"
-        shutil.copytree(sdk, stage)
-        packs = sorted((stage / "targets").iterdir()) if (stage / "targets").is_dir() else [stage]
+        shutil.copytree(source, stage)
+        root = stage / "targets" if sdk_root is None and (stage / "targets").is_dir() else stage
+        # Like rustv targets, skip component notices beside the actual packs.
+        packs = [root] if (root / "sdk.version").is_file() else sorted(
+            p for p in root.iterdir() if (p / "sdk.version").is_file())
         if not packs:
             raise ValueError("empty portable SDK")
         for pack in packs:
@@ -106,11 +123,13 @@ def prepare(sdk, output, names):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sdk", required=True, type=Path)
+    parser.add_argument("--sdk", required=True, type=Path, help="host SDK with the matching compiler")
+    parser.add_argument("--sdk-root", type=Path,
+                        help="copy and extend these external packs instead of the host SDK")
     parser.add_argument("--package", required=True, action="append", metavar="NAME")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     try:
-        prepare(args.sdk, args.output, args.package)
+        prepare(args.sdk, args.output, args.package, sdk_root=args.sdk_root)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))

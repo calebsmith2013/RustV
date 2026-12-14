@@ -90,6 +90,20 @@ opening unrelated packs. `tests/portable_release.py` checks the setup hint
 on ordinary host kits. Also run `tests/prebuilt_runtime.py` and
 `tests/portable_programs.py` on the original prebuilt kit.
 
+### Adding packages after export
+
+`tools/extend_portable_sdk.py` uses the pack's sysroot for `target-std`
+libraries. Point `--sdk` at the host SDK and `--sdk-root` at a trusted
+export. Validate the packs with the host driver and preserve the notices
+next to them. Use the new pack root with the same driver. Keeping the
+toolchain separate avoids copying a compiler for each extension.
+
+Run `python3 tests/extend_portable_sdk.py HOST --sdk-root PACKS --package directory_reader`
+with an export that lacks that package. Include a target absent from
+the host's rustlib directory. Without the pack sysroot, rustc fails with
+E0463 even though the original application links. Keep the existing
+tests for whole SDKs, including 0.0.2.
+
 ## Link cache
 
 For ordinary applications, `--cache-dir DIR --incremental` enables
