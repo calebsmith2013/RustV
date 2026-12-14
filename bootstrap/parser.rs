@@ -32,6 +32,22 @@ pub(super) fn binary_operator(words: &[String]) -> Option<&str> {
 
 const PREFIX: u8 = 10;
 
+// A bare binding or a field path next to a literal none() needs no
+// snapshot. Only borrow when the comparison owns both complete operands.
+fn presence_operand(before: &[String], after: &[String]) -> bool {
+    let left = |s: &str| matches!(s, "(" | "{" | "if" | "while" | "return" | "=" | "&&" | "||" | ",");
+    let right = |s: &str| matches!(s, ")" | "}" | "{" | "]" | ";" | "," | "&&" | "||");
+    let test = |op: &str, name: &str, open: &str, close: &str| {
+        matches!(op, "==" | "!=") && name == "none" && open == "(" && close == ")"
+    };
+    matches!((before, after),
+        ([.., previous], [op, name, open, close, next, ..])
+        if test(op, name, open, close) && left(previous) && right(next))
+    || matches!((before, after),
+        ([.., previous, name, open, close, op], [next, ..])
+        if test(op, name, open, close) && left(previous) && right(next))
+}
+
 #[cfg(rv_scanner)]
 pub(super) use super::scanner::precedence;
 
@@ -1289,12 +1305,15 @@ impl Parser {
                 if matches!(scope.bindings.get(&token), Some(Binding::Callback { .. } | Binding::FrozenCallback)) {
                     return Err(format!("call {token} or pass it to a callback parameter"));
                 }
+                let start = self.words.pos - 1;
                 let mut place = format!("p_{token}");
                 while self.at(".") && self.words.as_slice().get(2).is_none_or(|next| next != "(") {
                     self.take()?;
                     place.push_str(&format!(".p_{}", self.name()?));
                 }
-                if (self.at(".") && !self.external.is_empty()) || self.simple_index() {
+                if (self.at(".") && !self.external.is_empty()) || self.simple_index()
+                    || presence_operand(&self.words.all[..start], self.words.as_slice())
+                {
                     place
                 } else {
                     format!("Clone::clone(&{place})")
@@ -1370,6 +1389,22 @@ impl Parser {
                 let op = op.to_owned();
                 self.words.pos += if matches!(op.as_str(), "<<" | ">>" | ">=") { 2 } else { 1 };
                 let rhs = self.expression(scope, precedence + 1)?;
+                // Match compiler/expressions.rv. Only the literal can skip
+                // the payload's equality bound, on either side of the test.
+                if matches!(op.as_str(), "==" | "!=")
+                    && (lhs == "Option::None" || rhs == "Option::None")
+                {
+                    let method = if op == "==" { "is_none" } else { "is_some" };
+                    let value = if lhs == "Option::None" {
+                        rhs
+                    } else {
+                        lhs.insert_str(0, &"(".repeat(opens));
+                        lhs
+                    };
+                    lhs = format!("::core::option::Option::{method}(&({value}))");
+                    opens = 0;
+                    continue;
+                }
                 opens += 1;
                 if op == "+" {
                     lhs.push_str(").rv_plus(");

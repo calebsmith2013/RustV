@@ -36,6 +36,44 @@ fn main() -> int {
         subprocess.run([app], check=True)
 
     source.write_text("""
+struct Reading(text label);
+struct Report(option<Reading> sample);
+fn present<T>(option<T> item) -> bool { return item != none(); }
+fn measured() -> option<Reading> {
+    print("once");
+    return some(Reading("x"));
+}
+fn main() -> int {
+    let report = Report(some(Reading("ready")));
+    let absent: option<Reading> = none();
+    if report.sample == none() || none() != absent { return 1; }
+    if none() == report.sample || absent != none() { return 2; }
+    if !present(report.sample) || present(absent) { return 3; }
+    if ((none()) == measured()) || false && measured() != none() { return 4; }
+    if none() == some(none() == some(42)) || none() != (absent) { return 5; }
+    if let some(entry) = report.sample { print(entry.label); }
+    return 0;
+}
+""")
+    lowered = []
+    for n in range(3):
+        driver = root / "build" / f"rustv{n}"
+        subprocess.run([driver, "emit-module", source, "-o", output], check=True)
+        body = output.read_text()
+        assert "Option::is_none(&(p_report.p_sample))" in body
+        assert "Option::is_some(&(p_item))" in body
+        lowered.append(body)
+        app = Path(tmp) / "presence"
+        subprocess.run([driver, "build", source, "-o", app], check=True)
+        assert subprocess.check_output([app], text=True).splitlines() == ["once", "ready"]
+    assert len(set(lowered)) == 1, "stages disagree on option tests"
+
+    # A pair of arbitrary options still needs equality on its payload.
+    source.write_text('struct R(text key); fn main() { let a = some(R("x")); let same = a == a; }')
+    result = subprocess.run([driver, "build", source, "-o", app], capture_output=True)
+    assert result.returncode != 0 and b"add `eq`" in result.stderr, result.stderr
+
+    source.write_text("""
 fn count() -> int { print("once"); return 65; }
 fn main() {
     let value: list<list<int>> = [[0xA5, 3]];

@@ -21,6 +21,16 @@ fn binary_expression(list<text> values, list<text> operators, int start, int min
         let level = precedence(op);
         if level < minimum { break; }
         let rhs = binary_expression(values, operators, i + 1, level + 1);
+        // A literal none() inspects the variant. It never compares payloads.
+        // Close earlier operators before wrapping the complete operand.
+        if (op == "==" || op == "!=") && (lhs == "Option::None" || rhs.code == "Option::None") {
+            let method = if op == "==" { "is_none" } else { "is_some" };
+            let value = if lhs == "Option::None" { rhs.code } else { text_join([opens, lhs], "") };
+            lhs = text_join(["::core::option::Option::", method, "(&(", value, "))"], "");
+            opens = "";
+            i = rhs.next;
+            continue;
+        }
         // Left-associative operators each wrap the entire prefix once.
         text_append(opens, "(");
         if op == "+" {

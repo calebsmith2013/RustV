@@ -10,6 +10,17 @@
 - Ordinary source files share declarations but keep their imports local. Explicit namespaces begin with `module name;`. `bootstrap/modules.rs` binds file-local imports, checks visibility and preserves source offsets before callback discovery and constant folding. The browser interpreter receives these same tokens. Keep user-facing diagnostics and test case names readable. Exercise both paths with `python3 tests/local_modules.py build/rustv1` and `node tests/local_modules.cjs` after rebuilding the manual.
 - The compiler sorts inputs to keep module identities stable. `tools/rust-import/` also handles Cargo migration. Its existing `RustV.toml` workspace settings are described in [native projects](../docs/native-projects.md).
 
+## Literal option comparisons
+
+The seed in [parser.rs](../bootstrap/parser.rs) and the regenerated
+[binary expression parser](../compiler/expressions.rv) lower either
+order of `== none()` and `!= none()` to a variant check. Only a literal
+is known to carry no payload. Keep normal equality for two variables.
+The shared parser can borrow a complete variable or field operand.
+Larger expressions must keep their evaluation order and grouping.
+Check with `make bootstrap-report`, `python3 tests/binary_expressions.py`
+and `python3 tests/synchronous.py` with the native SDK libraries installed.
+
 ## Libraries and targets
 
 The [data profile](../docs/portable-sdk.md#precompile-data-libraries) uses

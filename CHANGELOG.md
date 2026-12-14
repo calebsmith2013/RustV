@@ -70,6 +70,7 @@
 - Windows creates save files and locks with the current user as owner, including when running as an administrator. The installed SDK test checks ownership and permissions after concurrent saves without loading a PowerShell module.
 - Fixed the Windows compiler build after the link cache change. Its cache entries keep the four-byte zero permissions field on both x86-64 and ARM64.
 - ARM64 Linux GNU kits prepared with `--zig` or `--prebuilt-runtime` keep the Cortex-A53 linker workaround when linking shared dependencies and applications.
+- Comparing an option with the literal `none()` now works for any payload, including records and generic values without an equality bound. Direct checks of variables and fields borrow the option.
 - The playground resolves nested generic field types in the module where the record was declared. An application can use a record with the same name as a library type.
 - Portable SDK preparation can generate Lantern check metadata on stable Rust 1.94.
 - The offline source mirror check now accepts a temporary directory reached through a symbolic link, including the default macOS temporary directory.

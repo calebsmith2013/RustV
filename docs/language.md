@@ -71,6 +71,12 @@ and variant tags. It requires every field to support `==` and preserves
 floating-point rules, including `NaN != NaN`. The generated type implements
 `Clone` and `PartialEq`. This modifier does not change the C ABI.
 
+To check whether an `option<T>` holds a value, use `is_some(item)` or
+`item != none()`. The reverse order also works. Both `item == none()`
+and `is_none(item)` check for absence. These tests work with any `T`.
+Comparing two option variables can compare their values and requires
+equality on `T`.
+
 ### Build a label from text
 
 [Build a station sign in the playground](index.html#play/sign). Use `+` to join two `text` values. Use `+=` to append to a mutable local, a record field or a list element. Convert numbers explicitly so you can choose how to display them.
