@@ -3,13 +3,122 @@
 //! into literal pieces and *ordinary expression tokens* here, so the browser,
 //! seed and self-hosted components share escaping and source locations.
 use super::{lex, literals, Result};
+use std::borrow::Cow;
+
+const MAX_DEPTH: usize = 24;
+
+// An ordinary string inside { ... } belongs to the expression scanner,
+// including its escapes. Hide the whole string from the outer scanner,
+// preserving every byte offset. The formatter needs the same boundaries.
+pub(super) fn outer(source: &str) -> Cow<'_, str> {
+    if !source.contains("f\"") {
+        return Cow::Borrowed(source);
+    }
+    let mut masked = None;
+    let mut pos = 0;
+    let bytes = source.as_bytes();
+    while let Some(&ch) = bytes.get(pos) {
+        match ch {
+            b'/' if bytes.get(pos + 1) == Some(&b'/') => {
+                pos += bytes[pos..]
+                    .iter()
+                    .position(|b| *b == b'\n')
+                    .unwrap_or(bytes.len() - pos);
+            }
+            b'"' => match string_end(source, pos, 0, &mut masked) {
+                Some(end) => pos = end,
+                None => break,
+            },
+            _ => pos += 1,
+        }
+    }
+    match masked {
+        Some(bytes) => Cow::Owned(String::from_utf8(bytes).expect("masked whole strings")),
+        None => Cow::Borrowed(source),
+    }
+}
+
+fn string_end(
+    source: &str,
+    quote: usize,
+    depth: usize,
+    masked: &mut Option<Vec<u8>>,
+) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let interpolated = source[..quote]
+        .strip_suffix('f')
+        .is_some_and(|prefix| !prefix.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_'));
+    let mut chars = source[quote + 1..].chars();
+    let mut braces = 0;
+    let mut legacy = false;
+    let mut slash = false;
+    loop {
+        let pos = source.len() - chars.as_str().len();
+        let ch = chars.next()?;
+        if ch == '\n' {
+            return None;
+        }
+        if ch == '"' {
+            if braces == 0 || legacy {
+                return Some(pos + 1);
+            }
+            // The recursive scanner enforces the same limit on expansion.
+            if depth >= MAX_DEPTH {
+                return None;
+            }
+            let end = string_end(source, pos, depth + 1, masked)?;
+            if depth == 0 {
+                masked.get_or_insert_with(|| bytes.to_vec())[pos..end].fill(b' ');
+            }
+            chars = source[end..].chars();
+            continue;
+        }
+        let escaped = ch == '\\';
+        if !interpolated {
+            if escaped {
+                chars.next()?;
+            }
+            continue;
+        }
+        // Only locate boundaries here. The expression scanner reports an
+        // invalid escape at the nested string, not at the outer literal.
+        let ch = if escaped {
+            literals::escape(&mut chars).unwrap_or('\0')
+        } else {
+            ch
+        };
+        if braces == 0 {
+            if ch == '{' && !escaped {
+                if chars.as_str().starts_with('{') {
+                    chars.next();
+                } else {
+                    braces = 1;
+                }
+            }
+        } else if legacy {
+            // In the original spelling \"...\" an escape has two layers.
+            if !slash && ch == '"' {
+                legacy = false;
+            }
+            slash = !slash && ch == '\\';
+        } else {
+            match ch {
+                '"' => legacy = true,
+                '{' => braces += 1,
+                '}' => braces -= 1,
+                _ => {}
+            }
+        }
+    }
+}
 
 pub(super) fn tokens(source: &str, starts: &mut Vec<usize>) -> Result<Vec<String>> {
     scan(source, starts, 0)
 }
 
 fn scan(source: &str, starts: &mut Vec<usize>, depth: usize) -> Result<Vec<String>> {
-    let words = lex(source, starts)?;
+    let masked = outer(source);
+    let words = lex(&masked, starts)?;
     if !source.contains("f\"") {
         return Ok(words);
     }
@@ -21,20 +130,21 @@ fn scan(source: &str, starts: &mut Vec<usize>, depth: usize) -> Result<Vec<Strin
             output.push(word);
             continue;
         }
-        if depth >= 24 {
+        if depth >= MAX_DEPTH {
             return Err("interpolated text is nested too deeply".into());
         }
         let (_, quote) = input.next().ok_or("missing interpolated text")?;
         // These delimiters cannot be written as ordinary RustV tokens. A
         // field containing a comma or stray ')' cannot escape its expression.
         output.push("@text".into());
-        expand(source, quote + 1, depth, &mut output, starts)?;
+        expand(source, &masked, quote + 1, depth, &mut output, starts)?;
     }
     Ok(output)
 }
 
 fn expand(
     source: &str,
+    masked: &str,
     start: usize,
     depth: usize,
     output: &mut Vec<String>,
@@ -42,7 +152,7 @@ fn expand(
 ) -> Result<()> {
     // Map every decoded byte back to its original source character. In
     // particular, \u{7b} is a literal brace and \" can quote a field value.
-    let mut chars = source[start..].chars();
+    let mut chars = masked[start..].chars();
     let mut text = String::new();
     let mut locations = Vec::new();
     loop {
@@ -91,7 +201,19 @@ fn expand(
         let (end, format) = field_end(bytes, pos).ok_or("unclosed field in interpolated text")?;
         let expression_end = format.unwrap_or(end);
         let mut offsets = Vec::new();
-        let fields = scan(&text[pos..expression_end], &mut offsets, depth + 1);
+        let mut expression = Cow::Borrowed(&text[pos..expression_end]);
+        if !std::ptr::eq(source, masked) {
+            // Only restore bytes hidden from the outer scanner. Existing
+            // escaped field expressions keep their decoded bytes.
+            let mut raw = expression.as_bytes().to_vec();
+            for (byte, &at) in raw.iter_mut().zip(&locations[pos..expression_end]) {
+                if masked.as_bytes()[at] != source.as_bytes()[at] {
+                    *byte = source.as_bytes()[at];
+                }
+            }
+            expression = Cow::Owned(String::from_utf8(raw).expect("restored whole strings"));
+        }
+        let fields = scan(&expression, &mut offsets, depth + 1);
         starts.extend(offsets.into_iter().map(|n| locations[pos + n]));
         let fields = fields?;
         if fields.is_empty() {
@@ -122,6 +244,7 @@ fn expand(
 // Nested blocks support ordinary if, match and record update expressions.
 fn field_end(bytes: &[u8], mut i: usize) -> Option<(usize, Option<usize>)> {
     let mut depth = 0;
+    let mut arguments = 0usize;
     let mut quoted = false;
     let mut format = None;
     while let Some(&ch) = bytes.get(i) {
@@ -133,7 +256,9 @@ fn field_end(bytes: &[u8], mut i: usize) -> Option<(usize, Option<usize>)> {
                 i += bytes[i..].iter().position(|b| *b == b'\n')?;
             }
             b':' if bytes.get(i + 1) == Some(&b':') => i += 1,
-            b':' if depth == 0 && format.is_none() => format = Some(i),
+            b'(' | b'[' => arguments += 1,
+            b')' | b']' => arguments = arguments.saturating_sub(1),
+            b':' if depth == 0 && arguments == 0 && format.is_none() => format = Some(i),
             b'{' => depth += 1,
             b'}' if depth == 0 => return Some((i, format)),
             b'}' => depth -= 1,

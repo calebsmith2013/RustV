@@ -53,7 +53,8 @@ impl Document {
         let names = tokens(&text, &mut starts).unwrap_or_else(|_| {
             let stop = starts.last().copied().unwrap_or(0).min(text.len());
             starts.clear();
-            super::super::lex(&text[..text.floor_char_boundary(stop)], &mut starts)
+            let prefix = &text[..text.floor_char_boundary(stop)];
+            super::super::lex(&super::super::interpolation::outer(prefix), &mut starts)
                 .unwrap_or_default()
         });
         starts.truncate(names.len());

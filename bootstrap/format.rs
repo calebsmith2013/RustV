@@ -139,7 +139,8 @@ fn space(prev: &str, word: &str, adjacent: bool) -> bool {
 
 pub(super) fn format(source: &str) -> Result<String> {
     let mut offsets = Vec::new();
-    let words = lex(source, &mut offsets)?;
+    let masked = super::interpolation::outer(source);
+    let words = lex(&masked, &mut offsets)?;
     offsets.push(source.len());
     let mut out = Writer::default();
     let mut previous_end = 0;
@@ -154,7 +155,7 @@ pub(super) fn format(source: &str) -> Result<String> {
         let start = offsets[i];
         let adjacent = previous_end == start;
         out.trivia(&source[previous_end..start]);
-        let mut stop = start + end(&source[start..offsets[i + 1]]);
+        let mut stop = start + end(&masked[start..offsets[i + 1]]);
         let mut word = &source[start..stop];
         let before = i;
         if i + 1 < words.len()

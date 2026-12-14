@@ -11,6 +11,10 @@
 - Ordinary source files share declarations but keep their imports local. Explicit namespaces begin with `module name;`. `bootstrap/modules.rs` binds file-local imports, checks visibility and preserves source offsets before callback discovery and constant folding. The browser interpreter receives these same tokens. Keep user-facing diagnostics and test case names readable. Exercise both paths with `python3 tests/local_modules.py build/rustv1` and `node tests/local_modules.cjs` after rebuilding the manual.
 - The compiler sorts inputs to keep module identities stable. `tools/rust-import/` also handles Cargo migration. Its existing `RustV.toml` workspace settings are described in [native projects](../docs/native-projects.md).
 
+## Interpolated text
+
+`bootstrap/interpolation.rs` hides nested quoted values from both outer scanners and the formatter using byte-for-byte padding. Restore the original bytes only when scanning each expression. This preserves source coordinates, escape layers and compatibility with `\"`. Colons inside calls, subscripts and records belong to the expression. `docs/highlight.js` tracks the same boundaries in UTF-16 for editor selections. Run `python3 tests/interpolation.py`, `node tests/docs_api.cjs` and `node tests/docs_worker.cjs <<< '[]'` after rebuilding the compiler and manual.
+
 ## Local propagation
 
 The seed and `compiler/syntax.rv` recognize `try option` and `try result` as expression prefixes. `bootstrap/parser.rs` gives each block a local destination for `RvPropagate::branch` and uses explicit loop targets when necessary. This preserves the surrounding task, return and loop scopes. Reset both targets inside callbacks. In the worker, `Propagated` also exits an ordinary call but is the only signal a try block handles. Cover nested control flow, custom errors, synchronous hosts and typed JSON with `python3 tests/syntax.py` and `node tests/try_blocks.cjs`.

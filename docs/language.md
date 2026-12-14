@@ -821,9 +821,12 @@ option or result, decide how to handle the missing value or error first.
 The default `f32` output matches `f32_text`. Set a precision in the field
 to show a rounded value without changing the number used by the program.
 
-Field expressions can use a call, a subscript, an `if`, a `match` or
-`?`. Escape a quote inside a field with `\"`. For example,
-`f"Answer {parse_int(\"42\")?}"` prints `Answer 42` when passed to `print`.
+Fields accept ordinary expressions, including calls with named arguments,
+subscripts, `if`, `match` and `?`. Inside a field, write string arguments
+with ordinary quotes. For example, `f"{text_join(names, ", ")}"` joins
+the names with a comma and space. Braces and colons inside a quoted string
+are part of its value. Use `f"{parse_int("42")?:04}"` to format the parsed
+number as `0042`. The earlier `f"{parse_int(\"42\")?}"` spelling still works.
 
 ## Format a scoreboard
 

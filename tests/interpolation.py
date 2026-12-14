@@ -15,6 +15,15 @@ tests = [
     ('f"x {fail(). }"', "}", "before the end of the interpolation field"),
     ('f"🦀 {missing}"', "missing", "unknown value missing"),
     (r'f"\u{96ea} {text_join([\"a\"], missing)}"', "missing", "unknown value missing"),
+    (r'f"\u{96ea} {text_join(["a}:雪//", "\""], missing)}"', "missing", "unknown value missing"),
+    ('f"{f"{text_join(["ñ"], unknown)}"}"', "unknown", "unknown value unknown"),
+    ('f"{text_join(["x"], ", "):2048}"', ":2048", "width must be between"),
+    (r'f"{text_join(["\j"], ", ")}"', r'"\j"', "invalid escape"),
+    ('f"{fail(bad: 1)}"', "bad", "unknown parameter bad"),
+    ('f"{{{{ {""} }}}}"', "", None),
+    ('f"{":"}"; // f"{incomplete"', "", None),
+    ('f"{' * 24 + '1' + '}"' * 24, "", None),
+    ('f"{' * 25 + '1' + '}"' * 25, 'f"{1', "nested too deeply"),
     ('f"a {fail(8)}"', "fail", "expects"),
     ('f"x {1e500}"', "1e500", "f32 exceeds native range"),
     ('f"x {7:}"', ":", "invalid interpolation format"),
@@ -43,6 +52,11 @@ with tempfile.TemporaryDirectory() as tmp:
         previous = module.read_bytes()
         subprocess.run([driver, "build", program, "-o", app], check=True)
         assert subprocess.check_output([app]).decode() == "mark 2\nmark 3\n{雪} 8/9 4 6\n"
+        formatted = subprocess.check_output([driver, "fmt", "--stdout", program])
+        source.write_bytes(formatted)
+        assert subprocess.check_output([driver, "fmt", "--stdout", source]) == formatted
+        subprocess.run([driver, "emit-module", source, "-o", module], check=True)
+        assert module.read_bytes() == previous
         for item, mark, failure in tests:
             prefix = '    let label = '
             source.write_text("fn fail() -> int { return 0; }\nfn main() {\n" + prefix + item + ";\n}\n")

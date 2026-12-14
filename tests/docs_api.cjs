@@ -55,7 +55,13 @@ assert.match(highlight(template, "math.cos"), /class="api-highlight">cos</);
 assert.doesNotMatch(highlight(template), /<i>/);
 assert.match(highlight(template), /class="tok-number">:\.3</);
 assert.match(highlight(template), /class="tok-number">:&gt;8</);
-for (const source of [template, 'f" unfinished {call(1)', 'f"{{{n}}}"', 'f"\\u{7b} {label} \\u{7d}"']) {
+const nestedFields = String.raw`use std math as m;
+    print(f"{{{text_join(["m.sin(3.0)", "}:🎵//", "<b>"], ", ")}}} {f"{m.cos(1.0):.2}":>8}");`;
+assert.deepEqual(usedCalls(nestedFields, calls), ["print", "text_join", "math.cos"]);
+assert.match(highlight(nestedFields, "math.cos"), /class="api-highlight">cos</);
+assert.doesNotMatch(highlight(nestedFields), /<b>/);
+assert.match(highlight(nestedFields), /class="tok-number">:\.2</);
+for (const source of [template, nestedFields, 'f" unfinished {call(1)', 'f"{{{n}}}"', 'f"\\u{7b} {label} \\u{7d}"']) {
     const plain = highlight(source).replace(/<[^>]*>/g, "").replaceAll("&quot;", '"')
         .replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
     assert.equal(plain, source);

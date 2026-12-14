@@ -10,6 +10,10 @@ assert.deepEqual(WebAssembly.Module.imports(binary), []);
 assert.equal(execute({binary: bytes, source: 'fn main() { print("ok"); }', args: [], stdin: ""}).stdout, "ok\n");
 
 const run = (source, args = [], stdin = "") => execute({binary, source, args, stdin});
+{
+    const checked = run(fs.readFileSync(path.join(__dirname, "interpolation.rv"), "utf8"));
+    assert.equal(checked.stdout, "mark 2\nmark 3\n{雪} 8/9 4 6\n", checked.error || checked.stderr);
+}
 assert.equal(run('fn main() { let x = ("ok",); print(x.0); }').stdout, "ok\n");
 {
     const source = fs.readFileSync(path.join(__dirname, "sequence_tools.rv"), "utf8");
@@ -607,6 +611,8 @@ const failures = [
     ['fn main() { let s = f"{7:4096}"; }', "width must be between"],
     ['fn main() { let s = f"{7:4$}"; }', "invalid interpolation format"],
     ['fn main() { let s = f"☀ {unknown}"; }', "unknown value unknown"],
+    ['fn main() { let s = f"{text_join(["☀:", "}"], missing)}"; }', "unknown value missing"],
+    ['fn main() { let s = f"{text_join(["\\j"], ", ")}"; }', "invalid escape"],
     ['fn main() { let s = f"{}"; }', "expected an expression"],
     ['fn main() { let s = f"{1+}"; }', "before the end of the interpolation field"],
     ['use std text as m; use std math as m; fn main() {}', "duplicate or reserved module alias"],

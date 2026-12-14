@@ -271,6 +271,19 @@ fn main() {
         assert at_label("definition", "n: last")["uri"] == day.as_uri()
         refs = at_label("references", "n: last", context=dict(includeDeclaration=True))
         assert sorted(r["uri"] for r in refs) == sorted([uri, day.as_uri(), day.as_uri()]), refs
+        sample = '''use local sunrise as day;
+fn main() {
+    let amount = 3;
+    print(f"{text_join(["🔎", "}:☀//"], " ")} {day.score(n: amount):04}");
+}'''
+        edit(20, sample)
+        assert diagnostics(20) == []
+        assert at_label("definition", "n: amount")["uri"] == day.as_uri()
+        assert at_label("definition", "amount)")["range"]["start"] == position(sample, "amount =")
+        sample = sample.replace("n: amount", "n: amont")
+        edit(21, sample)
+        errors = diagnostics(21)
+        assert len(errors) == 1 and errors[0]["range"]["start"] == position(sample, "amont"), errors
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

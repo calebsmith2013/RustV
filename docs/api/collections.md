@@ -335,8 +335,7 @@ fn main() {
         print(f"{key} {option_unwrap_or(before, 0)} -> {option_unwrap_or(after, 0)}");
     }
     for value, keys in c.keys_by_value(current) {
-        let names = text_join(keys, ", ");
-        print(f"{value} shared by {names}");
+        print(f"{value} shared by {text_join(keys, ", ")}");
     }
 }
 ```

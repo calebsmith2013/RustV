@@ -4,10 +4,56 @@
 const html = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 
+// Keep an f-string in one token until its expressions are scanned. Only
+// hide strings within fields, retaining UTF-16 positions in the editor.
+function outerStrings(source) {
+    if (!source.includes('f"')) return source;
+    const pieces = [];
+    let start = 0;
+    function endOfString(quote, level) {
+        const interpolated = source[quote - 1] === "f" && !/\w/.test(source[quote - 2] || "");
+        let braces = 0, legacy = false;
+        for (let i = quote + 1; i < source.length && source[i] !== "\n"; i++) {
+            const ch = source[i];
+            if (ch === "\\") {
+                if (braces && source[i + 1] === '"') legacy = !legacy;
+                if (legacy && source.startsWith('\\\\\\"', i)) i += 3;
+                else if (source.startsWith("\\u{", i)) {
+                    const escape = /^\\u\{[\da-fA-F_]*\}/.exec(source.slice(i));
+                    i += escape ? escape[0].length - 1 : 1;
+                } else i++;
+            } else if (ch === '"') {
+                if (!braces || legacy) return i + 1;
+                if (level >= 24) return -1;
+                const end = endOfString(i, level + 1);
+                if (end < 0) return -1;
+                if (level === 0) {
+                    pieces.push(source.slice(start, i), " ".repeat(end - i));
+                    start = end;
+                }
+                i = end - 1;
+            } else if (interpolated && !legacy) {
+                if (ch === "{" && !braces && source[i + 1] === "{") i++;
+                else if (ch === "{") braces++;
+                else if (ch === "}" && braces) braces--;
+            }
+        }
+        return -1;
+    }
+    const pattern = /\/\/[^\n]*|"/g;
+    for (let found; (found = pattern.exec(source));) {
+        if (found[0] !== '"') continue;
+        const end = endOfString(found.index, 0);
+        if (end < 0) break;
+        pattern.lastIndex = end;
+    }
+    return pieces.length ? pieces.join("") + source.slice(start) : source;
+}
+
 // Ignore strings and comments in declarations. Leave offsets in UTF-16 so
 // an import or call can be selected directly in the source textarea.
 function sourceDeclarations(source) {
-    const program = source.replace(/\/\/[^\n]*|"(?:\\.|[^"\\\n])*"?/g, raw => " ".repeat(raw.length));
+    const program = outerStrings(source).replace(/\/\/[^\n]*|"(?:\\.|[^"\\\n])*"?/g, raw => " ".repeat(raw.length));
     const local = new Set(Array.from(program.matchAll(/\b(?:fn|struct|enum|const|type)\s+(\w+)/g), m => m[1]));
     const imports = [];
     const pattern = /\buse\s+(?:(std|sdk|rust|local|lantern)\s+)?(\w+)(?:\s+as\s+(\w+))?\s*;/g;
@@ -68,8 +114,8 @@ function callResolver(source, entries, declarations = sourceDeclarations(source)
 
 // Highlight ordinary expressions inside f-strings and index their calls.
 // Leave the raw escapes and doubled braces untouched in the source mirror.
-function* interpolationTokens(token) {
-    const raw = token[0];
+function* interpolationTokens(token, source) {
+    const raw = source.slice(token.index, token.index + token[0].length);
     const part = (start, end, syntax) => ({0: raw.slice(start, end), index: token.index + start, syntax});
     const expression = function* (start, end) {
         for (const item of sourceTokens(raw.slice(start, end))) {
@@ -80,7 +126,7 @@ function* interpolationTokens(token) {
     yield part(0, 1, "keyword");
     let start = 1, depth = 0, quoted = false;
     const symbols = /\\u\{[\da-fA-F_]*\}|\\\\\\"|\\.|[{}]/g;
-    for (const item of raw.matchAll(symbols)) {
+    for (const item of token[0].matchAll(symbols)) {
         const i = item.index, ch = item[0];
         if (i < start) continue;
         if (!depth) {
@@ -120,8 +166,8 @@ function* interpolationTokens(token) {
 
 function* sourceTokens(source) {
     const code = /(?:\bf)?"(?:\\.|[^"\\\n])*"?|\/\/[^\n]*|\b(?:(?:0x[0-9a-fA-F_]+|0o[0-7_]+|0b[01_]+)(?:i64)?|\d[\d_]*i64|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?(?:f32|f64)?)\b|\b[A-Za-z_]\w*\b/g;
-    for (const token of source.matchAll(code)) {
-        if (token[0].startsWith('f"')) yield* interpolationTokens(token);
+    for (const token of outerStrings(source).matchAll(code)) {
+        if (token[0].startsWith('f"')) yield* interpolationTokens(token, source);
         else yield token;
     }
 }
