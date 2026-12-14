@@ -1,0 +1,149 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Build plain and mixed programs, then verify whole-set failure behavior."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from multi_target import run, snapshot
+from portable_sdk import SUFFIX, check_target
+
+
+MANIFEST = """[[program]]
+name = "plain-app"
+sources = ["show.rv", "shared value.rv"]
+
+[[program]]
+name = "mixed"
+rust-host = "show.rs"
+sdk-crates = ["serde_json"]
+deny-warnings = true
+sources = ["shared value.rv"]
+"""
+
+
+def exercise(kit, driver, work):
+    assert "--programs" in "\n".join(run(driver, work, "--help"))
+    targets = run(driver, work, "targets")
+    root = kit / "targets" if (kit / "targets").is_dir() else kit
+    pack = root / targets[0] if root != kit else kit
+    lines = (pack / "sdk.version").read_text(encoding="utf-8").splitlines()
+    host, = [s.split()[1] for s in lines if s.startswith("host: ")]
+    primary = host if host in targets else targets[0]
+
+    project = work / "source π"
+    project.mkdir()
+    file = project / "tools.toml"
+    file.write_text(MANIFEST, encoding="utf-8")
+    source = project / "show.rv"
+    source.write_text("fn main() { print(int_text(total())); }\n", encoding="utf-8")
+    shared = project / "shared value.rv"
+    shared.write_text("fn total() -> int { return 42; }\n", encoding="utf-8")
+    native = project / "show.rs"
+    original = '''include!(env!("RUSTV_MODULE"));
+fn main() {
+    println!("{}", serde_json::to_string(&rustv::rv_total()).unwrap());
+}
+'''
+    native.write_text(original, encoding="utf-8")
+    out = work / "artifacts"
+    args = ["build", "--programs", file, "--out-dir", out, "--cache-dir", work / "cache"]
+
+    def verify(triple, expected):
+        for name in ("plain-app", "mixed"):
+            exe = out / triple / (name + (".exe" if "-windows-" in triple else ""))
+            check_target(exe, triple)
+            if triple == host:
+                assert subprocess.check_output([exe], timeout=15).strip() == expected
+
+    run(driver, work, *args, "--all-targets", "--jobs", "2", "--sdk-root", root,
+        RUSTV_TARGET_DIR=str(work / "ignored"))
+    assert len(snapshot(out)) == 2 * len(targets)
+    for target in targets:
+        slots = work / "cache/rust-hosts/mixed" / target / "rust-host"
+        assert any(slots.iterdir())
+    assert not list((work / "cache").rglob("*.rs"))
+    for target in targets:
+        verify(target, b"42")
+
+    chosen = ["--target", primary]
+    shared.write_text("fn total() -> int { return 43; }\n", encoding="utf-8")
+    run(driver, work, *args, *chosen, "--jobs", "2", "--sdk-only",
+        RUSTV_INCREMENTAL_DIR=str(work / "incremental"))
+    assert (work / "incremental/mixed" / primary / "rust-host").is_dir()
+    for target in targets:
+        verify(target, b"43" if target == primary else b"42")
+
+    # The first program succeeds, the second fails. Neither output may change.
+    before = snapshot(out)
+    shared.write_text("fn total() -> int { return 44; }\n", encoding="utf-8")
+    native.write_text('compile_error!("stop here");\n', encoding="utf-8")
+    run(driver, work, *args, *chosen, "--jobs", "1", fail="mixed: build failed")
+    assert snapshot(out) == before and not list(out.rglob(".rustv-*"))
+    native.write_text(original, encoding="utf-8")
+    run(driver, work, *args, *chosen, "--jobs", "1")
+    verify(primary, b"44")
+    before = snapshot(out)
+
+    for text, error in [
+        ("", "expected at least one"),
+        (MANIFEST.replace('name = "mixed"', 'name = "PLAIN-app"'), "duplicate program"),
+        (MANIFEST.replace("plain-app", "CON"), "invalid or duplicate"),
+        (MANIFEST.replace("plain-app", "../outside"), "invalid or duplicate"),
+        (MANIFEST.replace('"show.rv"', '"../show.rv"'), "relative .rv"),
+        (MANIFEST.replace('"show.rs"', '"../show.rs"'), "relative .rs"),
+        (MANIFEST.replace('"show.rv"', '"shared value.rv"'), "duplicate source"),
+        (MANIFEST.replace("serde_json", "missing_library"), "missing or ambiguous SDK crate"),
+        (MANIFEST.replace('"serde_json"', '"serde_json", "serde_json"'), "duplicate SDK crate"),
+        (MANIFEST.replace('"serde_json"', '"--not-an-option"'), "invalid SDK crate"),
+        (MANIFEST.replace('rust-host = "show.rs"', ""), "require rust-host"),
+        (MANIFEST.replace("true", "1"), "needs a boolean"),
+        (MANIFEST.replace("deny-warnings", "unexpected"), "unknown program key"),
+        ('[[program]]' + '\nname = "test"\n', "needs sources"),
+        ("#" * 65537, "exceeds 64 KiB"),
+    ]:
+        file.write_text(text, encoding="utf-8")
+        run(driver, work, *args, *chosen, fail=error)
+    file.write_text(MANIFEST, encoding="utf-8")
+    run(driver, work, "build", "--programs", file, fail="--out-dir")
+    run(driver, work, *args, *chosen, "--rust-host", native, fail="--programs")
+    run(driver, work, *args, *chosen, "-o", "bad", fail="--programs")
+    # The plain program embeds an existing file at the *other* program's
+    # final path. Temporary staging must not hide this output alias.
+    links = project / "links"
+    collision = links / primary / ("mixed.exe" if "-windows-" in primary else "mixed")
+    collision.parent.mkdir(parents=True)
+    collision.write_bytes(b"preserve")
+    saved = source.read_bytes()
+    asset = collision.relative_to(project).as_posix()
+    source.write_text(f'fn main() {{ print(embed_text("{asset}")); }}\n', encoding="utf-8")
+    run(driver, work, "build", "--programs", file, "--out-dir", links, *chosen,
+        "--jobs", "1", fail="output aliases source")
+    assert collision.read_bytes() == b"preserve"
+    source.write_bytes(saved)
+    if os.name == "posix":
+        outside = work / "outside.rv"
+        source.rename(outside)
+        source.symlink_to(outside)
+        run(driver, work, *args, *chosen, fail="inside the project")
+        source.unlink()
+        outside.rename(source)
+        temp = out / "elsewhere"
+        (out / primary).rename(temp)
+        (out / primary).symlink_to(temp, target_is_directory=True)
+        run(driver, work, *args, *chosen, fail="expected a target directory")
+        (out / primary).unlink()
+        temp.rename(out / primary)
+    assert snapshot(out) == before and not list(work.rglob(".rustv-*"))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("usage: python3 tests/portable_programs.py SDK")
+    sdk = Path(sys.argv[1]).resolve()
+    for stage in ("rustv0", "rustv1"):
+        with tempfile.TemporaryDirectory(prefix="portable programs ") as temp:
+            exercise(sdk, sdk / (stage + SUFFIX), Path(temp))
+        print(stage, "passed program manifest checks")

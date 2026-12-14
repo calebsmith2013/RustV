@@ -622,6 +622,15 @@ fn run_compiler(
 ) -> Result<()> {
     #[cfg(portable_sdk)]
     let (args, options) = targets::Options::parse(args)?;
+    compile_command(args, harness, buffers, #[cfg(portable_sdk)] options)
+}
+
+fn compile_command(
+    args: Vec<std::ffi::OsString>,
+    harness: Option<String>,
+    buffers: Option<&std::collections::BTreeMap<std::path::PathBuf, String>>,
+    #[cfg(portable_sdk)] options: targets::Options,
+) -> Result<()> {
     #[cfg(portable_sdk)]
     if args.first().is_some_and(|a| a == "targets") {
         return options.list();
@@ -629,6 +638,10 @@ fn run_compiler(
     #[cfg(portable_sdk)]
     if args.first().is_some_and(|a| a == "sdk-crates") {
         return options.crates();
+    }
+    #[cfg(portable_sdk)]
+    if let Some(file) = options.programs.as_deref() {
+        return options.build_programs(file, &args[1..]);
     }
     #[cfg(portable_sdk)]
     if let Some(host) = options.rust_host.as_deref() {
@@ -976,7 +989,7 @@ fn run_compiler(
     let plan = LinkPlan {
         input, code: &code, libraries: &libraries,
         #[cfg(portable_sdk)]
-        rust_host: None,
+        portable: &options,
         partition: sources.len() > 1,
         checking, optimize, native, host: host.is_some(), host_tests, shared,
         with_engine, check_visual,
@@ -997,7 +1010,7 @@ fn run_compiler(
 // One translation and one snapshot of the embedded data for every backend.
 struct LinkPlan<'a> {
     #[cfg(portable_sdk)]
-    rust_host: Option<&'a rust_host::Config>,
+    portable: &'a targets::Options,
     input: &'a Path,
     code: &'a str,
     libraries: &'a Libraries,
@@ -1021,7 +1034,7 @@ fn link(
 ) -> Result<()> {
     let LinkPlan {
         #[cfg(portable_sdk)]
-        rust_host,
+        portable,
         input, code, libraries, partition, checking, optimize, native, host, host_tests,
         shared, with_engine, check_visual,
     } = *plan;
@@ -1083,8 +1096,8 @@ fn link(
         }
     }
     #[cfg(portable_sdk)]
-    if let Some(config) = rust_host {
-        return config.link(backend, input, lib, target, code, output);
+    if portable.rust_host.is_some() {
+        return portable.link_rust_host(backend, input, lib, target, code, output);
     }
     if native {
         backend.args(["--crate-type=staticlib", "-Cpanic=abort", "-Ccodegen-units=1",
@@ -1157,7 +1170,11 @@ fn link(
     if checking {
         backend.arg("--emit=metadata");
     } else if !native && !libraries.external {
-        if let Some(directory) = env::var_os("RUSTV_INCREMENTAL_DIR").filter(|s| !s.is_empty()) {
+        #[cfg(portable_sdk)]
+        let incremental = portable.incremental.as_deref();
+        #[cfg(not(portable_sdk))]
+        let incremental = env::var_os("RUSTV_INCREMENTAL_DIR").filter(|s| !s.is_empty());
+        if let Some(directory) = incremental {
             let mut option = std::ffi::OsString::from("incremental=");
             #[cfg(portable_sdk)]
             let directory = Path::new(&directory).join(target);

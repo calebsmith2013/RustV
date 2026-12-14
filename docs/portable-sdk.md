@@ -113,6 +113,79 @@ usual compiler privileges.
   additional source files, assets and environment values that a RustV
   source cache cannot track. Existing outputs survive a failed link.
 
+## Build several programs
+
+Use the development portable SDK to build a set of independent programs
+for the same targets. List the inputs in a TOML file. Each program can
+share files with other entries. A Rust host can also use prebuilt SDK
+libraries. This command does not invoke Cargo, a shell or a project
+build script.
+
+Save the following as `programs.toml` next to the source files.
+
+```toml
+[[program]]
+name = "plain-app"
+sources = ["show.rv", "shared value.rv"]
+
+[[program]]
+name = "mixed"
+rust-host = "show.rs"
+sdk-crates = ["serde_json"]
+deny-warnings = true
+sources = ["shared value.rv"]
+```
+
+In `shared value.rv`, define a function used by both programs.
+
+```rustv
+fn total() -> int { return 42; }
+```
+
+In `show.rv`, supply the RustV entry point.
+
+```rustv
+fn main() { print(int_text(total())); }
+```
+
+In `show.rs`, call the synchronous RustV module from Rust.
+
+```rust
+include!(env!("RUSTV_MODULE"));
+fn main() {
+    println!("{}", serde_json::to_string(&rustv::rv_total()).unwrap());
+}
+```
+
+Use a kit with `serde_json` on the selected targets.
+
+```sh
+rustv1 build --programs programs.toml --all-targets --out-dir out --cache-dir cache --jobs 3
+```
+
+Each target gets a directory under `out` with both programs. Windows
+executables have the `.exe` suffix. Replace `--all-targets` with repeated
+`--target TRIPLE` flags for a subset or omit target flags for the kit's
+default. `--jobs` sets a common limit on concurrent links. As with
+individual builds, `--sdk-root` selects installed packs and `-O` enables
+optimization. Use trusted inputs and a private cache.
+
+- Supply a regular UTF-8 manifest up to 64 KiB. Program names use up to
+  96 ASCII letters, digits, underscores and hyphens. Avoid a leading
+  hyphen, Windows device names and duplicate names ignoring case.
+- Paths use forward slashes and are relative to the manifest's directory.
+  List `.rv` files explicitly under `sources`. A Rust host specifies a
+  `.rs` root under `rust-host` and may omit the RustV module. Only hosts
+  accept `sdk-crates` and `deny-warnings`.
+- With `--cache-dir`, ordinary RustV applications use the link cache.
+  Hosts use backend intermediates in a separate folder and always relink.
+  An explicit `RUSTV_INCREMENTAL_DIR` selects backend reuse for each
+  program. An empty value disables automatic host intermediates.
+- The driver finishes all links before replacing any previous file.
+  A compile or link error leaves the previous set in place. Final
+  publication uses individual renames, so a filesystem error at that
+  step can leave a partial update. Remove obsolete programs separately.
+
 ## Prepare the host SDK
 
 Install Python 3.11 or newer, rustc and Cargo from one toolchain and the

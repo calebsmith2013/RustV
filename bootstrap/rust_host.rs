@@ -8,7 +8,6 @@ use super::{
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env,
     ffi::OsString,
     fs,
     io::{self, Write},
@@ -55,7 +54,7 @@ impl Drop for ModuleFile {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Config {
     crates: BTreeSet<String>,
     pub tests: bool,
@@ -63,6 +62,10 @@ pub(super) struct Config {
 }
 
 impl Config {
+    pub fn crates(&self) -> &BTreeSet<String> {
+        &self.crates
+    }
+
     pub fn requested(&self) -> bool {
         !self.crates.is_empty() || self.tests || self.strict
     }
@@ -79,10 +82,12 @@ impl Config {
         }
         Ok(())
     }
+}
 
+impl targets::Options {
     // Keep the host source as rustc's real crate root. Its relative mod,
     // include! and include_bytes! paths and crate-level attributes still work.
-    pub fn link(
+    pub fn link_rust_host(
         &self,
         mut rustc: Command,
         host: &Path,
@@ -91,6 +96,7 @@ impl Config {
         module: &str,
         staged: &Path,
     ) -> Result<()> {
+        let config = &self.host_config;
         rustc.args([
             "--edition=2024",
             "--crate-name",
@@ -98,25 +104,22 @@ impl Config {
             "--cfg",
             "rustv_host",
         ]);
-        if self.tests {
+        if config.tests {
             rustc.arg("--test");
         }
-        if self.strict {
+        if config.strict {
             rustc.arg("-Dwarnings");
         }
         // Every host uses the rustv_host crate name. Separate source roots
         // and test builds so unrelated programs can share a parent cache.
         // rustc still sees the live files and performs every final link.
         let mut incremental = None;
-        if let Some(root) = env::var_os("RUSTV_INCREMENTAL_DIR").filter(|s| !s.is_empty()) {
+        if let Some(root) = &self.incremental {
             let mut hash = Sha256::new();
-            hash.update([u8::from(self.tests)]);
+            hash.update([u8::from(config.tests)]);
             hash.update(host.as_os_str().as_encoded_bytes());
             let slot = format!("{:x}", hash.finalize());
-            let dir = Path::new(&root)
-                .join(target)
-                .join("rust-host")
-                .join(&slot[..24]);
+            let dir = root.join(target).join("rust-host").join(&slot[..24]);
             let mut option = OsString::from("incremental=");
             option.push(&dir);
             // Avoid spawning hundreds of tiny codegen units for each
@@ -128,9 +131,9 @@ impl Config {
         let mut search = OsString::from("dependency=");
         search.push(&deps);
         rustc.arg("-L").arg(search);
-        if !self.crates.is_empty() {
+        if !config.crates.is_empty() {
             let index = catalog(&deps)?;
-            for name in &self.crates {
+            for name in &config.crates {
                 let path = match index.get(name) {
                     Some(Some(path)) => path,
                     Some(None) => {
@@ -256,7 +259,7 @@ pub(super) fn build(options: &targets::Options, host: &Path, mut args: &[OsStrin
     // reuse links since rustc may read additional files and environment.
     sources.push((&host, String::new()));
     let plan = LinkPlan {
-        rust_host: Some(&options.host_config),
+        portable: options,
         input: &host,
         code: &module,
         libraries: &libraries,

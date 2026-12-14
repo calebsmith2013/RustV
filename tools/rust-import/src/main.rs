@@ -751,12 +751,18 @@ fn translate(source: &str, selected: &BTreeSet<String>) -> Result<String> {
 }
 
 fn run() -> std::result::Result<(), String> {
-    if env::args_os().nth(1).is_some_and(|arg| arg == "--manifest") {
+    if let Some(mode) = env::args_os()
+        .nth(1)
+        .filter(|arg| arg == "--manifest" || arg == "--programs")
+    {
         let args: Vec<_> = env::args_os().skip(2).collect();
         if let [file] = args.as_slice() {
-            return manifest::read(std::path::Path::new(file));
+            return manifest::read(std::path::Path::new(file), mode == "--programs");
         }
-        return Err("--manifest expects one RustV.toml path".into());
+        return Err(format!(
+            "{} expects one manifest path",
+            mode.to_string_lossy()
+        ));
     }
     if env::args_os().nth(1).is_some_and(|arg| arg == "--project") {
         return project::run(env::args_os().skip(2).collect());

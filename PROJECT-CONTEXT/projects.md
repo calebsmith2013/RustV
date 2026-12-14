@@ -35,6 +35,26 @@ available target headers. Only the exact native binary runs.
 
 ## Project selection and commands
 
+### Portable program manifests
+
+The [multi-program command](../docs/portable-sdk.md#build-several-programs)
+uses a separate TOML file with explicit inputs. Keep ordinary RustV.toml
+discovery and the Cargo migration workspace independent. The installed
+manifest reader in `tools/rust-import/src/manifest.rs` checks fields,
+relative paths and portable program names. It returns NUL-delimited
+records to `bootstrap/programs.rs`. Only the portable driver dispatches
+the native builds. Reuse the existing compile and target paths for all
+programs and pass per-program options without changing process variables.
+
+Limit total simultaneous links with one job budget. Protect existing
+destinations against source and embedded asset aliases across entries
+even though the linker writes into private staging directories.
+Preflight named libraries on every target. A Rust host can reuse backend
+intermediates but never a complete output from a source link cache.
+Run `python3 tests/portable_programs.py KIT` on one or several packs.
+
+### Discovery
+
 - `bootstrap/workspace.rs` resolves directories, defaults and local dependencies. Explicit file lists keep their historical meaning. Tools that edit a package should use its owned files and leave dependency files alone.
 - Application manifests reuse the TOML parser already built into the SDK's `rustv-import` executable. The driver reads NUL-delimited pairs from `--manifest`. This keeps the seed build independent of Cargo. The importer is needed beside a compiler that opens a manifest. A plain directory with `main.rv` still works without it.
 - `bootstrap/launch.rs` launches builds without a shell. `bootstrap/starters.rs` writes new projects with exclusive file creation and cleans up only files created in the failed attempt.
