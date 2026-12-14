@@ -423,10 +423,10 @@ function liveGame(game, hint, request, restart, message) {
             animation = requestAnimationFrame(tick);
         }
     }
-    function send(dt) {
+    function send(dt, trace = false) {
         busy = true;
         step.disabled = true;
-        request(devices.read(dt));
+        request(devices.read(dt), trace);
     }
     function tick(time) {
         if (due && time < due - 1) return schedule();
@@ -488,6 +488,13 @@ function liveGame(game, hint, request, restart, message) {
     setPause(paused);
     return {
         setVisible,
+        pause() { setPause(true); },
+        inspect() {
+            setPause(true);
+            if (busy) return false;
+            send(interval / 1000, true);
+            return true;
+        },
         show(result) {
             busy = false;
             textMode(result.game);

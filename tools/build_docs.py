@@ -62,7 +62,7 @@ SECTIONS = {
         ("README", "Documentation build"),
     ],
 }
-PARTS = ["parser", "values", "runtime", "standard", "segments", "seq", "grid", "lantern", "font", "game", "replay", "json", "sdk", "worker"]
+PARTS = ["parser", "values", "trace", "runtime", "standard", "segments", "seq", "grid", "lantern", "font", "game", "replay", "json", "sdk", "worker"]
 IDS = {key for entries in SECTIONS.values() for key, _ in entries}
 
 
@@ -469,6 +469,7 @@ def main():
         for item in ("index.html", "site.css", "reading.css", "api.css", "api.js", "search.js", "examples.js",
                      "highlight.js", "gallery.css", "gallery.js", "site.js", "editor.js", "live.js", "project.js", "files.js",
                      "sprites.css", "sprites.js", "paint.js", "completion.js", "completion.css", "tune.js", "tune.css",
+                     "trace.css", "trace.js",
                      "melody.css", "melody.js", "compose.js"):
             shutil.copy2(DOCS / item, output / item)
         shutil.copytree(DOCS / "assets", output / "assets")

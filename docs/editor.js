@@ -199,13 +199,14 @@ function playground(id, shared, openTool) {
         '<div class="result-panel"><div class="tools tabs" aria-label="Program results">' +
         '<button data-view="console">Console</button><button data-view="canvas">Canvas</button>' +
         '<button data-view="rust" title="Generated Rust module">Rust</button>' +
+        '<button data-view="trace" title="Trace program execution">Trace</button>' +
         '<button id="open-replays" hidden aria-label="Game replays" title="Game replays">' + icon("record") + '<span>Replays</span></button>' +
         '<button id="export-game" hidden aria-label="Export HTML game" title="Export HTML game">' + icon("download") + '<span>HTML</span></button>' +
         '<button id="copy-output" class="icon-button" title="Copy output" aria-label="Copy output">' + icon("copy") + '</button></div>' +
         '<div class="result-body"><pre id="console" role="log" aria-live="polite"></pre>' +
         '<div id="canvas" hidden><canvas id="picture" width="256" height="144" aria-label="Lantern drawing"></canvas>' +
         gameTools() + '</div>' +
-        '<pre id="rust" hidden></pre></div><div class="result-footer">' +
+        '<pre id="rust" hidden></pre>' + tracePanel() + '</div><div class="result-footer">' +
         '<div class="result-status" id="status" role="status">Ready to run</div>' +
         (playFirst ? '<button id="edit-game">' + icon("code") + 'Edit code</button>' : '') + '</div>' +
         '<button id="save-file" class="button outline" hidden></button>' +
@@ -349,6 +350,24 @@ function playground(id, shared, openTool) {
         (text, play, which) => applySource(text, play, spriteSource.read(text).entries[which]));
     tuneProgram(editor, panelVisibility, applySource);
     const closeMelody = editMelodies(editor, panelVisibility, applySource);
+    const inspection = traceInspector({
+        editor, current: () => activeFile, text: sourceText, show: showSource, position,
+        start: startTrace, advance: traceFrame
+    });
+    function startTrace() {
+        stop();
+        view("trace");
+        executeProgram(false, {trace: true});
+    }
+    function traceFrame() {
+        if (!running?.player || running.collecting) return;
+        inspection.loading();
+        running.collecting = true;
+        // A normal tick may still be in flight. Wait for its reply before
+        // requesting exactly one traced frame on the same running game.
+        const job = running;
+        job.waitTrace = !job.player.inspect();
+    }
     function progress() {
         if (example) return;
         $("#progress").textContent = lessons.filter(complete).length + " / " + lessons.length + " solved";
@@ -358,8 +377,14 @@ function playground(id, shared, openTool) {
     function scroll() {
         mirror.scrollTop = gutter.scrollTop = editor.scrollTop;
         mirror.scrollLeft = editor.scrollLeft;
+        inspection.sync();
     }
     function position() {
+        const selected = inspection.location();
+        if (selected && document.activeElement !== editor) {
+            $("#position").textContent = "Ln " + selected.line + ", Col " + selected.column;
+            return;
+        }
         const rows = editor.value.slice(0, editor.selectionStart).split("\n");
         $("#position").textContent = "Ln " + rows.length + ", Col " + ([...rows.at(-1)].length + 1);
     }
@@ -395,7 +420,9 @@ function playground(id, shared, openTool) {
             btn.setAttribute("aria-pressed", String(active));
             document.getElementById(btn.dataset.view).hidden = !active;
         }
-        $("#copy-output").hidden = name === "canvas";
+        $("#copy-output").hidden = name === "canvas" || name === "trace";
+        inspection.sync();
+        position();
         $("#open-replays").hidden = name !== "canvas" || !supportsReplay;
         const html = $("#export-game");
         html.hidden = name !== "canvas" || !exportKind;
@@ -415,6 +442,7 @@ function playground(id, shared, openTool) {
         job?.player?.close();
         job?.cancel?.(Boolean(reason));
         if (job?.player) runner({type: "dispose"}, job.binary, () => {});
+        if (job) inspection.clear();
         run.innerHTML = icon("play") + "Run";
         if (reason) message(reason, "warn");
     }
@@ -458,6 +486,10 @@ function playground(id, shared, openTool) {
         if (!result.game) {
             if (job.player && !result.rust) result.rust = rust;
             finish(result, performance.now() - job.start);
+            if (result.trace?.steps.length) {
+                view("trace");
+                inspection.update(result);
+            }
             return;
         }
         frame = result.frame;
@@ -473,9 +505,10 @@ function playground(id, shared, openTool) {
             exportKind = "game";
             $("#rust").innerHTML = highlight(rust);
             view("canvas");
-            const request = devices => {
+            const request = (devices, trace) => {
                 if (job !== running) return;
-                job.cancel = runner({type: "step", devices}, job.binary, reply => receive(job, reply));
+                if (!trace && inspection.haveSteps()) inspection.clear();
+                job.cancel = runner({type: "step", devices, trace}, job.binary, reply => receive(job, reply));
             };
             job.player = liveGame(result.game, lesson.controls, request, () => {
                 stop();
@@ -493,7 +526,17 @@ function playground(id, shared, openTool) {
                 }
             }
         }
+        if (result.trace) {
+            job.collecting = false;
+            job.player.pause();
+            view("trace");
+            inspection.update(result);
+        }
         job.player.show(result);
+        if (job.waitTrace) {
+            job.waitTrace = false;
+            job.player.inspect();
+        }
     }
     function finish(result, elapsed) {
         const showDiagnostic = running?.focus && playFirst && narrow.matches;
@@ -557,8 +600,9 @@ function playground(id, shared, openTool) {
     async function executeProgram(focus = false, options = {}) {
         if (running) { stop("Run stopped"); return; }
         clearExports();
+        if (options.trace) inspection.loading();
         const start = performance.now();
-        const job = running = {start, focus};
+        const job = running = {start, focus, collecting: options.trace};
         try {
             const args = parseArgs(command.value);
             run.innerHTML = icon("stop") + "Stop";
@@ -573,6 +617,7 @@ function playground(id, shared, openTool) {
         }
     }
     function clearExports() {
+        inspection.clear();
         offerOutput($("#save-file"));
         exportKind = null;
         $("#export-game").hidden = true;
@@ -681,7 +726,12 @@ function playground(id, shared, openTool) {
         else executeProgram();
     };
     $("#copy-output").onclick = () => copy(currentView === "rust" ? rust : currentOutput);
-    for (const tab of $$("[data-view]")) tab.onclick = () => view(tab.dataset.view);
+    for (const tab of $$("[data-view]")) tab.onclick = () => {
+        view(tab.dataset.view);
+        if (currentView !== "trace" || inspection.haveSteps() || running?.collecting) return;
+        if (running?.player) traceFrame();
+        else startTrace();
+    };
     // A single multiline insertion can produce hundreds of input events
     // with the same final text. Repaint, look up calls and save the draft
     // just once, while keeping ordinary keystrokes synchronous.
@@ -693,7 +743,7 @@ function playground(id, shared, openTool) {
     };
     command.oninput = stdin.oninput = changed;
     editor.onscroll = scroll;
-    editor.onselect = editor.onkeyup = editor.onclick = position;
+    editor.onfocus = editor.onselect = editor.onkeyup = editor.onclick = position;
     editor.onkeydown = event => {
         hints.key(event);
         if (event.defaultPrevented) return;

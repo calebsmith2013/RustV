@@ -296,8 +296,8 @@ class LanternLoop {
 
     step(input = {}) {
         const vm = this.vm, at = this.at;
-        vm.budget = 350000;
-        vm.space = 8 * 1024 * 1024;
+        vm.budget = WORK_LIMIT;
+        vm.space = SPACE_LIMIT;
         measureState(vm, [this.state, this.screen, ...this.captures.map(binding => binding.value)], at);
         this.effects = [];
         this.voiceCount = this.voices.length;

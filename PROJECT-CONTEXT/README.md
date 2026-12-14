@@ -8,7 +8,7 @@ Read the files relevant to your change and keep them current as part of that cha
 | [Architecture](architecture.md) | Compiler stages, native and browser behavior, standard library and Lantern |
 | [Standard library](library.md) | Native and browser APIs, documentation conventions, tasks and channels |
 | [Projects and CLI](projects.md) | Source selection, manifests, CLI names and project tests |
-| [Editor tools](editor.md) | Language server, offline API catalog, VS Code packaging and tests |
+| [Editor tools](editor.md) | Playground traces, language server, offline API catalog, VS Code packaging and tests |
 | [Verification](verification.md) | Local build commands, target-specific tests, SDK and documentation checks |
 | [Portable linking](portable-linking.md) | Prebuilt runtime files, cross-host limitations and multi-target verification |
 

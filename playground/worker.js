@@ -41,6 +41,14 @@ function sdkLibrary(prefix) {
     return library;
 }
 
+function takeTrace(vm, result) {
+    if (vm?.trace) {
+        result.trace = vm.trace.finish(vm);
+        vm.trace = null;
+    }
+    return result;
+}
+
 // The current browser output is a snapshot. Never let a transfer detach
 // the original bytes, even if a program holds the same buffer for later.
 function takeOutput(vm, result) {
@@ -82,12 +90,14 @@ function previewMelody({binary, voice, pattern, bpm, wav = false}) {
 function createRunner() {
     let game;
     return input => {
-        let rust = "";
+        let rust = "", vm;
         try {
             if (input.type === "melody") return previewMelody(input);
             if (input.type === "step") {
                 if (!game) throw new Error("This game has stopped. Run the source to start again.");
-                const result = takeOutput(game.vm, game.step(input.devices));
+                vm = game.vm;
+                if (input.trace) vm.trace = new ExecutionTrace();
+                const result = takeTrace(vm, takeOutput(vm, game.step(input.devices)));
                 if (!result.game) game = null;
                 return result;
             }
@@ -102,13 +112,14 @@ function createRunner() {
             rust = module.rust;
             if (input.checkOnly) return {rust};
             const program = new Parser(module.tokens, input.assets).parse();
-            const vm = new Runtime(program, input, module.wasm);
-            const result = takeOutput(vm, vm.run());
+            vm = new Runtime(program, input, module.wasm);
+            if (input.trace) vm.trace = new ExecutionTrace();
+            const result = takeTrace(vm, takeOutput(vm, vm.run()));
             if (result.game) game = vm.game;
             return {...result, rust};
         } catch (failure) {
             if (input.type !== "melody") game = null;
-            return failureResult(failure, rust);
+            return takeTrace(vm, failureResult(failure, rust));
         }
     };
 }

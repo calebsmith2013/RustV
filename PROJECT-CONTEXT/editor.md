@@ -1,5 +1,24 @@
 # Editor tools
 
+## Playground execution history
+
+The [Trace tab](../docs/playground.md#trace-a-program) requests a history
+from the existing worker for one program or game frame. Keep ordinary
+runs free of history allocation. `playground/trace.js` snapshots text
+previews before user statements and on returns. Never retain objects,
+device state or WebAssembly handles. Preserve the original source location
+and display module names as in `bootstrap/modules.rs`. Line counts continue
+past the snapshot limit. The first frame includes startup steps, with the
+work and space counters reset for the frame.
+
+`docs/trace.js` owns selection and display. `docs/editor.js` coordinates
+source tabs, stale results and requests. `docs/live.js` pauses the current
+game and lets any in-flight tick finish. After `make docs`, use
+`node tests/trace.cjs` for the worker and `node tests/trace_browser.cjs`
+with Playwright for the offline interface.
+
+## Native language server
+
 The native driver starts the stdio server with `rustv lsp`. See [editor support](../docs/toolchain.md#editor-support) for configuration.
 
 - `bootstrap/lsp/protocol.rs` handles byte framing, UTF-16 positions and local file URIs. The symbol index uses the shared scanner and project resolver. Keep its incomplete-source handling useful during an edit.

@@ -4,6 +4,38 @@ Open the [playground](index.html#play/hello), choose a lesson and press **Run**.
 
 For programs with sample output, expand **Original output** below the console. It shows what the starter program prints with its original inputs. Run your changes and compare the two results without resetting your work. When you open a worked example from the [API index](index.html#api), scroll below the editor for the explanation and any suggested changes.
 
+## Trace a program
+
+Open [Count with a loop](index.html#play/ranges) and choose **Trace**.
+The playground runs the program once and stores a short history. The
+highlight marks the statement about to run. Choose **Step** until you reach
+`total += number;`. The first time, `total` is 0 and `number` is 1. Step
+again and check how both values change. Use **Back** or drag the slider to
+revisit a step. Reading earlier steps leaves program output and game state
+untouched.
+
+- **Step over** skips calls made by the selected statement. **Step** follows
+  the call into its source file. On the way back, look for **Function returned**.
+- Place the caret on a source line and choose **To cursor** to find its next
+  visit. Choose it again to follow the same line through a loop. The search
+  wraps to the first visit. Click the file and line above the statement to
+  return to that spot in the editor.
+- Expand **Output so far** to read the console at the selected step. Expand
+  **Run profile** to see the most frequently visited lines. Select a line
+  to find its first recorded visit.
+
+In a running Lantern game, **Trace** pauses play and collects the next frame.
+**Next frame** advances once. **From start** restarts the program with a new
+trace. Switch to **Canvas** and choose **Resume** to play again. Input
+recordings continue to count frames while you step.
+
+The history includes up to 512 steps, with up to 16 visible variables per
+step. Previews shorten large values and the history stops at a 384 KiB
+snapshot budget. The profile keeps counting statements for the whole run
+or frame, even after the history fills. A line can contain several
+statements. The percentages measure the interpreter's work and allocation
+limits. Each Lantern frame starts with fresh limits.
+
 ## Find a call while editing
 
 Open [Star Spiral](index.html#play/stars) and type `art.st` on a new line inside the drawing function. The list comes from the offline reference. Select `art.star` with the arrow keys and Enter, or tap it. The editor inserts the parentheses, shows each argument and highlights the one you are entering. Escape closes the panel. Tab still moves between controls.

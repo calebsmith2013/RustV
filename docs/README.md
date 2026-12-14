@@ -165,6 +165,8 @@ The comparison harness uses Node.js 20 or later. With Playwright, Chromium and F
 
 Run `node tests/sprites_browser.cjs` to check painting, undo, source edits, PNG downloads and touch layouts with Chromium and Firefox.
 
+Run `node tests/trace.cjs` to verify the history and profile. With Playwright, run `node tests/trace_browser.cjs` to exercise source navigation, live frame stepping, errors and phone layouts.
+
 Run `node tests/creative_browser.cjs` to open each gallery tool, repaint the
 koi, stamp both sides of the pond, save a print and revisit a draft.
 

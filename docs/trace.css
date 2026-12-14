@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+#trace {
+    position: absolute;
+    inset: 0;
+    padding: 16px 20px 22px;
+    overflow: auto;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+    scrollbar-width: thin;
+}
+.result-body:has(>#trace:not([hidden])) { min-height: 350px }
+.trace-bar, .trace-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center }
+#trace-count { font-size: 14px; margin-right: auto; font-variant-numeric: tabular-nums }
+#trace button { border: 1px solid var(--line); border-radius: 7px; padding: 5px 10px; font-size: 13px; font-weight: 600 }
+#trace button:hover:enabled { border-color: var(--brand); color: var(--brand) }
+#trace button:disabled { color: var(--muted); opacity: .55; cursor: default }
+#trace #trace-next, #trace #trace-frame { color: var(--brand); background: var(--pale); border-color: transparent }
+#trace #trace-next:hover:enabled, #trace #trace-frame:hover:enabled { border-color: currentColor }
+#trace-range { width: 100%; margin: 9px 0; accent-color: var(--brand); cursor: pointer; display: block }
+#trace-notice, #trace-more { color: var(--muted); margin: 10px 0 0; font-size: 13px }
+.trace-place { border-left: 3px solid var(--brand); background: var(--subtle); margin: 16px 0 0; padding: 8px 12px; border-radius: 0 8px 8px 0 }
+#trace #trace-line { text-align: left; padding: 0; border: 0; color: var(--brand) }
+#trace-line:hover { text-decoration: underline }
+#trace-code { display: block; white-space: pre-wrap; font: 13px/1.55 var(--mono); max-height: 6.2em; overflow: auto }
+#trace-stack { color: var(--blue); font: 13px/1.4 var(--mono); margin: 14px 0 }
+#trace-label { margin: 14px 0 6px; font-size: 13px; font-weight: 600 }
+#trace-values { margin: 0; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.55fr); font: 13px/1.55 var(--mono) }
+#trace-values dt, #trace-values dd { margin: 0; border-top: 1px solid var(--line); padding: 6px 0 }
+#trace-values dt { color: var(--teal); padding-right: 10px }
+#trace-values span { display: block; font-size: 11px; color: var(--muted) }
+#trace-values dd { white-space: pre-wrap }
+#trace details { margin-top: 10px; border-top: 1px solid var(--line) }
+#trace details + details { margin-top: 0 }
+#trace summary { padding: 10px 0; color: var(--muted) }
+#trace summary:hover { color: var(--brand) }
+#trace-profile { font-size: 13px }
+#trace-profile summary { font-size: 14px }
+#trace-profile h3 { font-size: 13px; margin: 14px 0 6px }
+#trace-hits { margin: 0; padding: 0 }
+#trace-hits li { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-variant-numeric: tabular-nums }
+#trace-hits li button { border: 0; padding: 3px 0; text-align: left; color: var(--brand); text-decoration: underline }
+#trace-log pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin: 0 }
+.editor-stack.tracing { overflow: hidden }
+.editor-stack.tracing::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: var(--trace-top);
+    height: var(--trace-height);
+    pointer-events: none;
+    background: #ffbd661a;
+    border-left: 3px solid #ffb174;
+}
+@container (max-width: 490px) {
+    .tabs { gap: 14px; padding-inline: 14px }
+    #export-game span { display: none }
+}
+@container (max-width: 410px) {
+    #open-replays span { display: none }
+    .tabs { gap: 11px; padding-inline: 11px }
+    #trace { padding-inline: 14px }
+    #trace button { padding-inline: 8px }
+}
+@container (max-width: 330px) {
+    .tabs { gap: 8px; padding-inline: 9px }
+    .tabs [data-view] { font-size: 13px }
+    #trace button { padding-inline: 7px }
+}

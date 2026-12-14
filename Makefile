@@ -224,6 +224,7 @@ check-docs: docs compiler
 	node tests/local_modules.cjs
 	node tests/generic_bounds.cjs
 	node tests/pattern_captures.cjs
+	node tests/trace.cjs
 	python3 tests/playground_export.py
 	python3 tests/docs.py
 	node tests/lantern_raster.cjs

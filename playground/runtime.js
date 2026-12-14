@@ -1,4 +1,5 @@
 // Evaluate only known RustV operations. The worker has no host-call escape hatch.
+const WORK_LIMIT = 350000, SPACE_LIMIT = 8 * 1024 * 1024;
 const MUTATIONS = new Set(["push", "put", "list_sort", "list_pop", "list_extend", "list_truncate",
     "byte_replace", "list_replace", "list_insert", "list_remove", "list_swap_remove", "list_split_off", "list_swap",
     "list_reverse", "list_dedup", "list_sort_unstable", "map_set", "map_clear", "map_take",
@@ -7,8 +8,8 @@ const MUTATIONS = new Set(["push", "put", "list_sort", "list_pop", "list_extend"
 class Runtime {
     constructor(program, input, wasm) {
         this.program = program;
-        this.budget = 350000;
-        this.space = 8 * 1024 * 1024;
+        this.budget = WORK_LIMIT;
+        this.space = SPACE_LIMIT;
         this.checkedScalarLists = new WeakSet();
         this.depth = 0;
         this.stdout = "";
@@ -186,6 +187,8 @@ class Runtime {
                 }
             });
             if (++this.depth > 96) throw new Diagnostic(at, "call depth exceeds 96");
+            const trace = this.program.prefix ? null : this.trace;
+            trace?.stack.push(traceLabel(name).slice(0, 96));
             let value;
             try {
                 if (this.program.prefix === "grid") value = gridTraversal(this, name, args, at);
@@ -193,7 +196,13 @@ class Runtime {
             } catch (signal) {
                 if (!(signal instanceof ReturnValue)) throw signal;
                 value = signal.value;
-            } finally { this.depth--; }
+            } finally {
+                if (trace) {
+                    if (value !== undefined) trace.record(this, fn.at, scope, "returned", value);
+                    trace.stack.pop();
+                }
+                this.depth--;
+            }
             typeCheck(this, value, scope.resolve(fn.result), fn.at);
             return value;
         }
@@ -256,14 +265,23 @@ class Runtime {
                 if (++this.depth > 96) throw new Diagnostic(node.at, "call depth exceeds 96");
                 const inner = new Scope(scope);
                 node.params.forEach((name, i) => inner.bind(name, args[i]));
+                const trace = this.program.prefix ? null : this.trace;
+                trace?.stack.push("callback");
                 let value;
                 try {
+                    if (!node.block) trace?.record(this, node.at, inner, "callback");
                     value = node.block ? this.block(node.body, inner, node) : this.evaluate(inner, node.body);
                 } catch (signal) {
                     // Both return and ? unwind only the current invocation.
                     if (!(signal instanceof ReturnValue)) throw signal;
                     value = signal.value;
-                } finally { this.depth--; }
+                } finally {
+                    if (trace) {
+                        if (value !== undefined) trace.record(this, node.at, inner, "returned", value);
+                        trace.stack.pop();
+                    }
+                    this.depth--;
+                }
                 if (node.result) typeCheck(this, value, inner.resolve(node.result), node.at);
                 return value;
             };
@@ -733,6 +751,7 @@ class Runtime {
         const read = expr => this.evaluate(scope, expr);
         for (const node of body) {
             this.tick(node.at);
+            this.trace?.record(this, node.at, scope, node.kind);
             switch (node.kind) {
                 case "let": {
                     const value = read(node.expr);
