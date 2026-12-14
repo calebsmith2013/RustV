@@ -162,6 +162,14 @@ with tempfile.TemporaryDirectory(prefix="rustv run ") as tmp:
     (root / "title.txt").write_text("Ready")
     call("check", command, helper)
     assert set(root.iterdir()) == previous_files | {helper, root / "title.txt"}
+    assert b"expected a value" in call("check", command, "--incremental-dir", code=1).stderr
+    assert b"expected a directory" in call("check", command, "--incremental-dir", "", code=1).stderr
+    assert b"duplicate" in call("check", "--incremental-dir", "a", "--incremental-dir", "b", command, code=1).stderr
+    cache = root / "explicit check cache"
+    call("check", "--incremental-dir", cache, command, helper)
+    assert any(p.is_file() for p in cache.rglob("*"))
+    call("check", "--lib", helper, "--incremental-dir", cache)
+    assert set(root.iterdir()) == previous_files | {helper, root / "title.txt", cache}
     if previous_incremental is None:
         env.pop("RUSTV_INCREMENTAL_DIR")
     else:

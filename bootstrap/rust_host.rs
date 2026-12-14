@@ -226,6 +226,7 @@ pub(super) fn build(options: &targets::Options, host: &Path, mut args: &[OsStrin
         code: &module,
         libraries: &libraries,
         partition: !inputs.is_empty(),
+        incremental: options.incremental.as_deref(),
         checking: false,
         optimize,
         native: false,

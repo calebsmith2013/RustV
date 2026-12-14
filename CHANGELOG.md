@@ -34,7 +34,7 @@
 
 ### Changed
 
-- [Watch project edits](docs/toolchain.md#watch-for-changes) with `--locked`, test name filters and an optional `--incremental-dir` cache. The watcher skips timestamp-only saves and detects changes to large RustV sources even when the size and timestamp stay the same.
+- [Watch project edits](docs/toolchain.md#watch-for-changes) with `--locked`, test name filters and an optional `--incremental-dir` cache. Use `rustv check --incremental-dir DIR` for a single cached check. Plain checks ignore the build cache setting. The watcher skips timestamp-only saves and detects changes to large RustV sources even when the size and timestamp stay the same.
 - Compare plain bindings and fields without cloning their values. Computed operands keep snapshot semantics. The compiler reuses type imports within each file and skips unnecessary callback scans. Run `make bench-frontend` to compare translation across all three stages.
 - RustV now parses pattern heads, variant paths and field selectors in [a sixth self-hosted compiler component](compiler/patterns.rv).
 - Native calls to collection operations and callback-free sequence, grid, music, history, option and result helpers avoid boxing a future per call.

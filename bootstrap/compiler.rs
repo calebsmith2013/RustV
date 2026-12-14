@@ -706,7 +706,7 @@ fn compile_command(
         launch::help();
         println!("\nWatch and share\n  {}\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]", watch::USAGE);
         println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]");
-        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--bench [--iterations N]]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [PROJECT]\n  rustv build [-O] [--locked] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
+        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--bench [--iterations N]]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv build [-O] [--locked] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -808,6 +808,20 @@ fn compile_command(
         return Ok(());
     }
     let checking = args.first().is_some_and(|arg| arg == "check");
+    // A metadata-only check should leave the tree alone even in a shell
+    // configured for incremental builds. Only a check flag opts into writes.
+    #[cfg(not(target_arch = "wasm32"))]
+    let check_cache = if checking {
+        let directory = launch::option(&mut args, "--incremental-dir")?;
+        if directory.as_ref().is_some_and(|s| s.is_empty() || s.as_encoded_bytes().starts_with(b"--")) {
+            return Err("expected a directory after --incremental-dir".into());
+        }
+        directory.map(std::path::PathBuf::from)
+    } else {
+        None
+    };
+    #[cfg(target_arch = "wasm32")]
+    let check_cache: Option<std::path::PathBuf> = None;
     let module_only = checking && args.iter().skip(1).any(|arg| arg == "--lib");
     #[cfg(not(target_arch = "wasm32"))]
     let _scratch = if checking {
@@ -815,7 +829,7 @@ fn compile_command(
             args.remove(args.iter().position(|arg| arg == "--lib").unwrap());
         }
         if args[1..].iter().any(|arg| arg != "--locked" && arg.as_encoded_bytes().starts_with(b"-")) {
-            return Err("usage: rustv1 check [--lib] PROJECT".into());
+            return Err("usage: rustv1 check [--lib] [--locked] [--incremental-dir DIR] PROJECT".into());
         }
         let mut sources = args.split_off(1);
         workspace::expand(&mut sources, None)?;
@@ -1064,11 +1078,16 @@ fn compile_command(
         // The Cargo bridge has its own diagnostic protocol.
         libraries.origins = None;
     }
+    #[cfg(not(portable_sdk))]
+    let build_cache = env::var_os("RUSTV_INCREMENTAL_DIR").filter(|s| !s.is_empty()).map(std::path::PathBuf::from);
+    #[cfg(portable_sdk)]
+    let build_cache = &options.incremental;
     let plan = LinkPlan {
         input, code: &code, libraries: &libraries,
         #[cfg(portable_sdk)]
         portable: &options,
         partition: sources.len() > 1,
+        incremental: if checking { check_cache.as_deref() } else { build_cache.as_deref() },
         checking, optimize, native, host: host.is_some(), host_tests, shared,
         with_engine, interface,
     };
@@ -1093,6 +1112,7 @@ struct LinkPlan<'a> {
     code: &'a str,
     libraries: &'a Libraries,
     partition: bool,
+    incremental: Option<&'a Path>,
     checking: bool,
     optimize: bool,
     native: bool,
@@ -1113,7 +1133,7 @@ fn link(
     let LinkPlan {
         #[cfg(portable_sdk)]
         portable,
-        input, code, libraries, partition, checking, optimize, native, host, host_tests,
+        input, code, libraries, partition, incremental, checking, optimize, native, host, host_tests,
         shared, with_engine, interface,
     } = *plan;
     let bundled = lib.join("backend");
@@ -1251,10 +1271,6 @@ fn link(
         backend.arg("--emit=metadata");
     }
     if !native && !libraries.external {
-        #[cfg(portable_sdk)]
-        let incremental = portable.incremental.as_deref();
-        #[cfg(not(portable_sdk))]
-        let incremental = env::var_os("RUSTV_INCREMENTAL_DIR").filter(|s| !s.is_empty());
         if let Some(directory) = incremental {
             #[cfg(portable_sdk)]
             {

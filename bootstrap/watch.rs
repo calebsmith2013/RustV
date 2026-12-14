@@ -217,7 +217,11 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
         cmd.arg("--filter").arg(filter);
     }
     if let Some(directory) = incremental {
-        cmd.env("RUSTV_INCREMENTAL_DIR", directory);
+        if action == "check" {
+            cmd.arg("--incremental-dir").arg(directory);
+        } else {
+            cmd.env("RUSTV_INCREMENTAL_DIR", directory);
+        }
     }
     cmd.args(&args);
     loop {
