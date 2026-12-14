@@ -98,6 +98,58 @@ async function check(engine, width) {
         assert.match(await page.innerText(".target-body"), /rustv check --lib\nrustv test/);
         await page.tap("#reset");
         assert.ok(await panel.isHidden());
+        // Adding a starter's rules is explicit and reversible. It must not
+        // overwrite edits, execute the game or replace a file on collision.
+        await page.goto(manual + "#play/pearlight");
+        await status("2 samples");
+        const game = await page.inputValue("#editor");
+        const edit = game.replace("PACE = 245.0", "PACE = 215.0");
+        assert.notEqual(edit, game);
+        await page.fill("#editor", edit);
+        await layout("samples");
+        await page.getByRole("button", {name: "Add sample tests"}).tap();
+        await status("2 tests");
+        assert.equal(await page.inputValue("#editor"), edit);
+        assert.equal(await results.locator("li").count(), 0);
+        assert.equal(await page.locator("#source-tabs button").count(), 3);
+        assert.equal(await page.textContent("#reset span"), "Undo");
+        await page.tap("#reset");
+        await status("2 samples");
+        assert.equal(await page.inputValue("#editor"), edit);
+        assert.ok(await page.isHidden("#source-tabs"));
+        await page.tap("#run-tests");
+        await status("2 tests");
+        await page.tap("#run-tests");
+        await status("2 passed, 0 failed");
+        await layout("harvest");
+        assert.match(await results.textContent(), /test_harvest/);
+        await page.click("#project-targets summary");
+        assert.match(await page.innerText(".target-body"), /rustv test\nrustv play --tests/);
+        await results.getByRole("button", {name: /harvest_test\.rv/}).tap();
+        const harvest = await page.inputValue("#editor");
+        assert.match(harvest, /quota\(2\), 12/);
+        await page.fill("#editor", harvest.replace(", 12", ", 11"));
+        await page.tap("#run-tests");
+        await status("1 passed, 1 failed");
+        assert.match(await results.textContent(), /harvest_test\.rv · 4/);
+        await results.locator('[data-pass="false"] .test-line').tap();
+        assert.equal(await caret(), "test");
+        await page.fill("#editor", harvest);
+        await page.tap("#run-tests");
+        await status("2 passed, 0 failed");
+
+        await page.goto(manual + "#play/terrarium");
+        await status("2 samples");
+        await page.tap("#open-files");
+        await page.fill("#source-name", "growth_test.rv");
+        await page.tap("#add-source button");
+        await page.waitForFunction(() => document.querySelector("#source-label").textContent === "growth_test.rv");
+        await page.fill("#editor", "// keep my work");
+        await page.tap("#run-tests");
+        await page.waitForFunction(() => document.querySelector("#notification").textContent.includes("conflicts"));
+        assert.equal(await page.inputValue("#editor"), "// keep my work");
+        assert.equal(await page.locator("#source-tabs button").count(), 2);
+        await status("2 samples");
         assert.deepEqual(errors, []);
         console.log(engine.name(), width, "offline tests, trace, multi-file navigation, diagnostics and layout passed");
     } finally {

@@ -30,6 +30,7 @@ assert.deepEqual(applicationFiles(mixedFiles), mixedFiles.slice(1));
 const running = inspect("use lantern; fn main() { lantern.sketch(game); }", mixedFiles);
 assert.ok(running.playable && !running.blockers.size && running.testCount === 1);
 assert.ok(commands(running).includes("rustv test"));
+assert.ok(commands(running).includes("rustv play --tests"));
 const page = JSON.parse(projectPage("@@OPTIONS@@", "", {source: "", assets: mixedFiles}));
 assert.deepEqual(projectFiles(page.files).map(([name]) => name), ["logic/score.rv", "tests/fixtures/a.txt"]);
 assert.deepEqual(commands(library), ["rustv check --lib", "rustv test"]);

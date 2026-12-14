@@ -50,7 +50,7 @@ Test game logic without opening a second window. The browser supports up to 64 c
 
 ### Check the harvest in Pearlight
 
-How many pears does Pip need to finish [Pearlight](lantern-sketch.md#bring-the-harvest-home)? Stop the preview, return to the folder that contains `mygame` and create the orchard.
+How many pears does Pip need to finish [Pearlight](lantern-sketch.md#bring-the-harvest-home)? Try [the exercise in your browser](playground.md#run-project-tests) with **Add sample tests**. To follow along in a terminal, stop the preview, return to the folder that contains `mygame` and create the orchard.
 
 ```sh
 rustv new --lantern --template pearlight --with-demo --with-tests orchard

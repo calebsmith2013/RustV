@@ -213,7 +213,7 @@ build/lantern_art.rs: core/lantern_art.rv core/lantern_math.rv core/lantern_burs
 build/rustv-frontend.wasm: $(COMPILER_SOURCES) $(STAGE1) $(WEB_SDK_SOURCES) build/lantern_art.rs build/sdl_slices.rs build/checksum.rs build/vendor.toml tools/build_web_frontend.py
 	python3 tools/build_web_frontend.py
 
-docs: build/rustv-frontend.wasm
+docs: build/rustv-frontend.wasm build/rustv0
 	python3 tools/build_docs.py
 
 lantern-starters: docs
