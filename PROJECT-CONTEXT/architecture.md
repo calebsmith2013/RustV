@@ -14,6 +14,10 @@
 
 `bootstrap/patterns.rs` parses callback parameters at the same pattern depth as loop items. A parameter must always match. Plain tuples and records lower directly to closure parameters. A capture or list view needs extraction in the body so it can borrow the argument and clone bound values. `playground/runtime.js` uses the existing `bindPattern` for each invocation. Check `tests/callback_patterns.rv` with `python3 tests/tuples.py` and `node tests/tuples.cjs`. Both cover nested destructuring and mutable captures. `tests/lsp.py` checks parameter scope and signature commas, and `tests/completion.cjs` checks field inference.
 
+## Type inference and generic headers
+
+`compiler/types.rv` parses generic parameter lists, bounds and explicit type arguments. Keep error cursors synchronized with the seed in `bootstrap/parser.rs`. The caller distinguishes declaration types from local annotations, where `_` can appear at any depth up to the shared limit of 96. `playground/parser.js` marks types containing holes. `Scope.resolve` in `playground/values.js` shares a slot for repeated uses of one alias argument and creates fresh slots for every evaluation. Test with `python3 tests/type_arguments.py`, `python3 tests/generic_bounds.py`, `node tests/type_arguments.cjs`, `node tests/completion.cjs` and `make bootstrap-report`.
+
 ## Explicit calls
 
 `bootstrap/parser.rs` recognizes `::<…>` before variant parsing. Keep the original declaration key separate from the generated type arguments. Callback arity, direct record construction and declaration diagnostics use that key. `bootstrap/declarations.rs` checks the number of supplied slots after all files have been parsed. `playground/runtime.js` allocates fresh slots for each call and forwards the expected type to the JSON decoders. Run `python3 tests/type_arguments.py` and `node tests/type_arguments.cjs`.

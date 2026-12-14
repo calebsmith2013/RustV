@@ -179,7 +179,24 @@ const rustvCalls = (() => {
         }
         // Bind a type parameter only from a known argument. Keep a small
         // recursion limit so a partial expression stays cheap to inspect.
-        function specialize(entry, inputs, output, depth) {
+        function fill(shape, inferred, depth = 0) {
+            if (!shape || shape === "_") return inferred || shape;
+            if (!/\b_\b/.test(shape) || !inferred || depth >= 6 || shape.length > 512) return shape;
+            const want = resolve(shape), got = resolve(inferred);
+            if (!want || !got) return shape;
+            const product = want.startsWith("(");
+            if (!product && typeBase(want) !== typeBase(got)) return shape;
+            const parts = product ? tuple(want) : typeArgs(want);
+            const values = product ? tuple(got) : typeArgs(got);
+            if (!parts.length || parts.length !== values.length) return shape;
+            const inner = parts.map((part, i) => fill(part, values[i], depth + 1)).join(", ");
+            return product ? "(" + inner + (parts.length === 1 ? ",)" : ")") : typeBase(want) + "<" + inner + ">";
+        }
+        function bindingType(annotation, expr) {
+            const shape = annotation?.trim();
+            return shape && !/\b_\b/.test(shape) ? shape : fill(shape, guess(expr));
+        }
+        function specialize(entry, inputs, output, depth, explicit) {
             const params = new Map();
             const generic = entry.generics
                 ? typeArgs(entry.generics).map(t => t.split(":")[0].trim())
@@ -199,6 +216,10 @@ const rustvCalls = (() => {
             }
             splitItems(inputs).forEach((expr, i) => {
                 if (expr && entry.types[i]) infer(entry.types[i], guess(expr, depth + 1));
+            });
+            if (explicit) splitItems(explicit).forEach((type, i) => {
+                const name = generic[i];
+                if (name) params.set(name, fill(type, params.get(name)));
             });
             const result = substitute(output, params);
             return result.length <= 512 ? result : output;
@@ -240,15 +261,15 @@ const rustvCalls = (() => {
             }
             if (/^\d+$/.test(expr)) return "int";
             if (/^(true|false)$/.test(expr)) return "bool";
-            const match = /^([\w.]+)\s*(?:(\([\s\S]*\)|::\s*\{[\s\S]*\})\s*(\?)?)?$/.exec(expr);
+            const match = /^([\w.]+)\s*(?:::\s*<([\w.<>,()\s]+?)>\s*)?(?:(\([\s\S]*\)|::\s*\{[\s\S]*\})\s*(\?)?)?$/.exec(expr);
             if (!match) return;
-            if (!match[2]) return follow(match[1]);
+            if (!match[3]) return follow(match[1]);
             const name = qualify(match[1], imports);
             const entry = local.has(name) ? local.get(name) : entries.get(name);
             if (!entry) return;
-            const type = match[2][0] === "(" ? specialize(entry, match[2].slice(1, -1), entry.returns, depth) : entry.returns;
-            const output = resolve(type);
-            return match[3] && output ? typeArgs(output)[0] : output;
+            const inputs = match[3][0] === "(" ? match[3].slice(1, -1) : "";
+            const output = resolve(specialize(entry, inputs, entry.returns, depth, match[2]));
+            return match[4] && output ? typeArgs(output)[0] : output;
         }
 
         // Follow destructuring without running a match. A pattern can hide a
@@ -394,10 +415,10 @@ const rustvCalls = (() => {
             }
             for (const line of block.done) {
                 const binding = /^let\s+(?:mut\s+)?(\w+)\s*(?::\s*([\w.<>,()\s]+))?\s*=\s*([\s\S]*)$/.exec(line);
-                if (binding) names.set(binding[1], binding[2]?.trim() || guess(binding[3]));
+                if (binding) names.set(binding[1], bindingType(binding[2], binding[3]));
                 else {
                     const unpack = /^let\s+(?:mut\s+)?([^=]+?)\s*(?::\s*([\w.<>,()\s]+))?=\s*([\s\S]*?)(?:\s+else\s*\{[\s\S]*)?$/.exec(line);
-                    if (unpack) bind(unpack[1].trim(), unpack[2]?.trim() || guess(unpack[3]));
+                    if (unpack) bind(unpack[1].trim(), bindingType(unpack[2], unpack[3]));
                 }
             }
         }

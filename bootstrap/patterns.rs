@@ -720,7 +720,7 @@ impl Parser {
     fn pattern_subject(&mut self, scope: &Scope, minimum: u8) -> Result<String> {
         let annotation = if self.at(":") {
             self.take()?;
-            Some(self.ty()?)
+            Some(self.read_type(true)?)
         } else {
             None
         };

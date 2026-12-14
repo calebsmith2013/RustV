@@ -40,6 +40,12 @@ assert.equal(lookup(unpack + "visit(|(_, m)| m.ticks, m.t▏").matches, undefine
 assert.equal(lookup(unpack + "seq.map(rows, |(_, m)| { m.t▏").matches[0].name, "m.ticks");
 assert.equal(lookup(unpack + "seq.fold(rows, 0, |total, (_, m)| total + m.t▏").matches[0].name, "m.ticks");
 assert.equal(lookup(unpack + "seq.map(rows, |(_, Meter::{ticks: val}) as r| r.1.t▏").matches[0].name, "r.1.ticks");
+const inferred = aliasTypes + "fn keep<T>(T value) -> T { value } fn empty<T>() -> list<T> {} fn main() { ";
+assert.equal(lookup(inferred + "let m: _ = Meter(8); m.t▏").matches[0].name, "m.ticks");
+assert.equal(lookup(inferred + "let data: (_, int) = (Meter(8), 4); data.0.t▏").matches[0].name, "data.0.ticks");
+assert.equal(lookup(inferred + "let (m, _): (_, int) = (Meter(8), 4); m.t▏").matches[0].name, "m.ticks");
+assert.equal(lookup(inferred + "let data = keep::<(_, int)>((Meter(8), 4)); data.0.t▏").matches[0].name, "data.0.ticks");
+assert.equal(lookup(inferred + "let data = empty::<Meter>(); for m in data { m.t▏").matches[0].name, "m.ticks");
 const calls = "fn combine<T, U>(T a, U b) -> (T, U) { (a, b) } fn main() { ";
 assert.equal(lookup(calls + "combine::<list<(text, int)>, bool>(items, ▏").call.arg, 1);
 assert.equal(lookup(calls + "combine(combine::<int, bool>(1, false), ▏").call.arg, 1);

@@ -522,8 +522,7 @@ it separately on each call from the arguments and the expected result.
 
 A call may supply types in declaration order. In `first_or::<text>(items, fallback)`
 the caller selects `text`. In `combine::<_, int>(a, b)` the first type
-comes from the arguments and the second must be `int`. Each `_` occupies
-one slot. Provide a slot for every type parameter or leave off the entire
+comes from the arguments and the second must be `int`. Provide a slot for every type parameter or leave off the entire
 `::<…>` list. Declared bounds still apply.
 
 | Expression | Type selected by the caller |
@@ -539,6 +538,26 @@ one slot. Provide a slot for every type parameter or leave off the entire
 These forms work with user declarations across local modules, including
 generic record and enum constructors. Keep the usual `list<T>()`, `set<T>()`
 and `map<K, V>()` spelling for empty collections.
+
+### Partial type inference
+
+Use `_` where surrounding code determines a type. Each occurrence creates
+a separate inference variable. A single generic argument stays consistent
+wherever its declaration reuses it. For example, if `type Twice<T> = (T, T);`,
+then `Twice<_>` requires both elements to have the same type.
+
+| Position | Type information |
+| --- | --- |
+| `let rows: list<(_, int)> = [("a", 2)];` | Each row is a `(text, int)` pair. |
+| `let (name, n): (text, _) = entry;` | The second field comes from `entry`. |
+| `let mut counts = map<text, _>();` | Later `put` calls determine the value type. |
+| `keep::<list<Row<_>>>(rows)` | Infer the parameter of `Row` from `rows`. |
+| `\|value\| -> option<_> { some(value) }` | Infer the payload from the callback body. |
+
+Function signatures, record and enum fields, and alias definitions require
+named types or declared type parameters. If a local type remains ambiguous,
+replace `_` with the intended type. Nested type annotations have a depth
+limit of 96.
 
 ### Generic constraints
 

@@ -1406,6 +1406,7 @@ mod scanner {
         standard: &std::collections::HashSet<String>,
         external: &std::collections::HashSet<String>,
         aliases: &std::collections::BTreeMap<String, String>,
+        infer: bool,
     ) -> (usize, super::Result<String>) {
         let names =
             |set: &std::collections::HashSet<String>| RvList::new(set.iter().cloned().collect());
@@ -1415,6 +1416,8 @@ mod scanner {
             names(standard),
             names(external),
             RvMap::from(aliases.clone()),
+            infer,
+            0,
         ));
         let result = if parsed.p_error.is_empty() {
             Ok(parsed.p_code)
@@ -1424,10 +1427,37 @@ mod scanner {
         (parsed.p_next as usize, result)
     }
 
-    pub fn parse_bounds(words: Arc<Vec<String>>, pos: usize, parameter: &str, freestanding: bool)
-        -> (usize, super::Result<String>) {
-        let parsed = block_on(rv_parse_bounds(RvList(words), pos as u64, parameter.to_owned(), freestanding));
-        let result = if parsed.p_error.is_empty() { Ok(parsed.p_code) } else { Err(parsed.p_error) };
+    pub fn parse_type_arguments(
+        words: Arc<Vec<String>>,
+        start: usize,
+        standard: &std::collections::HashSet<String>,
+        external: &std::collections::HashSet<String>,
+        aliases: &std::collections::BTreeMap<String, String>,
+    ) -> (usize, super::Result<Vec<String>>) {
+        let names =
+            |set: &std::collections::HashSet<String>| RvList::new(set.iter().cloned().collect());
+        let parsed = block_on(rv_parse_type_arguments(
+            RvList(words), start as u64, names(standard), names(external), RvMap::from(aliases.clone()),
+        ));
+        let result = if parsed.p_error.is_empty() {
+            Ok(Arc::unwrap_or_clone(parsed.p_types.0))
+        } else { Err(parsed.p_error) };
+        (parsed.p_next as usize, result)
+    }
+
+    pub fn reserved_type(name: &str) -> bool {
+        block_on(rv_reserved_type(name.to_owned()))
+    }
+
+    pub fn parse_type_parameters(
+        words: Arc<Vec<String>>, start: usize, owner: &str, freestanding: bool, has_json: bool,
+    ) -> (usize, super::Result<(Vec<String>, Vec<String>)>) {
+        let parsed = block_on(rv_parse_type_parameters(
+            RvList(words), start as u64, owner.to_owned(), freestanding, has_json,
+        ));
+        let result = if parsed.p_error.is_empty() {
+            Ok((Arc::unwrap_or_clone(parsed.p_names.0), Arc::unwrap_or_clone(parsed.p_bounds.0)))
+        } else { Err(parsed.p_error) };
         (parsed.p_next as usize, result)
     }
 

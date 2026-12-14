@@ -184,15 +184,20 @@ class Parser {
         this.take(",");
         return tuple([first, ...this.items(")", read)]);
     }
+    annotation(name, args) {
+        const type = {name, args, prefix: this.prefix};
+        if (name === "_" || args.some(arg => arg.partial)) type.partial = true;
+        return type;
+    }
     type() {
         if (this.eat("(")) return this.parenthesized(() => this.type(),
-            args => ({name: args.length ? TUPLE : "unit", args, prefix: this.prefix}));
+            args => this.annotation(args.length ? TUPLE : "unit", args));
         const at = this.at();
         let name = this.take();
         if (this.eat(".")) name = (this.aliases.get(name) || name) + "." + this.take();
         const args = this.eat("<") ? this.items(">", () => this.type()) : [];
         // Record fields can be checked by a caller outside their library.
-        const type = {name, args, prefix: this.prefix};
+        const type = this.annotation(name, args);
         if (!this.definingAlias && !this.parameters?.some(param => param.name === name)) {
             this.aliasUses.push({type, at});
         }
@@ -207,7 +212,7 @@ class Parser {
             if (params?.has(type.name)) return params.get(type.name);
             const args = params ? type.args.map(arg => expand(arg, params, at)) : type.args;
             const alias = this.typeAliases.get(type.name);
-            if (!alias) return {...type, args};
+            if (!alias) return this.annotation(type.name, args);
             if (args.length !== alias.parameters.length) {
                 const n = alias.parameters.length;
                 throw new Diagnostic(at, traceLabel(type.name) + " expects " + n +

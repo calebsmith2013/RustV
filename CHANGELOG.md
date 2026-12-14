@@ -4,6 +4,7 @@
 
 ### Added
 
+- Infer [parts of a local type](docs/language.md#partial-type-inference) with `_` in annotations, collection constructors, callback results and nested call arguments. RustV now parses generic parameter lists and explicit call arguments in its own compiler sources. Deeply nested types report a source error.
 - Destructure tuples and records in [inline callbacks](docs/language.md#inline-callbacks) such as `seq.map(pairs, |(name, count)| count)`. Use `as` to retain the whole value. Editor navigation and field suggestions follow the parameter bindings.
 - Combine lists with [`seq.zip` and `seq.zip_exact`](docs/api/seq.md#tuple-operations), split pairs with `seq.unzip` and retain positions with `seq.enumerate`. Convert [ordered maps to pairs and back](docs/api/collections.md#ordered-map-entries) with a choice of replacing or rejecting duplicate keys.
 - Choose [type arguments at a call](docs/language.md#explicit-type-arguments), including `json.decode::<Config>(raw)` and `none::<int>()`. Use `_` to infer individual slots. Signature help skips commas inside a type list.

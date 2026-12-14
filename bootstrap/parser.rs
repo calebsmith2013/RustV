@@ -433,55 +433,74 @@ impl Parser {
 
     fn map_types(&mut self) -> Result<(String, String)> {
         self.expect("<")?;
-        let key = self.ty()?;
+        let key = self.read_type(true)?;
         self.expect(",")?;
-        let value = self.ty()?;
+        let value = self.read_type(true)?;
         self.expect(">")?;
         Ok((key, value))
     }
 
-    #[cfg(rv_scanner)]
     fn ty(&mut self) -> Result<String> {
+        self.read_type(false)
+    }
+
+    #[cfg(rv_scanner)]
+    fn read_type(&mut self, infer: bool) -> Result<String> {
         let (next, result) = super::scanner::parse_type(
             self.words.all.clone(),
             self.words.pos,
             &self.standard,
             &self.external,
             &self.aliases,
+            infer,
         );
         self.words.pos = next;
         result
     }
 
     #[cfg(not(rv_scanner))]
-    fn named_type(&mut self, base: String) -> Result<String> {
+    fn named_type(&mut self, base: String, infer: bool, depth: usize) -> Result<String> {
         if !self.at("<") { return Ok(base); }
         self.take()?;
-        let mut types = vec![self.ty()?];
+        let mut types = vec![self.seed_type(infer, depth + 1)?];
         while self.at(",") {
             self.take()?;
             if self.at(">") { break; }
-            types.push(self.ty()?);
+            types.push(self.seed_type(infer, depth + 1)?);
         }
         self.expect(">")?;
         Ok(format!("{base}<{}>", types.join(",")))
     }
 
     #[cfg(not(rv_scanner))]
-    fn ty(&mut self) -> Result<String> {
+    fn read_type(&mut self, infer: bool) -> Result<String> {
+        self.seed_type(infer, 0)
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn seed_type(&mut self, infer: bool, depth: usize) -> Result<String> {
+        if depth > 96 {
+            if !self.words.as_slice().is_empty() { self.take()?; }
+            return Err("type nesting exceeds 96 levels".into());
+        }
+        if self.at("_") {
+            let hole = self.take()?;
+            if infer { return Ok(hole); }
+            return Err("a declaration needs a concrete type or a type parameter instead of _".into());
+        }
         if self.at("(") {
             self.take()?;
-            return self.parenthesized(Self::ty, tuple_code);
+            return self.parenthesized(|p| p.seed_type(infer, depth + 1), tuple_code);
         }
         let name = self.name()?;
         let name = self.module_name(name);
         Ok(match name.as_str() {
             "result" | "option" if self.at("<") => {
                 self.expect("<")?;
-                let value = self.ty()?;
+                let value = self.seed_type(infer, depth + 1)?;
                 let error = if name == "result" && self.at(",") {
                     self.take()?;
-                    self.ty()?
+                    self.seed_type(infer, depth + 1)?
                 } else {
                     "String".into()
                 };
@@ -493,7 +512,11 @@ impl Parser {
                 }
             }
             "map" | "map_key_view" | "map_value_view" if self.at("<") => {
-                let (k, v) = self.map_types()?;
+                self.expect("<")?;
+                let k = self.seed_type(infer, depth + 1)?;
+                self.expect(",")?;
+                let v = self.seed_type(infer, depth + 1)?;
+                self.expect(">")?;
                 let base = match name.as_str() {
                     "map_key_view" => "RvMapKeys",
                     "map_value_view" => "RvMapValues",
@@ -507,14 +530,14 @@ impl Parser {
                 let item = self.name()?;
                 if name == "task" && matches!(item.as_str(), "Group" | "Cache" | "Slot" | "ReadSlot") {
                     self.expect("<")?;
-                    let output = self.ty()?;
+                    let output = self.seed_type(infer, depth + 1)?;
                     self.expect(">")?;
                     return Ok(format!("rustv_modules::task::{item}<{output}>"));
                 }
                 if name == "parquet" {
                     format!("rustv_parquet::{item}")
                 } else {
-                    self.named_type(format!("rustv_modules::{name}::{item}"))?
+                    self.named_type(format!("rustv_modules::{name}::{item}"), infer, depth)?
                 }
             }
             "path" => "std::path::PathBuf".into(),
@@ -522,7 +545,7 @@ impl Parser {
             "Space" => "RvSpace".into(),
             "list" | "set" if self.at("<") => {
                 self.expect("<")?;
-                let element = self.ty()?;
+                let element = self.seed_type(infer, depth + 1)?;
                 self.expect(">")?;
                 let base = if name == "set" { "RvSet" } else { "RvList" };
                 format!("{base}<{element}>")
@@ -537,9 +560,9 @@ impl Parser {
             "lantern" if self.at(".") => {
                 self.take()?;
                 let item = self.name()?;
-                self.named_type(format!("lantern::rv_{item}"))?
+                self.named_type(format!("lantern::rv_{item}"), infer, depth)?
             }
-            _ if self.at("<") => self.named_type(format!("rv_{name}"))?,
+            _ if self.at("<") => self.named_type(format!("rv_{name}"), infer, depth)?,
             _ => self.qualified(name)?,
         })
     }
@@ -900,7 +923,7 @@ impl Parser {
         let result = if self.at("-") && self.words.as_slice().get(1).is_some_and(|word| word == ">") {
             self.take()?;
             self.expect(">")?;
-            let result = self.ty()?;
+            let result = self.read_type(true)?;
             if !self.at("{") {
                 return Err("inline callback with a return type needs a block".into());
             }
@@ -1165,6 +1188,28 @@ impl Parser {
         matches!(rest, [a, b, open, ..] if a == ":" && b == ":" && open == "<")
     }
 
+    #[cfg(rv_scanner)]
+    fn call_types(&mut self) -> Result<Vec<String>> {
+        let (next, result) = super::scanner::parse_type_arguments(
+            self.words.all.clone(), self.words.pos, &self.standard, &self.external, &self.aliases,
+        );
+        self.words.pos = next;
+        result
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn call_types(&mut self) -> Result<Vec<String>> {
+        if self.at(">") { return Err("expected at least one type argument".into()); }
+        let mut types = Vec::new();
+        while !self.at(">") {
+            types.push(self.read_type(true)?);
+            if !self.at(",") { break; }
+            self.take()?;
+        }
+        self.expect(">")?;
+        Ok(types)
+    }
+
     // Keep the declaration key independent of the rendered path. Callback
     // slots, record fields and arity checks still use the unadorned name.
     fn explicit_call(&mut self, token: String, scope: &Scope) -> Result<String> {
@@ -1172,15 +1217,7 @@ impl Parser {
         let target = self.qualified(token)?;
         self.path_separator()?;
         self.expect("<")?;
-        if self.at(">") { return Err("expected at least one type argument".into()); }
-        let mut types = Vec::new();
-        while !self.at(">") {
-            let ty = if self.at("_") { self.take()? } else { self.ty()? };
-            types.push(ty);
-            if !self.at(",") { break; }
-            self.take()?;
-        }
-        self.expect(">")?;
+        let mut types = self.call_types()?;
         let n = types.len();
         match target.as_str() {
             "rv_some" | "rv_none" | "rv_ok" | "rv_err" => {
@@ -1469,7 +1506,7 @@ impl Parser {
             }
             v_Collection(token) => {
                 self.expect("<")?;
-                let element = self.ty()?;
+                let element = self.read_type(true)?;
                 self.expect(">")?;
                 self.expect("(")?;
                 self.expect(")")?;
@@ -1878,7 +1915,7 @@ impl Parser {
                 };
                 let annotation = if self.at(":") {
                     self.take()?;
-                    format!(": {}", self.ty()?)
+                    format!(": {}", self.read_type(true)?)
                 } else {
                     String::new()
                 };
@@ -2068,6 +2105,12 @@ impl Parser {
         result
     }
 
+    #[cfg(rv_scanner)]
+    fn reserved_type(name: &str) -> bool {
+        super::scanner::reserved_type(name)
+    }
+
+    #[cfg(not(rv_scanner))]
     fn reserved_type(name: &str) -> bool {
         Self::reserved_name(name) || matches!(name, "int" | "i64" | "bool"
             | "f32" | "f64" | "bytes" | "text" | "path" | "image" | "model" | "Space"
@@ -2078,6 +2121,20 @@ impl Parser {
     // An unqualified type T is already rendered as rv_T by both type
     // parsers. Its declaration gives it scope in fields, function signatures
     // and bodies, including local annotations and callback types.
+    #[cfg(rv_scanner)]
+    fn type_parameters(&mut self, owner: Option<&str>) -> Result<TypeParameters> {
+        if !self.at("<") { return Ok(TypeParameters::default()); }
+        self.take()?;
+        let (next, result) = super::scanner::parse_type_parameters(
+            self.words.all.clone(), self.words.pos, owner.unwrap_or_default(),
+            self.freestanding, self.standard.contains("json"),
+        );
+        self.words.pos = next;
+        let (names, bounds) = result?;
+        Ok(TypeParameters { names, bounds })
+    }
+
+    #[cfg(not(rv_scanner))]
     fn type_parameters(&mut self, owner: Option<&str>) -> Result<TypeParameters> {
         let mut parameters = TypeParameters::default();
         if !self.at("<") { return Ok(parameters); }
@@ -2109,14 +2166,6 @@ impl Parser {
         }
         self.expect(">")?;
         Ok(parameters)
-    }
-
-    #[cfg(rv_scanner)]
-    fn type_bounds(&mut self, name: &str) -> Result<String> {
-        let (next, result) = super::scanner::parse_bounds(
-            self.words.all.clone(), self.words.pos, name, self.freestanding);
-        self.words.pos = next;
-        result
     }
 
     #[cfg(not(rv_scanner))]

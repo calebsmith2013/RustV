@@ -436,11 +436,20 @@ class Scope {
         result.args.forEach((arg, i) => this.inferResult(arg, expected.args?.[i]));
     }
     // Resolve annotations against this invocation, never the shared AST.
-    resolve(type) {
-        if (!this.types || !type) return type;
-        if (this.types.has(type.name)) return this.types.get(type.name);
+    resolve(type, holes) {
+        if (!type || (!this.types && !type.partial)) return type;
+        // One hole in an alias argument can appear many times in the
+        // expansion. Share it within this evaluation, never across calls.
+        if (type.partial) {
+            holes ||= new Map();
+            if (type.name === "_") {
+                if (!holes.has(type)) holes.set(type, typeVariable());
+                return holes.get(type);
+            }
+        }
+        if (this.types?.has(type.name)) return this.types.get(type.name);
         if (!type.args.length && !type.result) return type;
-        return {...type, args: type.args.map(arg => this.resolve(arg)), result: this.resolve(type.result)};
+        return {...type, args: type.args.map(arg => this.resolve(arg, holes)), result: this.resolve(type.result, holes)};
     }
     bind(name, value, mutable = false, type) {
         if (name !== "_") this.locals.set(name, {value, mutable, type});

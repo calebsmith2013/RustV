@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+
+type Twice<T> = (T, T);
+type Row<T> = (text, T);
+
+fn keep<T>(T value) -> T { value }
+fn duplicate<T>(T value) -> Twice<T> {
+    let parts: Twice<_> = (value, value);
+    parts
+}
+
+fn main() -> result<unit> {
+    let mut pairs: list<(_, int)> = [("a", 3)];
+    push(pairs, ("b", 5));
+    let mut counts = map<text, _>();
+    let mut used = set<_>();
+    for (key, count) in pairs {
+        put(counts, key, count);
+        set_insert(used, key);
+    }
+    let mut chosen = list<_>();
+    push(chosen, duplicate(3));
+    let other = duplicate("v");
+    let (left, right): (_, text) = other;
+    if left != "v" || right != "v" || chosen[0].0 != 3 { return err("fresh"); }
+    let items = keep::<list<Row<_>>>(pairs);
+    let numbers = seq.map(items, |(_, n)| -> option<_> { some(n) });
+    let total: _ = option_unwrap_or(numbers[0], 0) + option_unwrap_or(numbers[1], 0);
+    if let some(n): option<_> = map_get(counts, "b") {
+        if n != 5 { return err("lookup"); }
+    } else { return err("missing"); }
+    let answer = ok::<(_, int), text>(("sum", total))?;
+    if !set_contains(used, "a") { return err("keys"); }
+    print(f"{answer.0} {answer.1} {other.0}");
+    ok(())
+}
