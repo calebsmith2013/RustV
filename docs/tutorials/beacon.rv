@@ -1,0 +1,12 @@
+fn beam(int tick, int slots) -> int {
+    if slots < 2 { return 0; }
+    tick % slots
+}
+
+fn main() {
+    let mut path = list<text>();
+    for tick in 0..7 {
+        push(path, int_text(beam(tick, 4)));
+    }
+    print(text_join(path, " "));
+}

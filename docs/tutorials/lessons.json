@@ -977,5 +977,133 @@
     "live": true,
     "controls": "Drag the petals, pinch and twist, or use the arrows. Tap the panel or use C for tint, P for petals and Space to spin. R resets.",
     "replay": "docs/tutorials/rose.json"
+  },
+  {
+    "id": "fares",
+    "title": "Price a ferry ticket",
+    "description": "A fare changes at three birthdays. One ticket price can be correct even when the rule gets the other ages wrong.",
+    "path": "docs/tutorials/fares.rv",
+    "output": "3\n",
+    "challenge": "Finish fare. Children under 6 ride free. Ages 6 through 15 and everyone 65 or older pay 3. All other passengers pay 7.",
+    "goal": "0\n",
+    "checks": {
+      "name": "fare",
+      "hint": "Handle the youngest riders first. Check both sides of 16 and 65.",
+      "cases": [
+        {"args": [4], "expected": 0},
+        {"args": [5], "expected": 0},
+        {"args": [6], "expected": 3},
+        {"args": [15], "expected": 3},
+        {"args": [16], "expected": 7},
+        {"args": [64], "expected": 7},
+        {"args": [65], "expected": 3}
+      ]
+    }
+  },
+  {
+    "id": "mail-tag",
+    "title": "Address a postcard",
+    "description": "A label can contain spaces around the name. Use text.trim to clean up both ends while keeping the words inside.",
+    "path": "docs/tutorials/mail-tag.rv",
+    "output": "To   Fern  \n",
+    "challenge": "Return “To ” followed by the trimmed name. Use “To Resident” if there is no name left.",
+    "goal": "To Fern\n",
+    "checks": {
+      "name": "address",
+      "hint": "Bind the trimmed name to a new local. Compare it with \"\" before joining the pieces.",
+      "cases": [
+        {"args": ["Fern"], "expected": "To Fern"},
+        {"args": ["  Fern  "], "expected": "To Fern"},
+        {"args": [" 雪 "], "expected": "To 雪"},
+        {"args": ["Mae Li"], "expected": "To Mae Li"},
+        {"args": ["   "], "expected": "To Resident"},
+        {"args": [""], "expected": "To Resident"}
+      ]
+    }
+  },
+  {
+    "id": "parcels",
+    "title": "Load the mail boat",
+    "description": "Packages arrive in order. The next boat takes the first box that would put this one over its limit and all the boxes behind it.",
+    "path": "docs/tutorials/parcels.rv",
+    "output": "11\n",
+    "challenge": "Return the total weight loaded before the first box that will not fit. A box that reaches the limit exactly fits.",
+    "goal": "7\n",
+    "checks": {
+      "name": "load_weight",
+      "hint": "Stop the loop with break. Check whether the next weight exceeds the remaining space before adding it.",
+      "cases": [
+        {"args": [[2,5,4],8], "expected": 7},
+        {"args": [[3,4],7], "expected": 7},
+        {"args": [[9,1],8], "expected": 0},
+        {"args": [[5,4,1],6], "expected": 5},
+        {"args": [[],8], "expected": 0},
+        {"args": [[2,3,1],10], "expected": 6}
+      ]
+    }
+  },
+  {
+    "id": "stamp-book",
+    "title": "Collect island stamps",
+    "description": "Keep a list in visit order. A set can tell you whether an island is new each time you dock.",
+    "path": "docs/tutorials/stamp-book.rv",
+    "output": "Bay / Dune / Bay\n",
+    "challenge": "Keep each island once, where it first appeared. Return the whole list of stamps, including an empty list if you visited no islands.",
+    "goal": "Bay / Dune\n",
+    "checks": {
+      "name": "stamps",
+      "hint": "Start with set<text>(). The call set_insert(seen, name) returns true only for a new name.",
+      "cases": [
+        {"args": [["Bay","Dune","Bay"]], "expected": ["Bay","Dune"]},
+        {"args": [["Reef","Bay","Reef","Cove"]], "expected": ["Reef","Bay","Cove"]},
+        {"args": [["雪","雪"]], "expected": ["雪"]},
+        {"args": [["Bay","bay"]], "expected": ["Bay","bay"]},
+        {"args": [[]], "expected": []}
+      ]
+    }
+  },
+  {
+    "id": "lights",
+    "title": "Read a string of lights",
+    "description": "A flashing light sends a signal. Each true sample is a lit moment. A false sample ends the current flash.",
+    "path": "docs/tutorials/lights.rv",
+    "output": "3\n",
+    "challenge": "Return the length of the longest uninterrupted flash. An empty signal and a dark signal both have length zero.",
+    "goal": "2\n",
+    "checks": {
+      "name": "longest",
+      "hint": "Track the length of this flash and the best length so far. Reset only the first counter in the dark.",
+      "cases": [
+        {"args": [[true,false,true,true]], "expected": 2},
+        {"args": [[true,true,true,false,true]], "expected": 3},
+        {"args": [[false,true,false]], "expected": 1},
+        {"args": [[true,true,true]], "expected": 3},
+        {"args": [[false,false]], "expected": 0},
+        {"args": [[]], "expected": 0}
+      ]
+    }
+  },
+  {
+    "id": "beacon",
+    "title": "Sweep the lighthouse beam",
+    "description": "A moving light bounces between the end positions. For four positions the light visits 0, 1, 2, 3, 2, 1 and then repeats.",
+    "path": "docs/tutorials/beacon.rv",
+    "output": "0 1 2 3 0 1 2\n",
+    "challenge": "Make beam reverse at each end without pausing. Return 0 for zero or one position. Try a large tick and a short row.",
+    "goal": "0 1 2 3 2 1 0\n",
+    "checks": {
+      "name": "beam",
+      "hint": "One trip out and back takes 2 * (slots - 1) ticks. Use % to find the current part of the trip and reflect the return leg.",
+      "cases": [
+        {"args": [0,4], "expected": 0},
+        {"args": [3,4], "expected": 3},
+        {"args": [4,4], "expected": 2},
+        {"args": [6,4], "expected": 0},
+        {"args": [19,5], "expected": 3},
+        {"args": [1000003,3], "expected": 1},
+        {"args": [42,1], "expected": 0},
+        {"args": [42,0], "expected": 0}
+      ]
+    }
   }
 ]

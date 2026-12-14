@@ -85,6 +85,39 @@ function previewMelody({binary, voice, pattern, bpm, wav = false}) {
     return {rate, samples: wav ? data : new Float32Array(data.buffer)};
 }
 
+// A lesson supplies values, never source code to append to the draft.
+// Give every call its own limits, I/O, SDK handles and Wasm memory. Keep
+// only a bounded preview of the answer and at most one execution trace.
+function checkLesson(program, input, result) {
+    const {name, cases} = input.checks;
+    if (!Array.isArray(cases) || !cases.length || cases.length > 8 || !/^[a-zA-Z_]\w*$/.test(name)) {
+        throw Error("Invalid exercise cases.");
+    }
+    function literal(value) {
+        if (typeof value === "string" || typeof value === "boolean") return value;
+        if (Number.isSafeInteger(value) && value >= 0) return BigInt(value);
+        if (Array.isArray(value)) return value.map(literal);
+        throw Error("Invalid exercise value.");
+    }
+    const fn = program.functions.get(name);
+    const binary = input.binary instanceof WebAssembly.Module ? input.binary : new WebAssembly.Module(input.binary);
+    result.checks = cases.map(({args, expected}, i) => {
+        if (!fn) return {pass: false, error: "Define a function named " + name + "."};
+        const vm = new Runtime(program, {args: [], stdin: ""}, new WebAssembly.Instance(binary).exports);
+        const preview = new ExecutionTrace();
+        if (input.trace && i === input.traceCase) vm.trace = preview;
+        try {
+            const actual = vm.invoke(name, args.map(literal), fn.at);
+            if (vm.game || vm.stderr) return {pass: false, error: vm.stderr.slice(0, 240) || "Expected a value."};
+            return {pass: equal(vm, actual, literal(expected), fn.at), actual: preview.preview(actual)};
+        } catch (error) {
+            return {pass: false, error: failureResult(error).error.slice(0, 240)};
+        } finally {
+            takeTrace(vm, result);
+        }
+    });
+}
+
 // A runner has at most one live game. Starting new source always creates
 // new WebAssembly memory, globals, interpreter handles and game state.
 function createRunner() {
@@ -113,9 +146,10 @@ function createRunner() {
             if (input.checkOnly) return {rust};
             const program = new Parser(module.tokens, input.assets).parse();
             vm = new Runtime(program, input, module.wasm);
-            if (input.trace) vm.trace = new ExecutionTrace();
+            if (input.trace && input.traceCase === undefined) vm.trace = new ExecutionTrace();
             const result = takeTrace(vm, takeOutput(vm, vm.run()));
             if (result.game) game = vm.game;
+            else if (input.checks && !result.status && !result.stderr) checkLesson(program, input, result);
             return {...result, rust};
         } catch (failure) {
             if (input.type !== "melody") game = null;

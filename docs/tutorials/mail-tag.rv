@@ -1,0 +1,9 @@
+use std text;
+
+fn address(text name) -> text {
+    "To " + name
+}
+
+fn main() {
+    print(address("  Fern  "));
+}

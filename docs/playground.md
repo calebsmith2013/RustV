@@ -149,6 +149,25 @@ shows how to change instruments, save a WAV and put the music back in
 your game. Try [Wind Chimes](lantern-music.md#light-the-notes-as-they-play)
 to see the notes you play.
 
+## Practice with function checks
+
+Start with [ferry tickets](index.html#play/fares). Change `fare` so a
+four-year-old rides for free. Choose **Check answers** to see which
+ages still get the wrong price. Each case calls your function with
+fresh input. Printing the right number in `main` will not solve the
+other cases.
+
+Choose **Trace** beside `fare(65)` to inspect that call one step at
+a time. **Show a hint** offers a starting point. Once all cases pass,
+the lesson gets a check mark in this browser. An edit clears the results
+until your next run. The check mark records your earlier success.
+
+Choose **Project with tests** for a ZIP of your current source, files and
+the same calls in a `tests/` folder. Extract it and run
+[`rustv test`](toolchain.md#run-tests-and-benchmarks) from that folder’s
+parent with a development SDK. Try changing a return value and running
+the tests again.
+
 ## Follow the lessons
 
 | Lesson | Practice |
@@ -225,6 +244,12 @@ to see the notes you play.
 | [Hop across the pond in Lily Lights](index.html#play/lily) | Move a frog in an arc and catch fireflies to play a tune. |
 | [Take three photos in Moon Lens](index.html#play/lens) | Pan a telescope and zoom in on a moon. |
 | [Shape Rose Window](index.html#play/rose) | Drag a petal, pinch to zoom and twist to turn. Try pen pressure in the example replay. |
+| [Price a ferry ticket](index.html#play/fares) | Check a price at the boundaries of three age groups. |
+| [Address a postcard](index.html#play/mail-tag) | Preserve Unicode names and handle blank input. |
+| [Load the mail boat](index.html#play/parcels) | Break out of a loop when the next package will not fit. |
+| [Collect island stamps](index.html#play/stamp-book) | Build a list in first-visit order with an ordered set. |
+| [Read a string of lights](index.html#play/lights) | Track the longest run of true values. |
+| [Sweep the lighthouse beam](index.html#play/beacon) | Turn a clock tick into a reflected animation frame. |
 
 ## Save the picture
 

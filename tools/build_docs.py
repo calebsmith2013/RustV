@@ -14,6 +14,7 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
 from docs_api import ROOT, collect, modules
+import lesson_checks
 from docs_guides import GROUPS, check_fields, guides, index_examples, type_links
 from docs_licenses import write_notices
 from docs_read import api_routes, example_output, write_reading_view
@@ -97,6 +98,8 @@ class Manual:
         for lesson in self.lessons:
             path = self.local(ROOT / lesson["path"])
             lesson["source"] = path.read_text()
+            if "checks" in lesson:
+                lesson_checks.prepare(lesson)
             if "assets" in lesson:
                 attached = []
                 for name in lesson["assets"]:
@@ -478,7 +481,7 @@ def main():
         for item in ("index.html", "site.css", "reading.css", "api.css", "api.js", "search.js", "examples.js",
                      "highlight.js", "gallery.css", "gallery.js", "site.js", "editor.js", "live.js", "project.js", "files.js",
                      "sprites.css", "sprites.js", "paint.js", "completion.js", "completion.css", "tune.js", "tune.css",
-                     "trace.css", "trace.js", "tiles.js", "maps.js",
+                     "trace.css", "trace.js", "tiles.js", "maps.js", "challenges.css", "challenges.js",
                      "melody.css", "melody.js", "compose.js"):
             shutil.copy2(DOCS / item, output / item)
         shutil.copytree(DOCS / "assets", output / "assets")

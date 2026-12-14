@@ -43,6 +43,22 @@ Run `node tests/tiles.cjs` and, after `make docs`, `node tests/tiles_browser.cjs
 are available. `tools/docs_read.py` points those links at the interactive
 manual, including offline.
 
+## Function exercises
+
+Add a `checks` block in `docs/tutorials/lessons.json` for a non-live
+lesson with a named function. Keep the visible cases, hint and function
+name together. `tools/lesson_checks.py` validates the literals and prepares
+the calls and the `rustv test` source for both ZIP downloads. Reuse these
+cases in `tools/docs_read.py`, `docs/challenges.js` and `playground/worker.js`.
+The worker runs the parsed function in a fresh runtime for each case.
+Compare typed return values. The sample output from `main` is separate.
+Trace the chosen case using the ordinary history limits.
+
+Keep working answers in `tests/lesson_solutions.rv`. After `make docs`,
+run `node tests/lesson_checks.cjs`, `python3 tests/lesson_checks.py`
+and `node tests/challenges_browser.cjs`. Check that the starter fails,
+the solution passes and the downloaded tests still work after editing.
+
 ## Native language server
 
 The native driver starts the stdio server with `rustv lsp`. See [editor support](../docs/toolchain.md#editor-support) for configuration.

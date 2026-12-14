@@ -119,6 +119,11 @@ async function checkProjects() {
     const folder = path.join(build, "site/read/programs");
     const downloads = fs.readdirSync(folder).filter(name => name.endsWith(".zip"));
     const projects = [...manual.lessons, ...manual.guideExamples];
+    for (const {id, source, files = [], checks} of manual.lessons) {
+        if (!checks) continue;
+        const test = ["tests/" + checks.name + ".rv", checks.tests].map(text => Buffer.from(text).toString("base64"));
+        projects.push({id: id + "-tests", source, files: [...files, test]});
+    }
     for (const [module, guide] of Object.entries(manual.apiGuides)) {
         for (const topic of guide.topics) {
             if (topic.assets || topic.files) projects.push({id: "api-" + module + "-" + topic.id, source: topic.source,

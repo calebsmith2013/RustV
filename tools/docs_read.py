@@ -277,6 +277,10 @@ def write_programs(root, manual):
     for item in manual["lessons"]:
         assets[item["id"]] = item.get("files", [])
         save(item["id"], item["source"], assets[item["id"]])
+        if checks := item.get("checks"):
+            test = [base64.b64encode(part.encode()).decode("ascii")
+                    for part in (f'tests/{checks["name"]}.rv', checks["tests"])]
+            save(item["id"] + "-tests", item["source"], [*assets[item["id"]], test])
         if "exampleReplay" in item:
             (folder / (item["id"] + ".json")).write_text(item["exampleReplay"])
     for item in manual["guideExamples"]:
@@ -350,6 +354,16 @@ def lesson(item, downloads):
         if item.get(key):
             body.append(f"<h2>{title}</h2>" + code(item[key]))
     body.append('<h2>Exercise</h2><p>' + escape(item["challenge"]) + '</p>')
+    if checks := item.get("checks"):
+        body.append('<table><thead><tr><th>Call</th><th>Expected return</th></tr></thead><tbody>')
+        for case in checks["cases"]:
+            body.append(f'<tr><td><code>{escape(case["call"])}</code></td>'
+                        f'<td><code>{escape(case["answer"])}</code></td></tr>')
+        body.append('</tbody></table><details><summary>Show a hint</summary>'
+                    f'<p>{escape(checks["hint"])}</p></details>')
+        name = downloads[item["id"] + "-tests"]
+        body.append(f'<p><a href="../programs/{name}" download>Download project with tests (.zip)</a>. '
+                    'Extract it, then run <code>rustv test</code> with a development SDK.</p>')
     if item.get("goal"):
         body.append('<details><summary>Target output</summary>' + code(item["goal"]) + "</details>")
     return "".join(body)

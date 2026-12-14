@@ -1,0 +1,27 @@
+/* Function challenges share the playground's source, runner and debugger. */
+.exercise:has(#lesson-checks){align-items:start}
+.exercise:has(#lesson-checks)>div{flex:1;min-width:0;width:100%}
+.exercise:has(#lesson-checks)>a{flex:none}
+#lesson-checks .check-tools{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+#lesson-checks .button{font-size:14px;padding:8px 13px;min-height:40px}
+#lesson-checks summary{font-size:14px;color:var(--blue);font-weight:600;cursor:pointer}
+#lesson-checks details[open] summary{margin-bottom:6px}
+#lesson-checks ol{list-style:none;margin:14px 0;padding:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--raised)}
+#lesson-checks li{display:grid;grid-template-columns:1.6fr 1fr 1fr auto;align-items:center;gap:12px;padding:8px 14px;font-size:14px;overflow-wrap:anywhere}
+#lesson-checks li+li{border-top:1px solid var(--line)}
+#lesson-checks li>*{min-width:0}
+#lesson-checks li>code{background:transparent;color:var(--ink);padding:0;white-space:pre-wrap}
+#lesson-checks li button{color:var(--blue);font-weight:700;border-radius:6px;min-height:36px;padding:4px 9px}
+#lesson-checks li button:hover{background:var(--subtle)}
+#lesson-checks .case-result,#lesson-checks .check-note{color:var(--muted);font-size:13px}
+#lesson-checks .case-result{white-space:pre-wrap}
+#lesson-checks [data-pass=true] .case-result{color:var(--teal);font-weight:600}
+#lesson-checks [data-pass=false] .case-result{color:var(--red)}
+@media(max-width:920px){
+    .exercise:has(#lesson-checks){flex-direction:column;gap:14px}
+}
+@media(max-width:650px){
+    #lesson-checks li{grid-template-columns:minmax(0,1fr) auto;gap:3px 8px;padding:10px 12px}
+    #lesson-checks li button{grid-column:2;grid-row:1/4;background:var(--subtle)}
+    #lesson-checks .button{font-size:13px;padding:7px 10px}
+}

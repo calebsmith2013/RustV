@@ -1,0 +1,11 @@
+fn stamps(list<text> visits) -> list<text> {
+    let mut book = list<text>();
+    for name in visits {
+        push(book, name);
+    }
+    book
+}
+
+fn main() {
+    print(text_join(stamps(["Bay", "Dune", "Bay"]), " / "));
+}

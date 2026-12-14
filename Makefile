@@ -231,6 +231,8 @@ check-docs: docs compiler
 	node tests/generic_bounds.cjs
 	node tests/pattern_captures.cjs
 	node tests/trace.cjs
+	node tests/lesson_checks.cjs
+	python3 tests/lesson_checks.py
 	python3 tests/playground_export.py
 	python3 tests/docs.py
 	node tests/lantern_raster.cjs

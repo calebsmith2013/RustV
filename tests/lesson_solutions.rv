@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Substitute these functions into the starters to verify every goal.
+use std text;
+
+fn fare(int age) -> int {
+    if age < 6 { return 0; }
+    if age < 16 || age >= 65 { 3 } else { 7 }
+}
+
+fn address(text name) -> text {
+    let clean = text.trim(name);
+    if clean == "" { "To Resident" } else { "To " + clean }
+}
+
+fn load_weight(list<int> boxes, int limit) -> int {
+    let mut total = 0;
+    for weight in boxes {
+        if weight > limit - total { break; }
+        total += weight;
+    }
+    total
+}
+
+fn stamps(list<text> visits) -> list<text> {
+    let mut seen = set<text>();
+    let mut book = list<text>();
+    for name in visits {
+        if set_insert(seen, name) { push(book, name); }
+    }
+    book
+}
+
+fn longest(list<bool> signal) -> int {
+    let mut count = 0;
+    let mut best = 0;
+    for lit in signal {
+        if lit {
+            count += 1;
+            if count > best { best = count; }
+        } else { count = 0; }
+    }
+    best
+}
+
+fn beam(int tick, int slots) -> int {
+    if slots < 2 { return 0; }
+    let period = 2 * (slots - 1);
+    let step = tick % period;
+    if step < slots { step } else { period - step }
+}

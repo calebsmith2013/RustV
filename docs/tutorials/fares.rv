@@ -1,0 +1,7 @@
+fn fare(int age) -> int {
+    if age < 16 { 3 } else { 7 }
+}
+
+fn main() {
+    print(int_text(fare(4)));
+}

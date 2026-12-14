@@ -166,6 +166,12 @@ The comparison harness uses Node.js 20 or later. With Playwright, Chromium and F
 Run `node tests/sprites_browser.cjs` to check painting, undo, source edits, PNG downloads and touch layouts with Chromium and Firefox.
 Run `node tests/tiles_browser.cjs` to paint and flood fill a map, check transparent PNGs and run the edited program offline.
 
+For [function exercises](playground.md#practice-with-function-checks),
+run `node tests/lesson_checks.cjs` in the worker and
+`python3 tests/lesson_checks.py` on extracted projects. Run
+`node tests/challenges_browser.cjs` to test hints, tracing, saved progress
+and project downloads in Chromium and Firefox.
+
 Run `node tests/trace.cjs` to verify the history and profile. With Playwright, run `node tests/trace_browser.cjs` to exercise source navigation, live frame stepping, errors and phone layouts.
 
 Run `node tests/creative_browser.cjs` to open each gallery tool, repaint the

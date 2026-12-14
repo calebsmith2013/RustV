@@ -1,0 +1,11 @@
+fn load_weight(list<int> boxes, int limit) -> int {
+    let mut total = 0;
+    for weight in boxes {
+        total += weight;
+    }
+    total
+}
+
+fn main() {
+    print(int_text(load_weight([2, 5, 4], 8)));
+}

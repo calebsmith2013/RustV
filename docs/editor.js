@@ -220,7 +220,8 @@ function playground(id, shared, openTool) {
         '<label for="stdin">Standard input</label><textarea id="stdin" placeholder="Optional input lines" rows="3" spellcheck="false"></textarea></div></details></div></div>' +
         (example?.intro || example?.after ? '<article class="example-notes"><h2>About this example</h2>' +
             (example.intro || "") + (example.after || "") + '</article>' : '') +
-        (example ? '' : '<div class="exercise"><div><h2>Try it yourself</h2><p>' + html(lesson.challenge) + '</p><p id="feedback" role="status"></p></div>' +
+        (example ? '' : '<div class="exercise"><div><h2>Try it yourself</h2><p>' + html(lesson.challenge) +
+        '</p><p id="feedback" role="status"></p>' + challengePanel(lesson.checks) + '</div>' +
         (next ? '<a class="button outline" href="#play/' + next.id + '">Next lesson' + icon("arrow") + '</a>' :
             '<a class="button outline" href="#guide/lantern">Open the Lantern guide' + icon("arrow") + '</a>') +
         '</div>') +
@@ -290,6 +291,10 @@ function playground(id, shared, openTool) {
             message("Project opened", "");
         }, showSource);
     const read = () => ({source: entrySource, args: command.value, stdin: stdin.value, assets: attachments.read()});
+    const challenge = challengeControls(lesson, traceCase => {
+        stop();
+        executeProgram(true, {trace: traceCase !== undefined, traceCase});
+    }, read);
     // Undo returns to the edited file and selection, even after importing
     // another project. Do not send editor positions to the runner or ZIP.
     const snapshot = () => ({...read(), file: activeFile, selection: [editor.selectionStart, editor.selectionEnd],
@@ -479,12 +484,14 @@ function playground(id, shared, openTool) {
     }
     function evaluateGoal(result) {
         if (example) return;
-        if (result.status === 0 && !result.stderr && result.stdout === lesson.goal) {
-            feedback.textContent = "Expected output matched. Exercise complete.";
+        const solved = challenge ? challenge.report(result.checks) :
+            result.status === 0 && !result.stderr && result.stdout === lesson.goal;
+        if (solved) {
+            if (!challenge) feedback.textContent = "Expected output matched. Exercise complete.";
             feedback.className = "success";
             stored.put("solved." + id, "1");
             progress();
-        } else if (!result.game && !result.error && !result.status && result.stdout !== lesson.output) {
+        } else if (!challenge && !result.game && !result.error && !result.status && result.stdout !== lesson.output) {
             feedback.textContent = "The exercise expects " + JSON.stringify(lesson.goal.trimEnd()) + ".";
             feedback.className = "";
         }
@@ -502,6 +509,7 @@ function playground(id, shared, openTool) {
             if (result.trace?.steps.length) {
                 view("trace");
                 inspection.update(result);
+                if (job.traceCase !== undefined) $("#trace").scrollIntoView({block: "center"});
             }
             return;
         }
@@ -613,9 +621,10 @@ function playground(id, shared, openTool) {
     async function executeProgram(focus = false, options = {}) {
         if (running) { stop("Run stopped"); return; }
         clearExports();
+        challenge?.clear();
         if (options.trace) inspection.loading();
         const start = performance.now();
-        const job = running = {start, focus, collecting: options.trace};
+        const job = running = {start, focus, collecting: options.trace, traceCase: options.traceCase};
         try {
             const args = parseArgs(command.value);
             run.innerHTML = icon("stop") + "Stop";
@@ -623,7 +632,7 @@ function playground(id, shared, openTool) {
             const binary = await prepareCompiler();
             if (job !== running) return;
             job.binary = binary;
-            job.cancel = runner({...read(), args, ...options}, binary,
+            job.cancel = runner({...read(), args, checks: lesson.checks, ...options}, binary,
                 result => receive(job, result));
         } catch (error) {
             if (running === job) finish({error: error.message});
@@ -642,6 +651,7 @@ function playground(id, shared, openTool) {
         if (running) stop();
         log.querySelector("#apply-fix")?.remove();
         clearExports();
+        challenge?.clear();
         if (feedback) feedback.textContent = "";
         undoReset = null;
         $("#reset span").textContent = "Reset";
@@ -731,6 +741,7 @@ function playground(id, shared, openTool) {
         stop();
         const previous = snapshot(), restoring = !!undoReset;
         clearExports();
+        challenge?.clear();
         load(undoReset || initial);
         undoReset = restoring ? null : previous;
         $("#reset span").textContent = restoring ? "Reset" : "Undo";

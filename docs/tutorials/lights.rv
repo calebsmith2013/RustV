@@ -1,0 +1,11 @@
+fn longest(list<bool> signal) -> int {
+    let mut count = 0;
+    for lit in signal {
+        if lit { count += 1; }
+    }
+    count
+}
+
+fn main() {
+    print(int_text(longest([true, false, true, true])));
+}

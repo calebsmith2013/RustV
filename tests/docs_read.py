@@ -193,6 +193,13 @@ with zipfile.ZipFile(build / "rustv-docs.zip") as archive:
         prefix = [lesson["starterCommands"]] if "gallery" in lesson else []
         assert doc.code[:len(prefix) + 1] == [*prefix, lesson["source"]], lesson["id"]
         check_download(doc, lesson["id"], lesson["source"], attachments[lesson["id"]], "../")
+        if checks := lesson.get("checks"):
+            project_name = f'programs/{lesson["id"]}-tests.zip'
+            assert "../" + project_name in doc.links
+            with zipfile.ZipFile(BytesIO(archive.read("read/" + project_name))) as project:
+                assert project.testzip() is None
+                assert project.read("main.rv").decode() == lesson["source"]
+                assert project.read(f'tests/{checks["name"]}.rv').decode() == checks["tests"]
         if "gallery" in lesson:
             frame = "compiled/scenes/" + lesson["id"] + ".png"
             assert archive.read(frame).startswith(b"\x89PNG\r\n\x1a\n")
