@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,6 +80,31 @@ def check_profile(driver, packs, work, env):
             assert output.read_bytes() == b"sentinel"
 
 
+def check_file_metadata(program, work):
+    """Check the fields visible to RustV on both fresh and extended kits."""
+    with tempfile.TemporaryDirectory(dir=work) as directory:
+        folder = Path(directory)
+
+        def inspect(name):
+            return subprocess.check_output([program, name], cwd=folder, text=True, timeout=15).splitlines()
+
+        sample = folder / "sample file"
+        sample.write_bytes(b"RustV\0")
+        os.utime(sample, (946684800, 946684800))
+        fields = inspect(sample.name)
+        assert fields[:3] == ["file", "6", "2000-01-01T00:00:00+00:00"], fields
+        assert len(fields) == 4 and fields[3].isdigit(), fields
+        future = int(time.time()) + 86400
+        os.utime(sample, (future, future))
+        assert inspect(sample.name)[3] == "-"
+        sample.unlink()
+        assert inspect(sample.name) == ["missing"]
+        if os.name == "posix":
+            link = folder / "dangling"
+            link.symlink_to(sample.name)
+            assert inspect(link.name)[:2] == ["symlink", str(link.lstat().st_size)]
+
+
 def check_pack(sdk, pack, driver, work):
     lines = (pack / "sdk.version").read_text(encoding="utf-8").splitlines()
     assert "portable" in lines
@@ -102,13 +128,17 @@ def check_pack(sdk, pack, driver, work):
             subprocess.run([driver, "web", "--playground", project, "-o", html],
                            cwd=work, check=True, timeout=120)
             assert html.is_file() and html.stat().st_size > 100_000
-    for package in ("clock_metrics", "host_metrics", "volume_metrics", "pressure_metrics", "windows_metrics", "gzip"):
+    for package in ("clock_metrics", "file_metadata", "host_metrics", "volume_metrics",
+                    "pressure_metrics", "windows_metrics", "gzip"):
         if not (pack / f"packages/lib{package}.rlib").exists():
             continue
         subprocess.run([driver, "build", *select, "--sdk-only", ROOT / f"tests/{package}.rv",
                         "-o", program], cwd=work, check=True, timeout=120)
         check_target(program, target)
         if host == target:
+            if package == "file_metadata":
+                check_file_metadata(program, work)
+                continue
             # The Windows probe requests seven nonempty group selections.
             timeout = 35 if package == "windows_metrics" else 15
             subprocess.run([program], cwd=work, check=True, timeout=timeout)

@@ -19,6 +19,8 @@ query errors and usage errors.
   `stdout_terminal` and `stderr` support command-line input and output.
   A unit main exits successfully. An integer main returns status 0–255,
   with an out-of-range value mapped to failure.
+* [File metadata](api/file_metadata.md) reports the type, size, modification
+  time and age of a supplied path without following a final symbolic link.
 * [Linux clock synchronization](api/clock_metrics.md) reports the kernel
   state and flags without changing the system time.
 * [Local volumes](api/volume_metrics.md) provides native roots for separate

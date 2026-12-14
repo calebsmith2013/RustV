@@ -1,0 +1,19 @@
+[package]
+name = "file_metadata"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[package.metadata.rustv]
+portable = true
+release = true
+guide = "System integration"
+precompiled-deps = true
+compatible-sdk-versions = ["0.0.2"]
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+rustv_std = { path = "../.." }
+chrono = { version = "0.4", default-features = false, features = ["std"] }

@@ -710,6 +710,12 @@ and `bool filtered`. A filtered result omits at least one table entry.
 Pass `path root` directly to a space query. Display `option<text> filesystem`
 when the platform supplies it. A path need not be valid UTF-8.
 
+### `file_metadata.Entry`
+
+A [file entry](api/file_metadata.md) has `text kind`, `int size`,
+`option<text> modified_at` and `option<int> age_seconds`. A final symlink
+reports its own metadata. The age is absent for future timestamps.
+
 ### `clock_metrics.Discipline`
 
 A [Linux clock observation](api/clock_metrics.md) has `int state`,

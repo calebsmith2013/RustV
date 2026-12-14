@@ -68,6 +68,7 @@
 - [Find local volume roots](docs/api/volume_metrics.md) on Linux, macOS and Windows with `volume_metrics.local()`. Use the precompiled SDK package to see which roots to check, then request capacity with a timeout for each path.
 - [Read Linux pressure and group limits](docs/api/pressure_metrics.md) using the precompiled `pressure_metrics` package. Choose the current process's cgroup v2 or request individual system pressure files. Other platforms return absent readings.
 - [Read Windows performance counters](docs/api/windows_metrics.md) with the precompiled `windows_metrics` package. Sample local CPU, memory and disk counters together and keep partial readings when an individual counter is unavailable.
+- [Inspect one local file entry](docs/api/file_metadata.md) on a worker, including a final symlink. The `inspect.rv` example reports a missing path separately from an I/O error and prints size, type, modification time and age when available. The portable `file_metadata` package also installs offline into compatible 0.0.2 kits.
 - [Read Linux clock synchronization](docs/api/clock_metrics.md) with the precompiled `clock_metrics` package. Keep reported clock faults separate from unavailable observations.
 - [Add Linux pressure and clock readings offline](docs/portable-sdk.md#extend-an-installed-sdk-offline) to a compatible portable kit, including 0.0.2. The extension builds just the selected bindings with the kit's existing libraries.
 

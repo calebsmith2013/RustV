@@ -1128,6 +1128,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "file_metadata"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rustv_std",
+]
+
+[[package]]
 name = "filetime"
 version = "0.2.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"

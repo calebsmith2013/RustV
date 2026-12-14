@@ -331,6 +331,11 @@ ports, bracketed IPv6 URL hosts and zone identifiers are rejected.
 
 `fs.file_stamp(path)` returns a comparable regular-file metadata snapshot with a `size` field. On Unix it includes the device, inode, and nanosecond modification and change times. It rejects a symbolic link in the final component. `fs.read_stamped(path, stamp, limit)` bounds the read, checks the opened file against the supplied snapshot, and rechecks the directory entry after reading. `fs.remove_stamped(path, stamp)` checks the regular file against the same snapshot immediately before removal and syncs the parent directory on Unix. These checks detect changes between operations. Writers still need coordination to exclude concurrent changes. `fs.entry_exists(path)` counts a dangling final symlink as present and propagates inspection errors.
 
+For a read-only observation of any entry, including a final symlink, use
+[the file_metadata package](api/file_metadata.md). It reports the kind,
+byte count, modification time and age and distinguishes absence from an
+I/O error. Use a stamp for subsequent checks on a regular file.
+
 Large files can be inspected without loading their entire contents into a byte buffer.
 Obtain a stamp with `fs.file_stamp(path)?` and check `stamp.size` against any
 application limit before starting a scan. Each call checks the opened regular
