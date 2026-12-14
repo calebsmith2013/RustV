@@ -1,0 +1,33 @@
+use std json;
+
+json sparse struct Level(text name, int coins, option<text> hint);
+json struct Land(list<Level> levels, map<int, text> names, set<int> badges, bytes icon, i64 delta);
+json struct Packet<T>(T value);
+fn read(text raw) -> result<Land> {
+    if raw == "" { return err("no levels"); }
+    return json.decode(raw);
+}
+fn count(Level place) -> int { place.coins }
+fn main() -> result<unit> {
+    let raw = "{\"levels\":[{\"name\":\"Orchard\",\"coins\":18446744073709551615,\"extra\":false}],\"names\":{\"12\":\"B\",\"2\":\"A\"},\"badges\":[8,3,8],\"icon\":[0,255],\"delta\":-9223372036854775808}";
+    let land = read(raw)?;
+    let second: Land = json.from_value(json.parse(raw)?)?;
+    let normalized = json.encode_record(land)?;
+    if normalized != json.encode_record(second)? { return err("mismatch"); }
+    print(normalized);
+    let copy: Packet<Level> = json.decode("{\"value\":{\"name\":\"Grove\",\"coins\":7,\"hint\":null}}")?;
+    let count_again = count(json.decode(json.encode_record(copy.value)?)?);
+    print(f"{copy.value.name} {count_again}");
+    let pairs: map<int,text> = json.decode("[[12,\"B\"],[2,\"A\"]]")?;
+    if pairs != land.names { return err("pair map"); }
+    let duplicate: result<map<int,text>> = json.decode("[[1,\"B\"],[1,\"A\"]]");
+    if let ok(_) = duplicate { return err("duplicate map"); }
+    for bad in ["{","{}","null","{\"name\":\"A\",\"coins\":-1}","{\"coins\":3,\"coins\":2,\"name\":\"A\"}",
+                "{\"coins\":18446744073709551616,\"name\":\"A\"}","{\"coins\":1.0,\"name\":\"A\"}"] {
+        let rejected: result<Level> = json.decode(bad);
+        if let ok(_) = rejected { return err(f"accepted {bad}"); }
+    }
+    let missing: result<Land> = json.from_value(json.parse("{\"levels\":[{}]}")?);
+    if let ok(_) = missing { return err("missing nested fields"); }
+    return ok(());
+}

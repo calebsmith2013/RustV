@@ -78,20 +78,20 @@ function standard(vm) {
         }
         return {name, args: []};
     }
-    function def(names, signature, fn, fields) {
+    function def(names, signature, fn, fields, contextual = false) {
         const types = signature ? signature.split(" ").map(parameter) : [];
         const frameOp = types[0]?.name === "lantern.Frame";
         const slot = /^fn([012])$/.exec(types.at(-1)?.name);
         const callback = slot ? Number(slot[1]) : undefined;
         if (slot) types[types.length - 1] = parameter("*");
         for (const name of names.split(" ")) {
-            const call = (args, at) => {
+            const call = (args, at, expected) => {
                 if (args.length !== types.length) throw new Diagnostic(at, name + " expects " + types.length + " arguments");
                 types.forEach((type, i) => {
                     if (type.args.length) typeCheck(vm, args[i], type, at);
                     else if (type.name !== "*") requireType(args[i], type.name, at);
                 });
-                const value = fn(...args, at);
+                const value = contextual ? fn(...args, at, expected) : fn(...args, at);
                 // Drawing operations on a Frame return unit or result<unit>.
                 // Keep the last successful target visible when a program
                 // inspects a different frame or allocates a scratch canvas.

@@ -304,6 +304,14 @@ function sdkBindings(vm, def) {
     fallible("toml.remove", "toml.Document toml.Query", doc);
     fallible("toml.set_json", "toml.Document toml.Query json.Value", doc);
     fallible("toml.set_text", "toml.Document toml.Query text", doc);
+    for (const [name, input] of [["json.decode", "text"], ["json.from_value", "json.Value"]]) {
+        def(name, input, (item, at, expected) => {
+            const type = expected?.name === "result" && expected.args[0];
+            if (!type?.name) throw new Diagnostic(at, "give " + name + " a type, for example let level: Level = " + name + "(data)?;");
+            const parsed = invoke(name, [item], at);
+            return "Err" in parsed ? err(parsed.Err) : decodeJson(vm, parsed.Ok, type, invoke, at);
+        }, undefined, true);
+    }
     fallible("json.parse toml.parse", "text", json);
     fallible("json.parse_bytes", "bytes", json);
     bind("json.encode json.is_null", "json.Value");

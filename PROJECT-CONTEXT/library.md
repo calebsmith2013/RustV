@@ -179,6 +179,10 @@ crate, so this package requires a new kit.
 
 The playground parses a bundled library with its own prefix in `playground/worker.js`. Type annotations keep this prefix when a generic record crosses into an application. The same-named records in `tests/collections.rv` exercise the distinction.
 
+## Typed JSON
+
+Native and compiled web builds share [json.rs](../stdlib/modules/json.rs) and the map visitor. The web runtime also exports Serde for derives. In the playground, [json_input.rs](../playground/json_input.rs) keeps integer spellings and duplicate keys across the JavaScript bridge. The interpreter passes the expected type from annotated bindings, function returns, arguments and branches to [json.js](../playground/json.js). An untyped decode needs a concrete destination. Run `node tests/typed_json.cjs build/lantern-local` after rebuilding the manual and engine SDK. The plain command checks the playground alone.
+
 ## Saves and desktop integration
 
 `stdlib/modules/storage.rs` serializes named text values. On native systems a per-namespace lock covers reading, comparing a score and atomically publishing the result. Use an absolute `RUSTV_STORAGE_DIR` in tests. Frame captures, recordings, replays and the editor have temporary storage. A standalone page reads just its own snapshot and publishes changes after successful frames. The worker and compiled game share the same validator. Avoid silently replacing damaged data or a newer save from another tab.

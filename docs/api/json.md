@@ -159,9 +159,9 @@ Serialize a record directly as indented JSON, preserving field order. For sorted
 
 ## Decode a known shape
 
-Annotate the receiving binding to specify the target type. Parse directly when starting with text. When the data is already a JSON value, decode from it directly.
+Annotate the receiving binding to specify the target type. Parse directly when starting with text. When the data is already a JSON value, decode from it directly. A missing optional field becomes `none()`. Required fields must be present. In the playground, a bad field reports the path through the record or list.
 
-```rustv
+```rustv playground
 use std json;
 
 json struct Place(text name, int visitors);
@@ -174,6 +174,11 @@ fn main() -> result<unit> {
     print(int_text(second.visitors));
     return ok(());
 }
+```
+
+```text
+Lake
+12
 ```
 
 ### `json.decode`

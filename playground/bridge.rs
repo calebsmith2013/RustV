@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Typed in-memory calls from the playground worker. Object IDs are local to
 //! one program. They never refer to paths, files, sockets or OS resources.
+#[path = "json_input.rs"]
+mod json_input;
 use crate::identifiers as uuid;
 use crate::{cli, color, hash, qr, raster, seeded, settings, Image, RvList};
 use base64::Engine;
@@ -1081,6 +1083,15 @@ fn data(op: &str, v: &Value) -> Reply {
         };
     }
     match op {
+        "json.decode" => serde_json::from_str::<json_input::Input>(string(a)?)
+            .map(|input| input.0)
+            .map_err(|e| e.to_string()),
+        "json.from_value" => {
+            use serde::Deserialize;
+            json_input::Input::deserialize(&*value!())
+                .map(|input| input.0)
+                .map_err(|e| e.to_string())
+        }
         "json.parse" => save(Object::Json(Arc::new(
             serde_json::from_str(string(a)?).map_err(|e| e.to_string())?,
         ))),

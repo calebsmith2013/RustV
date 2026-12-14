@@ -384,6 +384,7 @@ function sliceOf(value, start, end, inclusive) {
 class Scope {
     constructor(parent, generics, args) {
         this.parent = parent;
+        this.returnType = parent?.returnType;
         this.locals = new Map();
         this.types = generics?.length
             ? new Map(generics.map(({name, bound}, i) => [name, args?.[i] || typeVariable(bound)]))

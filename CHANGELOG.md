@@ -4,6 +4,8 @@
 
 ### Added
 
+- Load typed levels and records with [json.decode and json.from_value](docs/api/json.md#decode-a-known-shape) in the playground and compiled Lantern games. Keep 64-bit IDs, ordered maps, sets, nested records and missing optional fields when sharing data with desktop programs. Compressed file snapshots still need the full native SDK.
+
 ## [0.0.3](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.3) — 2026-12-14
 
 ### Added

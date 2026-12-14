@@ -164,7 +164,7 @@ class Runtime {
         if (!record.fields.has(name)) throw this.unknown("field", name, at, record.fields.keys());
         return record.fields.get(name);
     }
-    invoke(name, args, at, named) {
+    invoke(name, args, at, named, expected) {
         this.tick(at);
         // A call into bundled RustV code has its own declarations and imports.
         // Keep the same budget, WebAssembly handles and live input snapshot.
@@ -174,7 +174,7 @@ class Runtime {
             const saved = this.program;
             this.program = helper.library;
             try {
-                return this.invoke(helper.local, args, at, named);
+                return this.invoke(helper.local, args, at, named, expected);
             } finally {
                 this.program = saved;
             }
@@ -265,7 +265,7 @@ class Runtime {
                 return named.get(field);
             });
         }
-        const result = operation(args, at);
+        const result = operation(args, at, expected);
         return result === none ? this.emptyOption(at) : this.track(result, at);
     }
     // A skipped callback must never run to discover its output type. Use only
@@ -525,7 +525,7 @@ class Runtime {
         const index = target.value instanceof OrderedMap ? 1 : 0;
         return this.emptyOption(at, this.argumentType(target.value, index));
     }
-    evaluate(scope, node, returning = false) {
+    evaluate(scope, node, returning = false, expected) {
         const {kind: op, at} = node;
         this.tick(at);
         const read = expr => this.evaluate(scope, expr);
@@ -655,7 +655,11 @@ class Runtime {
                     this.program.functions.get(node.name)?.params;
                 const args = node.args.map((arg, i) => {
                     const type = params?.[i]?.type;
-                    if (type?.name !== "fn") return read(arg);
+                    if (type?.name !== "fn") {
+                        const field = this.program.records.get(node.name)?.[i]?.type;
+                        const inner = (node.name === "ok" || node.name === "some") && expected?.args[0];
+                        return this.evaluate(scope, arg, false, type || field || inner || undefined);
+                    }
                     const callback = this.callback(arg, type.args.length, scope);
                     if (!helper) return callback;
                     // The caller's imports, records and functions are visible
@@ -668,7 +672,7 @@ class Runtime {
                         finally { this.program = library; }
                     };
                 });
-                return this.invoke(node.name, args, at, named);
+                return this.invoke(node.name, args, at, named, expected);
             }
             case "unary": {
                 const value = read(node.expr);
@@ -688,13 +692,14 @@ class Runtime {
             }
             case "choose": {
                 const inner = this.test(scope, node.condition);
-                return inner ? this.evaluate(inner, node.yes, returning) :
-                    node.no ? this.evaluate(scope, node.no, returning) : null;
+                return inner ? this.evaluate(inner, node.yes, returning, expected) :
+                    node.no ? this.evaluate(scope, node.no, returning, expected) : null;
             }
-            case "block": return this.block(node.body, new Scope(scope), null, returning);
-            case "match": return this.match(scope, node, returning);
+            case "block": return this.block(node.body, new Scope(scope), null, returning, expected);
+            case "match": return this.match(scope, node, returning, expected);
             case "try": {
-                const value = read(node.expr);
+                const value = this.evaluate(scope, node.expr, false,
+                    expected && {name: "result", args: [expected]});
                 if (!["result", "option"].includes(kind(value))) throw new Diagnostic(at, "? expects an option or result");
                 // The enclosing function supplies its own success type.
                 if (value.tag === "err") throw new ReturnValue(err(value.items[0]));
@@ -704,14 +709,14 @@ class Runtime {
             default: throw new Diagnostic(at, "unsupported expression");
         }
     }
-    match(scope, node, returning) {
+    match(scope, node, returning, expected) {
         const value = this.evaluate(scope, node.expr);
         for (const {alternatives, guard, body} of node.arms) {
             for (const pattern of alternatives) {
                 const inner = new Scope(scope);
                 if (!bindPattern(this, inner, pattern, value)) continue;
                 if (guard && !requireType(this.evaluate(inner, guard), "bool", guard.at)) continue;
-                return this.evaluate(inner, body, returning);
+                return this.evaluate(inner, body, returning, expected);
             }
         }
         throw new Diagnostic(node.at, "no match arm for " + kind(value));
@@ -786,14 +791,16 @@ class Runtime {
         }
         return true;
     }
-    block(body, scope, callable = null, returning = callable !== null) {
+    block(body, scope, callable = null, returning = callable !== null, expected) {
+        if (callable) scope.returnType = scope.resolve(callable.result);
         const read = expr => this.evaluate(scope, expr);
         for (const node of body) {
             this.tick(node.at);
             this.trace?.record(this, node.at, scope, node.kind);
             switch (node.kind) {
                 case "let": {
-                    const value = read(node.expr);
+                    const hint = scope.resolve(node.type);
+                    const value = this.evaluate(scope, node.expr, false, hint);
                     if (node.pattern) {
                         if (!bindPattern(this, scope, node.pattern, value)) {
                             if (!node.other) throw new Diagnostic(node.at, "record pattern did not match");
@@ -801,7 +808,7 @@ class Runtime {
                             throw new Diagnostic(node.at, "let-else must exit on failure");
                         }
                     } else {
-                        const type = scope.resolve(node.type || (node.expr.kind === "empty" ? node.expr.type : undefined))
+                        const type = hint || (node.expr.kind === "empty" && scope.resolve(node.expr.type))
                             || (node.mutable && value?.schema ? typeVariable() : undefined);
                         if (type) typeCheck(this, value, type, node.at);
                         scope.bind(node.name, value, node.mutable, type);
@@ -812,7 +819,8 @@ class Runtime {
                 case "return": {
                     // The host continues a game after main returns. Propagate
                     // that position through if and match, never to operands.
-                    const value = node.expr ? this.evaluate(scope, node.expr, returning || node.kind === "return") : null;
+                    const value = node.expr ? this.evaluate(scope, node.expr, returning || node.kind === "return",
+                        callable || node.kind === "return" ? scope.returnType : expected) : null;
                     // Only nested blocks must unwind across other statements.
                     if (node.kind === "tail" || callable) return value;
                     throw new ReturnValue(value);

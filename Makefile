@@ -227,6 +227,7 @@ check-docs: docs compiler
 	node tests/tiles.cjs
 	node tests/targets.cjs
 	node tests/browser_fixtures.cjs
+	node tests/typed_json.cjs
 	node tests/playground_tests.cjs
 	node tests/lantern_starters.cjs
 	node tests/editor_games.cjs
@@ -631,6 +632,7 @@ compiler-lantern-web: compiler-lantern
 	python3 tools/build_lantern_web.py "$(LANTERN_ENGINE_DIR)"
 
 check-lantern-web: check-lantern compiler-lantern-web docs
+	node tests/typed_json.cjs build/lantern-local
 	node tests/voice_parity.cjs
 	python3 tests/diagnostics.py build/lantern-local
 	python3 tests/web_target.py build/lantern-local --compare-playground

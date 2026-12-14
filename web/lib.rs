@@ -16,7 +16,12 @@ pub async fn worker<T>(work: impl FnOnce() -> T) -> T {
 }
 
 include!("../bootstrap/value_types.rs");
-rustv_value_types!(list, map);
+pub use serde;
+rustv_value_types!(
+    list #[derive(serde::Serialize, serde::Deserialize)],
+    map #[derive(serde::Serialize)]
+);
+include!("../bootstrap/map_serde.rs");
 include!("../bootstrap/collections.rs");
 include!("../bootstrap/sets.rs");
 include!("../bootstrap/maps.rs");
@@ -42,6 +47,8 @@ pub mod resample;
 pub mod geo;
 #[path = "../stdlib/modules/ip.rs"]
 pub mod url;
+#[path = "../stdlib/modules/json.rs"]
+pub mod json;
 #[path = "../stdlib/modules/math.rs"]
 pub mod math;
 #[path = "../stdlib/modules/seeded.rs"]

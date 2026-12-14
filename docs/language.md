@@ -1672,7 +1672,7 @@ fn main() -> result<unit> {
 }
 ```
 
-[Try it with a count](index.html#play/sparse). The first output is `{"name":"Pencil"}`. The native `json.decode` accepts a missing optional field or a JSON null. `json.encode_record` and `json.encode_record_pretty` retain field order. `json.encode_pretty` first builds a JSON value and sorts object keys. See [the standard API](standard.md) for other conversions.
+[Try it with a count](index.html#play/sparse). The first output is `{"name":"Pencil"}`. [`json.decode`](api/json.md#decode-a-known-shape) accepts a missing optional field or a JSON null. `json.encode_record` and `json.encode_record_pretty` retain field order. `json.encode_pretty` first builds a JSON value and sorts object keys. See [the standard API](standard.md) for other conversions.
 
 ## Read a compiler error
 

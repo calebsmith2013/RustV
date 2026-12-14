@@ -18,7 +18,7 @@ sha2 = "0.10"
 image = { version = "=0.25.2", default-features = false, features = ["png", "qoi"] }
 pastel = "=0.12.0"
 serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 
 [profile.release]
 codegen-units = 4
