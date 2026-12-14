@@ -16,12 +16,16 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[path = "preview_tests.rs"]
+mod tests;
+
 const SHELL: &[u8] = include_bytes!("../web/preview.html");
-const PLAY: &str = "usage: rustv play [PROJECT] [--native | --compiled] [--no-open] [--once] [--port N] [--interval MS] [--replay FILE] [-- ARG...]";
+const PLAY: &str = "usage: rustv play [PROJECT] [--native | --compiled | --tests] [--no-open] [--once] [--port N] [--interval MS] [--replay FILE] [-- ARG...]";
 const PACKAGE: &str = "usage: rustv package [PROJECT] [--native | --compiled] [-o OUTPUT] [--replay FILE] [--controls TEXT] [-- ARG...]";
 
 struct Game {
     inputs: Vec<OsString>,
+    tests: bool,
     compiled: bool,
     native: bool,
     replay: Option<PathBuf>,
@@ -113,6 +117,10 @@ pub(super) fn run(mut args: Vec<OsString>, package: bool) -> Result<()> {
     let native = watch::take(&mut args, "--native");
     let compiled = watch::take(&mut args, "--compiled");
     let browser = watch::take(&mut args, "--web");
+    let tests = watch::take(&mut args, "--tests");
+    if tests && (package || native || compiled || args.iter().any(|s| s == "--once")) {
+        return Err("use rustv play --tests with a live playground preview".into());
+    }
     if native && (compiled || browser) || compiled && browser {
         return Err(usage.into());
     }
@@ -156,6 +164,7 @@ pub(super) fn run(mut args: Vec<OsString>, package: bool) -> Result<()> {
     }
     let game = Game {
         inputs: args,
+        tests,
         native,
         compiled,
         replay,
@@ -192,9 +201,18 @@ struct Preview {
     generation: u64,
     error: String,
     page: Arc<Vec<u8>>,
+    test_revision: u64,
+    tests: Option<Arc<Vec<u8>>>,
 }
 
 impl Preview {
+    fn publish_tests(&mut self, result: Result<Vec<u8>>) {
+        self.test_revision += 1;
+        self.tests = Some(Arc::new(
+            result.unwrap_or_else(|message| tests::error(&message)),
+        ));
+    }
+
     fn publish(&mut self, result: Result<Vec<u8>>) {
         match result {
             Ok(page) => {
@@ -212,13 +230,19 @@ impl Preview {
 
     fn reply(&self, stream: &mut TcpStream, path: &str) -> std::io::Result<()> {
         let status = format!("{}\n{}", self.generation, self.error);
-        let (code, kind, bytes) = match path.split('?').next().unwrap_or("") {
-            "/" => ("200 OK", "text/html", SHELL),
-            "/player" if self.generation > 0 => ("200 OK", "text/html", self.page.as_slice()),
-            "/state" => ("200 OK", "text/plain", status.as_bytes()),
+        let path = path.split('?').next().unwrap_or("");
+        let (code, kind, bytes) = match (path, &self.tests) {
+            ("/", _) => ("200 OK", "text/html", SHELL),
+            ("/player", _) if self.generation > 0 => ("200 OK", "text/html", self.page.as_slice()),
+            ("/state", _) => ("200 OK", "text/plain", status.as_bytes()),
+            ("/tests", Some(tests)) => ("200 OK", "application/json", tests.as_slice()),
             _ => ("404 Not Found", "text/plain", b"Not found".as_slice()),
         };
-        write!(stream,"HTTP/1.1 {code}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: frame-ancestors 'self'\r\nConnection: close\r\n\r\n",bytes.len())?;
+        write!(stream,"HTTP/1.1 {code}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: frame-ancestors 'self'\r\n",bytes.len())?;
+        if self.tests.is_some() && matches!(path, "/state" | "/tests") {
+            write!(stream, "X-RustV-Tests: {}\r\n", self.test_revision)?;
+        }
+        stream.write_all(b"Connection: close\r\n\r\n")?;
         stream.write_all(bytes)
     }
 }
@@ -272,6 +296,8 @@ fn handle(mut stream: TcpStream, preview: &Mutex<Preview>, origin: &str) -> std:
 fn serve(game: Game, port: u16, interval: Duration, no_open: bool) -> Result<()> {
     let watch = || Watch::new(&game.inputs, false, game.replay.as_slice());
     let mut inputs = watch()?;
+    let test_watch = || Watch::new(&game.inputs, true, &[]);
+    let mut test_inputs = game.tests.then(test_watch).transpose()?;
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|e| format!("cannot start a local preview: {e}"))?;
     let address = listener
@@ -279,9 +305,12 @@ fn serve(game: Game, port: u16, interval: Duration, no_open: bool) -> Result<()>
         .map_err(|e| e.to_string())?
         .to_string();
     let url = format!("http://{address}/");
-    let state = Arc::new(Mutex::new(Preview::default()));
-    let initial = game.page();
-    state.lock().unwrap().publish(initial);
+    let mut initial = Preview::default();
+    initial.publish(game.page());
+    if game.tests {
+        initial.publish_tests(tests::bundle(&game.inputs));
+    }
+    let state = Arc::new(Mutex::new(initial));
     // Fixed workers let the browser preconnect while another request serves
     // the player. Neither waiting for headers nor a rebuild holds the lock.
     for _ in 0..3 {
@@ -305,15 +334,27 @@ fn serve(game: Game, port: u16, interval: Duration, no_open: bool) -> Result<()>
     }
     loop {
         std::thread::sleep(interval);
-        if inputs.changed() {
-            let page = match watch() {
-                Ok(next) => {
-                    inputs = next;
-                    game.page()
-                }
-                Err(e) => Err(e),
-            };
-            state.lock().unwrap().publish(page);
+        let rebuild = inputs.changed();
+        let recheck = game.tests && (rebuild || test_inputs.as_mut().is_some_and(Watch::changed));
+        if !rebuild && !recheck {
+            continue;
+        }
+        // Observe inputs before compiling, so an edit during compilation
+        // triggers another check. Publish both revisions under one lock.
+        let page = rebuild.then(|| {
+            inputs = watch()?;
+            game.page()
+        });
+        let suite = recheck.then(|| {
+            test_inputs = Some(test_watch()?);
+            tests::bundle(&game.inputs)
+        });
+        let mut preview = state.lock().unwrap();
+        if let Some(page) = page {
+            preview.publish(page);
+        }
+        if let Some(suite) = suite {
+            preview.publish_tests(suite);
         }
     }
 }

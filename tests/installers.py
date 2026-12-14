@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 from portable_release import qualify, ROOT
+from play_server import verify as verify_preview
 sys.path.insert(0, str(ROOT / "tools"))
 from package_portable_release import HOSTS
 
@@ -219,6 +220,7 @@ def exercise(dist, target):
         for folder in ("build", "dist"):
             generated = work / "song/.rustv" / folder / "song.html"
             assert generated.read_bytes() == (work / "song.html").read_bytes()
+        verify_preview(primary)
         library = work / ("glide.lib" if windows else "glide.a")
         subprocess.run([driver, "build-lib", ROOT / "examples/embedded/glide.rv", "-o", library],
                        cwd=work, check=True, timeout=180)

@@ -4,7 +4,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
 <title>Lantern preview · RustV</title>
 <style>
 :root{color-scheme:light dark;font:14px/1.45 system-ui,sans-serif;color:#172439;background:#faf9f6;
@@ -12,7 +13,7 @@
 @media(prefers-color-scheme:dark){:root{color:#f0f1f4;background:#111923;--bar:#172231;--line:#334356;
     --muted:#b2c0d1;--brand:#ff9b78;--live:#7bdcb5;--error:#ffada5;--error-bg:#341e26}}
 *{box-sizing:border-box}body{display:flex;flex-direction:column;height:100vh;height:100dvh;margin:0}
-header{display:flex;align-items:center;gap:1rem;background:var(--bar);padding:6px 16px;border-bottom:1px solid var(--line)}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:1rem;background:var(--bar);padding:6px 16px;border-bottom:1px solid var(--line)}
 strong{letter-spacing:-.02em}
 #status{color:var(--live);font-weight:600;display:flex;align-items:center;gap:.5em}
 #status::before{content:"";border-radius:50%;width:.55em;height:.55em;background:currentColor}
@@ -25,8 +26,14 @@ button:hover,button:focus-visible,button[aria-expanded=true]{border-color:var(--
 #chip{display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid var(--line);vertical-align:middle}
 [hidden]{display:none!important}
 pre{margin:0;padding:16px;background:var(--error-bg);color:var(--error);white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;max-height:40vh}
+#tests{color:var(--live);font-variant-numeric:tabular-nums}
+#tests[data-error]{color:var(--error);background:var(--error-bg)}
+#results{display:flex;align-items:flex-start;gap:8px;border-bottom:1px solid var(--line);padding:10px 16px;min-height:0;overflow:auto}
+#report{background:transparent;color:inherit;padding:4px 0;flex:1;max-height:23vh;line-height:1.5}
+#results button{font-size:13px}#rerun:disabled{opacity:.6;cursor:wait}
 iframe{border:none;flex:1;width:100%;min-height:0}
-@media(max-width:560px){header{gap:.5rem;padding-inline:10px}header strong,#metrics{display:none}#inspect{margin-left:auto}button{padding-inline:8px}#timings{width:100%}#inspector{gap:10px 18px}}
+@media(max-width:660px){header{gap:.5rem;padding-inline:10px}header strong,#metrics{display:none}#inspect{margin-left:auto}button{padding-inline:8px}#timings{width:100%}#inspector{gap:10px 18px}}
+@media(max-width:470px){header:has(#tests:not([hidden])) #status{width:100%}#results{padding:8px 10px;flex-direction:column}#report{flex:auto;width:100%;font-size:12px}}
 </style>
 </head>
 <body>
@@ -34,6 +41,7 @@ iframe{border:none;flex:1;width:100%;min-height:0}
     <span id="status" role="status">Connecting</span>
     <strong id="build"></strong>
     <span id="metrics"></span>
+    <button type="button" id="tests" aria-expanded="false" aria-controls="results" aria-live="polite" hidden>Tests</button>
     <button type="button" id="inspect" aria-expanded="false" aria-controls="inspector">Inspect</button>
     <button type="button" id="restart" disabled>Restart</button>
 </header>
@@ -43,6 +51,11 @@ iframe{border:none;flex:1;width:100%;min-height:0}
     <div><label for="slow">Slowest frame</label><output id="slow">—</output></div>
     <div><label for="position">Pixel</label><output id="position">Point at the canvas</output></div>
     <div><label for="pixel">Color</label><span id="chip"></span> <output id="pixel">—</output></div>
+</section>
+<section id="results" aria-label="Project tests" hidden>
+    <pre id="report" tabindex="0"></pre>
+    <button type="button" id="example" hidden>Save flight_test.rv</button>
+    <button type="button" id="rerun">Run again</button>
 </section>
 <pre id="problem" role="alert" hidden></pre>
 <iframe id="game" title="Lantern game preview" allow="gamepad; autoplay; fullscreen"></iframe>
@@ -56,7 +69,113 @@ const restart = document.getElementById("restart");
 const inspect = document.getElementById("inspect");
 const panel = document.getElementById("inspector");
 const chart = document.getElementById("timings");
+const tests = document.getElementById("tests");
+const results = document.getElementById("results");
+const report = document.getElementById("report");
+const rerun = document.getElementById("rerun");
+const example = document.getElementById("example");
+const flightTest = `use lantern;
+use std test;
+
+fn test_arrival() {
+    let start = lantern.Vec2(0.0, 0.0);
+    let goal = lantern.Vec2(4.0, 0.0);
+    let next = lantern.move_toward(start, goal, 6.0);
+    test.close(next.x, 4.0, 0.001);
+}
+`;
+example.onclick = () => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([flightTest], {type:"text/plain;charset=utf-8"}));
+    link.download = "flight_test.rv";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+};
 let generation = 0, sample = 0, start = 0, last = 0, observer, intervals = [];
+let ready = false, revision = null, run = 0, worker, timer;
+function expandTests(open) {
+    results.hidden = !open;
+    tests.setAttribute("aria-expanded", String(open));
+}
+tests.onclick = () => expandTests(results.hidden);
+rerun.onclick = runTests;
+function cancelTests() {
+    run++;
+    clearTimeout(timer);
+    worker?.terminate();
+    worker = null;
+}
+window.addEventListener("pagehide", cancelTests);
+async function runTests() {
+    cancelTests();
+    example.hidden = true;
+    rerun.hidden = false;
+    rerun.disabled = true;
+    if (!revision) {
+        tests.hidden = true;
+        expandTests(false);
+        return;
+    }
+    tests.hidden = false;
+    tests.removeAttribute("data-error");
+    tests.textContent = "Testing…";
+    report.textContent = "Checking project tests…";
+    if (!ready) return;
+    const current = run;
+    function finish(label, text, failed = false) {
+        if (current !== run) return;
+        cancelTests();
+        rerun.disabled = false;
+        tests.textContent = label;
+        tests.toggleAttribute("data-error", failed);
+        report.textContent = text;
+        report.scrollTop = 0;
+        if (failed) expandTests(true);
+    }
+    function fail(message) { finish("Test error", message, true); }
+    try {
+        const response = await fetch("/tests", {cache:"no-store"});
+        if (!response.ok) throw Error("Could not read project tests.");
+        const suite = await response.json();
+        // A later poll will pair new tests with the corresponding game.
+        if (current !== run || response.headers.get("X-RustV-Tests") !== revision) return;
+        if (suite.error) return fail(new TextDecoder().decode(Uint8Array.from(atob(suite.error), c => c.charCodeAt(0))));
+        if (!suite.names.length) {
+            example.hidden = false;
+            rerun.hidden = true;
+            return finish("Add a test", "Save flight_test.rv beside main.rv to check that a lantern stops at its target. Open a project folder to detect new files.\n\n" + flightTest);
+        }
+        const player = game.contentWindow;
+        if (!player.playerProject || !player.playerWorker) throw Error("Update your RustV offline manual to use live tests.");
+        const {source, assets, binary} = player.playerProject();
+        // A test may use the same embedded file as the game.
+        const files = new Map(assets);
+        for (const [name, data] of player.projectFiles(suite.files)) {
+            const previous = files.get(name);
+            if (previous && (name.endsWith(".rv") || previous.length !== data.length ||
+                previous.some((byte, i) => byte !== data[i]))) throw Error("Conflicting project file " + name);
+            files.set(name, data);
+        }
+        player.validateFiles([...files]);
+        worker = player.playerWorker();
+        worker.onerror = worker.onmessageerror = () => fail("Could not start the test worker.");
+        worker.onmessage = ({data}) => {
+            if (data.error) return fail(data.error);
+            const failures = data.tests.filter(t => !t.pass);
+            const passed = data.tests.filter(t => t.pass);
+            const lines = [...failures, ...passed].map(t => {
+                const status = t.pass ? "ok" : "FAILED";
+                return status + "  " + t.name + "  " + t.file + ":" + t.line + ":" + t.column +
+                    (t.error ? "\n  " + t.error : "") + (t.output ? "\n" + t.output.trimEnd() : "");
+            });
+            const label = passed.length + " passed" + (failures.length ? ", " + failures.length + " failed" : "");
+            finish(label, lines.join("\n"), failures.length > 0);
+        };
+        timer = setTimeout(() => fail("Tests exceeded 10 seconds. Try rustv test for longer runs."), 10000);
+        const program = binary();
+        worker.postMessage({type:"tests", binary:program, source, assets:[...files], args:[], stdin:"", testNames:suite.names}, [program.buffer]);
+    } catch (error) { fail(error.message); }
+}
 inspect.onclick = () => {
     panel.hidden = !panel.hidden;
     inspect.setAttribute("aria-expanded", String(!panel.hidden));
@@ -89,6 +208,8 @@ function colorAt(canvas, event) {
     document.getElementById("chip").style.backgroundColor = color;
 }
 function reload() {
+    ready = false;
+    runTests();
     observer?.disconnect();
     sample = last = 0;
     intervals = [];
@@ -103,7 +224,11 @@ function reload() {
     restart.disabled = false;
 }
 game.addEventListener("load", () => {
-    if (!generation) return;
+    if (!generation || game.contentWindow.location.search !== "?v=" + generation) return;
+    const icon = game.contentDocument.querySelector('link[rel="icon"]');
+    if (icon) document.querySelector('link[rel="icon"]').href = icon.href;
+    ready = true;
+    runTests();
     game.focus();
     const canvas = game.contentDocument.getElementById("picture");
     if (!canvas) return;
@@ -133,13 +258,17 @@ async function refresh() {
         const state = await response.text();
         const end = state.indexOf("\n");
         const next = Number(state.slice(0, end)), error = state.slice(end + 1);
+        const previous = revision;
+        revision = error || !next ? null : response.headers.get("X-RustV-Tests");
         if (next && next !== generation) {
             generation = next;
             document.body.dataset.generation = String(next);
             reload();
-        }
+        } else if (previous !== revision) runTests();
         inform(error ? generation ? "Last good build" : "Build failed" : "Live preview", error);
     } catch {
+        revision = null;
+        runTests();
         inform("Disconnected", "Waiting for rustv play to reconnect.");
     } finally {
         setTimeout(refresh, 400);

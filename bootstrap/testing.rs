@@ -13,16 +13,21 @@ use std::time::Instant;
 const USAGE: &str =
     "usage: rustv test [PROJECT | SOURCE...] [--filter TEXT] [--list] [--bench [--iterations N]]";
 
-struct Case {
+pub(super) struct Case {
     location: String,
     boolean: bool,
     symbol: String,
 }
 
-fn discover(file: &Path, prefix: &str, cases: &mut BTreeMap<String, Case>) -> Result<()> {
-    let source = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+// Reuse the same token stream for discovery and the preview's fixture list.
+pub(super) fn discover(
+    file: &Path,
+    source: &str,
+    prefix: &str,
+    cases: &mut BTreeMap<String, Case>,
+) -> Result<Vec<String>> {
     let mut starts = vec![];
-    let words = tokens(&source, &mut starts).map_err(|e| format!("{}: {e}", file.display()))?;
+    let words = tokens(source, &mut starts).map_err(|e| format!("{}: {e}", file.display()))?;
     let namespace = match words.as_slice() {
         [keyword, module, end, ..]
             if keyword == "module"
@@ -78,7 +83,7 @@ fn discover(file: &Path, prefix: &str, cases: &mut BTreeMap<String, Case>) -> Re
             _ => (),
         }
     }
-    Ok(())
+    Ok(words)
 }
 
 // Resolve nested calls in source order in a single pass. Keep the indices
@@ -206,7 +211,13 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         if file.extension().is_none_or(|ext| ext != "rv") {
             return Err(format!("expected a RustV source, got {}", file.display()));
         }
-        discover(file, if bench { "bench_" } else { "test_" }, &mut cases)?;
+        let source = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        discover(
+            file,
+            &source,
+            if bench { "bench_" } else { "test_" },
+            &mut cases,
+        )?;
     }
     if let Some(text) = filter {
         cases.retain(|name, _| name.contains(&text));

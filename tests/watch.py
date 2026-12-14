@@ -42,6 +42,10 @@ with tempfile.TemporaryDirectory(prefix="RustV watch ") as tmp:
     run("play", "--port", "99999", fail="port")
     run("play", "--once", "--port", "9000", fail="usage")
     run("play", "--compiled", "--native", fail="usage")
+    assert "--tests" in run("play", "--help")
+    for flag in ["--compiled", "--native", "--once"]:
+        run("play", flag, "--tests", fail="live playground")
+    run("package", "--tests", fail="live playground")
     run("package", "pond", "-o", "bad.pdf", fail=".html")
     run("package", "--native", "--replay", "file", fail="usage")
     run("new", "--lantern", "visual")

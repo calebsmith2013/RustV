@@ -4,6 +4,7 @@
 #[path = "playground_export.rs"]
 mod playground;
 use playground::Playground;
+pub(super) use playground::portable;
 use super::launch::{option, starter_controls, Work};
 use super::{bundled_compiler, check_output, compile_sources, Libraries, Result};
 use std::ffi::{OsStr, OsString};
@@ -19,7 +20,7 @@ const ENTRY: &str = include_str!("../web/entry.rs");
 
 // The seed compiler is dependency-free. Only the Base64 alphabet enters the
 // HTML template, even for arbitrary UTF-8 and program arguments.
-fn encode(data: &[u8]) -> String {
+pub(super) fn encode(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut result = String::with_capacity(data.len().div_ceil(3) * 4);
     for group in data.chunks(3) {

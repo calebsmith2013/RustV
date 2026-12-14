@@ -28,11 +28,25 @@ Fly the paper lantern with the arrow keys. In `main.rv`, change `let speed = 80;
 
 **Inspect** shows the intervals between displayed game frames, including the average and the slowest of the last 120 samples. An interval of 16.7 ms corresponds to about 60 frames per second. The graph caps the display at 100 ms and skips gaps of a second or longer. Move the pointer over the game to read pixel coordinates and RGB color. You can pause the player and advance one frame at a time.
 
-The server listens on the local machine. It serves only the preview controls, game page and build status. `rustv play --no-open` prints the address without launching a browser. Choose a specific port with `--port 8000` or change the default 300 ms polling interval with `--interval 500`. Press Ctrl+C in the terminal to stop. Use `rustv play --once` to open one offline page without a server.
+The server listens on the local machine. By default it serves the preview controls, game page and build status. `rustv play --no-open` prints the address without launching a browser. Choose a specific port with `--port 8000` or change the default 300 ms polling interval with `--interval 500`. Press Ctrl+C in the terminal to stop. Use `rustv play --once` to open one offline page without a server.
 
 To share the game, run `rustv package`. Open `.rustv/dist/mygame.html` offline, or use `rustv package -o lantern.html` for another filename. This single HTML page includes RustV source and embedded assets. Use `--controls "Arrow keys to fly"` to give players a hint. A recording is included only when you pass `--replay FILE`. Review its inputs before sharing.
 
 With the compiled web target, use `rustv play --compiled` or `rustv package --compiled` for WebAssembly. With a native engine installation, `rustv play --native` runs the application once and `rustv package --native` builds an optimized host executable. The native executable may need system libraries on the destination machine.
+
+### Test movement while the game runs
+
+Stop the preview with Ctrl+C. From `mygame`, start it again with `rustv play --tests`. This mode runs the game and your [project tests](toolchain.md#run-tests-and-benchmarks) in separate browser workers. The development SDK and matching offline manual are enough.
+
+1. Choose **Add a test** and **Save flight_test.rv**. Put the download beside `main.rv`. Leave the game running.
+2. Look for **1 passed**. The test moves a lantern six pixels toward a point four pixels away. It should stop at the target.
+3. In `flight_test.rv`, change `test.close(next.x, 4.0, 0.001)` to `test.close(next.x, 6.0, 0.001)`. Save. The panel opens at the failed assertion with its file, line and column. Restore `4.0` and watch it pass.
+
+Choose the count to show or hide results. **Run again** repeats the suite. Editing separate test files, their embedded assets or their fixtures keeps the current round running. Editing game code or art reloads the game and runs the suite against the new build.
+
+Put extra cases in `*_test.rv` or `*.test.rv` beside the entry point, or in `tests/*.rv`. Use literal names like `test.fixture("level.txt")` to include a file from `tests/fixtures/`. The preview serves only the selected test inputs on a local route. A regular `rustv play` session disables this route. Separate test files and their assets stay out of `rustv package` unless you explicitly include them as game inputs.
+
+Test game logic without opening a second window. The browser supports up to 64 cases in ten seconds, subject to the [playground limits](playground.md#run-project-tests). Use `rustv watch test` with the native SDK for larger suites, dynamically named fixtures or native calls. `--tests` requires a live playground preview. It cannot be combined with `--compiled`, `--native` or `--once`.
 
 ## Share a drawing
 

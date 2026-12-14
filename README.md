@@ -27,7 +27,7 @@ cd mygame
 rustv play
 ```
 
-Edit `main.rv` and save to reload the game. Choose **Inspect** to check frame timing and sample colors. Press Ctrl+C in the terminal, then run `rustv package` to create `.rustv/dist/mygame.html`. [Lantern preview and packaging](docs/lantern-web.md#preview-a-game-while-you-edit)
+Edit `main.rv` and save to reload the game. Choose **Inspect** to check frame timing and sample colors. Start with [`rustv play --tests`](docs/lantern-web.md#test-movement-while-the-game-runs) to try a movement test while you play. Press Ctrl+C in the terminal, then run `rustv package` to create `.rustv/dist/mygame.html`. [Lantern preview and packaging](docs/lantern-web.md#preview-a-game-while-you-edit)
 
 For a short [practice project](docs/toolchain.md#start-a-practice-project), use the same development SDK and offline manual. Run `rustv new --exercise fares tickets`, then `rustv test tickets`. The starter gets some fares wrong. Edit `tickets/main.rv` until all seven tests pass. See the other exercises with `rustv new --exercise --list`.
 

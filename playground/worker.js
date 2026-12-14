@@ -122,9 +122,13 @@ function checkLesson(program, input, result) {
 // the parsed project, never in comments, string literals or bundled helpers.
 function testProject(program, input) {
     const cases = [];
+    // The preview includes local dependencies for their application code.
+    // Run only tests belonging to the selected project, as rustv test does.
+    const owned = input.testNames && new Set(input.testNames);
     for (const [symbol, fn] of program.functions) {
         const name = traceLabel(symbol);
         if (!name.split(".").at(-1).startsWith("test_")) continue;
+        if (owned && !owned.has(name)) continue;
         if (fn.params.length || fn.generics.length) {
             throw new Diagnostic(fn.at, "expected fn " + name + "() without parameters");
         }
@@ -139,6 +143,9 @@ function testProject(program, input) {
             throw new Diagnostic(fn.at, "a test must return unit, bool, int, result<unit> or result<int>");
         }
         if (input.testName === undefined || name === input.testName) cases.push({name, symbol, fn});
+    }
+    if (owned && input.testName === undefined && cases.length !== owned.size) {
+        throw Error("The preview and test sources changed during the run. Save again to refresh.");
     }
     if (!cases.length) throw Error("No matching test functions. Define fn test_example() to get started.");
     if (cases.length > 64) throw Error("Use rustv test to run more than 64 tests.");

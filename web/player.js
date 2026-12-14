@@ -12,12 +12,23 @@ function download(name, data, type = "text/plain") {
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 
+// The local preview can run an independent worker using the same compiler
+// and project. Never share game memory, input, or saves with another run.
+function playerWorker() {
+    const url = URL.createObjectURL(new Blob([RUSTV_WORKER], {type: "text/javascript"}));
+    try { return new Worker(url); } finally { URL.revokeObjectURL(url); }
+}
+function playerProject() {
+    const source = RUSTV_INPUT.source ? utf8Text(RUSTV_INPUT.source) : undefined;
+    const assets = source && RUSTV_INPUT.files ? projectFiles(RUSTV_INPUT.files) : [];
+    return {source, assets, binary: () => bytes(RUSTV_GAME)};
+}
+
 function playLantern() {
     const args = RUSTV_INPUT.args.map(utf8Text);
     const hint = utf8Text(RUSTV_INPUT.hint || "");
     const tape = RUSTV_INPUT.replay ? utf8Text(RUSTV_INPUT.replay) : undefined;
-    const source = RUSTV_INPUT.source ? utf8Text(RUSTV_INPUT.source) : undefined;
-    const assets = source && RUSTV_INPUT.files ? projectFiles(RUSTV_INPUT.files) : [];
+    const {source, assets, binary} = playerProject();
     const stdin = utf8Text(RUSTV_INPUT.stdin || "");
     const canvas = $("#picture"), again = $("#again"), log = $("#output");
     const toggle = $("#console-toggle");
@@ -216,14 +227,13 @@ function playLantern() {
         output("");
         $("#open-replays").hidden = true;
         try {
-            const url = URL.createObjectURL(new Blob([RUSTV_WORKER], {type: "text/javascript"}));
-            try { worker = new Worker(url); } finally { URL.revokeObjectURL(url); }
+            worker = playerWorker();
             const session = worker;
             worker.onmessage = event => { if (worker === session) receive(event.data); };
             worker.onerror = worker.onmessageerror = () => {
                 if (worker === session) fail("The browser could not start the game worker.");
             };
-            send({binary: bytes(RUSTV_GAME), args, source, assets, stdin, ...options, saves: readSaves(options)});
+            send({binary: binary(), args, source, assets, stdin, ...options, saves: readSaves(options)});
         } catch (error) { fail(error.message); }
     }
     again.onclick = () => play();

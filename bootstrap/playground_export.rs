@@ -50,7 +50,7 @@ fn assignment(folder: &Path, file: &str, key: &str) -> Result<String> {
 
 // Names must remain safe to download as a project on another platform.
 // The asset reader has already excluded absolute paths, . and .. parts.
-fn portable(name: &str) -> bool {
+pub(crate) fn portable(name: &str) -> bool {
     name.len() <= 240
         && !name.contains(['"', '*', '?', '<', '>', '|', ':', '\\'])
         && !name.chars().any(char::is_control)
