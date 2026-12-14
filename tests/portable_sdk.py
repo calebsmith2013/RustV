@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise a prepared portable SDK. Run binaries only on a matching host."""
 
+import hashlib
 import os
 from pathlib import Path
 import struct
@@ -11,6 +12,16 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SUFFIX = ".exe" if os.name == "nt" else ""
+
+
+def check_cache_entry(entry, program):
+    """Read v1 independently of the driver on both Unix and Windows hosts."""
+    blob = entry.read_bytes()
+    mode = program.stat().st_mode & 0o777 if os.name == "posix" else 0
+    assert blob[64:68] == mode.to_bytes(4, "little")
+    assert blob[68:] == program.read_bytes()
+    assert blob[32:64] == hashlib.sha256(blob[64:]).digest()
+    return blob
 
 
 def check_target(program, target):

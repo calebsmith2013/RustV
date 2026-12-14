@@ -7,9 +7,35 @@ import subprocess
 import sys
 import tempfile
 
+from portable_sdk import check_cache_entry
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SUFFIX = ".exe" if os.name == "nt" else ""
+
+
+def cached_link(driver, target, work):
+    # A platform pack linked by a foreign driver cannot test the native
+    # driver's permission field. Read and restore an entry on each host.
+    cache = work / (driver.stem + " cache")
+    source, program = work / "cached.rv", work / ("cached" + SUFFIX)
+    source.write_text('fn main() { print("restored"); }\n', encoding="utf-8")
+    command = [driver, "build", "--sdk-only", "--cache-dir", cache, source, "-o", program]
+    env = {key: value for key, value in os.environ.items()
+           if not key.upper().startswith(("LD_", "DYLD_", "LLD_", "LLVM_", "RUSTC_", "LIBRARY_PATH",
+                                          "COMPILER_PATH", "GCC_EXEC_PREFIX"))}
+    for key in ("RUSTV_FORCE_REBUILD", "RUSTV_INCREMENTAL_DIR", "RUSTV_TARGET_DIR",
+                "CARGO_TARGET_" + target.upper().replace("-", "_") + "_LINKER"):
+        env.pop(key, None)
+    subprocess.run(command, cwd=work, check=True, timeout=180, env=env)
+    entry, = (cache / "rustv-v1" / target).glob("*.rvc")
+    blob = check_cache_entry(entry, program)
+    program.unlink()
+    result = subprocess.run(command, cwd=work, check=True, timeout=180, env=env,
+                            capture_output=True, text=True)
+    assert f"reused {target} " in result.stderr, result.stderr
+    assert program.read_bytes() == blob[68:]
+    assert subprocess.check_output([program], cwd=work, text=True, timeout=15) == "restored\n"
 
 
 def qualify(kit, target):
@@ -40,6 +66,7 @@ def qualify(kit, target):
                                        encoding="utf-8")
         binary = work / ("mixed" + SUFFIX)
         for driver in drivers:
+            cached_link(driver, target, work)
             subprocess.run([driver, "build", "--sdk-only", "main.rv", "other.rs", "-o", binary],
                            cwd=work, check=True, timeout=180)
             assert subprocess.check_output([binary], cwd=work, text=True, timeout=15) == "42\n"

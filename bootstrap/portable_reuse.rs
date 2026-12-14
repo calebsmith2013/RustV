@@ -326,7 +326,7 @@ impl Entry {
             staged.metadata()?.mode() & 0o777
         };
         #[cfg(not(unix))]
-        let mode = 0;
+        let mode = 0_u32;
         let temp = self
             .path
             .with_extension(format!("{}.tmp", std::process::id()));

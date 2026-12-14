@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-from portable_sdk import SUFFIX, check_target
+from portable_sdk import SUFFIX, check_cache_entry, check_target
 
 
 def exercise(sdk, stage, work, primary, other, native):
@@ -94,12 +94,7 @@ def exercise(sdk, stage, work, primary, other, native):
     build(targets)
     assert len(list(cache.rglob("*.rvc"))) == len(targets)
     entry, = (cache / "rustv-v1" / primary).glob("*.rvc")
-    blob = entry.read_bytes()
-    # Check the v1 format independently of the driver's own reader.
-    assert blob[64:68] == (exe(primary).stat().st_mode & 0o777 if os.name == "posix"
-                          else 0).to_bytes(4, "little")
-    assert blob[68:] == exe(primary).read_bytes()
-    assert blob[32:64] == hashlib.sha256(blob[64:]).digest()
+    blob = check_cache_entry(entry, exe(primary))
     # Even a matching digest is insufficient if the payload is empty.
     entry.write_bytes(blob[:32] + hashlib.sha256(blob[64:68]).digest() + blob[64:68])
     build({other})

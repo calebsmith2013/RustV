@@ -50,6 +50,10 @@ the destination platform before shipping.
 `bootstrap/portable_reuse.rs` hashes each chunk during the copy. A v1
 entry contains the 32-byte input key, 32-byte SHA-256 digest, little-endian
 four-byte mode and executable bytes. The digest covers the mode and bytes.
+Non-Unix hosts write an explicit `0_u32`. A Windows target linked by
+a Unix host still uses the Unix branch, so check the driver itself on
+Windows. `tests/portable_release.py` verifies the header and restores
+an executable with both drivers on each native host.
 Only the private temporary file gets a placeholder digest. Seek back and
 finish the header before renaming. A missing or empty payload, failed
 read or mismatched digest causes a relink. Run
