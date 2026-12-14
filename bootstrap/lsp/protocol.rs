@@ -4,24 +4,7 @@ use super::{Result, Value};
 use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
 
-pub(super) fn quote(s: &str) -> String {
-    use std::fmt::Write;
-    let mut text = String::with_capacity(s.len() + 2);
-    text.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => text.push_str("\\\""),
-            '\\' => text.push_str("\\\\"),
-            '\n' => text.push_str("\\n"),
-            '\r' => text.push_str("\\r"),
-            '\t' => text.push_str("\\t"),
-            '\0'..='\u{1f}' => write!(text, "\\u{:04x}", c as u32).unwrap(),
-            _ => text.push(c),
-        }
-    }
-    text.push('"');
-    text
-}
+pub(super) use super::json::quote;
 
 pub(super) fn read(input: &mut impl BufRead) -> Result<Option<Vec<u8>>> {
     let mut length = None;

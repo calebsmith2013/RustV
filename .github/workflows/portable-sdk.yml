@@ -40,6 +40,7 @@ jobs:
           node tests/browser_fixtures.cjs
           node tests/playground_tests.cjs
           node tests/lantern_starters.cjs build/rustv0
+          node tests/editor_games.cjs build/rustv0
           node tests/tiles.cjs
           node tests/trace.cjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

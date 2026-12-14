@@ -2,6 +2,7 @@
 'use strict';
 const vscode = require('vscode');
 const Client = require('./client');
+const createGame = require('./new-game');
 const path = require('node:path');
 
 const selector = { language: 'rustv', scheme: 'file' };
@@ -28,8 +29,7 @@ async function activate(context) {
 
     // Only an explicit command runs a project. Pass the directory to the
     // compiler as its working directory so discovery matches a terminal.
-    async function task(name, args) {
-        const doc = window.activeTextEditor?.document;
+    async function task(name, args, doc = window.activeTextEditor?.document) {
         const folder = doc && active(doc) && workspace.getWorkspaceFolder(doc.uri);
         if (!workspace.isTrusted || !folder) {
             window.showWarningMessage('Open a RustV source file in a trusted workspace to run a project.');
@@ -59,10 +59,18 @@ async function activate(context) {
             window.showErrorMessage('Could not start ' + name + '. ' + error.message);
         }
     }
+    const playTests = doc => task('Play Lantern with Tests', ['play', '--tests'], doc);
     subscriptions.push(
+        commands.registerCommand('rustv.newLantern', async () => {
+            try {
+                await createGame(vscode, playTests);
+            } catch (error) {
+                window.showErrorMessage('Could not create a Lantern game. ' + error.message);
+            }
+        }),
         commands.registerCommand('rustv.test', () => task('Run Project Tests', ['test'])),
         commands.registerCommand('rustv.play', () => task('Play Lantern', ['play'])),
-        commands.registerCommand('rustv.playTests', () => task('Play Lantern with Tests', ['play', '--tests'])),
+        commands.registerCommand('rustv.playTests', () => playTests()),
     );
 
     function publish(method, params) {

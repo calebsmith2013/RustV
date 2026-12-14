@@ -18,6 +18,7 @@
   },
   "contributes": {
     "commands": [
+      {"command": "rustv.newLantern", "category": "RustV", "title": "New Lantern Game", "enablement": "isWorkspaceTrusted && workspaceFolderCount > 0"},
       {"command": "rustv.restart", "category": "RustV", "title": "Restart Language Server"},
       {"command": "rustv.test", "category": "RustV", "title": "Run Project Tests", "enablement": "isWorkspaceTrusted && resourceLangId == rustv && resourceScheme == file"},
       {"command": "rustv.play", "category": "RustV", "title": "Play Lantern", "enablement": "isWorkspaceTrusted && resourceLangId == rustv && resourceScheme == file"},
@@ -33,9 +34,11 @@
       "rustv.project": [
         {"command": "rustv.test", "group": "1_tests"},
         {"command": "rustv.play", "group": "2_lantern@1"},
-        {"command": "rustv.playTests", "group": "2_lantern@2"}
+        {"command": "rustv.playTests", "group": "2_lantern@2"},
+        {"command": "rustv.newLantern", "group": "3_new"}
       ],
       "commandPalette": [
+        {"command": "rustv.newLantern", "when": "isWorkspaceTrusted && workspaceFolderCount > 0"},
         {"command": "rustv.test", "when": "isWorkspaceTrusted && editorLangId == rustv"},
         {"command": "rustv.play", "when": "isWorkspaceTrusted && editorLangId == rustv"},
         {"command": "rustv.playTests", "when": "isWorkspaceTrusted && editorLangId == rustv"}

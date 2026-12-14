@@ -102,6 +102,16 @@ code. Only the compiler and worker validate behavior. Keep terminal command
 text independent of all input filenames and arguments. Run `make docs`,
 `node tests/targets.cjs` and `node tests/targets_browser.cjs`.
 
+## Lantern project picker
+
+`rustv.newLantern` in the VS Code extension works before any RustV
+document is open. Keep the starter list in `bootstrap/starters.rs`.
+`new-game.js` reads `rustv new --lantern --list --json` and uses the
+same configured compiler for creation. Reserve an unused child directory
+inside a trusted workspace. The user chooses whether to preview.
+Run `node tests/editor_games.cjs build/rustv1` for the prompts and generated
+files. The VSIX allowlist lives in `tools/package_extension.py`.
+
 ## Native language server
 
 The native driver starts the stdio server with `rustv lsp`. See [editor support](../docs/toolchain.md#editor-support) for configuration.

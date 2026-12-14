@@ -23,7 +23,7 @@ def package():
         stage = Path(tmp) / "extension"
         stage.mkdir()
         paths = [
-            "README.md", "package.json", "extension.js", "client.js",
+            "README.md", "package.json", "extension.js", "client.js", "new-game.js",
             "language-configuration.json", metadata["contributes"]["grammars"][0]["path"],
         ]
         for name in paths:

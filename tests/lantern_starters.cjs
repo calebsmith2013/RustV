@@ -18,7 +18,7 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), "RustV sample tests "));
 const cli = (...args) => execFileSync(driver, args, {cwd: work, encoding: "utf-8", timeout: 30000});
 let projects = 0, cases = 0;
 try {
-    for (const [, name] of cli("new", "--lantern", "--list").matchAll(/^  (\w+) /gm)) {
+    for (const {name, tests} of JSON.parse(cli("new", "--lantern", "--list", "--json"))) {
         cli("new", "--lantern", "--template", name, "--with-tests", name);
         const folder = path.join(work, name);
         const source = fs.readFileSync(path.join(folder, "main.rv"), "utf8");
@@ -29,6 +29,7 @@ try {
             assets.push([file.split(path.sep).join("/"), fs.readFileSync(item)]);
         }
         const included = assets.filter(([file]) => file.endsWith("_test.rv"));
+        assert.deepEqual(included.map(([file]) => file).sort(), [...tests].sort(), name);
         const bundled = samples.get(source).map(([key, data]) =>
             [Buffer.from(key, "base64").toString("utf8"), Buffer.from(data, "base64")]);
         assert.deepEqual(new Map(bundled), new Map(included), name);

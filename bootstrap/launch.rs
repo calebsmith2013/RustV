@@ -15,7 +15,7 @@ mod exercises;
 pub(super) use starters::controls as starter_controls;
 pub(super) const FLIGHT_TEST: &[u8] = include_bytes!("starter_tests/flight_test.rv");
 
-const USAGE: &str = "usage: rustv1 new --lantern [--template NAME] [--with-demo] [--with-tests] DIRECTORY | new --lantern --list | run [-O] SOURCE... [-- ARG...] | preview [-O] [--frame N] SOURCE... -o IMAGE.png [-- ARG...]";
+const USAGE: &str = "usage: rustv1 new --lantern [--template NAME] [--with-demo] [--with-tests] DIRECTORY | new --lantern --list [--json] | run [-O] SOURCE... [-- ARG...] | preview [-O] [--frame N] SOURCE... -o IMAGE.png [-- ARG...]";
 
 #[cfg(not(portable_sdk))]
 pub(super) fn help() {
@@ -23,7 +23,7 @@ pub(super) fn help() {
         "RustV {}
 
 Create and run a Lantern game
-  rustv1 new --lantern --list
+  rustv1 new --lantern --list [--json]
   rustv1 new --lantern [--template NAME] [--with-demo] [--with-tests] DIRECTORY
   rustv1 run [-O] [--record FILE.json | --replay FILE.json] PROJECT [-- ARG...]
   rustv1 preview [-O] [--replay FILE.json] [--frame N] PROJECT -o IMAGE.png [-- ARG...]
@@ -93,8 +93,16 @@ pub(super) fn new(args: &[OsString]) -> Result<()> {
         return Ok(());
     }
     let mut options = args[1..].to_vec();
-    if options.len() == 1 && options[0] == "--list" {
-        starters::list();
+    if flag(&mut options, "--list")? {
+        let json = flag(&mut options, "--json")?;
+        if !options.is_empty() {
+            return Err(USAGE.into());
+        }
+        if json {
+            starters::list_json();
+        } else {
+            starters::list();
+        }
         return Ok(());
     }
     let name = option(&mut options, "--template")?.unwrap_or_else(|| "glow".into());

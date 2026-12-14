@@ -125,6 +125,10 @@ Use **Go to Definition**, **Find All References** and the outline to explore fun
 
 Background checks never run the application or an external Cargo build. Run `rustv check` explicitly for projects using `use rust`. In VS Code, **RustV Language Tools** starts the server in trusted workspaces. Set `rustv.server.path` to the absolute path of a development compiler if it isn't on PATH. Set `rustv.server.enabled` to false for highlighting alone.
 
+To make a game in VS Code, open a trusted workspace folder and choose **RustV: New Lantern Game** from the Command Palette. The picker searches the installed compiler's starters. Pick **Pearlight**, enter a new folder name and choose **Play with Tests**. Open `harvest_test.rv` to [try changing the score](lantern-web.md#check-the-harvest-in-pearlight). The command works from an empty folder and leaves existing folders alone.
+
+Other editors can run `rustv new --lantern --list --json`. Each entry in the returned array contains a template `name`, a `title`, a `description`, a `demo` flag and a `tests` array of sample filenames. Pass the name to `--template` with `--with-tests`. Include `--with-demo` when the flag is true to copy the recording.
+
 To run saved code, open a source file in a trusted project and choose **Run RustV Project** in the VS Code editor toolbar. **Run Project Tests** starts `rustv test` from the file's directory. **Play Lantern** and [**Play Lantern with Tests**](lantern-web.md#test-movement-while-the-game-runs) start a live preview. The task terminal prints the address. Disable `rustv.preview.openBrowser` to open the URL yourself or choose a fixed port with `rustv.preview.port`. Press Ctrl+C in the terminal to stop the preview.
 
 ## Application builds

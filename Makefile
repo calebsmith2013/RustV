@@ -229,6 +229,7 @@ check-docs: docs compiler
 	node tests/browser_fixtures.cjs
 	node tests/playground_tests.cjs
 	node tests/lantern_starters.cjs
+	node tests/editor_games.cjs
 	node tests/melody.cjs
 	node tests/completion.cjs
 	node tests/tune.cjs

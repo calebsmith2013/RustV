@@ -89,6 +89,7 @@ exports.run = async () => {
     await window.showTextDocument(doc);
     assert.equal(doc.languageId, 'rustv');
     await extensions.getExtension('rustv.rustv').activate();
+    assert.ok((await commands.getCommands()).includes('rustv.newLantern'));
     const at = (name, offset = 0) => doc.positionAt(doc.getText().indexOf(name) + offset);
     const execute = (name, ...args) => commands.executeCommand('vscode.execute' + name + 'Provider', uri, ...args);
     const defs = await execute('Definition', at('day.score', 5));

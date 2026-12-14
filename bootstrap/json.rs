@@ -1,6 +1,27 @@
 mod json {
     use std::collections::BTreeMap;
 
+    // Reader-only builds include this module for parsing.
+    #[allow(dead_code)]
+    pub fn quote(s: &str) -> String {
+        use std::fmt::Write;
+        let mut text = String::with_capacity(s.len() + 2);
+        text.push('"');
+        for c in s.chars() {
+            match c {
+                '"' => text.push_str("\\\""),
+                '\\' => text.push_str("\\\\"),
+                '\n' => text.push_str("\\n"),
+                '\r' => text.push_str("\\r"),
+                '\t' => text.push_str("\\t"),
+                '\0'..='\u{1f}' => write!(text, "\\u{:04x}", c as u32).unwrap(),
+                _ => text.push(c),
+            }
+        }
+        text.push('"');
+        text
+    }
+
     pub enum Value {
         Object(BTreeMap<String, Value>),
         Array(Vec<Value>),

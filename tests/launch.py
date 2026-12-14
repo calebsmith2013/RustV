@@ -34,6 +34,13 @@ with tempfile.TemporaryDirectory(prefix="rustv run ") as tmp:
     assert b"check [--lib] PROJECT" in call("--help").stdout
     assert b"--playground" in call("--help").stdout
     listed = call("new", "--lantern", "--list").stdout.decode()
+    catalog = json.loads(call("new", "--lantern", "--list", "--json").stdout)
+    assert json.loads(call("new", "--lantern", "--json", "--list").stdout) == catalog
+    for invalid in (("--json",), ("--list", "--json", "unused"), ("--list", "--json", "--json")):
+        call("new", "--lantern", *invalid, code=1)
+    assert not (root / "unused").exists()
+    assert [entry["name"] for entry in catalog] == [line.split()[0] for line in listed.splitlines()
+                                                    if line.startswith("  ")]
     lessons = json.loads((ROOT / "docs/tutorials/lessons.json").read_text())
     aliases = {"stars": "sketch", "flutter": "sprite", "bells": "music"}
     choices = {aliases.get(item["id"], item["id"]): item for item in lessons if item.get("gallery")}
@@ -44,6 +51,9 @@ with tempfile.TemporaryDirectory(prefix="rustv run ") as tmp:
         example = ROOT / item["path"]
         line = next(line for line in listed.splitlines() if line.split()[0] == name)
         assert item["gallery"]["title"] in line and ("[demo]" in line) == ("replay" in item), line
+        entry = next(row for row in catalog if row["name"] == name)
+        assert entry["title"] + " · " + entry["description"] == line.split(maxsplit=1)[1].removesuffix(" [demo]")
+        assert entry["demo"] == ("replay" in item)
         directory = root / ("make " + name)
         args = ["--template", name, directory] if name != "sprite" else [directory, "--template", name]
         notice = call("new", "--lantern", *args).stdout

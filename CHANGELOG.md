@@ -16,6 +16,7 @@
 - Repeat checks, builds, tests or runs after project edits with `rustv watch`. The watcher follows manifests, local dependencies and fixture changes.
 - [Manage the local SDK](docs/portable-sdk.md#manage-a-development-sdk) with `rustv doctor`, `rustv docs` and `rustv update`. Check for a newer stable release, install a selected version or verify an offline archive before switching kits.
 - Use [`rustv lsp --stdio`](docs/toolchain.md#editor-support) or the [VS Code extension](.vscode/extensions/rustv) for completions, hover, signature help, navigation, references, an outline, diagnostics, quick fixes and formatting. Unsaved project files are checked together. Run project tests or launch a live Lantern preview from the editor toolbar. Build the extension with `make vsix`.
+- [Create a Lantern game from VS Code](docs/toolchain.md#editor-support) in a trusted folder. Search the installed compiler's starters, open the new project with sample tests and try **Play with Tests**. Other editors can read the same list with `rustv new --lantern --list --json`.
 
 #### Offline playground and lessons
 
