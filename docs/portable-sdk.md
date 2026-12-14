@@ -261,6 +261,12 @@ Add `--package sqlite_store` for [checked SQLite transactions](api/sqlite_store.
 The development workspace includes this binding. The 0.0.2 archives
 include only the read package.
 
+Add `--package zip_writer` for [in-memory ZIP files](api/zip_writer.md).
+The development release package set also includes it. This supplies the
+precompiled Rust `zip` crate with the flate2 DEFLATE backend for Rust
+hosts. Run `python3 tests/zip_writer.py KIT` to link both compiler stages
+and check a native archive with an independent reader.
+
 ## Extend an installed SDK offline
 
 Some packages use only libraries already compiled into the portable

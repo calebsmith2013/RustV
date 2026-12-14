@@ -18,6 +18,18 @@ for a public API guide. The full SDK collects all workspace packages.
 Run `python3 tests/sdk_package_list.py` and rebuild the manual after
 changing the declarations. Check the actual binding on all intended targets.
 
+## ZIP output
+
+[zip_writer](../stdlib/packages/zip_writer/lib.rs) uses zip 9.4.1 with
+`deflate-flate2` and the Rust backend shared with gzip. Its
+[portable test](../tests/zip_writer.py) checks timestamp, byte contents,
+member order, CRC, file mode and compression using Python. Set the ZIP
+creator system explicitly. Its default changes the central directory
+between Linux and Windows for otherwise identical buffers. The unit tests
+exercise inclusive limits, empty entries and invalid paths. Keep its
+dependency in the locked mirror. The 0.0.2 SDK has no precompiled zip
+crate, so this package requires a new kit.
+
 ## Collections
 
 `core/collections.rv` implements deques and priority queues for native, synchronous and browser programs. The front stack is reversed. Rebalance when a requested end is empty. Priority groups use an ordered map with one deque per priority so ties stay in arrival order. Run `python3 tests/queue_values.py` to compare with Python's deque and stable sort and compile a synchronous Rust host. Keep the map key operations in `bootstrap/maps.rs` and `playground/standard.js` in sync.
