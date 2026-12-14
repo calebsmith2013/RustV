@@ -158,7 +158,7 @@ pub(super) fn run(mut args: Vec<OsString>, package: bool) -> Result<()> {
     let replay = option(&mut args, "--replay")?.map(PathBuf::from);
     let controls = option(&mut args, "--controls")?;
     if native && (replay.is_some() || controls.is_some() || !trailing.is_empty())
-        || args.iter().any(|s| s.as_encoded_bytes().starts_with(b"-"))
+        || args.iter().any(|s| s != "--locked" && s.as_encoded_bytes().starts_with(b"-"))
     {
         return Err(usage.into());
     }

@@ -228,6 +228,7 @@ def exercise(dist, target):
         subprocess.run([driver, "build-lib", ROOT / "examples/embedded/glide.rv", "-o", library],
                        cwd=work, check=True, timeout=180)
         assert library.is_file() and library.stat().st_size > 1000
+        subprocess.run([sys.executable, ROOT / "tests/locks.py", primary], cwd=work, check=True, timeout=300)
         qualify(kit, target)
         if (kit / "components/lantern.sha256").exists():
             from lantern_component import verify

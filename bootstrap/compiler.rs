@@ -13,6 +13,8 @@ mod launch;
 #[cfg(not(target_arch = "wasm32"))]
 mod workspace;
 #[cfg(not(target_arch = "wasm32"))]
+mod lockfile;
+#[cfg(not(target_arch = "wasm32"))]
 mod format;
 #[cfg(not(target_arch = "wasm32"))]
 mod lsp;
@@ -684,7 +686,7 @@ fn compile_command(
         launch::help();
         println!("\nWatch and share\n  rustv watch [check | build | test | run] [PROJECT] [--lib] [--interval MS]\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]");
         println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path]");
-        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--bench [--iterations N]]\n  rustv check [--lib] [PROJECT]\n  rustv build [-O] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
+        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--bench [--iterations N]]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [PROJECT]\n  rustv build [-O] [--locked] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -705,6 +707,7 @@ fn compile_command(
     }
     #[cfg(not(target_arch = "wasm32"))]
     match args.first().and_then(|s| s.to_str()) {
+        Some("lock") => return lockfile::run(&args[1..]),
         Some("lsp") => return lsp::run(&args[1..]),
         #[cfg(portable_sdk)]
         Some("sdk") => return components::run(&args[1..]),
@@ -785,13 +788,13 @@ fn compile_command(
         return Ok(());
     }
     let checking = args.first().is_some_and(|arg| arg == "check");
-    let module_only = checking && args.get(1).is_some_and(|arg| arg == "--lib");
+    let module_only = checking && args.iter().skip(1).any(|arg| arg == "--lib");
     #[cfg(not(target_arch = "wasm32"))]
     let _scratch = if checking {
         if module_only {
-            args.remove(1);
+            args.remove(args.iter().position(|arg| arg == "--lib").unwrap());
         }
-        if args[1..].iter().any(|arg| arg.as_encoded_bytes().starts_with(b"-")) {
+        if args[1..].iter().any(|arg| arg != "--locked" && arg.as_encoded_bytes().starts_with(b"-")) {
             return Err("usage: rustv1 check [--lib] PROJECT".into());
         }
         let mut sources = args.split_off(1);
@@ -809,13 +812,18 @@ fn compile_command(
     // Editor snapshots never execute a project's Cargo scripts.
     let (mut optimize, mut sdk_only) = (false, buffers.is_some());
     if args.first().is_some_and(|arg| arg == "build") {
+        let mut locked = false;
         while let Some(flag) = args.get(1).and_then(|arg| arg.to_str()) {
             match flag {
+                "--locked" if !locked => locked = true,
                 "-O" | "--optimize" if !optimize => optimize = true,
                 "--sdk-only" if !sdk_only => sdk_only = true,
                 _ => break,
             }
             args.remove(1);
+        }
+        if locked {
+            args.insert(1, "--locked".into());
         }
     }
     let host = if args.first().is_some_and(|arg| arg == "build")

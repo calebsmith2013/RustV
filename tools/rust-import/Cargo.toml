@@ -6,6 +6,7 @@ license = "GPL-3.0-only"
 publish = false
 
 [dependencies]
+sha2 = "0.10"
 proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
 syn = { version = "=2.0.119", features = ["full", "visit"] }
 toml = { version = "=1.1.4", default-features = false, features = ["serde", "parse", "display", "std"] }

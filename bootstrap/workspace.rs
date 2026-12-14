@@ -175,6 +175,8 @@ pub(super) struct Project {
     // Format and edit only this package. Dependencies are read-only inputs.
     pub owned: usize,
     pub manifests: Vec<PathBuf>,
+    pub bindings: BTreeMap<String, PathBuf>,
+    pub dependencies: BTreeSet<PathBuf>,
 }
 
 #[derive(Default)]
@@ -183,6 +185,7 @@ struct Graph {
     seen: BTreeSet<PathBuf>,
     bindings: BTreeMap<String, PathBuf>,
     sources: BTreeSet<PathBuf>,
+    dependencies: BTreeSet<PathBuf>,
     manifests: Vec<PathBuf>,
     files: Vec<PathBuf>,
 }
@@ -195,6 +198,9 @@ impl Graph {
                 "expected a regular source inside the package: {}",
                 path.display()
             ));
+        }
+        if self.active.len() > 1 {
+            self.dependencies.insert(id.clone());
         }
         if self.sources.insert(id) {
             if self.files.len() >= LIMIT {
@@ -270,6 +276,7 @@ impl Graph {
                     self.visit(&path)?;
                 }
             } else if path.extension().is_some_and(|s| s == "rv") {
+                self.dependencies.insert(target.clone());
                 self.add(path, target.parent().ok_or("missing dependency directory")?)?;
             } else {
                 return Err(format!(
@@ -331,6 +338,8 @@ impl Project {
             owned,
             files: graph.files,
             manifests: graph.manifests,
+            bindings: graph.bindings,
+            dependencies: graph.dependencies,
         })
     }
 
@@ -359,6 +368,10 @@ impl Project {
     }
 
     pub(super) fn protect(&self, output: &Path) -> Result<()> {
+        let lock = self.root.join(super::lockfile::NAME);
+        if lock.exists() {
+            check_output(&lock, output)?;
+        }
         for path in &self.manifests {
             check_output(path, output)?;
         }
@@ -383,6 +396,16 @@ pub(super) fn describe(args: &[OsString]) -> Result<()> {
 }
 
 pub(super) fn resolve(args: &[OsString]) -> Result<Option<Project>> {
+    if let Some(i) = args.iter().position(|a| a == "--locked") {
+        let mut rest = args.to_vec();
+        rest.remove(i);
+        if rest.iter().any(|a| a == "--locked") {
+            return Err("duplicate --locked".into());
+        }
+        let project = resolve(&rest)?.ok_or("--locked requires a project directory or RustV.toml")?;
+        super::lockfile::verify(&project)?;
+        return Ok(Some(project));
+    }
     match args {
         [] => Project::load(&current()?).map(Some),
         [file]

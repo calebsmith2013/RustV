@@ -173,6 +173,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     let mut paths = vec![];
     for arg in args {
         match arg.to_str() {
+            Some("--locked") => paths.push(arg),
             Some("--list") if !list => list = true,
             Some("--bench") if !bench => bench = true,
             Some("--help" | "-h") => {

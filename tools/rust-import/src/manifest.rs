@@ -210,3 +210,25 @@ pub(super) fn read(path: &Path, group: bool) -> Result<(), String> {
         .map_err(|msg| format!("{}: {msg}", path.display()))?;
     io::stdout().write_all(&result).map_err(|e| e.to_string())
 }
+
+// The same locked SHA-256 implementation serves every compiler stage. Read
+// the entire NUL-delimited request before answering so large projects cannot
+// deadlock on a full stdout pipe, including on Windows.
+pub fn hash_files() -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    use std::io::{self, Read};
+    let mut request = String::new();
+    io::stdin().read_to_string(&mut request).map_err(|e| e.to_string())?;
+    let mut lines = String::new();
+    for name in request.split_terminator('\0') {
+        let mut file = std::fs::File::open(name).map_err(|e| format!("{name}: {e}"))?;
+        if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+            return Err(format!("expected a regular dependency file: {name}"));
+        }
+        let mut digest = Sha256::new();
+        io::copy(&mut file, &mut digest).map_err(|e| format!("{name}: {e}"))?;
+        lines.push_str(&format!("{:x}\n", digest.finalize()));
+    }
+    print!("{lines}");
+    Ok(())
+}

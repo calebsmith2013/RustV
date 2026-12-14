@@ -751,6 +751,9 @@ fn translate(source: &str, selected: &BTreeSet<String>) -> Result<String> {
 }
 
 fn run() -> std::result::Result<(), String> {
+    if env::args_os().nth(1).is_some_and(|arg| arg == "--hash-files") {
+        return manifest::hash_files();
+    }
     if let Some(mode) = env::args_os()
         .nth(1)
         .filter(|arg| arg == "--manifest" || arg == "--programs")

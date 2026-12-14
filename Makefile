@@ -2,7 +2,7 @@ COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/jso
 COMPILER_SOURCES += bootstrap/declarations.rs bootstrap/literals.rs bootstrap/interpolation.rs bootstrap/patterns.rs bootstrap/list_patterns.rs bootstrap/sets.rs stdlib/modules/seq.rs
 COMPILER_SOURCES += core/lantern_collision.rv core/lantern_rect.rv core/lantern_grid.rv core/lantern_mesh.rv core/lantern_movement.rv core/tween.rv
 COMPILER_SOURCES += core/lantern_camera.rv
-COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs bootstrap/format.rs
+COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs bootstrap/lockfile.rs bootstrap/format.rs
 COMPILER_SOURCES += bootstrap/testing.rs bootstrap/test_assertions.rs
 COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests.rs web/preview.html $(wildcard bootstrap/starter_tests/*.rv)
@@ -324,6 +324,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/checksum.rs build/checksum-stage2.rs
 	python3 tests/launch.py
 	python3 tests/projects.py
+	python3 tests/locks.py
 	python3 tests/format.py
 	python3 tests/test_runner.py
 	python3 tests/lantern_tests.py

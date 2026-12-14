@@ -40,6 +40,30 @@ A dependency key selects files. Import the name declared in those files with
 `use local`. For example, when the music library declares `module notes;`,
 write `use local notes as tune;` to call `tune.play()`.
 
+### Lock local dependencies
+
+Run `rustv lock` in your project and commit `RustV.lock` alongside
+`RustV.toml`. It lists the resolved paths and SHA-256 checksums for the
+local libraries, including their manifests, nested sources and files read
+by `embed_text` and `embed_bytes`. Your own application code and tests
+can change without refreshing the lock.
+
+```sh
+rustv lock
+rustv lock --check
+rustv test --locked
+rustv build --locked -O
+```
+
+Use `--locked` with a project directory or manifest for `check`, `build`,
+`test`, `run`, `web`, `preview`, `play` and `package`. It checks the lock
+before compiling. Ordinary builds keep using the current local files.
+After changing a library, review the changes and run `rustv lock` again
+to accept them. A changed path, a new sibling source or different line
+endings can change a checksum. Moving the workspace as a whole preserves
+the relative paths. The lock tracks local dependencies only. Keep
+`Cargo.lock` too when using external Cargo packages.
+
 ### Start a practice project
 
 With the matching offline manual installed, choose a

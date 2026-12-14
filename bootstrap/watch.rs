@@ -30,6 +30,7 @@ impl Watch {
             root = project.root.clone();
             watch.files.extend(project.manifests.iter().cloned());
             watch.files.insert(project.root.join("RustV.toml"));
+            watch.files.insert(project.root.join(super::lockfile::NAME));
             let mut files = project.files.clone();
             if tests {
                 files.extend(project.tests()?);

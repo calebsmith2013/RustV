@@ -199,7 +199,7 @@ impl Options {
                 Some("--deny-warnings") if !options.host_config.strict => {
                     options.host_config.strict = true;
                 }
-                Some("--sdk-only" | "--optimize" | "-O") => rest.push(flag),
+                Some("--sdk-only" | "--optimize" | "-O" | "--locked") => rest.push(flag),
                 Some("--all-targets") if !options.all && options.requested.is_empty() => {
                     options.all = true
                 }
