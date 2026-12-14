@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 from prepare_libgit2 import prepare
 import vendor_sdk
+import sdk_packages
 
 def install_library(source, destination):
     # A concurrent rustc process may have the previous rlib memory mapped.
@@ -101,7 +102,7 @@ for line in subprocess.check_output(command, text=True, env=env).splitlines():
                     and host_features[target].issubset(event["features"])):
                 if host_artifacts.setdefault(target, file.name) != file.name:
                     raise RuntimeError(f"ambiguous native host library {target}")
-            if target in {"gitbox_storage", "sqlite", "local_http", "host_metrics"} and file.suffix == ".rlib":
+            if target in sdk_packages.WORKSPACE and file.suffix == ".rlib":
                 dest = build / "packages" / f"lib{target}.rlib"
                 dest.parent.mkdir(exist_ok=True)
                 install_library(file, dest)

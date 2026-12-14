@@ -9,10 +9,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-import tomllib
 
 import lantern_interface
 import rustv_sdl
+import sdk_packages
 import vendor_sdk
 
 
@@ -81,14 +81,6 @@ def cargo_events(manifest, directory, env, *options):
                "--message-format=json-render-diagnostics", "--target-dir", directory, *options]
     for line in subprocess.check_output(command, cwd=ROOT, env=env, text=True).splitlines():
         yield json.loads(line)
-
-
-def portable_packages():
-    for path in (ROOT / "stdlib/packages").glob("*/Cargo.toml"):
-        with path.open("rb") as manifest:
-            package = tomllib.load(manifest)["package"]
-        if package.get("metadata", {}).get("rustv", {}).get("portable") is True:
-            yield package["name"]
 
 
 def install_libraries(sdk, target, env, packages):
@@ -228,6 +220,8 @@ def main():
     version = subprocess.check_output(["rustc", "-vV"], text=True)
     host = next(line.split()[1] for line in version.splitlines() if line.startswith("host: "))
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release-packages", action="store_true",
+                        help="include the packages selected for native release archives")
     parser.add_argument("--target", action="append", metavar="TRIPLE",
                         help="repeat for a multi-target SDK, defaults to the host")
     parser.add_argument("--package", action="append", metavar="NAME", default=[],
@@ -245,7 +239,9 @@ def main():
     if args.embed_cargo and not args.embed_tools:
         parser.error("--embed-cargo requires --embed-tools")
     packages = set(args.package)
-    unknown = packages.difference(portable_packages())
+    if args.release_packages:
+        packages.update(sdk_packages.RELEASE)
+    unknown = packages.difference(sdk_packages.PORTABLE)
     if unknown:
         parser.error("unavailable portable SDK package(s): " + ", ".join(sorted(unknown)))
     targets = args.target or [host]
