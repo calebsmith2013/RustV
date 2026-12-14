@@ -7,6 +7,25 @@ host builds separate from the foreign shared libraries some crates also
 produce. See `install_zig_wrappers` in `tools/build_portable_sdk.py` and
 the export-definition handling in `bootstrap/zig.rs`.
 
+## Graphics selection
+
+Use [`--headless`](../docs/portable-sdk.md#skip-graphics-for-command-line-programs)
+for programs without QR, raster, SDL or Lantern imports. The full feature
+and ordinary portable builder select `rustv_modules/graphics`. Keep this
+feature explicit in portable builds using `--no-default-features`.
+`tools/build_portable_sdk.py` also skips the generated graphics modules
+and Lantern type metadata on headless builds. Each pack records its own
+choice. `bootstrap/targets.rs` checks the selected packs, including
+external roots, before starting a link. The installed module list is the
+intersection of the packs beside the driver.
+
+Run `python3 tests/portable_sdk.py KIT` for each profile. Both driver
+stages must link each installed target. Execute host binaries and check
+foreign headers. Test every headless pack through `--sdk-root` and make
+sure a rejected graphics import leaves the previous output untouched.
+Also run `tests/prebuilt_runtime.py` for embedded linker inputs. Ordinary
+release archives still require the graphics libraries.
+
 ## ARM64 Linux setup
 
 Zig 0.14.1's C driver rejects the Cortex-A53 linker flag from rustc.

@@ -15,9 +15,12 @@ pub mod ids;
 pub mod music;
 pub mod net;
 pub mod pcm;
+#[cfg(feature = "graphics")]
 pub mod qr;
+#[cfg(feature = "graphics")]
 pub mod raster;
 pub mod resample;
+#[cfg(feature = "graphics")]
 pub mod sdl;
 pub mod seq;
 pub mod option;

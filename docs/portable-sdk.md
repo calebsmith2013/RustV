@@ -209,6 +209,27 @@ unit. Rebuild it after changing Rust versions. Inspect `sdk.version` for
 the toolchain, host, target and hashes of the top-level libraries and
 selected packages.
 
+### Skip graphics for command-line programs
+
+Add `--headless` to omit the QR, raster, SDL and Lantern libraries from
+every selected target. Setup skips their generated code, image codecs,
+QR dependencies and graphics metadata. This reduces the dependency graph
+for command-line programs and services. Standard kits retain graphics.
+
+```sh
+python3 tools/build_portable_sdk.py --headless --release-packages --data-libs --output build/headless
+build/headless/rustv1 --modules
+build/headless/rustv1 doctor
+python3 tests/portable_sdk.py build/headless
+```
+
+The flag also works with repeated `--target` options and
+[`--prebuilt-runtime`](#prepare-native-linker-inputs-once). Verify those
+kits with `python3 tests/prebuilt_runtime.py KIT`. Each `sdk.version`
+records the choice. The driver checks the selected pack before linking a
+graphics import. Use a regular kit for graphics applications and release
+archives.
+
 ### Precompile data libraries
 
 For Rust code that stores and reloads records, add `--data-libs` while
@@ -498,13 +519,16 @@ The tests execute only binaries matching the host triple.
 
 ## Module coverage
 
-Run `rustv1 --modules` in the installed SDK to list its available modules.
-These include `cli`, `csv`, `fs`, `grid`, `hash`, `math`, `music`, `sdl`, `seq`,
+Run `rustv1 --modules` to list the standard modules shared by the installed packs.
+These include `cli`, `csv`, `fs`, `grid`, `hash`, `math`, `music`, `seq`,
 `text`, `time` and `url`. Existing platform limits on individual operations
-still apply. Compressed JSON snapshots and `encoding.open_aes256_gcm`
-require the full profile.
+still apply. Compressed JSON snapshots require the full profile.
+Development kits include [`std crypto`](api/crypto.md) and can read
+existing [`encoding.open_aes256_gcm`](api/encoding.md#open-an-authenticated-message)
+messages. Use a full build for this operation on 0.0.2.
 
-Each kit includes Lantern core and the public types for checking games.
+Kits prepared without `--headless` include `qr`, `raster`, `sdl`, Lantern
+core and the public types for checking games.
 The release kits can export a playable page right away. If you built your own
 kit, extract the [offline manual](README.md) into a folder named `site`
 beside `rustv1` or set `RUSTV_DOCS` to the extracted folder.

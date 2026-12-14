@@ -34,7 +34,7 @@ def build_driver(output, env, host, *flags):
     raise RuntimeError("missing portable driver")
 
 
-def build_drivers(sdk, target, host, version):
+def build_drivers(sdk, target, host, version, *, headless=False):
     commit = next(line.split()[1] for line in version.splitlines() if line.startswith("commit-hash: "))
     env = dict(os.environ, RUSTV_PORTABLE_TARGET=target, RUSTV_PORTABLE_HOST=host,
                RUSTV_RUSTC_COMMIT=commit)
@@ -61,6 +61,14 @@ def build_drivers(sdk, target, host, version):
             sources.append(ROOT / "core/notes.rv")
         translate(name, sources, "emit-module")
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
+    if not headless:
+        generate_graphics(generated, translate)
+    build_driver(sdk / ("rustv1" + SUFFIX), env, host, "--features", "stage1")
+    shutil.copy2(sdk / ("rustv1" + SUFFIX), sdk / ("rustv" + SUFFIX))
+    return env
+
+
+def generate_graphics(generated, translate):
     rustv_sdl.verify()
     kernels = sorted((rustv_sdl.PORT / "src").glob("*.rv"))
     kernels.extend(ROOT / "core" / name for name in ("mesh.rv", "ink.rv", "stamp.rv"))
@@ -71,9 +79,6 @@ def build_drivers(sdk, target, host, version):
     (generated / "lantern.rs").write_bytes(b"use rustv_std::prelude::*;\n" + items)
     translate("lantern_api", sorted((ROOT / "native/lantern").glob("*.rv")), "emit-module")
     (generated / "interface.rs").write_text("\n".join(lantern_interface.interface(ROOT)), encoding="utf-8")
-    build_driver(sdk / ("rustv1" + SUFFIX), env, host, "--features", "stage1")
-    shutil.copy2(sdk / ("rustv1" + SUFFIX), sdk / ("rustv" + SUFFIX))
-    return env
 
 
 def cargo_events(manifest, directory, env, *options):
@@ -89,13 +94,15 @@ def portable_packages():
     yield from sorted(sdk_packages.PORTABLE)
 
 
-def install_libraries(sdk, target, env, packages, *, data_libs=False):
+def install_libraries(sdk, target, env, packages, *, data_libs=False, headless=False):
     directory = BUILD / "portable-target"
     deps = sdk / "stdlib-deps"
     deps.mkdir()
     if packages:
         (sdk / "packages").mkdir()
     selected = [arg for name in sorted(packages) for arg in ("-p", name)]
+    if not headless:
+        selected.extend(["--features", "rustv_modules/graphics"])
     if data_libs:
         selected.extend(["--features", "rustv_modules/portable-data"])
     # Cargo reports host build dependencies alongside the target's libraries.
@@ -240,11 +247,14 @@ def runtime_targets(use_zig, prebuilt):
     return set(use_zig) if prebuilt else use_zig & {"aarch64-unknown-linux-gnu"}
 
 
-def write_manifest(pack, target, version, *, prebuilt=False, data_libs=False, host_rust=False):
+def write_manifest(pack, target, version, *, prebuilt=False, data_libs=False, host_rust=False,
+                   headless=False):
     shutil.copy2(ROOT / "VERSION", pack)
     with (pack / "sdk.version").open("w", encoding="utf-8") as manifest:
         manifest.write(version)
         print(f"target: {target}", file=manifest)
+        if headless:
+            print("headless", file=manifest)
         if data_libs:
             print("data-libs", file=manifest)
         if prebuilt:
@@ -271,6 +281,8 @@ def main():
                         help="include a portable workspace SDK package")
     parser.add_argument("--data-libs", action="store_true",
                         help="precompile serialization, date, database and logging support for Rust hosts")
+    parser.add_argument("--headless", action="store_true",
+                        help="omit QR, raster, SDL and Lantern libraries from every target")
     zig = parser.add_mutually_exclusive_group()
     zig.add_argument("--zig", action="store_true", help="use Zig for every selected target")
     zig.add_argument("--prebuilt-runtime", action="store_true",
@@ -322,7 +334,7 @@ def main():
         sdk = work / "sdk"
         sdk.mkdir()
         vendor_sdk.prepare(BUILD)
-        base = build_drivers(sdk, default, host, version)
+        base = build_drivers(sdk, default, host, version, headless=args.headless)
         install_importer(sdk, host)
         shutil.copy2(ROOT / "LICENSE", sdk)
         if many:
@@ -339,15 +351,17 @@ def main():
                 platform_runtime.install(pack, target, work, BUILD, ROOT)
             if target in use_zig:
                 install_zig_wrappers(pack, target, env, wrapper, prebuilt=target in runtimes)
-            install_libraries(pack, target, env, packages, data_libs=args.data_libs)
-            install_lantern(pack, target, env)
+            install_libraries(pack, target, env, packages, data_libs=args.data_libs,
+                              headless=args.headless)
+            if not args.headless:
+                install_lantern(pack, target, env)
             if target in runtimes:
                 (pack / (target + "-cc" + SUFFIX)).unlink()
                 # Test the installed backend, including when the setup host
                 # selects its own toolchain for Cargo build scripts.
                 base.pop("CARGO_TARGET_" + target.upper().replace("-", "_") + "_LINKER", None)
             write_manifest(pack, target, version, prebuilt=target in runtimes,
-                           data_libs=args.data_libs, host_rust=not embed)
+                           data_libs=args.data_libs, host_rust=not embed, headless=args.headless)
         if runtimes:
             platform_runtime.install_notices(sdk, runtimes)
         if embed:

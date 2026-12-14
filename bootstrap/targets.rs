@@ -21,7 +21,11 @@ pub(super) fn help() {
     println!("{}", super::rust_host::USAGE);
     println!("{}", programs::USAGE);
     println!("Use --out-dir with multiple targets. Run rustv1 --modules to list standard modules.");
-    println!("Try rustv1 new --lantern --template garden song, then rustv1 web --playground song -o song.html.");
+    if headless().unwrap_or(false) {
+        println!("Headless SDK. Run rustv1 doctor to check installed target packs.");
+    } else {
+        println!("Try rustv1 new --lantern --template garden song, then rustv1 web --playground song -o song.html.");
+    }
 }
 
 pub(super) fn supports(module: &str) -> bool {
@@ -30,6 +34,26 @@ pub(super) fn supports(module: &str) -> bool {
         "archive" | "audio" | "desktop" | "document" | "git" | "http" | "lfs" |
         "parquet" | "process" | "service" | "syntax" | "vault"
     )
+}
+
+const GRAPHICS: [&str; 3] = ["qr", "raster", "sdl"];
+
+pub(super) fn headless() -> Result<bool> {
+    let driver = super::driver_path()?;
+    let kit = driver.parent().ok_or("missing compiler directory")?;
+    // The seed compiler can list its capabilities before installing any packs.
+    let installed = kit.join("targets").is_dir() || kit.join("sdk.version").is_file();
+    Ok(installed && installed_packs(kit)?.iter().any(|pack| pack.headless))
+}
+
+pub(super) fn installed_modules() -> Result<()> {
+    let headless = headless()?;
+    for (module, _) in super::STANDARD_MODULES {
+        if supports(module) && !(headless && GRAPHICS.contains(module)) {
+            println!("{module}");
+        }
+    }
+    Ok(())
 }
 
 /// An embedded backend is relative to the native driver. Packs can live
@@ -292,6 +316,16 @@ impl Options {
         let mut jobs = Vec::new();
         let mut outputs = BTreeSet::new();
         for pack in packs {
+            if pack.headless {
+                let missing = GRAPHICS.into_iter().find(|name| imports.standard.contains(*name))
+                    .or_else(|| imports.lantern.then_some("lantern"));
+                if let Some(module) = missing {
+                    return Err(format!(
+                        "{}: {module} is unavailable in a headless SDK. Prepare the pack without --headless",
+                        pack.target
+                    ));
+                }
+            }
             if imports.lantern {
                 pack.require("librustv_lantern.rlib")?;
                 if plan.check_visual {
@@ -429,6 +463,13 @@ fn field<'a>(manifest: &'a str, key: &str) -> Result<&'a str> {
 /// Diagnostic checks describe the kit next to the driver, even when a
 /// particular project selects additional targets with RUSTV_TARGET_DIR.
 pub(super) fn installed(kit: &Path) -> Result<Vec<(String, PathBuf)>> {
+    Ok(installed_packs(kit)?
+        .into_iter()
+        .map(|pack| (pack.target, pack.lib))
+        .collect())
+}
+
+fn installed_packs(kit: &Path) -> Result<Vec<Pack>> {
     let targets = kit.join("targets");
     let options = Options {
         root: Some(if targets.is_dir() {
@@ -438,16 +479,13 @@ pub(super) fn installed(kit: &Path) -> Result<Vec<(String, PathBuf)>> {
         }),
         ..Options::default()
     };
-    Ok(options
-        .packs(kit, true)?
-        .into_iter()
-        .map(|pack| (pack.target, pack.lib))
-        .collect())
+    options.packs(kit, true)
 }
 
 struct Pack {
     lib: PathBuf,
     target: String,
+    headless: bool,
 }
 
 impl Pack {
@@ -469,7 +507,8 @@ impl Pack {
                 lib.display()
             ));
         }
-        let pack = Self { lib, target };
+        let headless = manifest.lines().any(|line| line == "headless");
+        let pack = Self { lib, target, headless };
         pack.require("librustv_std.rlib")?;
         pack.require("librustv_modules.rlib")?;
         if !pack.lib.join("stdlib-deps").is_dir() {
