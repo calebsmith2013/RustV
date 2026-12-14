@@ -145,6 +145,7 @@ leaves existing files alone.
 | `cove` | [Firefly Cove](index.html#play/cove) | Collect the five sparks and listen for the melody. |
 | `tea` | [Tea Break](index.html#play/tea) | Brew a cup, switch tabs and come back to the paused timer. |
 | `sunskip` | [Sunskip](index.html#play/sunskip) | Change the jump button and check the prompt. |
+| `pearlight` | [Pearlight](index.html#play/pearlight) | Give Pip a faster stride in [the orchard](#bring-the-harvest-home). |
 | `mail` | [Air Mail](index.html#play/mail) | Draw a new route through the islands. |
 | `night` | [Night Line](index.html#play/night) | Hop between the cables to pick up stars. |
 | `carp` | [Sky Carp](index.html#play/carp) | Turn on the mesh and change the wind. |
@@ -288,6 +289,46 @@ rustv1 run cafe
 Open **Replays** and play the example to see five catches. Pause mid-drop and advance one frame at a time. Try changing the tolerance of `23.0` in `update`. See which landing the [same recording](../examples/lantern/stack.json) misses first. To share your version, use [Download HTML](lantern-web.md#save-a-game-in-the-playground).
 
 To show a timer in a sketch, draw `f"{event.elapsed:.2} s"` with `art.caption`. Use `f"{count:02}"` to keep the score two digits wide. See [Format a scoreboard](language.md#format-a-scoreboard) for a runnable example.
+
+## Bring the harvest home
+
+![Pip the red panda catches a golden pear under a string of paper lamps](assets/pearlight.png)
+
+Open [Pearlight](index.html#play/pearlight). Tap, press Space or use the
+bottom gamepad button. Drag the basket, tap a destination or steer with
+Left and Right, A and D, the D-pad or the left stick. A pear bounces off
+the edge of the grove, so watch where it will cross the rim. Let purple
+thorns pass by. Use P, Start or the pause button to take a break.
+
+Fill three baskets with three, four and five pears. Consecutive catches
+earn 10, 20, 30 and then 40 points each. A miss or a thorn costs one of
+three hearts and breaks the streak. A perfect harvest is worth 420 points.
+
+Create an editable copy in the development SDK. The last command exports
+the [recorded perfect run](../examples/lantern/pearlight.json) with the
+game so you can watch it again offline.
+
+```sh
+rustv new --lantern --template pearlight --with-demo orchard
+rustv check orchard
+rustv web --playground --replay orchard/demo.json orchard -o pearlight.html
+```
+
+Run `rustv play orchard` to [preview edits](lantern-web.md#preview-a-game-while-you-edit).
+In [the source](../examples/lantern/pearlight.rv), try these changes.
+
+- Set `PACE` to `170.0`. How soon do you have to move to catch a pear on
+  the far side? Restore it to `245.0` to follow the original recording.
+- Find `art.move_rect` in `pick`. Change the last argument from `1.0` to
+  `0.4`. Fruit now loses horizontal speed on a [bounce](api/lantern.md#slide-or-bounce-through-a-frame).
+- Change the colors in `valley`. The game paints each new sky once, while
+  a [scene transition](api/lantern.md#switch-scenes-during-a-fade) hides
+  the switch. The [emitter](api/lantern.md#float-embers-over-a-campfire)
+  keeps fireflies drifting over the grass.
+
+The desktop game and standalone HTML can [keep a best score](api/storage.md#beat-a-high-score).
+Playground runs and replays use temporary saves. A recording cannot
+replace your personal best.
 
 ## Map a garden
 

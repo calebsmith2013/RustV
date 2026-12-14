@@ -686,6 +686,27 @@
     "replay": "examples/lantern/sunskip.json"
   },
   {
+    "id": "pearlight",
+    "gallery": {
+      "groups": ["games"],
+      "rank": 0.03125,
+      "title": "Pearlight",
+      "topic": "Scenes and scores",
+      "line": "Carry a basket through three groves. Catch golden pears and dodge purple thorns.",
+      "frame": 50
+    },
+    "title": "Bring home the harvest in Pearlight",
+    "description": "Guide Pip the red panda from dusk to dawn. Each grove has a new sky and faster fruit. Catch several pears in a row to earn up to 40 points per pear.",
+    "path": "examples/lantern/pearlight.rv",
+    "output": "",
+    "challenge": "Fill all three baskets. Try for 420 points without losing a heart. Then change PACE and play again. Which catches get harder?",
+    "goal": "Harvest home!\n",
+    "visual": true,
+    "live": true,
+    "controls": "Tap, press Space or use the bottom gamepad button to start. Steer with arrows, A/D, the D-pad, left stick or a tap or drag. Pause with P, Start or the top right button.",
+    "replay": "examples/lantern/pearlight.json"
+  },
+  {
     "id": "night",
     "gallery": {
       "groups": ["games"],

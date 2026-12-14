@@ -212,6 +212,25 @@ for (let tick = 0; tick < 1026; tick++) {
 assert.equal(finalJump.game, null);
 assert.equal(finalJump.stdout, "High five!\n");
 
+require("./pearlight.cjs")(options => open("pearlight", options));
+const orchard = path.join(__dirname, "../examples/lantern/pearlight.json");
+const harvest = open("pearlight", {replay: fs.readFileSync(orchard, "utf8")});
+let basket = harvest.first;
+assert.equal(basket.game.replay, 610);
+let orchardPause;
+for (let tick = 0; tick < 610; tick++) {
+    if (tick) basket = harvest.step();
+    assert.ok(!basket.error && !basket.stderr, basket.error || basket.stderr);
+    assert.equal(basket.saves, undefined, "replays must not write a high score");
+    if (tick === 74) orchardPause = Buffer.from(basket.frame.data);
+    if (tick === 80) assert.deepEqual(Buffer.from(basket.frame.data), orchardPause);
+    if ([0, 16, 50, 75, 80, 103, 120, 213, 230, 430, 570, 609].includes(tick)) {
+        save("pearlight", tick, basket, orchard);
+    }
+}
+assert.equal(basket.game, null);
+assert.equal(basket.stdout, "Harvest home!\n");
+
 const right = {keys: ["Right"], dt: 0.025};
 require("./contacts.cjs")(options => open("contacts", options, true), save);
 require("./focus.cjs")(options => open("focus", options, true), save);

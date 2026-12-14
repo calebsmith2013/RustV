@@ -87,6 +87,22 @@ Run `tests/controls.rv` with `tests/controls.json` via `tests/launch.py`.
 and `tests/web_target.cjs`. Sunskip's longer replay also switches controller
 labels and rebinds the jump key before completing all five jumps.
 
+## Pearlight
+
+`examples/lantern/pearlight.rv` is a complete starter and a playable
+lesson. Keep `bootstrap/starters.rs` and `docs/tutorials/lessons.json` in
+sync with the game and its input recording. The three groves draw one
+background at a time. Drawing every sky on startup used most of the
+worker's execution budget before a player could edit the game.
+
+The recording in `examples/lantern/pearlight.json` spans 610 frames. Use
+`rustv preview examples/lantern/pearlight.rv --replay examples/lantern/pearlight.json --frame 50 -o build/pear.png`
+with the native engine for the manual image. `tests/music.cjs` compares
+every frame and stereo sample. Both browser workers run
+`tests/pearlight.cjs` with temporary input snapshots to check a lost
+game, score publication, quick controller taps, restart and damaged data.
+Recordings use the game's separate temporary score.
+
 ## Backends
 
 See [architecture](architecture.md) for the engine package boundary and

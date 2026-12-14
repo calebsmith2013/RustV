@@ -15,7 +15,8 @@ function compiledGame(binary) {
             saves: input.saves} : {...input.devices};
         if (event.pad) {
             const pad = event.pad;
-            event.pad = {...pad, buttons: buttons.filter((_, i) => pad.buttons[i])};
+            // A quick tap can have a pressed edge and no held buttons.
+            event.pad = {...pad, buttons: buttons.filter((_, i) => pad.buttons?.[i])};
         }
         if (!first) {
             if (Number.isFinite(event.dt)) event.dt = Math.max(0, Math.min(60, event.dt));

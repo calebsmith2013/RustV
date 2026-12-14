@@ -68,6 +68,8 @@ const STARTERS: &[Starter] = &[
         .demo(include_bytes!("../examples/lantern/cove.json")),
     game("sunskip", "Sunskip · jump through five rings", include_bytes!("../examples/lantern/sunskip.rv"))
         .demo(include_bytes!("../examples/lantern/sunskip.json")),
+    game("pearlight", "Pearlight · catch pears in three moonlit groves", include_bytes!("../examples/lantern/pearlight.rv"))
+        .demo(include_bytes!("../examples/lantern/pearlight.json")),
     game("mail", "Air Mail · plot a flight across three islands", include_bytes!("../examples/lantern/air_mail.rv"))
         .demo(include_bytes!("../examples/lantern/air_mail.json")),
     game("night", "Night Line · hop between cables to collect stars", include_bytes!("../docs/tutorials/night_line.rv"))

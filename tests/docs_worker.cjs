@@ -17,6 +17,12 @@ require("./game_storage.cjs")(options => {
     assert.ok(first.game, first.error);
     return {first, step: devices => session({type: "step", devices})};
 });
+require("./pearlight.cjs")(options => {
+    const session = createRunner();
+    const source = fs.readFileSync(path.join(__dirname, "../examples/lantern/pearlight.rv"), "utf8");
+    const first = session({binary, source, stdin: "", ...options});
+    return {first, step: devices => session({type: "step", devices})};
+});
 {
     const session = createRunner();
     const source = 'use lantern as a; fn main() -> result<unit> { a.sketch("Silent", 8, 8, |_, _| ok(())) }';
@@ -1190,6 +1196,7 @@ const results = JSON.parse(fs.readFileSync(0, "utf8")).map(item => {
         if (item.id === "cove") playExample(session, item, previews);
         if (item.id === "sunskip") jumpCourse(session, item, previews);
         const checkpoints = {
+            pearlight: [16, 50, 75, 80, 103, 120, 213, 230, 430, 570],
             rose: [36, 52, 75, 93, 123, 160, 178],
             mail: [32, 47, 88, 109, 168, 209, 225],
             carp: [21, 34, 49, 66, 67, 115, 131],

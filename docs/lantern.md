@@ -49,6 +49,10 @@ The change happens behind the darkest part of the fade. [Try the
 scene clock](api/lantern.md#switch-scenes-during-a-fade) with half-second
 steps, then [trace a frame](playground.md#trace-a-program).
 
+[Pearlight](lantern-sketch.md#bring-the-harvest-home) uses the midpoint
+of a fade to paint a new sky and reset the basket. Try following `play`
+through the switch to see what carries over between groves.
+
 ## Light a scene
 
 [Hang two lamps over a garden](api/lantern.md#light-a-night-garden) to

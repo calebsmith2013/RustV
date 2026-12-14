@@ -4,6 +4,7 @@
 
 ### Added
 
+- [Play Pearlight](docs/lantern-sketch.md#bring-the-harvest-home), a three-grove Lantern game with keyboard, touch and controller input. Create a local copy and its perfect run with `rustv new --lantern --template pearlight --with-demo orchard`.
 - [Add a continuous stream of particles](docs/api/lantern.md#float-embers-over-a-campfire) with Lantern emitters. Change the wind, spawn area and colors, or sample any time again to draw your own trails in a replay.
 - [Light a scene](docs/api/lantern.md#light-a-night-garden) with up to 64 colored point lights per pass. Lantern supports ambient lighting, additive glow, saturation, vignettes and scanlines in native games and both browser players.
 - [Recolor a sprite](docs/api/lantern.md#recolor-a-sprite-with-a-fragment-shader) with `lantern.shade`. A RustV fragment callback receives the coordinates and original RGBA value of each pixel and returns a new color.
@@ -51,6 +52,7 @@
 
 ### Fixed
 
+- Compiled web games accept a controller tap without a list of buttons still held, matching the playground.
 - Portable Windows SDK builds no longer warn about the unused vault helper or the Unix directory sync import.
 - Windows creates save files and locks with the current user as owner, including when running as an administrator. The installed SDK test checks ownership and permissions after concurrent saves without loading a PowerShell module.
 - Fixed the Windows compiler build after the link cache change. Its cache entries keep the four-byte zero permissions field on both x86-64 and ARM64.

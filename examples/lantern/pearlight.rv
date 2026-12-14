@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Pearlight · Carry the harvest home before Pip runs out of hearts.
+// Try changing PACE, the three goals in quota, or the notes in main.
+use lantern as art;
+use std math;
+use std random;
+use std seq;
+use std storage;
+
+const PACE = 245.0;
+const INK = 0x1d193b;
+const CREAM = 0xffefc9;
+const GOLD = 0xffcf52;
+const MINT = 0x86ffcd;
+const ROSE = 0xff9093;
+const BOOK = "rustv.pearlight";
+
+struct Orchard(art.Sprite pip, art.Sprite pear, art.Sprite thorn,
+               art.Sprite heart, list<art.Sound> bells, art.MoveBindings controls);
+copy struct Drop(art.Rect2 body, art.Vec2 velocity, bool thorn);
+struct Harvest(art.Scene screen, art.Sprite sky, int grove, int count, int hearts,
+               int points, int streak,
+               int best, bool saved, bool paused, f32 clock, f32 x, f32 target, f32 stride,
+               int turn, Drop fruit, f32 wait, art.Vec2 hit, f32 flash, bool sweet);
+
+fn v(f32 x, f32 y) -> art.Vec2 { art.Vec2(x, y) }
+
+fn panda() -> result<art.Sprite> {
+    let face = art.pixel_art([
+        "..000...........000..",
+        ".03330.........03330.",
+        ".0355300000000035530.",
+        ".0351122222222211530.",
+        ".0112223333333222110.",
+        ".0122332222222332210.",
+        "012333222222222333210",
+        "013355533222335553310",
+        "013150403333304051310",
+        "013150003333300051310",
+        ".0333663330333663330.",
+        "..03333333333333330..",
+        "....0077888887700....",
+        "....0500777770050....",
+        "....000..000..000...."
+    ], [INK, 0xc14134, 0xfa7735, 0xffe5b7, 0xffffff, 0x782c3d,
+        ROSE, 0x15838c, MINT])?;
+    return ok(art.sprite(face));
+}
+
+fn fruit() -> result<art.Sprite> {
+    let pear = art.pixel_art([
+        "....00...000.",
+        ".....1000550.",
+        "......10550..",
+        ".....02200...",
+        ".....0320....",
+        "....043320...",
+        "...04333320..",
+        "..0433333320.",
+        ".04333333220.",
+        ".04333333210.",
+        ".03333332210.",
+        "..022222110..",
+        "...0111110...",
+        "....00000...."
+    ], [0x6c2e31, 0xe35b29, 0xffad25, 0xffe94d, 0xfffee0, 0x94f87b])?;
+    return ok(art.sprite(pear));
+}
+
+fn burr() -> result<art.Sprite> {
+    let thorns = art.pixel_art([
+        "......2......",
+        "..2..212..2..",
+        "..222111222..",
+        "...1100011...",
+        "..210000012..",
+        ".21030003012.",
+        "2100030300012",
+        ".21000000012.",
+        "..210333012..",
+        "...1100011...",
+        "..222111222..",
+        "..2..212..2..",
+        "......2......"
+    ], [0x1e123b, 0x743c93, 0xf786fa, 0xffc9e8])?;
+    return ok(art.sprite(thorns));
+}
+
+fn heart() -> result<art.Sprite> {
+    let life = art.pixel_art([".00.00.", "0110110", "0211110", "0111110", ".01110.", "..010..", "...0..."],
+                             [0xbd3657, 0xff667e, 0xffddbb])?;
+    return ok(art.sprite(life));
+}
+
+// Draw a backdrop once per grove. The sky changes from dusk to dawn.
+fn valley(int level) -> result<art.Sprite> {
+    let p = art.frame(320, 192)?;
+    let top = [0x181845, 0x0b1338, 0x543975][level];
+    let horizon = [0xb96a97, 0x36778e, 0xffae69][level];
+    let ridge = [0x624475, 0x2c4569, 0x98466a][level];
+    let slope = [0x88557e, 0x49768c, 0xcf6965][level];
+    art.gradient(p, 0.0, 0.0, 320, 128, top, horizon)?;
+    for i in 0..104 {
+        let x = 320.0 * random.unit_at(63, i);
+        let y = 104.0 * random.unit_at(129, i);
+        art.set(p, x, y, 0xffdda9)?;
+        if i % 13 == 0 {
+            art.line(p, x - 1.0, y, x + 1.0, y, 0xcab6de)?;
+            art.line(p, x, y - 2.0, x, y + 2.0, 0xcab6de)?;
+        }
+    }
+    let moon = [v(247.0, 58.0), v(76.0, 61.0), v(182.0, 94.0)][level];
+    let light = [0xffdfaf, 0xa9f2ef, 0xffdb85][level];
+    art.circle(p, moon.x, moon.y, 19.0, light)?;
+    if level == 0 { art.circle(p, moon.x - 6.0, moon.y - 5.0, 17.5, 0x523463)?; }
+    art.glow(p, [art.Light(moon, 53.0, light, 0.29)])?;
+    for i in 0..9 {
+        let x = 24.0 + math.from_int((i * 79) % 277);
+        let y = 56.0 + math.from_int((i * 37) % 45);
+        art.rounded_rect(p, x - 19.0, y, 43, 2, 1, horizon)?;
+        art.rounded_rect(p, x, y - 2.0, 17, 3, 1, horizon)?;
+    }
+    for i in 0..9 {
+        let x = math.from_int(i * 43);
+        let y = 82.0 + math.from_int((i * 17) % 24);
+        art.triangle(p, v(x - 53.0, 131.0), v(x, y), v(x + 61.0, 131.0), ridge)?;
+        art.triangle(p, v(x - 48.0, 130.0), v(x, y), v(x - 9.0, 126.0), slope)?;
+    }
+    art.gradient(p, 0.0, 122.0, 320, 70, 0x4d456e, INK)?;
+    for i in 0..25 {
+        let x = math.from_int(i * 14);
+        let y = math.from_int(124 + (i * 7 % 11));
+        art.circle(p, x, y, math.from_int(15 + i * 13 % 9), 0x473969)?;
+    }
+    for i in 0..10 {
+        let x = 32.0 + math.from_int((i * 83) % 257);
+        let y = 114.0 + math.from_int(i * 3 % 11);
+        art.rect(p, x, y, 15, 13, 0x7c4363)?;
+        art.triangle(p, v(x - 3.0, y), v(x + 8.0, y - 10.0), v(x + 18.0, y), 0x362952)?;
+        art.rect(p, x + 3.0, y + 3.0, 3, 5, 0xffb561)?;
+        art.rect(p, x + 10.0, y + 3.0, 3, 5, 0xffdd82)?;
+    }
+    for i in 0..40 {
+        let x = math.from_int(i * 9);
+        let y = 146.0 + math.from_int(i % 8);
+        art.circle(p, x, y, 15.0 + math.from_int(i % 7), 0x222a50)?;
+        art.circle(p, x, y + 10.0, 14.0 + math.from_int(i * 17 % 6), 0x23505b)?;
+    }
+
+    for side in [-1.0, 1.0] {
+        let edge = 160.0 + side * 158.0;
+        art.line_thick(p, edge, 169.0, edge - side * 14.0, 68.0, 28.0, INK)?;
+        art.line_thick(p, edge - side * 8.0, 144.0, edge - side * 21.0, 72.0, 6.0, 0x5c2e4b)?;
+        art.line_thick(p, edge - side * 15.0, 67.0, edge - side * 7.0, 6.0, 23.0, INK)?;
+        art.line_thick(p, edge, 115.0, edge - side * 46.0, 56.0, 12.0, INK)?;
+        art.line_thick(p, edge, 63.0, edge - side * 84.0, 26.0, 7.0, INK)?;
+        for i in 0..21 {
+            let x = edge - side * (math.from_int(i * 31 % 81) - 7.0);
+            let y = math.from_int(i * 27 % 65) - math.abs(x - edge) * 0.43;
+            let radius = math.from_int(11 + i % 7);
+            art.circle(p, x, y + 4.0, radius, 0x202044)?;
+            art.circle(p, x, y, radius, 0x205462)?;
+            art.circle(p, x + 2.0, y - 6.0, radius * 0.9, 0x1b324f)?;
+            art.line_thick(p, x + side * 2.0, y + 8.0, x, y + 11.0, 2.0, 0x459177)?;
+        }
+    }
+
+    // A strand of paper lamps follows the sag of a rope.
+    let mut lamps = list<art.Light>();
+    let mut last = v(0.0, 3.0);
+    for i in 1..21 {
+        let x = math.from_int(i * 16);
+        let y = 29.0 - (x - 160.0) * (x - 160.0) * 0.001;
+        art.line(p, last.x, last.y, x, y, 0x271937)?;
+        last = v(x, y);
+        if i % 2 == 1 {
+            art.line(p, x, y, x, y + 6.0, 0x271937)?;
+            let warm = i % 4 == 1;
+            let tint = if warm { 0xff9841 } else { 0xff5874 };
+            art.rounded_rect(p, x - 3.0, y + 4.0, 7, 8, 3, tint)?;
+            art.rect(p, x - 1.0, y + 5.0, 3, 6, 0xffefb7)?;
+            art.line(p, x, y + 12.0, x, y + 15.0, tint)?;
+            push(lamps, art.Light(v(x, y + 8.0), 21.0, tint, 0.53));
+        }
+    }
+    art.glow(p, lamps)?;
+    art.gradient(p, 0.0, 165.0, 320, 27, 0x185163, 0x101533)?;
+    art.rect(p, 0.0, 164.0, 320, 3, 0x4f9981)?;
+    for i in 0..100 {
+        let x = random.unit_at(632, i) * 320.0;
+        let y = 165.0 + random.unit_at(480, i) * 16.0;
+        art.line(p, x - 1.0, y - 2.0, x, y, 0x62ad89)?;
+        if i % 3 == 0 { art.set(p, x + 1.0, y - 3.0, 0xffbfd3)?; }
+    }
+    art.grade(p, 1.15, 0.44, 0.03)?;
+    return art.freeze(p);
+}
+
+fn porter(art.Frame p, Orchard grove, Harvest h) -> result<unit> {
+    let x = h.x;
+    let y = 135.0 - 2.0 * math.abs(math.sin(h.stride));
+    art.rounded_rect(p, x - 23.0, 162.0, 46, 5, 2, 0x17354a)?;
+    let sway = math.sin(h.clock * 4.0);
+    for i in 0..6 {
+        let f = math.from_int(i);
+        let tint = if i % 2 == 0 { 0x932e39 } else { 0xf37236 };
+        art.circle(p, x - 13.0 - f * 4.0, y + 23.0 - f * f * 0.47 + sway * f, 5.0, tint)?;
+    }
+    art.stamp(p, grove.pip, x - 21.0, y, 2)?;
+
+    // Wicker basket. The lip is also the catch line.
+    art.rounded_rect(p, x - 20.0, 125.0, 40, 12, 4, 0x6c3231)?;
+    for i in 0..7 {
+        art.rect(p, x - 17.0 + math.from_int(5 * i), 128.0, 3, 7, 0xb65732)?;
+    }
+    art.rect(p, x - 19.0, 131.0, 38, 2, 0xdf7b3a)?;
+    art.rounded_rect(p, x - 22.0, 123.0, 44, 6, 3, 0x84352b)?;
+    art.rounded_rect(p, x - 21.0, 123.0, 42, 3, 1, 0xffc363)?;
+    for i in 0..5 {
+        if i >= h.count { break; }
+        art.circle(p, x - 12.0 + math.from_int(i) * 6.0, 126.0, 2.0, GOLD)?;
+    }
+    return ok(());
+}
+
+fn sign(art.Frame p, text title, text line, f32 t) -> result<unit> {
+    let y = 57.0 + math.sin(t * 2.0) * 1.5;
+    art.rounded_shadow(p, 45.0, y - 6.0, 230, 55, 14, 8, 0x090d26, 130)?;
+    art.blend_rounded_rect(p, 45.0, y - 9.0, 230, 55, 14, INK, 231)?;
+    art.rounded_outline(p, 47.0, y - 7.0, 226, 51, 12, 0xdb8063)?;
+    art.caption(p, y + 3.0, 3, title, 0xc95637)?;
+    art.caption(p, y, 3, title, CREAM)?;
+    art.caption(p, y + 28.0, 1, line, MINT)?;
+    return ok(());
+}
+
+fn ribbon(art.Frame p, text message, int tint) -> result<unit> {
+    art.rounded_rect(p, 48.0, 171.0, 224, 17, 8, INK)?;
+    return art.caption(p, 176.0, 1, message, tint);
+}
+
+fn stage(art.Frame p, Harvest h, Orchard grove, bool pad) -> result<unit> {
+    art.stamp(p, h.sky, 0.0, 0.0, 1)?;
+    let dust = art.emitter(v(160.0, 158.0), GOLD, 83);
+    let drift = art.Emitter::{ area: v(290.0, 18.0), count: 21, gravity: 3.0,
+        scatter: v(7.0, 6.0), velocity: v(0.0, -14.0), duration: 3.8,
+        radius: 0.9, end_color: 0x784c82, ..dust };
+    art.draw_emitter(p, drift, h.clock)?;
+    porter(p, grove, h)?;
+    if h.screen.name == "title" {
+        sign(p, "PEARLIGHT", "A MIDNIGHT HARVEST", h.clock)?;
+        art.stamp(p, grove.pear, 52.0, 58.0, 2)?;
+        art.stamp(p, grove.pear, 242.0, 58.0, 2)?;
+        let prompt = if pad { "PRESS SOUTH TO PLAY" } else { "TAP OR PRESS SPACE TO PLAY" };
+        let hint = if h.best > 0 && h.best < 1000000 { f"BEST {h.best}  /  {prompt}" } else { prompt };
+        ribbon(p, hint, CREAM)?;
+    } else if h.screen.name == "pick" {
+        field(p, h, grove)?;
+    } else {
+        let title = if h.screen.name == "home" { "HOME SAFE" } else { "NIGHTFALL" };
+        let record = if !h.saved { "SAVE UNAVAILABLE" }
+                     else if h.best > 999999 { "BEST 999999+" } else { f"BEST {h.best}" };
+        sign(p, title, f"SCORE {h.points}    {record}", h.clock)?;
+        let again = if pad { "PRESS SOUTH TO PLAY AGAIN" } else { "TAP OR PRESS SPACE TO PLAY AGAIN" };
+        ribbon(p, again, GOLD)?;
+    }
+    return art.fade(p, 0x161331, art.transition_alpha(h.screen));
+}
+
+fn quota(int level) -> int { [3, 4, 5][level] }
+
+fn field(art.Frame p, Harvest h, Orchard grove) -> result<unit> {
+    let goal = quota(h.grove);
+    if h.count < goal && h.hearts > 0 {
+        let center = art.rect_center(h.fruit.body);
+        let item = if h.fruit.thorn { grove.thorn } else { grove.pear };
+        let tint = if h.fruit.thorn { 0xc338e5 } else { 0xffb739 };
+        let y = center.y + math.min(h.wait, 0.28) * 15.0;
+        art.glow(p, [art.Light(v(center.x, y), 26.0, tint, 0.65)])?;
+        art.stamp(p, item, center.x - 13.0, y - 13.0, 2)?;
+    }
+    if h.flash > 0.0 {
+        let tint = if h.sweet { GOLD } else { ROSE };
+        let base = art.burst(h.hit, tint, h.turn);
+        let sparks = art.Burst::{ duration: 0.5, speed: 75.0, radius: 1.9, ..base };
+        art.draw_burst(p, sparks, 0.5 - h.flash)?;
+        let message = if h.sweet { f"+{h.streak * 10}" } else { "-1" };
+        art.text(p, h.hit.x - 8.0, 84.0 + h.flash * 36.0, 1, message, CREAM)?;
+    }
+
+    art.rounded_rect(p, 6.0, 4.0, 308, 17, 7, INK)?;
+    art.text(p, 15.0, 9.0, 1, f"GROVE {h.grove + 1}", MINT)?;
+    art.text(p, 73.0, 9.0, 1, f"PEARS {h.count}/{goal}", CREAM)?;
+    art.text(p, 148.0, 9.0, 1, f"SCORE {h.points}", GOLD)?;
+    for i in 0..3 {
+        let x = 228.0 + math.from_int(i * 18);
+        if i < h.hearts { art.stamp(p, grove.heart, x, 6.0, 2)?; }
+        else { art.circle(p, x + 6.0, 12.0, 3.0, 0x623757)?; }
+    }
+    art.rounded_rect(p, 288.0, 5.0, 24, 15, 6, 0x434071)?;
+    for x in [296.0, 301.0] { art.rect(p, x, 9.0, 2, 7, CREAM)?; }
+
+    if h.paused {
+        art.fade(p, INK, 0.32)?;
+        sign(p, "PAUSED", "TAP / SPACE / P TO RESUME", h.clock)?;
+        return ribbon(p, "ARROWS OR DRAG TO MOVE", CREAM);
+    }
+    if h.count == goal { return ribbon(p, "BASKET FULL!", GOLD); }
+    if h.fruit.thorn { return ribbon(p, "DODGE THE THORN", ROSE); }
+    let hint = if h.grove == 0 { "CATCH PEARS  /  ARROWS OR DRAG" } else { "CATCH PEARS  /  P TO PAUSE" };
+    return ribbon(p, hint, CREAM);
+}
+
+// A fresh path for each drop. Replaying the same turns uses the same fruit.
+fn drop(int turn, int level) -> Drop {
+    let x = 68.0 + random.unit_at(215, turn) * 172.0;
+    let speed = 43.0 + random.unit_at(52, turn) * 37.0 + math.from_int(level) * 9.0;
+    let vx = if turn % 2 == 0 { -speed } else { speed };
+    let body = art.Rect2(x, 31.0, 12.0, 12.0);
+    return Drop(body, v(vx, 20.0 + math.from_int(level) * 13.0), turn % 4 == 2);
+}
+
+fn begin(art.Sprite sky, int best, bool saved) -> Harvest {
+    return Harvest(art.scene("title"), sky, 0, 0, 3, 0, 0, best, saved, false, 0.0,
+                   160.0, 160.0, 0.0, 0, drop(0, 0), 0.0, v(0.0, 0.0), 0.0, true);
+}
+
+fn steer(Harvest state, art.Input e, f32 dt, art.MoveBindings controls) -> result<Harvest> {
+    let mut h = state;
+    let axis = art.bound_movement(e, controls)?;
+    let distance = dt * PACE;
+    if e.left || e.left_pressed { h.target = art.pointer(e).x; }
+    if axis.x != 0.0 { h.target = state.x + distance * axis.x; }
+    h.target = clamp(h.target, 22.0, 298.0);
+    h.x += clamp(h.target - h.x, -distance, distance);
+    if h.x != state.x { h.stride += math.abs(h.x - state.x) * 0.07; }
+    else { h.stride = 0.0; }
+    return ok(h);
+}
+
+fn finish(Harvest state, text ending) -> Harvest {
+    let mut h = state;
+    h.screen = art.change_scene(h.screen, ending, 0.52);
+    if h.points > h.best {
+        h.best = h.points;
+        // A full disk or a damaged save must not prevent a replay.
+        if let ok(record) = storage.best(BOOK, "best", h.points) {
+            h.best = record;
+            h.saved = true;
+        } else { h.saved = false; }
+    }
+    return h;
+}
+
+// Keep the basket moving while the next pear is waiting on its stem.
+fn pick(Harvest state, art.Input e, f32 dt, Orchard grove) -> result<Harvest> {
+    let mut h = steer(state, e, dt, grove.controls)?;
+    h.flash = math.max(0.0, h.flash - dt);
+    if h.wait > 0.0 {
+        h.wait = math.max(0.0, h.wait - dt);
+        return ok(h);
+    }
+    if h.hearts == 0 { return ok(finish(h, "lost")); }
+    if h.count == quota(h.grove) {
+        if h.grove == 2 { return ok(finish(h, "home")); }
+        h.screen = art.change_scene(h.screen, "pick", 0.5);
+        return ok(h);
+    }
+
+    let sides = [art.Rect2(0.0, 0.0, 10.0, 192.0), art.Rect2(310.0, 0.0, 10.0, 192.0)];
+    let speed = h.fruit.velocity;
+    let gravity = 55.0 + math.from_int(h.grove) * 9.0;
+    let step = art.move_rect(h.fruit.body, v(speed.x, speed.y + gravity * dt), dt, sides, 1.0)?;
+    h.fruit = Drop(step.body, step.velocity, h.fruit.thorn);
+    let center = art.rect_center(step.body);
+    if center.y < 115.0 { return ok(h); }
+
+    let caught = math.abs(center.x - h.x) <= 25.0;
+    if caught && !h.fruit.thorn {
+        h.count += 1;
+        if h.streak < 4 { h.streak += 1; }
+        h.points += 10 * h.streak;
+        if e.audio { art.play(e, grove.bells[(h.count - 1) % 5])?; }
+    } else if caught || !h.fruit.thorn {
+        h.hearts -= 1;
+        h.streak = 0;
+        if e.audio { art.play(e, grove.bells[5])?; }
+    }
+    h.hit = center;
+    h.sweet = caught && !h.fruit.thorn;
+    if caught || !h.fruit.thorn { h.flash = 0.5; }
+    h.turn += 1;
+    h.fruit = drop(h.turn, h.grove);
+    h.wait = if h.hearts == 0 || h.count == quota(h.grove) { 0.52 } else { 0.36 };
+    return ok(h);
+}
+
+fn play(art.Frame p, art.Input e, Harvest state, Orchard grove) -> result<option<Harvest>> {
+    if art.pressed(e, "Escape") { return ok(none()); }
+    let mut h = state;
+    let dt = math.min(0.05, e.dt);
+    let accept = art.action(e, ["Tap", "Space", "Return", "South"])?;
+    let pause = art.action(e, ["P", "Start"])?;
+    let button = e.left_pressed && e.mouse_y <= 24.0 && e.mouse_x >= 284.0;
+    let picking = h.screen.name == "pick";
+
+    if picking && (e.focus_lost || !e.focused) {
+        h.paused = true;
+    } else if h.paused {
+        if accept.pressed || pause.pressed { h.paused = false; }
+    } else if picking && (pause.pressed || button) {
+        h.paused = true;
+    } else if e.focused && !e.focus_gained {
+        h.clock += dt;
+        h.screen = art.advance_scene(h.screen, dt);
+        if h.screen.entered {
+            if h.screen.name == "pick" {
+                if picking {
+                    h.grove += 1;
+                    h.sky = valley(h.grove)?;
+                } else {
+                    let scene = h.screen;
+                    let sky = if h.grove == 0 { h.sky } else { valley(0)? };
+                    h = begin(sky, h.best, h.saved);
+                    h.screen = scene;
+                }
+                h.count = 0;
+                h.wait = 0.55;
+                h.x = 160.0;
+                h.target = h.x;
+                h.stride = 0.0;
+                h.fruit = drop(h.turn, h.grove);
+            } else if h.screen.name == "home" {
+                if e.audio { art.play(e, grove.bells[6])?; }
+                print("Harvest home!");
+            }
+        }
+        if h.screen.duration == 0.0 {
+            if h.screen.name == "pick" {
+                h = pick(h, e, dt, grove)?;
+            } else if accept.pressed {
+                h.screen = art.change_scene(h.screen, "pick", 0.5);
+            }
+        }
+    }
+    stage(p, h, grove, e.gamepad)?;
+    return ok(some(h));
+}
+
+fn main() -> result<unit> {
+    let mut window = art.window("Pearlight", 320, 192);
+    window.scale = 3;
+    window.volume = 0.42;
+    window.audio = list_first(args()) != some(path("--silent"));
+    let bells = if window.audio {
+        seq.try_map(["D5", "F#5", "A5", "B5", "D6", "A2", "D5+F#5+A5"],
+                    |key| art.note("pluck", key, 0.36))?
+    } else { list<art.Sound>() };
+    let grove = Orchard(panda()?, fruit()?, burr()?, heart()?, bells, art.move_bindings());
+    let mut h = begin(valley(0)?, 0, true);
+    if let ok(slot) = storage.load(BOOK, "best") {
+        if let some(value) = slot {
+            if let ok(record) = parse_int(value) { h.best = record; }
+            else { h.saved = false; }
+        }
+    } else { h.saved = false; }
+    return art.run(window, h, |p, e, state| play(p, e, state, grove));
+}

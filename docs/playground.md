@@ -186,6 +186,7 @@ to see the notes you play.
 | [Send a sound across the harbor](index.html#play/harbor) | Resample the ferry horn in blocks, switch speakers and save a stereo WAV. |
 | [Take the Star Ferry](index.html#play/ferry) | Bring a PNG, a sound and a sign along for the ride. |
 | [Catch five rings in Sunskip](index.html#play/sunskip) | Rebind a jump and match the prompt to your gamepad. |
+| [Bring home the harvest in Pearlight](index.html#play/pearlight) | Follow a pear through a bounce, then change Pip's speed. |
 | [Ride the Night Line](index.html#play/night) | Switch between two cables, collect stars and change the route by moving the curve handles. |
 | [Raise the wind in Sky Carp](index.html#play/carp) | Animate a mesh and turn on the seams to see how the texture moves. |
 | [Deliver letters in Air Mail](index.html#play/mail) | Fly between three islands. Turn a sprite toward a waypoint and spin the windmill. |
@@ -237,7 +238,7 @@ Start with [Moon Lens](index.html#play/lens) to see three ways to move the camer
 [Lily Lights](index.html#play/lily), [Pocket Peaks](index.html#play/peaks), [Sky Parade](index.html#play/parade),
 [Jelly Jam](index.html#play/jelly), [Tiny Terrarium](index.html#play/terrarium),
 [Honey Trail](index.html#play/honey), [Pancake Club](index.html#play/stack),
-[Firefly Cove](index.html#play/cove), [Sunskip](index.html#play/sunskip),
+[Firefly Cove](index.html#play/cove), [Sunskip](index.html#play/sunskip), [Pearlight](index.html#play/pearlight),
 [Air Mail](index.html#play/mail), [Night Line](index.html#play/night)
 and [Rose Window](index.html#play/rose) also include an example you can download and run in the native SDK.
 

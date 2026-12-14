@@ -52,6 +52,9 @@ const jumps = fs.readFileSync(path.join(__dirname, "../examples/lantern/sunskip.
 const rings = compare("sunskip", "../examples/lantern/sunskip.rv", playbackSteps(jumps), [], {replay: jumps});
 assert.equal(rings.stdout, "High five!\n");
 assert.equal(rings.total, 198450);
+const grove = fs.readFileSync(path.join(__dirname, "../examples/lantern/pearlight.json"), "utf8");
+assert.deepEqual(compare("pearlight", "../examples/lantern/pearlight.rv", playbackSteps(grove), [], {replay: grove}),
+    {total: 458640, stdout: "Harvest home!\n"});
 const loopLab = fs.readFileSync(path.join(__dirname, "../docs/tutorials/loop_lab.json"), "utf8");
 compare("loop", "../docs/tutorials/loop_lab.rv", playbackSteps(loopLab), [], {replay: loopLab});
 compare("stars", "../docs/tutorials/stars.rv", [{}, {dt: 0.035}, {x: 18, y: 5, left: true}, {}]);
