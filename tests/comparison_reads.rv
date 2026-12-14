@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct Record(text label, (int, int) bounds);
+
+fn same(Record a, Record b) -> bool {
+    a.label == b.label && "first" == a.label &&
+    a.label != "later" && a.bounds.0 < b.bounds.1 &&
+    a.bounds.1 >= 7 && 2 <= b.bounds.0
+}
+
+fn edit(mut fn() -> text change) -> text {
+    change()
+}
+
+fn main() -> result<unit> {
+    let mut a = Record("first", (2, 7));
+    let b = a;
+    if !same(a, b) || a.label != b.label { return err("comparison"); }
+    if a.label != edit(|| {
+        a.label = "changed";
+        "first"
+    }) { return err("left operand snapshot"); }
+    if a.label != "changed" || b.label != "first" { return err("field mutation"); }
+    if edit(|| { a.label = "last"; "last" }) != a.label { return err("right operand order"); }
+    if a.label + "!" != "last!" || "!" + a.label != "!last" { return err("addition"); }
+    if a.label != "las" + "t" || a.label != ["last"][0] { return err("expression"); }
+    if a.bounds.1 >> 1 != 3 || a.bounds.0 << 1 != 4 { return err("shift"); }
+    let mut values = ["left", "right"];
+    if values != [values[0], option_unwrap_or(list_pop(values), "")] { return err("list snapshot"); }
+    if values != ["left"] { return err("list edit"); }
+    print(f"{a.label} {b.label} {values[0]}");
+    ok(())
+}

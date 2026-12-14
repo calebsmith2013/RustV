@@ -136,9 +136,8 @@ impl Declarations {
     // for the position, arity and capture permissions of each callback.
     // The regular parser checks types and reports malformed signatures.
     pub(super) fn discover_calls(&mut self, words: &[String]) {
-        super::signatures::discover(words, |name, shape| {
-            debug_assert!(shape.slots.iter().all(|slot| slot.position < shape.count));
-            self.signatures.insert(name, shape.slots);
+        super::signatures::discover(words, |name, slots| {
+            self.signatures.insert(name, slots);
         });
         for statement in words.split_inclusive(|token| token == ";") {
             self.aliases.discover(statement);

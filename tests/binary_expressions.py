@@ -3,10 +3,23 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from module_examples import program
+
 root = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as tmp:
     source = Path(tmp) / "mixed.rv"
     output = Path(tmp) / "mixed.rs"
+    comparisons = root / "tests/comparison_reads.rv"
+    program(Path(tmp), comparisons, "last first left\n")
+    for n in range(3):
+        driver = root / "build" / f"rustv{n}"
+        subprocess.run([driver, "emit-module", comparisons, "-o", output], check=True)
+        body = output.read_text()
+        direct = body.split("fn rv_same(", 1)[1].split("\n}", 1)[0]
+        assert "Clone::clone" not in direct, direct
+        assert "p_a.p_label == p_b.p_label" in direct and "p_a.p_bounds.1 >= 7u64" in direct
+        assert "Clone::clone(&p_a.p_label) != Box::pin(rv_edit" in body
+        assert "Clone::clone(&p_values) != RvList::new" in body
     count = 512
     source.write_text("fn calculate() -> bool { return 1" + " - 2 * 3" * count + " == 0 || true && false; }")
     arithmetic = "(" * count + "1u64" + " - (2u64 * 3u64))" * count

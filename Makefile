@@ -175,6 +175,10 @@ sdk: compiler build/sdk-deps.list
 bench: compiler
 	python3 tools/bench.py
 
+.PHONY: bench-frontend
+bench-frontend: build/rustv2
+	python3 tools/bench_frontend.py
+
 .PHONY: vsix
 vsix:
 	python3 tools/package_extension.py

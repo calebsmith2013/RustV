@@ -45,7 +45,7 @@ pub(super) fn record_names(record: &[String]) -> Vec<String> {
         .into_iter().map(|index| format!("p_{}", record[index])).collect()
 }
 
-pub(super) fn discover(words: &[String], mut register: impl FnMut(String, Layout)) {
+pub(super) fn discover(words: &[String], mut register: impl FnMut(String, Vec<CallbackSlot>)) {
     let mut input = words;
     while let [keyword, name, open, tail @ ..] = input {
         if keyword != "fn" || !matches!(open.as_str(), "(" | "<") {
@@ -67,11 +67,18 @@ pub(super) fn discover(words: &[String], mut register: impl FnMut(String, Layout
         } else {
             header
         };
+        // The full parser checks the parameter count later. Ordinary
+        // functions only need to shadow any same-named runtime callback.
+        if !header.iter().any(|word| word == "fn") {
+            register(format!("rv_{name}"), Vec::new());
+            continue;
+        }
         #[cfg(rv_scanner)]
         let shape = super::scanner::signature_layout(header);
         #[cfg(not(rv_scanner))]
         let shape = layout(header);
-        register(format!("rv_{name}"), shape);
+        debug_assert!(shape.slots.iter().all(|slot| slot.position < shape.count));
+        register(format!("rv_{name}"), shape.slots);
     }
 }
 

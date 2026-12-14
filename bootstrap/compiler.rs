@@ -380,6 +380,8 @@ fn compile_file(
         standard: Default::default(),
         external: Default::default(),
         aliases: Default::default(),
+        #[cfg(rv_scanner)]
+        type_imports: Default::default(),
         words: words.into(),
     };
     let parse_error = |parser: &Parser, message: String| {
@@ -1414,22 +1416,40 @@ mod scanner {
         (parsed.p_form, parsed.p_next as usize)
     }
 
+    // File imports are fixed before the first declaration. Share the
+    // RustV collection snapshots across signatures and local annotations.
+    pub struct TypeImports {
+        standard: RvList<String>,
+        external: RvList<String>,
+        aliases: RvMap<String, String>,
+    }
+
+    impl TypeImports {
+        pub fn new(
+            standard: &std::collections::HashSet<String>,
+            external: &std::collections::HashSet<String>,
+            aliases: &std::collections::BTreeMap<String, String>,
+        ) -> Self {
+            Self {
+                standard: RvList::new(standard.iter().cloned().collect()),
+                external: RvList::new(external.iter().cloned().collect()),
+                aliases: RvMap::from(aliases.clone()),
+            }
+        }
+    }
+
     pub fn parse_type(
         words: Arc<Vec<String>>,
         start: usize,
-        standard: &std::collections::HashSet<String>,
-        external: &std::collections::HashSet<String>,
-        aliases: &std::collections::BTreeMap<String, String>,
+        imports: &TypeImports,
         infer: bool,
     ) -> (usize, super::Result<String>) {
-        let names =
-            |set: &std::collections::HashSet<String>| RvList::new(set.iter().cloned().collect());
         let parsed = block_on(rv_parse_type(
             RvList(words),
             start as u64,
-            names(standard),
-            names(external),
-            RvMap::from(aliases.clone()),
+            imports.standard.clone(),
+            imports.external.clone(),
+            imports.aliases.clone(),
             infer,
             0,
         ));
@@ -1444,14 +1464,11 @@ mod scanner {
     pub fn parse_type_arguments(
         words: Arc<Vec<String>>,
         start: usize,
-        standard: &std::collections::HashSet<String>,
-        external: &std::collections::HashSet<String>,
-        aliases: &std::collections::BTreeMap<String, String>,
+        imports: &TypeImports,
     ) -> (usize, super::Result<Vec<String>>) {
-        let names =
-            |set: &std::collections::HashSet<String>| RvList::new(set.iter().cloned().collect());
         let parsed = block_on(rv_parse_type_arguments(
-            RvList(words), start as u64, names(standard), names(external), RvMap::from(aliases.clone()),
+            RvList(words), start as u64,
+            imports.standard.clone(), imports.external.clone(), imports.aliases.clone(),
         ));
         let result = if parsed.p_error.is_empty() {
             Ok(Arc::unwrap_or_clone(parsed.p_types.0))
@@ -1492,20 +1509,16 @@ mod scanner {
     pub fn parse_signature(
         words: Arc<Vec<String>>,
         start: usize,
-        standard: &std::collections::HashSet<String>,
-        external: &std::collections::HashSet<String>,
-        aliases: &std::collections::BTreeMap<String, String>,
+        imports: &TypeImports,
         synchronous: bool,
         exported: bool,
     ) -> (Vec<rv_SignatureParameter>, usize, super::Result<String>) {
-        let names =
-            |set: &std::collections::HashSet<String>| RvList::new(set.iter().cloned().collect());
         let parsed = block_on(rv_parse_signature(
             RvList(words),
             start as u64,
-            names(standard),
-            names(external),
-            RvMap::from(aliases.clone()),
+            imports.standard.clone(),
+            imports.external.clone(),
+            imports.aliases.clone(),
             synchronous,
             exported,
         ));

@@ -96,6 +96,10 @@ Run `python3 tests/value_calls.py` after building all three stages to
 check alias resolution, escaped keys, trailing commas, the unsigned
 integer boundary, independent results and computed argument order.
 
+## Comparison operands and imports
+
+`Scope::comparison_operand` in `bootstrap/parser.rs` allows Rust to borrow simple operands directly. Require full expression boundaries and preserve snapshots for calls, indexing, arithmetic and other computed expressions. Check generated code and mutation order with `python3 tests/binary_expressions.py` and `node tests/tuples.cjs`. The driver also caches the RustV representation of each file's imports after its header and skips callback discovery for headers without `fn`. Verify with `python3 tests/signatures.py`, `python3 tests/value_calls.py` and `make bench-frontend`.
+
 ## Literal option comparisons
 
 The seed in [parser.rs](../bootstrap/parser.rs) and the regenerated

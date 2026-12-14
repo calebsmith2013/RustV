@@ -25,6 +25,7 @@
 
 ### Changed
 
+- Compare plain bindings and fields without cloning their values. Computed operands keep snapshot semantics. The compiler reuses type imports within each file and skips unnecessary callback scans. Run `make bench-frontend` to compare translation across all three stages.
 - RustV now parses pattern heads, variant paths and field selectors in [a sixth self-hosted compiler component](compiler/patterns.rv).
 - Native calls to collection operations and callback-free sequence, grid, music, history, option and result helpers avoid boxing a future per call.
 

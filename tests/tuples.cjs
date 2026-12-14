@@ -8,6 +8,7 @@ const binary = new WebAssembly.Module(fs.readFileSync(path.join(__dirname, "../b
 const run = source => createRunner()({source, binary, args: [], stdin: ""});
 for (const [file, expected] of [
     ["tuples", "red 12 14 ok\na 4\nb 3\nred 4 8\n10 2\n"],
+    ["comparison_reads", "last first left\n"],
     ["callback_patterns", "a7 c5 12 2\n"],
     ["pair_operations", "seq.zip_exact needs equal lengths, got 3 and 2\n10 3\nduplicate key at entry 2\nb 2\n"],
     ["tuple_json", '{"pair":["A",18446744073709551615],"units":[[0],[1]]}\n7 a true\n']

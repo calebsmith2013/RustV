@@ -32,22 +32,6 @@ pub(super) fn binary_operator(words: &[String]) -> Option<&str> {
 
 const PREFIX: u8 = 10;
 
-// A bare binding or a field path next to a literal none() needs no
-// snapshot. Only borrow when the comparison owns both complete operands.
-fn presence_operand(before: &[String], after: &[String]) -> bool {
-    let left = |s: &str| matches!(s, "(" | "{" | "if" | "while" | "return" | "=" | "&&" | "||" | ",");
-    let right = |s: &str| matches!(s, ")" | "}" | "{" | "]" | ";" | "," | "&&" | "||");
-    let test = |op: &str, name: &str, open: &str, close: &str| {
-        matches!(op, "==" | "!=") && name == "none" && open == "(" && close == ")"
-    };
-    matches!((before, after),
-        ([.., previous], [op, name, open, close, next, ..])
-        if test(op, name, open, close) && left(previous) && right(next))
-    || matches!((before, after),
-        ([.., previous, name, open, close, op], [next, ..])
-        if test(op, name, open, close) && left(previous) && right(next))
-}
-
 #[cfg(rv_scanner)]
 pub(super) use super::scanner::precedence;
 
@@ -85,6 +69,52 @@ struct Scope {
 }
 
 impl Scope {
+    // Rust comparisons read both places by reference. A call, indexing
+    // operation or larger expression on either side can mutate a binding
+    // before the comparison. Only elide snapshots for two complete reads.
+    fn comparison_operand(&self, before: &[String], after: &[String]) -> bool {
+        let left = |s: &str| matches!(s, "(" | "{" | "if" | "while" | "return" | "=" | "&&" | "||" | ",");
+        let right = |s: &str| matches!(s, ")" | "}" | "{" | "]" | ";" | "," | "&&" | "||");
+        let comparison = |op: &str| matches!(op, "==" | "!=" | "<" | ">" | "<=" | ">=");
+        let simple = |word: &str| {
+            matches!(word, "true" | "false") || word.starts_with('"')
+                || word.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                || self.bindings.contains_key(word)
+        };
+        let (Some((prev, head)), Some((next, tail))) = (before.split_last(), after.split_first())
+            else { return false };
+        if left(prev) && comparison(next) {
+            let mut rhs = if next == ">" && tail.first().is_some_and(|word| word == "=") {
+                &tail[1..]
+            } else { tail };
+            if let [name, open, close, end, ..] = rhs {
+                if name == "none" && open == "(" && close == ")" { return right(end); }
+            }
+            let Some((first, fields)) = rhs.split_first() else { return false };
+            if !simple(first) { return false; }
+            rhs = fields;
+            while let [dot, _, rest @ ..] = rhs {
+                if dot != "." { break; }
+                rhs = rest;
+            }
+            return rhs.first().is_some_and(|word| right(word));
+        }
+        if !right(next) { return false; }
+        let mut lhs = match head {
+            [prefix @ .., greater] if prev == "=" && greater == ">" => prefix,
+            _ if comparison(prev) => head,
+            _ => return false,
+        };
+        if let [.., start, name, open, close] = lhs {
+            if name == "none" && open == "(" && close == ")" { return left(start); }
+        }
+        while let [rest @ .., dot, _] = lhs {
+            if dot != "." { break; }
+            lhs = rest;
+        }
+        matches!(lhs, [.., start, first] if left(start) && simple(first))
+    }
+
     // A JSON value owns its whole tree. Read simple bindings in place and
     // clone only the selected result. An expression for either argument
     // can change the other one, so it keeps the usual value-call order.
@@ -209,6 +239,8 @@ pub(super) struct Parser {
     pub(super) standard: HashSet<String>,
     pub(super) external: HashSet<String>,
     pub(super) aliases: BTreeMap<String, String>,
+    #[cfg(rv_scanner)]
+    pub(super) type_imports: std::cell::OnceCell<syntax::TypeImports>,
     pub(super) words: Tokens,
 }
 
@@ -440,6 +472,13 @@ impl Parser {
         Ok((key, value))
     }
 
+    #[cfg(rv_scanner)]
+    fn type_imports(&self) -> &syntax::TypeImports {
+        self.type_imports.get_or_init(|| syntax::TypeImports::new(
+            &self.standard, &self.external, &self.aliases,
+        ))
+    }
+
     fn ty(&mut self) -> Result<String> {
         self.read_type(false)
     }
@@ -456,9 +495,7 @@ impl Parser {
         let (next, result) = super::scanner::parse_type(
             self.words.all.clone(),
             self.words.pos,
-            &self.standard,
-            &self.external,
-            &self.aliases,
+            self.type_imports(),
             infer,
         );
         self.words.pos = next;
@@ -1198,7 +1235,7 @@ impl Parser {
     #[cfg(rv_scanner)]
     fn call_types(&mut self) -> Result<Vec<String>> {
         let (next, result) = super::scanner::parse_type_arguments(
-            self.words.all.clone(), self.words.pos, &self.standard, &self.external, &self.aliases,
+            self.words.all.clone(), self.words.pos, self.type_imports(),
         );
         if result.is_ok() {
             self.declarations.reference_types(&self.words.all, self.words.pos..next);
@@ -1565,7 +1602,7 @@ impl Parser {
                     place.push_str(&self.projection()?);
                 }
                 if (self.at(".") && !self.external.is_empty()) || self.simple_index()
-                    || presence_operand(&self.words.all[..start], self.words.as_slice())
+                    || scope.comparison_operand(&self.words.all[..start], self.words.as_slice())
                 {
                     place
                 } else {
@@ -2095,9 +2132,7 @@ impl Parser {
         let (params, next, result) = super::scanner::parse_signature(
             self.words.all.clone(),
             self.words.pos,
-            &self.standard,
-            &self.external,
-            &self.aliases,
+            self.type_imports(),
             self.synchronous,
             values.exported,
         );
