@@ -83,6 +83,11 @@ def cargo_events(manifest, directory, env, *options):
         yield json.loads(line)
 
 
+def portable_packages():
+    """Yield explicitly selectable names in a stable order for SDK callers."""
+    yield from sorted(sdk_packages.PORTABLE)
+
+
 def install_libraries(sdk, target, env, packages):
     directory = BUILD / "portable-target"
     deps = sdk / "stdlib-deps"
@@ -241,7 +246,7 @@ def main():
     packages = set(args.package)
     if args.release_packages:
         packages.update(sdk_packages.RELEASE)
-    unknown = packages.difference(sdk_packages.PORTABLE)
+    unknown = packages.difference(portable_packages())
     if unknown:
         parser.error("unavailable portable SDK package(s): " + ", ".join(sorted(unknown)))
     targets = args.target or [host]
