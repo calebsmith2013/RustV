@@ -13,6 +13,10 @@ import tempfile
 from portable_sdk import ROOT, SUFFIX, check_target
 
 
+DEPENDENCIES = {"gzip": "flate2", "clock_metrics": "libc", "pressure_metrics": "libc",
+                "file_metadata": "chrono"}
+
+
 def digest(path):
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
@@ -20,7 +24,7 @@ def digest(path):
 
 def exercise(source, work, bindings):
     binding = bindings[0]
-    dependency = {"gzip": "flate2", "clock_metrics": "libc", "pressure_metrics": "libc"}[binding]
+    dependency = DEPENDENCIES[binding]
     tool = ROOT / "tools/extend_portable_sdk.py"
     output = work / "extended kit"
     original = {p: digest(p) for p in source.rglob("sdk.version")}
@@ -91,7 +95,7 @@ def exercise(source, work, bindings):
     deps = damaged / "stdlib-deps"
     deps.mkdir()
     (deps / f"lib{dependency}-one.rlib").touch()
-    if binding == "pressure_metrics":
+    if binding in ("pressure_metrics", "file_metadata"):
         run(binding, reject, "exactly one precompiled rustv_std", sdk=damaged)
     (deps / f"lib{dependency}-two.rlib").touch()
     run(binding, reject, f"exactly one precompiled {dependency}", sdk=damaged)
@@ -103,7 +107,7 @@ def exercise(source, work, bindings):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sdk", type=Path, help="portable kit without the selected packages")
-    parser.add_argument("--package", action="append", choices=("gzip", "clock_metrics", "pressure_metrics"),
+    parser.add_argument("--package", action="append", choices=tuple(DEPENDENCIES),
                         help="repeat to install several packages together (default: gzip)")
     args = parser.parse_args()
     if args.package and len(set(args.package)) != len(args.package):

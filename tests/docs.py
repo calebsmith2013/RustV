@@ -144,13 +144,18 @@ assert api["fs.read_range_stamped"]["returns"] == "result<bytes>"
 assert api["fs.find_stamped"]["returns"] == "result<option<int>>"
 assert not api["fs.sha256_stamped"]["browser"]
 for name in ("gzip.compress", "gzip.decompress", "host_metrics.memory", "host_metrics.cpu",
-             "host_metrics.topology", "pressure_metrics.system", "pressure_metrics.current_group",
+             "host_metrics.topology", "file_metadata.inspect", "pressure_metrics.system", "pressure_metrics.current_group",
              "windows_metrics.performance",
              "local_http.listen", "local_http.next", "local_http.shutdown", "sqlite.read_snapshot"):
     item = api[name]
     assert bool(item.get("awaitRust")) == (item["module"] != "host_metrics")
     assert item["statement"] == "use sdk " + item["module"] + ";"
     assert not item["browser"] and item["platform"] == "sdk"
+assert api["file_metadata.inspect"]["returns"] == "result<option<file_metadata.Entry>>"
+assert api["file_metadata.inspect"]["types"] == ["path"]
+assert manual["apiFields"]["file_metadata.Entry"] == {
+    "kind": "text", "size": "int", "modified_at": "option<text>", "age_seconds": "option<int>",
+}
 assert api["clock_metrics.linux_discipline"]["returns"] == "option<clock_metrics.Discipline>"
 assert api["clock_metrics.linux_discipline"]["statement"] == "use sdk clock_metrics;"
 assert not api["clock_metrics.linux_discipline"].get("awaitRust")

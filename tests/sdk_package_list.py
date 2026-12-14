@@ -17,7 +17,7 @@ from sdk_packages import GUIDES, PORTABLE, RELEASE, WORKSPACE, declarations
 
 class PackageList(unittest.TestCase):
     def test_in_tree(self):
-        self.assertTrue({"clock_metrics", "host_metrics", "local_http", "pressure_metrics",
+        self.assertTrue({"clock_metrics", "file_metadata", "host_metrics", "local_http", "pressure_metrics",
                          "sqlite", "volume_metrics", "windows_metrics"} <= RELEASE <= PORTABLE)
         self.assertIn("gitbox_storage", WORKSPACE)
         self.assertNotIn("gitbox_storage", PORTABLE)

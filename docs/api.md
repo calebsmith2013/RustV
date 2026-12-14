@@ -177,6 +177,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`clock_metrics` · Read Linux clock synchronization](api/clock_metrics.md)
 - [`desktop` · Render and control a desktop form](api/desktop.md)
 - [`document` · Extract text from documents](api/document.md)
+- [`file_metadata` · Inspect a local file entry](api/file_metadata.md)
 - [`host_metrics` · Read memory and CPU counters](api/host_metrics.md)
 - [`native` · Borrow byte buffers from a host](api/native.md)
 - [`pressure_metrics` · Read Linux pressure and group limits](api/pressure_metrics.md)

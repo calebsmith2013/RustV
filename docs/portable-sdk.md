@@ -340,6 +340,15 @@ build/metrics-kit/rustv1 build --sdk-only tests/clock_metrics.rv -o build/clock-
 build/metrics-kit/rustv1 build --sdk-only tests/pressure_metrics.rv -o build/pressure-sample
 ```
 
+To add [file observations](api/file_metadata.md), select
+`--package file_metadata`. Each pack needs one precompiled `chrono`
+and the matching `rustv_std`. Current and 0.0.2 kits can use this binding.
+
+```sh
+python3 tools/extend_portable_sdk.py --sdk build/host --package file_metadata --output build/files-kit
+build/files-kit/rustv1 build --sdk-only tests/file_metadata.rv -o build/file-sample
+```
+
 The extension tool copies the trusted SDK, compiles only the new binding
 as an rlib for each installed target and records each digest in
 `sdk.version`. It uses the kit's embedded compiler if present, otherwise

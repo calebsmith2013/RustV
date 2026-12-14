@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk file_metadata;
+
+fn main() -> result<unit> {
+    let entry = await_rust(file_metadata.inspect(path(".")))?;
+    let directory = option_ok_or(entry, "working directory disappeared")?;
+    if directory.kind != "directory" { return err("expected directory metadata"); }
+    return ok(());
+}

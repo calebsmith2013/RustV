@@ -21,6 +21,21 @@ Run `make build/rustv2 && python3 tests/synchronous.py` for Rust 2018,
 portable kit. The latter needs both rebuilt drivers. Installed runtime
 libraries can be reused.
 
+## File metadata
+
+[The native package](../stdlib/packages/file_metadata/lib.rs) inspects a
+single path on a worker. Preserve the final symlink, distinguish missing
+entries from errors and count whole elapsed seconds only for known
+non-future modification times. Keep all timestamp conversions checked.
+[The guide](../docs/api/file_metadata.md) describes the entry fields
+and the normal OS resolution of parent components.
+
+Use `cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p file_metadata` for the
+native fixtures and `tests/file_metadata.rv` for compiler integration.
+The release package reuses precompiled chrono and rustv_std. Run
+`python3 tests/extend_portable_sdk.py SDK --package file_metadata` with a
+kit missing that package to verify offline extension, including 0.0.2.
+
 ## Linux clock state
 
 The [clock package](../stdlib/packages/clock_metrics/lib.rs) uses one
