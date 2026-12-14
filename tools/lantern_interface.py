@@ -64,7 +64,7 @@ use std::{future::Future, sync::Arc};
     # stay identical to those used by a game on the engine.
     yield """
 mod helpers {
-    use super as lantern;
+    use crate as lantern;
     use rustv_std::prelude::*;
     include!("lantern_api.rs");
 }

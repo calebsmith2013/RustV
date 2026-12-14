@@ -17,6 +17,7 @@ The compatibility boundary is the RustV spelling, value types, error behavior an
 | [`docopt`](api/docopt.md) | [Parse usage strings](data.md#parse-a-usage-string), repeatable flags and positional arguments. |
 | [`stats`](api/stats.md) | Compute [population statistics, column summaries and frequency tables](data.md#summarize-observations). |
 | [`terminal`](api/terminal.md) | Detect [terminal dimensions and color capabilities](cli.md#display-bytes-in-a-terminal) and create ANSI foreground sequences. |
+| [`crypto`](api/crypto.md) | Generate random bytes, authenticate messages, derive keys and use AES-256-GCM or Ed25519 in native programs. |
 | [`hash`](api/hash.md) | Incrementally hash buffers, files and streams with [BLAKE3](cli.md#hash-a-stream), or [check chunks with CRC-32 and Adler-32](api/hash.md#check-a-compressed-stream). |
 | [`toml`](api/toml.md) | Read typed configuration and [query or edit TOML documents](toml.md) while keeping key order and comments. |
 | [`syntax`](api/syntax.md) | [Parse source code](#source-syntax-trees), find nodes by grammar kind and read fields such as a function's name. |

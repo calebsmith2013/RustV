@@ -22,6 +22,7 @@ full = [
 ]
 
 [dependencies]
+aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
 chrono-tz = { version = "0.10", features = ["serde"], optional = true }
 ipnet = { version = "2", features = ["serde"], optional = true }
 rusqlite = { version = "0.41.1", default-features = false, features = ["backup", "bundled", "cache", "fallible_uint", "hooks"], optional = true }
