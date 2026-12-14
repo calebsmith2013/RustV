@@ -80,6 +80,10 @@ use the same dependency versions. Applications import them with
 python3 tools/build_portable_sdk.py --package sqlite --package host_metrics --package local_http --output build/viewer-sdk
 ```
 
+Add `--package sqlite_store` for [checked SQLite transactions](api/sqlite_store.md).
+The development workspace includes this binding. The 0.0.2 archives
+include only the read package.
+
 ## Extend an installed SDK offline
 
 Some packages use only libraries already compiled into the portable
@@ -93,6 +97,16 @@ python3 tools/extend_portable_sdk.py --sdk build/host --package gzip --output bu
 build/compressed/rustv1 build --sdk-only tests/gzip.rv -o build/roundtrip
 build/roundtrip
 ```
+
+The 0.0.2 release kits include the SQLite reader. To try the
+[transaction example](api/sqlite_store.md#create-and-update-a-counter)
+with a copy of that SDK, run
+
+```sh
+python3 tools/extend_portable_sdk.py --sdk build/host --package sqlite_store --package gzip --output build/extended
+```
+
+Use a normal SDK build if your kit lacks the reader's compiled dependencies.
 
 The extension tool copies the trusted SDK, compiles only the new binding
 as an rlib for each installed target and records each digest in

@@ -33,7 +33,8 @@ def inspect_kit(kit, target):
     if (kit / "VERSION").read_text().strip() != version:
         raise ValueError(f"expected RustV {version}")
     expected = {"librustv_lantern.rlib", "librustv_visual_check.rmeta", "librustv_std.rlib",
-                "librustv_modules.rlib", "packages/libsqlite.rlib", "packages/liblocal_http.rlib",
+                "librustv_modules.rlib", "packages/libsqlite.rlib", "packages/libsqlite_store.rlib",
+                "packages/liblocal_http.rlib",
                 "packages/libhost_metrics.rlib", "packages/libgzip.rlib"}
     for line in fields[fields.index("portable") + 1:]:
         digest, name = line.split("  ", 1)

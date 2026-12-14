@@ -25,6 +25,26 @@ the manifest hashes, an incompatible kit and failed publication.
 
 The browser compiler uses the shared frontend compiled to WebAssembly. The interpreter in `playground/` executes the resulting tokens. A native type check alone cannot verify browser execution. `tools/build_docs.py` assembles `build/site/` and the offline ZIP from the manual, examples, frontend and runtime.
 
+### SQLite packages
+
+Use [sqlite](../stdlib/packages/sqlite/lib.rs) for a bounded read snapshot.
+[sqlite_store](../stdlib/packages/sqlite_store/lib.rs) handles creation and
+immediate write transactions in a separate package. It reuses the same
+bundled engine and scalar formats, checks both file header values under
+the writer lock and returns a receipt only after commit. The application
+supplies trusted SQL and a private directory. Keep untrusted input in
+parameters. See the [guide](../docs/api/sqlite_store.md) for the limits.
+
+Build a portable kit with `--package sqlite --package sqlite_store`.
+Run `python3 tests/sqlite_store.py build/rustv0 build/rustv1` and
+`python3 tests/sqlite_snapshot.py build/rustv0 build/rustv1` with the
+two installed drivers. The store suite independently reads the committed
+files and checks rollback, row counts, concurrency and file preservation.
+The official 0.0.2 Linux x86-64 kit has the dependencies needed to extend
+it offline with both `sqlite_store` and `gzip`. Both drivers passed the
+store and snapshot suites in the extended kit. A custom kit built without
+`sqlite` can lack the precompiled `rusqlite` dependency.
+
 ## Lantern
 
 Both the Makefile and `tools/build_portable_sdk.py` compile the output of
