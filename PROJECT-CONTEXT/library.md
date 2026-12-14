@@ -24,6 +24,12 @@ changing the declarations. Check the actual binding on all intended targets.
 
 The playground parses a bundled library with its own prefix in `playground/worker.js`. Type annotations keep this prefix when a generic record crosses into an application. The same-named records in `tests/collections.rv` exercise the distinction.
 
+## Sound and images
+
+`core/pcm.rv` implements an iterative radix-2 transform. The forward FFT keeps all complex bins. `pcm.spectrum` combines the two sides except at DC and Nyquist. The spectrogram uses a periodic Hann window with gain compensation. Run `python3 tests/frequency.py` to check the inverse and compare with the direct Fourier definition on nine input sizes.
+
+The native, compiled web and playground paths share `stdlib/modules/raster_filters.rs`. Blur and pixelation sum color times alpha before dividing, so transparent pixels cannot tint a visible neighbor. The blur stores one accumulator per column. Run `python3 tests/raster_filters.py` for independent reference calculations, including narrow images and radii wider than the image.
+
 ## Cryptography
 
 `stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.

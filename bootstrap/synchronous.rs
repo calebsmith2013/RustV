@@ -114,7 +114,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         ("collections", include_str!("../core/collections.rv"), include_str!("../stdlib/modules/collections_types.rs")),
         ("history", include_str!("../core/history.rv"), include_str!("../stdlib/modules/history_types.rs")),
         ("music", include_str!("../core/music.rv"), include_str!("../stdlib/modules/music_types.rs")),
-        ("pcm", include_str!("../core/pcm.rv"), ""),
+        ("pcm", include_str!("../core/pcm.rv"), include_str!("../stdlib/modules/pcm_types.rs")),
         ("resample", include_str!("../core/resample.rv"), include_str!("../stdlib/modules/resample_types.rs")),
         ("tween", include_str!("../core/tween.rv"), ""),
     ] {

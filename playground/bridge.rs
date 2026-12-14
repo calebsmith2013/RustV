@@ -113,6 +113,10 @@ fn number(value: &Value) -> Result<u64, String> {
         .map_err(|_| "expected an unsigned integer".into())
 }
 
+fn signed(value: &Value) -> Result<i64, String> {
+    string(value)?.parse().map_err(|_| "expected an i64".into())
+}
+
 fn flag(value: &Value) -> Result<bool, String> {
     value.as_bool().ok_or("expected a boolean".into())
 }
@@ -923,6 +927,18 @@ async fn pictures(op: &str, v: &Value) -> Reply {
         )),
         "raster.encode" => byte_reply(raster::rv_encode(image!(), text(b)?).await?),
         "raster.invert" => save(Object::Picture(raster::rv_invert(image!()).await?)),
+        "raster.grayscale" => save(Object::Picture(raster::rv_grayscale(image!()).await?)),
+        "raster.threshold" => save(Object::Picture(
+            raster::rv_threshold(image!(), number(b)?).await?,
+        )),
+        "raster.tint" => save(Object::Picture(raster::rv_tint(image!(), number(b)?).await?)),
+        "raster.pixelate" => save(Object::Picture(
+            raster::rv_pixelate(image!(), number(b)?).await?,
+        )),
+        "raster.blur" => save(Object::Picture(raster::rv_blur(image!(), number(b)?).await?)),
+        "raster.overlay" => save(Object::Picture(
+            raster::rv_overlay(image!(), handle!(b, Picture), signed(c)?, signed(d)?).await?,
+        )),
         "raster.flip" => save(Object::Picture(raster::rv_flip(image!(), flag(b)?).await?)),
         "raster.rotate" => save(Object::Picture(
             raster::rv_rotate(image!(), number(b)?).await?,

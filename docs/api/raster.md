@@ -108,6 +108,77 @@ Reflect an image left to right when `horizontal` is true, or top to bottom when 
 
 Replace each red, green and blue byte with its complement while keeping alpha unchanged.
 
+## Make a two-color sprite
+
+Turn a row of red, green and blue pixels into a mask. The green pixel is lighter than the other two, so it survives the cutoff. Multiply that mask by a warm gold color. The alpha channel follows each pixel through the three steps.
+
+```rustv playground
+use std raster;
+use std encoding;
+
+fn main() -> result<unit> {
+    let row = image_from_pixels(3, 1, [0xff0000ff, 0x00ff0080, 0x0000ffff])?;
+    let gray = raster.grayscale(row)?;
+    let mask = raster.threshold(gray, 100)?;
+    let gold = raster.tint(mask, 0xffcc55ff)?;
+    print(encoding.hex(image_bytes(gold)));
+    return ok(());
+}
+```
+
+```text
+000000ffffcc5580000000ff
+```
+
+### `raster.grayscale`
+
+Replace the three color channels with the rounded sum of 21.26% red, 71.52% green and 7.22% blue. Keep the original alpha.
+
+### `raster.threshold`
+
+Turn a pixel white if its grayscale value reaches `cutoff`, black otherwise. Keep alpha unchanged. Supply an integer from 0 to 255.
+
+### `raster.tint`
+
+Multiply each channel by the corresponding byte of a `0xRRGGBBAA` color, dividing by 255 and rounding. A white tint with full alpha leaves the image unchanged. Use `0xffffff80` for about half opacity.
+
+## Soften and layer a sprite
+
+A red pixel sits next to a transparent one. Averaging them creates translucent red. The hidden blue under the transparent pixel never bleeds into the blur. Place the result over an opaque black background using signed coordinates.
+
+```rustv playground
+use std raster;
+use std encoding;
+
+fn main() -> result<unit> {
+    let ink = image_from_pixels(2, 1, [0xff0000ff, 0x0000ff00])?;
+    let blocks = raster.pixelate(ink, 2)?;
+    let soft = raster.blur(ink, 1)?;
+    print(encoding.hex(image_bytes(blocks)));
+    let paper = image_from_pixels(3, 1, [0x000000ff; 3])?;
+    let picture = raster.overlay(paper, soft, 1i64, 0i64)?;
+    print(encoding.hex(image_bytes(picture)));
+    return ok(());
+}
+```
+
+```text
+ff000080ff000080
+000000ff800000ff800000ff
+```
+
+### `raster.pixelate`
+
+Divide the image into square blocks starting at the top left. Each block receives its average alpha and its color weighted by alpha. Edge blocks use only the pixels inside the image. Choose a positive block size in pixels. Size 1 leaves the image unchanged.
+
+### `raster.blur`
+
+Apply a square box blur in one pass. A radius of 1 averages up to nine neighboring pixels including the center. The calculation weights colors by alpha and clips the square at each edge. A radius of 0 leaves the image unchanged.
+
+### `raster.overlay`
+
+Draw `layer` over `base` with its top left at `(x, y)`. Signed coordinates can put part of the layer outside the image. The result has the dimensions of the base. Overlapping pixels use source-over alpha compositing on the stored color channels.
+
 ## Rasterize a vector drawing
 
 Decode a self-contained SVG with a specified intrinsic size. The example draws a small solid rectangle and prints its width. Keep artwork self-contained because the renderer disables referenced images.

@@ -79,3 +79,148 @@ fn fade(list<f32> samples, int channels, int attack, int release) -> result<list
     }
     return ok(output);
 }
+
+// Generate one bounded mono sine wave starting at phase zero.
+fn tone(f32 hz, int sample_rate, int count) -> result<list<f32>> {
+    if sample_rate == 0 || !math.finite(hz) || hz < 0.0 ||
+       math.widen(hz) > math.real(sample_rate) * 0.5f64 {
+        return err("expected a frequency from zero to half the positive sample rate");
+    }
+    if count > 16777216 { return err("tone exceeds 16777216 samples"); }
+    if hz == 0.0 || math.widen(hz) * 2f64 == math.real(sample_rate) { return ok([0.0; count]); }
+    let step = 2f64 * math.pi64() * math.widen(hz) / math.real(sample_rate);
+    let mut samples = list<f32>();
+    for i in 0..count { push(samples, math.narrow(math.sin64(step * math.real(i)))); }
+    return ok(samples);
+}
+
+// Periodic Hann window. Adjacent frames with half overlap add to unity.
+fn hann(list<f32> samples) -> list<f32> {
+    let n = list_len(samples);
+    if n < 2 { return samples; }
+    let step = 2f64 * math.pi64() / math.real(n);
+    let mut windowed = list<f32>();
+    for i, sample in samples {
+        let w = 0.5f64 - 0.5f64 * math.cos64(step * math.real(i));
+        push(windowed, math.narrow(math.widen(sample) * w));
+    }
+    return windowed;
+}
+
+copy struct Bin(f64 real, f64 imaginary);
+
+// Iterative radix-2 Cooley-Tukey. Reorder once, then resolve each stage
+// in place. Each offset uses a single unit root across all blocks.
+fn transform(list<Bin> values, bool inverse) -> result<list<Bin>> {
+    let n = list_len(values);
+    if n == 0 || n > 1048576 || (n & (n - 1)) != 0 {
+        return err("FFT length must be a power of two from 1 to 1048576");
+    }
+    let mut bins = values;
+    let mut reversed = 0;
+    for i in 0..n {
+        if reversed > i {
+            let tmp = bins[i];
+            bins[i] = bins[reversed];
+            bins[reversed] = tmp;
+        }
+        let mut bit = n / 2;
+        while (reversed & bit) != 0 {
+            reversed = reversed ^ bit;
+            bit /= 2;
+        }
+        reversed = reversed ^ bit;
+    }
+    let scale = if inverse { 0.5f64 } else { 1f64 };
+    let direction = if inverse { 1f64 } else { -1f64 };
+    let mut half = 1;
+    while half < n {
+        let step = direction * math.pi64() / math.real(half);
+        for j in 0..half {
+            let angle = step * math.real(j);
+            let cosine = math.cos64(angle);
+            let sine = math.sin64(angle);
+            let mut i = j;
+            while i < n {
+                let a = bins[i];
+                let b = bins[i + half];
+                let x = b.real * cosine - b.imaginary * sine;
+                let y = b.real * sine + b.imaginary * cosine;
+                bins[i] = Bin((a.real + x) * scale, (a.imaginary + y) * scale);
+                bins[i + half] = Bin((a.real - x) * scale, (a.imaginary - y) * scale);
+                i += half * 2;
+            }
+        }
+        half *= 2;
+    }
+    for b in bins {
+        if !math.finite64(b.real) || !math.finite64(b.imaginary) {
+            return err("FFT input and result must be finite");
+        }
+    }
+    return ok(bins);
+}
+
+fn fft(list<f32> samples) -> result<list<Bin>> {
+    if list_len(samples) > 1048576 { return err("FFT exceeds 1048576 samples"); }
+    let mut values = list<Bin>();
+    for sample in samples { push(values, Bin(math.widen(sample), 0f64)); }
+    return transform(values, false);
+}
+
+fn ifft(list<Bin> bins) -> result<list<f32>> {
+    let values = transform(bins, true)?;
+    let mut samples = list<f32>();
+    for value in values {
+        let sample = math.narrow(value.real);
+        if !math.finite(sample) { return err("inverse FFT exceeds sample range"); }
+        push(samples, sample);
+    }
+    return ok(samples);
+}
+
+// The DC bin and Nyquist bin have no partner on the negative side.
+fn spectrum(list<f32> samples) -> result<list<f64>> {
+    let bins = fft(samples)?;
+    let n = list_len(bins);
+    let divisor = math.real(n);
+    let mut levels = list<f64>();
+    for k in 0..(n / 2 + 1) {
+        let scale = if k == 0 || k * 2 == n { 1f64 } else { 2f64 };
+        let b = bins[k];
+        push(levels, math.hypot64(b.real, b.imaginary) * scale / divisor);
+    }
+    return ok(levels);
+}
+
+fn dominant_frequency(list<f32> samples, int sample_rate) -> result<option<f64>> {
+    if sample_rate == 0 { return err("expected a positive sample rate"); }
+    let levels = spectrum(samples)?;
+    let mut best = 0;
+    for k in 1..list_len(levels) {
+        if levels[k] > 0f64 && (best == 0 || levels[k] > levels[best]) { best = k; }
+    }
+    if best == 0 { return ok(none()); }
+    return ok(some(math.real(best) * math.real(sample_rate) / math.real(list_len(samples))));
+}
+
+fn spectrogram(list<f32> samples, int window, int hop) -> result<list<list<f64>>> {
+    if window < 2 || window > 1048576 || (window & (window - 1)) != 0 || hop == 0 {
+        return err("expected a power-of-two window from 2 to 1048576 and a positive hop");
+    }
+    let n = list_len(samples);
+    let mut frames = list<list<f64>>();
+    if n < window { return ok(frames); }
+    let count = (n - window) / hop + 1;
+    if count > 1048576 / (window / 2 + 1) {
+        return err("spectrogram exceeds 1048576 bins, use a larger hop or shorter clip");
+    }
+    for i in 0..count {
+        let start = i * hop;
+        let mut levels = spectrum(hann(samples[start..(start + window)]))?;
+        // The periodic window has a mean gain of one half.
+        for k in 0..list_len(levels) { levels[k] *= 2f64; }
+        push(frames, levels);
+    }
+    return ok(frames);
+}

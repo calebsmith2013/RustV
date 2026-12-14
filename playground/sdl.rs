@@ -134,10 +134,6 @@ fn audio_spec(value: &Value) -> Result<sdl::AudioSpec, String> {
     })
 }
 
-fn signed(value: &Value) -> Result<i64, String> {
-    string(value)?.parse().map_err(|_| "expected an i64".into())
-}
-
 fn date_time(value: &Value) -> Result<sdl::DateTime, String> {
     Ok(sdl::DateTime {
         p_year: signed(&value[0])?,

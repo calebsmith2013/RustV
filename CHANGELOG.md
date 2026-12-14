@@ -26,6 +26,8 @@
 - [Connect with `std net`](docs/api/net.md) for name resolution, TCP, UDP and WebSocket clients and servers. The native examples run on loopback and pick their own ports.
 - [Authenticate data with `std crypto`](docs/api/crypto.md) using random bytes, HMAC-SHA256, HKDF-SHA256, AES-256-GCM and Ed25519. Portable builds can now read existing `encoding.open_aes256_gcm` messages.
 - [Draw from either end of a deque or schedule work by priority](docs/api/collections.md) with `std collections`. Jobs of equal priority keep their arrival order. Use `map_first_key` and `map_last_key` to read the ends of an ordered map.
+- Generate tones and [measure audio frequencies](docs/api/pcm.md#find-a-note) with RustV FFTs, inverse transforms, spectra, Hann windows and spectrograms. The same source runs in the playground and synchronous callbacks.
+- [Color and layer images](docs/api/raster.md#make-a-two-color-sprite) with grayscale, threshold, tint, blur, pixelation and clipped overlays. Averaging a region ignores colors from fully transparent pixels.
 
 ### Changed
 

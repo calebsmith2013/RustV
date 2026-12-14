@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use std pcm;
+
+fn close(f64 a, f64 b) -> bool {
+    math.abs64(a - b) < 0.000001f64
+}
+
+fn main() -> result<unit> {
+    let wave = pcm.tone(440.0, 7040, 64)?;
+    let bins = pcm.fft(wave)?;
+    if list_len(bins) != 64 || !close(bins[4].real, 0f64) ||
+        !close(bins[4].imaginary, -32f64) || !close(bins[60].imaginary, 32f64) {
+        return err("sine phase");
+    }
+    let restored = pcm.ifft(bins)?;
+    for i, sample in wave {
+        if math.abs(sample - restored[i]) > 0.000001 {
+            return err("sample round trip");
+        }
+    }
+    let complex = [pcm.Bin(0f64, 1f64), pcm.Bin(2f64, -3f64)];
+    let original = pcm.transform(pcm.transform(complex, false)?, true)?;
+    if original != complex {
+        return err("complex round trip");
+    }
+    if pcm.dominant_frequency(wave, 7040)? != some(440f64) ||
+        pcm.dominant_frequency([0.75;
+        8], 7040)? != none() ||
+        pcm.tone(3520.0, 7040, 4)? != [0.0;
+        4] {
+        return err("dominant frequency");
+    }
+    let levels = pcm.spectrum(wave)?;
+    if list_len(levels) != 33 || !close(levels[4], 1f64) ||
+        pcm.spectrum([0.25])? != [0.25f64] ||
+        pcm.spectrum([0.75, -0.25])? != [0.25f64, 0.5f64] ||
+        pcm.hann([1.0, 1.0, 1.0, 1.0]) != [0.0, 0.5, 1.0, 0.5] {
+        return err("amplitude at the endpoints or Hann window");
+    }
+    let rows = pcm.spectrogram(wave, 32, 16)?;
+    if list_len(rows) != 3 || list_len(rows[0]) != 17 ||
+        !close(rows[0][2], 1f64) || !close(rows[1][2], 1f64) || !close(rows[2][2], 1f64) ||
+        list_len(pcm.spectrogram(wave, 128, 1)?) != 0 ||
+        list_len(pcm.spectrogram(wave, 16, 18446744073709551615)?) != 1 {
+        return err("overlapping windows");
+    }
+    let err(empty) = pcm.fft(list<f32>()) else {
+        return err("empty FFT");
+    };
+    let err(odd) = pcm.fft([0.0;
+        5]) else {
+        return err("odd FFT");
+    };
+    let err(nonfinite) = pcm.fft([0.0, 0.0, math.from_bits(0x7f800000), 0.0]) else {
+        return err("nonfinite value after bit reversal");
+    };
+    let err(hop) = pcm.spectrogram(wave, 4, 0) else {
+        return err("zero hop");
+    };
+    let err(shape) = pcm.spectrogram(wave, 12, 1) else {
+        return err("window length");
+    };
+    let err(bound) = pcm.spectrogram([0.0;
+        4096], 1024, 1) else {
+        return err("output budget");
+    };
+    let err(rate) = pcm.tone(40.0, 0, 1) else {
+        return err("zero sample rate");
+    };
+    let err(high) = pcm.tone(51.0, 100, 0) else {
+        return err("aliased tone");
+    };
+    let err(limit) = pcm.tone(1.0, 100, 16777217) else {
+        return err("tone length");
+    };
+    for message in [empty, odd, nonfinite, hop, shape, bound, rate, high, limit] {
+        if message == "" {
+            return err("missing explanation");
+        }
+    }
+    print("440 Hz, 3 windows");
+    return ok(());
+}

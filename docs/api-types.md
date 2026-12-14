@@ -140,6 +140,12 @@ field counts the beats until the next step.
 
 `list<int> keys` · `int beats`
 
+### `pcm.Bin`
+
+One complex value in a [Fourier transform](api/pcm.md#recover-the-original-samples).
+
+`f64 real` · `f64 imaginary`
+
 ### `history.Timeline`
 
 A [bounded undo history](api/history.md) for a value of type `T`. The next

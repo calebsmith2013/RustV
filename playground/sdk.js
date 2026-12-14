@@ -652,6 +652,12 @@ function sdkBindings(vm, def) {
     fallible("raster.decode_as", "bytes text", image);
     fallible("raster.encode", "image text", byteReply);
     fallible("raster.invert", "image", image);
+    fallible("raster.grayscale", "image", image);
+    fallible("raster.threshold", "image int", image);
+    fallible("raster.tint", "image int", image);
+    fallible("raster.pixelate", "image int", image);
+    fallible("raster.blur", "image int", image);
+    fallible("raster.overlay", "image image i64 i64", image);
     fallible("raster.flip", "image bool", image);
     fallible("raster.rotate", "image int", image);
     fallible("raster.thumbnail", "image int int", image);

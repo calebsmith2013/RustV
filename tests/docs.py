@@ -71,6 +71,9 @@ assert api["lantern.routes_for"]["types"] == ["grid.Grid<T>", "lantern.GridPoint
 assert api["lantern.tile_path"]["returns"] == "option<list<lantern.Vec2>>"
 assert api["music.parse"]["returns"] == "result<list<music.Step>>"
 assert manual["apiFields"]["music.Step"]["keys"] == "list<int>"
+assert manual["apiFields"]["pcm.Bin"] == {"real": "f64", "imaginary": "f64"}
+assert api["pcm.fft"]["returns"] == "result<list<pcm.Bin>>"
+assert api["raster.overlay"]["types"] == ["image", "image", "i64", "i64"]
 assert api["lantern.draw_grid"]["types"][-1] == "fn(lantern.Frame, lantern.Tile<T>) -> result<unit>"
 assert api["lantern.pick_tile"]["returns"] == "option<lantern.Tile<T>>"
 assert api["lantern.grid_sprite"]["types"] == ["grid.Grid<int>"]
@@ -400,7 +403,7 @@ extra = [
     *((name, (ROOT / f"tests/{name}.rv").read_text())
       for name in ["aliases", "import_paths", "callbacks", "commas", "tween", "seeded", "interpolation", "grid", "indexed_writes", "literals", "nested_patterns", "seq", "sets", "ordered_keys", "updates",
                    "options", "outcomes", "sorting", "iteration", "rectangles", "camera", "text_edit", "utf8_ranges", "constants",
-                   "generic_functions", "generic_records", "history", "collections", "music", "list_patterns", "list_spread", "comprehensions",
+                   "generic_functions", "generic_records", "history", "collections", "music", "spectrum", "filters", "list_patterns", "list_spread", "comprehensions",
                    "let_chains", "filter_loops", "qualified_updates", "block_values", "rhythm",
                    "byte_search", "byte_runs", "byte_segments", "text_segments", "integer_fields", "ordered_search", "sparks"]),
     ("portable-sdl", (ROOT / "tests/sdl.rv").read_text()),

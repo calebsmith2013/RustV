@@ -201,6 +201,8 @@ const run = (source, args = [], stdin = "") => execute({binary, source, args, st
     assert.equal(changes.stdout, "two 16\n");
     for (const [name, stdout] of [
         ["collections", "Em, Ari, Mai, Teo\n"],
+        ["spectrum", "440 Hz, 3 windows\n"],
+        ["filters", "RGBA filters and overlays\n"],
         ["grid", "6 cells, 3 islands\n"],
         ["music", "G4+B4 ~ | . ~ F4\n"],
         ["filter_loops", "once\n2 Pip / 4 Rae\n"],

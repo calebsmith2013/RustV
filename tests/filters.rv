@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std raster;
+
+fn main() -> result<unit> {
+    let rows = image_rgba(3, 1, hex"ff0000ff00ff00800000ff00")?;
+    if image_bytes(raster.grayscale(rows)?) != hex"363636ffb6b6b68012121200" ||
+        image_bytes(raster.threshold(rows, 54)?) != hex"ffffffffffffff8000000000" ||
+        image_bytes(raster.tint(rows, 0x80402080)?) != hex"800000800040004000002000" {
+        return err("per-channel filter");
+    }
+    let ink = image_from_pixels(2, 1, [0xff0000ff, 0x0000ff00])?;
+    let small = raster.pixelate(ink, 2)?;
+    if image_bytes(small) != hex"ff000080ff000080" ||
+        image_bytes(raster.blur(ink, 1)?) != image_bytes(small) ||
+        image_bytes(raster.blur(ink, 0xffff_ffff_ffff_ffff)?) != image_bytes(small) ||
+        image_bytes(raster.pixelate(ink, 1)?) != image_bytes(ink) ||
+        image_bytes(raster.blur(ink, 0)?) != image_bytes(ink) {
+        return err("transparent color leaked into the average");
+    }
+    let layer = image_from_pixels(2, 1, [0x010203ff, 0x0000ff80])?;
+    let base = image_from_pixels(2, 1, [0xff000080, 0x00ffffff])?;
+    let overlay = raster.overlay(base, layer, -1i64, 0i64)?;
+    if image_bytes(overlay) != hex"5500aac000ffffff" ||
+        image_bytes(raster.overlay(base, layer, -9_223_372_036_854_775_808i64, 0i64)?) != image_bytes(base) ||
+        image_bytes(raster.overlay(base, layer, 0i64, 0x7fff_ffff_ffff_ffffi64)?) != image_bytes(base) ||
+        image_bytes(base) != hex"ff00008000ffffff" {
+        return err("clipping or color composition");
+    }
+    if let ok(bad) = raster.tint(rows, 0x100000000) {
+        return err("wide tint");
+    }
+    if let ok(bad) = raster.pixelate(rows, 0) {
+        return err("empty block");
+    }
+    if let ok(bad) = raster.threshold(rows, 256) {
+        return err("cutoff");
+    }
+    print("RGBA filters and overlays");
+    return ok(());
+}

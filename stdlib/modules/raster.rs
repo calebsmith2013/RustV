@@ -231,3 +231,5 @@ pub fn rv_invert(source: Image) -> TaskFuture<Result<Image, String>> {
         texture(input)
     }))
 }
+
+include!("raster_filters.rs");

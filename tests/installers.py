@@ -124,6 +124,10 @@ def exercise(dist, target):
                                        text=True, timeout=180) == "crypto\n"
         assert subprocess.check_output([primary, "run", ROOT / "tests/collections.rv"], cwd=work,
                                        text=True, timeout=180) == "Em, Ari, Mai, Teo\n"
+        assert subprocess.check_output([primary, "run", ROOT / "tests/spectrum.rv"], cwd=work,
+                                       text=True, timeout=180) == "440 Hz, 3 windows\n"
+        assert subprocess.check_output([primary, "run", ROOT / "tests/filters.rv"], cwd=work,
+                                       text=True, timeout=180) == "RGBA filters and overlays\n"
         marker = kit / "keep local changes.txt"
         marker.write_text("unchanged")
         install(dist, prefix)
