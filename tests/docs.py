@@ -144,12 +144,16 @@ assert api["fs.read_range_stamped"]["returns"] == "result<bytes>"
 assert api["fs.find_stamped"]["returns"] == "result<option<int>>"
 assert not api["fs.sha256_stamped"]["browser"]
 for name in ("gzip.compress", "gzip.decompress", "host_metrics.memory", "host_metrics.cpu",
+             "host_metrics.topology",
              "local_http.listen", "local_http.next", "local_http.shutdown", "sqlite.read_snapshot"):
     item = api[name]
     assert bool(item.get("awaitRust")) == (item["module"] != "host_metrics")
     assert item["statement"] == "use sdk " + item["module"] + ";"
     assert not item["browser"] and item["platform"] == "sdk"
 assert manual["apiFields"]["host_metrics.Memory"]["swap_available"] == "option<int>"
+assert manual["apiFields"]["host_metrics.Topology"] == {
+    "model": "option<text>", "physical_cores": "option<int>", "logical_processors": "option<int>",
+}
 assert manual["apiFields"]["sqlite.Snapshot"]["rows"] == "list<json.Value>"
 for name in ("change", "create", "apply"):
     item = api["sqlite_store." + name]

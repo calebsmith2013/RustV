@@ -21,6 +21,16 @@ Run `make build/rustv2 && python3 tests/synchronous.py` for Rust 2018,
 portable kit. The latter needs both rebuilt drivers. Installed runtime
 libraries can be reused.
 
+## Processor topology
+
+Use `host_metrics.topology()` for a local machine summary. Each field is optional.
+Keep `parallelism()` separate for scheduling within the process's limits.
+Linux reads bounded CPU records and counts distinct socket and core pairs only
+when the online processor count agrees. macOS uses sysctl. Windows reads
+processor core records and the x86-64 brand string where available. No helper
+process is started. Check `stdlib/packages/host_metrics/`, the package's
+unit tests and `tests/host_metrics.rv` for the data contract.
+
 ## SDK package declarations
 
 Place workspace packages under `stdlib/packages/NAME`. Keep the directory,

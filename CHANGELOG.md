@@ -4,6 +4,7 @@
 
 ### Added
 
+- [Read processor details](docs/api/host_metrics.md#host_metricstopology) with `host_metrics.topology()`. Display the model, physical cores and online logical processors independently of the worker count available to a program.
 - [Test a station sign](docs/api/test.md#read-a-fixture) with attached text and binary files. The playground supports `test.fixture` and `test.fixture_bytes`, and shows expected and actual values for failed equality checks.
 - [See where a project can run](docs/playground.md#run-a-downloaded-project). The playground checks every source tab for native imports and calls, links to their first use and offers terminal commands for your project.
 - [Practice with function checks](docs/playground.md#practice-with-function-checks) in six new lessons. Trace a missed case, save your progress in the browser and download the same 38 examples as `rustv test` projects. Use [`rustv new --exercise --list`](docs/toolchain.md#start-a-practice-project) to start from the terminal with the offline manual.

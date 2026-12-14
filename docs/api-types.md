@@ -682,6 +682,12 @@ The outgoing message a request handler returns to `http.serve`. Use `http.plain`
 
 A [physical memory sample](api/host_metrics.md) in bytes. Read `int total` and `int available` for RAM. The fields `option<int> swap_total` and `option<int> swap_available` are absent when the system has no reliable measurement.
 
+### `host_metrics.Topology`
+
+A [processor summary](api/host_metrics.md) with `option<text> model`,
+`option<int> physical_cores` and `option<int> logical_processors`.
+A missing value leaves the other fields available.
+
 ### `host_metrics.Ticks`
 
 Cumulative CPU counters. Compare two samples of `int total` and `int idle` from the same machine. The optional counters `option<int> iowait` and `option<int> steal` depend on the operating system.

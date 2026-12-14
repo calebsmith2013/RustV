@@ -110,3 +110,34 @@ pub fn logical_processors() -> Option<u64> {
     let count = unsafe { scalar::<i32>(c"hw.logicalcpu") }?;
     u64::try_from(count).ok()
 }
+
+pub(super) fn processor_details(_: Option<u64>) -> (Option<String>, Option<u64>) {
+    // SAFETY: hw.physicalcpu returns the active core count as a signed int.
+    let cores = unsafe { scalar::<i32>(c"hw.physicalcpu") }.and_then(|n| u64::try_from(n).ok());
+    (brand(), cores)
+}
+
+fn brand() -> Option<String> {
+    let mut label = [0u8; 512];
+    let mut size = label.len();
+    // SAFETY: the NUL-terminated name selects a read-only sysctl. The
+    // supplied size is the number of writable bytes in label.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"machdep.cpu.brand_string".as_ptr(),
+            label.as_mut_ptr().cast(),
+            &mut size,
+            ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    let text = CStr::from_bytes_until_nul(label.get(..size)?)
+        .ok()?
+        .to_str()
+        .ok()?
+        .trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
