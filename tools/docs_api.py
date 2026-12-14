@@ -167,6 +167,9 @@ def type_name(group, raw):
     word = re.sub(r"<'_(?:,'_)*>$", "", word)
     if word in ATOMIC:
         return ATOMIC[word]
+    if word.startswith("(") and word.endswith(")"):
+        items = [type_name(group, part) for part in split_args(word[1:-1])]
+        return "(" + ", ".join(items) + ("," if len(items) == 1 else "") + ")"
     word = word.removeprefix("super::").removeprefix("std::path::").removeprefix("std::sync::")
     if word in ATOMIC:
         return ATOMIC[word]

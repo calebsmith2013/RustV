@@ -8,6 +8,7 @@ const binary = new WebAssembly.Module(fs.readFileSync(path.join(__dirname, "../b
 const run = source => createRunner()({source, binary, args: [], stdin: ""});
 for (const [file, expected] of [
     ["tuples", "red 12 14 ok\na 4\nb 3\nred 4 8\n10 2\n"],
+    ["pair_operations", "seq.zip_exact needs equal lengths, got 3 and 2\n10 3\nduplicate key at entry 2\nb 2\n"],
     ["tuple_json", '{"pair":["A",18446744073709551615],"units":[[0],[1]]}\n7 a true\n']
 ]) {
     const result = run(fs.readFileSync(path.join(__dirname, file + ".rv"), "utf8"));
@@ -28,4 +29,9 @@ for (const [body, pattern] of [
     assert.notEqual(result.status, 0, body);
     assert.match(result.error || result.stderr, pattern, body);
 }
-console.log("Playground tuple types, patterns, updates and JSON passed");
+for (const input of ["[1]", "[(1,)]", "[(1, 2, 3)]"]) {
+    const result = run("use std seq; fn main() { let pair = seq.unzip(" + input + "); }");
+    assert.notEqual(result.status, 0, input);
+    assert.match(result.error || result.stderr, /seq.unzip expects a list of pairs/, input);
+}
+console.log("Playground tuple types, patterns, updates, JSON and pair operations passed");

@@ -168,3 +168,24 @@ fn rotate<T>(Deque<T> items, int steps) -> Deque<T> {
     }
     return out;
 }
+
+// Ordered maps iterate from the smallest key to the largest.
+fn entries<K: ord, V>(map<K, V> table) -> list<(K, V)> {
+    [for key, value in table { (key, value) }]
+}
+
+// Like repeated put calls, later entries replace earlier values.
+fn from_entries<K: ord, V>(list<(K, V)> pairs) -> map<K, V> {
+    let mut table = map<K, V>();
+    for (key, value) in pairs { put(table, key, value); }
+    table
+}
+
+fn try_from_entries<K: ord, V>(list<(K, V)> pairs) -> result<map<K, V>> {
+    let mut table = map<K, V>();
+    for i, (key, value) in pairs {
+        if map_contains(table, key) { return err(f"duplicate key at entry {i}"); }
+        put(table, key, value);
+    }
+    ok(table)
+}

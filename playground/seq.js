@@ -206,6 +206,26 @@ function sequenceBindings(vm, def) {
         return output;
     });
     def("seq.flat_map", "list fn1", flatMap);
+    function pairs(n, make, at) {
+        vm.tick(at, n);
+        vm.allocate(at, n * 48);
+        return Array.from({length: n}, (_, i) => tupleValue(make(i)));
+    }
+    def("seq.enumerate", "list", (items, at) => pairs(items.length, i => [BigInt(i), items[i]], at));
+    def("seq.zip", "list list", (a, b, at) => pairs(Math.min(a.length, b.length), i => [a[i], b[i]], at));
+    def("seq.zip_exact", "list list", (a, b, at) => a.length !== b.length
+        ? err("seq.zip_exact needs equal lengths, got " + a.length + " and " + b.length)
+        : ok(vm.track(pairs(a.length, i => [a[i], b[i]], at), at)));
+    def("seq.unzip", "list", (items, at) => {
+        const left = [], right = [];
+        vm.tick(at, items.length);
+        for (const item of items) {
+            if (kind(item) !== TUPLE || item.fields.size !== 2) throw new Diagnostic(at, "seq.unzip expects a list of pairs");
+            left.push(item.fields.get("0"));
+            right.push(item.fields.get("1"));
+        }
+        return tupleValue([vm.track(left, at), vm.track(right, at)]);
+    });
     def("seq.zip_longest", "list list fn2", (left, right, combine) => {
         const output = [];
         for (let i = 0; i < Math.max(left.length, right.length); i++)

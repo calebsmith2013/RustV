@@ -81,11 +81,13 @@ const MUSIC: &[Group] = &[
 ];
 
 const SEQ: &[Group] = &[
-    (&["flatten", "unique"], 1, &[]),
+    (&["flatten", "unique", "enumerate", "unzip"], 1, &[]),
     (
         &[
             "chunks",
             "windows",
+            "zip",
+            "zip_exact",
             "cycle_at",
             "lower_bound",
             "upper_bound",

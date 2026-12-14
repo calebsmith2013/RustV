@@ -734,3 +734,42 @@ Pair items at the same position until both lists end. Each argument is an option
 ### `seq.rposition`
 
 Visit items from right to left. Return the first matching item's original zero-based position and stop, or `none()` if no item matches.
+
+## Tuple operations
+
+`zip` truncates to the shorter input. `zip_exact` checks the lengths before copying. `unzip` returns two lists in the original order. All four operations return snapshots.
+
+```rustv playground
+use std seq;
+
+fn main() -> result<unit> {
+    let pairs = seq.zip(["a", "b", "c"], [3, 7]);
+    let (labels, counts) = seq.unzip(pairs);
+    let checked = seq.zip_exact(labels, counts)?;
+    for (i, (label, count)) in seq.enumerate(checked) {
+        print(f"{i} {label} {count}");
+    }
+    ok(())
+}
+```
+
+```text
+0 a 3
+1 b 7
+```
+
+### `seq.enumerate`
+
+Pair each value with its zero-based `int` position. To iterate without storing a second list, use `for index, value in items`.
+
+### `seq.zip`
+
+Return the pair at each shared position. If either input is empty, the output is empty.
+
+### `seq.zip_exact`
+
+Return `ok` with all pairs for inputs of equal length. Otherwise return `err` with both lengths.
+
+### `seq.unzip`
+
+Return a tuple of two lists. Each field keeps its own element type, including when the input list is empty.

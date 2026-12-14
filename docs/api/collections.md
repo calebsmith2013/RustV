@@ -196,3 +196,41 @@ Append a value and keep at most `capacity` items, discarding older entries from 
 ### `collections.rotate`
 
 Move the front item to the back `steps` times, skipping full turns. An empty deque stays empty.
+
+## Ordered map entries
+
+An entry is a `(key, value)` tuple. Map keys must support total ordering. The two constructors differ in their treatment of repeated keys.
+
+```rustv playground
+use std collections;
+
+fn main() -> result<unit> {
+    let rows = [("b", 1), ("a", 2), ("b", 3)];
+    let table = collections.from_entries(rows);
+    for (key, value) in collections.entries(table) {
+        print(f"{key} {value}");
+    }
+    if let err(message) = collections.try_from_entries(rows) {
+        print(message);
+    }
+    ok(())
+}
+```
+
+```text
+a 2
+b 3
+duplicate key at entry 2
+```
+
+### `collections.entries`
+
+Return a list of pairs sorted by key. Use `for key, value in table` to visit a map directly without collecting its entries.
+
+### `collections.from_entries`
+
+Build a map in input order. Each key retains its last value.
+
+### `collections.try_from_entries`
+
+Build a map with unique keys. The first repeated key returns an error with its zero-based entry index. A failed call exposes no partial map.

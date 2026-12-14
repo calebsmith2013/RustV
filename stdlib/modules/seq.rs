@@ -415,6 +415,33 @@ pub async fn rv_pairwise<T: Clone, U>(
     RvList::from_vec(output)
 }
 
+/// Keep the original zero-based positions with the values in a snapshot.
+pub async fn rv_enumerate<T: Clone>(items: RvList<T>) -> RvList<(u64, T)> {
+    RvList::from_vec((0u64..).zip(items.elements()).collect())
+}
+
+/// Pair corresponding items until either list ends.
+pub async fn rv_zip<T: Clone, U: Clone>(left: RvList<T>, right: RvList<U>) -> RvList<(T, U)> {
+    RvList::from_vec(left.elements().zip(right.elements()).collect())
+}
+
+/// Check both lengths before copying any values.
+pub async fn rv_zip_exact<T: Clone, U: Clone>(
+    left: RvList<T>,
+    right: RvList<U>,
+) -> Result<RvList<(T, U)>, String> {
+    if left.len() != right.len() {
+        return Err(format!("seq.zip_exact needs equal lengths, got {} and {}", left.len(), right.len()));
+    }
+    Ok(rv_zip(left, right).await)
+}
+
+/// Split pairs without changing their relative order.
+pub async fn rv_unzip<T: Clone, U: Clone>(pairs: RvList<(T, U)>) -> (RvList<T>, RvList<U>) {
+    let (left, right) = pairs.elements().unzip();
+    (RvList::from_vec(left), RvList::from_vec(right))
+}
+
 /// Combine corresponding items until either list ends.
 pub async fn rv_zip_with<T: Clone, U: Clone, V>(
     left: RvList<T>,

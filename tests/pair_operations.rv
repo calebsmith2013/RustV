@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+use std collections as tables;
+
+fn main() -> result<unit> {
+    let letters = ["a", "b", "c"];
+    let numbers = [9, 4, 3];
+    let pairs = seq.zip(letters, numbers);
+    let (names, counts) = seq.unzip(pairs);
+    if names != letters || counts != numbers { return err("unzip"); }
+    let too_short = [1, 2];
+    if seq.zip(letters, too_short) != [("a", 1), ("b", 2)] { return err("short"); }
+    if seq.zip_exact(letters, numbers)? != pairs { return err("exact"); }
+    if let err(problem) = seq.zip_exact(letters, too_short) {
+        print(problem);
+    } else { return err("size"); }
+    let empty: list<(text, int)> = seq.zip_exact(list<text>(), list<int>())?;
+    if seq.unzip(empty) != (list<text>(), list<int>()) { return err("empty"); }
+    let mut sum = 0;
+    for (i, (name, count)) in seq.enumerate(pairs) {
+        if letters[i] != name { return err("order"); }
+        sum += i * count;
+    }
+    print(f"{sum} {list_len(pairs)}");
+    let input = [("b", 4), ("a", 1), ("b", 8)];
+    let table = tables.from_entries(input);
+    if tables.entries(table) != [("a", 1), ("b", 8)] { return err("duplicate"); }
+    if let err(problem) = tables.try_from_entries(input) {
+        print(problem);
+    } else { return err("accepted duplicate"); }
+    if tables.try_from_entries(tables.entries(table))? != table { return err("round trip"); }
+    let keys = [(1, 9), (1, 4), (2, 0)];
+    let nested = tables.from_entries(seq.zip(keys, letters));
+    let ordered = tables.entries(nested);
+    if ordered[0] != ((1, 4), "b") { return err("nested order"); }
+    let mut snapshot = seq.zip([[1], [2]], ["one", "two"]);
+    let previous = snapshot;
+    push(snapshot[1].0, 3);
+    if snapshot[1].0 != [2, 3] || previous[1].0 != [2] { return err("snapshot"); }
+    print(f"{ordered[0].1} {ordered[2].0.0}");
+    ok(())
+}

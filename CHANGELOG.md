@@ -4,6 +4,7 @@
 
 ### Added
 
+- Combine lists with [`seq.zip` and `seq.zip_exact`](docs/api/seq.md#tuple-operations), split pairs with `seq.unzip` and retain positions with `seq.enumerate`. Convert [ordered maps to pairs and back](docs/api/collections.md#ordered-map-entries) with a choice of replacing or rejecting duplicate keys.
 - Choose [type arguments at a call](docs/language.md#explicit-type-arguments), including `json.decode::<Config>(raw)` and `none::<int>()`. Use `_` to infer individual slots. Signature help skips commas inside a type list.
 - Give a type a reusable name with [`type` and `pub type`](docs/language.md#type-aliases). Generic aliases support forward references and local modules. Editor suggestions follow aliases through record and tuple fields.
 - Return several typed values with [tuples](docs/language.md#tuples). Read and update fields by position, unpack nested patterns in bindings, loops and matches, and use tuples as ordered keys or typed JSON arrays. The language server follows names introduced by destructuring.

@@ -16,7 +16,7 @@ Prioritize language expressiveness, reusable libraries, diagnostics and develope
 | Area | Starting point | Implementation notes |
 | --- | --- | --- |
 | Projects | `rustv new`, `sources`, `fmt`, `test`, `watch`, `doctor`, `docs` and `update` | [Project selection, fixtures and installed tools](projects.md) |
-| Language | Local modules, generic bounds and pattern captures. RustV parses statement forms and primary expressions. | [Compiler stages, seed and browser frontend](architecture.md) |
+| Language | Generic aliases, inferred and explicit type arguments, tuples and nested patterns. RustV parses types, statement forms and primary expressions. | [Compiler stages, seed and browser frontend](architecture.md) |
 | Editors | `rustv lsp --stdio`, VS Code project tasks, a multi-file playground, traces, runnable exercises and a tile editor | [Editor and playground checks](editor.md) |
 | Standard library | Collections, task channels, file streams, networking, cryptography, audio analysis, images, desktop integration and storage | [API registration, examples and tests](library.md) |
 | Lantern | `rustv play --tests`, `rustv package`, scenes, gamepad profiles, collision response, lighting, particles and game saves | [Game APIs, Pearlight and replay comparisons](lantern.md) |

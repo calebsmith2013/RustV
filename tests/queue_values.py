@@ -53,9 +53,11 @@ fn main() {
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     program(work, ROOT / "tests/collections.rv", "Em, Ari, Mai, Teo\n")
+    program(work, ROOT / "tests/pair_operations.rv",
+            "seq.zip_exact needs equal lengths, got 3 and 2\n10 3\nduplicate key at entry 2\nb 2\n")
     for stage in STAGES:
         assert run(work, ROOT / "tests/sequence_tools.rv", stage) == "Sequences passed\n"
     source, expected = reference(work)
     assert run(work, source) == expected
-    count = examples(work, "collections", 3)
-print(f"Deque copies, 512 mixed operations, 384 stable jobs and {count} examples passed")
+    count = examples(work, "collections", 4)
+print(f"List pairs, ordered entries, deque copies, 512 mixed operations, 384 stable jobs and {count} examples passed")
