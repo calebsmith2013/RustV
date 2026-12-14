@@ -110,6 +110,35 @@ use the same dependency versions. Applications import them with
 python3 tools/build_portable_sdk.py --package sqlite --package host_metrics --package local_http --output build/viewer-sdk
 ```
 
+## Extend an installed SDK offline
+
+Some packages use only libraries already compiled into the portable
+SDK. For example, [gzip](api/gzip.md) reuses the same flate2 library as
+the image module. When preparing a kit from source, add `--package gzip`.
+To extend an existing 0.0.2 portable kit from a matching source checkout
+that includes the binding, use a fresh output directory.
+
+```sh
+python3 tools/extend_portable_sdk.py --sdk build/host --package gzip --output build/compressed
+build/compressed/rustv1 build --sdk-only tests/gzip.rv -o build/roundtrip
+build/roundtrip
+```
+
+The extension tool copies the trusted SDK, compiles only the new binding
+as an rlib for each installed target and records each digest in
+`sdk.version`. It uses the kit's embedded compiler if present, otherwise
+the matching installed rustc. It never runs Cargo or fetches dependencies.
+It requires Python 3.11 or later. A multi-target kit needs a separate
+matching dependency set for each target.
+
+The binding must opt in with `portable = true` and `precompiled-deps = true`
+under `[package.metadata.rustv]`. Use only for a direct library with no
+build script or Cargo feature selection whose dependencies already have
+the required versions and features in the matching SDK. Missing or
+ambiguous libraries fail the extension. Older kits must be explicitly
+listed in the binding's `compatible-sdk-versions`. Use a normal SDK build to change
+the dependency graph or replace an installed package.
+
 ## Use another target
 
 Install the target's Rust standard library and C toolchain first. For

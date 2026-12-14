@@ -1,0 +1,17 @@
+[package]
+name = "gzip"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[package.metadata.rustv]
+portable = true
+precompiled-deps = true
+compatible-sdk-versions = ["0.0.2"]
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+rustv_std = { path = "../.." }
+flate2 = "=1.1.9"

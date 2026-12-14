@@ -5,7 +5,7 @@ from lantern_interface import bindings
 
 ROOT = Path(__file__).resolve().parents[1]
 STDLIB = ROOT / "stdlib/modules"
-SDK_PACKAGES = ("host_metrics", "local_http", "sqlite")
+SDK_PACKAGES = ("gzip", "host_metrics", "local_http", "sqlite")
 
 
 def modules():

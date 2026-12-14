@@ -25,6 +25,15 @@ targets. Verify the pinned archives and offline dependency resolution with
 
 The standard module registry lives in `bootstrap/compiler.rs`. See `stdlib/modules/`, `core/`, `tools/build_std.py` and the Makefile for implementations and generated RustV modules. Check portable support in `bootstrap/targets.rs`. Preserve the pinned dependency mirror when changing Cargo dependencies.
 
+`tools/extend_portable_sdk.py` builds direct bindings with the target
+rlibs already in the kit. Only enable `precompiled-deps` for packages
+without a build script or target-specific dependency selection. List
+earlier compatible SDK versions explicitly after testing them. The
+first binding, `stdlib/packages/gzip`, reuses flate2 from the image
+module. On a kit without gzip run
+`python3 tests/extend_portable_sdk.py "$SDK"` to check both drivers,
+the manifest hashes, an incompatible kit and failed publication.
+
 The browser compiler uses the shared frontend compiled to WebAssembly. The interpreter in `playground/` executes the resulting tokens. A native type check alone cannot verify browser execution. `tools/build_docs.py` assembles `build/site/` and the offline ZIP from the manual, examples, frontend and runtime.
 
 ## Lantern
