@@ -26,13 +26,19 @@ const rustvCalls = (() => {
     // declarations still shadow built-ins. The compiler checks the types.
     function declarations(code) {
         const local = new Map();
-        // A parameter can be a callback with its own comma-separated type
-        // list. RustV limits callback arguments to ordinary value types.
-        const header = /\s*(<[\w,:+\s]+>\s*)?\(((?:[^(){};]|\([^(){};]*\))*)\)\s*(?:->\s*([\w.,<>\s]+))?(?=[{;])/y;
-        for (const match of code.matchAll(/\b(fn|struct|enum|const)\s+([a-zA-Z_]\w*)/g)) {
+        // Callback signatures and tuples can nest inside a parameter list.
+        const header = /\s*(<[\w,:+\s]+>\s*)?\(/y;
+        const result = /\s*(?:->\s*([\w.,<>()\s]+))?(?=[{;])/y;
+        for (const match of code.matchAll(/\b(fn|struct|enum|const|type)\s+([a-zA-Z_]\w*)/g)) {
             const [, kind, name] = match;
             const offset = match.index + match[0].length - name.length;
             local.set(name, null);
+            if (kind === "type") {
+                const spec = /^\s*(<[\w,\s]+>)?\s*=\s*([\w.,<>()\s]+);/.exec(code.slice(offset + name.length));
+                if (spec) local.set(name, {name, offset, alias: true, generics: spec[1] || "", types: [], args: [],
+                    returns: spec[2].trim(), summary: "Type alias in this program", browser: true});
+                continue;
+            }
             if (kind === "const") {
                 const field = /^\s*(?::\s*(\w+)\s*)?=/.exec(code.slice(offset + name.length));
                 if (field) local.set(name, {name, offset, constant: true, types: [], args: [],
@@ -44,7 +50,16 @@ const rustvCalls = (() => {
             const parts = header.exec(code);
             if (!parts) continue;
             const generics = parts[1]?.trim().replace(/\s+/g, " ") || "";
-            const fields = parts[2], args = [], types = [];
+            let close = header.lastIndex, nested = 1;
+            for (; close < code.length && nested && !"{};".includes(code[close]); close++) {
+                if (code[close] === "(") nested++;
+                if (code[close] === ")") nested--;
+            }
+            if (nested) continue;
+            result.lastIndex = close;
+            const tail = result.exec(code);
+            if (!tail) continue;
+            const fields = code.slice(header.lastIndex, close - 1), args = [], types = [];
             let depth = 0, start = 0;
             for (let i = 0; i <= fields.length; i++) {
                 if (fields[i] === "<" || fields[i] === "(") depth++;
@@ -52,7 +67,7 @@ const rustvCalls = (() => {
                 if (depth || (i < fields.length && fields[i] !== ",")) continue;
                 const field = fields.slice(start, i).trim().replace(/\s+/g, " ");
                 if (field || i < fields.length) {
-                    const param = /^([a-zA-Z_][\w.,<>() -]*) ([a-zA-Z_]\w*)$/.exec(field);
+                    const param = /^([a-zA-Z_(][\w.,<>() -]*) ([a-zA-Z_]\w*)$/.exec(field);
                     if (!param) break;
                     types.push(param[1].replace(/^(mut )?fn +\(/, "$1fn("));
                     args.push(param[2]);
@@ -61,10 +76,10 @@ const rustvCalls = (() => {
             }
             if (start !== fields.length + 1) continue;
             const applied = generics ? "<" + typeArgs(generics).map(t => t.split(":")[0].trim()).join(", ") + ">" : "";
-            const returns = kind === "struct" ? name + applied : parts[3]?.trim().replace(/\s+/g, " ") || "unit";
+            const returns = kind === "struct" ? name + applied : tail[1]?.trim().replace(/\s+/g, " ") || "unit";
             const summary = kind === "struct" ? "Record in this program" : "Function in this program";
             local.set(name, {name, offset, generics, types, args, returns, summary, browser: name !== "main",
-                record: kind === "struct", body: kind === "fn" ? header.lastIndex : undefined});
+                record: kind === "struct", body: kind === "fn" ? result.lastIndex : undefined});
         }
         return local;
     }
@@ -90,7 +105,7 @@ const rustvCalls = (() => {
         if (!name || /\b(?:fn|struct)\s+\w+$/.test(head)) return;
         const key = name[1] ? (imports.get(name[1]) || name[1]) + "." + name[2] : name[2];
         const entry = local.has(key) ? local.get(key) : entries.get(key);
-        if (entry && !entry.constant) return {entry, arg: frame.arg, last: frame.last, start: frame.start,
+        if (entry && !entry.constant && !entry.alias) return {entry, arg: frame.arg, last: frame.last, start: frame.start,
             name: name[1] ? name[1] + "." + name[2] : name[2]};
     }
 
@@ -129,7 +144,20 @@ const rustvCalls = (() => {
         if (!fn) return;
         const qualify = (type, aliases) => type.replace(/\b(\w+)\./g, (_, name) => (aliases.get(name) || name) + ".");
         let names = new Map(fn.args.map((name, i) => [name, fn.types[i]]));
+        function resolve(type) {
+            for (let i = 0; type && i < 12; i++) {
+                const alias = local.get(typeBase(type));
+                if (!alias?.alias) return type;
+                const keys = typeArgs(alias.generics), args = typeArgs(type);
+                if (keys.length !== args.length || alias.returns.length > 512 || type.length > 512) return;
+                type = substitute(alias.returns, new Map(keys.map((key, j) => [key, args[j]])));
+            }
+        }
+        const tuple = type => type?.startsWith("(") && type.endsWith(")") ? splitItems(type.slice(1, -1)) : [];
         const members = type => {
+            type = resolve(type);
+            if (!type) return [];
+            if (type.startsWith("(")) return tuple(type).map((field, i) => [String(i), field]);
             const base = typeBase(type);
             const entry = local.get(base) || entries.get(base);
             const pairs = entry?.record ? entry.args.map((arg, i) => [arg, entry.types[i]]) :
@@ -147,7 +175,7 @@ const rustvCalls = (() => {
                 if (!type) break;
                 type = members(qualify(type, imports)).find(([key]) => key === field)?.[1];
             }
-            return type && qualify(type, imports);
+            return resolve(type && qualify(type, imports));
         }
         // Bind a type parameter only from a known argument. Keep a small
         // recursion limit so a partial expression stays cheap to inspect.
@@ -160,6 +188,10 @@ const rustvCalls = (() => {
             function infer(pattern, type, level = 0) {
                 if (!type || !pattern || level > 6) return;
                 if (generic.includes(pattern)) params.set(pattern, type);
+                else if (pattern.startsWith("(")) {
+                    const args = tuple(type);
+                    tuple(pattern).forEach((t, i) => infer(t, args[i], level + 1));
+                }
                 else if (typeBase(pattern) === typeBase(type)) {
                     const args = typeArgs(type);
                     typeArgs(pattern).forEach((t, i) => infer(t, args[i], level + 1));
@@ -173,6 +205,11 @@ const rustvCalls = (() => {
         }
         function guess(expr, depth = 0) {
             expr = expr.trim();
+            if (depth < 6 && expr.startsWith("(") && expr.endsWith(")")) {
+                const values = splitItems(expr.slice(1, -1));
+                if (values.length === 1 && !/,\s*\)$/.test(expr)) return guess(values[0], depth + 1);
+                if (values.length) return "(" + values.map(value => guess(value, depth + 1) || "_").join(", ") + ")";
+            }
             if (depth < 6 && expr.startsWith("[") && expr.endsWith("]")) {
                 const loop = expr.slice(1, -1).trim();
                 if (/^for\b/.test(loop)) {
@@ -210,13 +247,15 @@ const rustvCalls = (() => {
             const entry = local.has(name) ? local.get(name) : entries.get(name);
             if (!entry) return;
             const type = match[2][0] === "(" ? specialize(entry, match[2].slice(1, -1), entry.returns, depth) : entry.returns;
-            return match[3] ? typeArgs(type)[0] : type;
+            const output = resolve(type);
+            return match[3] && output ? typeArgs(output)[0] : output;
         }
 
         // Follow destructuring without running a match. A pattern can hide a
         // visible outer name even when its new type is still incomplete.
         function bind(pattern, type, depth = 0) {
             if (depth > 12 || pattern === "_" || !pattern) return;
+            type = resolve(type);
             const alias = /^([\s\S]+?)\s+as\s+([a-zA-Z_]\w*)$/.exec(pattern);
             if (alias) {
                 names.set(alias[2], type);
@@ -225,6 +264,11 @@ const rustvCalls = (() => {
             }
             if (/^[a-zA-Z_]\w*$/.test(pattern)) {
                 names.set(pattern, type);
+                return;
+            }
+            if (pattern.startsWith("(") && pattern.endsWith(")")) {
+                const items = tuple(type);
+                splitItems(pattern.slice(1, -1)).forEach((item, i) => bind(item, items[i], depth + 1));
                 return;
             }
             if (pattern.startsWith("[") && pattern.endsWith("]")) {
@@ -349,11 +393,11 @@ const rustvCalls = (() => {
                 bindings(block.head);
             }
             for (const line of block.done) {
-                const binding = /^let\s+(?:mut\s+)?(\w+)\s*(?::\s*([\w.<>,\s]+))?\s*=\s*([\s\S]*)$/.exec(line);
+                const binding = /^let\s+(?:mut\s+)?(\w+)\s*(?::\s*([\w.<>,()\s]+))?\s*=\s*([\s\S]*)$/.exec(line);
                 if (binding) names.set(binding[1], binding[2]?.trim() || guess(binding[3]));
                 else {
-                    const unpack = /^let\s+([^=]+)=\s*([\s\S]*?)(?:\s+else\s*\{[\s\S]*)?$/.exec(line);
-                    if (unpack) bind(unpack[1].trim(), guess(unpack[2]));
+                    const unpack = /^let\s+(?:mut\s+)?([^=]+?)\s*(?::\s*([\w.<>,()\s]+))?=\s*([\s\S]*?)(?:\s+else\s*\{[\s\S]*)?$/.exec(line);
+                    if (unpack) bind(unpack[1].trim(), unpack[2]?.trim() || guess(unpack[3]));
                 }
             }
         }
@@ -382,16 +426,16 @@ const rustvCalls = (() => {
         const local = declarations(code);
         const before = code.slice(0, cursor);
         const call = enclosing(before, entries, imports, local);
-        const prefix = /(?:^|[^\w.])(?:([a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*)\.)?([a-zA-Z_]\w*|)$/.exec(before);
+        const prefix = /(?:^|[^\w.])(?:([a-zA-Z_]\w*(?:\.\w+)*)\.)?(\w*)$/.exec(before);
         if (!prefix || (!prefix[1] && !manual) ||
-            /\b(?:use\s+(?:std\s+)?|(?:fn|struct|enum|const)\s+)\w*$/.test(before)) return {call};
+            /\b(?:use\s+(?:std\s+)?|(?:fn|struct|enum|const|type)\s+)\w*$/.test(before)) return {call};
         const qualifier = prefix[1], moduleName = imports.get(qualifier) || qualifier;
         const start = cursor - prefix[2].length - (qualifier ? qualifier.length + 1 : 0);
         const tail = /^\w*/.exec(code.slice(cursor))[0];
         const end = cursor + tail.length;
         // With the caret at the start of an existing word, look up that
         // word instead of offering to replace a declaration with a call.
-        if (!prefix[2] && !qualifier && /^(use|fn|let|const|struct|enum|copy|eq|pub|return)$/.test(tail)) return {call};
+        if (!prefix[2] && !qualifier && /^(use|fn|let|const|struct|enum|type|copy|eq|pub|return)$/.test(tail)) return {call};
         const query = (prefix[2] || tail).toLowerCase();
         if (qualifier && !imports.has(qualifier)) {
             const choices = recordFields(before, qualifier, entries, imports, preferred, local, fields);
@@ -440,10 +484,13 @@ const rustvCalls = (() => {
         let {start, end, callback} = site;
         const {entry, name, add} = choice;
         const generic = entry.module === "core" && ["list", "map", "set"].includes(entry.name);
-        const keep = entry.field || entry.constant || callback || /^\s*\(/.test(source.slice(end));
+        const keep = entry.field || entry.constant || entry.alias || callback || /^\s*\(/.test(source.slice(end));
         let value = keep ? name : generic ? entry.returns + "()" : name + "()";
         let pos = value.length, selected = 0;
-        if (!keep && generic) {
+        if (entry.alias && entry.generics && !/^\s*</.test(source.slice(end))) {
+            value += "<>";
+            pos++;
+        } else if (!keep && generic) {
             pos = name.length + 1;
             selected = 1;
         } else if (!keep && entry.args.length) pos--;
@@ -561,7 +608,8 @@ function assistCalls(editor) {
             const text = '<span>' + html(typeName(entry.types[i])) + '</span> ' + html(field);
             return arg === i ? '<mark>' + text + '</mark>' : text;
         });
-        label.innerHTML = entry.constant ? '<b>const ' + html(name) + '</b>' + (entry.returns ? ": " + html(entry.returns) : "") :
+        label.innerHTML = entry.alias ? '<b>type ' + html(name + entry.generics) + '</b> = ' + html(entry.returns) :
+            entry.constant ? '<b>const ' + html(name) + '</b>' + (entry.returns ? ": " + html(entry.returns) : "") :
             '<b>' + html(name) + '</b>' + html(entry.generics || "") + '(' + parameters.join(", ") + ') → ' +
             html(typeName(entry.returns)) + (add ? '<div class="call-import">Adds ' + html(add) + '</div>' : "");
     }
@@ -596,6 +644,7 @@ function assistCalls(editor) {
             options.innerHTML = site.matches.map(({entry, name, add}, i) =>
                 '<div id="choice-' + i + '" role="option" data-index="' + i +
                 '" aria-selected="false" title="' + html(entry.field ? name + " → " + entry.returns :
+                    entry.alias ? "type " + name + entry.generics + " = " + entry.returns :
                     entry.constant ? "const " + name : signature(entry)) + '">' +
                 html(name) + (add ? '<span aria-label="Adds an import">+</span>' : "") + '</div>').join("");
             options.scrollLeft = options.scrollTop = 0;

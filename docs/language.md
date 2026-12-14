@@ -140,6 +140,24 @@ left to right until the first difference. Each field must support the
 requested operation. Typed JSON represents a nonempty tuple as an array
 of exactly the declared length and `unit` as `null`.
 
+## Type aliases
+
+`type Entry<T> = (text, T);` gives a type a second name. A parameter
+declared as `Entry<int>` accepts an ordinary `(text, int)`. Assignments,
+callbacks, ordering and JSON use the underlying type directly. An alias
+adds no wrapper, conversion or constructor. A sparse JSON record omits
+an absent `option` field even when its type is an alias. Construct records and enum
+variants with their original names.
+
+Aliases can refer to types declared later and to other aliases, as in
+`type Rows<T> = list<Entry<T>>;`. Every parameter must occur in the
+target. Put bounds on the function or record that uses the alias.
+Recursive aliases and built-in names such as `int` are rejected.
+
+Inside a local module, `pub type` shares the name. With `use local data as d;`
+a caller can write `d.Rows<int>`. The module's private aliases stay local.
+An import alias after `as` changes the spelling of a module within one file.
+
 ## Return a block’s value
 
 The last expression in a function or callback supplies its result. Leave

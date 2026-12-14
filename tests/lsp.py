@@ -197,6 +197,13 @@ fn bonus() -> int { return 2; }
                                 ("extra", "extra))"), ("name", "name);"), ("n)", "n + i"), ("size", "size))")]:
             found = ask("textDocument/definition", dict(textDocument=doc, position=position(sample, use)))
             assert found["range"]["start"] == position(sample, definition), (use, found)
+        sample = "type Pair<T> = (T, T); fn main() { let pair: Pair<int> = (1, 2); }"
+        edit(12, sample)
+        assert diagnostics(12) == []
+        inside = dict(textDocument=doc, position=position(sample, "Pair<int>", 1))
+        found = ask("textDocument/definition", inside)
+        assert found["range"]["start"] == position(sample, "Pair<T>"), found
+        assert "type Pair<T> = (T, T)" in str(ask("textDocument/hover", inside))
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

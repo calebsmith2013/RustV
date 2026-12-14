@@ -5,6 +5,9 @@ use super::signatures::CallbackSlot;
 use super::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+#[path = "type_aliases.rs"]
+mod type_aliases;
+
 pub(super) enum Fields<F = BTreeSet<String>> {
     Unit,
     Positional(usize),
@@ -15,6 +18,7 @@ pub(super) enum Fields<F = BTreeSet<String>> {
 type Supplied = Fields<BTreeMap<String, usize>>;
 
 enum Declaration {
+    Alias(BTreeSet<String>),
     Record(BTreeSet<String>),
     Enum(BTreeMap<String, Fields>),
 }
@@ -32,6 +36,7 @@ enum Usage {
 #[derive(Default)]
 pub(super) struct Declarations {
     pub(super) constants: super::constants::Values,
+    aliases: type_aliases::Aliases,
     types: HashMap<String, Declaration>,
     functions: HashMap<String, usize>,
     // Include functions without callbacks. A user function can shadow a
@@ -64,6 +69,7 @@ impl Declarations {
             self.signatures.insert(name, shape.slots);
         });
         for statement in words.split_inclusive(|token| token == ";") {
+            self.aliases.discover(statement);
             // The preceding function can end in a tail expression. A field
             // or parameter named `struct` there is not a record header.
             let Some(index) = statement.windows(3).position(|header| {
@@ -81,6 +87,10 @@ impl Declarations {
         self.constructors.get(target).map(Vec::as_slice)
     }
 
+    pub(super) fn optional_field(&self, words: &[String], parameters: &[String]) -> bool {
+        self.aliases.optional(words, parameters)
+    }
+
     pub(super) fn is_function(&self, target: &str) -> bool {
         self.signatures.contains_key(target)
     }
@@ -94,6 +104,22 @@ impl Declarations {
             return Err(format!("duplicate type {name}"));
         }
         Ok(())
+    }
+
+    pub(super) fn type_alias(&mut self, name: &str, dependencies: BTreeSet<String>) -> Result<()> {
+        // Each cycle closes when its last declaration is parsed, even across
+        // files. Follow only other aliases. A record is a real type boundary.
+        let mut pending: Vec<_> = dependencies.iter().collect();
+        let mut seen = BTreeSet::new();
+        while let Some(item) = pending.pop() {
+            if item == name { return Err(format!("recursive type alias {name}")); }
+            if seen.insert(item) {
+                if let Some(Declaration::Alias(next)) = self.types.get(item) {
+                    pending.extend(next);
+                }
+            }
+        }
+        self.declare(name, Declaration::Alias(dependencies))
     }
 
     pub(super) fn record(&mut self, name: &str, fields: BTreeSet<String>) -> Result<()> {
@@ -191,6 +217,10 @@ impl Declarations {
                 fields,
                 rest,
             } => {
+                let owner = target.split_once("::v_").map_or(target.as_str(), |(name, _)| name);
+                if matches!(self.types.get(owner), Some(Declaration::Alias(_))) && !self.functions.contains_key(owner) {
+                    return Err(format!("{owner} is a type alias. Use the original constructor"));
+                }
                 if let Some((name, variant)) = target.split_once("::v_") {
                     match self.types.get(name) {
                         Some(Declaration::Enum(variants)) => {
@@ -203,7 +233,7 @@ impl Declarations {
                         Some(Declaration::Record(_)) => {
                             return Err(format!("{name} is a record and has no variants"))
                         }
-                        None => {}
+                        Some(Declaration::Alias(_)) | None => {}
                     }
                 } else if let Fields::Positional(actual) = fields {
                     if let Some(&expected) = self.functions.get(&target) {
@@ -217,7 +247,7 @@ impl Declarations {
                         Some(Declaration::Enum(_)) => {
                             return Err(format!("expected a variant of {target}"))
                         }
-                        None => {}
+                        Some(Declaration::Alias(_)) | None => {}
                     }
                 }
             }

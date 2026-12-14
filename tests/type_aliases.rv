@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn first<T>(Entries<T> entries) -> (Label, T) {
+    entries[0]
+}
+
+type Label = text;
+type Entries<T> = list<Entry<T>>;
+type Entry<Value> = (Label, Value);
+type Index<K, V> = map<K, list<V>>;
+type Maybe<T> = option<T>;
+type Outcome<T> = result<Maybe<T>>;
+
+struct Batch<T>(Entries<T> pairs);
+enum Item { Value(Entry<int>), Missing }
+
+fn transform<T, U>(Entry<T> pair, fn(T) -> U convert) -> Entry<U> {
+    (pair.0, convert(pair.1))
+}
+
+fn pick<T>(Batch<T> batch) -> Outcome<T> {
+    if list_len(batch.pairs) == 0 { return ok(none()); }
+    ok(some(first(batch.pairs).1))
+}
+
+fn main() -> result<unit> {
+    let mut entries: Entries<int> = list<Entry<int>>();
+    push(entries, ("size", 4));
+    let row = Batch(entries);
+    let (name, label): Entry<Label> = transform(first(row.pairs), |n| int_text(n + 1));
+    let some(number): Maybe<int> = pick(row)? else { return err("missing number"); };
+    let mut index: Index<Label, int> = map<Label, list<int>>();
+    put(index, name, [number]);
+    let some(values) = map_get(index, name) else { return err("missing key"); };
+    let wrapped = Item::Value(first(entries));
+    if let Item::Value((key, value)) = wrapped {
+        print(f"{key} {value} {label} {values[0]}");
+    }
+    let other: Entries<bool> = [("enabled", true)];
+    print(f"{first(other).0} {first(other).1}");
+    ok(())
+}

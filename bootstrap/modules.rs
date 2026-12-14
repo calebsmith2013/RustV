@@ -242,7 +242,8 @@ fn collect(words: &[String], file: usize, h: &mut Header, members: &mut Members)
                 h.omit.insert(i);
             }
             "copy" | "eq" | "json" | "sparse" => (),
-            "fn" | "const" | "struct" | "enum" => {
+            "type" if !matches!(word(words, i + 2), "=" | "<") => (),
+            "fn" | "const" | "struct" | "enum" | "type" => {
                 let name = word(words, i + 1);
                 if !valid(name) {
                     return Err((
@@ -267,7 +268,7 @@ fn collect(words: &[String], file: usize, h: &mut Header, members: &mut Members)
                 return Err((
                     file,
                     i,
-                    "expected fn, const, struct or enum after pub".into(),
+                    "expected fn, const, struct, enum or type after pub".into(),
                 ))
             }
             _ => (),

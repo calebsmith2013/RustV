@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json as codec;
+type Reading<T> = (text, T);
+type Rows<T> = list<Reading<T>>;
+type Payload = Rows<int>;
+type Document = codec.Value;
+type Envelope<T> = result<T>;
+json struct Table(Payload values);
+json sparse struct Sparse(Tag number, Maybe<text> label, Via<int> flag, (Maybe<int>,) pair);
+type Tag = Maybe<int>;
+type Maybe<T> = option<T>;
+type Via<T> = Identity<Identity<option<T>>>;
+type Identity<T> = T;
+
+fn unpack(text raw) -> Envelope<Payload> {
+    codec.decode(raw)
+}
+fn main() -> result<unit> {
+    let data = unpack("[[\"a\",7],[\"b\",9]]")?;
+    let doc: Document = codec.parse("{\"values\":[[\"a\",7],[\"b\",9]]}")?;
+    let current: Table = codec.from_value(doc)?;
+    if current.values != data { return err("mismatch"); }
+    print(codec.encode_record(current)?);
+    let empty = Sparse(none(), none(), none(), (none(),));
+    if codec.encode_record(empty)? != "{\"pair\":[null]}" { return err("sparse optional aliases"); }
+    ok(())
+}

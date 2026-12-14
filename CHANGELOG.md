@@ -4,6 +4,7 @@
 
 ### Added
 
+- Give a type a reusable name with [`type` and `pub type`](docs/language.md#type-aliases). Generic aliases support forward references and local modules. Editor suggestions follow aliases through record and tuple fields.
 - Return several typed values with [tuples](docs/language.md#tuples). Read and update fields by position, unpack nested patterns in bindings, loops and matches, and use tuples as ordered keys or typed JSON arrays. The language server follows names introduced by destructuring.
 - Load typed levels and records with [json.decode and json.from_value](docs/api/json.md#decode-a-known-shape) in the playground and compiled Lantern games. Keep 64-bit IDs, ordered maps, sets, nested records and missing optional fields when sharing data with desktop programs. Compressed file snapshots still need the full native SDK.
 - [Upgrade a versioned save](docs/api/storage.md#upgrade-a-save) with `storage.load_versioned` and `storage.save_versioned`. A damaged slot or newer version stops an older game from overwriting progress.

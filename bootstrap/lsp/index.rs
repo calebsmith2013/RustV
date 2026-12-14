@@ -248,13 +248,14 @@ impl Document {
                         params: vec![],
                     });
                 }
-                "fn" | "struct" | "enum" | "const"
+                "fn" | "struct" | "enum" | "const" | "type"
                     if blocks.is_empty() && identifier(self.word(i + 1)) =>
                 {
                     let kind = match kw {
                         "fn" => 12,
                         "struct" => 23,
                         "enum" => 10,
+                        "type" => 26,
                         _ => 14,
                     };
                     let name = self.word(i + 1).to_owned();

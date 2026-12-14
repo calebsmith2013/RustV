@@ -6,7 +6,7 @@ RustV 0.0.4-dev is in development on public main. RustV 0.0.3 is the release bas
 
 Prioritize language expressiveness, reusable libraries, diagnostics and developer tooling. Keep game samples and new tutorials out of this release's remaining work. The [changelog](../CHANGELOG.md) tracks shipped changes on main.
 
-- Add tuple values, destructuring and generic type aliases. Check nesting, local modules, inference, malformed input and parity across all compiler stages and the browser.
+- Build on tuple values, destructuring and generic type aliases with better inference and explicit type arguments. Check local modules, diagnostics and parity across all compiler stages and the browser.
 - Expand the standard library with operations that make the new types useful. Measure compiler coverage and performance against repeatable workloads.
 - Improve compiler and editor feedback, project workflows and debugging for ordinary RustV programs. Maintain the technical language and API references alongside changes.
 - Exercise the SDK and optional components on all six release hosts. Keep stable install links pinned through development.

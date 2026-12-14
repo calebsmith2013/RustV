@@ -21,6 +21,18 @@ function apply(text, expected, manual = false) {
     const result = source.slice(0, edit.start) + edit.value + source.slice(edit.end);
     return result.slice(0, edit.cursor) + "▏" + result.slice(edit.cursor + edit.selected);
 }
+const aliasTypes = "struct Meter(int ticks); type Entry<T> = (T, Meter); type Info = Entry<int>; ";
+const info = aliasTypes + "fn inspect(Info data) { ";
+assert.equal(apply(info + "data.▏", "data.0"), info + "data.0▏");
+assert.equal(apply(info + "data.1.ti▏", "data.1.ticks"), info + "data.1.ticks▏");
+assert.equal(apply(info + "let (_, m) = data; m.t▏", "m.ticks"), info + "let (_, m) = data; m.ticks▏");
+assert.equal(apply(info + "let copy: Ent▏", "Entry", true), info + "let copy: Entry<▏>");
+assert.equal(apply(info + "let copy: Inf▏", "Info", true), info + "let copy: Info▏");
+const tupleFn = aliasTypes + "fn get(fn((int, int)) -> Meter measure, int value) -> (bool, Meter) { ";
+assert.equal(lookup(tupleFn + "get(measure, ▏").call.arg, 1);
+assert.equal(apply(tupleFn + "let (ok, m) = get(measure, 1); m.t▏", "m.ticks"),
+    tupleFn + "let (ok, m) = get(measure, 1); m.ticks▏");
+assert.equal(lookup("type A = B; type B = A; fn f(A x) { x.▏").matches, undefined);
 const art = "use lantern as art;\nfn main() { ";
 const draw = "use lantern as art;\nfn draw(art.Frame p, art.Input e) -> result<unit> {\n";
 const mouse = lookup(draw + "e.mouse_▏").matches[0];

@@ -544,6 +544,39 @@ impl Parser {
         })
     }
 
+    fn type_alias(&mut self) -> Result<String> {
+        self.expect("type")?;
+        let name = self.name()?;
+        if Self::reserved_type(&name) {
+            return Err(format!("reserved type alias {name}"));
+        }
+        let parameters = self.words.pos;
+        let params = self.type_parameters(Some(&name))?;
+        if self.words.all[parameters..self.words.pos].iter().any(|word| word == ":") {
+            return Err("type alias parameters cannot have bounds. Put bounds on the function or record".into());
+        }
+        self.expect("=")?;
+        let start = self.words.pos;
+        let target = self.ty()?;
+        let words = &self.words.all[start..self.words.pos];
+        let mut dependencies: BTreeSet<_> = words.iter().enumerate()
+            .filter(|(i, word)| super::modules::ident(word)
+                && (*i == 0 || words[*i - 1] != ".")
+                && words.get(*i + 1).is_none_or(|next| next != "."))
+            .map(|(_, word)| word.clone())
+            .collect();
+        for parameter in &params.names {
+            let plain = parameter.strip_prefix("rv_").unwrap();
+            if !dependencies.remove(plain) {
+                return Err(format!("unused type parameter {plain} in alias {name}"));
+            }
+        }
+        self.declarations.type_alias(&name, dependencies)?;
+        self.expect(";")?;
+        self.exports.push(format!("rv_{name}"));
+        Ok(format!("pub type rv_{name}{} = {target};\n", params.arguments()))
+    }
+
     fn record(&mut self, json: bool, abi: Option<&mut Interface>) -> Result<String> {
         let sparse = json && self.at("sparse");
         if sparse {
@@ -565,8 +598,9 @@ impl Parser {
         let mut layout_fields = Vec::new();
         let mut names = BTreeSet::new();
         while !self.at(")") {
-            let omit = sparse && self.at("option");
+            let start = self.words.pos;
             let ty = self.ty()?;
+            let omit = sparse && self.declarations.optional_field(&self.words.all[start..self.words.pos], &parameters.names);
             let field = self.name()?;
             if !names.insert(field.clone()) {
                 return Err(format!("duplicate field {field} in {name}"));
@@ -1556,6 +1590,8 @@ impl Parser {
                 self.take()?; // canonical literal for the playground
                 self.exports.push(format!("c_{name}"));
                 out.push_str(&self.declarations.constants[&name].declaration(&name));
+            } else if self.at("type") {
+                out.push_str(&self.type_alias()?);
             } else if self.at("enum") || self.at("struct") {
                 // Only transform generated declaration headers. In particular,
                 // string literals in function bodies must survive unchanged.
@@ -1962,6 +1998,13 @@ impl Parser {
         result
     }
 
+    fn reserved_type(name: &str) -> bool {
+        Self::reserved_name(name) || matches!(name, "int" | "i64" | "bool"
+            | "f32" | "f64" | "bytes" | "text" | "path" | "image" | "model" | "Space"
+            | "Mount" | "option" | "result" | "list" | "set" | "map" | "map_key_view"
+            | "map_value_view")
+    }
+
     // An unqualified type T is already rendered as rv_T by both type
     // parsers. Its declaration gives it scope in fields, function signatures
     // and bodies, including local annotations and callback types.
@@ -1976,10 +2019,7 @@ impl Parser {
             if owner == Some(&name) {
                 return Err(format!("type parameter {name} hides the enclosing type"));
             }
-            if Self::reserved_name(&name) || matches!(name.as_str(), "int" | "i64" | "bool"
-                | "f32" | "f64" | "bytes" | "text" | "path" | "image" | "model" | "Space"
-                | "Mount" | "option" | "result" | "list" | "set" | "map" | "map_key_view"
-                | "map_value_view") {
+            if Self::reserved_type(&name) {
                 return Err(format!("reserved type parameter {name}"));
             }
             if !seen.insert(name.clone()) {

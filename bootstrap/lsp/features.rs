@@ -110,7 +110,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             completion(&mut list, key, 3, &item.signature, &item.summary);
         }
         for name in [
-            "fn", "const", "let", "mut", "copy", "eq", "struct", "enum", "use", "std", "local",
+            "fn", "const", "let", "mut", "copy", "eq", "struct", "enum", "type", "use", "std", "local",
             "module", "pub", "for", "while", "if", "else", "in", "match", "return", "continue",
             "break", "spawn", "true", "false",
         ] {
@@ -159,6 +159,7 @@ fn completion_kind(symbol: u8) -> u8 {
         23 => 22,
         10 => 13,
         14 => 21,
+        26 => 25,
         2 => 9,
         _ => 6,
     }

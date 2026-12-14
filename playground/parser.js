@@ -145,6 +145,8 @@ class Parser {
         this.modules = new Set();
         this.aliases = new Map();
         this.fileAliases = new Map();
+        this.typeAliases = new Map();
+        this.aliasUses = [];
         this.functions = new Map();
         this.records = new Map();
         this.dataGenerics = new Map();
@@ -185,11 +187,43 @@ class Parser {
     type() {
         if (this.eat("(")) return this.parenthesized(() => this.type(),
             args => ({name: args.length ? TUPLE : "unit", args, prefix: this.prefix}));
+        const at = this.at();
         let name = this.take();
         if (this.eat(".")) name = (this.aliases.get(name) || name) + "." + this.take();
         const args = this.eat("<") ? this.items(">", () => this.type()) : [];
         // Record fields can be checked by a caller outside their library.
-        return {name, args, prefix: this.prefix};
+        const type = {name, args, prefix: this.prefix};
+        if (!this.definingAlias && !this.parameters?.some(param => param.name === name)) {
+            this.aliasUses.push({type, at});
+        }
+        return type;
+    }
+    // Definitions can follow a use or live in a later source file. Resolve
+    // after parsing and keep each instantiation independent of the template.
+    resolveTypeAliases() {
+        let remaining = MAX_ITEMS;
+        const expand = (type, params, at) => {
+            if (--remaining < 0) throw new Diagnostic(at, "type alias expansion is too large for the playground");
+            if (params?.has(type.name)) return params.get(type.name);
+            const args = params ? type.args.map(arg => expand(arg, params, at)) : type.args;
+            const alias = this.typeAliases.get(type.name);
+            if (!alias) return {...type, args};
+            if (args.length !== alias.parameters.length) {
+                const n = alias.parameters.length;
+                throw new Diagnostic(at, traceLabel(type.name) + " expects " + n +
+                    " type argument" + (n === 1 ? "" : "s") + ", got " + args.length);
+            }
+            const slots = new Map(alias.parameters.map(({name}, i) => [name, args[i]]));
+            return expand(alias.target, slots, at);
+        };
+        // Each nested argument precedes its parent in aliasUses. A template
+        // parameter can shadow another alias without changing that alias.
+        if (this.typeAliases.size) {
+            for (const {type, at} of this.aliasUses) {
+                if (this.typeAliases.has(type.name)) Object.assign(type, expand(type, null, at));
+            }
+        }
+        this.aliasUses = [];
     }
     startsCollection() {
         if (this.peek() !== "<") return false;
@@ -223,13 +257,14 @@ class Parser {
         table.set(name, value);
     }
     typeParameters() {
-        return this.eat("<") ? this.items(">", () => {
+        this.parameters = this.eat("<") ? this.items(">", () => {
             const name = this.take(), bound = [];
             if (this.eat(":")) {
                 do { bound.push(this.take()); } while (this.eat("+"));
             }
             return {name, bound};
         }) : [];
+        return this.parameters;
     }
     parse(library = false) {
         let current;
@@ -249,11 +284,21 @@ class Parser {
                 if (!this.peek() || (this.at().file || "main.rv") !== file) continue;
             }
             const at = this.at();
+            this.parameters = undefined;
             const modifier = ["copy", "eq"].includes(this.peek()) ? this.take() : null;
             if (modifier && !["struct", "enum"].includes(this.peek())) {
                 throw new Diagnostic(at, modifier + " requires a struct or enum declaration");
             }
-            if (this.eat("fn")) {
+            if (this.eat("type")) {
+                const name = this.take();
+                const parameters = this.typeParameters();
+                this.take("=");
+                this.definingAlias = true;
+                const target = this.type();
+                this.definingAlias = false;
+                this.take(";");
+                this.declare(this.typeAliases, name, {parameters, target}, at);
+            } else if (this.eat("fn")) {
                 const name = this.take();
                 const generics = this.typeParameters();
                 this.take("(");
@@ -289,6 +334,7 @@ class Parser {
                 throw new Diagnostic(at, "this declaration needs the native SDK");
             }
         }
+        this.resolveTypeAliases();
         if (!library && !this.functions.has("main")) throw new Diagnostic(this.at(), "define fn main() to run a program");
         return this;
     }
