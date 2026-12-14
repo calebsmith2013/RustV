@@ -11,6 +11,14 @@ Any `.rv` files form one synchronous module, exposed through
 still send `.rs` files to the importer. Keep this path separate from the
 Lantern host entry point and its engine dependencies.
 
+The generated map interface in `bootstrap/maps.rs` is shared with the
+native runtime. Hosts can move a `BTreeMap` in via `RvMap::from`, borrow
+it through `as_map` and recover it through `into_map`. Keep the borrow
+free of `Clone` bounds and use the same unique-owner fast path as
+`RvList::into_vec`. After `make build/rustv2`, run
+`python3 tests/synchronous.py` to check pointer stability and shared
+snapshot isolation at all three compiler stages.
+
 The driver reuses target selection, backend flags, link staging and alias
 checks. It rejects the source cache for arbitrary native inputs.
 For `RUSTV_INCREMENTAL_DIR`, `Config::link` in `bootstrap/rust_host.rs`

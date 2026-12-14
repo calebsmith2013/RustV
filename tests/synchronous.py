@@ -20,6 +20,11 @@ eq struct Change<T>(T before, T after);
 eq enum Action<T> { Idle, Save(Change<T>) }
 
 struct Pending(text label);
+fn update_index(map<text,text> entries) -> map<text,text> {
+    let mut result = entries;
+    put(result, "new", "second");
+    return result;
+}
 fn has_pending<T>(option<T> val) -> bool { return none() != val; }
 fn check_presence() -> bool {
     let empty: option<Pending> = none();
@@ -253,6 +258,26 @@ mod host {
 fn main() {
     use rustv::*;
     assert!(rv_check_presence());
+    let table = std::collections::BTreeMap::from([(String::from("old"), String::from("first"))]);
+    let input = RvMap::from(table);
+    let updated = rv_update_index(input.clone());
+    assert_eq!(input.as_map().len(), 1);
+    assert_eq!(updated.as_map()["new"], "second");
+    // A borrowed lookup covers non-Clone host values too.
+    struct Marker;
+    let markers = RvMap::from(std::collections::BTreeMap::from([(0, Marker)]));
+    assert!(markers.as_map().contains_key(&0));
+    // Unique ownership must preserve both tree nodes and string buffers.
+    let address = &updated.as_map()["old"] as *const String;
+    let buffer = updated.as_map()["old"].as_ptr();
+    let output = updated.into_map();
+    assert_eq!(&output["old"] as *const String, address);
+    assert_eq!(output["old"].as_ptr(), buffer);
+    let mut fork = input.clone().into_map();
+    fork.get_mut("old").unwrap().push('!');
+    assert_eq!(input.as_map()["old"], "first");
+    assert_eq!(fork["old"], "first!");
+    assert!(RvMap::<String, u64>::new().into_map().is_empty());
     let p = rv_Point(2, lantern::rv_Vec2(3., 4.));
     let active = [false, true, true];
     let data = String::from("a3雪!b");
