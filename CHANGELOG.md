@@ -4,6 +4,7 @@
 
 ### Added
 
+- [Update, transform and merge maps](docs/api/collections.md#transform-map-values), group keys by value and compare snapshots with `collections.changes`. Fallible callbacks stop at the first error in key order.
 - [Keep failures local](docs/language.md#handle-failure-in-a-block) with `try option` and `try result` blocks. A failed `?` ends the block and preserves the original error.
 - [Name arguments](docs/language.md#named-arguments) at calls to RustV functions. Pass labels in any order after positional values, with signature help, navigation to parameters and diagnostics for duplicate or missing arguments.
 - [Trace a later loop iteration](docs/playground.md#trace-a-program) by choosing a source line and visit number. Step out of a call to inspect the next recorded step in its caller.

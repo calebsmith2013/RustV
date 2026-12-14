@@ -16,9 +16,6 @@ pub(super) fn value_call(target: &str) -> bool {
         }
         // These libraries are pure. Preserve the indirection whenever a
         // callback could lead back into the current function.
-        if standard.starts_with("collections::rv_") {
-            return true;
-        }
         if let Ok(Some(operation)) = lookup(target) {
             return operation.callbacks.is_empty();
         }
@@ -52,6 +49,18 @@ pub(super) fn value_call(target: &str) -> bool {
 }
 
 type Group = (&'static [&'static str], usize, &'static [(usize, usize)]);
+
+const COLLECTIONS: &[Group] = &[
+    (&["priority_queue"], 0, &[]),
+    (&["deque", "size", "values", "front", "back", "pop_front", "pop_back"], 1, &[]),
+    (&["PriorityQueue", "queued", "highest", "peek", "dequeue"], 1, &[]),
+    (&["entries", "from_entries", "try_from_entries", "keys_by_value"], 1, &[]),
+    (&["Deque", "Popped", "push_front", "push_back", "rotate", "changes"], 2, &[]),
+    (&["Job", "enqueue", "remember"], 3, &[]),
+    (&["map_values", "filter_map_values", "try_map_values"], 2, &[(1, 2)]),
+    (&["update"], 3, &[(2, 1)]),
+    (&["merge_with", "try_merge_with"], 3, &[(2, 3)]),
+];
 
 const GRID: &[Group] = &[
     (&["valid", "from_rows", "rows", "columns", "transpose", "regions"], 1, &[]),
@@ -196,6 +205,7 @@ pub(super) fn lookup(target: &str) -> Result<Option<Operation<'_>>> {
         return Ok(None);
     };
     let (kind, groups) = match module {
+        "collections" => ("collection", COLLECTIONS),
         "grid" => ("grid", GRID),
         "music" => ("music", MUSIC),
         "history" => ("history", HISTORY),

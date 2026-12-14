@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std collections as c;
+
+fn amount(text key, text raw) -> result<int, int> {
+    print(f"read {key}");
+    if let ok(n) = parse_int(raw) { return ok(n); }
+    err(41)
+}
+
+fn reject(text key, int old, int next) -> result<int, int> {
+    print(f"merge {key}");
+    err(old * 10 + next)
+}
+
+fn main() -> result<unit> {
+    let first = map["c" => 3, "a" => 1, "b" => 2];
+    let after = c.update(first, "b", |v| some(option_unwrap_or(v, 0) + 5));
+    let added = c.update(after, "d", |v| some(option_unwrap_or(v, 9)));
+    let last = c.update(added, "a", |_| none());
+    let changes = c.changes(first, last);
+    if changes != [("a", some(1), none()), ("b", some(2), some(7)), ("d", none(), some(9))] {
+        return err("changes");
+    }
+    if c.changes(first, first) != [] || map_get(added, "a") != some(1) { return err("snapshot"); }
+    let nested: map<int, option<int>> = map[1 => none()];
+    if c.changes(nested, map[]) != [(1, some(none()), none())] { return err("optional value"); }
+    let labels = c.map_values(first, |k, v| f"{k}={v}");
+    let kept = c.filter_map_values(labels, |k, v| if k == "a" { none() } else { some(v) });
+    if kept != map["c" => "c=3", "b" => "b=2"] { return err("transform"); }
+    let converted = c.try_map_values(map["c" => "3", "b" => "x", "a" => "1"], amount);
+    if converted != err(41) { return err("first bad value"); }
+    let complete = c.try_map_values(map[4 => "11"], |k, v| -> result<int> { ok(k + parse_int(v)?) })?;
+    if complete != map[4 => 15] { return err("parse"); }
+    let right = map["b" => 4, "a" => 8, "d" => 9];
+    let merged = c.merge_with(first, right, |key, old, next| {
+        print(f"combine {key}");
+        old * 10 + next
+    });
+    if merged != map["a" => 18, "b" => 24, "c" => 3, "d" => 9] { return err("merge"); }
+    if c.try_merge_with(first, right, reject) != err(18) { return err("merge failure"); }
+    let saved = c.try_merge_with(first, map["d" => 8], reject);
+    if saved != ok(map[..first, "d" => 8]) { return err("disjoint"); }
+    let invert = c.keys_by_value(map["d" => 2, "c" => 1, "a" => 2, "b" => 1]);
+    if invert != map[1 => ["b", "c"], 2 => ["a", "d"]] { return err("grouping"); }
+    let empty: map<int, text> = map[];
+    if map_len(c.keys_by_value(empty)) != 0 { return err("empty"); }
+    print(f"{list_len(changes)} changes");
+    ok(())
+}

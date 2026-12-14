@@ -176,9 +176,7 @@ fn entries<K: ord, V>(map<K, V> table) -> list<(K, V)> {
 
 // Like repeated put calls, later entries replace earlier values.
 fn from_entries<K: ord, V>(list<(K, V)> pairs) -> map<K, V> {
-    let mut table = map<K, V>();
-    for (key, value) in pairs { put(table, key, value); }
-    table
+    map[for pair in pairs { pair }]
 }
 
 fn try_from_entries<K: ord, V>(list<(K, V)> pairs) -> result<map<K, V>> {
@@ -188,4 +186,65 @@ fn try_from_entries<K: ord, V>(list<(K, V)> pairs) -> result<map<K, V>> {
         put(table, key, value);
     }
     ok(table)
+}
+
+// The callback sees the previous value exactly once. Taking it first
+// also handles a deletion without a second lookup.
+fn update<K: ord, V>(mut map<K, V> table, K key, fn(option<V>) -> option<V> change) -> map<K, V> {
+    let old = map_take(table, key);
+    if let some(value) = change(old) { put(table, key, value); }
+    table
+}
+
+fn map_values<K: ord, V, U>(map<K, V> table, fn(K, V) -> U transform) -> map<K, U> {
+    map[for key, value in table { (key, transform(key, value)) }]
+}
+
+fn filter_map_values<K: ord, V, U>(map<K, V> table, fn(K, V) -> option<U> transform) -> map<K, U> {
+    map[for key, value in table if let some(next) = transform(key, value) { (key, next) }]
+}
+
+fn try_map_values<K: ord, V, U, E>(map<K, V> table, fn(K, V) -> result<U, E> transform) -> result<map<K, U>, E> {
+    try result {
+        map[for key, value in table { (key, transform(key, value)?) }]
+    }
+}
+
+// Iterate the right side in key order. A non-overlapping entry never
+// runs the conflict handler, even when the value itself is an option.
+fn merge_with<K: ord, V>(mut map<K, V> left, map<K, V> right, fn(K, V, V) -> V combine) -> map<K, V> {
+    for key, value in right {
+        let next = if let some(old) = map_take(left, key) { combine(key, old, value) } else { value };
+        put(left, key, next);
+    }
+    left
+}
+
+fn try_merge_with<K: ord, V, E>(mut map<K, V> left, map<K, V> right, fn(K, V, V) -> result<V, E> combine) -> result<map<K, V>, E> {
+    for key, value in right {
+        let next = if let some(old) = map_take(left, key) { combine(key, old, value)? } else { value };
+        put(left, key, next);
+    }
+    ok(left)
+}
+
+fn keys_by_value<K: ord, V: ord>(map<K, V> table) -> map<V, list<K>> {
+    let mut groups = map<V, list<K>>[];
+    for key, value in table {
+        let mut group = option_unwrap_or(map_take(groups, value), list<K>[]);
+        push(group, key);
+        put(groups, value, group);
+    }
+    groups
+}
+
+fn changes<K: ord, V: eq>(map<K, V> before, map<K, V> after) -> list<(K, option<V>, option<V>)> {
+    let mut keys = set[for key in map_iter_keys(before) { key }];
+    for key in map_iter_keys(after) { set_insert(keys, key); }
+    [for key in keys {
+        let old = map_get(before, key);
+        let next = map_get(after, key);
+        if old == next { continue; }
+        (key, old, next)
+    }]
 }

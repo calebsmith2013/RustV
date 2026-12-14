@@ -238,6 +238,7 @@ check-docs: docs compiler
 	node tests/loop_values.cjs
 	node tests/try_blocks.cjs
 	node tests/collection_literals.cjs
+	node tests/map_operations.cjs
 	node tests/type_aliases.cjs
 	node tests/type_arguments.cjs
 	node tests/named_arguments.cjs
