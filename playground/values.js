@@ -87,6 +87,15 @@ class RecordValue {
         return copy;
     }
 }
+// Tuples share record updates and equality. The internal name cannot shadow
+// a source declaration, and positions are always stored in numeric order.
+const TUPLE = "(tuple)";
+function tupleValue(items) {
+    return new RecordValue(TUPLE, items.map((value, i) => [String(i), value]));
+}
+function tupleSize(n) {
+    return n + (n === 1 ? " field" : " fields");
+}
 class Variant {
     constructor(tag, items = [], fields = []) {
         this.tag = tag;
@@ -156,25 +165,26 @@ function checkEqualityType(vm, type, at) {
 function typeCheck(vm, value, type, at) {
     if (type.name === null) {
         type.name = kind(value);
-        const count = ["map", "result", "map_key_view", "map_value_view"].includes(type.name) ? 2 :
+        const count = type.name === TUPLE ? value.fields.size :
+            ["map", "result", "map_key_view", "map_value_view"].includes(type.name) ? 2 :
             ["list", "set", "option"].includes(type.name) ? 1 : value?.schema?.generics.length || 0;
         type.args = Array.from({length: count}, () => typeVariable(type.bound));
     }
     const owner = type.prefix && sdkLibrary(type.prefix);
     const local = owner && (owner.records.has(type.name) || owner.enumNames.has(type.name));
     requireType(value, local ? type.prefix + "." + type.name : type.name, at);
-    if (type.bound?.includes("ord") && !["option", "result", "list", "set"].includes(type.name) &&
+    if (type.bound?.includes("ord") && ![TUPLE, "option", "result", "list", "set"].includes(type.name) &&
         !ORDERED_SCALARS.has(type.name)) {
         throw new Diagnostic(at, "expected a totally ordered type, received " + type.name);
     }
     if (type.bound?.includes("eq")) requireEquality(vm, type.name, at);
     if (type.bound?.includes("json") && !vm.program.jsonRecords.has(type.name) &&
         !["unit", "text", "bool", "int", "i64", "f32", "f64", "bytes", "path",
-          "list", "set", "map", "option", "result", "json.Value"].includes(type.name)) {
+          TUPLE, "list", "set", "map", "option", "result", "json.Value"].includes(type.name)) {
         throw new Diagnostic(at, "expected a JSON-compatible type. Use `json struct` for a record or `T: json` for a type parameter");
     }
     if (vm.typeHints && type.args?.length && value !== none &&
-        (value instanceof Variant || Array.isArray(value) || value instanceof OrderedMap)) {
+        (value instanceof Variant || Array.isArray(value) || value instanceof OrderedMap || type.name === TUPLE)) {
         const known = vm.typeHints.get(value);
         if (!known && type.args.some(arg => arg.name)) vm.typeHints.set(value, type);
         if (known) {
@@ -197,6 +207,12 @@ function typeCheck(vm, value, type, at) {
     // The same field can be reached through a constructor, a type annotation,
     // a generic parameter or a mutable binding. Resolve it against the expected
     // arguments on each check. An empty variant carries no evidence about T.
+    if (type.name === TUPLE) {
+        if (type.args.length !== value.fields.size) {
+            throw new Diagnostic(at, "expected a tuple with " + tupleSize(type.args.length) + ", received " + value.fields.size);
+        }
+        type.args.forEach((field, i) => typeCheck(vm, value.fields.get(String(i)), field, at));
+    }
     if (value?.schema) {
         const {generics, fields} = value.schema;
         if (type.args.length !== generics.length) {
@@ -289,6 +305,14 @@ function compare(vm, a, b, at) {
     const type = kind(a);
     requireType(b, type, at);
     if (type === "set") return compare(vm, a.items, b.items, at);
+    if (type === TUPLE) {
+        if (a.fields.size !== b.fields.size) throw new Diagnostic(at, "tuple lengths differ");
+        for (const [i, value] of a.fields) {
+            const order = compare(vm, value, b.fields.get(i), at);
+            if (order) return order;
+        }
+        return 0;
+    }
     if (type === "unit") return 0;
     if (type === "option" || type === "result") {
         if (a.tag !== b.tag) return a.tag === "none" || a.tag === "ok" ? -1 : 1;
@@ -434,9 +458,9 @@ class Scope {
 class ReturnValue { constructor(value) { this.value = value; } }
 const BREAK = Symbol("break"), CONTINUE = Symbol("continue");
 
-function bindPattern(vm, scope, pattern, value) {
-    if (pattern.choices) return pattern.choices.some(item => bindPattern(vm, scope, item, value));
-    if (!pattern.capture && pattern.binding) { scope.bind(pattern.binding, value); return true; }
+function bindPattern(vm, scope, pattern, value, mutable = false) {
+    if (pattern.choices) return pattern.choices.some(item => bindPattern(vm, scope, item, value, mutable));
+    if (!pattern.capture && pattern.binding) { scope.bind(pattern.binding, value, mutable); return true; }
     if (!pattern.capture && pattern.any) return true;
     // Only publish bindings after every child has matched. In particular a
     // failed let-else must preserve the enclosing scope for its failure block.
@@ -446,6 +470,11 @@ function bindPattern(vm, scope, pattern, value) {
         if (p.capture) pending.push([p.capture, v]);
         if (p.any) return true;
         if (p.binding) { pending.push([p.binding, v]); return true; }
+        if (p.tuple) {
+            requireType(v, TUPLE, p.at);
+            if (p.tuple.length !== v.fields.size) throw new Diagnostic(p.at, "tuple pattern has the wrong number of fields");
+            return p.tuple.every((part, i) => matches(part, v.fields.get(String(i))));
+        }
         if (p.before) {
             requireType(v, "list", p.at);
             const end = v.length - p.after.length;
@@ -480,6 +509,10 @@ function bindPattern(vm, scope, pattern, value) {
         return true;
     }
     if (!matches(pattern, value)) return false;
-    for (const [name, item] of pending) scope.bind(name, item);
+    for (const [name, item] of pending) {
+        const type = mutable ? typeVariable() : undefined;
+        if (type) typeCheck(vm, item, type, pattern.at);
+        scope.bind(name, item, mutable, type);
+    }
     return true;
 }

@@ -1,7 +1,7 @@
 const ORDERED_SCALARS = new Set(["int", "i64", "bool", "text", "bytes", "unit", "path"]);
 function checkOrderedType(type, at) {
     if (type.name === null) return; // An empty generic collection has no key to check yet.
-    if (["option", "result", "list", "set"].includes(type.name)) {
+    if ([TUPLE, "option", "result", "list", "set"].includes(type.name)) {
         for (const child of type.args) checkOrderedType(child, at);
     } else if (!ORDERED_SCALARS.has(type.name)) {
         throw new Diagnostic(at, "expected a totally ordered type, received " + type.name);
@@ -11,7 +11,9 @@ function checkOrderedType(type, at) {
 function checkOrdered(vm, value, at) {
     vm.tick(at);
     const type = kind(value);
-    if (type === "option" || type === "result" || type === "list") {
+    if (type === TUPLE) {
+        for (const field of value.fields.values()) checkOrdered(vm, field, at);
+    } else if (type === "option" || type === "result" || type === "list") {
         for (const item of type === "list" ? value : value.items) checkOrdered(vm, item, at);
     } else if (type !== "set" && !ORDERED_SCALARS.has(type)) {
         throw new Diagnostic(at, "expected a totally ordered value, received " + type);

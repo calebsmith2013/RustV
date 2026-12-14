@@ -161,6 +161,9 @@ class Runtime {
     }
     field(record, name, at) {
         if (!(record instanceof RecordValue)) throw new Diagnostic(at, "unknown field " + name);
+        if (record.name === TUPLE && !record.fields.has(name)) {
+            throw new Diagnostic(at, "tuple has " + tupleSize(record.fields.size) + ", no field ." + name);
+        }
         if (!record.fields.has(name)) throw this.unknown("field", name, at, record.fields.keys());
         return record.fields.get(name);
     }
@@ -532,6 +535,8 @@ class Runtime {
         const read = expr => this.evaluate(scope, expr);
         switch (op) {
             case "literal": return node.value;
+            case "tuple": return tupleValue(node.values.map((item, i) =>
+                this.evaluate(scope, item, false, expected?.name === TUPLE ? expected.args[i] : undefined)));
             case "interpolation": {
                 let text = "";
                 for (const part of node.parts) {
@@ -806,14 +811,14 @@ class Runtime {
                     const value = this.evaluate(scope, node.expr, false, hint);
                     if (node.pattern) {
                         if (hint) typeCheck(this, value, hint, node.at);
-                        if (!bindPattern(this, scope, node.pattern, value)) {
+                        if (!bindPattern(this, scope, node.pattern, value, node.mutable)) {
                             if (!node.other) throw new Diagnostic(node.at, "record pattern did not match");
                             this.block(node.other, new Scope(scope));
                             throw new Diagnostic(node.at, "let-else must exit on failure");
                         }
                     } else {
                         const type = hint || (node.expr.kind === "empty" && scope.resolve(node.expr.type))
-                            || (node.mutable && value?.schema ? typeVariable() : undefined);
+                            || (node.mutable && (value?.schema || value?.name === TUPLE) ? typeVariable() : undefined);
                         if (type) typeCheck(this, value, type, node.at);
                         scope.bind(node.name, value, node.mutable, type);
                     }

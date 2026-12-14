@@ -50,6 +50,7 @@ fn main() {
     test.equal(order.field(), 3);
     test.equal(order.named(), 11);
     test.equal(order.same_name(), 23);
+    test.equal(order.Paired((17, true)).score.0, 17);
     test.equal(order.score(), 1);
     print(f"{supply.EXTRA} packs");
 }
@@ -60,6 +61,7 @@ fn main() {
 use local pantry as food;
 use std text as supply;
 pub struct Record(int score);
+pub struct Paired((int, bool) score);
 pub fn score() -> int { return 1; }
 pub fn same_name() -> int {
     let score = Record(23);

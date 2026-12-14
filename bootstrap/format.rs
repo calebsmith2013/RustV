@@ -108,6 +108,7 @@ fn space(prev: &str, word: &str, adjacent: bool) -> bool {
                 | "in"
                 | "match"
                 | "let"
+                | "mut"
                 | "="
                 | "+"
                 | "-"

@@ -56,6 +56,10 @@ class ExecutionTrace {
             if (value instanceof OrderedMap) {
                 return "{" + entries(value.entries, value.size, ([k, v]) => nested(k) + ": " + nested(v)) + "}";
             }
+            if (value instanceof RecordValue && value.name === TUPLE) {
+                const size = value.fields.size;
+                return "(" + entries(value.fields.values(), size, nested) + (size === 1 ? "," : "") + ")";
+            }
             if (value instanceof RecordValue || value instanceof Variant) {
                 const args = value.fields.size
                     ? entries(value.fields, value.fields.size, ([k, v]) => clip(k) + " = " + nested(v))

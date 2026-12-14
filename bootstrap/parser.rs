@@ -133,12 +133,16 @@ impl Scope {
         };
         while let [dot, field, rest @ ..] = fields {
             if dot != "." { return None; }
-            place.push_str(".p_");
+            place.push_str(if field.bytes().all(|byte| byte.is_ascii_digit()) { "." } else { ".p_" });
             place.push_str(field);
             fields = rest;
         }
         fields.is_empty().then_some(place)
     }
+}
+
+fn tuple_code(items: Vec<String>) -> String {
+    if items.is_empty() { "()".into() } else { format!("({},)", items.join(",")) }
 }
 
 #[derive(Default)]
@@ -306,6 +310,39 @@ impl Parser {
             Err(format!("expected identifier, got {name}"))
         }
     }
+    // Grouping and a one-element tuple differ by the trailing comma. The
+    // opening parenthesis has already been consumed by the caller.
+    pub(super) fn parenthesized<T>(
+        &mut self,
+        mut item: impl FnMut(&mut Self) -> Result<T>,
+        tuple: impl FnOnce(Vec<T>) -> T,
+    ) -> Result<T> {
+        let mut items = Vec::new();
+        while !self.at(")") {
+            let next = item(self)?;
+            if !self.at(",") {
+                self.expect(")")?;
+                if items.is_empty() { return Ok(next); }
+                items.push(next);
+                return Ok(tuple(items));
+            }
+            items.push(next);
+            self.take()?;
+        }
+        self.expect(")")?;
+        Ok(tuple(items))
+    }
+
+    fn projection(&mut self) -> Result<String> {
+        if self.words.as_slice().first().is_some_and(|s| s.starts_with(|c: char| c.is_ascii_digit())) {
+            let index = self.take()?;
+            if (index.len() > 1 && index.starts_with('0')) || index.parse::<u32>().is_err() {
+                return Err(format!("invalid tuple index {index}. Use decimal digits without leading zeros"));
+            }
+            return Ok(index);
+        }
+        Ok(format!("p_{}", self.name()?))
+    }
     fn reserved_name(name: &str) -> bool {
         matches!(name, "_" | "lantern" | "as" | "use" | "fn" | "mut" | "let" | "const"
             | "struct" | "enum" | "copy" | "return" | "spawn" | "if" | "else" | "match"
@@ -432,6 +469,10 @@ impl Parser {
 
     #[cfg(not(rv_scanner))]
     fn ty(&mut self) -> Result<String> {
+        if self.at("(") {
+            self.take()?;
+            return self.parenthesized(Self::ty, tuple_code);
+        }
         let name = self.name()?;
         let name = self.module_name(name);
         Ok(match name.as_str() {
@@ -983,8 +1024,8 @@ impl Parser {
         let mut indices = String::new();
         while self.at(".") || self.at("[") {
             if self.take()? == "." {
-                place.push_str(".p_");
-                place.push_str(&self.name()?);
+                place.push('.');
+                place.push_str(&self.projection()?);
             } else {
                 let index = format!("index_{}", self.words.pos);
                 if self.at_range() {
@@ -1336,11 +1377,7 @@ impl Parser {
                 }
             }
             v_List => self.list_literal(scope)?,
-            v_Group => {
-                let expr = self.expression(scope, 0)?;
-                self.expect(")")?;
-                expr
-            }
+            v_Group => self.parenthesized(|p| p.expression(scope, 0), tuple_code)?,
             v_Negative(token) => format!("({})", integer_literal(&token, true)?),
             v_Number(token) if super::literals::is_float(&token) => token,
             v_Number(token) => integer_literal(&token, false)?,
@@ -1373,7 +1410,8 @@ impl Parser {
                 let mut place = format!("p_{token}");
                 while self.at(".") && self.words.as_slice().get(2).is_none_or(|next| next != "(") {
                     self.take()?;
-                    place.push_str(&format!(".p_{}", self.name()?));
+                    place.push('.');
+                    place.push_str(&self.projection()?);
                 }
                 if (self.at(".") && !self.external.is_empty()) || self.simple_index()
                     || presence_operand(&self.words.all[..start], self.words.as_slice())
@@ -1408,11 +1446,11 @@ impl Parser {
         loop {
             if self.at(".") {
                 self.take()?;
-                let name = self.name()?;
-                if self.at("(") && !self.external.is_empty() {
+                let field = self.projection()?;
+                if let Some(name) = field.strip_prefix("p_").filter(|_| self.at("(") && !self.external.is_empty()) {
                     lhs = self.call(&format!("({lhs}).{name}"), scope)?;
                 } else {
-                    lhs = format!("({lhs}).p_{name}");
+                    lhs = format!("({lhs}).{field}");
                 }
             } else if self.at("[") {
                 lhs = self.subscript(&lhs, scope)?;
@@ -1724,8 +1762,8 @@ impl Parser {
             }
             v_Bind { p_name: local, p_mutable: writable, p_pattern: pattern } => {
                 if pattern || self.declarations.constants.contains_key(&local) || self.starts_library_type(&local) {
-                    if writable { return Err("let-else bindings are immutable".into()); }
-                    return self.let_pattern(local, scope, code);
+                    if writable && local != "(" { return Err("let-else bindings are immutable".into()); }
+                    return self.let_pattern(local, writable, scope, code);
                 }
                 let (binding, mutable) = if writable {
                     (Binding::Mutable, "mut ")

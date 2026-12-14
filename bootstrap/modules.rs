@@ -218,7 +218,7 @@ fn data_names(words: &[String], start: usize, names: &mut BTreeSet<usize>) {
                 let variant = enumeration && depth == 1 && matches!(prev, "{" | ",");
                 let field = depth == if enumeration { 2 } else { 1 }
                     && matches!(next, "," | ")" | "}")
-                    && (ident(prev) || prev == ">");
+                    && (ident(prev) || matches!(prev, ">" | ")"));
                 if variant || field {
                     names.insert(i);
                 }

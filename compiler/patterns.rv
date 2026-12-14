@@ -5,6 +5,7 @@
 enum PatternHead {
     Any,
     List,
+    Tuple,
     Constant,
     Boolean(bool),
     Literal,
@@ -26,6 +27,7 @@ fn parse_pattern_head(list<text> tokens, int start, int depth, bool constant, bo
     }
     if word == "_" { return ParsedPattern(PatternHead::Any, pos); }
     if word == "[" { return ParsedPattern(PatternHead::List, pos); }
+    if word == "(" { return ParsedPattern(PatternHead::Tuple, pos); }
     let next = type_token(tokens, pos);
     let qualified = next == ":" && type_token(tokens, pos + 1) == ":";
     if constant && !qualified && next != "(" { return ParsedPattern(PatternHead::Constant, pos); }

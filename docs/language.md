@@ -110,6 +110,36 @@ and `offset %= capacity;` wraps it. The remainder operator `%` has the
 same precedence as multiplication and division. All three group from left
 to right.
 
+## Tuples
+
+A tuple has a fixed number of fields. Each field has its own type. The type
+`(text, int)` accepts `("ready", 3)`. A function with return type
+`-> (text, int)` can return that value directly. Tuples work inside records,
+enum payloads, generic types, callback signatures and other tuples.
+
+| Form | Meaning |
+| --- | --- |
+| `()` | The single value of type `unit` |
+| `(n)` | A grouped expression |
+| `(n,)` | A tuple with one field, such as `(int,)` |
+| `pair.0`, `pair.1` | Fields in source order, starting at zero |
+| `pair.1 += 1` | Update the second field of a mutable pair |
+| `let (label, count) = pair;` | Bind both fields after evaluating the expression once |
+| `let mut (x, y) = point;` | Bind both fields as independent mutable locals |
+| `for (key, value) in pairs` | Unpack each pair in a list |
+| `for i, (key, value) in pairs` | Also bind the list index |
+
+Use `_` for an ignored field. Patterns nest, so `if let (some(x), true) = status`
+binds `x` only if both fields match. A `let` pattern that can fail needs an
+`else` block that exits. Its bindings are immutable. Numeric field selectors
+use decimal digits without separators or leading zeros. They can chain with
+named fields and list indexes, as in `rows[0].1.0`.
+
+Equality compares the corresponding fields. Ordering compares fields from
+left to right until the first difference. Each field must support the
+requested operation. Typed JSON represents a nonempty tuple as an array
+of exactly the declared length and `unit` as `null`.
+
 ## Return a block’s value
 
 The last expression in a function or callback supplies its result. Leave

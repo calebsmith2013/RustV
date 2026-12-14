@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+
+json struct Sample((text, int) pair, list<(int,)> units);
+fn round_trip<T: json>(T value) -> result<T> {
+    json.decode(json.encode_record(value)?)
+}
+
+fn main() -> result<unit> {
+    let original = Sample(("A", 18446744073709551615), [(0,), (1,)]);
+    let sample: Sample = round_trip(original)?;
+    print(json.encode_record(sample)?);
+    let (p, q): ((int, text), (bool,)) = (json.decode("[7,\"a\"]")?, json.decode("[true]")?);
+    print(f"{p.0} {p.1} {q.0}");
+    for bad in ["[1]", "[1,2,3]", "[1,true]", "{}"] {
+        let result_value: result<(int, int)> = json.decode(bad);
+        if let ok(_) = result_value { return err("expected a pair of integers"); }
+    }
+    ok(())
+}

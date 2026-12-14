@@ -109,7 +109,7 @@ pub(super) fn statement(
             if name.is_empty() {
                 return (v_Failure("unexpected end of file".into()), i);
             }
-            let pattern = matches!(name, "true" | "false" | "-" | "[")
+            let pattern = matches!(name, "true" | "false" | "-" | "[" | "(")
                 || name.starts_with(|c: char| c.is_ascii_digit() || c == '"')
                 || name == "_" && matches!(at(i + 1), "=" | "as")
                 || at(i + 1) == "("
@@ -150,7 +150,7 @@ fn collection(words: &[String], bound: bool) -> bool {
                     return matches!(&words[i+1..],[a,b,..] if a=="(" && b==")");
                 }
             }
-            "," | "." => (),
+            "," | "." | "(" | ")" => (),
             _ if word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => (),
             _ => return false,
         }
@@ -264,6 +264,7 @@ pub(super) fn primary(
 pub(super) enum rv_PatternHead {
     v_Any,
     v_List,
+    v_Tuple,
     v_Constant,
     v_Boolean(bool),
     v_Literal,
@@ -294,6 +295,7 @@ pub(super) fn pattern_head(
         _ if depth > 96 => v_Failure("pattern nesting exceeds 96 levels".into()),
         "_" => v_Any,
         "[" => v_List,
+        "(" => v_Tuple,
         _ if constant && !qualified && next != "(" => v_Constant,
         "true" | "false" => v_Boolean(word == "true"),
         _ if word.starts_with('"') => v_Literal,

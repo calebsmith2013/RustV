@@ -10,6 +10,12 @@
 - Ordinary source files share declarations but keep their imports local. Explicit namespaces begin with `module name;`. `bootstrap/modules.rs` binds file-local imports, checks visibility and preserves source offsets before callback discovery and constant folding. The browser interpreter receives these same tokens. Keep user-facing diagnostics and test case names readable. Exercise both paths with `python3 tests/local_modules.py build/rustv1` and `node tests/local_modules.cjs` after rebuilding the manual.
 - The compiler sorts inputs to keep module identities stable. `tools/rust-import/` also handles Cargo migration. Its existing `RustV.toml` workspace settings are described in [native projects](../docs/native-projects.md).
 
+## Tuple values
+
+- `compiler/scanner.rv` and the seed in `bootstrap/compiler.rs` separate decimal projections from fractions and ranges. `compiler/types.rv` and `bootstrap/parser.rs` preserve the trailing comma that distinguishes a one-field tuple from grouping. Keep record layout and forward callback discovery aware of nested parentheses.
+- `bootstrap/patterns.rs` handles tuple patterns. A single field reuses payload coverage. Several fields use the native exhaustiveness check, with a fallback for list projections whose tests are invisible to the backend. The playground stores tuples as records with decimal keys and a type name unavailable in source. JSON uses arrays.
+- Run `python3 tests/tuples.py` and, after `make docs`, `node tests/tuples.cjs`. `tests/lsp.py` checks navigation into nested patterns.
+
 ## Record values and direct awaits
 
 For a native positional record call, `bootstrap/parser.rs` emits a literal

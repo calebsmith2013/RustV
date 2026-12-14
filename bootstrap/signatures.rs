@@ -14,7 +14,7 @@ pub(super) struct Layout {
     pub(super) slots: Vec<CallbackSlot>,
 }
 
-// The seed mirrors compiler/records.rv. A comma inside a generic type
+// The seed mirrors compiler/records.rv. A comma inside a generic or tuple type
 // never ends a field. Invalid declarations are diagnosed by the parser.
 #[cfg(not(rv_scanner))]
 pub(super) fn record_names(record: &[String]) -> Vec<String> {
@@ -24,8 +24,8 @@ pub(super) fn record_names(record: &[String]) -> Vec<String> {
     let mut start = open + 1;
     for (i, token) in record.iter().enumerate().skip(start) {
         match token.as_str() {
-            "<" => depth += 1,
-            ">" if depth > 0 => depth -= 1,
+            "<" | "(" => depth += 1,
+            ">" | ")" if depth > 0 => depth -= 1,
             "," | ")" if depth == 0 => {
                 if i > start {
                     names.push(format!("p_{}", record[i - 1]));
@@ -82,21 +82,24 @@ fn layout(header: &[String]) -> Layout {
         slots: Vec::new(),
     };
     let mut words = header.iter().map(String::as_str).peekable();
-    let mut angle = 0;
+    let mut nested = 0;
     let mut callback = None;
     let mut first = true;
     while let Some(word) = words.next() {
         match word {
-            "<" => angle += 1,
-            ">" if angle != 0 => angle -= 1,
-            _ if angle != 0 => {}
+            "<" => nested += 1,
+            "(" if nested != 0 => nested += 1,
+            ">" | ")" if nested != 0 => nested -= 1,
+            _ if nested != 0 => {}
             ")" => {
                 let Some(slot) = callback.take() else { break };
                 result.slots.push(slot);
                 first = false;
             }
             "," => first = true,
+            "(" if !first => nested += 1,
             _ if first => {
+                if word == "(" { nested += 1; }
                 first = false;
                 if let Some(slot) = callback.as_mut() {
                     slot.arity += 1;

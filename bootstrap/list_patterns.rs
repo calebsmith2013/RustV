@@ -108,6 +108,13 @@ impl Coverage {
         for branch in self.branches.iter().flatten() {
             branch.check_projected()?;
         }
+        if let Some((_, coverage)) = &self.tuple {
+            if let Some(payload) = &coverage.payload {
+                payload.check_projected()?;
+            } else {
+                return Err("match needs a fallback for the remaining fields. Add a final _ arm".into());
+            }
+        }
         for (tag, coverage) in &self.named {
             if let Some(payload) = &coverage.payload {
                 payload.check_projected()?;
@@ -160,7 +167,7 @@ impl Case {
     pub(super) fn needs_extraction(&self) -> bool {
         match self {
             Self::List(_) | Self::Capture(..) => true,
-            Self::Positional(_, items) => items.iter().any(Self::needs_extraction),
+            Self::Positional(_, items) | Self::Tuple(items) => items.iter().any(Self::needs_extraction),
             Self::Named(_, fields, _) => fields.values().any(Self::needs_extraction),
             _ => false,
         }

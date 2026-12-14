@@ -22,6 +22,7 @@ enum Case {
         end: i128,
     },
     Unit(String),
+    Tuple(Vec<Case>),
     Positional(String, Vec<Case>),
     Named(String, BTreeMap<String, Case>, bool),
 }
@@ -39,6 +40,7 @@ impl Case {
             Self::Any | Self::Binding(_) => return None,
             Self::Text(_) => "text",
             Self::List(_) => "list",
+            Self::Tuple(_) => "tuple",
             Self::Bool(_) => "bool",
             Self::Integer { signed: false, .. } => "integer",
             Self::Integer { signed: true, .. } => "signed",
@@ -57,6 +59,7 @@ impl Case {
             Self::Capture(_, pattern) => pattern.irrefutable(),
             Self::Any | Self::Binding(_) => true,
             Self::List(pattern) => pattern.any_length(),
+            Self::Tuple(items) => items.iter().all(Self::irrefutable),
             // Qualified records also contain :: in their lowered paths.
             // Only a variant has the generated ::v_ component.
             Self::Named(tag, fields, _) if !tag.contains("::v_") => {
@@ -71,6 +74,9 @@ impl Case {
         match (self.shape(), other.shape()) {
             (Self::Any | Self::Binding(_), _) => true,
             (Self::List(a), Self::List(b)) => a.covers(b),
+            (Self::Tuple(a), Self::Tuple(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.covers(y))
+            }
             (
                 Self::Integer {
                     signed: a,
@@ -114,6 +120,10 @@ impl Case {
                 }
             }
             Self::Unit(tag) => tag.clone(),
+            Self::Tuple(items) => {
+                let fields: String = items.iter().map(|item| format!("{},", item.render(special))).collect();
+                format!("({fields})")
+            }
             Self::Positional(tag, items) => {
                 let parts: Vec<_> = items.iter().map(|item| item.render(special)).collect();
                 format!("{tag}({})", parts.join(", "))
@@ -189,6 +199,7 @@ struct Coverage {
     // Some / None or Ok / Err, with each payload checked independently.
     branches: [Option<Box<Self>>; 2],
     named: BTreeMap<String, VariantCoverage>,
+    tuple: Option<(usize, VariantCoverage)>,
 }
 
 #[derive(Default)]
@@ -205,7 +216,7 @@ impl VariantCoverage {
     }
 
     fn observe(&mut self, case: &Case, guarded: bool) -> Result<()> {
-        if let Case::Positional(_, fields) = case {
+        if let Case::Positional(_, fields) | Case::Tuple(fields) = case {
             if let [child] = fields.as_slice() {
                 if !guarded || self.payload.is_some() {
                     self.payload
@@ -298,6 +309,14 @@ impl Coverage {
                 }
             }
             Case::List(pattern) => self.observe_list(pattern, guarded)?,
+            Case::Tuple(items) => {
+                let (length, coverage) = self.tuple.get_or_insert_with(|| (items.len(), VariantCoverage::default()));
+                if items.len() != *length {
+                    return Err(format!("expected a tuple pattern with {length} fields, got {}", items.len()));
+                }
+                coverage.observe(case, guarded)?;
+                self.complete = !guarded && case.irrefutable();
+            }
             Case::Integer { signed, start, end } => self.range(*signed, *start, *end, guarded)?,
             Case::Unit(name) if name == "Option::None" => self.branch(1, &Case::Any, guarded)?,
             Case::Positional(name, fields) if matches!(self.family, Some("option" | "result")) => {
@@ -351,6 +370,15 @@ impl Coverage {
             return Ok(());
         }
         match self.family {
+            Some("tuple") => {
+                let (_, coverage) = self.tuple.as_ref().unwrap();
+                if coverage.is_empty() {
+                    return Err("match needs an unconditional arm".into());
+                }
+                // The backend checks exhaustiveness across correlated fields.
+                if let Some(child) = &coverage.payload { child.check(declarations, pos)?; }
+                Ok(())
+            }
             Some("text") => Err("text matches require a final _ arm".into()),
             Some("list") => Err("list match has a gap. Add a final _ arm or cover every length".into()),
             Some("integer" | "signed") => {
@@ -551,6 +579,7 @@ impl Parser {
         match form {
             v_Any => Ok(Case::Any),
             v_List => self.list_pattern(names, depth),
+            v_Tuple => self.parenthesized(|p| p.pattern(names, depth + 1), Case::Tuple),
             v_Constant => match self.declarations.constants.get(&token) {
                 Some(Value::Bool(flag)) => Ok(Case::Bool(*flag)),
                 Some(Value::Text(text)) => Ok(Case::Text(text.to_string())),
@@ -793,6 +822,7 @@ impl Parser {
     pub(super) fn let_pattern(
         &mut self,
         local: String,
+        writable: bool,
         scope: &mut Scope,
         code: &mut String,
     ) -> Result<()> {
@@ -800,9 +830,11 @@ impl Parser {
         let case = self.pattern_from(local, &mut names, 0)?;
         let choices = self.binding_alternatives(case, &names)?;
         let value = self.pattern_subject(scope, 0)?;
+        let needs_else = choices.len() > 1 || !choices[0].irrefutable() || self.at("else");
+        if writable && needs_else { return Err("let-else bindings are immutable".into()); }
         code.push_str("let ");
         code.push_str(&Self::binding_test(&choices, &names, value));
-        if choices.len() > 1 || !choices[0].irrefutable() || self.at("else") {
+        if needs_else {
             self.expect("else")?;
             code.push_str(" else ");
             // Both the initializer and the failure block see the old scope.
@@ -812,7 +844,17 @@ impl Parser {
         }
         self.expect(";")?;
         code.push_str(";\n");
-        bind_locals(scope, names)
+        if writable {
+            for name in names {
+                if scope.bindings.insert(name.clone(), Binding::Mutable).is_some() {
+                    return Err(format!("duplicate binding {name}"));
+                }
+                code.push_str(&format!("let mut p_{name} = p_{name};\n"));
+            }
+            Ok(())
+        } else {
+            bind_locals(scope, names)
+        }
     }
 
     pub(super) fn match_body(&mut self, scope: &Scope) -> Result<String> {

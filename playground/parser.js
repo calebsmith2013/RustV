@@ -175,7 +175,16 @@ class Parser {
         this.take(end);
         return items;
     }
+    parenthesized(read, tuple) {
+        if (this.eat(")")) return tuple([]);
+        const first = read();
+        if (this.eat(")")) return first;
+        this.take(",");
+        return tuple([first, ...this.items(")", read)]);
+    }
     type() {
+        if (this.eat("(")) return this.parenthesized(() => this.type(),
+            args => ({name: args.length ? TUPLE : "unit", args, prefix: this.prefix}));
         let name = this.take();
         if (this.eat(".")) name = (this.aliases.get(name) || name) + "." + this.take();
         const args = this.eat("<") ? this.items(">", () => this.type()) : [];
@@ -190,7 +199,7 @@ class Parser {
             if (word === "<") depth++;
             else if (word === ">") {
                 if (--depth === 0) return this.peek(i + 1) === "(" && this.peek(i + 2) === ")";
-            } else if (word !== "." && word !== "," && !/^[a-zA-Z_]/.test(word)) break;
+            } else if (![".", ",", "(", ")"].includes(word) && !/^[a-zA-Z_]/.test(word)) break;
         }
         return false;
     }
@@ -327,6 +336,8 @@ class Parser {
         const at = this.at();
         let tag = this.take();
         if (tag === "_") return {any: true, at};
+        if (tag === "(") return this.parenthesized(() => this.pattern(true),
+            tuple => tuple.length ? {tuple, at} : {literal: null, at});
         if (tag === "[") {
             const before = [], after = [];
             let rest = null;
@@ -430,7 +441,7 @@ class Parser {
         if (this.peek() === "for") return this.forLoop("for", at);
         if (this.eat("let")) {
             node.mutable = this.eat("mut");
-            if (this.constants.has(this.peek()) || ["true", "false", "-", "["].includes(this.peek()) || /^["0-9]/.test(this.peek()) ||
+            if (this.constants.has(this.peek()) || ["true", "false", "-", "[", "("].includes(this.peek()) || /^["0-9]/.test(this.peek()) ||
                 (this.peek() === "_" && ["=", "as"].includes(this.peek(1))) || this.peek(1) === "(" ||
                 (this.peek(1) === "." && this.peek(3) === ":") ||
                 (this.peek(1) === ":" && this.peek(2) === ":")) {
@@ -547,8 +558,8 @@ class Parser {
         } else if (word === "match") {
             node = this.match(at);
         } else if (word === "(") {
-            if (this.eat(")")) node = {kind: "literal", at, value: null};
-            else { node = this.expr(); this.take(")"); }
+            node = this.parenthesized(() => this.expr(), values => values.length
+                ? {kind: "tuple", at, values} : {kind: "literal", at, value: null});
         } else if (word === "[" && this.peek() === "for") {
             node = this.forLoop("comprehension", at);
             this.take("]");

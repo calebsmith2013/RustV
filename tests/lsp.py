@@ -185,6 +185,18 @@ fn bonus() -> int { return 2; }
         choices = ask("textDocument/completion", dict(textDocument=doc, position=dict(line=0, character=len(sample))))
         names = {c["label"] for c in choices}
         assert names == {"number", "show", "send", "eq", "ord", "json"}, names
+        sample = """fn main() {
+    let ((word, count), enabled) = (("ok", 2), true);
+    if let (some(extra), true) = (some(3), enabled) { print(int_text(extra)); }
+    for i, (name, n) in [(word, count)] { print(name); print(int_text(n + i)); }
+    match (enabled, count) { (true, size) { print(int_text(size)); } _ {} }
+}"""
+        edit(11, sample)
+        assert diagnostics(11) == []
+        for definition, use in [("word", "word, count)]"), ("count", "count)]"), ("enabled", "enabled) {"),
+                                ("extra", "extra))"), ("name", "name);"), ("n)", "n + i"), ("size", "size))")]:
+            found = ask("textDocument/definition", dict(textDocument=doc, position=position(sample, use)))
+            assert found["range"]["start"] == position(sample, definition), (use, found)
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

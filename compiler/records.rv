@@ -18,8 +18,8 @@ fn record_layout(list<text> tokens) -> option<list<int>> {
         while pos < count {
             let t = tokens[pos];
             if depth == 0 && (t == "," || t == ")") { break; }
-            if t == "<" { depth = depth + 1; }
-            if t == ">" {
+            if t == "<" || t == "(" { depth = depth + 1; }
+            if t == ">" || t == ")" {
                 if depth == 0 { return none(); }
                 depth = depth - 1;
             }

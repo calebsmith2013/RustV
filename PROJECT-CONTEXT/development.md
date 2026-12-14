@@ -4,13 +4,12 @@ RustV 0.0.4-dev is in development on public main. RustV 0.0.3 is the release bas
 
 ## 0.0.4 goals
 
-Use a playable multi-level game as an integration test from the beginner course through an offline export. Check saves, music, menus, animated movement and replay tests. Also test a non-game application.
+Prioritize language expressiveness, reusable libraries, diagnostics and developer tooling. Keep game samples and new tutorials out of this release's remaining work. The [changelog](../CHANGELOG.md) tracks shipped changes on main.
 
-- Share typed JSON and versioned saves across native, playground and WebAssembly. Extend collections, iteration, strings, file operations and async networking.
-- Improve inference, patterns, reusable generics, diagnostics and compiler performance. Move more parsing and SDL logic to RustV and measure bootstrap coverage.
-- Extend Lantern animation, scenes, physics, UI, tile editing, preview profiling, input restoration and replay checks.
-- Improve templates, project locking, incremental builds, editor completions and debugging. Connect the offline language reference to editable examples and compatibility information.
-- Verify optional components and compiled web exports on six hosts. Check native Windows and macOS support in their runners before advertising them. Keep stable installation links until release.
+- Add tuple values, destructuring and generic type aliases. Check nesting, local modules, inference, malformed input and parity across all compiler stages and the browser.
+- Expand the standard library with operations that make the new types useful. Measure compiler coverage and performance against repeatable workloads.
+- Improve compiler and editor feedback, project workflows and debugging for ordinary RustV programs. Maintain the technical language and API references alongside changes.
+- Exercise the SDK and optional components on all six release hosts. Keep stable install links pinned through development.
 
 ## What works on main
 

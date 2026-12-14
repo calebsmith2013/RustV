@@ -229,6 +229,7 @@ check-docs: docs compiler
 	node tests/targets.cjs
 	node tests/browser_fixtures.cjs
 	node tests/typed_json.cjs
+	node tests/tuples.cjs
 	node tests/playground_tests.cjs
 	node tests/lantern_starters.cjs
 	node tests/editor_games.cjs
@@ -299,6 +300,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/lsp.py
 	python3 tests/import_paths.py
 	python3 tests/type_parser.py
+	python3 tests/tuples.py
 	python3 tests/signatures.py
 	python3 tests/value_calls.py
 	python3 tests/declarations.py

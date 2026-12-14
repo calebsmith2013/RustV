@@ -156,6 +156,11 @@ fn lex(source: &str, starts: &mut Vec<usize>) -> Result<Vec<String>> {
         let mut token = String::from(c);
         if c == '"' {
             token = literals::quoted(&mut chars.by_ref().map(|(_, ch)| ch))?;
+        } else if c.is_ascii_digit() && out.last().is_some_and(|word: &String| word == ".") {
+            // A projection ends before the next dot, even in a chain like value.0.1.
+            while let Some((_, ch)) = chars.next_if(|(_, ch)| ch.is_ascii_digit() || *ch == '_') {
+                token.push(ch);
+            }
         } else if c == '0' && chars.peek().is_some_and(|(_, ch)| matches!(ch, 'b' | 'o' | 'x')) {
             while let Some((_, ch)) = chars.next_if(|(_, ch)| ch.is_ascii_alphanumeric() || *ch == '_') {
                 token.push(ch);

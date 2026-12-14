@@ -67,6 +67,7 @@ function recordJson(vm, root, pretty, invoke, at, asValue = false) {
                 return object([[value.tag === "ok" ? "Ok" : "Err", value.items[0]]], depth);
             }
         }
+        if (value instanceof RecordValue && value.name === TUPLE) return write([...value.fields.values()], depth);
         if (value instanceof RecordValue && vm.program.jsonRecords.has(value.name)) {
             const sparse = vm.program.jsonRecords.get(value.name);
             const fields = vm.program.records.get(value.name);
@@ -122,6 +123,10 @@ function decodeJson(vm, root, target, invoke, at) {
         if (name === "option") return item === null ? vm.emptyOption(at, args[0]) :
             some(child(item, args[0], "", key));
         if (name === "unit") return item === null ? null : invalid();
+        if (name === TUPLE) {
+            if (!Array.isArray(item) || item.length !== args.length) fail(path, "expected a tuple with " + tupleSize(args.length));
+            return tupleValue(args.map((field, i) => child(item[i], field, "[" + i + "]")));
+        }
         if (name === "json.Value") {
             const value = invoke("json.parse", [dynamic(item)], at);
             if ("Err" in value) fail(path, value.Err);

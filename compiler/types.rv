@@ -57,6 +57,25 @@ fn named_type(text base, list<text> tokens, int start, list<text> standard,
 
 fn parse_type(list<text> tokens, int start, list<text> standard, list<text> external,
               map<text, text> aliases) -> ParsedType {
+    if type_token(tokens, start) == "(" {
+        let mut cursor = start + 1;
+        let mut fields = list<text>();
+        while type_token(tokens, cursor) != ")" {
+            let field = parse_type(tokens, cursor, standard, external, aliases);
+            if field.error != "" { return field; }
+            cursor = field.next;
+            if type_token(tokens, cursor) != "," {
+                if type_token(tokens, cursor) != ")" { return expected_type_token(tokens, cursor, ")"); }
+                if list_len(fields) == 0 { return ParsedType(field.code, cursor + 1, ""); }
+                push(fields, field.code);
+                break;
+            }
+            push(fields, field.code);
+            cursor += 1;
+        }
+        let tuple = if list_len(fields) == 0 { "()" } else { "(" + text_join(fields, ",") + ",)" };
+        return ParsedType(tuple, cursor + 1, "");
+    }
     let first = type_name_at(tokens, start);
     if first.error != "" { return first; }
     let mut pos = first.next;
@@ -246,7 +265,7 @@ fn signature_layout(list<text> tokens) -> SignatureLayout {
     let mut slots = list<CallbackSlot>();
     let mut count = 0;
     let mut inputs = 0;
-    let mut angle = 0;
+    let mut nested = 0;
     let mut inside = false;
     let mut writable = false;
     let mut first = true;
@@ -255,9 +274,12 @@ fn signature_layout(list<text> tokens) -> SignatureLayout {
         let t = tokens[pos];
         pos += 1;
         if t == "{" || t == "}" || t == ";" { break; }
-        if t == "<" { angle += 1; continue; }
-        if t == ">" && angle != 0 { angle -= 1; continue; }
-        if angle != 0 { continue; }
+        if t == "<" { nested += 1; continue; }
+        if (t == ">" || t == ")") && nested != 0 { nested -= 1; continue; }
+        if t == "(" {
+            nested += 1;
+            if nested > 1 || !first { continue; }
+        } else if nested != 0 { continue; }
         if t == ")" {
             if !inside { break; }
             push(slots, CallbackSlot(count - 1, inputs, writable));

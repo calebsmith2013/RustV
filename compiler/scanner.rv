@@ -111,19 +111,24 @@ struct TokenSpan(int start, int end, bool valid);
 fn scan_tokens(bytes source) -> list<TokenSpan> {
     let mut spans = list<TokenSpan>();
     let mut pos = 0;
+    let mut after_dot = false;
     while byte_at(source, pos) != 256 {
         let space = whitespace_width(source, pos);
         if space > 0 {
             pos += space;
             continue;
         }
-        let span = scan(source, pos);
+        // A tuple index ends at the next dot, even in value.0.1.
+        let span = if after_dot && digit(byte_at(source, pos)) {
+            Span(2, digits_end(source, pos))
+        } else { scan(source, pos) };
         if span.kind == 3 {
             push(spans, TokenSpan(pos, span.end, false));
             return spans;
         }
         if span.kind == 2 {
             push(spans, TokenSpan(pos, span.end, true));
+            after_dot = byte_at(source, pos) == 46 && span.end == pos + 1;
         }
         pos = span.end;
     }

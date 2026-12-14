@@ -52,7 +52,7 @@ fn pass(result<list<Payload>> values) -> result<list<Payload>> { return values; 
         ("fn main() { print(@,); }", "expected an expression before ,"),
         ("fn main() { print(1,@,); }", "expected an expression before ,"),
         ("fn main() { let x = 3 + @; }", "expected an expression before ;"),
-        ("fn main() { let x = (3@,); }", "expected ), got ,"),
+        ("fn main() { let x = (3,@,); }", "expected an expression before ,"),
         ("fn main() { let x = none(@,); }", "expected ), got ,"),
         ("fn main() { let x = some(2@,,); }", "expected ), got ,"),
         ("fn main() { let mut a = [3]; push(a,4@,,); }", "expected ), got ,"),

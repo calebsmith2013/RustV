@@ -54,7 +54,7 @@ fn binding_statement(list<text> tokens, int start) -> ParsedStatement {
     }
     let next = type_token(tokens, pos + 1);
     let head = token_first_byte(name);
-    let pattern = name == "true" || name == "false" || name == "-" || name == "[" ||
+    let pattern = name == "true" || name == "false" || name == "-" || name == "[" || name == "(" ||
         digit(head) || head == 34 || (name == "_" && (next == "=" || next == "as")) || next == "(" ||
         (next == ":" && type_token(tokens, pos + 2) == ":");
     if !pattern && !letter(head) {
@@ -128,7 +128,7 @@ fn collection_at(list<text> tokens, int start, bool bound) -> bool {
             if depth == 0 {
                 return type_token(tokens, i + 1) == "(" && type_token(tokens, i + 2) == ")";
             }
-        } else if word != "," && word != "." && !identifier_token(word) {
+        } else if word != "," && word != "." && word != "(" && word != ")" && !identifier_token(word) {
             return false;
         }
     }

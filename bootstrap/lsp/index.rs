@@ -183,6 +183,26 @@ impl Document {
             .map_or(closing.len(), |i| closing[i])
     }
 
+    // Index the names introduced by a destructuring pattern even when the
+    // initializer or arm is still being edited. Skip paths, field labels,
+    // constructors, constants and explicit captures (handled at "as").
+    fn pattern_bindings(&mut self, open: usize, close: usize, end: usize) {
+        if close >= self.names.len() { return; }
+        for i in open + 1..close {
+            let name = self.word(i);
+            if !identifier(name)
+                || matches!(name, "true" | "false" | "as")
+                || matches!(self.word(i - 1), "as" | ".")
+                || i > 1 && self.word(i - 1) == ":" && self.word(i - 2) == ":"
+                || matches!(self.word(i + 1), "(" | "." | ":")
+                || self.definitions.iter().any(|item| item.kind == 14 && item.name == name)
+            {
+                continue;
+            }
+            self.binding(i, end, self.text_span(open, close + 1));
+        }
+    }
+
     fn collect(&mut self) {
         let count = self.names.len();
         let mut closing = vec![count; count];
@@ -298,7 +318,11 @@ impl Document {
                 }
                 "let" if !blocks.is_empty() => {
                     let j = i + 1 + usize::from(self.word(i + 1) == "mut");
-                    if matches!(self.word(j + 1), "=" | ":") {
+                    if matches!(self.word(j), "(" | "[") {
+                        self.pattern_bindings(j, closing[j], self.capture_end(j, &closing));
+                    } else if self.word(j + 1) == "(" {
+                        self.pattern_bindings(j + 1, closing[j + 1], self.capture_end(j, &closing));
+                    } else if self.word(j + 1) == "=" || self.word(j + 1) == ":" && self.word(j + 2) != ":" {
                         let last = (j + 1..count)
                             .find(|&p| matches!(self.word(p), "=" | ";"))
                             .unwrap_or(j + 1);
@@ -310,12 +334,25 @@ impl Document {
                         .find(|&j| self.word(j) == "{")
                         .map(|j| closing[j])
                         .unwrap_or(count);
-                    if matches!(self.word(i + 2), "," | "in") {
-                        self.binding(i + 1, end, self.text_span(i, i + 2));
-                        if self.word(i + 2) == "," {
-                            self.binding(i + 3, end, self.text_span(i, i + 4));
+                    if self.word(i + 1) != "let" {
+                        let mut first = i + 1;
+                        for _ in 0..2 {
+                            let last = if matches!(self.word(first), "(" | "[") {
+                                self.pattern_bindings(first, closing[first], end);
+                                closing[first]
+                            } else {
+                                self.binding(first, end, self.text_span(i, first + 1));
+                                first
+                            };
+                            if self.word(last + 1) != "," { break; }
+                            first = last + 2;
                         }
                     }
+                }
+                "(" if i > 0 && matches!(self.word(i - 1), "{" | "}" | "|")
+                    && matches!(self.word(closing[i] + 1), "{" | "if" | "as" | "|") =>
+                {
+                    self.pattern_bindings(i, closing[i], self.capture_end(i, &closing));
                 }
                 _ => (),
             }

@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn flip<A, B>((A, B) pair) -> (B, A) {
+    let (a, b) = pair;
+    (b, a)
+}
+
+fn apply((text, int) pair, fn((text, int)) -> int score) -> int {
+    score(pair)
+}
+
+struct Row((int, text) data);
+enum Token { Pair((text, int)), End }
+
+fn main() -> result<unit> {
+    let (word, count): (text, int) = flip((3, "red"));
+    let mut (a, b) = (count, 4);
+    a += b;
+    b += 1;
+    let (one,): (int,) = ((a + b),);
+    let () = ();
+    let mut pair = ((word, one), Row((2, "tag")));
+    let copy = pair;
+    pair.0.1 += pair.1.data.0;
+    pair.1.data.1 = "ok";
+    print(f"{pair.0.0} {copy.0.1} {pair.0.1} {pair.1.data.1}");
+    let mut rows = list<(int, text)>();
+    push(rows, (2, "a"));
+    push(rows, (3, "b"));
+    rows[0].0 *= 2;
+    let mut total = 0;
+    for i, (n, label) in rows {
+        total += n + i;
+        print(f"{label} {n}");
+    }
+    let labels = [for (_, label) in rows { label }];
+    if labels != ["a", "b"] { return err("labels"); }
+    let (some((first, _)), [last, ..]) = (list_get(rows, 0), [total]) else { return err("missing"); };
+    if let (Token::Pair((name, value)), true) = (Token::Pair((word, last)), true) {
+        print(f"{name} {first} {value}");
+    }
+    let score = apply((word, total), |entry| entry.1 + 2);
+    let mark = match (true, score) {
+        (true, n) { n }
+        (false, _) { 0 }
+    };
+    let mut seen = set<(text, int)>();
+    set_insert(seen, ("b", 1));
+    set_insert(seen, ("a", 3));
+    set_insert(seen, ("a", 1));
+    if !set_contains(seen, ("a", 3)) { return err("ordered"); }
+    if (1, "a") >= (1, "b") || (3, 4) != flip((4, 3)) { return err("comparison"); }
+    print(f"{mark} {flip((1, 2)).0}");
+    ok(())
+}
