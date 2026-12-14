@@ -51,6 +51,10 @@ fn main() -> int {
     if !present(report.sample) || present(absent) { return 3; }
     if ((none()) == measured()) || false && measured() != none() { return 4; }
     if none() == some(none() == some(42)) || none() != (absent) { return 5; }
+    if none() != none() || !(none() == (none())) { return 6; }
+    let cells = [absent, report.sample];
+    if cells[1] == none() || none() != cells[0] { return 7; }
+    if (if true { report.sample } else { absent }) == none() { return 8; }
     if let some(entry) = report.sample { print(entry.label); }
     return 0;
 }
@@ -69,9 +73,13 @@ fn main() -> int {
     assert len(set(lowered)) == 1, "stages disagree on option tests"
 
     # A pair of arbitrary options still needs equality on its payload.
-    source.write_text('struct R(text key); fn main() { let a = some(R("x")); let same = a == a; }')
-    result = subprocess.run([driver, "build", source, "-o", app], capture_output=True)
-    assert result.returncode != 0 and b"add `eq`" in result.stderr, result.stderr
+    for initializer in ['some(R("x"))', 'none()']:
+        source.write_text('struct R(text key); fn main() { let a: option<R> = '
+                          + initializer + '; let same = a == a; }')
+        for n in range(3):
+            driver = root / "build" / f"rustv{n}"
+            result = subprocess.run([driver, "build", source, "-o", app], capture_output=True)
+            assert result.returncode != 0 and b"add `eq`" in result.stderr, result.stderr
 
     source.write_text("""
 fn count() -> int { print("once"); return 65; }

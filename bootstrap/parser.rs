@@ -1394,6 +1394,11 @@ impl Parser {
                 if matches!(op.as_str(), "==" | "!=")
                     && (lhs == "Option::None" || rhs == "Option::None")
                 {
+                    // Two empty literals have no payload type to infer.
+                    if lhs == "Option::None" && rhs == "Option::None" {
+                        lhs = (op == "==").to_string();
+                        continue;
+                    }
                     let method = if op == "==" { "is_none" } else { "is_some" };
                     let value = if lhs == "Option::None" {
                         rhs

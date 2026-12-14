@@ -23,7 +23,8 @@ struct Pending(text label);
 fn has_pending<T>(option<T> val) -> bool { return none() != val; }
 fn check_presence() -> bool {
     let empty: option<Pending> = none();
-    return empty == none() && has_pending(some(Pending("new"))) && !has_pending(empty);
+    return empty == none() && has_pending(some(Pending("new"))) && !has_pending(empty)
+        && none() == none() && !(none() != none());
 }
 
 fn key(Point point) -> int { return point.id; }

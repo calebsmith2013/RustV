@@ -17,9 +17,20 @@ The seed in [parser.rs](../bootstrap/parser.rs) and the regenerated
 order of `== none()` and `!= none()` to a variant check. Only a literal
 is known to carry no payload. Keep normal equality for two variables.
 The shared parser can borrow a complete variable or field operand.
-Larger expressions must keep their evaluation order and grouping.
-Check with `make bootstrap-report`, `python3 tests/binary_expressions.py`
-and `python3 tests/synchronous.py` with the native SDK libraries installed.
+Larger expressions must keep their evaluation order and grouping. Two
+empty literals fold to a boolean because there is no type to infer.
+
+The playground parser marks literal comparisons before evaluation.
+`playground/runtime.js` evaluates the other operand once. For ordinary
+comparisons `playground/values.js` checks record and enum declarations
+against visible values, or binding annotations for two empty options.
+An untyped empty result can still hide a payload at runtime. Keep native
+checks for generic constraints and unexecuted branches.
+
+Run `make bootstrap-report`, `python3 tests/binary_expressions.py` and
+`python3 tests/synchronous.py` with the native SDK libraries installed.
+After `make docs` run `node tests/generic_bounds.cjs` and try the
+[seat example](../docs/language.md#check-for-an-empty-seat).
 
 ## Libraries and targets
 

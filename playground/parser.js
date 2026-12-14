@@ -109,6 +109,10 @@ function literal(token, negative = false) {
     throw new Diagnostic(token, "expected a literal");
 }
 
+function noneLiteral(node) {
+    return node.kind === "call" && node.name === "none" && !node.args.length && !node.named;
+}
+
 // Parse the validated tokens into a small tree for the isolated interpreter.
 // Unsupported native constructs fail explicitly, even inside an uncalled function.
 class Parser {
@@ -464,7 +468,11 @@ class Parser {
             if ((op === "<" || op === ">") && this.eat(op)) op += op;
             else if (op === ">" && this.eat("=")) op = ">=";
             const right = this.expr(at.level + 1);
-            left = {kind: "binary", at, left, op, right};
+            // Only a literal is a presence check. A variable whose current
+            // value happens to be none() is still a value comparison.
+            if ((op === "==" || op === "!=") && (noneLiteral(left) || noneLiteral(right))) {
+                left = {kind: "presence", at, present: op === "!=", expr: noneLiteral(left) ? right : left};
+            } else left = {kind: "binary", at, left, op, right};
         }
         return left;
     }

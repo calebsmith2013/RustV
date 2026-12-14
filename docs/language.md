@@ -74,8 +74,10 @@ floating-point rules, including `NaN != NaN`. The generated type implements
 To check whether an `option<T>` holds a value, use `is_some(item)` or
 `item != none()`. The reverse order also works. Both `item == none()`
 and `is_none(item)` check for absence. These tests work with any `T`.
-Comparing two option variables can compare their values and requires
-equality on `T`.
+Two empty literals compare equal, so `none() == none()` needs no type
+annotation. Comparing two option variables requires equality on `T`.
+[Try checking a seat](#check-for-an-empty-seat) with a record that has
+no `eq` declaration.
 
 ### Build a label from text
 
@@ -1139,6 +1141,40 @@ while let some(entry) = glob.next(entries)? {
     push(found, entry);
 }
 ```
+
+### Check for an empty seat
+
+The `vacant` function works with any guest list. It only checks whether
+a seat is empty, so the guest record can stay a plain `struct`. Change
+`some(Guest("Mira"))` to `none()` and run it again.
+
+```rustv playground id=vacant
+struct Guest(text name);
+
+fn vacant<T>(option<T> seat) -> bool {
+    seat == none()
+}
+
+fn main() {
+    let seat: option<Guest> = some(Guest("Mira"));
+    if vacant(seat) {
+        print("Available");
+        return;
+    }
+    if let some(guest) = seat { print(f"Reserved for {guest.name}"); }
+}
+```
+
+```text
+Reserved for Mira
+```
+
+To compare two reservations, use `eq struct Guest(text name);` and
+compare the two options with `==`. The playground checks the values
+and types it can see at runtime. Use `rustv check` to check all paths,
+including generic functions that the program never calls.
+
+### Look up a value in a map
 
 Create a dictionary with `let mut counts = map<text, int>();`.
 `put(counts, key, value);` inserts or replaces a value. `map_get` returns

@@ -643,11 +643,20 @@ class Runtime {
                 if (value instanceof Double) return new Double(-value.value);
                 return -requireType(value, "f32", at);
             }
+            case "presence":
+                return (requireType(read(node.expr), "option", at).tag === "some") === node.present;
             case "binary": {
                 const left = read(node.left);
                 if (node.op === "&&" && !requireType(left, "bool", at)) return false;
                 if (node.op === "||" && requireType(left, "bool", at)) return true;
-                return binary(this, left, node.op, read(node.right), at);
+                const right = read(node.right);
+                if (left === none && right === none && this.program.noEquality.size &&
+                    (node.op === "==" || node.op === "!=")) {
+                    for (const expr of [node.left, node.right]) {
+                        if (expr.kind === "variable") checkEqualityType(this, scope.lookup(expr.name)?.type, at);
+                    }
+                }
+                return binary(this, left, node.op, right, at);
             }
             case "choose": {
                 const inner = this.test(scope, node.condition);

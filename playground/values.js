@@ -139,6 +139,21 @@ function typeVariable(bound = []) {
     return {name: null, args: [], bound};
 }
 
+function requireEquality(vm, name, at) {
+    if (vm.program.noEquality.has(name)) {
+        throw new Diagnostic(at, traceLabel(name) + " needs an eq or copy declaration for equality");
+    }
+}
+
+// Two empty options have no payload to inspect. A binding can still
+// supply an explicit type, including nested option or collection types.
+function checkEqualityType(vm, type, at) {
+    if (!type?.name) return;
+    vm.tick(at);
+    requireEquality(vm, type.name, at);
+    for (const arg of type.args) checkEqualityType(vm, arg, at);
+}
+
 function typeCheck(vm, value, type, at) {
     if (type.name === null) {
         type.name = kind(value);
@@ -153,9 +168,7 @@ function typeCheck(vm, value, type, at) {
         !ORDERED_SCALARS.has(type.name)) {
         throw new Diagnostic(at, "expected a totally ordered type, received " + type.name);
     }
-    if (type.bound?.includes("eq") && vm.program.noEquality.has(type.name)) {
-        throw new Diagnostic(at, type.name + " needs an eq or copy declaration for equality");
-    }
+    if (type.bound?.includes("eq")) requireEquality(vm, type.name, at);
     if (type.bound?.length && !["int", "i64", "f32", "f64"].includes(type.name)) {
         if (type.bound.includes("number")) {
             throw new Diagnostic(at, "the `number` bound requires int, i64, f32 or f64");
@@ -222,7 +235,17 @@ function typeCheck(vm, value, type, at) {
 
 function equal(vm, a, b, at) {
     vm.tick(at);
-    if (kind(a) !== kind(b)) return false;
+    const type = kind(a);
+    if (type !== kind(b)) return false;
+    if (a instanceof RecordValue || a instanceof Variant) {
+        requireEquality(vm, type, at);
+        // Equal tags compare payloads below. Otherwise only the nonempty
+        // operand can reveal an option's payload type at runtime.
+        if (type === "option" && a.tag !== b.tag && vm.program.noEquality.size) {
+            const value = a.tag === "some" ? a : b;
+            typeCheck(vm, value.items[0], typeVariable(["eq"]), at);
+        }
+    }
     // Shared collections can contain NaN, which is unequal even to itself.
     if (a === b && (a === null || typeof a !== "object")) return true;
     if (a instanceof Double || a instanceof Signed) return a.value === b.value;

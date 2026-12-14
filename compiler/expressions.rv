@@ -24,6 +24,11 @@ fn binary_expression(list<text> values, list<text> operators, int start, int min
         // A literal none() inspects the variant. It never compares payloads.
         // Close earlier operators before wrapping the complete operand.
         if (op == "==" || op == "!=") && (lhs == "Option::None" || rhs.code == "Option::None") {
+            if lhs == "Option::None" && rhs.code == "Option::None" {
+                lhs = if op == "==" { "true" } else { "false" };
+                i = rhs.next;
+                continue;
+            }
             let method = if op == "==" { "is_none" } else { "is_some" };
             let value = if lhs == "Option::None" { rhs.code } else { text_join([opens, lhs], "") };
             lhs = text_join(["::core::option::Option::", method, "(&(", value, "))"], "");
