@@ -15,3 +15,22 @@ fn pattern(int width, int height, fn(int, int) -> int ink) -> result<image> {
     }
     return image_from_pixels(width, height, colors);
 }
+
+// A fragment sees the original pixel even if it samples a neighbor from
+// the same source. The image is published only after every pixel succeeds.
+fn shade(image source, fn(int, int, int) -> int fragment) -> result<image> {
+    let width = image_width(source);
+    let height = image_height(source);
+    if width == 0 || height == 0 || width > 512 || height > 512 {
+        return err("shade needs dimensions from 1 to 512");
+    }
+    let mut colors = list<int>();
+    for y in 0..height {
+        for x in 0..width {
+            let pixel = fragment(x, y, image_pixel(source, x, y));
+            if pixel > 0xffffffff { return err("shade expects colors in 0xRRGGBBAA form"); }
+            push(colors, pixel);
+        }
+    }
+    return image_from_pixels(width, height, colors);
+}

@@ -171,6 +171,8 @@ assert api["lantern.run"]["types"][-1] == "mut fn(lantern.Frame, lantern.Input, 
 assert api["lantern.pixel_art"]["types"] == ["list<text>", "list<int>"]
 assert api["lantern.pattern"]["types"] == ["int", "int", "fn(int, int) -> int"]
 assert api["lantern.pattern"]["returns"] == "result<image>" and api["lantern.pattern"]["browser"]
+assert api["lantern.shade"]["types"] == ["image", "fn(int, int, int) -> int"]
+assert api["lantern.shade"]["returns"] == "result<image>" and api["lantern.shade"]["browser"]
 assert api["lantern.sheet"]["returns"] == "result<list<lantern.Sprite>>"
 assert api["lantern.rotate_sprite"]["returns"] == "result<lantern.Sprite>"
 assert api["lantern.draw_rotated"]["types"] == ["lantern.Frame", "lantern.Sprite", "lantern.Vec2", "f32", "text"]

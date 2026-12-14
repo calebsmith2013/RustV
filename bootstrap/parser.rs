@@ -797,14 +797,25 @@ impl Parser {
         let game = matches!(target, "lantern::rv_run" | "lantern::rv_sketch");
         self.game_loop |= game;
         self.canvas |= target == "lantern::rv_frame";
+        // Lantern callbacks are always last. Keep each argument count,
+        // callback arity and missing-argument hint in the same entry.
+        let lantern = match target {
+            "lantern::rv_run" => Some((3, 3, "window settings, initial state and an update callback")),
+            "lantern::rv_sketch" => Some((4, 2, "a title, width, height and a draw callback")),
+            "lantern::rv_pattern" => Some((3, 2, "width, height and a color callback")),
+            "lantern::rv_shade" => Some((2, 3, "an image and a fragment callback")),
+            "lantern::rv_routes_for" => Some((3, 1, "a grid, goal and a callback that tests for walls")),
+            "lantern::rv_draw_grid" => Some((4, 2, "a frame, layout, grid and a drawing callback")),
+            _ => None,
+        };
+        let lantern_name = target.trim_start_matches("lantern::rv_");
         if self.synchronous {
             match target {
                 "rv_await_rust" => return Err("await_rust needs the async runtime".into()),
                 "rv_sleep" => return Err("sleep needs the async runtime".into()),
-                "lantern::rv_run" => return Err("lantern.run needs the async runtime".into()),
-                "lantern::rv_sketch" => return Err("lantern.sketch needs the async runtime".into()),
-                "lantern::rv_pattern" => return Err("lantern.pattern needs the async runtime".into()),
-                "lantern::rv_draw_grid" => return Err("lantern.draw_grid needs the async runtime".into()),
+                _ if lantern.is_some() && target != "lantern::rv_routes_for" => {
+                    return Err(format!("lantern.{lantern_name} needs the async runtime"));
+                }
                 _ => {}
             }
         }
@@ -818,11 +829,6 @@ impl Parser {
                 "rustv_modules::native::rv_combine_words" => &[(5, 3)],
                 "rustv_modules::task::rv_submit" => &[(2, 1)],
                 "rustv_modules::http::rv_serve" => &[(2, 1)],
-                "lantern::rv_run" => &[(2, 3)],
-                "lantern::rv_pattern" => &[(2, 2)],
-                "lantern::rv_routes_for" => &[(2, 1)],
-                "lantern::rv_draw_grid" => &[(3, 2)],
-                "lantern::rv_sketch" => &[(3, 2)],
                 "rustv_modules::engine::rv_move" => &[(6, 2), (7, 2)],
                 _ => &[],
             },
@@ -834,8 +840,10 @@ impl Parser {
             // Lantern waits for one update to finish before it starts the
             // next. The draw/update callback can borrow mutable game locals.
             let writable = game || declared.is_some_and(|slot| slot.writable);
-            let arity = declared.map(|slot| slot.arity).or_else(|| callback_args.iter()
-                .find_map(|&(index, arity)| (index == args.len()).then_some(arity)));
+            let arity = declared.map(|slot| slot.arity)
+                .or_else(|| lantern.and_then(|(count, n, _)| (args.len() + 1 == count).then_some(n)))
+                .or_else(|| callback_args.iter()
+                    .find_map(|&(index, arity)| (index == args.len()).then_some(arity)));
             if let Some(arity) = arity {
                 if matches!(target, "rustv_modules::task::rv_parallel_map" | "rustv_modules::task::rv_submit")
                     && matches!(self.words.as_slice().first().and_then(|name| scope.bindings.get(name)), Some(Binding::Callback { .. } | Binding::FrozenCallback))
@@ -843,8 +851,7 @@ impl Parser {
                     self.take()?;
                     return Err("spawned tasks need a named function instead of a borrowed callback".into());
                 }
-                let inline = standard.is_some() || game || declared.is_some()
-                    || matches!(target, "lantern::rv_pattern" | "lantern::rv_draw_grid" | "lantern::rv_routes_for");
+                let inline = standard.is_some() || lantern.is_some() || declared.is_some();
                 let callback = self.callback_argument(scope, arity, inline, writable)?;
                 if declared.is_some() && !self.at(")") && !self.at(",") {
                     return Err("pass a function by name or use an inline callback".into());
@@ -867,14 +874,10 @@ impl Parser {
             self.take()?;
         }
         self.expect(")")?;
-        if target == "lantern::rv_pattern" && args.len() != 3 {
-            return Err("lantern.pattern expects width, height and a color callback".into());
-        }
-        if target == "lantern::rv_routes_for" && args.len() != 3 {
-            return Err("lantern.routes_for expects a grid, goal and a callback that tests for walls".into());
-        }
-        if target == "lantern::rv_draw_grid" && args.len() != 4 {
-            return Err("lantern.draw_grid expects a frame, layout, grid and a drawing callback".into());
+        if let Some((count, _, hint)) = lantern {
+            if args.len() != count {
+                return Err(format!("lantern.{lantern_name} expects {hint}"));
+            }
         }
         if let Some(name) = target.strip_prefix("p_") {
             if let Some(Binding::Callback { arity: expected, .. }) = scope.bindings.get(name) {
@@ -889,13 +892,6 @@ impl Parser {
         }
         if target == "rustv_modules::http::rv_serve" && args.len() != 3 {
             return Err("http.serve expects a listener, a connection limit and a named request handler".into());
-        }
-        if game && args.len() != callback_args[0].0 + 1 {
-            return Err(if target == "lantern::rv_sketch" {
-                "lantern.sketch expects a title, width, height and a draw callback"
-            } else {
-                "lantern.run expects window settings, initial state and an update callback"
-            }.into());
         }
         if let Some(op) = standard {
             let expected = op.arguments;

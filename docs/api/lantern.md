@@ -491,6 +491,49 @@ Fit an [editing line](editing.md) to a pixel width. The visible range always con
 
 Use the face, size and layout you just drew. Pass the horizontal distance from the text origin in logical pixels, clamped to zero on the left. The result is the nearest scalar position in the full text. Clicks past the right edge select the end of the visible range. For a Shift-click keep your original anchor and move only the caret.
 
+## Recolor a sprite with a fragment shader
+
+Give a moth a second wing pattern. The callback leaves transparent pixels
+and the dark body alone. It paints a stripe across both wings, then copies
+each pixel’s original alpha into the result. Change `stripe` to try your
+own colors.
+
+```rustv playground
+use lantern;
+
+fn main() -> result<unit> {
+    let moth = lantern.pixel_art([
+        "..0...0..",
+        "11.0.0.11",
+        "121101121",
+        "111101111",
+        ".1100011.",
+        ".2100012.",
+        "..1.0.1.."
+    ], [0x332552, 0xfcaf60, 0xffedaf])?;
+    let stripe = 0xff85ad;
+    let dusk = lantern.shade(moth, |x, y, rgba| {
+        if (rgba & 255) == 0 || (rgba >> 8) == 0x332552 { return rgba; }
+        let rgb = if y == 3 || x == 1 || x == 7 { stripe } else { 0x9c79ec };
+        return (rgb << 8) | (rgba & 255);
+    })?;
+    let page = lantern.frame(168, 80)?;
+    lantern.clear(page, 0x19233f);
+    lantern.stamp(page, lantern.sprite(moth), 12.0, 15.0, 7)?;
+    lantern.stamp(page, lantern.sprite(dusk), 93.0, 15.0, 7)?;
+    return ok(());
+}
+```
+
+### `lantern.shade`
+
+Create a new image by calling `fragment(x, y, rgba)` once per pixel, left
+to right across each row from the top. Read neighboring pixels from the
+unchanged source with `image_pixel`. Return a color in `0xRRGGBBAA` form.
+A larger value stops the operation and returns an error. Each side must
+be 1 to 512 pixels. This CPU shader runs RustV code, so prepare variants
+once and reuse the sprites when drawing a game.
+
 ## Turn a pixel grid into a sprite
 
 Write a star as rows of palette indices. A dot marks a transparent pixel.

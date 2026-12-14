@@ -18,6 +18,15 @@ fn invalid(int x, int y) -> int {
     return if x == 1 { 0x100000000 } else { 0x01ffccff };
 }
 
+fn recolor(int x, int y, int rgba) -> int {
+    print(f"shade {x} {y}");
+    return (rgba & 0xffff00ff) | ((x + 3 * y) << 8);
+}
+
+fn transform(image source, fn(int, int, int) -> int paint) -> result<image> {
+    return lantern.shade(source, paint);
+}
+
 fn main() -> result<unit> {
     let err(a) = lantern.pattern(0, 10, sample) else { return err("accepted 0"); };
     let err(b) = lantern.pattern(1, 513, sample) else { return err("accepted 513"); };
@@ -30,5 +39,25 @@ fn main() -> result<unit> {
     }
     let err(message) = lantern.pattern(4, 2, invalid) else { return err("wrapped color"); };
     if message != "pattern expects colors in 0xRRGGBBAA form" { return err(message); }
+    let changed = transform(picture, recolor)?;
+    if image_bytes(changed) != hex"202000004020010160200202204003014040040260400503" {
+        return err("fragment order or alpha");
+    }
+    // Read a neighbor from the original image while transforming it.
+    let mirrored = lantern.shade(changed, |x, y, rgba| {
+        if x == 1 { return rgba; }
+        return image_pixel(changed, 2 - x, y);
+    })?;
+    if image_bytes(mirrored) != hex"602002024020010120200000604005034040040220400301" ||
+       image_pixel(picture, 2, 1) != 0x60409903 || image_pixel(changed, 0, 0) != 0x20200000 {
+        return err("shading changed the source");
+    }
+    let err(bad) = lantern.shade(picture, |x, y, rgba| 0x100000000) else { return err("invalid fragment"); };
+    if bad != "shade expects colors in 0xRRGGBBAA form" { return err(bad); }
+    // The playground enforces its image limit in the constructor. A native
+    // image can be larger, so the shader must also check before calling us.
+    if let ok(wide) = image_from_pixels(513, 1, [0; 513]) {
+        if let ok(_) = lantern.shade(wide, recolor) { return err("oversized image"); }
+    }
     return ok(());
 }

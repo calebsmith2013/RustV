@@ -39,7 +39,7 @@ fn move_rect(Rect2 body, Vec2 velocity, f32 seconds, list<Rect2> walls, f32 boun
     }
     for wall in walls {
         if !rect_valid(wall) { return err("move_rect needs valid walls"); }
-        if let some(overlap) = rect_overlap(body, wall) {
+        if let some(_) = rect_overlap(body, wall) {
             return err("move_rect starts inside a wall");
         }
     }

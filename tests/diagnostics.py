@@ -35,6 +35,17 @@ with tempfile.TemporaryDirectory(prefix="rustv errors ") as tmp:
         (root / name).write_bytes(source.encode())
         return name
 
+    for call, message in [
+        ("shade(picture)", "lantern.shade expects an image and a fragment callback"),
+        ("shade(picture, |x, y| x + y)", "must take 3 arguments"),
+        ("pattern(4, 4)", "lantern.pattern expects width, height and a color callback"),
+        ("sketch()", "lantern.sketch expects a title, width, height and a draw callback"),
+        ("run(42)", "lantern.run expects window settings, initial state and an update callback"),
+    ]:
+        source = save("brush.rv", f"use lantern as a;\nfn paint(image picture) {{ a.{call}; }}\nfn main() {{}}")
+        report = error("check", source)
+        assert "brush.rv:2:" in report and message in report, report
+
     for statement, operator in [
         ("let n = true + false;", "+"),
         ("let mut n = true; n += false;", "+="),

@@ -650,6 +650,8 @@ const failures = [
     ['use std grid; fn main() { let b = grid.Grid(8, 8, [1; 64]); grid.routes_to(b, grid.Cell(0, 0)); }', "expected bool"],
     ['use std grid; fn main() { let b = grid.Grid(8, 8, [1; 64]); grid.routes_for(b, grid.Cell(0, 0), |x| x); }', "expected bool"],
     ['use lantern as a; use std grid; fn main() { a.routes_for(grid.Grid(1, 1, [1]), a.GridPoint(0, 0), |x, y| true); }', "must take 1 argument"],
+    ['use lantern as a; fn tint(image art) { a.shade(art, |x, y| x + y); } fn main() {}', "must take 3 arguments"],
+    ['use lantern; fn paint(image art) { lantern.shade(art); } fn main() {}', "an image and a fragment callback"],
     ['struct X(int a); fn test<T: eq>(T a) -> bool { return a == a; } fn main() { test(X(2)); }', "needs an eq or copy"],
     ['use std seq; fn main() { seq.interleave([1], ["bad"]); }', "expected int"],
     ['use std seq; fn main() { seq.windows([1; 6000], 3000); }', "execution limit"],

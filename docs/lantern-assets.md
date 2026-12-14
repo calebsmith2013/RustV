@@ -139,6 +139,10 @@ clear
 
 To save the tile as a PNG, add `use std io;` and replace the print and final return with `return io.write_bytes(lantern.texture_encode_png(tile));`. Run `rustv1 run checks.rv > checks.png` in a terminal. Keep printed text out of the image stream.
 
+To modify existing pixels, [recolor a sprite](api/lantern.md#recolor-a-sprite-with-a-fragment-shader)
+with `lantern.shade`. The callback gets the original RGBA color as a
+third argument. Copy its low byte to preserve partially transparent edges.
+
 ## Load files at startup
 
 When you need a sprite, use `let boat = lantern.decode_sprite(embed_bytes("ferry/boat.png"))?;`. The [Star Ferry lesson](index.html#play/ferry) loads the boat once and keeps it in the game state. If you want to crop, recolor or inspect its pixels first, decode an `image` as shown below.

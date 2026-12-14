@@ -31,6 +31,17 @@ links the examples to game development tasks.
   `tests/docs.py` runs the same RustV cases in the offline playground and
   `tests/installers.py` exercises the installed SDK on each host.
 
+## Image callbacks
+
+`core/lantern_pattern.rv` implements `pattern` and `shade` in RustV. Keep
+fragment callbacks in row order, read from the original image and check
+the full integer before narrowing to RGBA. `bootstrap/parser.rs` records
+the argument count and callback arity for each Lantern call that accepts
+a named function or closure. Image callbacks require the asynchronous
+runtime. Grid routing is also available to synchronous hosts.
+Run `build/rustv1 run tests/lantern_pattern.rv` and `tests/docs.py` for
+ordering, alpha, captured images and the browser comparison.
+
 ## Input
 
 `native/lantern/controls.rv` implements remapping, movement profiles and
