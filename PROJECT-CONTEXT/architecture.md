@@ -12,9 +12,18 @@
 
 ## Libraries and targets
 
-The standard module registry lives in `bootstrap/compiler.rs`. See `stdlib/modules/`, `core/`, `tools/build_std.py` and the Makefile for implementations and generated RustV modules. Check portable support in `bootstrap/targets.rs`. Preserve the pinned dependency mirror when changing Cargo dependencies.
+The [data profile](../docs/portable-sdk.md#precompile-data-libraries) uses
+`rustv_modules/portable-data` in the same locked Cargo invocation as the
+selected packages. `tools/build_portable_sdk.py` marks each target with
+`data-libs`. The portable link step in `bootstrap/compiler.rs` selects
+`cfg(rustv_data)` from that target's manifest. Keep the profile opt-in.
+Run `python3 tests/portable_data.py PATH_TO_KIT` to check the Serde types,
+SQLite features, Tokio and tracing together. Drivers supporting explicit
+Rust roots link all targets. The direct rustc fallback type checks foreign
+targets. Verify the pinned archives and offline dependency resolution with
+`python3 tests/vendor_sources.py`.
 
-The optional [data profile](../docs/portable-sdk.md#precompile-data-libraries) enables `rustv_modules/portable-data` in the same locked Cargo invocation as other portable packages. `tools/build_portable_sdk.py` marks each selected target with `data-libs`. The portable link step in `bootstrap/compiler.rs` exposes `cfg(rustv_data)` to host code from that target's manifest. Keep the default lightweight. `python3 tests/portable_data.py PATH_TO_KIT` checks the Serde types, SQLite features, Tokio and tracing together. Drivers that support explicit Rust roots link all targets. The direct rustc fallback type checks foreign targets. Verify the pinned source archive and offline resolution with `python3 tests/vendor_sources.py`.
+The standard module registry lives in `bootstrap/compiler.rs`. See `stdlib/modules/`, `core/`, `tools/build_std.py` and the Makefile for implementations and generated RustV modules. Check portable support in `bootstrap/targets.rs`. Preserve the pinned dependency mirror when changing Cargo dependencies.
 
 The browser compiler uses the shared frontend compiled to WebAssembly. The interpreter in `playground/` executes the resulting tokens. A native type check alone cannot verify browser execution. `tools/build_docs.py` assembles `build/site/` and the offline ZIP from the manual, examples, frontend and runtime.
 
