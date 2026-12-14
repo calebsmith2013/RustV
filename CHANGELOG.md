@@ -91,6 +91,7 @@
 - The playground resolves nested generic field types in the module where the record was declared. An application can use a record with the same name as a library type.
 - Portable SDK preparation can generate Lantern check metadata on stable Rust 1.94.
 - The offline source mirror check now accepts a temporary directory reached through a symbolic link, including the default macOS temporary directory.
+- The API example checker now selects the Lantern SDK when a program draws a frame, even if the call it teaches works in the core SDK.
 
 ## [0.0.2](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2) — 2026-12-13
 

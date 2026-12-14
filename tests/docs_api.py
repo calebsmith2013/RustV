@@ -76,7 +76,9 @@ def main():
     for module, guide in manual["apiGuides"].items():
         for topic in guide["topics"]:
             key = module + "/" + topic["id"]
-            engine = any(calls[name]["platform"] == "engine" for name in topic["calls"])
+            # A core example can present its result with an engine call, as
+            # lantern.shade does with lantern.frame. Check the whole program.
+            engine = any(calls[name]["platform"] == "engine" for name in topic["uses"])
             assets = topic.get("files") or files.get(topic.get("assets"), [])
             tasks.append((key, topic["source"], assets, engine))
     with ThreadPoolExecutor(max_workers=min(3, os.cpu_count() or 1)) as pool:
