@@ -64,6 +64,21 @@ or more targets, also run `python3 tests/multi_target.py KIT` and
 do not prove that an executable runs on another system. Cross-check on
 the destination platform before shipping.
 
+## Data libraries in portable releases
+
+The 0.0.4 development workflow in `.github/workflows/portable-sdk.yml`
+passes `--data-libs` alongside `--release-packages`. A host needs
+features such as timestamp serialization and a precompiled tracing
+library even when its RustV portion imports only ordinary packages.
+The release packager checks the manifest flag. Custom builders can
+still choose packages and the data profile independently.
+
+Run `python3 tests/portable_data.py KIT` to check that the driver
+exposes `rustv_data`, resolves the selected libraries and runs a typed
+in-memory SQLite round trip on the host. `tests/portable_release.py`
+includes this check after installation. The 0.0.3 release archives
+predate this change. Rebuild their packs with the profile when needed.
+
 ## Exported targets
 
 An external SDK root originally supplied RustV libraries while rustc

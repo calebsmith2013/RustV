@@ -248,9 +248,13 @@ archives.
 
 ### Precompile data libraries
 
-For Rust code that stores and reloads records, add `--data-libs` while
-preparing the kit. The builder resolves features once with all selected
-packages. This option works with one or more targets.
+The 0.0.4 development release workflow includes `--data-libs` on all
+six native hosts. The published 0.0.3 archives do not include this
+profile. Check for a `data-libs` line in the target's `sdk.version`.
+For a custom kit, add `--data-libs` while preparing it. The builder
+resolves features once with all selected packages. This option works
+with one or more targets. Custom builds can still select
+`--release-packages` independently.
 
 ```sh
 python3 tools/build_portable_sdk.py --data-libs --output build/data

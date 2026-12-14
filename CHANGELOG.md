@@ -4,6 +4,7 @@
 
 ### Added
 
+- Portable release builds include [precompiled data libraries](docs/portable-sdk.md#precompile-data-libraries) for Rust hosts. Use `--sdk-crate` to select timestamp and identifier serialization, time zones, SQLite, Tokio or tracing without rebuilding dependencies. The installed SDK check now runs a typed SQLite round trip.
 - Load typed levels and records with [json.decode and json.from_value](docs/api/json.md#decode-a-known-shape) in the playground and compiled Lantern games. Keep 64-bit IDs, ordered maps, sets, nested records and missing optional fields when sharing data with desktop programs. Compressed file snapshots still need the full native SDK.
 - [Upgrade a versioned save](docs/api/storage.md#upgrade-a-save) with `storage.load_versioned` and `storage.save_versioned`. A damaged slot or newer version stops an older game from overwriting progress.
 - Use [bounded deques](docs/api/collections.md#keep-a-short-history), [stable partitions, reverse search and uneven zips](docs/api/seq.md#split-a-team-and-pair-the-players) to keep move histories and build teams. [Wrap dialogue, remove indentation and stream nonblank lines](docs/api/text.md#lay-out-a-dialogue-box) in native and browser programs.
