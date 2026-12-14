@@ -2,7 +2,7 @@
 members = [
     "modules", "audio", "parquet", "packages/gitbox_storage",
     "packages/sqlite_store",
-    "packages/sqlite", "packages/local_http", "packages/host_metrics",
+    "packages/sqlite", "packages/local_http", "packages/host_metrics", "packages/gzip",
 ]
 resolver = "2"
 

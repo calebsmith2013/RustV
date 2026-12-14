@@ -118,6 +118,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`csv` · Read, write and index CSV records](api/csv.md)
 - [`editing` · Edit a line of text](api/editing.md)
 - [`encoding` · Convert text, bytes and digests](api/encoding.md)
+- [`gzip` · Compress and expand gzip data](api/gzip.md)
 - [`hash` · Compute BLAKE3 hashes and file checksums](api/hash.md)
 - [`ids` · Work with sortable and short identifiers](api/ids.md)
 - [`json` · Parse, query and serialize JSON](api/json.md)

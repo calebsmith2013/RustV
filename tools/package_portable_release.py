@@ -35,7 +35,7 @@ def inspect_kit(kit, target):
     expected = {"librustv_lantern.rlib", "librustv_visual_check.rmeta", "librustv_std.rlib",
                 "librustv_modules.rlib", "packages/libsqlite.rlib", "packages/libsqlite_store.rlib",
                 "packages/liblocal_http.rlib",
-                "packages/libhost_metrics.rlib"}
+                "packages/libhost_metrics.rlib", "packages/libgzip.rlib"}
     for line in fields[fields.index("portable") + 1:]:
         digest, name = line.split("  ", 1)
         if name not in expected or sha256(kit / name) != digest:
