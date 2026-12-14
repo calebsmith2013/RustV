@@ -1497,6 +1497,7 @@ mod scanner {
         let shape = block_on(rv_signature_layout(RvList::new(header.to_vec())));
         super::signatures::Layout {
             count: shape.p_count as usize,
+            names: Arc::unwrap_or_clone(shape.p_names.0),
             slots: shape.p_slots.0.iter()
                 .map(|slot| super::signatures::CallbackSlot {
                     position: slot.p_position as usize,

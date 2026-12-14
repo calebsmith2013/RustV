@@ -190,10 +190,12 @@ fn type_arguments_start(doc: &Document, close: usize) -> Option<usize> {
     None
 }
 
-fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> String {
+// Locate the callee, positional index and first token of the current
+// argument. Signature help and parameter navigation share the same walk.
+fn call_site(doc: &Document, end: usize) -> Option<(usize, usize, usize)> {
     let mut depth = 0usize;
     let mut arg = 0;
-    let end = doc.starts.partition_point(|&o| o < offset);
+    let mut first = None;
     let mut i = end;
     while i > 0 {
         i -= 1;
@@ -207,29 +209,62 @@ fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Str
             }
             "]" | "}" | ")" => depth += 1,
             "[" | "{" | "(" if depth != 0 => depth -= 1,
-            "," if depth == 0 => arg += 1,
-            ";" | "{" if depth == 0 => break,
+            "," if depth == 0 => {
+                first.get_or_insert(i + 1);
+                arg += 1;
+            }
+            ";" | "{" | "[" if depth == 0 => break,
             "(" if depth == 0 && i > 0 => {
                 let start = type_arguments_start(doc, i - 1).unwrap_or(i);
-                let Some(key) = index.resolve(doc, start - 1) else {
-                    break;
-                };
-                let (label, params, docs) = if let Some((_, d)) = index.find(&key) {
-                    (&d.detail, &d.params, &d.docs)
-                } else if let Key::Api(name) = key {
-                    let Some(item) = api.get(&name) else { break };
-                    (&item.signature, &item.params, &item.summary)
-                } else {
-                    break;
-                };
-                let items = array(params.iter().map(|p| format!("{{\"label\":{}}}", quote(p))));
-                let active = arg.min(params.len().saturating_sub(1));
-                return format!("{{\"activeSignature\":0,\"activeParameter\":{active},\"signatures\":[{{\"label\":{},\"documentation\":{},\"parameters\":{items}}}]}}",quote(label),quote(docs));
+                return Some((start.checked_sub(1)?, arg, first.unwrap_or(i + 1)));
             }
             _ => (),
         }
     }
-    "null".into()
+    None
+}
+
+fn label_at(doc: &Document, i: usize) -> bool {
+    i > 0 && matches!(doc.word(i - 1), "(" | ",")
+        && doc.word(i + 1) == ":" && doc.word(i + 2) != ":"
+}
+
+fn reference_key(index: &Index, doc: &Document, i: usize) -> Option<Key> {
+    if label_at(doc, i) {
+        if let Some((callee, _, _)) = call_site(doc, i) {
+            let key = index.resolve(doc, callee)?;
+            let (source, owner) = index.find(&key)?;
+            if owner.kind != 12 { return None; }
+            let body = (owner.index + 1..source.names.len())
+                .find(|&j| source.word(j) == "{")?;
+            return source.definitions.iter()
+                .find(|d| d.index > owner.index && d.index < body && d.name == doc.word(i))
+                .map(|d| d.key.clone());
+        }
+    }
+    index.resolve(doc, i)
+}
+
+fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> String {
+    let end = doc.starts.partition_point(|&o| o < offset);
+    let Some((callee, arg, first)) = call_site(doc, end) else { return "null".into() };
+    let Some(key) = index.resolve(doc, callee) else { return "null".into() };
+    let (label, params, docs) = if let Some((_, d)) = index.find(&key) {
+        (&d.detail, &d.params, &d.docs)
+    } else if let Key::Api(name) = key {
+        let Some(item) = api.get(&name) else { return "null".into() };
+        (&item.signature, &item.params, &item.summary)
+    } else {
+        return "null".into();
+    };
+    let arg = if label_at(doc, first) {
+        params.iter().position(|p| p.split_whitespace().last() == Some(doc.word(first))).unwrap_or(arg)
+    } else {
+        arg
+    };
+    let items = array(params.iter().map(|p| format!("{{\"label\":{}}}", quote(p))));
+    let active = arg.min(params.len().saturating_sub(1));
+    format!("{{\"activeSignature\":0,\"activeParameter\":{active},\"signatures\":[{{\"label\":{},\"documentation\":{},\"parameters\":{items}}}]}}",quote(label),quote(docs))
 }
 
 fn reference_matches(index: &Index, doc: &Document, key: &Key, declare: bool) -> Vec<String> {
@@ -238,7 +273,7 @@ fn reference_matches(index: &Index, doc: &Document, key: &Key, declare: bool) ->
         Key::Item(_, name) => Some(name.as_str()),
         Key::Api(name) => name.rsplit('.').next(),
         Key::Binding(uri, i) if uri == &doc.uri => Some(doc.word(*i)),
-        Key::Binding(..) => return found,
+        Key::Binding(..) => index.find(key).map(|(_, d)| d.name.as_str()),
         Key::Module(_) => None,
     };
     for i in 0..doc.names.len() {
@@ -248,7 +283,7 @@ fn reference_matches(index: &Index, doc: &Document, key: &Key, declare: bool) ->
         if !declare && doc.definitions.iter().any(|d| d.index == i) {
             continue;
         }
-        if index.resolve(doc, i).as_ref() == Some(key) {
+        if reference_key(index, doc, i).as_ref() == Some(key) {
             found.push(doc.location(i));
         }
     }
@@ -375,7 +410,7 @@ pub(super) fn request(
     let Some(i) = doc.token(offset) else {
         return Ok("null".into());
     };
-    let Some(key) = index.resolve(doc, i) else {
+    let Some(key) = reference_key(index, doc, i) else {
         return Ok("null".into());
     };
     let definition = index.find(&key);

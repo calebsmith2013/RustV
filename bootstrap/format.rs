@@ -239,7 +239,7 @@ pub(super) fn format(source: &str) -> Result<String> {
             );
         let close_pipe = parameters && word == "|";
         let open_pipe =
-            !parameters && word == "|" && matches!(prev, "(" | "=" | "," | "return" | "[");
+            !parameters && word == "|" && matches!(prev, "(" | "=" | "," | ":" | "return" | "[");
         if close_pipe || open_pipe {
             parameters = open_pipe;
         }

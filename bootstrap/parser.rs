@@ -215,6 +215,8 @@ pub(super) struct Tokens {
     pos: usize,
     #[cfg(browser_frontend)]
     literals: Vec<usize>,
+    #[cfg(browser_frontend)]
+    labels: Vec<(usize, usize)>,
 }
 
 impl From<Vec<String>> for Tokens {
@@ -224,6 +226,8 @@ impl From<Vec<String>> for Tokens {
             pos: 0,
             #[cfg(browser_frontend)]
             literals: Vec::new(),
+            #[cfg(browser_frontend)]
+            labels: Vec::new(),
         }
     }
 }
@@ -236,6 +240,9 @@ impl Tokens {
         let mut words = std::sync::Arc::unwrap_or_clone(self.all);
         for pos in self.literals {
             words[pos].insert(0, '@');
+        }
+        for (pos, parameter) in self.labels {
+            words[pos] = format!("@arg{parameter}");
         }
         words
     }
@@ -272,6 +279,10 @@ pub(super) struct Parser {
 #[path = "collection_literals.rs"]
 mod collection_literals;
 use collection_literals::Collection;
+
+#[path = "named_arguments.rs"]
+mod named_arguments;
+use named_arguments::{Arguments, Order};
 
 #[path = "mutations.rs"]
 mod mutations;
@@ -891,8 +902,7 @@ impl Parser {
             target.push_str(&suffix);
             path.push_str(&suffix);
             if self.at("(") {
-                let args = self.call_arguments(&target, scope)?;
-                return Ok(format!("{path}({})", args.join(",")));
+                return Ok(self.call_arguments(&target, scope)?.render(&path));
             }
             if !self.at(":") {
                 self.declarations.value(pos, &target, Fields::Unit, false);
@@ -926,7 +936,7 @@ impl Parser {
     }
 
     fn call(&mut self, target: &str, scope: &Scope) -> Result<String> {
-        Ok(format!("{target}({})", self.call_arguments(target, scope)?.join(",")))
+        Ok(self.call_arguments(target, scope)?.render(target))
     }
 
     // Each slot specifies whether the callee may advance captured state.
@@ -1015,7 +1025,7 @@ impl Parser {
         Ok(format!("{prefix}|{}|{annotation} {body}", params.join(",")))
     }
 
-    fn call_arguments(&mut self, target: &str, scope: &Scope) -> Result<Vec<String>> {
+    fn call_arguments(&mut self, target: &str, scope: &Scope) -> Result<Arguments> {
         let pos = self.words.pos - 1;
         let game = matches!(target, "lantern::rv_run" | "lantern::rv_sketch");
         self.game_loop |= game;
@@ -1058,8 +1068,10 @@ impl Parser {
         };
         self.expect("(")?;
         let mut args = Vec::new();
+        let mut order = Order::default();
         while !self.at(")") {
-            let declared = self.declarations.callback_slot(target, args.len());
+            let position = order.parameter(self, target, args.len())?;
+            let declared = self.declarations.callback_slot(target, position);
             // Lantern waits for one update to finish before it starts the
             // next. The draw/update callback can borrow mutable game locals.
             let writable = game || declared.is_some_and(|slot| slot.writable);
@@ -1075,7 +1087,13 @@ impl Parser {
                     return Err("spawned tasks need a named function instead of a borrowed callback".into());
                 }
                 let inline = standard.is_some() || lantern.is_some() || declared.is_some();
+                let start = self.words.pos;
                 let callback = self.callback_argument(scope, arity, inline, writable)?;
+                if declared.is_some() {
+                    if let Some(trace) = &mut self.trace {
+                        trace.record(start..self.words.pos, &callback);
+                    }
+                }
                 if declared.is_some() && !self.at(")") && !self.at(",") {
                     return Err("pass a function by name or use an inline callback".into());
                 }
@@ -1128,7 +1146,7 @@ impl Parser {
             }
         }
         self.declarations.value(pos, target, Fields::Positional(args.len()), false);
-        Ok(args)
+        order.finish(self, pos + 2, target, args)
     }
 
     // Evaluate subscript expressions in source order before the RHS. The
@@ -1360,7 +1378,7 @@ impl Parser {
             return self.native_table(kind);
         }
         let start = self.words.pos + 1;
-        let args = self.call_arguments(&target, scope)?;
+        let Arguments { setup, values: args } = self.call_arguments(&target, scope)?;
         // A record can share a helper's name. Its constructor must take
         // precedence for a variable or field just as it does for a literal.
         if let Some(fields) = self.declarations.constructor_fields(&target) {
@@ -1419,7 +1437,7 @@ impl Parser {
             &target
         };
         let call = self.test_call(pos, target, format!("{target}{types}({args})"));
-        Ok(if self.synchronous || target.starts_with("::") {
+        let call = if self.synchronous || target.starts_with("::") {
             call
         } else if operations::value_call(target) && !self.declarations.is_function(target) {
             // Await the value directly. Keep indirection for possible
@@ -1427,7 +1445,8 @@ impl Parser {
             format!("{call}.await")
         } else {
             format!("Box::pin({call}).await")
-        })
+        };
+        Ok(named_arguments::with_setup(setup, call))
     }
 
     fn expression(&mut self, scope: &Scope, minimum: u8) -> Result<String> {

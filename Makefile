@@ -3,7 +3,7 @@ COMPILER_SOURCES += bootstrap/declarations.rs bootstrap/literals.rs bootstrap/in
 COMPILER_SOURCES += core/lantern_collision.rv core/lantern_rect.rv core/lantern_grid.rv core/lantern_mesh.rv core/lantern_movement.rv core/tween.rv
 COMPILER_SOURCES += core/lantern_camera.rv
 COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs bootstrap/lockfile.rs bootstrap/format.rs
-COMPILER_SOURCES += bootstrap/testing.rs bootstrap/test_assertions.rs
+COMPILER_SOURCES += bootstrap/testing.rs bootstrap/test_assertions.rs bootstrap/named_arguments.rs
 COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests.rs web/preview.html $(wildcard bootstrap/starter_tests/*.rv)
 COMPILER_SOURCES += bootstrap/modules.rs
@@ -239,6 +239,7 @@ check-docs: docs compiler
 	node tests/collection_literals.cjs
 	node tests/type_aliases.cjs
 	node tests/type_arguments.cjs
+	node tests/named_arguments.cjs
 	node tests/playground_tests.cjs
 	node tests/lantern_starters.cjs
 	node tests/editor_games.cjs
@@ -312,6 +313,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/tuples.py
 	python3 tests/type_aliases.py
 	python3 tests/type_arguments.py
+	python3 tests/named_arguments.py
 	python3 tests/signatures.py
 	python3 tests/value_calls.py
 	python3 tests/declarations.py

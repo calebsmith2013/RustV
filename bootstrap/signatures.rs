@@ -11,6 +11,7 @@ pub(super) struct CallbackSlot {
 
 pub(super) struct Layout {
     pub(super) count: usize,
+    pub(super) names: Vec<String>,
     pub(super) slots: Vec<CallbackSlot>,
 }
 
@@ -45,7 +46,7 @@ pub(super) fn record_names(record: &[String]) -> Vec<String> {
         .into_iter().map(|index| format!("p_{}", record[index])).collect()
 }
 
-pub(super) fn discover(words: &[String], mut register: impl FnMut(String, Vec<CallbackSlot>)) {
+pub(super) fn discover(words: &[String], mut register: impl FnMut(String, Layout)) {
     let mut input = words;
     while let [keyword, name, open, tail @ ..] = input {
         if keyword != "fn" || !matches!(open.as_str(), "(" | "<") {
@@ -67,18 +68,21 @@ pub(super) fn discover(words: &[String], mut register: impl FnMut(String, Vec<Ca
         } else {
             header
         };
-        // The full parser checks the parameter count later. Ordinary
-        // functions only need to shadow any same-named runtime callback.
-        if !header.iter().any(|word| word == "fn") {
-            register(format!("rv_{name}"), Vec::new());
-            continue;
-        }
         #[cfg(rv_scanner)]
-        let shape = super::scanner::signature_layout(header);
+        let mut shape = super::scanner::signature_layout(header);
         #[cfg(not(rv_scanner))]
-        let shape = layout(header);
+        let mut shape = layout(header);
         debug_assert!(shape.slots.iter().all(|slot| slot.position < shape.count));
-        register(format!("rv_{name}"), shape.slots);
+        for parameter in &mut shape.names {
+            // A parameter shadowing an item in its module was qualified
+            // together with its local uses. Callers use its original name.
+            if parameter.starts_with("__rv_local_") {
+                if let Some((_, local)) = super::modules::display(parameter.clone()).split_once('.') {
+                    *parameter = local.to_owned();
+                }
+            }
+        }
+        register(format!("rv_{name}"), shape);
     }
 }
 
@@ -86,6 +90,7 @@ pub(super) fn discover(words: &[String], mut register: impl FnMut(String, Vec<Ca
 fn layout(header: &[String]) -> Layout {
     let mut result = Layout {
         count: 0,
+        names: Vec::new(),
         slots: Vec::new(),
     };
     let mut words = header.iter().map(String::as_str).peekable();
@@ -93,6 +98,9 @@ fn layout(header: &[String]) -> Layout {
     let mut callback = None;
     let mut first = true;
     while let Some(word) = words.next() {
+        if nested == 0 && callback.is_none() && !first && matches!(word, "," | ")") {
+            result.names.push(header[header.len() - words.len() - 2].clone());
+        }
         match word {
             "<" => nested += 1,
             "(" if nested != 0 => nested += 1,

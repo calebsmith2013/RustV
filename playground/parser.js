@@ -715,8 +715,18 @@ class Parser {
                 if (!node && this.peek() === "{") named = this.named(false);
             }
             if (named || this.eat("(")) {
-                const args = named ? [] : this.items(")", () => this.expr());
-                node = {kind: "call", at, name, typeArgs, args, named};
+                let order, index = 0;
+                const args = named ? [] : this.items(")", () => {
+                    // The RustV frontend already checked the parameter names.
+                    if (this.peek()?.startsWith("@arg")) {
+                        order ||= [];
+                        order[index] = Number(this.take().slice(4));
+                        this.take(":");
+                    }
+                    index++;
+                    return this.expr();
+                });
+                node = {kind: "call", at, name, typeArgs, args, named, order};
             } else if (!node) node = this.reference(name, at);
         }
         if (statement && (word === "if" || word === "match" || node.kind === "loop") && this.peek() === "[" && this.peek(1) === "for") return node;

@@ -769,7 +769,8 @@ class Runtime {
                     }
                 }
                 const params = fn?.params;
-                const args = node.args.map((arg, i) => {
+                const values = node.args.map((arg, index) => {
+                    const i = node.order?.[index] ?? index;
                     const type = params?.[i]?.type;
                     if (type?.name !== "fn") {
                         const field = fields?.[i]?.type;
@@ -790,6 +791,10 @@ class Runtime {
                         finally { this.program = library; }
                     };
                 });
+                // All effects occur in source order. Only the evaluated
+                // values move to the function's parameter positions.
+                const args = node.order ? new Array(values.length) : values;
+                if (node.order) values.forEach((value, i) => { args[node.order[i] ?? i] = value; });
                 const result = this.invoke(node.name, args, at, named, specialized?.output || expected,
                     specialized || (bindings && {bindings}));
                 if (specialized) typeCheck(this, result, specialized.output, at);

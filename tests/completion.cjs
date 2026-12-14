@@ -36,6 +36,11 @@ assert.equal(lookup("type A = B; type B = A; fn f(A x) { x.▏").matches, undefi
 const unpack = aliasTypes + "fn visit(fn((int, Meter)) -> int read, int scale) {} fn use_rows(list<Info> rows) { ";
 assert.equal(lookup(unpack + "visit(|(_, m)| m.t▏").matches[0].name, "m.ticks");
 assert.equal(lookup(unpack + "visit(|(_, m)| { m.ticks }, ▏").call.arg, 1);
+assert.equal(lookup(unpack + "visit(scale: ▏").call.arg, 1);
+assert.equal(lookup(unpack + "visit(scale: 2, read: ▏").call.arg, 0);
+assert.equal(lookup(unpack + "visit(scale: 2, read: |(_, m)| m.t▏").matches[0].name, "m.ticks");
+const named = "struct Meter(int ticks); fn choose<T>(T pick, bool test) -> T { pick } fn main() { ";
+assert.equal(lookup(named + "let m = choose(test: true, pick: Meter(1)); m.t▏").matches[0].name, "m.ticks");
 assert.equal(lookup(unpack + "visit(|(_, m)| m.ticks, m.t▏").matches, undefined);
 assert.equal(lookup(unpack + "seq.map(rows, |(_, m)| { m.t▏").matches[0].name, "m.ticks");
 assert.equal(lookup(unpack + "seq.fold(rows, 0, |total, (_, m)| total + m.t▏").matches[0].name, "m.ticks");

@@ -376,7 +376,7 @@ pub(super) fn bind(files: &mut [Source]) -> Checked<()> {
                         push(name.to_owned(), i);
                         push(":".into(), i);
                     }
-                    let label = named && at(i + 1) == ":" && at(i + 2) != ":";
+                    let label = (named || matches!(prev, "(" | ",")) && at(i + 1) == ":" && at(i + 2) != ":";
                     let external = at(i + 1) == "." && h.external.contains(name);
                     if !label && !external {
                         push(symbol(&h.namespace, name), i);

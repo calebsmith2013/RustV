@@ -84,11 +84,17 @@ const rustvCalls = (() => {
         return local;
     }
 
+    function argument(entry, text, index) {
+        const label = entry.body && /^\s*([a-zA-Z_]\w*)\s*:(?!:)/.exec(text);
+        const position = label ? entry.args.indexOf(label[1]) : -1;
+        return position < 0 ? {index, skip: 0} : {index: position, skip: label[0].length};
+    }
+
     // Count commas only at this call's depth. Skip inline callback
     // parameters, callback result types, nested records, collection literals and other calls.
     function enclosing(before, entries, imports, local) {
         const stack = [];
-        const pattern = /(?<=[(,])\s*\|[\w.,\s:()[\]{}]+\||::\s*<[\w.,()\s<>]*?>(?=\s*(?:\(|::))|->\s*[\w.]+\s*<[\w.,()\s<>]*>|(?:list|map|set)\s*<[\w.,()\s<>]+>(?=\s*[\[(])|[()[\]{},]/g;
+        const pattern = /(?<=[(,:])\s*\|[\w.,\s:()[\]{}]+\||::\s*<[\w.,()\s<>]*?>(?=\s*(?:\(|::))|->\s*[\w.]+\s*<[\w.,()\s<>]*>|(?:list|map|set)\s*<[\w.,()\s<>]+>(?=\s*[\[(])|[()[\]{},]/g;
         for (const token of before.matchAll(pattern)) {
             const value = token[0];
             if ("([{".includes(value)) stack.push({value, start: token.index, arg: 0, last: token.index});
@@ -105,8 +111,11 @@ const rustvCalls = (() => {
         if (!name || /\b(?:fn|struct)\s+\w+$/.test(head)) return;
         const key = name[1] ? (imports.get(name[1]) || name[1]) + "." + name[2] : name[2];
         const entry = local.has(key) ? local.get(key) : entries.get(key);
-        if (entry && !entry.constant && !entry.alias) return {entry, arg: frame.arg, last: frame.last, start: frame.start,
-            name: name[1] ? name[1] + "." + name[2] : name[2]};
+        if (entry && !entry.constant && !entry.alias) {
+            const {index, skip} = argument(entry, before.slice(frame.last + 1), frame.arg);
+            return {entry, arg: index, last: frame.last + skip, start: frame.start,
+                name: name[1] ? name[1] + "." + name[2] : name[2]};
+        }
     }
 
     // Types and simple calls may both have nested, comma-separated arguments.
@@ -216,7 +225,8 @@ const rustvCalls = (() => {
                 }
             }
             splitItems(inputs).forEach((expr, i) => {
-                if (expr && entry.types[i]) infer(entry.types[i], guess(expr, depth + 1));
+                const {index, skip} = argument(entry, expr, i);
+                if (expr && entry.types[index]) infer(entry.types[index], guess(expr.slice(skip), depth + 1));
             });
             if (explicit) splitItems(explicit).forEach((type, i) => {
                 const name = generic[i];
@@ -412,7 +422,7 @@ const rustvCalls = (() => {
             }
         }
         function callback(head, block) {
-            const pattern = /(?:^|[(,])\s*\|([\w.,\s:()[\]{}]+)\|\s*(?:->\s*[\w.,()<>\s]+)?/g;
+            const pattern = /(?:^|[(,:])\s*\|([\w.,\s:()[\]{}]+)\|\s*(?:->\s*[\w.,()<>\s]+)?/g;
             for (const match of head.matchAll(pattern)) {
                 const after = head.slice(match.index + match[0].length);
                 if (block && after.trim()) continue;

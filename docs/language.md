@@ -79,6 +79,33 @@ annotation. Comparing two option variables requires equality on `T`.
 [Try checking a seat](#check-for-an-empty-seat) with a record that has
 no `eq` declaration.
 
+### Named arguments
+
+For a function declared in RustV source, write `parameter: expression`
+to supply a value by name. Positional arguments come first. Named
+arguments may follow in any order. Supply each parameter exactly once.
+
+```rustv
+fn within(int value, int lower, int upper) -> bool {
+    lower <= value && value <= upper
+}
+
+fn main() {
+    let accepted = within(17, upper: 20, lower: 10);
+    print(f"{accepted}");
+}
+```
+
+RustV evaluates the arguments once, from left to right as written.
+In `within(read(), upper: high()?, lower: low()?)`, `high` runs before
+`low`. A failed `?` skips the remaining arguments and the call.
+
+Local module functions, generic calls and parameters taking callbacks
+support labels. Renaming a public parameter affects callers that use
+its label. Positional calls keep working. Use positional arguments for
+SDK operations and calls through callback parameters. Use
+[record syntax](#enums-and-named-construction) for named fields.
+
 ### Build a label from text
 
 [Build a station sign in the playground](index.html#play/sign). Use `+` to join two `text` values. Use `+=` to append to a mutable local, a record field or a list element. Convert numbers explicitly so you can choose how to display them.

@@ -25,6 +25,42 @@ pub(super) struct Trace {
 }
 
 impl Trace {
+    // A reordered call generates two pieces in different orders. Match
+    // the initializers in source order and the actual call in parameter
+    // order. Both a temporary and its use refer to the value the caller
+    // wrote. Keep callback body spans with the inline callback.
+    pub(super) fn named_arguments(
+        &mut self, tokens: Range<usize>, order: &[usize], setup: &str, values: &[String],
+    ) {
+        let first = self.pending.partition_point(|part|
+            part.spans.last().unwrap().tokens.start < tokens.start);
+        if self.pending.len() - first != order.len() {
+            return; // Fall back to the enclosing call if an argument was rewritten.
+        }
+        let mut initializers = Trace::default();
+        let mut arguments = Trace::default();
+        let mut sorted: Vec<_> = (0..values.len()).map(|_| None).collect();
+        for (&position, part) in order.iter().zip(self.pending.drain(first..)) {
+            let rendered = &values[position];
+            let value = if *rendered == part.rendered {
+                part
+            } else {
+                let tokens = part.spans.last().unwrap().tokens.clone();
+                initializers.pending.push(part);
+                Fragment {
+                    rendered: rendered.clone(),
+                    spans: vec![Span { generated: 0..rendered.len(), tokens }],
+                }
+            };
+            sorted[position] = Some(value);
+        }
+        initializers.record(tokens.clone(), setup);
+        arguments.pending.extend(sorted.into_iter().flatten());
+        arguments.record(tokens, &values.join(","));
+        self.pending.extend(initializers.pending);
+        self.pending.extend(arguments.pending);
+    }
+
     // A direct read replaces a simple argument's Clone::clone(&place)
     // with &place. Keep its source span so the enclosing call can locate
     // each argument separately, even when both refer to the same field.

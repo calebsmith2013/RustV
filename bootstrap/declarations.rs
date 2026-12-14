@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Check references to RustV declarations after parsing all source files.
 //! Keep checks for imported types and built-ins in their respective backends.
-use super::signatures::CallbackSlot;
+use super::signatures::{CallbackSlot, Layout};
 use super::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -47,7 +47,7 @@ pub(super) struct Declarations {
     arities: HashMap<String, usize>,
     // Include functions without callbacks. A user function can shadow a
     // runtime helper and recurse even when its definition follows the call.
-    signatures: HashMap<String, Vec<CallbackSlot>>,
+    signatures: HashMap<String, Layout>,
     // Field declaration order matters for positional calls. The normal
     // record parser still checks every type, name and duplicate.
     constructors: BTreeMap<String, Vec<String>>,
@@ -136,8 +136,8 @@ impl Declarations {
     // for the position, arity and capture permissions of each callback.
     // The regular parser checks types and reports malformed signatures.
     pub(super) fn discover_calls(&mut self, words: &[String]) {
-        super::signatures::discover(words, |name, slots| {
-            self.signatures.insert(name, slots);
+        super::signatures::discover(words, |name, signature| {
+            self.signatures.insert(name, signature);
         });
         for statement in words.split_inclusive(|token| token == ";") {
             self.aliases.discover(statement);
@@ -167,7 +167,11 @@ impl Declarations {
     }
 
     pub(super) fn callback_slot(&self, target: &str, position: usize) -> Option<CallbackSlot> {
-        self.signatures.get(target)?.iter().find(|slot| slot.position == position).copied()
+        self.signatures.get(target)?.slots.iter().find(|slot| slot.position == position).copied()
+    }
+
+    pub(super) fn parameter_names(&self, target: &str) -> Option<&[String]> {
+        self.signatures.get(target).map(|shape| shape.names.as_slice())
     }
 
     fn declare(&mut self, name: &str, decl: Declaration) -> Result<()> {

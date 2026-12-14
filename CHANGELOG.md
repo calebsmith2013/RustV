@@ -4,6 +4,7 @@
 
 ### Added
 
+- [Name arguments](docs/language.md#named-arguments) at calls to RustV functions. Pass labels in any order after positional values, with signature help, navigation to parameters and diagnostics for duplicate or missing arguments.
 - [Trace a later loop iteration](docs/playground.md#trace-a-program) by choosing a source line and visit number. Step out of a call to inspect the next recorded step in its caller.
 - Build [maps and sets](docs/language.md#map-and-set-literals) with `map[key => value]`, `set[item]`, spreads and comprehensions. Add types directly to list, set and map literals. Signature help accounts for nested type arguments, and playground field suggestions follow collection elements.
 - Distinguish NaN from either infinity with [`math.is_nan` and `math.is_infinite`](docs/api/math.md#classify-floating-point-values) and their `f64` variants. The Rust importer translates the matching methods. Generated embedded helpers avoid self-comparisons that trigger Clippy.

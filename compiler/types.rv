@@ -351,13 +351,14 @@ fn parse_signature(list<text> tokens, int start, list<text> standard, list<text>
 }
 
 // Calls may precede declarations or live in another source file. Discover
-// the callback slots, arities and capture permissions before resolving imports or values.
+// parameter names, callback slots, arities and capture permissions before resolving values.
 // The full signature parser owns all diagnostics, including missing tokens.
 struct CallbackSlot(int position, int arity, bool writable);
-struct SignatureLayout(int count, list<CallbackSlot> slots);
+struct SignatureLayout(int count, list<text> names, list<CallbackSlot> slots);
 
 fn signature_layout(list<text> tokens) -> SignatureLayout {
     let mut slots = list<CallbackSlot>();
+    let mut names = list<text>();
     let mut count = 0;
     let mut inputs = 0;
     let mut nested = 0;
@@ -375,6 +376,11 @@ fn signature_layout(list<text> tokens) -> SignatureLayout {
             nested += 1;
             if nested > 1 || !first { continue; }
         } else if nested != 0 { continue; }
+        if !inside && !first && (t == ")" || t == ",") {
+            // Each complete parameter ends with its name, even when its
+            // callback signature or tuple type contains commas of its own.
+            push(names, tokens[pos - 2]);
+        }
         if t == ")" {
             if !inside { break; }
             push(slots, CallbackSlot(count - 1, inputs, writable));
@@ -400,5 +406,5 @@ fn signature_layout(list<text> tokens) -> SignatureLayout {
             }
         }
     }
-    return SignatureLayout(count, slots);
+    return SignatureLayout(count, names, slots);
 }

@@ -253,6 +253,24 @@ fn main() {
         for arg, use in [(1, "17,"), (2, "41)"), (1, "29,"), (2, "53)")]:
             sig = ask("textDocument/signatureHelp", dict(textDocument=doc, position=position(sample, use)))
             assert sig["activeParameter"] == arg and "sum3" in sig["signatures"][0]["label"], sig
+        sample = """use local sunrise as day;
+fn combine(int first, fn(int, int) -> int apply, int last) -> int { apply(first, last) }
+fn main() {
+    let last = 5;
+    let n = combine(last: day.score(n: last), apply: |a, b| a + b, first: 13);
+}"""
+        edit(19, sample)
+        assert diagnostics(19) == []
+        for arg, use in [(2, "day.score"), (1, "a + b"), (0, "13)")]:
+            sig = ask("textDocument/signatureHelp", dict(textDocument=doc, position=position(sample, use)))
+            assert sig["activeParameter"] == arg and "combine" in sig["signatures"][0]["label"], sig
+        def at_label(feature, use, **extra):
+            return ask("textDocument/" + feature, dict(textDocument=doc, position=position(sample, use), **extra))
+        assert at_label("definition", "last:")["range"]["start"] == position(sample, "last) ->")
+        assert at_label("definition", "last), apply:")["range"]["start"] == position(sample, "last =")
+        assert at_label("definition", "n: last")["uri"] == day.as_uri()
+        refs = at_label("references", "n: last", context=dict(includeDeclaration=True))
+        assert sorted(r["uri"] for r in refs) == sorted([uri, day.as_uri(), day.as_uri()]), refs
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

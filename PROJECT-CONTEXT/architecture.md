@@ -11,6 +11,10 @@
 - Ordinary source files share declarations but keep their imports local. Explicit namespaces begin with `module name;`. `bootstrap/modules.rs` binds file-local imports, checks visibility and preserves source offsets before callback discovery and constant folding. The browser interpreter receives these same tokens. Keep user-facing diagnostics and test case names readable. Exercise both paths with `python3 tests/local_modules.py build/rustv1` and `node tests/local_modules.cjs` after rebuilding the manual.
 - The compiler sorts inputs to keep module identities stable. `tools/rust-import/` also handles Cargo migration. Its existing `RustV.toml` workspace settings are described in [native projects](../docs/native-projects.md).
 
+## Named arguments
+
+The signature scan in `compiler/types.rv` and `bootstrap/signatures.rs` collects parameter names and callback positions before parsing bodies. `bootstrap/named_arguments.rs` checks the positional prefix and maps each label to its slot. Preserve source evaluation order, early exits, callback inference and source spans when reordering. A label becomes `@argN` in the browser token stream. The evaluator uses the corresponding parameter type when evaluating each argument in source order. Only functions declared in the input sources expose parameter names. Run `python3 tests/named_arguments.py` and `node tests/named_arguments.cjs`, plus the LSP and completion tests.
+
 ## Callback patterns
 
 `bootstrap/patterns.rs` parses callback parameters at the same pattern depth as loop items. A parameter must always match. Plain tuples and records lower directly to closure parameters. A capture or list view needs extraction in the body so it can borrow the argument and clone bound values. `playground/runtime.js` uses the existing `bindPattern` for each invocation. Check `tests/callback_patterns.rv` with `python3 tests/tuples.py` and `node tests/tuples.cjs`. Both cover nested destructuring and mutable captures. `tests/lsp.py` checks parameter scope and signature commas, and `tests/completion.cjs` checks field inference.
