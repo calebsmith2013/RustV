@@ -170,6 +170,20 @@ default. `--jobs` sets a common limit on concurrent links. As with
 individual builds, `--sdk-root` selects installed packs and `-O` enables
 optimization. Use trusted inputs and a private cache.
 
+For a smaller edit cycle, select a program by its exact manifest name.
+
+```sh
+rustv1 build --programs programs.toml --program plain-app --all-targets --out-dir out --cache-dir cache
+```
+
+Repeat `--program NAME` to request several programs. Omit it to build
+everything. The driver keeps manifest order, rejects duplicate or unknown
+selections and leaves other binaries alone. It validates the whole manifest
+and checks the listed source paths, including those for skipped programs.
+Only the selected programs require their SDK packages and named Rust
+libraries. If you change a shared file, select every program that should
+pick up the edit or rebuild the whole manifest.
+
 - Supply a regular UTF-8 manifest up to 64 KiB. Program names use up to
   96 ASCII letters, digits, underscores and hyphens. Avoid a leading
   hyphen, Windows device names and duplicate names ignoring case.
