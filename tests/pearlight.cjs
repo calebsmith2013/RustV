@@ -21,7 +21,10 @@ module.exports = function harvest(open) {
     }
     const heart = (pixels, index) => pixels.readUInt32BE((12 * 320 + 231 + index * 18) * 4);
     frame({pressed: ["Return"]});
-    hold(20);
+    const started = hold(20);
+    const away = frame({focused: false});
+    assert.ok(frame({focusGained: true}).equals(away), "returning to a round keeps it paused");
+    frame({pressed: ["P"]});
     const suspended = frame({x: 300, y: 11, leftPressed: true});
     assert.deepEqual(hold(3, {keys: ["A"]}), suspended);
     frame({pressed: ["P"]});
@@ -42,6 +45,14 @@ module.exports = function harvest(open) {
     const restarted = hold(20);
     for (let i = 0; i < 3; i++) assert.equal(heart(restarted, i), heart(good, i));
     assert.deepEqual(writes, [saved]);
+    // Tapping the title after using the preview tools refocuses the game
+    // and presses the button in a single tick. One tap should start play.
+    const tap = open({args: ["--silent"], saves: "{}"});
+    tap.step({dt: 0.05, focused: false});
+    tap.step({dt: 0.05, focusGained: true, x: 160, y: 96, leftPressed: true, leftReleased: true});
+    let ready;
+    for (let i = 0; i < 20; i++) ready = tap.step({dt: 0.05});
+    assert.ok(ready.game && Buffer.from(ready.frame.data).equals(started), "start on the first tap back");
     const again = open({args: ["--silent"], saves: JSON.stringify(saved)}).first;
     assert.ok(again.game && !again.saves);
     assert.ok(!Buffer.from(first.frame.data).equals(Buffer.from(again.frame.data)), "show best on title");

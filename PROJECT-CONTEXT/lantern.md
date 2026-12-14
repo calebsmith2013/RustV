@@ -110,6 +110,11 @@ the offered movement test beside `main.rv` and add `harvest_test.rv`.
 Editing only the expected total should rerun both tests without replacing
 the game frame.
 
+A tap can return focus from the test panel and start Pearlight in the same
+tick. Keep the pause on focus loss during play. `tests/pearlight.cjs`
+compares the first grove after a returning tap with a keyboard start in
+the playground and the compiled web player.
+
 ## Backends
 
 See [architecture](architecture.md) for the engine package boundary and

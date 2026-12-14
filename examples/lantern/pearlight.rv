@@ -410,7 +410,9 @@ fn play(art.Frame p, art.Input e, Harvest state, Orchard grove) -> result<option
         if accept.pressed || pause.pressed { h.paused = false; }
     } else if picking && (pause.pressed || button) {
         h.paused = true;
-    } else if e.focused && !e.focus_gained {
+    } else if e.focused && (!picking || !e.focus_gained) {
+        // A tap on the title can also return focus from the preview tools.
+        // Only a round in progress needs to skip the first tick back.
         h.clock += dt;
         h.screen = art.advance_scene(h.screen, dt);
         if h.screen.entered {
