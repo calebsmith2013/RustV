@@ -11,6 +11,12 @@ and display module names as in `bootstrap/modules.rs`. Line counts continue
 past the snapshot limit. The first frame includes startup steps, with the
 work and space counters reset for the frame.
 
+A `traceFrom` request sets the file, one-based line and statement visit.
+`ExecutionTrace` still counts work, all line hits and stack frames before
+the requested visit. Defer snapshots until that visit. Keep the separate
+hit count independent of the profile's line limit, even when no steps
+were captured. **Step out** uses the recorded stack depth.
+
 `docs/trace.js` owns selection and display. `docs/editor.js` coordinates
 source tabs, stale results and requests. `docs/live.js` pauses the current
 game and lets any in-flight tick finish. After `make docs`, use

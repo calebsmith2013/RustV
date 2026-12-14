@@ -36,6 +36,50 @@ fn main() {
 const filename = "levels/solo.rv";
 const assets = [[filename, Buffer.from(helper)]];
 {
+    const traceFrom = {file: filename, line: 4, visit: 1};
+    const {trace, stdout} = execute(input(main, {assets, trace: true, traceFrom}));
+    assert.equal(stdout, "10\n");
+    assert.deepEqual(trace.from, {...traceFrom, hits: 1});
+    assert.deepEqual(trace.steps[0].stack, ["main", "score_board.twice"]);
+    assert.equal(trace.steps[0].file, filename);
+    assert.equal(trace.steps[0].locals[0].value, "5");
+    assert.equal(trace.steps.length, 5);
+    // Counting statement visits ignores function-return events, even on
+    // a line that was also reached as a statement in another source file.
+    const skipped = execute(input(main, {assets, trace: true, traceFrom: {...traceFrom, line: 3}}));
+    assert.equal(skipped.trace.steps.length, 0);
+    assert.equal(skipped.trace.from.hits, 0);
+    assert.equal(skipped.stdout, stdout);
+    for (const visit of [0, 1.5, "2", Infinity]) {
+        const bad = execute(input(main, {assets, trace: true, traceFrom: {...traceFrom, visit}}));
+        assert.match(bad.error, /positive visit/);
+    }
+}
+{
+    const source = `fn main() {
+    let mut total = 0;
+    for i in 0..2000 {
+        total += i;
+    }
+    print(int_text(total));
+}`;
+    const args = input(source, {trace: true});
+    const normal = execute(args);
+    assert.equal(normal.trace.truncated, true);
+    for (const visit of [10, 1999, 2001]) {
+        const traceFrom = {file: "main.rv", line: 4, visit};
+        const {trace, stdout, status} = execute({...args, traceFrom});
+        assert.equal(status, 0);
+        assert.equal(stdout, normal.stdout);
+        assert.deepEqual(trace.profile, normal.trace.profile);
+        assert.deepEqual(trace.from, {...traceFrom, hits: 2000});
+        if (visit > 2000) assert.deepEqual(trace.steps, []);
+        else assert.equal(trace.steps[0].locals.find(x => x.name === "i").value, String(visit - 1));
+        assert.equal(trace.truncated, visit === 10);
+        if (visit === 1999) assert.equal(trace.steps.length, 4);
+    }
+}
+{
     const {trace, stdout} = traceProgram(main, {assets});
     assert.equal(stdout, "10\n");
     assert.equal(trace.truncated, false);

@@ -10,7 +10,15 @@ function traceLabel(name) {
 // Opt-in, per-run execution history. Keep text previews, never references to
 // interpreter values, live devices, SDK handles or WebAssembly memory.
 class ExecutionTrace {
-    constructor() {
+    constructor(from) {
+        if (from !== undefined) {
+            if (!from || typeof from.file !== "string" || !from.file ||
+                !Number.isSafeInteger(from.line) || from.line < 1 ||
+                !Number.isSafeInteger(from.visit) || from.visit < 1) {
+                throw Error("Trace from a source file, line and positive visit number.");
+            }
+            this.from = {file: from.file, line: from.line, visit: from.visit, hits: 0};
+        }
         this.stack = [];
         this.steps = [];
         this.lines = new Map();
@@ -81,13 +89,16 @@ class ExecutionTrace {
         const file = at.file || "main.rv";
         if (action !== "returned") {
             this.statements++;
+            if (this.from && file === this.from.file && at.line === this.from.line) this.from.hits++;
             const key = file + ":" + at.line;
             const line = this.lines.get(key);
             if (line) line.hits++;
             else if (this.lines.size < 2048) this.lines.set(key, {file, line: at.line, hits: 1});
             else this.limited = true;
         }
-        if (this.truncated) return;
+        // The stack and profile cover the entire run. Only charge the
+        // snapshot budget from the requested statement onward.
+        if (this.truncated || this.from && this.from.hits < this.from.visit) return;
         if (this.steps.length >= 512) { this.truncated = true; return; }
         const seen = new Set(), locals = [];
         for (let env = scope; env && seen.size <= 16; env = env.parent) {
@@ -117,6 +128,7 @@ class ExecutionTrace {
             work: WORK_LIMIT - vm.budget, workLimit: WORK_LIMIT,
             space: SPACE_LIMIT - vm.space, spaceLimit: SPACE_LIMIT
         };
-        return {steps: this.steps, truncated: this.truncated, stdout: vm.stdout, stderr: vm.stderr, profile};
+        return {steps: this.steps, truncated: this.truncated, stdout: vm.stdout, stderr: vm.stderr, profile,
+            ...(this.from && {from: this.from})};
     }
 }

@@ -6,11 +6,17 @@ function tracePanel() {
         '<div class="trace-bar"><strong id="trace-count" aria-live="polite">Trace</strong>' +
         '<button id="trace-start" title="Run from the beginning with a trace">From start</button>' +
         '<button id="trace-frame" hidden>Next frame</button></div>' +
+        '<details id="trace-capture"><summary>Record from cursor</summary>' +
+        '<p>Choose a statement in the editor. Record reruns the program and saves steps from this visit onward.</p>' +
+        '<form id="trace-location"><span id="trace-target"></span>' +
+        '<label>Visit <input type="number" id="trace-visit" min="1" step="1" value="1" required></label>' +
+        '<button type="submit" id="trace-record">Record</button></form></details>' +
         '<p id="trace-notice" role="status">Choose From start to inspect a run.</p>' +
         '<div id="trace-state" hidden>' +
         '<input type="range" min="1" value="1" id="trace-range" aria-label="Execution step">' +
         '<div class="trace-actions"><button id="trace-back">Back</button><button id="trace-next">Step</button>' +
         '<button id="trace-over" title="Skip calls inside this statement">Step over</button>' +
+        '<button id="trace-out" title="Return to the caller">Step out</button>' +
         '<button id="trace-cursor" title="Find the next visit to the line selected in the editor">To cursor</button></div>' +
         '<div class="trace-place"><button id="trace-line" title="Show this line in the editor"></button>' +
         '<code id="trace-code"></code></div>' +
@@ -26,7 +32,22 @@ function tracePanel() {
 function traceInspector({editor, current, text, show, position, start, advance}) {
     const panel = $("#trace"), state = $("#trace-state"), range = $("#trace-range");
     const frame = $("#trace-frame"), note = $("#trace-notice"), stack = $(".editor-stack");
+    const capture = $("#trace-capture"), visit = $("#trace-visit");
     let trace, index = 0, line, status = "";
+    const cursorLine = () => editor.value.slice(0, editor.selectionStart).split("\n").length;
+    function cursor() {
+        if (capture.open) $("#trace-target").textContent = current() + " · line " + cursorLine();
+    }
+    capture.ontoggle = cursor;
+    $("#trace-location").onsubmit = event => {
+        event.preventDefault();
+        const count = visit.valueAsNumber;
+        if (!Number.isSafeInteger(count) || count < 1) {
+            message("Choose a positive whole visit number.");
+            return;
+        }
+        start({file: current(), line: cursorLine(), visit: count});
+    };
     function message(value) {
         note.hidden = !value;
         note.textContent = value;
@@ -83,7 +104,7 @@ function traceInspector({editor, current, text, show, position, start, advance})
             jump.onclick = () => {
                 const found = trace.steps.findIndex(s => s.file === file && s.line === line && s.action !== "returned");
                 if (found < 0) {
-                    message(label + " ran after the trace limit.");
+                    message(label + " ran outside the recorded steps.");
                 } else select(found);
                 panel.scrollTop = 0;
             };
@@ -99,6 +120,9 @@ function traceInspector({editor, current, text, show, position, start, advance})
         range.value = index + 1;
         $("#trace-back").disabled = !index;
         $("#trace-next").disabled = $("#trace-over").disabled = index === amount - 1;
+        const caller = trace.steps.findIndex((step, i) => i > index && step.depth < line.depth);
+        $("#trace-out").disabled = caller < 0;
+        $("#trace-out").onclick = () => select(caller);
         $("#trace-line").textContent = line.file + " · line " + line.line;
         $("#trace-code").textContent = (text(line.file)?.split("\n")[line.line - 1] || "").trim();
         $("#trace-stack").textContent = (line.depth > line.stack.length ? "… → " : "") + line.stack.join(" → ");
@@ -117,6 +141,8 @@ function traceInspector({editor, current, text, show, position, start, advance})
     function clear() {
         line = trace = null;
         state.hidden = frame.hidden = true;
+        capture.hidden = false;
+        $("#trace-record").disabled = false;
         $("#trace-count").textContent = "Trace";
         $("#trace-values").replaceChildren();
         $("#trace-hits").replaceChildren();
@@ -127,16 +153,25 @@ function traceInspector({editor, current, text, show, position, start, advance})
     }
     function update(result) {
         trace = result.trace;
+        const from = trace?.from;
         frame.hidden = !result.game;
         frame.disabled = false;
+        capture.hidden = !!result.game;
+        $("#trace-record").disabled = false;
         if (!trace?.steps.length) {
             clear();
-            message(result.error || "No statements ran. Check the console for details.");
+            if (from && from.hits < from.visit) {
+                message(from.file + " · line " + from.line + " had " + from.hits +
+                    (from.hits === 1 ? " visit." : " visits.") + " Choose another line or visit." +
+                    (result.error || result.status ? " See Console for the error." : ""));
+            } else message(result.error || "No statements ran. Check the console for details.");
             return;
         }
+        if (from) capture.open = false;
         status = [result.game && "Paused at frame " + result.game.number + ".",
+            from && "Started at visit " + from.visit + " of " + from.hits + " · " + from.file + " line " + from.line + ".",
             (result.error || result.status) && "Execution stopped. See Console for the error.",
-            trace.truncated && "Trace limit reached. Showing the beginning of the run."].filter(Boolean).join(" ");
+            trace.truncated && "Trace limit reached. Later steps are missing."].filter(Boolean).join(" ");
         profile(trace.profile);
         state.hidden = false;
         range.max = trace.steps.length;
@@ -145,7 +180,7 @@ function traceInspector({editor, current, text, show, position, start, advance})
         select(result.error ? trace.steps.length - 1 : 0);
     }
     $("#trace-line").onclick = () => reveal(true);
-    $("#trace-start").onclick = start;
+    $("#trace-start").onclick = () => start();
     frame.onclick = advance;
     range.oninput = () => select(Number(range.value) - 1);
     $("#trace-next").onclick = () => select(index + 1);
@@ -156,7 +191,7 @@ function traceInspector({editor, current, text, show, position, start, advance})
         select(next);
     };
     $("#trace-cursor").onclick = () => {
-        const row = editor.value.slice(0, editor.selectionStart).split("\n").length;
+        const row = cursorLine();
         const match = step => step.file === current() && step.line === row;
         const next = trace.steps.findIndex((step, i) => i > index && match(step));
         const target = next < 0 ? trace.steps.findIndex(match) : next;
@@ -164,11 +199,12 @@ function traceInspector({editor, current, text, show, position, start, advance})
         else select(target);
     };
     return {
-        clear, sync, update,
+        clear, sync, update, cursor,
         location: () => !panel.hidden && line?.file === current() ? line : null,
         haveSteps: () => !!trace?.steps.length,
         loading() {
             frame.disabled = true;
+            $("#trace-record").disabled = true;
             message("Collecting steps…");
         }
     };

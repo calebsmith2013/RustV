@@ -401,10 +401,10 @@ function playground(id, shared, openTool) {
         start: startTrace, advance: traceFrame
     });
     let traceTarget;
-    function startTrace() {
+    function startTrace(traceFrom) {
         stop();
         view("trace");
-        executeProgram(false, {trace: true, ...traceTarget});
+        executeProgram(false, {trace: true, traceFrom, ...traceTarget});
     }
     function traceFrame() {
         if (!running?.player || running.collecting) return;
@@ -427,6 +427,7 @@ function playground(id, shared, openTool) {
         inspection.sync();
     }
     function position() {
+        inspection.cursor();
         const selected = inspection.location();
         if (selected && document.activeElement !== editor) {
             $("#position").textContent = "Ln " + selected.line + ", Col " + selected.column;
@@ -544,7 +545,7 @@ function playground(id, shared, openTool) {
         if (!result.game) {
             if (job.player && !result.rust) result.rust = rust;
             finish(result, performance.now() - job.start);
-            if (result.trace?.steps.length) {
+            if (result.trace?.steps.length || result.trace?.from) {
                 traceTarget = job.testing ? {type: "tests", testName: job.testName} : {traceCase: job.traceCase};
                 view("trace");
                 inspection.update(result);

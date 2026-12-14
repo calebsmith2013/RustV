@@ -15,7 +15,8 @@ revisit a step. Reading earlier steps leaves program output and game state
 untouched.
 
 - **Step over** skips calls made by the selected statement. **Step** follows
-  the call into its source file. On the way back, look for **Function returned**.
+  the call into its source file. **Step out** goes to the next recorded
+  step in the caller. On the way back, look for **Function returned**.
 - Place the caret on a source line and choose **To cursor** to find its next
   visit. Choose it again to follow the same line through a loop. The search
   wraps to the first visit. Click the file and line above the statement to
@@ -28,6 +29,15 @@ In a running Lantern game, **Trace** pauses play and collects the next frame.
 **Next frame** advances once. **From start** restarts the program with a new
 trace. Switch to **Canvas** and choose **Resume** to play again. Input
 recordings continue to count frames while you step.
+
+For a program or a selected test, **Record from cursor** starts a new
+run. Place the caret on a statement, set **Visit** and choose **Record**.
+For example, visit 900 can capture a loop iteration beyond the first
+512 steps. The file and line must both match. Each statement on a line
+counts as a visit, and returns from calls add no extra visits. If the
+requested visit never occurs, the panel reports how many occurred.
+The profile and console still cover the full run. **From start** resets
+the recording to the first step.
 
 The history includes up to 512 steps, with up to 16 visible variables per
 step. Previews shorten large values and the history stops at a 384 KiB

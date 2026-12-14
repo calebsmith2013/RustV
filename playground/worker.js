@@ -104,7 +104,7 @@ function checkLesson(program, input, result) {
     result.checks = cases.map(({args, expected}, i) => {
         if (!fn) return {pass: false, error: "Define a function named " + name + "."};
         const vm = new Runtime(program, {args: [], stdin: ""}, new WebAssembly.Instance(binary).exports);
-        const preview = new ExecutionTrace();
+        const preview = new ExecutionTrace(input.trace && i === input.traceCase ? input.traceFrom : undefined);
         if (input.trace && i === input.traceCase) vm.trace = preview;
         try {
             const actual = vm.invoke(name, args.map(literal), fn.at);
@@ -158,7 +158,7 @@ function testProject(program, input) {
         // A fresh instance per case isolates I/O, allocation limits and SDK
         // handles. Only the selected case can contribute a trace.
         const vm = new Runtime(program, {args: [], stdin: ""}, new WebAssembly.Instance(binary).exports);
-        if (input.trace && input.testName === name) vm.trace = new ExecutionTrace();
+        if (input.trace && input.testName === name) vm.trace = new ExecutionTrace(input.traceFrom);
         let at = fn.at, error = "";
         try {
             let value = vm.invoke(symbol, [], at);
@@ -215,7 +215,7 @@ function createRunner() {
             const program = new Parser(module.tokens, input.assets).parse(input.type === "tests");
             if (input.type === "tests") return {...testProject(program, input), rust};
             vm = new Runtime(program, input, module.wasm);
-            if (input.trace && input.traceCase === undefined) vm.trace = new ExecutionTrace();
+            if (input.trace && input.traceCase === undefined) vm.trace = new ExecutionTrace(input.traceFrom);
             const result = takeTrace(vm, takeOutput(vm, vm.run()));
             if (result.game) game = vm.game;
             else if (input.checks && !result.status && !result.stderr) checkLesson(program, input, result);

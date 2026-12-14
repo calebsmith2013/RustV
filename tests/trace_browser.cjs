@@ -63,6 +63,7 @@ async function check(engine, width) {
         await select("trace");
         await step(1);
         assert.equal(await get("line"), "main.rv · line 2");
+        assert.equal(await page.isDisabled("#trace-out"), true);
         assert.equal(await get("code"), "let mut apples = 4;");
         await press("next");
         assert.match(await get("values"), /mut applesint4/);
@@ -74,6 +75,10 @@ async function check(engine, width) {
         assert.equal(await get("line"), "rules/score.rv · line 1");
         assert.match(await get("values"), /returnint10/);
         assert.equal(await get("stack"), "main → twice");
+        await press("back");
+        await press("out");
+        assert.equal(await get("line"), "main.rv · line 5");
+        await press("back");
         await press("back");
         assert.equal(await page.inputValue("#editor"), helper);
         assert.match(await page.textContent("#position"), /Ln 3,/);
@@ -103,6 +108,38 @@ async function check(engine, width) {
         assert.ok(await page.locator(".editor-stack").evaluate(e => !e.classList.contains("tracing")));
         await select("trace");
         await page.click("#source-tabs button:first-child");
+        await page.fill("#editor", `fn main() {
+    let mut sum = 0;
+    for i in 0..2000 {
+        sum += i;
+    }
+    print(int_text(sum));
+}`);
+        await press("start");
+        await step(1);
+        assert.match(await get("notice"), /Trace limit/);
+        await page.focus("#editor");
+        await page.locator("#editor").evaluate(editor => {
+            const pos = editor.value.indexOf("sum +=");
+            editor.setSelectionRange(pos, pos);
+        });
+        await page.click("#trace-capture summary");
+        await page.waitForFunction(() => document.querySelector("#trace-target").textContent.includes("line 4"));
+        await page.fill("#trace-visit", "2001");
+        await press("record");
+        await page.waitForFunction(() => document.querySelector("#trace-notice").textContent.includes("2000 visits"));
+        assert.equal(await page.isVisible("#trace-state"), false);
+        await page.fill("#trace-visit", "1999");
+        await page.locator("#trace-visit").press("Enter");
+        await step(1);
+        assert.equal(await get("count"), "Step 1 of 4");
+        assert.match(await get("notice"), /visit 1999 of 2000/);
+        assert.match(await get("values"), /iint1998/);
+        await press("next");
+        assert.match(await get("values"), /iint1999/);
+        assert.equal(await page.textContent("#console"), "1999000\n");
+        assert.equal(await page.isVisible("#trace-visit"), false);
+        await verifyLayout();
         await page.fill("#editor", 'fn main(){ let xs = [2]; print(int_text(xs[3])); }');
         assert.equal(await page.isVisible("#trace-state"), false);
         await press("start");
@@ -120,6 +157,7 @@ async function check(engine, width) {
         const paused = await frame();
         assert.ok(paused >= 2);
         assert.equal(await get("notice"), "Paused at frame " + paused + ".");
+        assert.equal(await page.isVisible("#trace-capture"), false);
         assert.match(await get("stack"), /callback/);
         await press("frame");
         await page.waitForFunction(n => Number(document.querySelector("#picture").dataset.frame) === n, paused + 1);
@@ -138,7 +176,7 @@ async function check(engine, width) {
         await page.click("#run");
         assert.equal(await page.isVisible("#trace-frame"), false);
         assert.deepEqual(errors, []);
-        console.log(engine.name(), width, "trace controls, line navigation, errors, reset and live frame steps passed");
+        console.log(engine.name(), width, "step out, late trace, line navigation, errors, reset and live frame steps passed");
     } catch (error) {
         console.error(errors, await page.evaluate(() => ["status","trace-count","trace-notice","trace-line",
             "trace-values","console"].map(id => document.getElementById(id)?.textContent.slice(0, 250))));

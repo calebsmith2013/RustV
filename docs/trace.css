@@ -33,6 +33,13 @@
 #trace details + details { margin-top: 0 }
 #trace summary { padding: 10px 0; color: var(--muted) }
 #trace summary:hover { color: var(--brand) }
+#trace-capture p { color: var(--muted); font-size: 13px; margin: 0 0 8px }
+#trace-location { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 6px }
+#trace-target { font-family: var(--mono); margin-right: auto; min-width: 0; color: var(--blue) }
+#trace-location label { white-space: nowrap }
+#trace-visit { width: 7em; font: inherit; padding: 5px 6px; border: 1px solid var(--line); border-radius: 7px; color: inherit; background: var(--subtle) }
+#trace #trace-record { color: var(--brand); background: var(--pale) }
+#trace-capture[hidden] { display: none }
 #trace-profile { font-size: 13px }
 #trace-profile summary { font-size: 14px }
 #trace-profile h3 { font-size: 13px; margin: 14px 0 6px }
@@ -57,6 +64,7 @@
     #export-game span { display: none }
 }
 @container (max-width: 410px) {
+    #trace-target { flex-basis: 100% }
     #open-replays span { display: none }
     .tabs { gap: 11px; padding-inline: 11px }
     #trace { padding-inline: 14px }
