@@ -81,6 +81,7 @@ with tempfile.TemporaryDirectory(prefix="Lantern games ") as tmp:
     project = root / "Begin here"
     call("new", "--lantern", project)
     source = project / "main.rv"
+    starter = {source: source.read_bytes(), project / "RustV.toml": (project / "RustV.toml").read_bytes()}
     preserved = root / "earlier.html"
     preserved.write_text("keep")
     invalid = root / "invalid.rv"
@@ -176,7 +177,8 @@ fn main() -> result<int> {
              controls=None if name == "terrarium" else controls)
     call("web", project, "-o", root / "raw.wasm")
     assert (root / "raw.wasm").read_bytes() == (root / "glow.wasm").read_bytes()
-    assert list(project.iterdir()) == [source]
+    assert set(project.iterdir()) == set(starter)
+    assert all(path.read_bytes() == before for path, before in starter.items())
 
     extra = root / "extra.rv"
     extra.write_text('''

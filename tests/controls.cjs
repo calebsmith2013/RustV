@@ -11,10 +11,11 @@ module.exports = function checkControls(launch, save) {
     for (let tick = 0; tick < 8; tick++) {
         if (tick) action = player.step();
         assert.ok(!action.error && !action.stderr, action.error || action.stderr);
-        assert.equal(action.status, 0);
+        if (tick < 7) assert.equal(action.game?.number, tick);
         if (save) save("actions", tick, action, tape);
     }
     assert.ok(!action.game);
+    assert.equal(action.status, 0);
     assert.equal(action.stdout, "Space / Cross / Tap\nstart\nforward\nSpace\nforward\nSouth\n" +
         "forward\nend\nstart\nend\nTap\nstart\nS\nend\n");
 };

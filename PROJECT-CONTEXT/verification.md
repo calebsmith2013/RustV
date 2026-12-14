@@ -12,6 +12,8 @@ Run commands from the repository root. See [toolchain prerequisites](../docs/too
 | Native engine and compiled web | `make check-lantern` and `make check-lantern-web` with the engine prerequisites |
 | Full Linux acceptance | `make check-sdk-linux-full` |
 
+For a compiled Lantern SDK, `python3 tests/web_target.py build/lantern-local --browser --compare-playground` checks exports, native preview frames, audio samples and offline players. A new visual project has both `main.rv` and `RustV.toml`. Compare their bytes before and after export. During replay the compiled player sets an exit status only on its last frame. Check `game.number` on earlier frames.
+
 For a long manual comparison during SDK development, set `RUSTV_DOCS_SDK` to a complete, matched native SDK directory and `RUSTV_LANTERN_SDK` to its engine-enabled counterpart. `python3 tests/docs.py` uses those drivers while comparing each example. Replacing libraries in the active build directory during a comparison can mix versions.
 
 `make check` covers bootstrap, language, standard library, examples, ports and interop. Some full Linux integration tests need the packaged engines. Set `RUSTV_SDK` to an extracted full SDK or provide the Docker build prerequisites described in the README.
