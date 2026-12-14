@@ -1,6 +1,6 @@
 # Read memory and CPU counters
 
-Use `use sdk host_metrics;` in the standard SDK. For a [portable SDK](../portable-sdk.md) add `--package host_metrics` when preparing the kit. Each call returns an option. The program can keep working when one reading is unavailable.
+Use `use sdk host_metrics;` in the standard SDK. For a [portable SDK](../portable-sdk.md) add `--package host_metrics` when preparing the kit. A missing measurement returns `none()` for that reading or field.
 
 ## Size a worker pool
 
@@ -32,6 +32,28 @@ Count the online logical processors on the machine. The operating system may all
 ### `host_metrics.memory`
 
 Read physical memory in bytes and any available swap counters. Consult the [platform notes](../host-metrics.md) for the meaning of available memory.
+
+## Describe the processor
+
+Read the model and both processor counts in one call. Skip any field the
+operating system cannot provide.
+
+```rustv
+use sdk host_metrics;
+
+fn main() {
+    let cpu = host_metrics.topology();
+    if let some(name) = cpu.model { print(name); }
+    if let some(cores) = cpu.physical_cores { print(int_text(cores)); }
+    if let some(online) = cpu.logical_processors { print(int_text(online)); }
+}
+```
+
+### `host_metrics.topology`
+
+Read the CPU `model`, `physical_cores` and `logical_processors` together.
+Each field is optional. Hardware threads may share one core. Keep an
+unavailable core count unknown. Use `parallelism()` for scheduling.
 
 ## Inspect a running system
 

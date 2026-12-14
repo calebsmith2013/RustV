@@ -12,6 +12,13 @@ fn check() -> result<unit> {
     if count == 0 || option_unwrap_or(host_metrics.parallelism(), 0) == 0 {
         return err("invalid CPU counts");
     }
+    let topology = host_metrics.topology();
+    if let some(cores) = topology.physical_cores {
+        if cores == 0 || cores > option_unwrap_or(topology.logical_processors, cores) {
+            return err("invalid physical core count");
+        }
+    }
+    if topology.model == some("") { return err("blank model"); }
     let uptime = option_ok_or(host_metrics.uptime(), "missing uptime")?;
     let before = host_metrics.cpu();
     time.sleep(100);

@@ -10,6 +10,7 @@ The application never starts a command or needs a platform-specific import.
 | `cpu()` | Cumulative `total` and `idle` counters with optional `iowait` and `steal` counters |
 | `load()` | One, five and fifteen minute load averages in `one`, `five` and `fifteen` as doubles |
 | `uptime()` | Whole seconds since startup |
+| `topology()` | Optional processor `model`, `physical_cores` and `logical_processors` within one record |
 | `logical_processors()` | Online logical processor count |
 | `parallelism()` | Approximate concurrency available to the calling process |
 
@@ -20,13 +21,20 @@ counters or a zero total change, and subtract the fraction of idle change
 from one to compute busy time. Avoid adding idle to the total. A process
 can have less parallelism than the machine has processors.
 
-- Linux reads only bounded procfs memory, uptime and aggregate CPU data.
+- Linux reads bounded procfs memory, uptime and aggregate CPU data.
+  Topology reads up to 4 MiB from `/proc/cpuinfo`. A physical count requires
+  unique processor IDs for every online logical processor and a socket
+  and core ID for each. Threads sharing a socket and core count once.
   Available memory falls back to free memory. Idle includes I/O wait.
   User and nice already include their guest time. Host capacity can exceed
   a container's memory limit.
-- macOS uses Mach counters and sysctl. The Mach free count includes
+- macOS uses Mach counters and sysctl. The topology fields come from
+  `hw.physicalcpu`, `hw.logicalcpu` and `machdep.cpu.brand_string`.
+  The Mach free count includes
   speculative pages. This is a free-page estimate. Tick counters can wrap.
-- Windows uses [GlobalMemoryStatusEx](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-globalmemorystatusex)
+- Windows counts the core records returned by [GetLogicalProcessorInformationEx](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getlogicalprocessorinformationex).
+  On x86-64 the optional model comes from the [CPU brand string](https://learn.microsoft.com/en-us/cpp/intrinsics/cpuid-cpuidex).
+  Windows uses [GlobalMemoryStatusEx](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-globalmemorystatusex)
   for physical memory. The [commit counters](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/ns-sysinfoapi-memorystatusex)
   cannot establish swap capacity. Load and swap readings stay absent.
   [GetSystemTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getsystemtimes)

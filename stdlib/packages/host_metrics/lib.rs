@@ -71,6 +71,27 @@ pub fn uptime() -> Option<u64> {
     platform::uptime()
 }
 
+/// Machine-level CPU description. A missing topology field does not
+/// invalidate other readings. Logical CPUs can share a physical core.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Topology {
+    pub p_model: Option<String>,
+    pub p_physical_cores: Option<u64>,
+    pub p_logical_processors: Option<u64>,
+}
+
+/// Inspect the visible CPU topology without spawning a platform tool.
+/// Use parallelism() separately to size a worker pool.
+pub fn topology() -> Topology {
+    let online = logical_processors();
+    let (model, cores) = platform::processor_details(online);
+    Topology {
+        p_model: model,
+        p_physical_cores: cores.filter(|&n| n > 0 && online.is_none_or(|total| n <= total)),
+        p_logical_processors: online,
+    }
+}
+
 /// Number of logical processors online, independent of process quotas.
 pub fn logical_processors() -> Option<u64> {
     platform::logical_processors().filter(|n| *n > 0)
@@ -117,11 +138,48 @@ mod platform {
     pub fn logical_processors() -> Option<u64> {
         None
     }
+    pub(super) fn processor_details(_: Option<u64>) -> (Option<String>, Option<u64>) {
+        (None, None)
+    }
+}
+
+// GetLogicalProcessorInformationEx returns variable-size records. Every
+// requested core relationship contributes exactly one physical core.
+#[cfg(any(windows, test))]
+fn count_core_records(mut data: &[u8], relation: i32, minimum: usize) -> Option<u64> {
+    let mut count = 0;
+    while !data.is_empty() {
+        let kind = i32::from_le_bytes(data.get(..4)?.try_into().ok()?);
+        let size = u32::from_le_bytes(data.get(4..8)?.try_into().ok()?) as usize;
+        if kind != relation || size < minimum.max(8) {
+            return None;
+        }
+        data = data.get(size..)?;
+        count += 1;
+    }
+    (count > 0).then_some(count)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variable_size_core_records_require_an_exact_boundary() {
+        let mut data = [0; 56];
+        data[4] = 24;
+        data[28] = 32;
+        assert_eq!(count_core_records(&data, 0, 24), Some(2));
+        assert_eq!(count_core_records(&data[..24], 0, 24), Some(1));
+        for n in [0, 4, 23, 26, 55] {
+            assert_eq!(count_core_records(&data[..n], 0, 24), None);
+        }
+        assert_eq!(count_core_records(&data, 1, 24), None);
+        for size in [0, 7, 23, 33] {
+            data[28] = size;
+            assert_eq!(count_core_records(&data, 0, 24), None);
+        }
+    }
 
     #[test]
     fn physical_and_swap_counts_are_independent() {
@@ -157,5 +215,13 @@ mod tests {
         assert!(uptime().is_some());
         assert!(logical_processors().is_some_and(|n| n > 0));
         assert!(parallelism().is_some_and(|n| n > 0));
+        let info = topology();
+        let online = info.p_logical_processors.expect("online processors");
+        assert!(info.p_model.is_none_or(|model| !model.trim().is_empty()));
+        assert!(info
+            .p_physical_cores
+            .is_none_or(|n| (1..=online).contains(&n)));
+        #[cfg(target_os = "macos")]
+        assert!(info.p_physical_cores.is_some());
     }
 }
