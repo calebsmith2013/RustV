@@ -5,6 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 pub use serde;
 pub mod cli;
 pub mod color;
+pub mod crypto;
 pub mod docopt;
 pub mod geo;
 pub mod grid;

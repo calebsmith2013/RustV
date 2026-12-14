@@ -1,0 +1,66 @@
+use std bytes;
+use std crypto;
+use std encoding;
+use std test;
+
+// Public test inputs only. The expected values were generated independently
+// using Python's hmac and cryptography modules.
+fn main() -> result<unit> {
+    let key = hex"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    let message = b"RustV\n";
+    let header = b"scores/v1";
+    test.equal(bytes.len(crypto.random_bytes(32)?), 32);
+    test.equal(crypto.random_bytes(0)?, b"");
+    if let ok(bad) = crypto.random_bytes(16777217) { return err("random bound"); }
+
+    let tag = crypto.hmac_sha256(key, message);
+    test.equal(tag, hex"a3d0c2c6b444f8bc063a8982950057acc3289ed409b7765c15cb26b62a18c974");
+    test.expect(crypto.verify_hmac_sha256(key, message, tag), "HMAC");
+    test.expect(!crypto.verify_hmac_sha256(key, message, b""), "short HMAC");
+    test.expect(!crypto.verify_hmac_sha256(key, header, tag), "modified HMAC data");
+    let derived = crypto.hkdf_sha256(key, b"salt", header, 42)?;
+    test.equal(derived, hex"d91b7ac3677ad7a2151f26f0479200d44681cd81f54251b4b0866599d6d75a4eb0376a5ada05dc8668e2");
+    test.equal(bytes.len(crypto.hkdf_sha256(key, b"", b"", 8160)?), 8160);
+    for size in [0, 8161] {
+        if let ok(bad) = crypto.hkdf_sha256(key, b"", header, size) { return err("HKDF bound"); }
+    }
+
+    let nonce = hex"000102030405060708090a0b";
+    let ciphertext = hex"1577a56f93ef6075edc1a9beb2aeab09ba9201693de4";
+    test.equal(crypto.open(key, nonce, ciphertext, header)?, message);
+    let encrypted = crypto.seal(key, message, header)?;
+    test.equal(bytes.len(encrypted.nonce), 12);
+    test.equal(bytes.len(encrypted.data), 22);
+    test.equal(crypto.open(key, encrypted.nonce, encrypted.data, header)?, message);
+    test.equal(encoding.open_aes256_gcm(key, encrypted.nonce, encrypted.data, header)?, message);
+    let empty = crypto.seal(key, b"", b"")?;
+    test.equal(crypto.open(key, empty.nonce, empty.data, b"")?, b"");
+    if let ok(bad) = crypto.seal(b"", message, header) { return err("AES key length"); }
+    if let ok(bad) = crypto.open(key, b"", ciphertext, header) { return err("nonce"); }
+    if let ok(bad) = crypto.open(key, nonce, b"", header) { return err("truncated tag"); }
+    if let ok(bad) = crypto.open(key, nonce, ciphertext, b"other") { return err("modified header"); }
+    let changed = hex"1477a56f93ef6075edc1a9beb2aeab09ba9201693de4";
+    if let ok(bad) = crypto.open(key, nonce, changed, header) { return err("modified ciphertext"); }
+
+    let signing = crypto.signing_key_from_seed(key)?;
+    let public = crypto.public_key(signing);
+    let signature = crypto.sign(signing, message)?;
+    test.equal(public, hex"03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8");
+    test.equal(signature, hex"29ea8d78b350cbf824e254efeb95a7d945704359221165a893c7383e5cf0a36c4c1efc40500037771633660e3ee340ce877425475be1e1eba812dbb32d705f02");
+    test.expect(crypto.verify(public, message, signature), "Ed25519 signature");
+    test.expect(!crypto.verify(public, header, signature), "changed message");
+    test.expect(!crypto.verify(b"", message, signature), "invalid public key");
+    test.expect(!crypto.verify(public, message, b""), "invalid signature");
+    if let ok(bad) = crypto.signing_key_from_seed(b"") { return err("short seed"); }
+    let fresh = crypto.signing_key()?;
+    let proof = crypto.sign(fresh, header)?;
+    test.expect(crypto.verify(crypto.public_key(fresh), header, proof), "generated key");
+    if list_len(args()) > 0 {
+        print(encoding.hex(encrypted.nonce));
+        print(encoding.hex(encrypted.data));
+        print(encoding.hex(crypto.public_key(fresh)));
+        print(encoding.hex(proof));
+    }
+    print("crypto");
+    return ok(());
+}

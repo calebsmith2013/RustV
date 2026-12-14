@@ -19,6 +19,7 @@
 - [Send typed messages](docs/api/task.md#listen-to-several-queues), wait on several queues, close and drain a channel or cancel a group of waits with `std task`. Existing text channels keep their original spelling.
 - [Read a file in the background](docs/api/fs.md#stream-a-file-in-the-background) with bounded `fs.lines` and `fs.chunks` queues. `fs.watch_next` reports individual edits, affected paths and when to rescan.
 - [Connect with `std net`](docs/api/net.md) for name resolution, TCP, UDP and WebSocket clients and servers. The native examples run on loopback and pick their own ports.
+- [Authenticate data with `std crypto`](docs/api/crypto.md) using random bytes, HMAC-SHA256, HKDF-SHA256, AES-256-GCM and Ed25519. Portable builds can now read existing `encoding.open_aes256_gcm` messages.
 
 ### Changed
 

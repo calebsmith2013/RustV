@@ -1,4 +1,4 @@
-//! Windows primitives for private SDK data and authenticated messages.
+//! Windows primitives for private SDK data.
 use std::{ffi::c_void, io, os::windows::ffi::OsStrExt, path::Path, ptr};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, LocalFree},
@@ -78,43 +78,6 @@ pub fn with_attributes<T>(operation: impl FnOnce(&mut sec::SECURITY_ATTRIBUTES) 
         let _owned = LocalAllocation(descriptor);
         let mut attributes = sec::SECURITY_ATTRIBUTES { nLength: size_of::<sec::SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: descriptor, bInheritHandle: 0 };
         operation(&mut attributes)
-    }
-}
-
-pub fn decrypt(key: &[u8], nonce: &[u8], aad: &[u8], ciphertext: &[u8], tag: &[u8]) -> Result<Vec<u8>, String> {
-    use crypto::*;
-    fn checked(status: i32) -> Result<(), String> {
-        if status < 0 { Err(format!("Windows AES-GCM error {status:#x}")) } else { Ok(()) }
-    }
-    struct Algorithm(BCRYPT_ALG_HANDLE);
-    impl Drop for Algorithm { fn drop(&mut self) { unsafe { BCryptCloseAlgorithmProvider(self.0, 0); } } }
-    struct Key(BCRYPT_KEY_HANDLE);
-    impl Drop for Key { fn drop(&mut self) { unsafe { BCryptDestroyKey(self.0); } } }
-    let encrypted_len = u32::try_from(ciphertext.len()).map_err(|_| "ciphertext exceeds 4 GiB")?;
-    let aad_len = u32::try_from(aad.len()).map_err(|_| "associated data exceeds 4 GiB")?;
-    if key.len()!=32 || nonce.len()!=12 || tag.len()!=16 { return Err("invalid AES-256-GCM parameters".into()); }
-    // The caller retains exclusive local buffers wherever BCrypt's interface takes a mutable pointer.
-    unsafe {
-        let mut algorithm = ptr::null_mut();
-        checked(BCryptOpenAlgorithmProvider(&mut algorithm, BCRYPT_AES_ALGORITHM, ptr::null(), 0))?;
-        let algorithm = Algorithm(algorithm);
-        checked(BCryptSetProperty(algorithm.0, BCRYPT_CHAINING_MODE, BCRYPT_CHAIN_MODE_GCM.cast(), ("ChainingModeGCM".len() as u32 + 1)*2, 0))?;
-        let mut aes = ptr::null_mut();
-        checked(BCryptGenerateSymmetricKey(algorithm.0, &mut aes, ptr::null_mut(), 0, key.as_ptr(), 32, 0))?;
-        let aes = Key(aes);
-        let (mut nonce, mut aad, mut tag) = (nonce.to_vec(), aad.to_vec(), tag.to_vec());
-        let info = BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO {
-            cbSize: size_of::<BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO>() as u32, dwInfoVersion: BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION,
-            pbNonce: nonce.as_mut_ptr(), cbNonce: 12, pbAuthData: aad.as_mut_ptr(), cbAuthData: aad_len,
-            pbTag: tag.as_mut_ptr(), cbTag: 16, ..Default::default()
-        };
-        let mut plain = vec![0; ciphertext.len().max(1)];
-        let mut written = 0;
-        checked(BCryptDecrypt(aes.0, ciphertext.as_ptr(), encrypted_len, ptr::from_ref(&info).cast(),
-            ptr::null_mut(), 0, plain.as_mut_ptr(), encrypted_len, &mut written, 0))
-            .map_err(|_| "AES-256-GCM authentication failed")?;
-        plain.truncate(written as usize);
-        Ok(plain)
     }
 }
 

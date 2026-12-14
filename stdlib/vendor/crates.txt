@@ -1,3 +1,4 @@
+aws-lc-rs
 blake3
 bson
 byteorder

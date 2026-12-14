@@ -2,8 +2,7 @@
 //! Text and binary encodings shared with standalone web games.
 use rustv_std::RvList;
 #[cfg(not(target_family = "wasm"))]
-#[cfg(feature = "full")]
-use rustv_std::{prelude::TaskFuture, worker};
+use rustv_std::prelude::TaskFuture;
 use std::sync::Arc;
 
 use ::base64::{engine::general_purpose::STANDARD, Engine};
@@ -76,34 +75,13 @@ pub async fn rv_unhex(value: String) -> Result<Arc<[u8]>, String> {
 }
 /// Open an AES-GCM message whose 16-byte authentication tag follows its ciphertext.
 #[cfg(not(target_family = "wasm"))]
-#[cfg(feature = "full")]
 pub fn rv_open_aes256_gcm(
     key: Arc<[u8]>,
     nonce: Arc<[u8]>,
     sealed: Arc<[u8]>,
     associated: Arc<[u8]>,
 ) -> TaskFuture<Result<Arc<[u8]>, String>> {
-    Box::pin(worker(move || {
-        if key.len() != 32 || nonce.len() != 12 || sealed.len() < 16 {
-            return Err("invalid AES-256-GCM key, nonce or tag length".into());
-        }
-        let (ciphertext, tag) = sealed.split_at(sealed.len() - 16);
-        #[cfg(unix)]
-        let result = openssl::symm::decrypt_aead(
-            openssl::symm::Cipher::aes_256_gcm(),
-            &key,
-            Some(&nonce),
-            &associated,
-            ciphertext,
-            tag,
-        )
-        .map_err(|_| "AES-256-GCM authentication failed".to_owned());
-        #[cfg(windows)]
-        let result = super::windows_private::decrypt(&key, &nonce, &associated, ciphertext, tag);
-        #[cfg(not(any(unix, windows)))]
-        let result: Result<Vec<u8>, String> = Err("AES-256-GCM is unavailable on this target".into());
-        result.map(Arc::from)
-    }))
+    Box::pin(super::crypto::rv_open(key, nonce, sealed, associated))
 }
 pub async fn rv_sha1(bytes: Arc<[u8]>) -> String {
     use sha1::Digest;

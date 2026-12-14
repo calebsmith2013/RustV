@@ -540,6 +540,16 @@ A connected Unix socket from `io.local_connect` or `io.local_accept`. Use `io.lo
 
 ## Hashes, identifiers and requests
 
+### `crypto.Sealed`
+
+An AES-256-GCM message returned by `crypto.seal`. Keep both the 12-byte nonce and the ciphertext with its appended 16-byte tag. The associated data is supplied separately when opening the message.
+
+`bytes nonce` · `bytes data`
+
+### `crypto.SigningKey`
+
+An Ed25519 signing key. Copies share the same handle. `crypto.public_key` returns its public verification key.
+
 ### `hash.Blake3`
 
 An incremental BLAKE3 state. Keep the result of each `hash.update`, `hash.read` or `hash.mapped` call. Use `hash.digest` for the default bytes, or `hash.output` for an explicit range.
