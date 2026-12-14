@@ -145,6 +145,7 @@ assert api["fs.find_stamped"]["returns"] == "result<option<int>>"
 assert not api["fs.sha256_stamped"]["browser"]
 for name in ("gzip.compress", "gzip.decompress", "host_metrics.memory", "host_metrics.cpu",
              "host_metrics.topology", "pressure_metrics.system", "pressure_metrics.current_group",
+             "windows_metrics.performance",
              "local_http.listen", "local_http.next", "local_http.shutdown", "sqlite.read_snapshot"):
     item = api[name]
     assert bool(item.get("awaitRust")) == (item["module"] != "host_metrics")
@@ -164,6 +165,12 @@ assert manual["apiFields"]["pressure_metrics.Pressure"] == {
 }
 assert manual["apiFields"]["pressure_metrics.Group"]["pressure"] == "pressure_metrics.Pressure"
 assert manual["apiFields"]["pressure_metrics.Group"]["non_root"] == "bool"
+assert api["windows_metrics.performance"]["returns"] == "option<windows_metrics.Performance>"
+assert manual["apiFields"]["windows_metrics.Performance"] == {
+    key: "option<f64>" for key in ("cpu_percent", "queue_length", "available_mb",
+                                  "pages_per_second", "reads_per_second", "writes_per_second",
+                                  "seconds_per_transfer")
+}
 assert manual["apiFields"]["host_metrics.Memory"]["swap_available"] == "option<int>"
 assert manual["apiFields"]["host_metrics.Topology"] == {
     "model": "option<text>", "physical_cores": "option<int>", "logical_processors": "option<int>",

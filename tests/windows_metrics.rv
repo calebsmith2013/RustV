@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk windows_metrics;
+use std env;
+
+fn main() -> result<unit> {
+    let mut samples = 0;
+    for groups in 0..8 {
+        let cpu = (groups & 1) != 0;
+        let memory = (groups & 2) != 0;
+        let disk = (groups & 4) != 0;
+        let sample = await_rust(windows_metrics.performance(cpu, memory, disk));
+        // A machine with counters disabled can return no data for any group.
+        let some(reading) = sample else { continue; };
+        if groups == 0 { return err("disabled groups produced a reading"); }
+        if env.os() != "windows" { return err("unexpected platform data"); }
+        let has_cpu = is_some(reading.cpu_percent) || is_some(reading.queue_length);
+        let has_memory = is_some(reading.available_mb) || is_some(reading.pages_per_second);
+        let has_disk = is_some(reading.reads_per_second) || is_some(reading.writes_per_second) ||
+            is_some(reading.seconds_per_transfer);
+        if !cpu && has_cpu { return err("unrequested CPU reading"); }
+        if !memory && has_memory { return err("unrequested memory reading"); }
+        if !disk && has_disk { return err("unrequested disk reading"); }
+        if !has_cpu && !has_memory && !has_disk { return err("empty sample"); }
+        samples += 1;
+    }
+    print(f"Windows performance counters returned data for {samples} of 7 enabled selections");
+    return ok(());
+}

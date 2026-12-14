@@ -678,6 +678,14 @@ The outgoing message a request handler returns to `http.serve`. Use `http.plain`
 
 ## Precompiled packages
 
+### `windows_metrics.Performance`
+
+[Windows performance counters](api/windows_metrics.md) share one sampling
+interval. Read `option<f64> cpu_percent`, `option<f64> queue_length`,
+`option<f64> available_mb`, `option<f64> pages_per_second`,
+`option<f64> reads_per_second`, `option<f64> writes_per_second`
+and `option<f64> seconds_per_transfer` independently.
+
 ### `pressure_metrics.Pressure`
 
 [Pressure stall records](api/pressure_metrics.md) in the kernel's text format.

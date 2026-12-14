@@ -66,6 +66,7 @@
 - [Read processor details](docs/api/host_metrics.md#describe-the-processor) with `host_metrics.topology()`. Display the model, physical cores and online logical processors independently of the worker count available to a program.
 - [Find local volume roots](docs/api/volume_metrics.md) on Linux, macOS and Windows with `volume_metrics.local()`. Use the precompiled SDK package to see which roots to check, then request capacity with a timeout for each path.
 - [Read Linux pressure and group limits](docs/api/pressure_metrics.md) using the precompiled `pressure_metrics` package. Choose the current process's cgroup v2 or request individual system pressure files. Other platforms return absent readings.
+- [Read Windows performance counters](docs/api/windows_metrics.md) with the precompiled `windows_metrics` package. Sample local CPU, memory and disk counters together and keep partial readings when an individual counter is unavailable.
 
 #### Contributing
 

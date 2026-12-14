@@ -25,6 +25,9 @@ query errors and usage errors.
 * [Linux resource pressure](api/pressure_metrics.md) reads selected
   system stall counters and the calling process's group limits. Keep
   these sources separate when interpreting capacity.
+* [Windows performance counters](api/windows_metrics.md) sample selected
+  CPU, memory and disk readings in a single local query. Each reading
+  can be absent.
 * On Linux, `mounts()` returns `result<list<Mount>>` from the current mount
   namespace. Mount records contain id, parent, major, minor, root, target,
   source and filesystem kind.

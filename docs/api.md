@@ -183,3 +183,4 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`system` · Use the clipboard and notifications](api/system.md)
 - [`vault` · Manage named values in a private vault](api/vault.md)
 - [`volume_metrics` · Find local volumes](api/volume_metrics.md)
+- [`windows_metrics` · Read Windows performance counters](api/windows_metrics.md)

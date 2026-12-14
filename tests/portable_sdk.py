@@ -102,14 +102,16 @@ def check_pack(sdk, pack, driver, work):
             subprocess.run([driver, "web", "--playground", project, "-o", html],
                            cwd=work, check=True, timeout=120)
             assert html.is_file() and html.stat().st_size > 100_000
-    for package in ("host_metrics", "volume_metrics", "pressure_metrics", "gzip"):
+    for package in ("host_metrics", "volume_metrics", "pressure_metrics", "windows_metrics", "gzip"):
         if not (pack / f"packages/lib{package}.rlib").exists():
             continue
         subprocess.run([driver, "build", *select, "--sdk-only", ROOT / f"tests/{package}.rv",
                         "-o", program], cwd=work, check=True, timeout=120)
         check_target(program, target)
         if host == target:
-            subprocess.run([program], cwd=work, check=True, timeout=15)
+            # The Windows probe requests seven nonempty group selections.
+            timeout = 35 if package == "windows_metrics" else 15
+            subprocess.run([program], cwd=work, check=True, timeout=timeout)
     before = program.read_bytes()
     rejected = work / "unsupported.rv"
     for item in ("std http", "std git", "std audio", "rust url"):
