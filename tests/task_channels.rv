@@ -1,0 +1,91 @@
+use std task;
+use std test;
+
+eq struct Message(text title, list<int> scores);
+
+struct Work(task.Channel<int> inbox, task.Cancellation stop);
+
+fn blocked_send(Work job) -> result<bool> {
+    return task.send_until(job.inbox.sender, 98, job.stop);
+}
+
+fn wait_for_stop(task.Cancellation stop) -> bool {
+    task.wait_cancelled(stop);
+    return task.is_cancelled(stop);
+}
+
+fn first(task.Receiver<int> input) -> option<int> {
+    return task.receive(input);
+}
+
+fn main() -> result<unit> {
+    // The original text types and constructors still work.
+    let text_queue: task.Channel = task.channel(1)?;
+    let sender: task.Sender = text_queue.sender;
+    let receiver: task.Receiver = text_queue.receiver;
+    task.send(sender, "ready")?;
+    test.equal(task.receive(receiver), some("ready"));
+    test.equal(task.try_receive(receiver)?, none());
+    test.equal(task.receive_timeout(receiver, 1), none());
+    if let ok(bad) = task.channel(0) { return err("zero capacity"); }
+
+    let records: task.Channel<Message> = task.channel_of(1)?;
+    let entry = Message("Quinn", [6, 8]);
+    test.expect(task.try_send(records.sender, entry)?, "first send");
+    test.expect(!task.try_send(records.sender, entry)?, "bounded queue");
+    task.close(records.receiver);
+    task.close(records.receiver);
+    if let ok(sent) = task.try_send(records.sender, entry) { return err("send after close"); }
+    test.equal(task.try_receive(records.receiver)?, some(entry));
+    test.equal(task.receive(records.receiver), none());
+    if let ok(missing) = task.try_receive(records.receiver) { return err("closed queue"); }
+
+    let left: task.Channel<int> = task.channel_of(1)?;
+    let right: task.Channel<int> = task.channel_of(1)?;
+    let inputs = [left.receiver, right.receiver];
+    let empty: list<task.Receiver<int>> = [];
+    if let some(hit) = task.select(empty) { return err("empty selection"); }
+    if let some(hit) = task.select_timeout(inputs, 1) { return err("idle selection"); }
+    task.send(left.sender, 11)?;
+    task.send(right.sender, 22)?;
+    let stop = task.cancellation();
+    test.expect(!task.is_cancelled(stop), "new token");
+    let senders = task.group();
+    let waiters = task.group();
+    task.submit(senders, Work(left, stop), blocked_send);
+    task.submit(waiters, stop, wait_for_stop);
+    task.submit(waiters, stop, wait_for_stop);
+    test.equal(task.next_timeout(senders, 1)?, none());
+    test.expect(task.cancel(stop), "first cancellation");
+    test.expect(!task.cancel(stop), "repeat cancellation");
+    task.wait_cancelled(stop);
+    test.equal(task.next(senders)?, some(ok(false)));
+    test.equal(task.next(waiters)?, some(true));
+    test.equal(task.next(waiters)?, some(true));
+    test.equal(task.receive_until(left.receiver, stop), none());
+    if let some(hit) = task.select_until(inputs, stop) { return err("cancelled selection"); }
+
+    let live = task.cancellation();
+    let some(one) = task.select_until(inputs, live) else { return err("no first message"); };
+    let some(two) = task.select_timeout(inputs, 5000) else { return err("lost a message"); };
+    test.equal(one.index + two.index, 1);
+    test.equal(one.value, 11 + one.index * 11);
+    test.equal(two.value, 11 + two.index * 11);
+    test.expect(!task.send_until(left.sender, 99, stop)?, "cancel before sending");
+    test.expect(task.send_until(left.sender, 42, live)?, "live sender");
+    test.equal(task.receive_until(left.receiver, live), some(42));
+
+    let jobs = task.group();
+    task.submit(jobs, left.receiver, first);
+    test.equal(task.next_timeout(jobs, 1)?, none());
+    task.close(left.receiver);
+    test.equal(task.next(jobs)?, some(none()));
+    spawn task.send(right.sender, 7);
+    let some(last) = task.select(inputs) else { return err("closed sibling"); };
+    test.equal(last.index, 1);
+    test.equal(last.value, 7);
+    task.close(right.receiver);
+    if let some(hit) = task.select(inputs) { return err("all closed"); }
+    print("channels");
+    return ok(());
+}

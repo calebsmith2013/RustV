@@ -114,6 +114,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 ### Text and data
 
 - [`bytes` · Inspect and slice binary data](api/bytes.md)
+- [`crypto` · Authenticate data and verify signatures](api/crypto.md)
 - [`csv` · Read, write and index CSV records](api/csv.md)
 - [`editing` · Edit a line of text](api/editing.md)
 - [`encoding` · Convert text, bytes and digests](api/encoding.md)
@@ -149,6 +150,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`http` · HTTP clients and local servers](api/http.md)
 - [`lfs` · Update a Git LFS checkout](api/lfs.md)
 - [`local_http` · Serve a page on loopback](api/local_http.md)
+- [`net` · Connect with TCP, UDP and WebSockets](api/net.md)
 - [`url` · Parse and resolve URLs](api/url.md)
 
 ### Graphics and sound

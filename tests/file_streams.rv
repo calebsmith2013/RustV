@@ -1,0 +1,56 @@
+use std fs;
+use std task;
+use std test;
+
+fn main() -> result<unit> {
+    let lines: task.Receiver<result<text>> = fs.lines(path("notes"), 4, 1)?;
+    for expected in ["seed", "🌱", "", "end"] {
+        let some(row) = task.receive(lines) else { return err("short file"); };
+        test.equal(row?, expected);
+    }
+    test.equal(task.receive(lines), none());
+    for name in ["invalid", "oversize"] {
+        let stream = fs.lines(path(name), 4, 2)?;
+        test.equal(task.receive(stream), some(ok("ok")));
+        let some(err(reason)) = task.receive(stream) else { return err("expected terminal failure"); };
+        test.expect(reason != "", "read errors include a reason");
+        test.equal(task.receive(stream), none());
+    }
+    let chunks: task.Receiver<result<bytes>> = fs.chunks(path("packet"), 3, 1)?;
+    test.equal(task.receive(chunks), some(ok(b"abc")));
+    test.equal(task.receive(chunks), some(ok(hex"00ff")));
+    test.equal(task.receive(chunks), none());
+
+    let empty = fs.lines(path("empty"), 1, 1)?;
+    test.equal(task.receive(empty), none());
+    let partial = fs.chunks(path("oversize"), 1, 1)?;
+    let some(ok(first)) = task.receive(partial) else { return err("first byte"); };
+    test.equal(first, b"o");
+    task.close(partial);
+    let buffered = task.receive(partial);
+    test.equal(task.receive(partial), none());
+    if let ok(stream) = fs.lines(path("missing"), 1, 1) { return err("missing file"); }
+    if let ok(stream) = fs.chunks(path("notes"), 0, 1) { return err("zero size"); }
+    if let ok(stream) = fs.lines(path("notes"), 1, 0) { return err("zero slots"); }
+    if let ok(stream) = fs.chunks(path("notes"), 16777217, 1) { return err("large chunk"); }
+
+    let watcher = fs.watcher()?;
+    test.expect(fs.watch_paths(watcher, [], [path("edits")])?, "install watcher");
+    if let some(unexpected) = fs.watch_next(watcher, 1) { return err("idle watcher"); }
+    let note = path("edits/note");
+    test.expect(fs.create_text(note, "draft")?, "write note");
+    // A temporary sibling can precede the final path during an atomic save.
+    let mut found = false;
+    while !found {
+        let some(change) = fs.watch_next(watcher, 5000) else { return err("missing final path"); };
+        if change.kind == "rescan" { return err(change.message); }
+        for affected in change.paths {
+            if fs.file_name(affected) == some(path("note")) { found = true; }
+        }
+    }
+    fs.replace_text(note, "final")?;
+    test.expect(fs.watch_change(watcher, 5000), "coalesced update");
+    test.expect(!fs.watch_paths(watcher, [], [])?, "remove roots");
+    print("streams");
+    return ok(());
+}

@@ -23,6 +23,21 @@ fn completion(list: &mut BTreeMap<String, String>, name: &str, kind: u8, detail:
     );
 }
 
+fn bound_slot(before: &str) -> Option<&str> {
+    let (header, parameters) = before.rsplit_once('<')?;
+    if parameters.contains(['>', '(', ')', '{', '}', ';', '=']) {
+        return None;
+    }
+    if !matches!(
+        header.split_whitespace().rev().nth(1),
+        Some("fn" | "struct" | "enum")
+    ) {
+        return None;
+    }
+    let (_, bounds) = parameters.rsplit(',').next()?.split_once(':')?;
+    (bounds.trim().is_empty() || bounds.trim_end().ends_with('+')).then_some(bounds)
+}
+
 fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> String {
     let source = &doc.text[..offset];
     let prefix = source
@@ -32,7 +47,20 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
     let before = &source[..source.len() - prefix.len()];
     let line = before.rsplit(['\n', ';']).next().unwrap_or("").trim();
     let mut list = BTreeMap::new();
-    if line == "use std" {
+    if let Some(bounds) = bound_slot(before) {
+        for (name, detail) in [
+            ("eq", "Equality comparisons"),
+            ("ord", "Total order and equality"),
+            ("add", "Addition and text concatenation"),
+            ("number", "Arithmetic on int, i64, f32 and f64"),
+            ("show", "Text interpolation"),
+            ("send", "Owned values that can be shared with a native task"),
+        ] {
+            if !bounds.split('+').any(|word| word.trim() == name) {
+                completion(&mut list, name, 14, detail, "");
+            }
+        }
+    } else if line == "use std" {
         for (name, _) in STANDARD_MODULES {
             completion(&mut list, name, 9, "Standard module", "");
         }

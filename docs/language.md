@@ -500,6 +500,15 @@ Rain count 2
 * Use `T: ord` for ordered comparisons, sorting and map keys. This also
   allows equality. Floating-point values lack a total order. For a list
   of `f32` values, use `sorted_with(values, math.total_less)`.
+* Use `T: add` for `+` and `+=` on two values of the same numeric type
+  or on two pieces of text.
+* Use `T: number` for arithmetic and comparisons on `int`, `i64`,
+  `f32` or `f64`. It includes addition. It also permits subtraction,
+  multiplication, division and remainder, including compound assignment.
+* Use `T: show` to insert a number, boolean or text into an interpolated
+  string. For custom types, accept a formatting callback.
+* Use `T: send` for owned values you can pass to and share with a native
+  task. The native compiler checks the thread-safety and lifetime requirements.
 
 Use a binding annotation if the call has no other clue about the type.
 For example, `fn blank<T>() -> list<T> { return list<T>(); }` can be
@@ -511,6 +520,32 @@ signatures concrete. They can call generic helpers internally.
 [Score the team](index.html#play/podium) uses two calls to the same
 function. Find which callback makes `U` a `text` and which makes it an
 `int`, then give every rider a bonus.
+
+### Combine bounds
+
+Join requirements with `+`. A scoreboard can combine two values and add
+a label. The same function can join two pieces of a team name.
+
+```rustv playground id=combine-bounds
+fn caption<T: add + show>(text name, T first, T second) -> text {
+    let combined = first + second;
+    return f"{name}: {combined}";
+}
+
+fn main() {
+    print(caption("Score", 4, 7));
+    print(caption("Team", "Blue ", "Birds"));
+}
+```
+
+```text
+Score: 11
+Team: Blue Birds
+```
+
+Try `caption("Ready", true, false)`. Booleans satisfy `show` but fail
+the `add` requirement. The [generic totals example](../examples/generic_totals.rv)
+puts bounds on a record and uses `number` to calculate distances.
 
 ## Generic records and enums
 
@@ -1415,6 +1450,39 @@ converts an `f32` and `math.narrow` rounds back to single precision.
 `json.real` reads a JSON number into an `option<f64>`.
 
 To store the representation of a value, use `math.bits(x)` for `f32`, `math.bits64(x)` for `f64` or `math.i64_bits(x)` for a signed integer. Read those bits back with `math.from_bits(n)`, `math.from_bits64(n)` and `math.i64_from_bits(n)`. For example, `math.from_bits(0x3f800000)` gives `1.0`. Each uses the low bits of an unsigned `int`. Use `math.swap_bytes16(n)`, `math.swap_bytes32(n)` or `math.swap_bytes64(n)` to reverse the bytes within that width. These calls also work in the browser. NaN payloads can change in floating-point operations.
+
+### Keep a matched value
+
+Write `pattern as name` to keep the value that matched. The name is
+available to the guard and body after the pattern succeeds. This works
+inside payloads, record fields and lists, and in `let`, `if let`,
+`while let` and `for let` patterns.
+
+```rustv playground id=keep-a-match
+fn main() {
+    let scores = [3, 2, 5];
+    match scores {
+        [1..=5 as first, ..rest] as all if list_len(rest) >= 2 {
+            print(f"Opened with {first} across {list_len(all)} games");
+        }
+        _ { print("Waiting for scores"); }
+    }
+    for let 3..=5 as score in scores {
+        print(f"Bonus for {score}");
+    }
+}
+```
+
+```text
+Opened with 3 across 3 games
+Bonus for 3
+Bonus for 5
+```
+
+Try a first score of 6 to see the fallback arm. The `as` name
+doesn't change the values a pattern covers. Each alternative in a
+shared arm must bind the same names. The [scorecard example](../examples/pattern_captures.rv)
+also keeps the record containing the scores.
 
 ## Early exits and literal matches
 

@@ -407,9 +407,44 @@ Remove the named file entry. A missing file, directory or permission failure giv
 
 Check a regular file against a stamp before removing it. A mismatch returns an error. Other writers can still race this check. On Unix a directory sync follows removal.
 
+## Stream a file in the background
+
+Pass a UTF-8 file name to this program. It prints the lines, then counts all the original bytes, including line endings. Each reader sends through a bounded [task queue](task.md), so a slow consumer can process a large file without loading it all at once.
+
+```rustv
+use std bytes;
+use std fs;
+use std task;
+
+fn main() -> result<unit> {
+    if list_len(args()) == 0 { return err("Pass a text file"); }
+    let file = args()[0];
+    let rows = fs.lines(file, 4096, 4)?;
+    while let some(row) = task.receive(rows) { print(row?); }
+
+    let blocks = fs.chunks(file, 8192, 2)?;
+    let mut total = 0;
+    while let some(block) = task.receive(blocks) {
+        total += bytes.len(block?);
+    }
+    print(f"{total} bytes");
+    return ok(());
+}
+```
+
+Opening the file can fail before you receive the queue. A read error arrives as the last `err` message. End of file closes the queue. Call `task.close` on a receiver to stop reading early. Use these helpers for regular files.
+
+### `fs.lines`
+
+Read UTF-8 lines with a byte limit per line and a positive queue capacity. The reader strips LF and CRLF. Empty lines are preserved, as is the final line without a terminator. The limit counts bytes before the terminator and must be between 1 byte and 16 MiB, inclusive. Invalid UTF-8 or an oversized line ends the stream with an error.
+
+### `fs.chunks`
+
+Read blocks of the requested byte size into a queue with the specified capacity. Choose 1 byte through 16 MiB and a positive capacity. Only the final block can be shorter. An empty file produces no blocks.
+
 ## Watch for edits
 
-Make a change in the current directory within five seconds of starting this example. Use the signal to refresh your listing. Multiple changes can be combined into one notification.
+Make a change in the current directory within five seconds of starting this example. Saving a document can create a temporary file before renaming it to the final path. Keep reading until the edits settle. Use the signal to refresh your listing.
 
 ```rustv
 use std fs;
@@ -417,7 +452,13 @@ use std fs;
 fn main() -> result<unit> {
     let watcher = fs.watcher()?;
     if fs.watch_paths(watcher, list<path>(), [path(".")])? {
-        if fs.watch_change(watcher, 5000) { print("Refresh the directory"); }
+        let mut wait = 5000;
+        while let some(change) = fs.watch_next(watcher, wait) {
+            if change.kind == "rescan" { print(change.message); }
+            for file in change.paths { print(f"{change.kind} {fs.display(file)}"); }
+            wait = 100;
+        }
+        if fs.watch_change(watcher, 100) { print("More edits arrived"); }
     }
     return ok(());
 }
@@ -433,7 +474,11 @@ Replace the watched roots with recursive and shallow lists. Redundant roots can 
 
 ### `fs.watch_change`
 
-Wait for a change notification for up to `milliseconds`. True means a change was signaled, false means the wait expired. Access-only events are ignored.
+Wait for a change notification for up to `milliseconds`. A true result consumes all currently queued notifications. A false result means the wait expired. Access-only events are ignored.
+
+### `fs.watch_next`
+
+Wait up to `milliseconds` for one [`fs.Change`](../api-types.md#fschange) from the same queue. A timeout returns `none()`. The operating system may combine events or report several for a single edit. Refresh the watched roots when the kind is `"rescan"`. This also happens when the consumer falls more than 256 events behind.
 
 ## Inspect a large binary file
 

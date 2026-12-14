@@ -61,6 +61,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("bytes", StandardLibrary::Modules),
     ("cli", StandardLibrary::Modules),
     ("color", StandardLibrary::Modules),
+    ("crypto", StandardLibrary::Modules),
     ("csv", StandardLibrary::Modules),
     ("desktop", StandardLibrary::Modules),
     ("docopt", StandardLibrary::Modules),
@@ -84,6 +85,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("log", StandardLibrary::Modules),
     ("math", StandardLibrary::Modules),
     ("music", StandardLibrary::Modules),
+    ("net", StandardLibrary::Modules),
     ("option", StandardLibrary::Modules),
     ("parquet", StandardLibrary::Parquet),
     ("pcm", StandardLibrary::Modules),
@@ -1231,8 +1233,21 @@ mod scanner {
 
     include!(env!("RUSTV_TYPES_RS"));
 
-    async fn rv_identifier_token(word: String) -> bool {
-        word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+    include!(env!("RUSTV_SYNTAX_RS"));
+
+    async fn rv_token_first_byte(word: String) -> u64 {
+        word.as_bytes().first().map_or(256, |b| u64::from(*b))
+    }
+
+    pub fn statement(words: Arc<Vec<String>>, pos: usize, in_loop: bool) -> (rv_Statement, usize) {
+        let parsed = block_on(rv_parse_statement(RvList(words), pos as u64, in_loop));
+        (parsed.p_form, parsed.p_next as usize)
+    }
+
+    pub fn primary(words: Arc<Vec<String>>, pos: usize, bound: bool, external: bool,
+                   synchronous: bool) -> (rv_Primary, usize) {
+        let parsed = block_on(rv_parse_primary(RvList(words), pos as u64, bound, external, synchronous));
+        (parsed.p_form, parsed.p_next as usize)
     }
 
     pub fn parse_type(
@@ -1256,6 +1271,13 @@ mod scanner {
         } else {
             Err(parsed.p_error)
         };
+        (parsed.p_next as usize, result)
+    }
+
+    pub fn parse_bounds(words: Arc<Vec<String>>, pos: usize, parameter: &str, freestanding: bool)
+        -> (usize, super::Result<String>) {
+        let parsed = block_on(rv_parse_bounds(RvList(words), pos as u64, parameter.to_owned(), freestanding));
+        let result = if parsed.p_error.is_empty() { Ok(parsed.p_code) } else { Err(parsed.p_error) };
         (parsed.p_next as usize, result)
     }
 

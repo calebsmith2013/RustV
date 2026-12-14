@@ -12,6 +12,8 @@ Run commands from the repository root. See [toolchain prerequisites](../docs/too
 | Native engine and compiled web | `make check-lantern` and `make check-lantern-web` with the engine prerequisites |
 | Full Linux acceptance | `make check-sdk-linux-full` |
 
+For a long manual comparison during SDK development, set `RUSTV_DOCS_SDK` to a complete, matched native SDK directory and `RUSTV_LANTERN_SDK` to its engine-enabled counterpart. `python3 tests/docs.py` uses those drivers while comparing each example. Replacing libraries in the active build directory during a comparison can mix versions.
+
 `make check` covers bootstrap, language, standard library, examples, ports and interop. Some full Linux integration tests need the packaged engines. Set `RUSTV_SDK` to an extracted full SDK or provide the Docker build prerequisites described in the README.
 
 For portable releases, the manual is built once and tested with the platform archives on all six native runners. `tests/installers.py` exercises the scripts against a local distribution. Test installed commands from a fresh directory and include paths containing spaces. Check live download links separately after publication.

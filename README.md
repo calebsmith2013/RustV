@@ -226,7 +226,7 @@ Use the same build command for each example, replacing the source and output pat
 
 RustV owns its standard API. Implementations can start in Rust and move into RustV while callers keep the same source. The CSV encoder, glob collector, RFC 3339 clock helper and Lantern library compile from RustV during the SDK build. The SDK also precompiles the matching and date libraries behind `use std regex;` and `use std time;`. [Standard API](docs/standard.md)
 
-`make bootstrap` builds the Rust seed. `make compiler` builds stage one with a RustV scanner, record parser and renderer, binary-expression parser, type parser and function signature parser. `make check-bootstrap` rebuilds the next compiler, checks regenerated code, and runs an application with it. Primary expressions, statements, scope checks and the backend driver still use Rust. Whole-compiler self-hosting, Rust-style ownership checking, and further LanternEngine integration remain in development.
+`make bootstrap` builds the Rust seed. `make compiler` builds stage one with RustV components for scanning, records, type and function signatures, binary expressions, [primary expressions and statement forms](compiler/syntax.rv). `make bootstrap-report` counts the RustV compiler functions and compares regenerated code across three stages. `make check-bootstrap` also checks diagnostics and runs applications. Rust still handles scope and name resolution, nested control flow, backend code generation and the driver. [Bootstrap details](docs/toolchain.md#bootstrap)
 
 Scanner, parser and mapped backend errors include the RustV file path, line and column. [Read a compiler error](docs/language.md#read-a-compiler-error) to see type hints, multi-file locations and how to inspect the backend output.
 

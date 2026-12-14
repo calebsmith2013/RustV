@@ -28,7 +28,7 @@ const rustvCalls = (() => {
         const local = new Map();
         // A parameter can be a callback with its own comma-separated type
         // list. RustV limits callback arguments to ordinary value types.
-        const header = /\s*(<[\w,:\s]+>\s*)?\(((?:[^(){};]|\([^(){};]*\))*)\)\s*(?:->\s*([\w.,<>\s]+))?(?=[{;])/y;
+        const header = /\s*(<[\w,:+\s]+>\s*)?\(((?:[^(){};]|\([^(){};]*\))*)\)\s*(?:->\s*([\w.,<>\s]+))?(?=[{;])/y;
         for (const match of code.matchAll(/\b(fn|struct|enum|const)\s+([a-zA-Z_]\w*)/g)) {
             const [, kind, name] = match;
             const offset = match.index + match[0].length - name.length;
@@ -217,6 +217,12 @@ const rustvCalls = (() => {
         // visible outer name even when its new type is still incomplete.
         function bind(pattern, type, depth = 0) {
             if (depth > 12 || pattern === "_" || !pattern) return;
+            const alias = /^([\s\S]+?)\s+as\s+([a-zA-Z_]\w*)$/.exec(pattern);
+            if (alias) {
+                names.set(alias[2], type);
+                bind(alias[1], type, depth + 1);
+                return;
+            }
             if (/^[a-zA-Z_]\w*$/.test(pattern)) {
                 names.set(pattern, type);
                 return;

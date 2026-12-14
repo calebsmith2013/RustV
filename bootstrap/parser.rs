@@ -8,6 +8,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 #[path = "tables.rs"]
 mod tables;
 
+#[cfg(not(rv_scanner))]
+#[path = "syntax_seed.rs"]
+mod syntax;
+#[cfg(rv_scanner)]
+use super::scanner as syntax;
+
 // Keep angle brackets separate in the scanner, since list<list<int>> and
 // similar types need one closing token per argument list. Only an expression
 // with a left operand may combine them into a shift or a >= comparison.
@@ -344,34 +350,6 @@ impl Parser {
         let value = self.ty()?;
         self.expect(">")?;
         Ok((key, value))
-    }
-
-    // A local may share a constructor name, e.g. `set < limit`. Only
-    // disambiguate when necessary so malformed types keep precise errors.
-    fn starts_collection(&self, name: &str, scope: &Scope) -> bool {
-        if !self.at("<") {
-            return false;
-        }
-        if !scope.bindings.contains_key(name) {
-            return true;
-        }
-        let words = self.words.as_slice();
-        let mut depth = 0;
-        for (i, word) in words.iter().enumerate() {
-            match word.as_str() {
-                "<" => depth += 1,
-                ">" => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return matches!(&words[i+1..], [open, close, ..] if open == "(" && close == ")");
-                    }
-                }
-                "," | "." => {}
-                _ if word.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_') => {}
-                _ => break,
-            }
-        }
-        false
     }
 
     #[cfg(rv_scanner)]
@@ -1201,69 +1179,36 @@ impl Parser {
     }
 
     fn expression_in(&mut self, scope: &Scope, minimum: u8, loop_source: bool) -> Result<String> {
+        use syntax::rv_Primary::*;
         let first = self.words.pos;
-        let token = self.take()?;
-        if self.synchronous && token == "await_rust" && self.at("(") {
-            return Err("await_rust needs the async runtime".into());
-        }
-        let lhs = match token.as_str() {
-            "@text" => self.interpolated_text(scope)?,
-            "@}" => return Err("expected an expression before the end of the interpolation field".into()),
-            "," | ";" | ")" | "]" | "}" => {
-                return Err(format!("expected an expression before {token}"));
+        let bound = self.words.as_slice().first()
+            .is_some_and(|name| matches!(name.as_str(), "map" | "list" | "set") && scope.bindings.contains_key(name));
+        let (form, next) = syntax::primary(self.words.all.clone(), first, bound, !self.external.is_empty(), self.synchronous);
+        self.words.pos = next;
+        let lhs = match form {
+            v_Failure(message) => return Err(message),
+            v_Code(value) => value,
+            v_Interpolation => self.interpolated_text(scope)?,
+            v_Wrap { p_left: left, p_right: right, p_prefix: prefix } => {
+                let value = self.expression(scope, if prefix { PREFIX } else { 0 })?;
+                if !prefix { self.end_arguments()?; }
+                format!("{left}{value}{right}")
             }
-            "borrow" | "owned" | "rust_result" | "await_rust" if self.at("(") => {
-                self.expect("(")?;
-                let value = self.expression(scope, 0)?;
-                self.end_arguments()?;
-                match token.as_str() {
-                    "borrow" => format!("&({value})"),
-                    "owned" => format!("({value}).to_owned()"),
-                    "await_rust" => format!("({value}).await"),
-                    _ => format!("({value}).map_err(|error| error.to_string())"),
-                }
-            }
-            "map" if self.starts_collection(&token, scope) => {
-                let (k, v) = self.map_types()?;
-                self.expect("(")?;
-                self.expect(")")?;
-                format!("RvMap::<{k},{v}>::new()")
-            }
-            "none" if self.at("(") => {
-                self.expect("(")?;
-                self.expect(")")?;
-                "Option::None".into()
-            }
-            "some" | "ok" | "err" if self.at("(") => {
-                self.expect("(")?;
-                let value = self.expression(scope, 0)?;
-                self.end_arguments()?;
-                let variant = match token.as_str() {
-                    "ok" => "Result::Ok",
-                    "err" => "Result::Err",
-                    _ => "Option::Some",
-                };
-                format!("{variant}({value})")
-            }
-            "embed_bytes" | "embed_text" if self.at("(") => {
-                self.expect("(")?;
-                let literal = self.take()?;
+            v_Embedded { p_path: literal, p_string: text } => {
                 let source = self.asset_source.as_deref()
                     .ok_or("embedded files require an application or a standard module")?;
-                let value = self.assets.expression(source, &literal, token == "embed_text")?;
+                let value = self.assets.expression(source, &literal, text)?;
                 self.end_arguments()?;
                 value
             }
-            "b" if self.words.as_slice().first().is_some_and(|s| s.starts_with('"')) => {
-                let literal = self.take()?;
+            v_Bytes { p_value: literal, p_hex: false } => {
                 if self.standard.contains("native") {
                     format!("rustv_modules::native::literal({literal}.as_bytes())")
                 } else {
                     format!("std::sync::Arc::<[u8]>::from({literal}.as_bytes())")
                 }
             }
-            "hex" if self.words.as_slice().first().is_some_and(|s| s.starts_with('"')) => {
-                let literal = self.take()?;
+            v_Bytes { p_value: literal, p_hex: true } => {
                 let digits = &literal[1..literal.len() - 1];
                 if digits.len() % 2 != 0 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                     return Err("hex byte literal requires pairs of hexadecimal digits".into());
@@ -1279,7 +1224,13 @@ impl Parser {
                     format!("std::sync::Arc::<[u8]>::from(&b\"{escaped}\"[..])")
                 }
             }
-            "list" | "set" if self.starts_collection(&token, scope) => {
+            v_Collection(token) if token == "map" => {
+                let (k, v) = self.map_types()?;
+                self.expect("(")?;
+                self.expect(")")?;
+                format!("RvMap::<{k},{v}>::new()")
+            }
+            v_Collection(token) => {
                 self.expect("<")?;
                 let element = self.ty()?;
                 self.expect(">")?;
@@ -1291,53 +1242,25 @@ impl Parser {
                     format!("RvList::<{element}>::new(Vec::new())")
                 }
             }
-            "[" => self.list_literal(scope)?,
-            "true" | "false" => token,
-            "(" if self.at(")") => {
-                self.take()?;
-                "()".into()
-            }
-            "(" => {
+            v_List => self.list_literal(scope)?,
+            v_Group => {
                 let expr = self.expression(scope, 0)?;
                 self.expect(")")?;
                 expr
             }
-            "!" => format!(
-                "(!{{ let operand: bool = {}; operand }})",
-                self.expression(scope, PREFIX)?
-            ),
-            "~" => format!("(!RvInteger::bits({}))", self.expression(scope, PREFIX)?),
-            "-" if self.words.as_slice().first().is_some_and(|s| {
-                s.starts_with(|c: char| c.is_ascii_digit()) && s.ends_with("i64")
-            }) => format!("({})", integer_literal(&self.take()?, true)?),
-            "-" => format!("(-{})", self.expression(scope, PREFIX)?),
-            "match" => format!("({})", self.match_body(scope)?),
-            "if" => format!("({})", self.conditional(scope, true)?.0),
-            _ if token.starts_with('"') => {
-                // String and &str support equality in either order. Borrow a
-                // direct literal for that comparison only. Indexing, ordering
-                // and expressions returning text still need an owned String.
-                let before = self.words.pos.checked_sub(2)
-                    .and_then(|i| self.words.all.get(i))
-                    .map(String::as_str);
-                let after = self.words.as_slice().first().map(String::as_str);
-                let left = matches!(after, Some("==" | "!="))
-                    && matches!(before, Some("(" | "{" | "if" | "while" | "return" | "=" | "&&" | "||" | ","));
-                let right = matches!(before, Some("==" | "!="))
-                    && matches!(after, Some(";" | "," | ")" | "]" | "{" | "}" | "&&" | "||"));
-                if self.external.is_empty() && (left || right) {
-                    token
-                } else {
-                    format!("String::from({token})")
-                }
-            }
-            _ if token.starts_with(|c: char| c.is_ascii_digit()) => {
-                if super::literals::is_float(&token) {
-                    token
-                } else {
-                    integer_literal(&token, false)?
-                }
-            }
+            v_Negative(token) => format!("({})", integer_literal(&token, true)?),
+            v_Number(token) if super::literals::is_float(&token) => token,
+            v_Number(token) => integer_literal(&token, false)?,
+            v_Match => format!("({})", self.match_body(scope)?),
+            v_Conditional => format!("({})", self.conditional(scope, true)?.0),
+            v_Name(token) => self.primary_name(token, scope, loop_source)?,
+        };
+        self.finish_expression(scope, first, minimum, lhs)
+    }
+
+    // Only the name form needs the current scope, import and callback tables.
+    fn primary_name(&mut self, token: String, scope: &Scope, loop_source: bool) -> Result<String> {
+        Ok(match token.as_str() {
             _ if self.at(":") => self.construct_named_type(format!("rv_{token}"), scope)?,
             _ if self.starts_imported_variant(&token) => self.imported_variant(&token)?,
             _ if self.starts_library_type(&token) => {
@@ -1380,8 +1303,7 @@ impl Parser {
                 Some(value) => value.reference(&token),
                 None => return Err(self.unknown_value(scope, &token)),
             },
-        };
-        self.finish_expression(scope, first, minimum, lhs)
+        })
     }
 
     // A branch can be a statement, the last value in a block, or just
@@ -1559,33 +1481,6 @@ impl Parser {
         format!("(match RvPropagate::branch({value}) {{ Ok(next) => next, Err(exit) => return exit }})")
     }
 
-    fn starts_assignment(&self) -> bool {
-        let words = self.words.as_slice();
-        let mut next = 1;
-        loop {
-            match words.get(next).map(String::as_str) {
-                Some(".") => next += 2,
-                Some("[") => {
-                    let mut depth = 1;
-                    next += 1;
-                    while depth > 0 {
-                        match words.get(next).map(String::as_str) {
-                            Some("[") => depth += 1,
-                            Some("]") => depth -= 1,
-                            None => return false,
-                            _ => {}
-                        }
-                        next += 1;
-                    }
-                }
-                _ => break,
-            }
-        }
-        words.get(next).is_some_and(|word| {
-            matches!(word.as_str(), "=" | "+=" | "-=" | "*=" | "/=" | "%=")
-        })
-    }
-
     fn for_loop(&mut self, scope: &Scope, code: &mut String, collect: bool) -> Result<()> {
         self.expect("for")?;
         let filter = self.at("let");
@@ -1679,158 +1574,141 @@ impl Parser {
     }
 
     fn statement_inner(&mut self, scope: &mut Scope, code: &mut String) -> Result<()> {
-        if self.at("for") {
-            return self.for_loop(scope, code, false);
-        }
-        if self.at("return") {
-            self.take()?;
-            if self.at(";") {
+        use syntax::rv_Statement::*;
+        let first = self.words.pos;
+        let (form, next) = syntax::statement(self.words.all.clone(), first, scope.in_loop);
+        self.words.pos = next;
+        match form {
+            v_Failure(message) => return Err(message),
+            v_For => return self.for_loop(scope, code, false),
+            v_Return(false) => {
                 code.push_str("return;\n");
-            } else {
+                return Ok(());
+            }
+            v_Return(true) => {
                 let value = self.expression(scope, 0)?;
                 code.push_str(&format!("return {value};\n"));
             }
-            return self.expect(";");
-        }
-        if self.at("while") {
-            self.take()?;
-            let (guard, success) = self.condition(scope)?;
-            if guard == "true" {
-                code.push_str("loop ");
-            } else {
-                code.push_str(&format!("while {guard} "));
-            }
-            let mut body = success.unwrap_or_else(|| scope.clone());
-            body.in_loop = true;
-            return self.block(body, code);
-        }
-        if self.at("break") || self.at("continue") {
-            let keyword = self.take()?;
-            if !scope.in_loop {
-                return Err(format!("{keyword} outside a loop"));
-            }
-            code.push_str(&keyword);
-            self.expect(";")?;
-            code.push_str(";\n");
-            return Ok(());
-        }
-        if self.at("let") {
-            self.take()?;
-            let (binding, mutable) = if self.at("mut") {
-                self.take()?;
-                (Binding::Mutable, "mut ")
-            } else {
-                (Binding::Immutable, "")
-            };
-            let local = self.take()?;
-            if matches!(local.as_str(), "true" | "false" | "-" | "[")
-                || self.declarations.constants.contains_key(&local)
-                || local.starts_with(|ch: char| ch.is_ascii_digit() || ch == '"')
-                || (local == "_" && self.at("="))
-                || self.at("(")
-                || self.starts_library_type(&local)
-                || matches!(self.words.as_slice(), [a, b, ..] if a == ":" && b == ":") {
-                if !mutable.is_empty() {
-                    return Err("let-else bindings are immutable".into());
-                }
-                return self.let_pattern(local, scope, code);
-            }
-            if !local.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_') {
-                return Err(format!("expected identifier, got {local}"));
-            }
-            let annotation = if self.at(":") {
-                self.take()?;
-                format!(": {}", self.ty()?)
-            } else {
-                String::new()
-            };
-            self.expect("=")?;
-            let value = self.expression(scope, 0)?;
-            if scope.bindings.insert(local.clone(), binding).is_some() {
-                return Err(format!("duplicate binding {local}"));
-            }
-            code.push_str(&format!("let {mutable}p_{local}{annotation} = {value};\n"));
-        } else if self.starts_assignment() {
-            let (indices, place, element) = self.place_path(scope, true)?;
-            let op = self.take()?;
-            let value = self.expression(scope, 0)?;
-            if let Some(index) = element {
-                let update = if op == "+=" {
-                    "RvAdd::rv_add_assign(item, rhs)".to_owned()
+            v_While => {
+                let (guard, success) = self.condition(scope)?;
+                if guard == "true" {
+                    code.push_str("loop ");
                 } else {
-                    format!("*item {op} rhs")
-                };
-                code.push_str(&format!(
-                    "{{{indices}let rhs = {value}; RvWriteIndex::update(&mut {place},{index},|item| {update});}}\n"
-                ));
-            } else if op == "+=" {
-                code.push_str(&format!(
-                    "{{{indices}let rhs = {value}; RvAdd::rv_add_assign(&mut {place}, rhs);}}\n"
-                ));
-            } else if indices.is_empty() {
-                code.push_str(&format!("{place} {op} {value};\n"));
-            } else {
-                code.push_str(&format!(
-                    "{{{indices}let rhs = {value}; {place} {op} rhs;}}\n"
-                ));
-            }
-        } else if self.at("spawn") {
-            if self.playground.is_some() {
-                self.take()?;
-                return Err("spawn requires the native scheduler".into());
-            }
-            if self.synchronous {
-                return Err("spawn needs the async runtime".into());
-            }
-            self.take()?;
-            let target = self.name()?;
-            let target = self.qualified(target)?;
-            let call = self.call(&target, scope)?;
-            if target.starts_with("::") {
-                return Err("wrap a Rust call in a RustV function to spawn it".into());
-            }
-            self.spawned = true;
-            code.push_str(&format!(
-                "{{let child = {call}; tasks.push(schedule(Box::pin(async move {{ child.await; }})));}}\n"
-            ));
-        } else {
-            let mutation = matches!(self.words.as_slice(),
-                [name, open, ..] if open == "(" && Mutation::named(name).is_some());
-            let value = if self.at("if") || self.at("match") {
-                let first = self.words.pos;
-                let (branch, can_index) = match self.take()?.as_str() {
-                    "if" => self.conditional(scope, false)?,
-                    _ => (self.match_body(scope)?, true),
-                };
-                // An if without else cannot produce a collection. A
-                // comprehension cannot be a subscript of a branch either.
-                // Keep indexing a complete conditional, e.g. if a { x }
-                // else { y }[0], working as before.
-                if self.at("[") && (!can_index || self.words.as_slice().get(1).is_some_and(|w| w == "for")) {
-                    code.push_str(&branch);
-                    return Ok(());
+                    code.push_str(&format!("while {guard} "));
                 }
-                let end = self.words.pos;
-                let value = self.finish_expression(scope, first, 0, branch)?;
-                // A standalone branch needs no semicolon between statements.
-                if self.words.pos == end && !self.at(";") {
-                    code.push_str(&value);
-                    return Ok(());
-                }
-                value
-            } else {
-                self.expression(scope, 0)?
-            };
-            // The final expression supplies the value of this block. An
-            // explicit semicolon discards it, including a mutation's result.
-            if self.at("}") {
-                code.push_str(&value);
-                code.push('\n');
+                let mut body = success.unwrap_or_else(|| scope.clone());
+                body.in_loop = true;
+                return self.block(body, code);
+            }
+            v_Exit(keyword) => {
+                code.push_str(&keyword);
+                code.push_str(";\n");
                 return Ok(());
             }
-            if mutation { code.push_str("let _ = "); }
-            code.push_str(&value);
-            code.push_str(";\n");
+            v_Bind { p_name: local, p_mutable: writable, p_pattern: pattern } => {
+                if pattern || self.declarations.constants.contains_key(&local) || self.starts_library_type(&local) {
+                    if writable { return Err("let-else bindings are immutable".into()); }
+                    return self.let_pattern(local, scope, code);
+                }
+                let (binding, mutable) = if writable {
+                    (Binding::Mutable, "mut ")
+                } else {
+                    (Binding::Immutable, "")
+                };
+                let annotation = if self.at(":") {
+                    self.take()?;
+                    format!(": {}", self.ty()?)
+                } else {
+                    String::new()
+                };
+                self.expect("=")?;
+                let value = self.expression(scope, 0)?;
+                if scope.bindings.insert(local.clone(), binding).is_some() {
+                    return Err(format!("duplicate binding {local}"));
+                }
+                code.push_str(&format!("let {mutable}p_{local}{annotation} = {value};\n"));
+            }
+            v_Assignment => {
+                let (indices, place, element) = self.place_path(scope, true)?;
+                let op = self.take()?;
+                let value = self.expression(scope, 0)?;
+                if let Some(index) = element {
+                    let update = if op == "+=" {
+                        "RvAdd::rv_add_assign(item, rhs)".to_owned()
+                    } else {
+                        format!("*item {op} rhs")
+                    };
+                    code.push_str(&format!(
+                        "{{{indices}let rhs = {value}; RvWriteIndex::update(&mut {place},{index},|item| {update});}}\n"
+                    ));
+                } else if op == "+=" {
+                    code.push_str(&format!(
+                        "{{{indices}let rhs = {value}; RvAdd::rv_add_assign(&mut {place}, rhs);}}\n"
+                    ));
+                } else if indices.is_empty() {
+                    code.push_str(&format!("{place} {op} {value};\n"));
+                } else {
+                    code.push_str(&format!(
+                        "{{{indices}let rhs = {value}; {place} {op} rhs;}}\n"
+                    ));
+                }
+            }
+            v_Spawn => {
+                if self.playground.is_some() {
+                    self.take()?;
+                    return Err("spawn requires the native scheduler".into());
+                }
+                if self.synchronous {
+                    return Err("spawn needs the async runtime".into());
+                }
+                self.take()?;
+                let target = self.name()?;
+                let target = self.qualified(target)?;
+                let call = self.call(&target, scope)?;
+                if target.starts_with("::") {
+                    return Err("wrap a Rust call in a RustV function to spawn it".into());
+                }
+                self.spawned = true;
+                code.push_str(&format!(
+                    "{{let child = {call}; tasks.push(schedule(Box::pin(async move {{ child.await; }})));}}\n"
+                ));
+            }
+            v_Branch(_) | v_Evaluate => {
+                let mutation = matches!(form, v_Evaluate) && matches!(self.words.as_slice(),
+                    [name, open, ..] if open == "(" && Mutation::named(name).is_some());
+                let value = if let v_Branch(conditional) = form {
+                    let (branch, can_index) = if conditional { self.conditional(scope, false)? }
+                        else { (self.match_body(scope)?, true) };
+                    // An if without else cannot produce a collection. A
+                    // comprehension cannot be a subscript of a branch either.
+                    // Keep indexing a complete conditional, e.g. if a { x }
+                    // else { y }[0], working as before.
+                    if self.at("[") && (!can_index || self.words.as_slice().get(1).is_some_and(|w| w == "for")) {
+                        code.push_str(&branch);
+                        return Ok(());
+                    }
+                    let end = self.words.pos;
+                    let value = self.finish_expression(scope, first, 0, branch)?;
+                    // A standalone branch needs no semicolon between statements.
+                    if self.words.pos == end && !self.at(";") {
+                        code.push_str(&value);
+                        return Ok(());
+                    }
+                    value
+                } else {
+                    self.expression(scope, 0)?
+                };
+                // The final expression supplies the value of this block. An
+                // explicit semicolon discards it, including a mutation's result.
+                if self.at("}") {
+                    code.push_str(&value);
+                    code.push('\n');
+                    return Ok(());
+                }
+                if mutation { code.push_str("let _ = "); }
+                code.push_str(&value);
+                code.push_str(";\n");
+            }
         }
         self.expect(";")?;
         Ok(())
@@ -1952,14 +1830,8 @@ impl Parser {
             }
             let bound = if self.at(":") {
                 self.take()?;
-                match self.name()?.as_str() {
-                    "eq" => " + PartialEq",
-                    "ord" => " + Ord",
-                    other => return Err(format!("unknown bound {other} for {name}, expected eq or ord")),
-                }
-            } else {
-                ""
-            };
+                self.type_bounds(&name)?
+            } else { String::new() };
             parameters.names.push(format!("rv_{name}"));
             parameters.bounds.push(format!("rv_{name}: Clone{bound}"));
             if !self.at(",") { break; }
@@ -1967,6 +1839,38 @@ impl Parser {
         }
         self.expect(">")?;
         Ok(parameters)
+    }
+
+    #[cfg(rv_scanner)]
+    fn type_bounds(&mut self, name: &str) -> Result<String> {
+        let (next, result) = super::scanner::parse_bounds(
+            self.words.all.clone(), self.words.pos, name, self.freestanding);
+        self.words.pos = next;
+        result
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn type_bounds(&mut self, name: &str) -> Result<String> {
+        let mut seen = HashSet::new();
+        let mut code = String::new();
+        loop {
+            let bound = self.name()?;
+            if !seen.insert(bound.clone()) {
+                return Err(format!("duplicate bound {bound} for {name}"));
+            }
+            code.push_str(match bound.as_str() {
+                "eq" => " + PartialEq",
+                "ord" => " + Ord",
+                "add" => " + RvAdd",
+                "number" => " + RvNumber",
+                "show" if self.freestanding => return Err("show requires the text runtime".into()),
+                "show" => " + RvTextPart",
+                "send" => " + Send + Sync + 'static",
+                _ => return Err(format!("unknown bound {bound} for {name}, expected eq, ord, add, number, show or send")),
+            });
+            if !self.at("+") { return Ok(code); }
+            self.take()?;
+        }
     }
 
     fn function(&mut self, abi: Option<&mut Interface>, borrowed: bool) -> Result<String> {

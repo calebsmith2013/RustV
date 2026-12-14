@@ -224,17 +224,27 @@ A failure with an outer message and an optional chain of causes. Start with `err
 
 ### `task.Channel`
 
-The two endpoints of a bounded text queue returned by `task.channel`. Give producers a sender and consumers a receiver. Keeping the whole channel alive also keeps a sender alive.
+The two endpoints of a bounded queue. Use `task.channel` for text or `task.channel_of` for `task.Channel<T>`. Keeping the whole channel alive also keeps a sender alive. Use `task.close` to finish even when copies are still in scope.
 
-[`task.Sender sender`](#tasksender) · [`task.Receiver receiver`](#taskreceiver)
+[`task.Sender<T> sender`](#tasksender) · [`task.Receiver<T> receiver`](#taskreceiver)
 
 ### `task.Sender`
 
-An endpoint that enqueues text with `task.send`. Copies write to the same queue. A send waits for capacity and can fail when there are no receivers left.
+An endpoint that enqueues messages of type `T` with `task.send`. Copies write to the same queue. A send waits for capacity and can fail when the queue closes. A bare `task.Sender` sends text.
 
 ### `task.Receiver`
 
-A shared read endpoint for `task.receive` and `task.receive_timeout`. Each message is consumed once across all copies. A closed, drained queue has no next item.
+A shared read endpoint for `task.receive` and `task.receive_timeout`. Each message is consumed once across all copies. A closed, drained queue has no next item. A bare `task.Receiver` receives text.
+
+### `task.Selected`
+
+One message returned by `task.select`. The index refers to the position of the receiver in the original list, starting at zero.
+
+`int index` · `T value`
+
+### `task.Cancellation`
+
+A shared stop signal created with `task.cancellation`. A call to `task.cancel` wakes all current waiters and stays visible to future callers.
 
 ### `task.Group`
 
@@ -484,7 +494,13 @@ An exclusive lock held by a shared file or directory handle. Keep a copy alive t
 
 ### `fs.Watcher`
 
-A native source of change notifications. Create one with `fs.watcher`, register locations using `fs.watch_paths` and wait for changes with `fs.watch_change`.
+A native source of change notifications. Create one with `fs.watcher`, register locations using `fs.watch_paths` and wait using `fs.watch_change` or `fs.watch_next`. Copies share the queue.
+
+### `fs.Change`
+
+An edit from `fs.watch_next`. The kind is `create`, `modify`, `remove`, `rename`, `other` or `rescan`. A rename may include both old and new paths. The paths depend on the platform. For `rescan` the message describes why the listing should be refreshed.
+
+`text kind` · `list<path> paths` · `text message`
 
 ### `glob.Paths`
 
@@ -524,6 +540,16 @@ A connected Unix socket from `io.local_connect` or `io.local_accept`. Use `io.lo
 
 ## Hashes, identifiers and requests
 
+### `crypto.Sealed`
+
+An AES-256-GCM message returned by `crypto.seal`. Keep both the 12-byte nonce and the ciphertext with its appended 16-byte tag. The associated data is supplied separately when opening the message.
+
+`bytes nonce` · `bytes data`
+
+### `crypto.SigningKey`
+
+An Ed25519 signing key. Copies share the same handle. `crypto.public_key` returns its public verification key.
+
 ### `hash.Blake3`
 
 An incremental BLAKE3 state. Keep the result of each `hash.update`, `hash.read` or `hash.mapped` call. Use `hash.digest` for the default bytes, or `hash.output` for an explicit range.
@@ -561,6 +587,40 @@ A numeric address from [`url.ip`](api/url.md#read-a-numeric-address). The fields
 ### `url.Value`
 
 An address parsed with `url.parse`. Keep the value to resolve relative links with `url.resolve` or inspect its host with `url.host`. Use `url.text` for the serialized address.
+
+### `net.Listener`
+
+A TCP listening socket opened by `net.tcp_listen`. Accept raw TCP or plain WebSocket connections with `net.tcp_accept` or `net.ws_accept`.
+
+`text address` · `int port`
+
+### `net.Connection`
+
+One TCP stream. The address is the local end of the stream. The peer is the remote address. Each includes a port.
+
+`text address` · `text peer`
+
+### `net.DatagramSocket`
+
+A UDP endpoint returned by `net.udp_bind`. Share copies between tasks to send and receive through one port.
+
+`text address` · `int port`
+
+### `net.Datagram`
+
+One UDP packet. Send a reply to `peer` with `net.udp_send`.
+
+`text peer` · `bytes data`
+
+### `net.WebSocket`
+
+A shared WebSocket endpoint from `net.ws_connect` or `net.ws_accept`. It preserves message boundaries and allows a read and write to progress concurrently.
+
+### `net.Message`
+
+One WebSocket message. For `"text"` use `text`, for `"binary"` use `data` and for `"close"` use `code` and the optional reason in `text`. Unused text and byte fields are empty. A code of zero means no close status was provided.
+
+`text kind` · `text text` · `bytes data` · `int code`
 
 ### `http.Response`
 

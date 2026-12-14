@@ -15,12 +15,23 @@
 - Repeat checks, builds, tests or runs after project edits with `rustv watch`. The watcher follows manifests, local dependencies and fixture changes.
 - Split a project into [local modules](docs/language.md#local-modules) with private helpers, `pub` declarations and per-file aliases. Native and browser programs resolve the same names. Existing files without a module keep the shared namespace.
 - Use [`rustv lsp --stdio`](docs/toolchain.md#editor-support) or the [VS Code extension](.vscode/extensions/rustv) for completions, hover, signature help, navigation, references, an outline, diagnostics, quick fixes and formatting. Unsaved project files are checked together. Build the extension with `make vsix`.
+- [Combine generic bounds](docs/language.md#combine-bounds) on functions, records and enums. Use `add` for addition, `number` for arithmetic, `show` for interpolation and `send` for native task values. Compiler errors suggest missing bounds.
+- [Keep the whole matched value](docs/language.md#keep-a-matched-value) with `pattern as name` while unpacking lists, records and variants. Use captured values in guards and filtered loops. Editor completions now suggest unused generic bounds.
+- [Send typed messages](docs/api/task.md#listen-to-several-queues), wait on several queues, close and drain a channel or cancel a group of waits with `std task`. Existing text channels keep their original spelling.
+- [Read a file in the background](docs/api/fs.md#stream-a-file-in-the-background) with bounded `fs.lines` and `fs.chunks` queues. `fs.watch_next` reports individual edits, affected paths and when to rescan.
+- [Connect with `std net`](docs/api/net.md) for name resolution, TCP, UDP and WebSocket clients and servers. The native examples run on loopback and pick their own ports.
+- [Authenticate data with `std crypto`](docs/api/crypto.md) using random bytes, HMAC-SHA256, HKDF-SHA256, AES-256-GCM and Ed25519. Portable builds can now read existing `encoding.open_aes256_gcm` messages.
 
 ### Changed
 
 - Development builds identify themselves as `0.0.3-dev`. Local installers accept development SDKs while the online installation commands keep using the latest stable release.
 - The development SDK exposes `rustv` alongside `rustv1`. The checkout's `./rustv` runs the native compiler after `make compiler`. Use `./rustv-prototype` for the historical Python subset.
 - Check, run and build commands accept the current project. Directory inputs discover sibling sources. Use an explicit file list or set `package.sources` for a smaller selection.
+- The compiler now parses statement forms and primary expressions in RustV. [`make bootstrap-report`](docs/toolchain.md#bootstrap) measures the RustV components and checks that three compiler stages generate identical code.
+
+### Fixed
+
+- Portable SDK preparation can generate Lantern check metadata on stable Rust 1.94.
 
 ## [0.0.2](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.2) — 2026-12-13
 

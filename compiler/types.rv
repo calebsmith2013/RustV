@@ -124,6 +124,38 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
     return named_type(text_join(["rv_", name], ""), tokens, pos, standard, external, aliases);
 }
 
+// Bounds follow the colon of a type parameter. Keep each requirement on the
+// parameter itself so fields, constructors and callback signatures agree.
+fn parse_bounds(list<text> tokens, int start, text parameter, bool freestanding) -> ParsedType {
+    let mut seen = list<text>();
+    let mut code = "";
+    let mut pos = start;
+    while true {
+        let item = type_name_at(tokens, pos);
+        if item.error != "" { return item; }
+        let name = item.code;
+        if list_contains(seen, name) {
+            return ParsedType("", item.next, "duplicate bound " + name + " for " + parameter);
+        }
+        push(seen, name);
+        if name == "eq" { code += " + PartialEq"; }
+        else if name == "ord" { code += " + Ord"; }
+        else if name == "add" { code += " + RvAdd"; }
+        else if name == "number" { code += " + RvNumber"; }
+        else if name == "show" {
+            if freestanding { return ParsedType("", item.next, "show requires the text runtime"); }
+            code += " + RvTextPart";
+        }
+        else if name == "send" { code += " + Send + Sync + 'static"; }
+        else {
+            return ParsedType("", item.next,
+                "unknown bound " + name + " for " + parameter + ", expected eq, ord, add, number, show or send");
+        }
+        if type_token(tokens, item.next) != "+" { return ParsedType(code, item.next, ""); }
+        pos = item.next + 1;
+    }
+}
+
 // A partial signature retains the parameters preceding a syntax error.
 // Check their bindings in source order so an earlier duplicate still wins.
 struct SignatureParameter(text name, text code, bool writable, bool callback, int arity, int next);

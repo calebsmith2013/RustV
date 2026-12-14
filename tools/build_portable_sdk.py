@@ -51,7 +51,7 @@ def build_drivers(sdk, target, host, version):
         subprocess.run([seed, *mode, *sources, "-o", output], cwd=ROOT, env=env, check=True)
         env["RUSTV_" + name.upper() + "_RS"] = str(output)
 
-    for name in ("scanner", "expressions", "types", "records"):
+    for name in ("scanner", "expressions", "types", "records", "syntax"):
         translate(name, [ROOT / "compiler" / (name + ".rv")], "emit-module")
     for name in ("csv", "editing", "geo", "glob", "grid", "history", "music", "pcm",
                  "resample", "time", "tween"):

@@ -161,6 +161,28 @@ impl Document {
         });
     }
 
+    // A capture can be inside a field pattern. Skip record braces to find
+    // either the surrounding let statement or the arm that owns the name.
+    fn capture_end(&self, at: usize, closing: &[usize]) -> usize {
+        let record = |i: usize| i >= 2 && self.word(i - 2) == ":" && self.word(i - 1) == ":";
+        let block = |i: usize| self.word(i) == "{" && !record(i) && closing[i] > at;
+        let context = (0..at)
+            .rev()
+            .find(|&i| block(i) || matches!(self.word(i), "let" | ";"));
+        if context.is_some_and(|i| {
+            self.word(i) == "let"
+                && (i == 0 || !matches!(self.word(i - 1), "if" | "while" | "for" | "&&"))
+        }) {
+            return (0..at)
+                .rev()
+                .find(|&i| block(i))
+                .map_or(closing.len(), |i| closing[i]);
+        }
+        (at + 1..closing.len())
+            .find(|&i| block(i))
+            .map_or(closing.len(), |i| closing[i])
+    }
+
     fn collect(&mut self) {
         let count = self.names.len();
         let mut closing = vec![count; count];
@@ -186,6 +208,13 @@ impl Document {
                     blocks.pop();
                 }
                 "use" if blocks.is_empty() => self.import(i),
+                "as" if !blocks.is_empty() => {
+                    self.binding(
+                        i + 1,
+                        self.capture_end(i, &closing),
+                        self.text_span(i, i + 2),
+                    );
+                }
                 "module" if i == 0 && !self.namespace.is_empty() => {
                     self.definitions.push(Definition {
                         key: Key::Module(self.namespace.clone()),

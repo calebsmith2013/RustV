@@ -116,6 +116,12 @@ def exercise(dist, target):
         assert driver.is_file() and (kit / "site/index.html").is_file()
         subprocess.run([sys.executable, ROOT / "tests/lsp.py", primary], cwd=work,
                        check=True, timeout=180)
+        subprocess.run([sys.executable, ROOT / "tests/task_channels.py", primary], cwd=work,
+                       check=True, timeout=300)
+        assert subprocess.check_output([primary, "run", ROOT / "tests/net.rv"], cwd=work,
+                                       text=True, timeout=180) == "network\n"
+        assert subprocess.check_output([primary, "run", ROOT / "tests/crypto.rv"], cwd=work,
+                                       text=True, timeout=180) == "crypto\n"
         marker = kit / "keep local changes.txt"
         marker.write_text("unchanged")
         install(dist, prefix)

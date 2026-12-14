@@ -1,0 +1,23 @@
+struct Round(text team, list<int> scores);
+
+fn report(option<Round> entry) -> text {
+    match entry {
+        some(Round::{scores: [1..=5 as first, ..rest] as all, ..} as round) if list_len(all) >= 2 {
+            f"{round.team} opened with {first} and played {list_len(rest)} more games"
+        }
+        some(_) {
+            "Another round"
+        }
+        none() {
+            "No scores"
+        }
+    }
+}
+
+fn main() {
+    let round = Round("Comets", [3, 2, 5]);
+    print(report(some(round)));
+    for let 3..=5 as score in round.scores {
+        print(f"Bonus for {score}");
+    }
+}

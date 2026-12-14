@@ -175,6 +175,16 @@ fn bonus() -> int { return 2; }
         fix = fixes[0]["edit"]["changes"][uri][0]
         assert fix["range"]["start"] == dict(line=0, character=15) and fix["newText"] == "\nuse std seq;", fix
         assert feature("codeAction", context=dict(diagnostics=[dict(errors[0], source="other")])) == []
+        sample = "fn main() { match 3 { 1..=5 as score { print(int_text(score)); } _ {} } }"
+        edit(9, sample)
+        assert diagnostics(9) == []
+        found = ask("textDocument/definition", dict(textDocument=doc, position=position(sample, "score)", 1)))
+        assert found["range"]["start"] == position(sample, "as score", 3), found
+        sample = "fn label<T: add + "
+        edit(10, sample)
+        choices = ask("textDocument/completion", dict(textDocument=doc, position=dict(line=0, character=len(sample))))
+        names = {c["label"] for c in choices}
+        assert names == {"number", "show", "send", "eq", "ord"}, names
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module
