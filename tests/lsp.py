@@ -243,6 +243,16 @@ fn main() {
         assert len(errors) == 2, errors
         fixes = feature("codeAction", context=dict(diagnostics=errors))
         assert {fix["edit"]["changes"][uri][0]["newText"] for fix in fixes} == {"text", "int"}, fixes
+        sample = """fn sum3(map<text, int> counts, int a, int b) -> int { map_len(counts) + a + b }
+fn main() {
+    let n = sum3(map<text, int>["a" => 1, "b" => 2], 17, 41);
+    let m = sum3(map<text, int>(), 29, 53);
+}"""
+        edit(18, sample)
+        assert diagnostics(18) == []
+        for arg, use in [(1, "17,"), (2, "41)"), (1, "29,"), (2, "53)")]:
+            sig = ask("textDocument/signatureHelp", dict(textDocument=doc, position=position(sample, use)))
+            assert sig["activeParameter"] == arg and "sum3" in sig["signatures"][0]["label"], sig
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

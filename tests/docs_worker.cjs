@@ -10,6 +10,7 @@ assert.deepEqual(WebAssembly.Module.imports(binary), []);
 assert.equal(execute({binary: bytes, source: 'fn main() { print("ok"); }', args: [], stdin: ""}).stdout, "ok\n");
 
 const run = (source, args = [], stdin = "") => execute({binary, source, args, stdin});
+assert.equal(run('fn main() { let x = ("ok",); print(x.0); }').stdout, "ok\n");
 {
     const source = fs.readFileSync(path.join(__dirname, "sequence_tools.rv"), "utf8");
     const checked = createRunner()({source, binary, args: [], stdin: ""});
@@ -598,7 +599,7 @@ const failures = [
     ["fn main() { if let some(n) = some(1) && n > 0 || n < 10 {} }", "put || in parentheses"],
     ["use std seq; fn main() { seq.filter([1], |x| x); }", "expected bool"],
     ['fn main() { print("one",,); }', "expected an expression before ,"],
-    ['fn main() { let x = (3,); }', "expected ), got ,"],
+    ['fn main() { let x = (3,,); }', "expected an expression before ,"],
     ['fn main() { let n = some(1,,); }', "expected ), got ,"],
     ['fn main() { let s = f"{[1, 2]}"; }', "interpolation requires"],
     ['fn main() { let s = f"{true:.2}"; }', "precision needs f32 or f64"],

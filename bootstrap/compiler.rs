@@ -360,10 +360,6 @@ fn compile_file(
 ) -> Result<(String, declarations::Checks)> {
     let diagnostic = |offset, message| source_error(input, source, offset, message);
     let constants::Source { words, starts } = file;
-    #[cfg(browser_frontend)]
-    {
-        libraries.browser_tokens.push(constants::Source { words: words.clone(), starts: starts.clone() });
-    }
     let mut parser = Parser {
         declarations: std::mem::take(declarations),
         trace: libraries.origins.is_some().then(diagnostics::Trace::default),
@@ -506,6 +502,10 @@ fn compile_file(
         Some(sites) if !sites.is_empty() => testing::with_sites(items, input, source, &starts, sites),
         _ => items,
     };
+    #[cfg(browser_frontend)]
+    libraries.browser_tokens.push(constants::Source {
+        words: parser.words.browser_words(), starts: starts.clone(),
+    });
     *declarations = parser.declarations;
     let checks = declarations.finish_file(&starts);
     libraries.game_loop |= parser.game_loop;

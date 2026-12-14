@@ -152,7 +152,8 @@ fn collection(words: &[String], bound: bool) -> bool {
             ">" => {
                 depth -= 1;
                 if depth == 0 {
-                    return matches!(&words[i+1..],[a,b,..] if a=="(" && b==")");
+                    return words.get(i + 1).is_some_and(|next| next == "[")
+                        || matches!(&words[i+1..],[a,b,..] if a=="(" && b==")");
                 }
             }
             "," | "." | "(" | ")" => (),
@@ -233,6 +234,7 @@ pub(super) fn primary(
             },
             next + 1,
         ),
+        "map" | "set" if !bound && after == "[" => (v_Collection(word.into()), next),
         "list" | "map" | "set" if collection(&words[next..], bound) => {
             (v_Collection(word.into()), next)
         }

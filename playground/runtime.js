@@ -204,7 +204,7 @@ class Runtime {
             const saved = this.program;
             this.program = helper.library;
             try {
-                return this.invoke(helper.local, args, at, named, expected);
+                return this.invoke(helper.local, args, at, named, expected, specialization);
             } finally {
                 this.program = saved;
             }
@@ -559,6 +559,53 @@ class Runtime {
         const index = target.value instanceof OrderedMap ? 1 : 0;
         return this.emptyOption(at, this.argumentType(target.value, index));
     }
+    orderedLiteral(scope, node, expected) {
+        const map = node.name === "map";
+        const type = scope.resolve(node.type, expected) || (expected?.name === node.name && expected);
+        const args = type?.args || Array.from({length: map ? 2 : 1}, () => typeVariable());
+        checkOrderedType(args[0], node.at);
+        const result = map ? new OrderedMap() : new OrderedSet();
+        const entries = map ? result.entries : result.items;
+        const insert = (at, key, value) => {
+            typeCheck(this, key, args[0], at);
+            if (map) typeCheck(this, value, args[1], at);
+            else checkOrdered(this, key, at);
+            const {index, found} = result.locate(this, key, at);
+            if (found) {
+                if (map) entries[index][1] = value;
+                return;
+            }
+            if (entries.length === MAX_ITEMS) throw new Diagnostic(at, "collection is too large for the playground");
+            // Charge for the shift in the browser's sorted array as well as
+            // the search. A reverse-sorted input must still respect the budget.
+            this.tick(at, 1 + Math.floor((entries.length - index) / 32));
+            this.allocate(at, map ? 24 : 8);
+            entries.splice(index, 0, map ? [key, value] : key);
+        };
+        if (node.loop) {
+            const itemType = map ? {name: TUPLE, args} : args[0];
+            this.forLoop(scope, node.loop, item => {
+                if (!map) return insert(node.at, item);
+                if (kind(item) !== TUPLE || item.fields.size !== 2) {
+                    throw new Diagnostic(node.at, "a map comprehension needs a (key, value) pair");
+                }
+                insert(node.at, item.fields.get("0"), item.fields.get("1"));
+            }, itemType);
+        } else {
+            for (const {at, spread, key, value} of node.items) {
+                if (spread) {
+                    const source = requireType(this.evaluate(scope, spread, false, type), node.name, at);
+                    if (map) for (const [k, v] of source) insert(at, k, v);
+                    else for (const k of source.items) insert(at, k);
+                } else {
+                    const k = this.evaluate(scope, key, false, args[0]);
+                    insert(at, k, map ? this.evaluate(scope, value, false, args[1]) : undefined);
+                }
+            }
+        }
+        if (this.typeHints && args.some(arg => arg.name)) this.typeHints.set(result, {name: node.name, args});
+        return result;
+    }
     evaluate(scope, node, returning = false, expected) {
         const {kind: op, at} = node;
         this.tick(at);
@@ -580,8 +627,15 @@ class Runtime {
                 if (local.uniqueList) local.uniqueList = false;
                 return local.value;
             }
+            case "ordered": return this.orderedLiteral(scope, node, expected);
+            case "typedList": {
+                const type = scope.resolve(node.type, expected);
+                const list = this.evaluate(scope, node.expr, false, type);
+                typeCheck(this, list, type, at);
+                return list;
+            }
             case "repeat": {
-                const item = read(node.value);
+                const item = this.evaluate(scope, node.value, false, expected?.name === "list" ? expected.args[0] : undefined);
                 const count = requireType(read(node.count), "int", at);
                 if (count > MAX_ITEMS) throw new Diagnostic(at, "collection is too large for the playground");
                 this.tick(at, Number(count));
@@ -597,21 +651,25 @@ class Runtime {
                 return value;
             }
             case "list": {
-                const values = node.values.map(read);
+                const hint = expected?.name === "list" ? expected.args[0] : undefined;
+                const values = node.values.map(item => this.evaluate(scope, item, false, hint));
                 for (const value of values) requireType(value, kind(values[0]), at);
                 return this.track(values, at);
             }
             case "comprehension": {
-                const list = {value: [], uniqueList: true, type: {args: [typeVariable()]}};
-                this.forLoop(scope, node, list);
+                const type = expected?.name === "list" ? expected : {args: [typeVariable()]};
+                const list = {value: [], uniqueList: true, type};
+                this.forLoop(scope, node, item => this.appendList(list, [item], node.at), type.args[0]);
                 return list.value;
             }
             case "spreadList": {
                 // Use the same type and size checks as push and list_extend.
-                const list = {value: [], uniqueList: true, type: {args: [typeVariable()]}};
+                const type = expected?.name === "list" ? expected : {name: "list", args: [typeVariable()]};
+                const list = {value: [], uniqueList: true, type};
                 for (const part of node.values) {
                     const items = part.kind === "spread" ?
-                        requireType(read(part.value), "list", part.at) : [read(part)];
+                        requireType(this.evaluate(scope, part.value, false, type), "list", part.at) :
+                        [this.evaluate(scope, part, false, type.args[0])];
                     this.appendList(list, items, part.at);
                 }
                 return list.value;
@@ -681,8 +739,21 @@ class Runtime {
                     return this.track(items.slice(0, limit).map(x => x.item), at);
                 }
                 const specialized = node.typeArgs && this.specialize(node, scope, expected);
+                const helper = this.helper(node.name);
+                const fn = helper ? helper.library.functions.get(helper.local) : this.program.functions.get(node.name);
                 const fields = this.program.records.get(node.name) || this.program.variants.get(node.name)?.fields;
-                const hint = type => specialized ? specialized.bindings.resolve(type) : type;
+                // A nested collection can consume the type of a parameter
+                // before invoke sees its value. Resolve T in the callee's
+                // scope, including calls into bundled RustV modules.
+                let bindings = specialized?.bindings;
+                if (!bindings && fn?.generics.length) {
+                    bindings = new Scope(undefined, fn.generics);
+                    bindings.inferResult(fn.result, expected);
+                } else if (!bindings && fields) {
+                    const owner = node.name.split("::")[0], params = this.program.dataGenerics.get(owner);
+                    if (params?.length) bindings = new Scope(undefined, params, expected?.name === owner ? expected.args : undefined);
+                }
+                const hint = type => bindings ? bindings.resolve(type) : type;
                 const named = node.named && new Map(node.named.fields.map(({name, value}) => {
                     const type = fields?.find(field => field.name === name)?.type;
                     return [name, this.evaluate(scope, value, false, hint(type))];
@@ -697,9 +768,7 @@ class Runtime {
                         if (!named.has(field)) named.set(field, value);
                     }
                 }
-                const helper = this.helper(node.name);
-                const params = helper ? helper.library.functions.get(helper.local)?.params :
-                    this.program.functions.get(node.name)?.params;
+                const params = fn?.params;
                 const args = node.args.map((arg, i) => {
                     const type = params?.[i]?.type;
                     if (type?.name !== "fn") {
@@ -721,7 +790,8 @@ class Runtime {
                         finally { this.program = library; }
                     };
                 });
-                const result = this.invoke(node.name, args, at, named, specialized?.output || expected, specialized);
+                const result = this.invoke(node.name, args, at, named, specialized?.output || expected,
+                    specialized || (bindings && {bindings}));
                 if (specialized) typeCheck(this, result, specialized.output, at);
                 return result;
             }
@@ -833,7 +903,7 @@ class Runtime {
             }
         }
     }
-    forLoop(scope, node, output) {
+    forLoop(scope, node, emit, expected) {
         for (const [key, value] of this.entries(scope, node)) {
             const inner = new Scope(scope);
             if (!bindPattern(this, inner, node.first, node.second ? key : value) ||
@@ -841,18 +911,18 @@ class Runtime {
                 if (node.filter) continue;
                 throw new Diagnostic(node.at, "for pattern did not match the loop item");
             }
-            if (!this.iterate(node, inner, output)) break;
+            if (!this.iterate(node, inner, emit, expected)) break;
         }
     }
-    iterate(node, inner, output) {
+    iterate(node, inner, emit, expected) {
         this.tick(node.at);
         try {
             if (node.guard) {
                 inner = this.test(inner, node.guard);
                 if (!inner) return true;
             }
-            const value = this.block(node.body, inner);
-            if (output) this.appendList(output, [value], node.at);
+            const value = this.block(node.body, inner, null, false, expected);
+            if (emit) emit(value);
         } catch (signal) {
             if (signal === BREAK) return false;
             if (signal !== CONTINUE) throw signal;
@@ -877,7 +947,7 @@ class Runtime {
                             throw new Diagnostic(node.at, "let-else must exit on failure");
                         }
                     } else {
-                        const type = hint || (node.expr.kind === "empty" && scope.resolve(node.expr.type))
+                        const type = hint || (["empty", "ordered", "typedList"].includes(node.expr.kind) && scope.resolve(node.expr.type))
                             || (node.mutable && node.expr.typeArgs && this.specialize(node.expr, scope).output)
                             || (node.mutable && (value?.schema || value?.name === TUPLE) ? typeVariable() : undefined);
                         if (type) typeCheck(this, value, type, node.at);

@@ -79,6 +79,11 @@ assert.equal(lookup(pair + "entry.second.cu▏").matches[0].entry.name, "history
 assert.equal(lookup(pair + "entry.second.current.at.y▏").matches[0].entry.returns, "f32");
 assert.equal(lookup(pair + "for item in entry.first { item.co▏").matches[0].name, "item.color");
 const slots = typed + "let slots: list<option<Star>> = values; ";
+assert.equal(lookup(typed + 'let rows = map["a" => star]; for k, s in rows { s.co▏').matches[0].name, "s.color");
+assert.equal(lookup(typed + "let rows = map<int, Star>[]; for k, s in rows { s.co▏").matches[0].name, "s.color");
+assert.equal(lookup(typed + "let rows = list<Star>[star; 2]; for s in rows { s.co▏").matches[0].name, "s.color");
+assert.equal(lookup(typed + "let rows = set[(1, 2)]; for s in rows { s.1▏").matches[0].name, "s.1");
+assert.equal(lookup(typed + "let rows = map[for s in [star] { (s.color, s.at) }]; for k, p in rows { p.x▏").matches[0].name, "p.x");
 const stars = typed + "let line = [star, star]; let combo = [..line, star]; ";
 assert.equal(lookup(stars + "for s in combo { s.co▏").matches[0].name, "s.color");
 assert.equal(lookup(stars + "if let [s, ..] = [..combo] { s.at.x▏").matches[0].name, "s.at.x");
@@ -155,6 +160,7 @@ assert.equal(apply(seq + 's.map(["🌱"], |x| t.low▏', "t.lower"), seq + 's.ma
 assert.equal(lookup(seq + "s.fold([1, 2], 0, |a, b| a + ▏").call.arg, 2);
 assert.equal(lookup(seq + "s.map([1], |n| -> result<list<int>, int> { return ▏").call.arg, 1);
 assert.equal(lookup(seq + "s.fold(map<text, list<int>>(), 0, ▏").call.arg, 2);
+assert.equal(lookup(seq + 's.fold(map<text, list<int>>["k" => [1, 2]], 0, ▏').call.arg, 2);
 assert.equal(lookup(seq + "s.fold([1, 2], 0, |a,b| a + 1)▏").call, undefined);
 assert.equal(apply("fn main() { let p = tween.smo▏", "tween.smooth", true),
     "use std tween;\nfn main() { let p = tween.smooth(▏)");

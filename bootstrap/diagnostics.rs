@@ -274,6 +274,8 @@ impl Sources {
             title = "Window has private fields. Create a mutable window with lantern.window and assign its public fields".into();
         } else if id == Some("E0451") && title.contains("of struct `Input`") {
             title = "Input has private fields. Use the input supplied by lantern.run or lantern.sketch".into();
+        } else if id == Some("E0308") && word == "(__key, __value)" {
+            title = "a map comprehension needs a (key, value) pair".into();
         } else if let Some(ty) = title.strip_prefix("the trait bound `")
             .and_then(|s| s.strip_suffix(": Ord` is not satisfied"))
         {

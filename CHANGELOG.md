@@ -4,6 +4,7 @@
 
 ### Added
 
+- Build [maps and sets](docs/language.md#map-and-set-literals) with `map[key => value]`, `set[item]`, spreads and comprehensions. Add types directly to list, set and map literals. Signature help accounts for nested type arguments, and playground field suggestions follow collection elements.
 - Distinguish NaN from either infinity with [`math.is_nan` and `math.is_infinite`](docs/api/math.md#classify-floating-point-values) and their `f64` variants. The Rust importer translates the matching methods. Generated embedded helpers avoid self-comparisons that trigger Clippy.
 - Combine [options](docs/api/option.md#pairs-and-lists) and [results](docs/api/result.md#pairs-and-lists) with `zip` and `collect`. Split optional pairs with `option.unzip`, combine successes with `result.zip_with` and keep all errors with `result.partition`.
 - Use [`loop` expressions](docs/language.md#loop-expressions) to produce values with `break value;`. A loop can return a tuple, propagate an error with `?` or supply the last value of a function.

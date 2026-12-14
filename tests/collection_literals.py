@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Check ordered literal semantics, local name resolution and comprehensions."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+from module_examples import ROOT, STAGES, program, run
+
+with tempfile.TemporaryDirectory() as directory:
+    work = Path(directory)
+    source = ROOT / "tests/collection_literals.rv"
+    program(work, source, "read 1\nread 2\nread 1\nread 3\n4 5 11\n")
+    formatted = work / "formatted.rv"
+    for stage in STAGES:
+        assert run(work, ROOT / "tests/collection_literals_json.rv", stage) == "5 3 2\n"
+        text = subprocess.check_output([stage, "fmt", "--stdout", source], text=True)
+        assert 'map<text, int>["x" => b[0]]' in text and "list<int>[7; 3]" in text
+        formatted.write_text(text, encoding="utf-8")
+        assert subprocess.check_output([stage, "fmt", "--stdout", formatted], text=True) == text
+        subprocess.run([stage, "check", formatted], check=True)
+    invalid = work / "invalid.rv"
+    for expr, error in [
+        ('map["x", 1]', "expected => between a map key and its value"),
+        ('map["x" =>]', "expected an expression before ]"),
+        ("set[..]", "expected a set expression after .."),
+        ("map[..]", "expected a map expression after .."),
+        ("set[for n in [1] { n }, 2]", "expected ] after a set comprehension"),
+        ("map[for i in 0..3 { i }]", "a map comprehension needs a (key, value) pair"),
+        ("map[1.0 => 2]", "expected a totally ordered type"),
+        ("set[1, false]", "expected `int`, found `bool`"),
+        ("list<int>[false]", "expected `int`, found `bool`"),
+        ('map[1 => "yes", 2 => false]', "expected `text`, found `bool`"),
+        ('map["x" => 3, ..set[3]]', "expected `map<"),
+        ("set[1, ..[2, 3]]", "expected `set<"),
+    ]:
+        invalid.write_text("fn main() { let a = " + expr + "; }", encoding="utf-8")
+        diagnostics = []
+        for stage in STAGES:
+            result = subprocess.run([stage, "check", invalid], text=True, capture_output=True)
+            assert result.returncode and error in result.stderr, (expr, stage, result.stderr)
+            diagnostics.append(result.stderr)
+        assert len(set(diagnostics)) == 1, diagnostics
+print("Collection literals, comprehensions, spread order, formatting and 12 diagnostics passed")

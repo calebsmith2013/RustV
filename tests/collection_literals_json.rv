@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+fn main() -> result<unit> {
+    let base: map<text, int> = map<_, _>["k" => json.decode("5")?];
+    let numbers: list<int> = list<_>[json.decode("5")?, ..json.decode("[7,3]")?];
+    let tags: set<int> = set<_>[..json.decode("[5,6]")?];
+    let some(n) = map_get(base, "k") else { return err("missing"); };
+    print(f"{n} {numbers[2]} {set_len(tags)}");
+    ok(())
+}

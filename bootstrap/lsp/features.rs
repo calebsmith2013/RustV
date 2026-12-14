@@ -165,7 +165,7 @@ fn completion_kind(symbol: u8) -> u8 {
     }
 }
 
-// Walk back over a complete ::<...> list only. A comparison or right
+// Skip type arguments on calls and collection literals. A comparison or right
 // shift in a neighboring expression must not hide the enclosing call.
 fn type_arguments_start(doc: &Document, close: usize) -> Option<usize> {
     if doc.word(close) != ">" { return None; }
@@ -176,6 +176,9 @@ fn type_arguments_start(doc: &Document, close: usize) -> Option<usize> {
             "<" => {
                 depth -= 1;
                 if depth == 0 {
+                    if i > 0 && matches!(doc.word(i - 1), "map" | "list" | "set") {
+                        return Some(i);
+                    }
                     return (i >= 3 && doc.word(i - 1) == ":" && doc.word(i - 2) == ":")
                         .then(|| i - 2);
                 }
@@ -199,7 +202,7 @@ fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Str
             continue;
         }
         match doc.word(i) {
-            ">" if depth == 0 && doc.word(i + 1) == "(" => {
+            ">" if depth == 0 && matches!(doc.word(i + 1), "(" | "[") => {
                 if let Some(open) = type_arguments_start(doc, i) { i = open; }
             }
             "]" | "}" | ")" => depth += 1,

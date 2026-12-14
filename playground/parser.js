@@ -550,6 +550,25 @@ class Parser {
         }
         return left;
     }
+    listLiteral(at) {
+        if (this.peek() === "for") {
+            const node = this.forLoop("comprehension", at);
+            this.take("]");
+            return node;
+        }
+        const values = [];
+        while (this.peek() !== "]") {
+            const start = this.at();
+            if (this.eat("..")) values.push({kind: "spread", at: start, value: this.expr()});
+            else values.push(this.expr());
+            if (!this.eat(",")) break;
+        }
+        const kind = values.some(v => v.kind === "spread") ? "spreadList" : "list";
+        const node = this.eat(";") ? {kind: "repeat", at, value: values[0], count: this.expr()} :
+            {kind, at, values};
+        this.take("]");
+        return node;
+    }
     primary(statement = false) {
         const at = this.at(), word = this.take();
         let node;
@@ -613,21 +632,32 @@ class Parser {
         } else if (word === "(") {
             node = this.parenthesized(() => this.expr(), values => values.length
                 ? {kind: "tuple", at, values} : {kind: "literal", at, value: null});
-        } else if (word === "[" && this.peek() === "for") {
-            node = this.forLoop("comprehension", at);
-            this.take("]");
         } else if (word === "[") {
-            const values = [];
-            while (this.peek() !== "]") {
-                const start = this.at();
-                if (this.eat("..")) values.push({kind: "spread", at: start, value: this.expr()});
-                else values.push(this.expr());
-                if (!this.eat(",")) break;
+            node = this.listLiteral(at);
+        } else if (word === "@list" || word === "@map" || word === "@set") {
+            // The compiler distinguishes a literal from a local's subscript.
+            const name = word.slice(1);
+            const type = this.eat("<") ? this.annotation(name, this.items(">", () => this.type())) : null;
+            this.take("[");
+            if (name === "list") {
+                node = {kind: "typedList", at, type, expr: this.listLiteral(at)};
+            } else {
+                node = {kind: "ordered", name, at, type};
+                if (this.peek() === "for") {
+                    node.loop = this.forLoop("comprehension", at);
+                    this.take("]");
+                } else {
+                    node.items = this.items("]", () => {
+                        const at = this.at();
+                        if (this.eat("..")) return {at, spread: this.expr()};
+                        const key = this.expr();
+                        if (name === "set") return {at, key};
+                        this.take("=");
+                        this.take(">");
+                        return {at, key, value: this.expr()};
+                    });
+                }
             }
-            const kind = values.some(v => v.kind === "spread") ? "spreadList" : "list";
-            node = this.eat(";") ? {kind: "repeat", at, value: values[0], count: this.expr()} :
-                {kind, at, values};
-            this.take("]");
         } else if (word === "-" && /^[0-9].*i64$/.test(this.peek())) {
             node = {kind: "literal", at, value: literal(this.at(), true)};
             this.take();

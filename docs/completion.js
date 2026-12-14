@@ -88,7 +88,7 @@ const rustvCalls = (() => {
     // parameters, callback result types, nested records, collection literals and other calls.
     function enclosing(before, entries, imports, local) {
         const stack = [];
-        const pattern = /(?<=[(,])\s*\|[\w.,\s:()[\]{}]+\||::\s*<[\w.,()\s<>]*?>(?=\s*(?:\(|::))|->\s*[\w.]+\s*<[\w.,()\s<>]*>|(?:list|map|set)<[\w.,()\s<>]+>\s*\(\s*\)|[()[\]{},]/g;
+        const pattern = /(?<=[(,])\s*\|[\w.,\s:()[\]{}]+\||::\s*<[\w.,()\s<>]*?>(?=\s*(?:\(|::))|->\s*[\w.]+\s*<[\w.,()\s<>]*>|(?:list|map|set)\s*<[\w.,()\s<>]+>(?=\s*[\[(])|[()[\]{},]/g;
         for (const token of before.matchAll(pattern)) {
             const value = token[0];
             if ("([{".includes(value)) stack.push({value, start: token.index, arg: 0, last: token.index});
@@ -111,17 +111,18 @@ const rustvCalls = (() => {
 
     // Types and simple calls may both have nested, comma-separated arguments.
     // Comments and strings were already blanked out by codeAt.
-    function splitItems(text) {
+    function splitItems(text, separator = ",") {
         let depth = 0, start = 0;
         const parts = [];
         for (let i = 0; i < text.length; i++) {
             const c = text[i];
             if ("(<[{".includes(c)) depth++;
-            if (")]}".includes(c) || (c === ">" && text[i - 1] !== "-")) depth--;
+            if (")]}".includes(c) || (c === ">" && text[i - 1] !== "-" && text[i - 1] !== "=")) depth--;
             if (depth < 0 || depth > 96) return [];
-            if (c === "," && depth === 0) {
+            if (depth === 0 && text.startsWith(separator, i)) {
                 parts.push(text.slice(start, i).trim());
-                start = i + 1;
+                start = i + separator.length;
+                i = start - 1;
             }
         }
         if (depth) return [];
@@ -231,8 +232,20 @@ const rustvCalls = (() => {
                 if (values.length === 1 && !/,\s*\)$/.test(expr)) return guess(values[0], depth + 1);
                 if (values.length) return "(" + values.map(value => guess(value, depth + 1) || "_").join(", ") + ")";
             }
-            if (depth < 6 && expr.startsWith("[") && expr.endsWith("]")) {
-                const loop = expr.slice(1, -1).trim();
+            const literal = depth < 6 && expr.endsWith("]") &&
+                /^(?:(map|set|list)\s*(<[\w.(),<>\s]+>)?\s*)?\[/.exec(expr);
+            if (literal) {
+                const kind = literal[1] || "list";
+                const shape = literal[2] && kind + literal[2];
+                if (shape && !/\b_\b/.test(shape)) return shape;
+                if (literal[1] && !shape && names.has(kind)) return;
+                const loop = expr.slice(literal[0].length, -1).trim();
+                const collected = type => {
+                    if (!type) return shape;
+                    const args = kind === "map" ? tuple(type) : [type];
+                    if (!args.length) return shape;
+                    return fill(shape, kind + "<" + args.join(", ") + ">");
+                };
                 if (/^for\b/.test(loop)) {
                     // Work back from the value block. The pattern itself
                     // can have braces, e.g. a named record in a for let.
@@ -248,16 +261,22 @@ const rustvCalls = (() => {
                     bindings(loop.slice(0, start).trim(), false, depth + 1);
                     const type = guess(loop.slice(start + 1, -1), depth + 1);
                     names = outer;
-                    return type && "list<" + type + ">";
+                    return collected(type);
                 }
-                for (let item of splitItems(expr.slice(1, -1))) {
-                    const spread = item.startsWith("..");
-                    if (spread) item = item.slice(2);
-                    const type = guess(item, depth + 1);
-                    if (type && spread && typeBase(type) === "list") return type;
-                    if (type && !spread) return "list<" + type + ">";
+                for (const item of splitItems(loop)) {
+                    if (item.startsWith("..")) {
+                        const source = guess(item.slice(2), depth + 1);
+                        if (source && typeBase(source) === kind) return fill(shape, source);
+                    } else if (kind === "map") {
+                        const [key, value] = splitItems(item, "=>");
+                        if (value) return collected("(" + (guess(key, depth + 1) || "_") + ", " +
+                            (guess(value, depth + 1) || "_") + ")");
+                    } else {
+                        const type = guess(item, depth + 1);
+                        if (type) return collected(type);
+                    }
                 }
-                return;
+                return shape;
             }
             if (/^\d+$/.test(expr)) return "int";
             if (/^(true|false)$/.test(expr)) return "bool";
@@ -371,10 +390,13 @@ const rustvCalls = (() => {
         // parent as soon as its block ends. A named record or callback can
         // itself occur inside a let initializer, before its final semicolon.
         const stack = [{start: fn.body + 1, done: []}];
-        const boundary = /[{};]/g;
+        const boundary = /[{}\[\];]/g;
         boundary.lastIndex = fn.body + 1;
         for (let token; (token = boundary.exec(before));) {
             const top = stack.at(-1);
+            if (token[0] === "[") { top.brackets = (top.brackets || 0) + 1; continue; }
+            if (token[0] === "]") { if (top.brackets) top.brackets--; continue; }
+            if (token[0] === ";" && top.brackets) continue;
             if (token[0] === "{") {
                 if (stack.length >= 96) return;
                 stack.push({start: boundary.lastIndex, head: before.slice(top.start, token.index).trim(), done: []});

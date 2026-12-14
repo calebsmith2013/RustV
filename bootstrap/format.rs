@@ -197,7 +197,7 @@ pub(super) fn format(source: &str) -> Result<String> {
             } else if open == "{" {
                 out.indent -= 1;
             }
-        } else if prev == ";"
+        } else if prev == ";" && !matches!(stack.last(), Some(("[", _, _)))
             || prev == "{" && !matches!(stack.last(), Some((_, _, true)))
             || prev == "}"
                 && !(parameters && word == "|")
@@ -252,7 +252,7 @@ pub(super) fn format(source: &str) -> Result<String> {
                 || word == "::"
                 || prev == "::"
                 || word == "}" && prev == "{"
-                || word == "(" && after_type)
+                || matches!(word, "(" | "[") && after_type)
             && space(prev, word, adjacent)
         {
             out.line.push(' ');

@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+type Pair = (text, int);
+type Counts = map<text, int>;
+
+fn traced(int n) -> int {
+    print(f"read {n}");
+    n
+}
+
+fn indexed(list<option<int>> values) -> option<map<int, int>> {
+    some(map[for i, value in values { (i, value?) }])
+}
+
+fn single<T: ord>(T key) -> set<T> {
+    set<T>[key, key]
+}
+
+fn subscript(list<int> map, list<int> set) -> int {
+    let a = map[0] + set[1];
+    let b = map[1..];
+    let m = map<text, int>["x" => b[0]];
+    let s = set<int>[a];
+    a + option_unwrap_or(map_get(m, "x"), 0) + set_len(s)
+}
+
+fn main() -> result<unit> {
+    let old = map[traced(1) => traced(2), traced(1) => traced(3),];
+    let mut next = map[..old, 1 => 4, 2 => 5, ..map[2 => 6, 3 => 7]];
+    let snap = next;
+    put(next, 4, 8);
+    if map_get(old, 1) != some(3) || map_len(snap) != 3 ||
+        map_get(next, 1) != some(4) || map_get(snap, 2) != some(6) { return err("map snapshot"); }
+    let odds = set[3, 1, 3];
+    let mut all = set[..odds, 2, ..set[0, 3]];
+    set_insert(all, 4);
+    if set_values(all) != [0, 1, 2, 3, 4] || set_values(odds) != [1, 3] { return err("set snapshot"); }
+    let split = map[for key, value in next if value > 4 {
+        if key == 4 { break; }
+        if key == 3 { continue; }
+        (f"k{key}", value)
+    }];
+    if split != map["k2" => 6] { return err("comprehension control"); }
+    let keys = set[for let some(x) in [some(1), none(), some(1), some(2)] { x * 3 }];
+    if set_values(keys) != [3, 6] { return err("set comprehension"); }
+    let data = list<Pair>[("x", 1), ("x", 4), ("y", 2)];
+    let counts: Counts = map[for (k, v) in data { (k, v) }];
+    if counts != map["x" => 4, "y" => 2] || indexed([none()]) != none() { return err("duplicates"); }
+    if indexed([some(3), some(5)]) != some(map[0 => 3, 1 => 5]) { return err("propagation"); }
+    let nested = map<(int, int), _>[(3, 1) => set[2, 1], (2, 0) => single(7)];
+    if map_get(nested, (2, 0)) != some(set[7]) { return err("ordered keys"); }
+    let empty: Counts = map[];
+    let vacant: set<int> = set[];
+    if map_len(empty) != 0 || set_len(vacant) != 0 { return err("empty"); }
+    if list<int>[7; 3][2] != 7 || list<int>[for k in keys { k / 3 }] != [1, 2] { return err("list hint"); }
+    let index = subscript([2, 3], [4, 5]);
+    print(f"{map_len(next)} {set_len(all)} {index}");
+    ok(())
+}

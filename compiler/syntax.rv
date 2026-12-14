@@ -123,7 +123,8 @@ enum Primary {
 struct ParsedPrimary(Primary form, int next);
 
 // A local can have the same name as a constructor. When it does, recognize a
-// full empty constructor before choosing list<T>() over the comparison list < n.
+// full constructor before choosing list<T>() over the comparison list < n.
+// A bare bracket on a binding always remains an index or a slice.
 fn collection_at(list<text> tokens, int start, bool bound) -> bool {
     if type_token(tokens, start) != "<" { return false; }
     if !bound { return true; }
@@ -135,7 +136,8 @@ fn collection_at(list<text> tokens, int start, bool bound) -> bool {
         } else if word == ">" {
             depth -= 1;
             if depth == 0 {
-                return type_token(tokens, i + 1) == "(" && type_token(tokens, i + 2) == ")";
+                let after = type_token(tokens, i + 1);
+                return after == "[" || (after == "(" && type_token(tokens, i + 2) == ")");
             }
         } else if word != "," && word != "." && word != "(" && word != ")" && !identifier_token(word) {
             return false;
@@ -201,6 +203,9 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
     if digit(first) { return ParsedPrimary(Primary::Number(word), next); }
     if (word == "b" || word == "hex") && token_first_byte(after) == 34 {
         return ParsedPrimary(Primary::Bytes::{value: after, hex: word == "hex"}, next + 1);
+    }
+    if !bound && (word == "map" || word == "set") && after == "[" {
+        return ParsedPrimary(Primary::Collection(word), next);
     }
     if (word == "map" || word == "set" || word == "list") && collection_at(tokens, next, bound) {
         return ParsedPrimary(Primary::Collection(word), next);

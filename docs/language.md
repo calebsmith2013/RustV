@@ -978,8 +978,8 @@ before looking up a cell.
 ## Typed lists
 
 Both native compiler stages accept `list<T>` in function signatures and record
-fields. Construct lists with `[a, b]` or an explicitly typed empty constructor
-such as `list<Token>()`. Use `items[i]`, `list_len(items)`, and
+fields. Construct lists with `[a, b]` or `list<T>[a, b]`. Use `list<Token>()`
+or `list<Token>[]` for an explicitly typed empty list. Use `items[i]`, `list_len(items)`, and
 `for item in items { ... }` to read them. Indexing requires an unsigned
 integer and checks the bounds at runtime.
 
@@ -1198,6 +1198,51 @@ while let some(item) = list_pop(pending) {
 ```
 
 This loop prints `second` and then `first`.
+
+## Map and set literals
+
+`map[key => value, ...]` builds an ordered map. `set[item, ...]` builds
+an ordered set. Each key and value is evaluated once from left to right.
+A later value for the same key replaces the earlier one. A set keeps one
+copy of each distinct element. Iteration follows key or element order.
+
+```rustv
+let defaults = map["width" => 80, "height" => 24];
+let options = map[..defaults, "width" => 100];
+let tags = set["draft", "local", "draft"];
+let names = set[..tags, "edited"];
+```
+
+A spread (`..source`) inserts the entries of another map or the elements
+of another set. Both sides must have matching types. The source retains
+its original contents. Use [`collections.try_from_entries`](api/collections.md#ordered-map-entries)
+when duplicate keys should be an error.
+
+### Collection types and comprehensions
+
+An annotation or a use can supply the types for `map[]` or `set[]`.
+An explicit type before the brackets works for every collection and can
+contain [inferred slots](#partial-type-inference).
+
+```rustv
+let empty: map<text, int> = map[];
+let points = list<(int, int)>[(2, 3), (5, 8)];
+let labels = map<int, _>[2 => "two", 5 => "five"];
+let missing = set<text>[];
+```
+
+A `set` comprehension takes an element from each pass. A `map`
+comprehension takes a `(key, value)` pair. Both use the same bindings,
+filters, guards and control flow as [list comprehensions](#collect-a-loop-into-a-list).
+`continue;` skips a pass and `break;` keeps the entries collected so far.
+
+```rustv
+let squares = map[for n in 1..=5 { (n, n * n) }];
+let even = set[for key, value in squares if key % 2 == 0 { value }];
+```
+
+When a local variable is named `map` or `set`, `map[i]` or `set[i]`
+indexes that variable. The explicitly typed constructor remains available.
 
 ## Ordered sets
 

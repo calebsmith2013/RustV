@@ -213,6 +213,8 @@ impl TypeParameters {
 pub(super) struct Tokens {
     all: std::sync::Arc<Vec<String>>,
     pos: usize,
+    #[cfg(browser_frontend)]
+    literals: Vec<usize>,
 }
 
 impl From<Vec<String>> for Tokens {
@@ -220,11 +222,24 @@ impl From<Vec<String>> for Tokens {
         Self {
             all: std::sync::Arc::new(words),
             pos: 0,
+            #[cfg(browser_frontend)]
+            literals: Vec::new(),
         }
     }
 }
 
 impl Tokens {
+    // Send scope-dependent decisions to the browser, so set[i] is still
+    // an index when the source declares a local named set. Keep offsets.
+    #[cfg(browser_frontend)]
+    pub(super) fn browser_words(self) -> Vec<String> {
+        let mut words = std::sync::Arc::unwrap_or_clone(self.all);
+        for pos in self.literals {
+            words[pos].insert(0, '@');
+        }
+        words
+    }
+
     fn as_slice(&self) -> &[String] {
         &self.all[self.pos..]
     }
@@ -253,6 +268,10 @@ pub(super) struct Parser {
     pub(super) type_imports: std::cell::OnceCell<syntax::TypeImports>,
     pub(super) words: Tokens,
 }
+
+#[path = "collection_literals.rs"]
+mod collection_literals;
+use collection_literals::Collection;
 
 #[path = "mutations.rs"]
 mod mutations;
@@ -1415,58 +1434,6 @@ impl Parser {
         self.expression_in(scope, minimum, false)
     }
 
-    fn list_literal(&mut self, scope: &Scope) -> Result<String> {
-        if self.at("for") {
-            let mut code = String::from("{ let mut __items = RvList::new(Vec::new());\n");
-            self.for_loop(scope, &mut code, true)?;
-            if !self.at("]") {
-                return Err("expected ] after a list comprehension. Use .. to combine lists".into());
-            }
-            self.take()?;
-            code.push_str("__items }");
-            return Ok(code);
-        }
-        let mut values = Vec::new();
-        while !self.at("]") {
-            let spread = self.at("..");
-            if spread {
-                self.take()?;
-                if self.at("]") || self.at(",") || self.at(";") {
-                    return Err("expected a list expression after .. in a list literal".into());
-                }
-            }
-            let value = self.expression(scope, 0)?;
-            if self.at(";") {
-                if spread || !values.is_empty() {
-                    return Err("a repeated list needs one value before ;, as in [value; count]".into());
-                }
-                self.take()?;
-                let count = self.expression(scope, 0)?;
-                self.expect("]")?;
-                return Ok(format!("RvList::repeat({value},{count})"));
-            }
-            values.push((spread, value));
-            if !self.at(",") {
-                break;
-            }
-            self.take()?;
-        }
-        self.expect("]")?;
-        if !values.iter().any(|(spread, _)| *spread) {
-            let items = values.into_iter().map(|(_, v)| v).collect::<Vec<_>>();
-            return Ok(format!("RvList::new(vec![{}])", items.join(",")));
-        }
-        // Evaluate in source order. extend_list can reuse the first list's
-        // allocation and preserves any snapshots when appending to it.
-        let mut code = String::from("{ let mut __items = RvList::new(Vec::new()); ");
-        for (spread, value) in values {
-            let method = if spread { "extend_list" } else { "append" };
-            code.push_str(&format!("RvList::{method}(&mut __items, {value}); "));
-        }
-        code.push_str("__items }");
-        Ok(code)
-    }
-
     fn interpolated_text(&mut self, scope: &Scope) -> Result<String> {
         let mut code = String::from("{ let mut output = String::new();");
         while !self.at("@end") {
@@ -1513,7 +1480,8 @@ impl Parser {
         use syntax::rv_Primary::*;
         let first = self.words.pos;
         let bound = self.words.as_slice().first()
-            .is_some_and(|name| matches!(name.as_str(), "map" | "list" | "set") && scope.bindings.contains_key(name));
+            .is_some_and(|name| matches!(name.as_str(), "map" | "list" | "set")
+                && (scope.bindings.contains_key(name) || self.declarations.constants.contains_key(name)));
         let (form, next) = syntax::primary(self.words.all.clone(), first, bound, !self.external.is_empty(), self.synchronous);
         self.words.pos = next;
         let lhs = match form {
@@ -1555,24 +1523,7 @@ impl Parser {
                     format!("std::sync::Arc::<[u8]>::from(&b\"{escaped}\"[..])")
                 }
             }
-            v_Collection(token) if token == "map" => {
-                let (k, v) = self.map_types()?;
-                self.expect("(")?;
-                self.expect(")")?;
-                format!("RvMap::<{k},{v}>::new()")
-            }
-            v_Collection(token) => {
-                self.expect("<")?;
-                let element = self.read_type(true)?;
-                self.expect(">")?;
-                self.expect("(")?;
-                self.expect(")")?;
-                if token == "set" {
-                    format!("RvSet::<{element}>::new()")
-                } else {
-                    format!("RvList::<{element}>::new(Vec::new())")
-                }
-            }
+            v_Collection(token) => self.collection(scope, &token, first)?,
             v_List => self.list_literal(scope)?,
             v_Group => self.parenthesized(|p| p.expression(scope, 0), tuple_code)?,
             v_Negative(token) => format!("({})", integer_literal(&token, true)?),
@@ -1838,7 +1789,7 @@ impl Parser {
         format!("(match RvPropagate::branch({value}) {{ Ok(next) => next, Err(exit) => return exit }})")
     }
 
-    fn for_loop(&mut self, scope: &Scope, code: &mut String, collect: bool) -> Result<()> {
+    fn for_loop(&mut self, scope: &Scope, code: &mut String, collect: Option<Collection>) -> Result<()> {
         self.expect("for")?;
         let filter = self.at("let");
         if filter {
@@ -1879,7 +1830,7 @@ impl Parser {
         // guards. Use a block instead of a callback so ?, return, break and
         // continue keep their ordinary meaning inside the collected value.
         let guarded = self.at("if");
-        if !guarded && !collect {
+        if !guarded && collect.is_none() {
             return self.block_with_prefix(inner, code, &prefix);
         }
         code.push_str("{\n");
@@ -1890,10 +1841,12 @@ impl Parser {
             if let Some(scope) = success { inner = scope; }
             code.push_str(&format!("if {guard} "));
         }
-        if collect {
+        if let Some(kind) = collect {
             code.push_str("{ let __item = ");
             self.block(inner, code)?;
-            code.push_str("; RvList::append(&mut __items, __item); }\n");
+            code.push_str("; ");
+            code.push_str(kind.insert());
+            code.push_str(" }\n");
         } else {
             self.block(inner, code)?;
         }
@@ -1947,7 +1900,7 @@ impl Parser {
         self.words.pos = next;
         match form {
             v_Failure(message) => return Err(message),
-            v_For => return self.for_loop(scope, code, false),
+            v_For => return self.for_loop(scope, code, None),
             v_Return(false) => {
                 code.push_str("return;\n");
                 return Ok(());
