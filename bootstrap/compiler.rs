@@ -298,7 +298,7 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
         source_error(input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
     })?;
     for file in &files {
-        declarations.discover_callbacks(&file.words);
+        declarations.discover_calls(&file.words);
     }
     declarations.constants = constants::fold(&mut files).map_err(|(index, token, message)| {
         let (input, source) = &sources[index];

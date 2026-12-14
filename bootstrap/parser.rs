@@ -1104,6 +1104,12 @@ impl Parser {
         let call = self.test_call(pos, target, format!("{target}({args})"));
         Ok(if self.synchronous || target.starts_with("::") {
             call
+        } else if self.declarations.is_constructor(target)
+            || (operations::value_call(target) && !self.declarations.is_function(target))
+        {
+            // Await the value directly. Keep indirection for possible
+            // recursive calls, callbacks and tasks with an opaque frame.
+            format!("{call}.await")
         } else {
             format!("Box::pin({call}).await")
         })

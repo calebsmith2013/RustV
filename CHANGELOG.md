@@ -70,6 +70,7 @@
 
 ### Changed
 
+- Native programs await record constructors and common in-memory text, math, JSON and collection operations directly. Compiling those calls requires fewer heap allocation and cleanup paths. Recursive functions and callback calls retain their existing indirection.
 - [Separate test files](docs/playground.md#run-project-tests) stay in downloaded projects. Regular playground runs and HTML exports skip `tests/*.rv` and top-level `*_test.rv` or `*.test.rv`, matching the CLI. Move any application helpers with these names to regular source files. Earlier playground ZIPs still open.
 - The playground's sprite editor recognizes shared RGB constants in the active source file. Recolor a single swatch in [Sprites](docs/lantern-sketch.md#paint-the-kitten) or edit the shared value in Tune. Both dialogs show the active file name.
 - Web export tests now check that `rustv web` leaves both `main.rv` and `RustV.toml` unchanged. Replay tests compare the active frame numbers and the final exit status on both browser players.

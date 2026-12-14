@@ -34,7 +34,10 @@ pub(super) struct Declarations {
     pub(super) constants: super::constants::Values,
     types: HashMap<String, Declaration>,
     functions: HashMap<String, usize>,
-    callbacks: HashMap<String, Vec<CallbackSlot>>,
+    // Include functions without callbacks. A user function can shadow a
+    // runtime helper and recurse even when its definition follows the call.
+    signatures: HashMap<String, Vec<CallbackSlot>>,
+    constructors: BTreeSet<String>,
     pending: Vec<(usize, Usage)>,
 }
 
@@ -53,17 +56,28 @@ impl Declarations {
     // A caller may precede the function or live in another source file. Scan
     // for the position, arity and capture permissions of each callback.
     // The regular parser checks types and reports malformed signatures.
-    pub(super) fn discover_callbacks(&mut self, words: &[String]) {
+    pub(super) fn discover_calls(&mut self, words: &[String]) {
         super::signatures::discover(words, |name, shape| {
-            if !shape.slots.is_empty() {
-                debug_assert!(shape.slots.iter().all(|slot| slot.position < shape.count));
-                self.callbacks.insert(name, shape.slots);
-            }
+            debug_assert!(shape.slots.iter().all(|slot| slot.position < shape.count));
+            self.signatures.insert(name, shape.slots);
         });
+        for pair in words.windows(2) {
+            if pair[0] == "struct" {
+                self.constructors.insert(format!("rv_{}", pair[1]));
+            }
+        }
+    }
+
+    pub(super) fn is_constructor(&self, target: &str) -> bool {
+        self.constructors.contains(target)
+    }
+
+    pub(super) fn is_function(&self, target: &str) -> bool {
+        self.signatures.contains_key(target)
     }
 
     pub(super) fn callback_slot(&self, target: &str, position: usize) -> Option<CallbackSlot> {
-        self.callbacks.get(target)?.iter().find(|slot| slot.position == position).copied()
+        self.signatures.get(target)?.iter().find(|slot| slot.position == position).copied()
     }
 
     fn declare(&mut self, name: &str, decl: Declaration) -> Result<()> {
