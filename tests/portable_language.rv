@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the installed compiler, generic SDK helpers and browser runtimes together.
+use std collections as c;
+use std json;
+use std seq;
+
+type Counts<T> = map<text, T>;
+
+fn receipt(text raw) -> result<Counts<int>> {
+    try result {
+        let incoming = json.decode::<Counts<text>>(raw)?;
+        c.try_map_values(incoming, |_, n| parse_int(n))?
+    }
+}
+
+fn amount<T>(option<T> value, T fallback) -> T { option_unwrap_or(value, fallback) }
+
+fn main() -> result<unit> {
+    let before = map["tea" => 2, "bread" => 1];
+    let mut batches = ["{\"milk\":\"4\",\"tea\":\"3\"}", "{\"tea\":\"?\"}"];
+    let incoming = loop {
+        let some(raw) = list_pop(batches) else { return err("no valid batch"); };
+        if let ok(table) = receipt(raw) { break table; }
+    };
+    let after: Counts<_> = c.merge_with(before, incoming, |_, a, b| a + b);
+    let rows = seq.map(c.changes(before, after), |(item, old, next)| {
+        let n = amount::<int>(fallback: 0, value: old);
+        f"{item} {n:02}->{amount(value: next, fallback: 0):02}"
+    });
+    print(f"{text_join(rows, ", ")}");
+    ok(())
+}

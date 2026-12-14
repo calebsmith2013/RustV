@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compare ordinary RustV programs in the offline interpreter, native driver
+// and compiled WebAssembly. Pass --browser to exercise the exported UI too.
+"use strict";
+const assert = require("node:assert/strict");
+const cp = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const {pathToFileURL} = require("node:url");
+const {compiledProgram} = require("../web/worker.js");
+const {createRunner} = require("../build/worker.cjs");
+const compiler = path.resolve(process.argv[2]);
+const compiled = process.argv.includes("--compiled");
+const work = fs.mkdtempSync(path.join(os.tmpdir(), "console export "));
+const pageFile = path.join(work, "report.html");
+const io = path.join(__dirname, "console_io.rv");
+const fixture = path.join(__dirname, "portable_language.rv");
+const marker = "</script><script>window.injected=true</script>";
+const args = ["two words", "", "雪", marker];
+const binary = new WebAssembly.Module(fs.readFileSync(path.join(__dirname, "../build/rustv-frontend.wasm")));
+const source = file => fs.readFileSync(file, "utf8");
+const driver = (...args) => cp.execFileSync(compiler, args, {cwd: work, encoding: "utf8", timeout: 180000});
+const variants = compiled ? ["--console"] : ["--console", "--playground"];
+const decode = value => Buffer.from(value, "base64").toString("utf8");
+
+function runCases(file, cases) {
+    const code = source(file);
+    const executable = path.join(work, process.platform === "win32" ? "app.exe" : "app");
+    driver("build", file, "-o", executable);
+    let web;
+    if (compiled) {
+        driver("web", "--console", file, "-o", "report.wasm");
+        web = compiledProgram(fs.readFileSync(path.join(work, "report.wasm")));
+    }
+    for (const [args, stdin, stdout, stderr, status] of cases) {
+        const expected = {stdout, stderr, status};
+        const compare = result => {
+            const {stdout, stderr, status} = result;
+            assert.deepEqual({stdout, stderr, status}, expected, result.error || JSON.stringify(result).slice(0, 300));
+            assert.equal(result.frame, undefined);
+        };
+        compare(cp.spawnSync(executable, args, {input: stdin, cwd: work, encoding: "utf8", timeout: 30000}));
+        compare(createRunner()({binary, source: code, args, stdin}));
+        if (web) compare(web({args, stdin}));
+    }
+    if (web) {
+        assert.match(web({args: new Array(257).fill("x")}).error, /256 arguments/);
+        assert.match(web({args: [], stdin: "雪".repeat(11000)}).error, /32 KiB/);
+        assert.match(web({args: [], record: true}).error, /no input to record/);
+        // Re-run the first valid input after a failed launch. Its streams and
+        // exit code must be independent of the previous calls.
+        const [args, stdin, stdout, stderr, status] = cases[0];
+        const rerun = web({args, stdin});
+        assert.deepEqual([rerun.stdout, rerun.stderr, rerun.status], [stdout, stderr, status]);
+    }
+}
+
+function checkExport() {
+    driver("web", ...variants, io, "-o", pageFile, "--", ...args);
+    const html = source(pageFile);
+    assert.equal(html.toLowerCase().split("</script").length, 2);
+    assert.ok(!html.includes(marker) && !html.includes(work));
+    const options = JSON.parse(/^const RUSTV_INPUT = (.+);$/m.exec(html)[1]);
+    assert.equal(options.console, true);
+    assert.deepEqual(options.args.map(decode), args);
+    if (compiled) assert.equal(options.source, undefined);
+    else assert.equal(decode(options.source), source(io));
+    const reject = (args, pattern) => {
+        const result = cp.spawnSync(compiler, ["web", ...variants, "-o", pageFile, ...args],
+            {cwd: work, encoding: "utf8", timeout: 60000});
+        assert.ok(result.status, result.stderr);
+        assert.match(result.stderr, pattern);
+        assert.equal(source(pageFile), html);
+    };
+    reject(["--console", io], /duplicate --console/);
+    reject([io, "--controls", "test"], /cannot be combined/);
+    reject([io, "--replay", "unused"], /cannot be combined/);
+    reject([path.join(__dirname, "storage_game.rv")], /omit --console/);
+    reject([io, "--", ...new Array(257).fill("x")], /256 arguments/);
+    assert.deepEqual(fs.readdirSync(work).filter(name => name.startsWith(".rustv-")), []);
+}
+
+async function checkEditor(page) {
+    const editor = pathToFileURL(path.join(__dirname, "../build/site/index.html")).href;
+    await page.goto(editor + "#play/words");
+    await page.waitForFunction(() => document.querySelector("#console")?.textContent.startsWith("apple,1"));
+    await page.fill("#editor", source(io));
+    await page.fill("#args", '"two words" second');
+    await page.fill("#stdin", "雪\n\nend");
+    assert.ok(await page.isHidden("#export-game"));
+    await page.click("#run");
+    await page.getByRole("button", {name: "Export HTML console"}).click();
+    assert.ok(await page.isHidden("#game-hint") && await page.isHidden("#export-replay"));
+    assert.equal(await page.textContent("#web-command"), "rustv web --console");
+    const ready = page.waitForEvent("download");
+    await page.click("#save-html");
+    const saved = path.join(work, "from editor.html");
+    await (await ready).saveAs(saved);
+    await page.fill("#args", "changed");
+    assert.ok(await page.isHidden("#export-game"));
+    await page.goto(pathToFileURL(saved).href);
+    await page.waitForFunction(() => document.querySelector("#status").textContent === "Exit code 0");
+    assert.equal(await page.textContent("#stdout"), "arguments two words|second\n01 雪\n02 \n03 end\n");
+    assert.equal(await page.inputValue("#stdin"), "雪\n\nend");
+}
+
+async function checkBrowser(engine) {
+    const browser = await engine.launch({headless: true});
+    try {
+        const page = await browser.newPage({offline: true, viewport: {width: 1100, height: 760}});
+        const errors = [];
+        page.on("pageerror", error => errors.push(error.message));
+        page.on("request", req => { if (!/^(file:|blob:|data:)/.test(req.url())) errors.push(req.url()); });
+        if (!compiled) await checkEditor(page);
+        await page.goto(pathToFileURL(pageFile).href);
+        const exited = code => page.waitForFunction(n => document.querySelector("#status").textContent === "Exit code " + n, code);
+        await exited(0);
+        assert.equal(await page.textContent("#stdout"), "arguments " + args.join("|") + "\n");
+        assert.equal(await page.textContent("#stderr"), "read 0\n");
+        assert.equal(await page.isVisible("#source"), !compiled);
+        assert.equal(await page.isVisible("#picture"), false);
+        assert.equal(await page.evaluate(() => window.injected), undefined);
+        await page.fill("#stdin", "one\n\n🐝");
+        await page.locator("#arguments textarea").first().fill("exit");
+        await page.click("#run-program");
+        await exited(7);
+        assert.equal(await page.textContent("#stdout"), "arguments exit||雪|" + marker + "\n01 one\n02 \n03 🐝\n");
+        assert.equal(await page.textContent("#stderr"), "read 3\n");
+        await page.locator("#arguments textarea").first().fill("fail");
+        await page.keyboard.press("Control+Enter");
+        await exited(1);
+        assert.equal(await page.textContent("#stdout"), "");
+        assert.equal(await page.textContent("#stderr"), "Error: invalid receipt\n");
+        await page.locator("#arguments button").first().click();
+        await page.click("#add-argument");
+        await page.keyboard.insertText("space inside");
+        await page.fill("#stdin", "");
+        await page.click("#run-program");
+        await exited(0);
+        assert.equal(await page.textContent("#stdout"), "arguments |雪|" + marker + "|space inside\n");
+        await page.setViewportSize({width: 375, height: 740});
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await page.fill("#stdin", "雪".repeat(11000));
+        await page.click("#run-program");
+        assert.match(await page.textContent("#status"), /32 KiB/);
+        await page.fill("#stdin", "");
+        await page.evaluate(() => {
+            document.querySelector("#run-program").click();
+            document.querySelector("#stop-program").click();
+        });
+        assert.equal(await page.textContent("#status"), "Stopped");
+        await page.click("#run-program");
+        await exited(0);
+        assert.deepEqual(errors, []);
+        if (process.env.RUSTV_CONSOLE_CAPTURE) {
+            await page.screenshot({path: path.join(process.env.RUSTV_CONSOLE_CAPTURE, engine.name() + "-console.png"), fullPage: true});
+        }
+    } finally { await browser.close(); }
+}
+
+async function main() {
+    runCases(io, [
+        [args, "first\r\n\nlast", "arguments " + args.join("|") + "\n01 first\n02 \n03 last\n", "read 3\n", 0],
+        [["fail"], "", "", "Error: invalid receipt\n", 1],
+        [["exit"], "line\n", "arguments exit\n01 line\n", "read 1\n", 7],
+        [[], "", "arguments \n", "read 0\n", 0]
+    ]);
+    runCases(fixture, [[[], "", "milk 00->04, tea 02->05\n", "", 0]]);
+    runCases(path.join(__dirname, "../examples/word_count.rv"),
+        [[["pear apple pear"], "", "apple,1\npear,2\n", "", 0],
+            [[], "", "", 'usage: word_count "words to count"\n', 2]]);
+    checkExport();
+    if (process.argv.includes("--browser")) {
+        const {chromium, firefox} = require("playwright");
+        for (const engine of [chromium, firefox]) await checkBrowser(engine);
+        console.log("Offline console controls, escaped output, input limits and reruns passed Chromium and Firefox");
+    }
+    console.log("Console exports matched native arguments, input, output and exit codes" + (compiled ? " including WebAssembly" : ""));
+}
+main().catch(error => { console.error(error); process.exitCode = 1; })
+    .finally(() => fs.rmSync(work, {recursive: true, force: true}));

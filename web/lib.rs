@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! In-memory SDK for compiled Lantern games. No host imports, threads or
+//! In-memory SDK for compiled RustV programs. No host imports, threads or
 //! filesystem access are needed to process an update.
 #![forbid(unsafe_code)]
 #![allow(unexpected_cfgs)]
@@ -107,9 +107,35 @@ pub async fn rv_write_bytes(path: String, data: Arc<[u8]>) {
 }
 
 pub async fn rv_print(text: String) {
-    lantern::web::log(&text, false);
+    lantern::web::write(&text, false, true);
 }
 
 pub async fn rv_stderr(text: String) {
-    lantern::web::log(&text, true);
+    lantern::web::write(&text, true, true);
+}
+
+pub async fn rv_stdout_terminal() -> bool {
+    false
+}
+
+/// The browser receives a finite input buffer with each invocation.
+pub mod io {
+    use super::lantern::web;
+    pub use super::rv_stdout_terminal;
+    pub use super::rv_stdout_terminal as rv_stderr_terminal;
+    pub use super::rv_stdout_terminal as rv_stdin_terminal;
+
+    pub async fn rv_read_line() -> Result<Option<String>, String> {
+        Ok(web::read_line())
+    }
+
+    pub async fn rv_write_text(text: String) -> Result<(), String> {
+        web::write(&text, false, false);
+        Ok(())
+    }
+
+    pub async fn rv_write_line(text: String) -> Result<(), String> {
+        web::write(&text, false, true);
+        Ok(())
+    }
 }

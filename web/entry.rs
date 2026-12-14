@@ -7,7 +7,7 @@ pub extern "C" fn reserve(size: usize) -> *mut u8 {
 }
 #[no_mangle]
 pub extern "C" fn start() -> usize {
-    runner::start(application::rv_main())
+    runner::start(application::rv_main(), cfg!(rustv_console))
 }
 #[no_mangle]
 pub extern "C" fn step() -> usize {

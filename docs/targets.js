@@ -56,6 +56,7 @@ const projectTargets = (() => {
                 const {name} = site, entry = entries.get(name);
                 record(calls, name, site, name, name);
                 if (entry.platform === "standard") standard(entry.module);
+                if (entry.module === "io" && !entry.browser) excluded.add(name);
                 if (profiles.fullCalls.includes(name)) full.add(name);
                 if (entry.module === "lantern") {
                     graphics.add("lantern");
@@ -136,6 +137,7 @@ function targetControls(read, select, tests, discoverTests) {
             if (excluded.size) text += ' The compiled Web SDK omits ' + list(excluded) + '.';
             else text += ' For compiled WebAssembly, check the <a href="#guide/lantern-web/what-runs-in-a-compiled-game">Web SDK limits</a>.';
         } else if (drawing) text += ' Add a main function before exporting.';
+        else if (report.main) text += ' Choose <a href="#guide/cli/export-a-console-program">HTML</a> after a successful run to save an offline console.';
         return text;
     }
 

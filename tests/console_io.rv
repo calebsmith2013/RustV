@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std io;
+
+fn main() -> result<int> {
+    if io.stdin_terminal() || io.stdout_terminal() || io.stderr_terminal() || stdout_terminal() {
+        return err("expected redirected streams");
+    }
+    let values = [for arg in args() { path_text(arg)? }];
+    if list_get(values, 0) == some("fail") { return err("invalid receipt"); }
+    io.write_text("arguments ")?;
+    io.write_line(text_join(values, "|"))?;
+    let mut count = 0;
+    while let some(line) = io.read_line()? {
+        count += 1;
+        print(f"{count:02} {line}");
+    }
+    stderr(f"read {count}");
+    if list_get(values, 0) == some("exit") { return ok(7); }
+    ok(0)
+}

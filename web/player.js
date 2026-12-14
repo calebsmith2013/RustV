@@ -24,6 +24,57 @@ function playerProject() {
     return {source, assets, binary: () => bytes(RUSTV_GAME)};
 }
 
+function sourceDownload(source, assets) {
+    $("#source").hidden = !source;
+    if (assets.length) $("#source").textContent = "Save RustV project";
+    // The CLI may have supplied an explicit list of source files.
+    if (source) $("#source").onclick = () => saveProject(source, assets, true);
+}
+
+function programSaves() {
+    const saveKey = "rustv.saves.v1." + location.pathname;
+    const warning = $("#save-warning");
+    let lastSave;
+    function readSaves(options) {
+        warning.hidden = true;
+        lastSave = undefined;
+        if (options.record || options.replay != null) return;
+        try {
+            lastSave = localStorage.getItem(saveKey);
+            // Let the SDK check the schema and budget. Reject oversized
+            // entries before sending them to the game worker.
+            return lastSave === null ? "{}" : lastSave.length <= 128 * 1024 * 6 + 16 * 1024 ? lastSave : "";
+        } catch {
+            // Private browsing and sandboxed iframes may deny storage.
+        }
+    }
+    function warnSaves(reason) {
+        lastSave = undefined;
+        warning.textContent = reason + " Progress stays in this session.";
+        warning.hidden = false;
+    }
+    function writeSaves(result) {
+        if (result.invalidSaves) return warnSaves("Saved data could not be read.");
+        if (!result.saves || lastSave === undefined) return;
+        try {
+            if (localStorage.getItem(saveKey) !== lastSave) {
+                return warnSaves("Another window changed this save.");
+            }
+            const next = JSON.stringify(result.saves);
+            if (next === "{}") {
+                localStorage.removeItem(saveKey);
+                lastSave = null;
+            } else {
+                localStorage.setItem(saveKey, next);
+                lastSave = next;
+            }
+        } catch {
+            warnSaves("The browser could not store the save.");
+        }
+    }
+    return {readSaves, writeSaves};
+}
+
 function playLantern() {
     const args = RUSTV_INPUT.args.map(utf8Text);
     const hint = utf8Text(RUSTV_INPUT.hint || "");
@@ -76,52 +127,10 @@ function playLantern() {
     let latestFrame;
     frameDownload("lantern", message, () => latestFrame);
     $("#replay-panel").innerHTML = replayPanel();
-    $("#source").hidden = !source;
-    if (assets.length) $("#source").textContent = "Save RustV project";
-    // The CLI may have supplied an explicit list of source files.
-    if (source) $("#source").onclick = () => saveProject(source, assets, true);
+    sourceDownload(source, assets);
     const lesson = {id: "lantern", exampleReplay: tape};
     let worker, game, timer;
-    const saveKey = "rustv.saves.v1." + location.pathname;
-    const warning = $("#save-warning");
-    let lastSave;
-    function readSaves(options) {
-        warning.hidden = true;
-        lastSave = undefined;
-        if (options.record || options.replay != null) return;
-        try {
-            lastSave = localStorage.getItem(saveKey);
-            // Let the SDK check the schema and budget. Reject oversized
-            // entries before sending them to the game worker.
-            return lastSave === null ? "{}" : lastSave.length <= 128 * 1024 * 6 + 16 * 1024 ? lastSave : "";
-        } catch {
-            // Private browsing and sandboxed iframes may deny storage.
-        }
-    }
-    function warnSaves(reason) {
-        lastSave = undefined;
-        warning.textContent = reason + " Progress stays in this session.";
-        warning.hidden = false;
-    }
-    function writeSaves(result) {
-        if (result.invalidSaves) return warnSaves("Saved data could not be read.");
-        if (!result.saves || lastSave === undefined) return;
-        try {
-            if (localStorage.getItem(saveKey) !== lastSave) {
-                return warnSaves("Another window changed this save.");
-            }
-            const next = JSON.stringify(result.saves);
-            if (next === "{}") {
-                localStorage.removeItem(saveKey);
-                lastSave = null;
-            } else {
-                localStorage.setItem(saveKey, next);
-                lastSave = next;
-            }
-        } catch {
-            warnSaves("The browser could not store the save.");
-        }
-    }
+    const {readSaves, writeSaves} = programSaves();
     const recordings = replays(lesson, play, held => game?.setVisible(!held));
     function message(text, type = "") {
         $("#status").className = type;
@@ -241,5 +250,105 @@ function playLantern() {
     play();
 }
 
-try { playLantern(); }
-catch (error) { $("#status").textContent = "Could not start the game. " + error.message; }
+function runConsole() {
+    const {source, assets, binary} = playerProject();
+    const {readSaves, writeSaves} = programSaves();
+    const inputs = $("#arguments"), stdin = $("#stdin");
+    const run = $("#run-program"), stop = $("#stop-program"), status = $("#status");
+    document.title = "Console · RustV";
+    document.body.classList.add("console-app");
+    $(".brand span").textContent = "Console";
+    $("#title").textContent = "Run program";
+    $("#stage").hidden = true;
+    $("#console-app").hidden = run.hidden = false;
+    sourceDownload(source, assets);
+    stdin.value = utf8Text(RUSTV_INPUT.stdin || "");
+    function numberArguments() {
+        Array.from(inputs.children).forEach((row, index) => {
+            row.firstChild.setAttribute("aria-label", "Argument " + (index + 1));
+            row.lastChild.setAttribute("aria-label", "Remove argument " + (index + 1));
+        });
+        $("#add-argument").disabled = inputs.childElementCount >= 256;
+    }
+    function argument(value) {
+        const row = document.createElement("div"), field = document.createElement("textarea");
+        field.rows = 1;
+        field.spellcheck = false;
+        field.autocapitalize = "off";
+        field.value = value;
+        // Textareas normalize CRLF. Preserve the exact original argument
+        // until the user edits the corresponding field.
+        const initial = field.value;
+        row.argument = () => field.value === initial ? value : field.value;
+        const remove = document.createElement("button");
+        remove.textContent = "Remove";
+        remove.onclick = () => {
+            const focus = row.nextSibling?.firstChild || row.previousSibling?.firstChild || $("#add-argument");
+            row.remove();
+            numberArguments();
+            focus.focus();
+        };
+        row.append(field, remove);
+        inputs.append(row);
+        return field;
+    }
+    for (const text of RUSTV_INPUT.args) argument(utf8Text(text));
+    numberArguments();
+    $("#add-argument").onclick = () => { argument("").focus(); numberArguments(); };
+    let worker, timer;
+    function finish(message, error = false) {
+        clearTimeout(timer);
+        worker?.terminate();
+        worker = undefined;
+        status.textContent = message;
+        status.className = error ? "warn" : "";
+        run.disabled = false;
+        stop.hidden = true;
+    }
+    function execute() {
+        if (worker) return;
+        const args = Array.from(inputs.children, row => row.argument());
+        const size = new TextEncoder().encode(args.join(" ") + stdin.value).length;
+        if (size > 32768) return finish("Use at most 32 KiB of arguments and input.", true);
+        status.className = "";
+        status.textContent = "Running…";
+        run.disabled = true;
+        stop.hidden = false;
+        $("#stdout").textContent = $("#stderr").textContent = "";
+        $("#program-errors").hidden = true;
+        offerOutput($("#save-file"));
+        try {
+            const session = worker = playerWorker();
+            timer = setTimeout(() => finish("Stopped after 10 seconds.", true), 10000);
+            session.onmessage = ({data}) => {
+                if (worker !== session) return;
+                $("#stdout").textContent = data.stdout || "";
+                $("#stderr").textContent = (data.stderr || "") + (data.error || "");
+                $("#program-errors").hidden = !$("#stderr").textContent;
+                if (data.error) return finish("Program failed", true);
+                if (!data.status) {
+                    writeSaves(data);
+                    offerOutput($("#save-file"), data.file);
+                }
+                finish("Exit code " + data.status, !!data.status);
+            };
+            session.onerror = session.onmessageerror = () => {
+                if (worker === session) finish("The browser could not run the program.", true);
+            };
+            session.postMessage({binary: binary(), args, source, assets, stdin: stdin.value, saves: readSaves({})});
+        } catch (error) { finish(error.message, true); }
+    }
+    run.onclick = execute;
+    stop.onclick = () => finish("Stopped");
+    window.addEventListener("keydown", event => {
+        if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+            event.preventDefault();
+            execute();
+        }
+    });
+    window.addEventListener("pagehide", () => { if (worker) finish("Stopped"); });
+    execute();
+}
+
+try { if (RUSTV_INPUT.console) runConsole(); else playLantern(); }
+catch (error) { $("#status").textContent = "Could not start the program. " + error.message; }

@@ -4,6 +4,7 @@
 
 ### Added
 
+- [Export a console program](docs/cli.md#export-a-console-program) as a standalone HTML file from the playground or `rustv web --console --playground`. With the compiled web target, use `rustv web --console` for HTML or a raw WebAssembly module. The console supports arguments, line input, separate output streams and exit codes.
 - Use [ordinary quoted strings inside interpolated fields](docs/language.md#put-values-into-text), including `f"{text_join(names, ", ")}"`, nested formatting and named arguments. The earlier escaped quotes still work.
 - [Update, transform and merge maps](docs/api/collections.md#transform-map-values), group keys by value and compare snapshots with `collections.changes`. Fallible callbacks stop at the first error in key order.
 - [Keep failures local](docs/language.md#handle-failure-in-a-block) with `try option` and `try result` blocks. A failed `?` ends the block and preserves the original error.

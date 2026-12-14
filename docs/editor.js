@@ -255,7 +255,7 @@ function playground(id, shared, openTool) {
         '<p id="recording-note"></p>' +
         '</fieldset>' +
         '<p>This file runs with the playground interpreter. ' +
-        'For compiled WebAssembly, use <code>rustv1 web</code> in the Lantern Web SDK.</p>' +
+        'For compiled WebAssembly, use <code id="web-command">rustv web</code> with the Lantern component.</p>' +
         '<button id="save-html" class="button primary">' + icon("download") + 'Download HTML</button></dialog>';
     if (example?.intro || example?.after) linkCalls();
     if (lesson.starterCommands) $("#copy-starter").onclick = () => copy(lesson.starterCommands, "Commands copied");
@@ -481,7 +481,7 @@ function playground(id, shared, openTool) {
         position();
         $("#open-replays").hidden = name !== "canvas" || !supportsReplay;
         const html = $("#export-game");
-        html.hidden = name !== "canvas" || !exportKind;
+        html.hidden = !exportKind || name !== (exportKind === "console" ? "console" : "canvas");
         if (!html.hidden) html.setAttribute("aria-label", html.title = "Export HTML " + exportKind);
         $("#picture").hidden = !frame;
         $("#save-frame").hidden = !frame || !exportKind;
@@ -607,7 +607,8 @@ function playground(id, shared, openTool) {
         frame = result.frame;
         if (result.error || result.status) offerOutput($("#save-file"));
         if (result.still) supportsReplay = false;
-        exportKind = !result.error && !result.status && frame ? (result.still ? "drawing" : "game") : null;
+        exportKind = testing || result.error || result.status ? null :
+            !frame ? "console" : result.still ? "drawing" : "game";
         rust = result.rust || "";
         $("#rust").innerHTML = rust ? highlight(rust) : "Run a valid program to see its generated Rust module.";
         if (feedback) feedback.textContent = "";
@@ -731,13 +732,14 @@ function playground(id, shared, openTool) {
         running?.player?.setVisible(false);
         const button = $("#save-html");
         button.disabled = true;
-        const drawing = exportKind === "drawing";
-        $("#web-heading").textContent = drawing ? "Save a drawing" : "Save a playable game";
+        const game = exportKind === "game", terminal = exportKind === "console";
+        $("#web-heading").textContent = terminal ? "Save a console program" : game ? "Save a playable game" : "Save a drawing";
+        $("#web-command").textContent = terminal ? "rustv web --console" : "rustv web";
         // A lesson may have been edited to use a different canvas size.
         // Never carry permission to share recorded input over to the next save.
         const fits = tape => tape && tape.width === frame.width && tape.height === frame.height;
-        const demo = !drawing && lesson.exampleReplay && fits(JSON.parse(lesson.exampleReplay));
-        const latest = drawing ? null : replay.snapshot();
+        const demo = game && lesson.exampleReplay && fits(JSON.parse(lesson.exampleReplay));
+        const latest = game ? replay.snapshot() : null;
         recording = fits(latest) ? latest : null;
         $("#export-replay").hidden = !demo && !latest;
         $("#include-demo").hidden = $("#with-demo").disabled = !demo;
@@ -751,7 +753,7 @@ function playground(id, shared, openTool) {
                 "Your recording needs a " + latest.width + " × " + latest.height + " canvas. Record again to use this size.";
         }
         $(demo ? "#with-demo" : "#without-replay").checked = true;
-        $('label[for="game-hint"]').hidden = $("#game-hint").hidden = drawing;
+        $('label[for="game-hint"]').hidden = $("#game-hint").hidden = !game;
         save.showModal();
         try {
             await loadPlaygroundScript("player");
@@ -767,13 +769,14 @@ function playground(id, shared, openTool) {
     $("#close-export").onclick = () => save.close();
     $("#save-html").onclick = () => {
         try {
-            const drawing = exportKind === "drawing";
+            const game = exportKind === "game";
             const draft = read();
             const page = projectPage(RUSTV_PLAYER, RUSTV_COMPILER, {
-                ...draft, args: parseArgs(draft.args), hint: drawing ? "" : $("#game-hint").value,
-                title: drawing && (example?.title || lesson.title),
-                replay: recording && $("#with-recording").checked ? JSON.stringify(recording) :
-                    !drawing && !$("#with-demo").disabled && $("#with-demo").checked && lesson.exampleReplay
+                ...draft, args: parseArgs(draft.args), hint: game ? $("#game-hint").value : "",
+                console: exportKind === "console",
+                title: exportKind === "drawing" && (example?.title || lesson.title),
+                replay: game && (recording && $("#with-recording").checked ? JSON.stringify(recording) :
+                    !$("#with-demo").disabled && $("#with-demo").checked && lesson.exampleReplay)
             });
             download(id + ".html", page, "text/html;charset=utf-8");
             save.close();

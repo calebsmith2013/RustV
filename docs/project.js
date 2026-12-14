@@ -65,11 +65,16 @@ function sourceManifest(assets, explicit) {
 
 // The editor and offline gallery use exactly the same standalone page. Keep
 // user text (including closing script tags) out of the HTML and JS syntax.
-function projectPage(template, compiler, {source, args = [], stdin = "", assets = [], hint = "", replay, title}) {
+function projectPage(template, compiler, {source, args = [], stdin = "", assets = [], hint = "", replay, title, console: terminal}) {
     validateFiles(assets);
     assets = applicationFiles(assets);
     const encode = text => projectBase64(new TextEncoder().encode(text));
-    const options = {source: encode(source), args: args.map(encode), stdin: encode(stdin), hint: encode(hint)};
+    if (terminal && (replay || hint)) throw Error("A console program cannot include game controls or replays.");
+    if (terminal && (args.length > 256 || new TextEncoder().encode(args.join(" ") + stdin).length > 32768)) {
+        throw Error("Use up to 256 arguments and 32 KiB of input.");
+    }
+    const options = {source: encode(source), args: args.map(encode),
+        ...(terminal && {console: true}), stdin: encode(stdin), hint: encode(hint)};
     if (replay) options.replay = encode(replay);
     if (title) options.title = encode(title);
     if (assets.length) options.files = assets.map(([name, data]) => [encode(name), projectBase64(data)]);

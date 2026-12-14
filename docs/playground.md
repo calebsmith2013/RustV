@@ -418,6 +418,17 @@ After running a game, choose **HTML** beside Replays, edit the control instructi
 
 For a sketch, return `lantern.sketch("My sketch", 256, 144, draw)` from `main`. The drawing function receives a frame and an input snapshot. Use `event.elapsed` to animate it. An inline callback can [keep score](lantern-sketch.md#keep-a-score-between-frames) in a local variable. To pass around a game state, return `lantern.run(window, state, update)`. The callback takes the frame, input and state, then returns `ok(some(next))`, `ok(none())` or an error. The browser limits presentation to 60 frames per second. For a native window or a reproducible PNG of frame 17, download the source and use the [Lantern SDK](lantern.md#start-a-game).
 
+## Save a console program
+
+After a successful run with text output, choose **HTML** in the console,
+then **Download HTML**. The page contains the program, attached application
+files, command arguments and standard input. Review these before sharing it.
+Tests stay in the project. Open the file offline, edit individual arguments
+or paste input, then choose **Run** or press Ctrl+Enter or Command+Enter.
+**Stop** ends the current run. **Save RustV source** or **Save RustV project**
+recovers the source from this export. See [console exports](cli.md#export-a-console-program)
+for target requirements and limits.
+
 ## Save bytes from a program
 
 Run `fn main() { write_bytes("palette.bin", hex"fc6c6598dde6"); }`. Choose **Save palette.bin** below the output to download the six bytes. The same call works for a PNG, a WAV recording or a custom file. In the [clip example](lantern-music.md#trim-a-clip) add `write_bytes("bell.wav", file);` after preparing the WAV.

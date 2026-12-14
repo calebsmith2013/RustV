@@ -80,6 +80,15 @@ require("assert").strictEqual(result.stdout, "ready\\n");
 process.stdout.write(Buffer.from(result.frame.data));'''
     assert subprocess.check_output(["node", "-e", script, ROOT / "web/worker.js"],
                                    input=data, timeout=60) == pixels
+    report = work / "inventory report.wasm"
+    call("web", "--console", ROOT / "tests/portable_language.rv", "-o", report, env=env)
+    run = '''const {compiledProgram} = require(process.argv[1]);
+const result = compiledProgram(require("fs").readFileSync(0))({args: []});
+require("assert").strictEqual(result.status, 0, result.error);
+require("assert").strictEqual(result.frame, undefined);
+process.stdout.write(result.stdout);'''
+    assert subprocess.check_output(["node", "-e", run, ROOT / "web/worker.js"],
+                                   input=report.read_bytes(), timeout=60) == b"milk 00->04, tea 02->05\n"
     call("new", "--lantern", "--template", "pearlight", "--with-demo", "lantern game")
     project = work / "lantern game"
     call("preview", "--replay", project / "demo.json", project, "-o", "replay.png")

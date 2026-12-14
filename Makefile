@@ -257,6 +257,7 @@ check-docs: docs compiler
 	python3 tests/lesson_checks.py
 	python3 tests/exercises.py
 	python3 tests/playground_export.py
+	node tests/web_console.cjs build/rustv1
 	python3 tests/docs.py
 	node tests/lantern_raster.cjs
 
@@ -655,6 +656,7 @@ compiler-lantern-web: compiler-lantern
 
 check-lantern-web: check-lantern compiler-lantern-web docs
 	node tests/typed_json.cjs build/lantern-local
+	node tests/web_console.cjs build/lantern-local/rustv1 --compiled
 	node tests/voice_parity.cjs
 	python3 tests/diagnostics.py build/lantern-local
 	python3 tests/web_target.py build/lantern-local --compare-playground

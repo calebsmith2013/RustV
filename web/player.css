@@ -34,8 +34,8 @@ header {margin:0 0 19px}
 .brand span {color:var(--muted); border-left:1px solid var(--line); margin-left:5px; padding-left:9px}
 .actions {flex-wrap:wrap; justify-content:flex-end}
 .actions button,.outline {border-color:var(--line); background:var(--raised)}
-#again,.primary {background:#bb401e; color:white; border-color:transparent; white-space:nowrap}
-#again:hover,.primary:hover:enabled {background:#9e3014; color:white}
+#again,#run-program,.primary {background:#bb401e; color:white; border-color:transparent; white-space:nowrap}
+#again:hover,#run-program:hover:enabled,.primary:hover:enabled {background:#9e3014; color:white}
 .screen {background:#101925; border-radius:14px; box-shadow:0 5px 18px #0d172323; min-height:1px; width:100%}
 #picture {display:block; cursor:crosshair; width:100%; height:auto; max-height:calc(100svh - 258px); min-height:140px; object-fit:contain; image-rendering:pixelated; border-radius:inherit; touch-action:none}
 .still #picture {cursor:default; touch-action:auto; max-height:calc(100svh - 230px)}
@@ -75,6 +75,29 @@ dialog::backdrop {background:#0e172adc}
 #replays #replay-error {color:var(--red); font-weight:600; margin:0}
 #replays .more {color:var(--brand); padding-left:0}
 .replay-row {flex-wrap:wrap}
+.console-app main {width:min(1040px,100%)}
+#console-app {display:grid; grid-template-columns:minmax(0, 2fr) minmax(0, 3fr); gap:24px}
+#console-app h2,#console-app label {display:block; font-size:14px; font-weight:650; letter-spacing:0}
+#console-app label,#program-errors {margin-top:18px}
+#console-app p {font-size:13px; color:var(--muted); margin-top:7px}
+#console-app textarea,#console-app pre {
+    width:100%; display:block; color:var(--ink); background:var(--raised); border:1px solid var(--line);
+    border-radius:10px; font:14px/1.55 ui-monospace,monospace; padding:12px; margin:9px 0 0;
+}
+#console-app textarea {min-width:0; resize:vertical}
+#console-app pre {white-space:pre-wrap; overflow-wrap:anywhere; max-height:55svh; overflow:auto}
+#console-app #stdout {min-height:13em}
+#console-app #stderr {color:var(--red); max-height:25svh}
+#console-app .argument-heading,#arguments div {display:flex; align-items:center; justify-content:space-between; gap:6px}
+#console-app button {font-size:13px; min-height:34px; padding:5px 10px}
+#arguments textarea {padding:7px 10px; margin:6px 0; field-sizing:content; max-height:10em}
+.program-output {padding-top:9px}
+.program-output > h2 {margin-bottom:18px}
+@media (max-width:700px) {
+    #console-app {grid-template-columns:minmax(0,1fr); gap:14px}
+    #console-app #stdout {min-height:6em}
+    .program-output > h2 {margin-bottom:9px}
+}
 @media (max-width:550px) {
     main {max-width:calc(100vw - 22px)}
     .identity {gap:7px}

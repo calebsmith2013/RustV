@@ -131,6 +131,12 @@ def exercise(dist, target):
                                        text=True, timeout=180) == "crypto\n"
         assert subprocess.check_output([primary, "run", ROOT / "tests/collections.rv"], cwd=work,
                                        text=True, timeout=180) == "Em, Ari, Mai, Teo\n"
+        assert subprocess.check_output([primary, "run", ROOT / "tests/portable_language.rv"], cwd=work,
+                                       text=True, timeout=180) == "milk 00->04, tea 02->05\n"
+        report = work / "inventory report.html"
+        subprocess.run([primary, "web", "--playground", "--console", ROOT / "tests/portable_language.rv",
+                        "-o", report], cwd=work, check=True, timeout=180)
+        assert b'"console":true' in report.read_bytes()
         assert subprocess.check_output([primary, "run", ROOT / "tests/spectrum.rv"], cwd=work,
                                        text=True, timeout=180) == "440 Hz, 3 windows\n"
         assert subprocess.check_output([primary, "run", ROOT / "tests/filters.rv"], cwd=work,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Build either a compiled Lantern game or an editable playground export.
+//! Export a console program or Lantern application to a browser.
 //! Only explicit inputs and assets referenced by the program enter the page.
 #[path = "playground_export.rs"]
 mod playground;
@@ -13,8 +13,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const USAGE: &str = "usage: rustv1 web [--playground] [--controls TEXT] [--replay FILE.json] PROJECT -o GAME.html [-- ARG...] | rustv1 web PROJECT -o GAME.wasm";
-const MODULES: &[&str] = &["bytes", "collections", "color", "editing", "encoding", "geo", "grid", "history", "json", "math", "music", "option", "pcm", "random", "raster",
+const USAGE: &str = "usage: rustv1 web [--playground] [--console | --controls TEXT] [--replay FILE.json] PROJECT -o APP.html [-- ARG...] | rustv1 web [--console] PROJECT -o APP.wasm";
+const MODULES: &[&str] = &["bytes", "collections", "color", "editing", "encoding", "geo", "grid", "history", "io", "json", "math", "music", "option", "pcm", "random", "raster",
                            "resample", "result", "sdl", "seq", "storage", "text", "tween", "url"];
 const ENTRY: &str = include_str!("../web/entry.rs");
 
@@ -49,14 +49,29 @@ fn encoded_text(value: &OsStr) -> Result<String> {
 }
 
 struct WebInputs {
+    console: bool,
     args: String,
     hint: Option<String>,
     replay: Option<String>,
 }
 
 impl WebInputs {
+    fn check(&self, libraries: &Libraries) -> Result<()> {
+        let visual = libraries.game_loop || libraries.canvas;
+        if self.console && visual {
+            return Err("omit --console to export a Lantern canvas or game loop".into());
+        }
+        if !self.console && (!libraries.lantern || !visual) {
+            return Err("web builds need lantern.frame, lantern.sketch or lantern.run. Use rustv web --console for a text program".into());
+        }
+        if self.replay.is_some() && !libraries.game_loop {
+            return Err("a still drawing has no input to replay".into());
+        }
+        Ok(())
+    }
+
     fn use_starter_hint(&mut self, source: &str) {
-        if self.hint.is_none() {
+        if !self.console && self.hint.is_none() {
             self.hint = starter_controls(source).map(|text| encode(text.as_bytes()));
         }
     }
@@ -64,6 +79,9 @@ impl WebInputs {
     // Keep the field order used by the editor for identical standalone pages.
     fn fields(self, playground: bool) -> Vec<String> {
         let mut fields = vec![format!("\"args\":[{}]", self.args)];
+        if self.console {
+            fields.push("\"console\":true".into());
+        }
         if playground {
             fields.push("\"stdin\":\"\"".into());
         }
@@ -85,8 +103,9 @@ fn options(
     replay: Option<PathBuf>,
     output: &Path,
     playground: bool,
+    console: bool,
 ) -> Result<WebInputs> {
-    let spaces = if playground { args.len().saturating_sub(1) } else { 0 };
+    let spaces = if playground || console { args.len().saturating_sub(1) } else { 0 };
     if args.len() > 256 || args.iter().map(|x| x.len()).sum::<usize>() + spaces > 32 * 1024 {
         return Err("use at most 256 arguments and 32 KiB of argument text".into());
     }
@@ -116,7 +135,7 @@ fn options(
     } else {
         None
     };
-    Ok(WebInputs { args: values.join(","), hint, replay })
+    Ok(WebInputs { console, args: values.join(","), hint, replay })
 }
 
 fn flag(prefix: &str, path: &Path) -> OsString {
@@ -160,12 +179,7 @@ fn compile(
             MODULES.join(", ")
         ));
     }
-    if !libraries.lantern || !(libraries.game_loop || libraries.canvas) {
-        return Err("web builds need use lantern and a call to lantern.frame, lantern.sketch or lantern.run".into());
-    }
-    if options.replay.is_some() && !libraries.game_loop {
-        return Err("a still drawing has no input to replay".into());
-    }
+    options.check(&libraries)?;
     if let [(_, source)] = inputs.as_slice() {
         options.use_starter_hint(source);
     }
@@ -198,6 +212,9 @@ fn compile(
         Command::new("rustc")
     };
     libraries.assets.stage(&work.0, &mut command)?;
+    if options.console {
+        command.args(["--cfg", "rustv_console"]);
+    }
     let sdk = target.join("lib");
     let mut map = work.0.as_os_str().to_owned();
     map.push("=rustv");
@@ -233,7 +250,7 @@ fn compile(
         command.status().map_err(|e| format!("cannot start WebAssembly backend: {e}"))?.success()
     };
     if !success {
-        return Err("web build failed. Check the Lantern web target's supported calls".into());
+        return Err("web build failed. Check the web target's supported calls".into());
     }
     fs::read(binary).map_err(|e| e.to_string())
 }
@@ -255,6 +272,18 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
     };
     let controls = option(&mut args, "--controls")?;
     let replay = option(&mut args, "--replay")?.map(PathBuf::from);
+    let console = if let Some(i) = args.iter().position(|s| s == "--console") {
+        args.remove(i);
+        if args.iter().any(|s| s == "--console") {
+            return Err("duplicate --console".into());
+        }
+        if controls.is_some() || replay.is_some() {
+            return Err("--console cannot be combined with --controls or --replay".into());
+        }
+        true
+    } else {
+        false
+    };
     let playground = if let Some(i) = args.iter().position(|s| s == "--playground") {
         args.remove(i);
         if args.iter().any(|s| s == "--playground") {
@@ -294,7 +323,7 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
     }
     let sdk = super::driver_path()?;
     if playground {
-        let options = options(&program_args, controls, replay, &out, true)?;
+        let options = options(&program_args, controls, replay, &out, true, console)?;
         return Playground::new(&sdk, sources, entry, out, options).map(Some);
     }
     let target = super::lantern_target(sdk.parent().ok_or("missing compiler directory")?, "lantern-web");
@@ -304,7 +333,7 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
                 .into(),
         );
     }
-    let mut extras = options(&program_args, controls, replay, &out, false)?;
+    let mut extras = options(&program_args, controls, replay, &out, false, console)?;
     let parent = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -318,6 +347,9 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
     } else {
         let page = fs::read_to_string(target.join("player.html"))
             .map_err(|e| format!("cannot load Lantern player: {e}"))?;
+        if extras.console && !page.contains("id=\"console-app\"") {
+            return Err("--console needs an up-to-date web target. Update the SDK or run make compiler-lantern-web.".into());
+        }
         if page.matches("@@PROGRAM@@").count() != 1 || page.matches("@@OPTIONS@@").count() != 1 {
             return Err("incomplete Lantern player template".into());
         }

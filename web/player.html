@@ -18,10 +18,32 @@
             <div><div class="brand">RustV <span>Lantern</span></div><h1 id="title">Loading…</h1></div>
         </div>
         <div class="actions">
+            <button id="run-program" class="primary" hidden>Run</button>
+            <button id="stop-program" hidden>Stop</button>
             <button id="again" hidden>Play again</button>
             <button id="open-replays" hidden><svg class="icon" aria-hidden="true"><use href="#icon-record"/></svg>Replays</button>
         </div>
     </header>
+    <section id="console-app" aria-label="Console" hidden>
+        <section class="program-input">
+            <div class="argument-heading">
+                <h2>Arguments</h2>
+                <button id="add-argument" class="outline">Add argument</button>
+            </div>
+            <div id="arguments"></div>
+            <label for="stdin">Standard input</label>
+            <textarea id="stdin" rows="6" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+            <p>Run with Ctrl + Enter or ⌘ + Enter</p>
+        </section>
+        <section class="program-output">
+            <h2>Standard output</h2>
+            <pre id="stdout" tabindex="0" aria-label="Standard output"></pre>
+            <div id="program-errors" hidden>
+                <h2>Standard error</h2>
+                <pre id="stderr" tabindex="0" aria-label="Standard error"></pre>
+            </div>
+        </section>
+    </section>
     <section id="stage" aria-label="Game">
         <div id="canvas">
             <div class="screen"><canvas id="picture" width="320" height="180" hidden></canvas></div>

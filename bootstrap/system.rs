@@ -196,39 +196,6 @@ pub async fn rv_path_text(path: PathBuf) -> Result<String, String> {
         .into_string()
         .map_err(|_| "path contains non-UTF-8 bytes".into())
 }
-pub async fn rv_csv_row(cells: RvList<String>) -> String {
-    cells
-        .elements()
-        .map(|s| {
-            if s.contains([',', '"', '\r', '\n']) {
-                format!("\"{}\"", s.replace('"', "\"\""))
-            } else {
-                s
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(",")
-}
-pub async fn rv_json_string(text: String) -> String {
-    use std::fmt::Write;
-    let mut out = String::from("\"");
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c < ' ' => {
-                write!(out, "\\u{:04x}", u32::from(c)).unwrap();
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
 pub async fn rv_stdout_terminal() -> bool {
     use std::io::IsTerminal;
     std::io::stdout().is_terminal()

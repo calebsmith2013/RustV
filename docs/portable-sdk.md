@@ -26,6 +26,10 @@ archive by hand, open a terminal in its directory and use `./rustv1` or
 and run the included greeting. Open `site/index.html` to edit a lesson
 offline, or [make a Lantern game](#module-coverage).
 
+For text programs, [`rustv web --console --playground`](cli.md#export-a-console-program)
+uses the included manual to produce an offline HTML console. Install the
+optional component below to generate compiled WebAssembly.
+
 ## Add Lantern to a release kit
 
 The base kit can run `rustv play` and export a self-contained HTML game

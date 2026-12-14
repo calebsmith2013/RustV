@@ -5,14 +5,15 @@
 
 function compiledGame(binary) {
     const module = new WebAssembly.Module(binary);
-    if (WebAssembly.Module.imports(module).length) throw new Error("A web game cannot require host imports.");
+    if (WebAssembly.Module.imports(module).length) throw new Error("A web program cannot require host imports.");
     const wasm = new WebAssembly.Instance(module, {}).exports;
     const encode = new TextEncoder(), decode = new TextDecoder("utf-8", {fatal: true});
     let buttons, stdout = "", stderr = "";
     return input => {
         const first = input.type !== "step";
-        const event = first ? {args: input.args, replay: input.replay, record: !!input.record,
+        const event = first ? {args: input.args, stdin: input.stdin, replay: input.replay, record: !!input.record,
             saves: input.saves} : {...input.devices};
+        if (first) stdout = stderr = "";
         if (event.pad) {
             const pad = event.pad;
             // A quick tap can have a pressed edge and no held buttons.
@@ -24,7 +25,7 @@ function compiledGame(binary) {
         }
         const data = encode.encode(JSON.stringify(event));
         const slot = wasm.reserve(data.length);
-        if (!slot) throw new Error("The game input is too large.");
+        if (!slot) throw new Error("The program input is too large.");
         // Reserving a slot and running a callback can each grow linear
         // memory. Acquire a new view after each operation.
         new Uint8Array(wasm.memory.buffer, slot, data.length).set(data);
@@ -36,10 +37,13 @@ function compiledGame(binary) {
         stdout += result.stdout || "";
         stderr += result.stderr || "";
         const {width, height, samples, game, status} = result;
-        if (!width || !height) throw new Error("The program ended before drawing a frame.");
-        const pixels = wasm.pixels();
-        const frame = {width, height,
-            data: new Uint8ClampedArray(wasm.memory.buffer, pixels, width * height * 4).slice()};
+        let frame;
+        if (!result.console) {
+            if (!width || !height) throw new Error("The program ended before drawing a frame.");
+            const pixels = wasm.pixels();
+            frame = {width, height,
+                data: new Uint8ClampedArray(wasm.memory.buffer, pixels, width * height * 4).slice()};
+        }
         const effects = [];
         if (samples) {
             const slot = wasm.samples();
@@ -60,7 +64,7 @@ function compiledGame(binary) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-    module.exports = {compiledGame};
+    module.exports = {compiledGame, compiledProgram: compiledGame};
 } else {
     let game;
     self.onmessage = ({data}) => {
@@ -72,8 +76,8 @@ if (typeof module !== "undefined" && module.exports) {
             self.postMessage(result, transfer);
         } catch (error) {
             const message = error instanceof WebAssembly.RuntimeError ?
-                "The game stopped during an update. Check arithmetic, indexes and memory use." :
-                error.message || "The browser could not start the game.";
+                "The program stopped. Check arithmetic, indexes and memory use." :
+                error.message || "The browser could not start the program.";
             self.postMessage({error: message});
         }
     };

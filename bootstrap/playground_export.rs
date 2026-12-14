@@ -15,6 +15,7 @@ pub(crate) struct Playground {
 }
 
 pub(crate) struct Page {
+    console: bool,
     output: PathBuf,
     compiled: PathBuf,
     options: String,
@@ -146,14 +147,7 @@ impl Playground {
             .find(|(p, _)| *p == self.entry)
             .ok_or("missing project entry")?
             .1;
-        if !libraries.lantern || !(libraries.game_loop || libraries.canvas) {
-            return Err(
-                "web builds need use lantern and a call to lantern.frame, lantern.sketch or lantern.run".into(),
-            );
-        }
-        if self.options.replay.is_some() && !libraries.game_loop {
-            return Err("a still drawing has no input to replay".into());
-        }
+        self.options.check(libraries)?;
         if libraries.external || !libraries.packages.is_empty() {
             return Err("playground games support standard and Lantern imports only".into());
         }
@@ -161,6 +155,7 @@ impl Playground {
         // Match docs/project.js, including field order. Repeated embeds
         // share one copy. Never enumerate other files in the project.
         self.options.use_starter_hint(source);
+        let console = self.options.console;
         let mut fields = self.options.fields(true);
         fields.insert(0, format!("\"source\":\"{}\"", encode(source.as_bytes())));
         libraries.assets.check_output(&self.output)?;
@@ -243,6 +238,7 @@ impl Playground {
         }
 
         Ok(Page {
+            console,
             output: self.output,
             compiled: self.compiled,
             options: format!("{{{}}}", fields.join(",")),
@@ -254,6 +250,9 @@ impl Page {
     // Load the large runtime only after the program has passed type checking.
     pub(crate) fn publish(self) -> Result<()> {
         let player = assignment(&self.compiled, "player.js", "RUSTV_PLAYER")?;
+        if self.console && !player.contains("id=\"console-app\"") {
+            return Err("--console needs a matching offline manual. Update the SDK or run make docs.".into());
+        }
         let compiler = assignment(&self.compiled, "compiler.js", "RUSTV_COMPILER")?;
         let unpadded = compiler.trim_end_matches('=');
         if !compiler.starts_with("AGFzbQEAAA")

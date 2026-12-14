@@ -182,6 +182,43 @@ Copies of `io.Writer` share state. A write failure, `io.discard(output)?` or dro
 * `hash.digest(state)` returns 32 bytes. `hash.output(state, offset, length)?` returns a slice of the extended output, up to 16 MiB per call. Offsets and lengths count bytes before encoding.
 * `hash.equal(left, right)` compares byte buffers with the SDK's `constant_time_eq` implementation. `encoding.hex` and `encoding.hex_upper` format bytes. `encoding.unhex` decodes either case.
 
+## Export a console program
+
+`rustv web --console` exports a text program with editable arguments and
+standard input. The page runs locally in a worker. Each run starts a fresh
+instance and reports standard output, standard error and the exit code.
+No canvas or `use lantern` import is required.
+
+| Output | Command | Requirement |
+| --- | --- | --- |
+| Standalone HTML with source | `rustv web --console --playground report.rv -o report.html` | Portable SDK and matching offline manual |
+| Standalone HTML with compiled code | `rustv web --console report.rv -o report.html` | [Compiled web target](portable-sdk.md#add-lantern-to-a-release-kit) |
+| WebAssembly module | `rustv web --console report.rv -o report.wasm` | Compiled web target and a host for the module |
+
+For HTML, arguments after `--` are the initial values. For instance,
+`rustv web --console --playground examples/word_count.rv -o words.html -- "pear apple pear"`
+preserves the phrase as one argument. The [word counter](../examples/word_count.rv)
+prints one CSV row per word. You can also choose **HTML** in the
+[playground](playground.md#save-a-console-program) after a successful run.
+
+The console accepts up to 256 arguments and 32 KiB of UTF-8 input, including
+the arguments and one separator between each pair. [`io.read_line`](api/io.md#echo-a-line-of-text)
+returns `ok(none())` at the end of the supplied text. Use `io.write_text`,
+`io.write_line`, `print` and `stderr` for output. Terminal checks return
+`false`. Browser programs can offer a download with `write_bytes`.
+A native filesystem, child processes and background tasks require a native
+build. The HTML runner stops a program after ten seconds. Keep output
+within 64 KiB.
+
+For a raw module, the [compiled worker](../web/worker.js) exports
+`compiledProgram(binary)`. Call the returned function with
+`{args: ["two words"], stdin: "line\n"}`. It returns `stdout`, `stderr`
+and `status` on completion, or `error` on a runtime failure. A returned
+`err(message)` prints `Error: message` on standard error and exits with
+code 1. The [module protocol](lantern-web.md#use-the-module-in-a-different-page)
+uses `reserve`, `start` and `message`. Console programs need no frame or
+update calls.
+
 ## Build without Cargo
 
 The SDK builder verifies [mirrored crate sources](../stdlib/vendor/README.md) and precompiles their RustV bindings. Creating the base SDK from source requires a compatible Rust toolchain and native development files. The repository includes all locked registry packages for the compiler and standard library. An installed Linux SDK can compile these applications with an empty executable search path and an empty Cargo home.

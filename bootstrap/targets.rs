@@ -21,6 +21,9 @@ const USAGE: &str = "rustv1 build [--sdk-only] [-O] [--target TRIPLE ... | --all
 pub(super) fn help() {
     println!("RustV {} (portable SDK)\n{USAGE}", include_str!("../VERSION").trim());
     println!("rustv sdk list | sdk add lantern [--from DIRECTORY] | sdk verify lantern");
+    println!("rustv web [--playground] [--console] PROJECT -o APP.html [-- ARG...]");
+    println!("rustv web [--console] PROJECT -o APP.wasm");
+    println!("Use --console for text programs. The offline manual supplies --playground. Compiled web needs the Lantern component.");
     println!("{}", super::rust_host::USAGE);
     println!("{}", programs::USAGE);
     println!("{}", target_export::USAGE);

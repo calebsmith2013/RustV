@@ -246,6 +246,10 @@ Each exported application runs in its own worker. RustV's web target caps linear
 
 ## Use the module in a different page
 
+For programs with standard input and output, use
+[`rustv web --console`](cli.md#export-a-console-program). The following
+frame and device calls apply to drawings and games.
+
 ```sh
 rustv1 web sky -o sky.wasm
 ```

@@ -95,6 +95,26 @@ Unicode columns with `rustvCalls.offset` and discard results on edits.
 After `make docs` run `node tests/playground_tests.cjs`,
 `node tests/playground_tests_browser.cjs` and `node tests/challenges_browser.cjs`.
 
+## Console exports
+
+`bootstrap/web.rs` validates `--console` for compiled and playground pages.
+Preserve the frame requirement for visual exports. The compiled target passes
+`rustv_console` to `web/entry.rs`. The response has `console: true` with no
+frame. `web/game.rs` owns the input cursor and the output budget.
+`web/worker.js` resets both streams on a fresh call. Check `web/lib.rs` and
+`playground/standard.js` together for the supported `std io` subset.
+`web/player.js` handles console controls independently of canvas playback.
+`docs/editor.js` enables export on a successful run, excludes test runs and
+clears the action on edits. User data belongs in the Base64 payload, text
+content or form fields.
+
+Build `make compiler-lantern-web docs`. With Playwright available run
+`node tests/web_console.cjs build/lantern-local/rustv1 --compiled --browser`
+and `node tests/web_console.cjs build/rustv1 --browser`. Omit `--browser`
+for just the Node and native checks. `tests/installers.py` and
+`tests/lantern_component.py` run `tests/portable_language.rv` against the
+installed SDK on every host.
+
 ## Playground target guidance
 
 `docs/targets.js` scans current source tabs, including unsaved helper edits,

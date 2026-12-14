@@ -13,6 +13,7 @@ use std::task::{Context, Poll, Waker};
 #[serde(default, deny_unknown_fields)]
 struct Options {
     args: Vec<PathBuf>,
+    stdin: String,
     replay: Option<String>,
     record: bool,
     saves: Option<String>,
@@ -33,6 +34,8 @@ struct Game {
 #[derive(Default, Serialize)]
 struct Response {
     status: Option<u8>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    console: bool,
     error: Option<String>,
     game: Option<Game>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -66,6 +69,7 @@ struct Browser {
     image: Option<FrameCapture>,
     drawing: Option<rv_Frame>,
     options: Options,
+    consumed: usize,
     input: Option<Step>,
     running: bool,
     printed: usize,
@@ -82,7 +86,23 @@ pub fn arguments() -> Vec<PathBuf> {
     STATE.with_borrow(|b| b.options.args.clone())
 }
 
-pub fn log(text: &str, error: bool) {
+pub fn read_line() -> Option<String> {
+    STATE.with_borrow_mut(|b| {
+        let remaining = &b.options.stdin[b.consumed..];
+        if remaining.is_empty() {
+            return None;
+        }
+        if let Some((line, _)) = remaining.split_once('\n') {
+            b.consumed += line.len() + 1;
+            Some(line.strip_suffix('\r').unwrap_or(line).to_owned())
+        } else {
+            b.consumed += remaining.len();
+            Some(remaining.to_owned())
+        }
+    })
+}
+
+pub fn write(text: &str, error: bool, newline: bool) {
     STATE.with_borrow_mut(|b| {
         const MAX: usize = 64 * 1024;
         if b.printed >= MAX {
@@ -93,12 +113,14 @@ pub fn log(text: &str, error: bool) {
         } else {
             &mut b.reply.stdout
         };
-        b.printed = b.printed.saturating_add(text.len()).saturating_add(1);
+        b.printed = b.printed.saturating_add(text.len()).saturating_add(usize::from(newline));
         if b.printed > MAX {
             output.push_str("[output limit reached]\n");
         } else {
             output.push_str(text);
-            output.push('\n');
+            if newline {
+                output.push('\n');
+            }
         }
     });
 }
@@ -171,12 +193,22 @@ impl<T: WebExit> WebExit for Result<T, String> {
     }
 }
 
-pub fn start<T: WebExit>(main: impl Future<Output = T> + 'static) -> usize {
+pub fn start<T: WebExit>(main: impl Future<Output = T> + 'static, console: bool) -> usize {
     let options = STATE.with_borrow(|b| serde_json::from_slice::<Options>(&b.bytes));
     let mut options = match options {
         Ok(value) => value,
         Err(error) => return respond(Err(error.to_string())),
     };
+    if console {
+        if options.record || options.replay.is_some() {
+            return respond(Err("a console program has no input to record or replay".into()));
+        }
+        let size = options.args.iter().map(|arg| arg.as_os_str().len()).sum::<usize>()
+            + options.args.len().saturating_sub(1) + options.stdin.len();
+        if options.args.len() > 256 || size > 32 * 1024 {
+            return respond(Err("use up to 256 arguments and 32 KiB of input".into()));
+        }
+    }
     let saves = if options.record || options.replay.is_some() {
         None
     } else {
@@ -187,7 +219,8 @@ pub fn start<T: WebExit>(main: impl Future<Output = T> + 'static) -> usize {
         options,
         input: Some(Step::default()),
         reply: Response {
-            buttons: Some(&BUTTONS),
+            console,
+            buttons: (!console).then_some(&BUTTONS),
             invalid_saves,
             ..Response::default()
         },
@@ -221,9 +254,15 @@ pub(super) fn remember(frame: &rv_Frame, drawn: bool) {
 }
 
 fn finish(result: Result<u8, String>) -> Result<u8, String> {
-    let status = result?;
+    let status = match result {
+        Err(message) if STATE.with_borrow(|b| b.reply.console) => {
+            write(&format!("Error: {message}"), true, true);
+            return Ok(1);
+        }
+        other => other?,
+    };
     STATE.with_borrow_mut(|b| {
-        if !b.running {
+        if !b.running && !b.reply.console {
             if b.options.record || b.options.replay.is_some() {
                 return Err("a still drawing has no input to record or replay".into());
             }
