@@ -35,6 +35,11 @@ no callback slots too, so a function declared later can shadow a builtin.
 Check record names before lowering a borrowed `list_len` or variant
 inspection. A constructor must accept the same inputs whether the caller
 uses a literal, a variable or a field.
+For a type mismatch in a positional constructor, point to the offending
+argument. Nested records inherit the expected field type. Assigning an
+existing record still reports the two full record types. Run
+`python3 tests/diagnostics.py --stage rustv1` to check both cases.
+
 Run `make build/rustv2` and `python3 tests/value_calls.py` to compare
 both input orders and execute the three compilers' output, including
 nested records, argument ordering and recursive shadowing. `tests/synchronous.py` covers direct host calls.

@@ -124,8 +124,21 @@ fn parse_title() -> result<text> { return ok("boat"); }
                    'fn main() { one(3, "bad"); }')
     report = error("check", generic)
     assert "generic.rv:2:20:" in report and "expected `int`, found `text`" in report, report
-    report = error("check", save(generic, 'struct Cell<T>(T x);\nfn main() { let c: Cell<int> = Cell("x"); }'))
-    assert "generic.rv:2:32:" in report and "expected `Cell<int>`, found `Cell<text>`" in report, report
+    # The expected type reaches a positional constructor's fields, including
+    # nested constructors. An already constructed value keeps its own type.
+    report = error("check", save(generic, '''struct Cell<T>(T x);
+fn main() {
+    let direct: Cell<int> = Cell("x");
+    let word = Cell("x");
+    let whole: Cell<int> = word;
+    let nested: Cell<Cell<int>> = Cell(Cell("more"));
+}'''))
+    for position, expected, found in [
+        ("3:34", "int", "text"),
+        ("5:28", "Cell<int>", "Cell<text>"),
+        ("6:45", "int", "text"),
+    ]:
+        assert f"generic.rv:{position}: error[E0308]: expected `{expected}`, found `{found}`" in report, report
     report = error("check", save(generic, 'enum Reply<T> { Full(T), Empty }\nfn main() { let r: Reply<int> = Reply::Full("a"); }'))
     assert "expected `int`, found `text`" in report and "rv_Reply" not in report, report
     for source, hint in [
