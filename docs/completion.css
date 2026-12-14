@@ -37,7 +37,7 @@
 }
 @media(max-width:510px){
     .editor-foot{gap:2px;padding-inline:6px}
-    .editor-foot :is(#open-calls,#open-files,#open-sprites,#open-tune){padding:6px 4px;font-size:11px;gap:3px}
+    .editor-foot :is(#open-calls,#open-files,#open-sprites,#open-tiles,#open-melody,#open-tune){padding:6px 4px;font-size:11px;gap:3px}
     #call-tips{left:5px;right:5px;font-size:11px}
     #call-options [role=option]{padding:7px}
     .call-info{padding:7px 26px 7px 8px}

@@ -28,6 +28,21 @@ Run `node tests/sprites.cjs` and the offline browser tests
 `tests/sprites_browser.cjs`, `tests/tune_browser.cjs` and
 `tests/source_tabs.cjs` after `make docs`.
 
+## Visual tile editing
+
+`docs/tiles.js` reads literal `tile_map` rows in the active file. Resolve
+local `sprite(pixel_art(...))` pictures without running the program. Use
+numbered brushes for other named sprites. Grid marks reuse the sprite
+editor's stroke and fill. Dot is ID 0 and marks 0 through F are IDs 1
+through 16. Update just the changed number tokens and append new maps as
+functions. `docs/maps.js` owns the dialog and keeps history per map.
+Compare both the filename and source before applying a visual edit.
+
+Run `node tests/tiles.cjs` and, after `make docs`, `node tests/tiles_browser.cjs`.
+`tools/build_docs.py` checks links to tools after all guide and API examples
+are available. `tools/docs_read.py` points those links at the interactive
+manual, including offline.
+
 ## Native language server
 
 The native driver starts the stdio server with `rustv lsp`. See [editor support](../docs/toolchain.md#editor-support) for configuration.

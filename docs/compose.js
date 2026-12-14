@@ -32,12 +32,12 @@ function melodyPanel() {
         '<button class="button primary" id="melody-run">Apply &amp; run</button></footer></dialog>';
 }
 
-function editMelodies(editor, visible, apply) {
+function editMelodies(editor, visible, apply, currentFile) {
     const model = melodySource, ui = id => $("#melody-" + id);
     const dialog = ui("panel"), choose = ui("choose"), pattern = ui("score"), voice = ui("voice"), bpm = ui("bpm");
     const roll = ui("roll"), info = ui("feedback"), play = ui("play"), loop = ui("loop"), wav = ui("wav");
     const audition = makeRunner();
-    let project, entry, score, cursor, pitch, page, error;
+    let file, project, entry, score, cursor, pitch, page, error;
     let undo, redo, group, context, gain, source, cancel, turn = 0, animation, sounding, playing;
     const columns = Array.from({length: 8}, () => []);
     const keyAt = (i, n) => columns[i % 8][121 - n];
@@ -404,7 +404,7 @@ function editMelodies(editor, visible, apply) {
     }
 
     function finish(run) {
-        if (editor.value !== project.source) {
+        if (file !== currentFile() || editor.value !== project.source) {
             message("Your source changed while editing. Reopen Melody to use the latest version.");
             return;
         }
@@ -425,6 +425,7 @@ function editMelodies(editor, visible, apply) {
         visible(true);
     };
     $("#open-melody").onclick = () => {
+        file = currentFile();
         project = model.read(editor.value);
         if (!project.prefix) {
             notify("Add use lantern; to edit a melody.");

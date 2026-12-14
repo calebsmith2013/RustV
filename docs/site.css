@@ -539,9 +539,9 @@ article img[src$="/kingfisher.png"]{image-rendering:pixelated}
 
 /* Local project files */
 .editor-foot{align-items:center;flex-wrap:wrap;padding-block:5px}
-:is(#open-files,#open-sprites,#open-melody,#open-tune){display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--code-ink);border-radius:6px;padding:5px 9px}
-:is(#open-files,#open-sprites,#open-melody,#open-tune):is(:hover,:focus-visible){background:var(--code-border)}
-:is(#open-files,#open-sprites,#open-melody,#open-tune) .icon{width:16px;height:16px;color:#ffa889}
+:is(#open-files,#open-sprites,#open-tiles,#open-melody,#open-tune){display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--code-ink);border-radius:6px;padding:5px 9px}
+:is(#open-files,#open-sprites,#open-tiles,#open-melody,#open-tune):is(:hover,:focus-visible){background:var(--code-border)}
+:is(#open-files,#open-sprites,#open-tiles,#open-melody,#open-tune) .icon{width:16px;height:16px;color:#ffa889}
 #project-files{margin:auto;width:min(530px,calc(100vw - 28px));padding:24px;max-height:92dvh}
 #project-files[open]{display:flex;flex-direction:column}
 #project-files>:not(#file-list){flex-shrink:0}

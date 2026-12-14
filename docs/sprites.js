@@ -82,12 +82,15 @@ const spriteSource = (() => {
             }
             if (![prefix, "lantern"].includes(word(i)) || word(i + 1) !== "." ||
                 word(i + 2) !== "pixel_art" || word(i + 3) !== "(" || word(i - 1) === ".") continue;
-            let local = i - 2;
+            // Tile maps often wrap pixel_art in a named sprite binding.
+            const wrapped = [prefix, "lantern"].includes(word(i - 4)) && word(i - 3) === "." &&
+                word(i - 2) === "sprite" && word(i - 1) === "(";
+            let local = i - (wrapped ? 6 : 2);
             if (word(local - 1) === ":" && word(local) === "image") local -= 2;
-            const binding = word(i - 1) === "=" && (word(local - 1) === "let" ||
+            const binding = word(i - (wrapped ? 5 : 1)) === "=" && (word(local - 1) === "let" ||
                 word(local - 1) === "mut" && word(local - 2) === "let");
             const label = binding ? word(local) : name;
-            const entry = literal(i, name === "main" ? label : name, binding ? label : undefined);
+            const entry = literal(i, name === "main" ? label : name, binding && !wrapped ? label : undefined);
             if (!entry) continue;
             if (entries.length === first) firstLabel = label;
             else {

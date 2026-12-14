@@ -164,6 +164,7 @@ The [playground guide](playground.md) links every lesson. Update the starter sou
 The comparison harness uses Node.js 20 or later. With Playwright, Chromium and Firefox installed, run `node tests/docs_browser.cjs` to exercise keyboard navigation, diagnostics, saved files, overlays, drawing and phone layouts. The browser test opens the same build from disk and under a temporary loopback `/RustV/` path.
 
 Run `node tests/sprites_browser.cjs` to check painting, undo, source edits, PNG downloads and touch layouts with Chromium and Firefox.
+Run `node tests/tiles_browser.cjs` to paint and flood fill a map, check transparent PNGs and run the edited program offline.
 
 Run `node tests/trace.cjs` to verify the history and profile. With Playwright, run `node tests/trace_browser.cjs` to exercise source navigation, live frame stepping, errors and phone layouts.
 

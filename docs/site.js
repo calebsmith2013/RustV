@@ -336,6 +336,7 @@ function route() {
             '<nav class="gallery-tools" aria-label="Start with a creative tool">' +
             '<a href="#play/guide-koi?tool=sprites">' + icon("art") + 'Paint a koi</a>' +
             '<a href="#play/guide-wind-chimes?tool=melody">' + icon("music") + 'Write a tune</a>' +
+            '<a href="#play/api-lantern-paint-a-tile-map?tool=tiles">' + icon("tiles") + 'Map a cove</a>' +
             '<a href="#play/stars?tool=tune">' + icon("tune") + 'Spin stars</a></nav>');
         $(".gallery-filters").onchange = event => {
             const value = event.target.value;

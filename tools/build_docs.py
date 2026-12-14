@@ -88,6 +88,7 @@ class Manual:
         self.source_sections = {}
         self.links = []
         self.api_links = []
+        self.play_links = []
         self.pages = {}
         self.chapters = {}
         self.guide_examples = {}
@@ -147,9 +148,10 @@ class Manual:
         if path == DOCS / "index.html" and parts.fragment == "gallery":
             return "#gallery"
         if path == DOCS / "index.html" and parts.fragment.startswith("play/"):
-            key = parts.fragment[5:]
-            if key not in {item["id"] for item in self.lessons}:
-                raise ValueError(f"unknown lesson {url}")
+            key, query, tool = parts.fragment[5:].partition("?")
+            if query and tool not in {"tool=tiles", "tool=sprites", "tool=tune", "tool=melody"}:
+                raise ValueError(f"unknown playground tool in {url}")
+            self.play_links.append((key, current))
             return "#" + parts.fragment
         if path == DOCS / "index.html" and (parts.fragment == "api" or parts.fragment.startswith("api/")):
             self.api_links.append((parts.fragment, current))
@@ -286,6 +288,12 @@ class Manual:
         for group, entries in SECTIONS.items():
             for key, label in entries:
                 self.page(key, label, group)
+        playable = {item["id"] for item in self.lessons} | set(self.guide_examples)
+        playable.update(f'api-{module}-{topic["id"]}' for module, guide in self.api_guides.items()
+                        for topic in guide["topics"] if topic["play"])
+        for key, origin in self.play_links:
+            if key not in playable:
+                raise ValueError(f"unknown playground example {origin} -> {key}")
         check_fields(self.chapters["api-types"], records)
         index_examples(api, self.api_guides, self.lessons, self.guide_examples.values())
         for route, origin in self.api_links:
@@ -470,7 +478,7 @@ def main():
         for item in ("index.html", "site.css", "reading.css", "api.css", "api.js", "search.js", "examples.js",
                      "highlight.js", "gallery.css", "gallery.js", "site.js", "editor.js", "live.js", "project.js", "files.js",
                      "sprites.css", "sprites.js", "paint.js", "completion.js", "completion.css", "tune.js", "tune.css",
-                     "trace.css", "trace.js",
+                     "trace.css", "trace.js", "tiles.js", "maps.js",
                      "melody.css", "melody.js", "compose.js"):
             shutil.copy2(DOCS / item, output / item)
         shutil.copytree(DOCS / "assets", output / "assets")

@@ -193,6 +193,7 @@ function playground(id, shared, openTool) {
         icon("book") + 'Calls</button>' +
         '<button id="open-tune" hidden aria-haspopup="dialog" title="Edit constant values">' + icon("tune") + 'Tune</button>' +
         '<button id="open-sprites" aria-haspopup="dialog" title="Edit pixel art">' + icon("art") + 'Sprites</button>' +
+        '<button id="open-tiles" hidden aria-haspopup="dialog" title="Paint a tile map">' + icon("tiles") + 'Tiles</button>' +
         '<button id="open-melody" hidden aria-haspopup="dialog" title="Edit and listen to a melody">' + icon("music") + 'Melody</button>' +
         '<button id="open-files" aria-haspopup="dialog">' + icon("folder") + '<span>Files</span></button>' +
         '<span class="editor-shortcut">Ctrl / ⌘ + Enter to run</span></div></div>' +
@@ -235,7 +236,8 @@ function playground(id, shared, openTool) {
             '</p></article></details>' : '') +
         '<p class="local-note">Runs locally in a worker with the RustV WebAssembly front end and a teaching interpreter. ' +
         '<a href="#guide/playground/understand-the-browser-target">Supported features and limits</a></p></section>' +
-        '<dialog id="enlarged" aria-label="Lantern game"></dialog>' + replayPanel() + filesPanel() + spritePanel() + tunePanel() + melodyPanel() +
+        '<dialog id="enlarged" aria-label="Lantern game"></dialog>' + replayPanel() + filesPanel() +
+        spritePanel() + tilePanel() + tunePanel() + melodyPanel() +
         '<dialog id="web-save" aria-labelledby="web-heading"><div class="replay-title">' +
         '<h2 id="web-heading">Save a playable game</h2>' +
         '<button class="icon-button" id="close-export" aria-label="Close export">' + icon("close") + '</button></div>' +
@@ -278,7 +280,7 @@ function playground(id, shared, openTool) {
     },
         active => running?.player?.setVisible(active && currentView === "canvas"),
         project => {
-            const previous = read();
+            const previous = snapshot();
             load(project);
             changed();
             undoReset = previous;
@@ -288,6 +290,10 @@ function playground(id, shared, openTool) {
             message("Project opened", "");
         }, showSource);
     const read = () => ({source: entrySource, args: command.value, stdin: stdin.value, assets: attachments.read()});
+    // Undo returns to the edited file and selection, even after importing
+    // another project. Do not send editor positions to the runner or ZIP.
+    const snapshot = () => ({...read(), file: activeFile, selection: [editor.selectionStart, editor.selectionEnd],
+        top: editor.scrollTop, left: editor.scrollLeft});
     function sourceText(file) {
         if (file === "main.rv") return entrySource;
         const item = attachments.read().find(([name]) => name === file);
@@ -330,7 +336,7 @@ function playground(id, shared, openTool) {
     const panelVisibility = active => running?.player?.setVisible(active && currentView === "canvas");
     function applySource(text, play, selection) {
         if (text !== editor.value) {
-            const previous = read();
+            const previous = snapshot();
             hints.hide();
             editor.value = text;
             if (selection) {
@@ -349,7 +355,8 @@ function playground(id, shared, openTool) {
     const closeSprites = paintSprites(editor, panelVisibility,
         (text, play, which) => applySource(text, play, spriteSource.read(text).entries[which]), () => activeFile);
     tuneProgram(editor, panelVisibility, applySource, () => activeFile);
-    const closeMelody = editMelodies(editor, panelVisibility, applySource);
+    const closeTiles = editTiles(editor, panelVisibility, applySource, () => activeFile);
+    const closeMelody = editMelodies(editor, panelVisibility, applySource, () => activeFile);
     const inspection = traceInspector({
         editor, current: () => activeFile, text: sourceText, show: showSource, position,
         start: startTrace, advance: traceFrame
@@ -392,7 +399,8 @@ function playground(id, shared, openTool) {
     function redraw() {
         painted = editor.value;
         $("#open-tune").hidden = !tuneSource.read(painted).length;
-        $("#open-melody").hidden = $("#open-sprites").hidden = !/\buse\s+lantern\b/.test(painted);
+        $("#open-tiles").hidden = $("#open-melody").hidden = $("#open-sprites").hidden =
+            !/\buse\s+lantern\b/.test(painted);
         mirror.innerHTML = highlight(painted) + "\n";
         const count = painted.split("\n").length;
         gutter.textContent = Array.from({length: count}, (_, i) => i + 1).join("\n") + "\n";
@@ -401,16 +409,21 @@ function playground(id, shared, openTool) {
     }
     function load(data) {
         hints.hide();
-        activeFile = "main.rv";
         cursors.clear();
-        editor.value = entrySource = data.source;
-        editor.setSelectionRange(0, 0);
+        entrySource = data.source;
         command.value = data.args;
         stdin.value = data.stdin;
         attachments.load(data.assets);
+        activeFile = data.file || "main.rv";
+        editor.value = sourceText(activeFile);
         renderSources();
-        editor.scrollTop = editor.scrollLeft = 0;
         redraw();
+        if (data.selection) editor.focus({preventScroll: true});
+        editor.setSelectionRange(...(data.selection || [0, 0]));
+        editor.scrollTop = data.top || 0;
+        editor.scrollLeft = data.left || 0;
+        scroll();
+        position();
     }
     function view(name) {
         currentView = name;
@@ -716,7 +729,7 @@ function playground(id, shared, openTool) {
     };
     $("#reset").onclick = () => {
         stop();
-        const previous = read(), restoring = !!undoReset;
+        const previous = snapshot(), restoring = !!undoReset;
         clearExports();
         load(undoReset || initial);
         undoReset = restoring ? null : previous;
@@ -762,6 +775,7 @@ function playground(id, shared, openTool) {
     disposePage = () => {
         stop();
         closeSprites();
+        closeTiles();
         closeMelody();
         document.removeEventListener("keydown", key);
         narrow.removeEventListener("change", progress);
@@ -770,7 +784,7 @@ function playground(id, shared, openTool) {
     else log.textContent = "Press Run to execute this draft locally.";
     // Shared source always opens for review. Let Escape take the reader
     // back to the tool button even when the gallery opened the dialog.
-    if (!shared && ["sprites", "melody", "tune"].includes(openTool)) {
+    if (!shared && ["sprites", "tiles", "melody", "tune"].includes(openTool)) {
         const button = $("#open-" + openTool);
         if (!button.hidden) {
             button.focus({preventScroll: true});

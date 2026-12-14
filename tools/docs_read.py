@@ -31,6 +31,8 @@ def reading_link(url, routes):
         key, _, anchor = url[7:].partition("/")
         return key + ".html" + ("#" + anchor if anchor else "")
     if url.startswith("#play/"):
+        if "?" in url or url.startswith(("#play/api-", "#play/guide-")):
+            return "../index.html" + url
         return "lessons/" + url[6:] + ".html"
     if url == "#gallery":
         return "gallery.html"

@@ -37,6 +37,15 @@ async function check(engine, width) {
         await page.click("#open-sprites");
         assert.ok((await page.textContent("#sprite-info")).includes(file));
         await page.click("#sprite-cancel");
+        await page.locator("#editor").evaluate(el => el.setSelectionRange(4, 11));
+        await page.click("#open-tiles");
+        assert.ok((await page.textContent("#tile-info")).includes(file));
+        await page.click("#tile-apply");
+        assert.match(await page.inputValue("#editor"), /fn landscape\(\) -> result<lantern\.TileMap>/);
+        await page.click("#reset");
+        assert.equal(await page.textContent("#source-label"), file);
+        assert.deepEqual(await page.locator("#editor").evaluate(el => [el.selectionStart, el.selectionEnd]), [4, 11]);
+        assert.equal(await page.inputValue("#editor"), 'use lantern;\nconst SKY = 0x3588dd;\n');
         await page.click("#open-tune");
         assert.equal(await page.textContent("#tune-file"), file);
         await page.click("#tune-cancel");

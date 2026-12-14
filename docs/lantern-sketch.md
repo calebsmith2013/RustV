@@ -337,6 +337,26 @@ The desktop game and standalone HTML can [keep a best score](api/storage.md#beat
 Playground runs and replays use temporary saves. A recording cannot
 replace your personal best.
 
+## Hide treasure on a map
+
+[Paint Pocket Cove](index.html#play/api-lantern-paint-a-tile-map?tool=tiles)
+or choose **Map a cove** in the [gallery](index.html#gallery). The chest
+is visible while you paint. The game hides it beneath a patch of sand.
+
+1. Choose **2 sand** and cover the chest. Choose **4 chest** and put it
+   on the other island. Use **Undo** to take back an entire brush stroke.
+2. Choose **Apply & run**. Hold down the pointer and dig where you hid
+   the treasure. Pass the game to a friend to see who finds it first.
+3. Open **Sprites** and select **chest**. Try adding a gem to the lid.
+   Every treasure on the map uses the same picture.
+
+Each row in [`art.tile_map`](api/lantern.md#paint-a-tile-map) is a
+list of numbers. Zero is empty. Each other number picks a sprite from
+`[wave, sand, palm, chest]`, starting at 1. To add scenery on top of
+a map, paint a second map with empty spaces between the details, then
+call `art.draw_map` for the ground and the details in that order.
+[Tile editor controls](playground.md#paint-a-tile-map)
+
 ## Map a garden
 
 ![A bee follows the golden trail across the first garden](assets/honey-trail.png)

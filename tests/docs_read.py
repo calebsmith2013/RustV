@@ -91,6 +91,7 @@ with zipfile.ZipFile(build / "rustv-docs.zip") as archive:
         for heading in page["headings"]:
             assert heading["anchor"] in doc.ids, (key, heading)
     assert "module-core.html#set_insert" in docs["read/collections.html"].links
+    assert "../index.html#play/api-lantern-paint-a-tile-map?tool=tiles" in docs["read/lantern-sketch.html"].links
     assert "module-seq.html#seq.fold" in docs["read/standard.html"].links
     for module in manual["modules"]:
         assert f"module-{module}.html" in docs["read/standard.html"].links, module

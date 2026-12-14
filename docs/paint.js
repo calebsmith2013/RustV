@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 "use strict";
 function spritePanel() {
-    return '<dialog id="sprite-panel" aria-labelledby="sprite-title">' +
+    return '<dialog id="sprite-panel" class="paint-panel" aria-labelledby="sprite-title">' +
         '<header><h2 id="sprite-title">Pixel editor</h2>' +
         '<button class="icon-button" id="sprite-close" aria-label="Discard and close">' + icon("close") + '</button></header>' +
         '<div class="paint-top"><select id="sprite-choose" aria-label="Choose or add a sprite"></select>' +

@@ -115,6 +115,31 @@ The plus and minus buttons change the last written decimal digit. For
 example, `0.85` steps by `0.01`. Values calculated from other constants
 update when you run. Edit those formulas in the code.
 
+## Paint a tile map
+
+[Open Tiles in Pocket Cove](index.html#play/api-lantern-paint-a-tile-map?tool=tiles)
+and [hide a treasure](lantern-sketch.md#hide-treasure-on-a-map).
+Choose a brush and drag to paint. **Fill** spreads across matching tiles
+that share an edge. **Erase** leaves the background visible. **Grid**
+only changes the preview. On the keyboard, move with the arrow keys,
+choose tiles with 1–9, paint with Space and erase with Delete. Press
+Ctrl or Command + Z to undo and add Shift to redo.
+
+**Tiles** reads calls to [`lantern.tile_map`](api/lantern.md#paint-a-tile-map)
+in the active file. Give it a list of up to 16 sprite names and a rectangle
+of literal numbers up to 64 columns by 64 rows. A local declaration like
+`let grass = art.sprite(art.pixel_art(["0"], [0x88c870])?);` gives
+the brush a picture. Computed sprites appear as numbers until you run.
+Choose **PNG** to save a transparent map with the tile sizes in your
+source. This needs literal dimensions and pictures. Each side can be up to
+4,096 pixels and the whole image up to 4,194,304 pixels.
+
+Use the menu above the grid to switch maps or start a new one. **Apply**
+updates changed IDs in the current file, preserving comments. A new map
+adds a helper such as `landscape()`. With `use lantern as art;`, draw it
+by adding `art.draw_map(page, landscape()?)?;` after clearing the frame.
+For a game, build the map once and keep it in your state.
+
 ## Compose a tune
 
 Open [Moon Garden](index.html#play/garden), choose **Melody** and add
