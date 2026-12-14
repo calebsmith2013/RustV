@@ -219,6 +219,8 @@ fn method(body: &Body, m: &syn::ExprMethodCall) -> Option<Result<Value>> {
             | "rem_euclid"
             | "powf"
             | "is_finite"
+            | "is_nan"
+            | "is_infinite"
             | "signum"
             | "to_degrees"
             | "to_radians"
@@ -269,6 +271,8 @@ fn method(body: &Body, m: &syn::ExprMethodCall) -> Option<Result<Value>> {
         )
         | (F32, "min" | "max" | "atan2" | "hypot" | "rem_euclid", 1) => (name.as_str(), F32),
         (F32, "is_finite", 0) => ("finite", Bool),
+        (F32, "is_nan", 0) => ("is_nan", Bool),
+        (F32, "is_infinite", 0) => ("is_infinite", Bool),
         (F32, "to_radians", 0) => ("radians", F32),
         (F32, "to_degrees", 0) => ("degrees", F32),
         (F32, "powf", 1) => ("pow", F32),
@@ -290,6 +294,8 @@ fn method(body: &Body, m: &syn::ExprMethodCall) -> Option<Result<Value>> {
         (F64, "round", 0) => ("round64", F64),
         (F64, "ceil", 0) => ("ceil64", F64),
         (F64, "is_finite", 0) => ("finite64", Bool),
+        (F64, "is_nan", 0) => ("is_nan64", Bool),
+        (F64, "is_infinite", 0) => ("is_infinite64", Bool),
         (F64, "to_radians", 0) => ("radians64", F64),
         (F64, "to_degrees", 0) => ("degrees64", F64),
         (F64, "powf", 1) => ("pow64", F64),

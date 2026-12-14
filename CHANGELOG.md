@@ -4,6 +4,7 @@
 
 ### Added
 
+- Distinguish NaN from either infinity with [`math.is_nan` and `math.is_infinite`](docs/api/math.md#classify-floating-point-values) and their `f64` variants. The Rust importer translates the matching methods. Generated embedded helpers avoid self-comparisons that trigger Clippy.
 - Combine [options](docs/api/option.md#pairs-and-lists) and [results](docs/api/result.md#pairs-and-lists) with `zip` and `collect`. Split optional pairs with `option.unzip`, combine successes with `result.zip_with` and keep all errors with `result.partition`.
 - Use [`loop` expressions](docs/language.md#loop-expressions) to produce values with `break value;`. A loop can return a tuple, propagate an error with `?` or supply the last value of a function.
 - Catch misspelled types and incorrect type argument counts in [compiler diagnostics](docs/language.md#read-a-compiler-error), including unused code. `rustv check` and editor diagnostics can show several locations together. Apply unambiguous name fixes in the editor or playground.

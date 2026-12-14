@@ -304,6 +304,42 @@ Convert an `f64` directly to an unsigned `int`. Negative numbers and NaN become 
 
 Round a finite, nonnegative `f64` down to an unsigned integer. A value below zero, at least 2⁶⁴ or nonfinite yields `none()`.
 
+## Classify floating-point values
+
+NaN and infinity are distinct nonfinite values. A range check can test for NaN separately when an infinite bound is valid.
+
+```rustv playground
+use std math;
+
+fn main() {
+    let missing = math.from_bits(0x7fc00001);
+    let limit = math.from_bits64(0xfff0000000000000);
+    print(f"{math.is_nan(missing)} {math.is_infinite(missing)}");
+    print(f"{math.is_nan64(limit)} {math.is_infinite64(limit)}");
+}
+```
+
+```text
+true false
+false true
+```
+
+### `math.is_nan`
+
+Return true for any `f32` NaN, regardless of its sign or payload bits.
+
+### `math.is_nan64`
+
+Return true for any `f64` NaN.
+
+### `math.is_infinite`
+
+Return true for positive or negative `f32` infinity. Both signed zeros, subnormal values and NaN return false.
+
+### `math.is_infinite64`
+
+Return true for either sign of `f64` infinity. Use `math.finite64` to exclude both infinity and NaN.
+
 ## Round a sample and check its range
 
 Work with finite input before comparing or rounding. At negative half values, rounding to nearest goes away from zero. Floor and ceiling move toward negative and positive infinity respectively.

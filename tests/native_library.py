@@ -85,6 +85,10 @@ export fn real_turn(f64 angle) -> i64 {
     let a = math.radians64(angle);
     let y = math.sin64(a);
     let x = math.cos64(a);
+    if !math.is_nan(math.from_bits(0x7fc00001)) || !math.is_nan64(math.from_bits64(0xfff8000000000000)) ||
+       !math.is_infinite(math.from_bits(0xff800000)) || !math.is_infinite64(math.from_bits64(0x7ff0000000000000)) {
+        return -4i64;
+    }
     if !math.finite64(a) || math.bits64(math.pi64()) != 0x400921fb54442d18 { return -1i64; }
     if math.hypot64(3.0f64, 4.0f64) != 5.0f64 { return -2i64; }
     if math.ceil64(-2.5f64) - math.floor64(-2.5f64) != 1.0f64 { return -3i64; }

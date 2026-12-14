@@ -88,6 +88,8 @@ pub async fn rv_min64(a: f64, b: f64) -> f64 { a.min(b) }
 pub async fn rv_max64(a: f64, b: f64) -> f64 { a.max(b) }
 pub async fn rv_clamp64(value: f64, lower: f64, upper: f64) -> f64 { value.clamp(lower, upper) }
 pub async fn rv_finite64(value: f64) -> bool { value.is_finite() }
+pub async fn rv_is_nan64(value: f64) -> bool { value.is_nan() }
+pub async fn rv_is_infinite64(value: f64) -> bool { value.is_infinite() }
 pub async fn rv_trunc_i64(value: f64) -> i64 { value as i64 }
 pub async fn rv_saturating_int64(value: f64) -> u64 { value as u64 }
 pub async fn rv_pi64() -> f64 { core::f64::consts::PI }
@@ -118,6 +120,8 @@ pub async fn rv_abs(value: f32) -> f32 { value.abs() }
 pub async fn rv_min(a: f32, b: f32) -> f32 { a.min(b) }
 pub async fn rv_max(a: f32, b: f32) -> f32 { a.max(b) }
 pub async fn rv_finite(value: f32) -> bool { value.is_finite() }
+pub async fn rv_is_nan(value: f32) -> bool { value.is_nan() }
+pub async fn rv_is_infinite(value: f32) -> bool { value.is_infinite() }
 pub async fn rv_signum(value: f32) -> f32 { value.signum() }
 pub async fn rv_from_i64(value: i64) -> f32 { value as f32 }
 pub async fn rv_saturating_int(value: f32) -> u64 { value as u64 }

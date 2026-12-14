@@ -1,3 +1,5 @@
+use std math;
+
 fn vec2_dot(f32 ax, f32 ay, f32 bx, f32 by) -> f32 {
     return ax * bx + ay * by;
 }
@@ -55,7 +57,7 @@ fn limit_length(Vec2 v, f32 maximum) -> Vec2 {
 
 // Map a controller stick to the unit circle. Avoid the jump at the inner edge.
 fn dead_zone(Vec2 v, f32 radius) -> Vec2 {
-    let inner = if radius == radius { clamp(radius, 0.0, 0.95) } else { 0.18 };
+    let inner = if math.is_nan(radius) { 0.18 } else { clamp(radius, 0.0, 0.95) };
     let x = clamp(v.x, -1.0, 1.0);
     let y = clamp(v.y, -1.0, 1.0);
     let n = sqrt(x * x + y * y);

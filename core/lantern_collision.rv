@@ -44,7 +44,7 @@ fn along_axis3(int axis, f32 amount) -> Vec3 {
 // the closed box. Pass a unit direction for distance in world units.
 fn ray_aabb(Aabb bounds, Vec3 origin, Vec3 direction, f32 limit) -> option<f32> {
     if !aabb_valid(bounds) || !finite3(origin) || !finite3(direction) ||
-       limit != limit || limit < 0.0 { return none(); }
+       math.is_nan(limit) || limit < 0.0 { return none(); }
     let mut enter = 0.0f64;
     let mut leave = math.widen(limit);
     for axis in 0..3 {

@@ -235,6 +235,8 @@ function standard(vm) {
         def("math." + name + "64", "f64", n => new Double(Math[name](n.value)));
     }
     def("math.finite64", "f64", n => Number.isFinite(n.value));
+    def("math.is_nan64", "f64", n => Number.isNaN(n.value));
+    def("math.is_infinite64", "f64", n => Math.abs(n.value) === Infinity);
     def("math.trunc_i64", "f64", n => new Signed(saturate(n.value, MIN_I64, MAX_I64)));
     def("math.saturating_int64", "f64", n => saturate(n.value, 0n, MAX_INT));
     def("math.pi64", "", () => new Double(Math.PI));
@@ -284,6 +286,8 @@ function standard(vm) {
     def("math.pow", "f32 f32", (v, p) => Math.fround(Math.pow(v, p)));
     def("math.signum", "f32", n => Number.isNaN(n) ? n : n < 0 || Object.is(n, -0) ? -1 : 1);
     def("math.finite", "f32", n => Number.isFinite(n));
+    def("math.is_nan", "f32", n => Number.isNaN(n));
+    def("math.is_infinite", "f32", n => Math.abs(n) === Infinity);
     def("math.round", "f32", n => Math.sign(n) * Math.round(Math.abs(n)));
     def("math.rem_euclid", "f32 f32", (n, base) => {
         const r = Math.fround(n % base);

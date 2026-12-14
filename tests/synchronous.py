@@ -223,6 +223,10 @@ fn callback(Event event) -> result<int> {
        math.bfloat_bits(math.from_bits(0x3f818000)) != 0x3f82 ||
        math.from_bfloat_bits(0xc000) != -2.0 { return err("half precision"); }
     let nan = math.sqrt64(-1f64);
+    if !math.is_nan64(nan) || math.is_infinite64(nan) ||
+       !math.is_infinite64(math.from_bits64(0xfff0000000000000)) ||
+       math.is_nan(0.0) || !math.is_nan(math.from_bits(0xffc00001)) ||
+       !math.is_infinite(math.from_bits(0x7f800000)) { return err("classification"); }
     if math.exp_m1_64(math.ln_1p64(tiny)) != tiny || math.exp_m1(math.ln_1p(1e-9)) != 1e-9 ||
        math.saturating_int64(nan) != 0 || math.saturating_int64(1e30f64) != ~0 ||
        math.saturating_int64(-2f64) != 0 || math.saturating_int64(12.75f64) != 12 ||

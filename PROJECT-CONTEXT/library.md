@@ -10,6 +10,10 @@
 
 Keep the call arities and callback slots in `bootstrap/operations.rs` aligned with `stdlib/modules/option.rs`, `stdlib/modules/result.rs` and `playground/standard.js`. The synchronous host rewrites the same Rust sources. `result.zip` and `result.zip_with` choose the leftmost error even with typed errors. `collect` stops at the first missing item or error, while `partition` preserves order on both sides. Empty outputs still carry element types for browser equality checks. Run `python3 tests/outcomes.py` and `node tests/generic_bounds.cjs`.
 
+## Floating-point classification
+
+`math.is_nan`, `math.is_nan64`, `math.is_infinite` and `math.is_infinite64` are scalar operations available to standalone native libraries. Keep them above the hosted math boundary in `stdlib/modules/math.rs`. The importer maps methods in `tools/rust-import/src/numeric.rs`. Check `tests/rust_import_numeric.py` against rustc and `tests/synchronous.py` with Clippy. In shared RustV helpers use the NaN predicate for a bound that may be infinite. Comparing a value with itself triggers `clippy::eq_op` on a direct read.
+
 ## Embedded byte buffers
 
 [The synchronous backend](../bootstrap/synchronous.rs) includes

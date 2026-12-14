@@ -73,6 +73,8 @@ fn interval(x: f64, y: f64, height: f64) -> f64 {
 
 Run `rustv-import samples.rs > samples.rv` and inspect the result. The first literal becomes `1.0f32` and the divisor becomes `2.0f64`. The importer retains the order of operations. For example, rewriting the interpolation as `a + (b - a) * weight` can change the last bits.
 
+Floating-point methods `is_nan()`, `is_infinite()` and `is_finite()` use the matching [RustV math predicates](api/math.md#classify-floating-point-values). The importer preserves the receiver's width.
+
 The importer handles finite literals, numeric constants initialized with a literal, selected standard constants such as `std::f64::consts::LN_2`, and plain `#[inline]` hints. An unsuffixed floating literal takes its width from a direct expected type or its other typed operand. A standalone floating literal defaults to Rust's `f64`. Use explicit annotations or suffixes when inference spans several statements. Give negative integer literals an `i64` suffix when their type is unclear.
 
 The generated code uses [math functions](api/math.md) for checked signed arithmetic, supported wrapping operations, conversions, minima, maxima, trigonometry, logs and exponentials. Conversions using `as` cover `i64`, `u64`, 64-bit `usize`, `f32` and `f64`, including promotion of `u8` operands. Converting a float to an integer truncates it and saturates at the target limits. Converting a signed integer to an unsigned integer preserves its bits. Arbitrary narrowing to smaller integer widths remains outside the subset.

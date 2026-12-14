@@ -41,6 +41,12 @@ pub fn scale(m: f32) -> f32 {
 pub fn distance(x: f64, y: f64) -> f64 {
     (x * x + y * y).sqrt().min(1e100)
 }
+pub fn class32(n: f32) -> u64 {
+    if n.is_nan() { 2 } else if n.is_infinite() { 1 } else { 0 }
+}
+pub fn class64(n: f64) -> u64 {
+    if n.is_nan() { 2 } else if n.is_infinite() { 1 } else { 0 }
+}
 pub fn magnitude(n: i64) -> u64 { n.unsigned_abs() }
 pub fn root(n: u64) -> u64 { n.isqrt() }
 pub fn index_root(n: usize) -> usize { n.isqrt() }
@@ -94,6 +100,10 @@ mod reference;
 mod emitted;
 use emitted::rustv as rv;
 fn main() {
+    for n in [0.0, -0.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, -f64::NAN] {
+        assert_eq!(rv::rv_class32(n as f32), reference::class32(n as f32));
+        assert_eq!(rv::rv_class64(n), reference::class64(n));
+    }
     assert_eq!(rv::rv_bounds(),i64::MIN);
     assert_eq!(rv::rv_minimum(),i64::MIN);
     assert_eq!(rv::rv_exact().to_bits(),reference::exact().to_bits());
@@ -139,6 +149,8 @@ fn main() {
         assert_eq!(rv::rv_distance(a,b).to_bits(),reference::distance(a,b).to_bits());
         assert_eq!(rv::rv_scale(x).to_bits(),reference::scale(x).to_bits());
         let (single,double) = (f32::from_bits(seed as u32),f64::from_bits(seed));
+        assert_eq!(rv::rv_class32(single), reference::class32(single));
+        assert_eq!(rv::rv_class64(double), reference::class64(double));
         assert_eq!(rv::rv_cast_usize(double),reference::cast_usize(double) as u64);
         assert_eq!(rv::rv_cast_signed(single),reference::cast_signed(single));
         if single.is_finite() {
