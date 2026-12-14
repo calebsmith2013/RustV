@@ -2,7 +2,7 @@
 //! Build several independent programs with one set of portable target packs.
 //! Keep compilation in this process and use a common staging directory.
 
-use super::{staging_dir, Options, Result};
+use super::{staging_dir, Options, Result, Stage};
 use crate::{assets, check_output, compile_command, driver_path, rust_host, tokens};
 use std::{
     collections::BTreeSet,
@@ -124,14 +124,6 @@ fn protect_omitted(programs: &[Program], existing: &[PathBuf]) -> Result<()> {
         }
     }
     Ok(())
-}
-
-struct Stage(PathBuf);
-
-impl Drop for Stage {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }
 
 impl Options {

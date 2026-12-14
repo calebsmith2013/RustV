@@ -335,9 +335,11 @@ impl Cache {
         if lib.join("packages").try_exists().ok()? {
             stamp(&mut hash, &lib.join("packages")).ok()?;
         }
+        let local = super::targets::target_sysroot(lib, &manifest);
+        let sysroot = local.as_ref().unwrap_or(&self.sysroot);
         stamp(
             &mut hash,
-            &self.sysroot.join("lib/rustlib").join(target).join("lib"),
+            &sysroot.join("lib/rustlib").join(target).join("lib"),
         )
         .ok()?;
         let adapter = lib.join(format!("{target}-cc{}", env::consts::EXE_SUFFIX));
