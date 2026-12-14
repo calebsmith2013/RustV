@@ -66,6 +66,26 @@ the destination platform before shipping.
 
 ## Link cache
 
+For ordinary applications, `--cache-dir DIR --incremental` enables
+backend reuse on cache misses. `bootstrap/targets.rs` validates the flag.
+`bootstrap/programs.rs` gives each program a separate root. Keep explicit
+`RUSTV_INCREMENTAL_DIR` behavior separate and continue to bypass the
+link cache for arbitrary Rust hosts.
+
+With a changing stdin payload, one small edit can invalidate backend work
+throughout a multi-file application. `bootstrap/portable_reuse.rs` gives
+the generated source a stable name in a target and application directory.
+The compiler remaps this name to `rustv/app.rs` and passes the same name
+to the diagnostic translator so errors point at the original source.
+The exclusive file guard is shared with Rust hosts. Only remove the
+current job's file. A busy application path falls back to stdin.
+
+Run `python3 tests/portable_reuse.py KIT` with at least two targets for
+cache mode changes, asset edits, output restoration, file collisions,
+diagnostics and cleanup. `tests/portable_programs.py KIT` covers selection
+within a mixed manifest. Compare an initial build, a repeat and multiple
+single-source edits with a separate private cache for each mode.
+
 `bootstrap/portable_reuse.rs` hashes each chunk during the copy. A v1
 entry contains the 32-byte input key, 32-byte SHA-256 digest, little-endian
 four-byte mode and executable bytes. The digest covers the mode and bytes.

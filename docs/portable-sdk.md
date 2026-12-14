@@ -192,6 +192,8 @@ pick up the edit or rebuild the whole manifest.
   `.rs` root under `rust-host` and may omit the RustV module. Only hosts
   accept `sdk-crates` and `deny-warnings`.
 - With `--cache-dir`, ordinary RustV applications use the link cache.
+  Add [`--incremental`](#reuse-unchanged-target-links) to save backend
+  work between edits to each selected application.
   Hosts use backend intermediates in a separate folder and always relink.
   An explicit `RUSTV_INCREMENTAL_DIR` selects backend reuse for each
   program. An empty value disables automatic host intermediates.
@@ -489,9 +491,30 @@ build/kit/rustv1 build --cache-dir build/links --all-targets \
 python3 tests/portable_reuse.py build/kit
 ```
 
+For repeated edits to a larger application, add `--incremental` to the
+same command. It requires `--cache-dir DIR` and also works with `--programs`.
+Unchanged applications still restore their executables. When a source
+or asset changes, the backend can reuse intermediate work for that
+application and target. The first build may take longer and use much more
+disk space. For a clean comparison time several edits in both modes.
+
+```sh
+build/kit/rustv1 build --cache-dir build/links --incremental --all-targets \
+    --out-dir build/apps examples/word_count.rv -o words
+```
+
+Use a private cache on a local disk. The compiler briefly stages the
+translation inside `DIR/rustv-incremental` and removes it when the
+backend returns. A file already occupying the staging name is left alone.
+Remove the intermediate directory between builds to reclaim space.
+Use `RUSTV_FORCE_REBUILD=1` to skip both forms of reuse for that invocation.
+If you already set `RUSTV_INCREMENTAL_DIR`, unset it before selecting
+`--incremental`. The environment variable alone keeps the previous
+backend-only mode and bypasses whole-executable restores.
+
 Each program name, working directory, source path set and target has
 one replaceable cache entry. The key includes source contents after Rust
-import, the generated code, embedded asset contents, optimization mode,
+import, the generated code, embedded asset contents, optimization and incremental modes,
 the native driver, target manifest, library file stamps, selected compiler
 inputs and relevant environment settings. The compiler hashes executable bytes with
 SHA-256 as it copies them into or out of the cache. It verifies the

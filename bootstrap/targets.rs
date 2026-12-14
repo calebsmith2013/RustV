@@ -14,7 +14,7 @@ use std::thread;
 mod programs;
 
 const DEFAULT: &str = env!("RUSTV_PORTABLE_TARGET");
-const USAGE: &str = "rustv1 build [--sdk-only] [-O] [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--out-dir DIR] [--cache-dir DIR] [--jobs N] SOURCE ... -o OUTPUT | targets [--sdk-root DIR]";
+const USAGE: &str = "rustv1 build [--sdk-only] [-O] [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--out-dir DIR] [--cache-dir DIR [--incremental]] [--jobs N] SOURCE ... -o OUTPUT | targets [--sdk-root DIR]";
 
 pub(super) fn help() {
     println!("RustV {} (portable SDK)\n{USAGE}", include_str!("../VERSION").trim());
@@ -129,6 +129,7 @@ impl Options {
         if !list && args.first().is_none_or(|s| s != "build") {
             return Ok((args, options));
         }
+        let mut cache_intermediates = false;
         let mut rest = vec![args[0].clone()];
         let mut args = args.into_iter().skip(1);
         while let Some(flag) = args.next() {
@@ -174,6 +175,7 @@ impl Options {
                 Some("--cache-dir") if options.cache.is_none() => {
                     options.cache = Some(value()?.into())
                 }
+                Some("--incremental") if !cache_intermediates => cache_intermediates = true,
                 Some("--jobs") if options.jobs.is_none() => {
                     let jobs = value()?.to_string_lossy().parse::<usize>().unwrap_or(0);
                     if !(1..=64).contains(&jobs) {
@@ -189,6 +191,15 @@ impl Options {
                     rest.extend(args);
                     break;
                 }
+            }
+        }
+        if cache_intermediates {
+            let root = options.cache.as_ref().ok_or("--incremental requires --cache-dir DIR")?;
+            if options.incremental.is_some() {
+                return Err("use --incremental or RUSTV_INCREMENTAL_DIR separately".into());
+            }
+            if env::var_os("RUSTV_FORCE_REBUILD").is_none() {
+                options.incremental = Some(root.join("rustv-incremental"));
             }
         }
         if !options.selected.is_empty() && options.programs.is_none() {

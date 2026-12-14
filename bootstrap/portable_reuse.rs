@@ -11,6 +11,77 @@ use std::path::{Path, PathBuf};
 
 type Hash = [u8; 32];
 
+// rustc tracks source paths as well as their contents.
+// Reuse the name, never the contents. A busy or stale name belongs to
+// someone else, so that build can still use the normal private stage.
+pub(super) struct ModuleFile(pub(super) PathBuf);
+
+impl ModuleFile {
+    pub(super) fn claim(dir: &Path, module: &str) -> super::Result<Option<Self>> {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let path = std::path::absolute(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?
+            .join("rustv-module.rs");
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = match options.open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(None),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        let owned = Self(path);
+        let result = file.write_all(module.as_bytes());
+        drop(file);
+        result.map_err(|e| format!("{}: {e}", owned.0.display()))?;
+        Ok(Some(owned))
+    }
+}
+
+impl Drop for ModuleFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+// Stdin has no persistent source identity. Changing even one literal can
+// therefore invalidate otherwise reusable work across the application.
+// Keep each program and target separate while sharing that stable name.
+pub(super) fn application(
+    backend: &mut std::process::Command,
+    root: &Path,
+    plan: &super::LinkPlan<'_>,
+    output: &Path,
+) -> super::Result<Option<ModuleFile>> {
+    let mut hash = Sha256::new();
+    name(&mut hash, &env::current_dir().map_err(|e| e.to_string())?);
+    name(&mut hash, plan.input);
+    field(
+        &mut hash,
+        output.file_name().unwrap_or_default().as_encoded_bytes(),
+    );
+    field(&mut hash, &[u8::from(plan.optimize)]);
+    let slot = format!("{:x}", hash.finalize());
+    let dir = root.join("rustv-app").join(&slot[..24]);
+    let mut option = std::ffi::OsString::from("incremental=");
+    option.push(&dir);
+    // Several targets can be in flight. Keep the number of intermediate
+    // files close to a non-incremental development build.
+    backend.arg("-C").arg(option).arg("-Ccodegen-units=16");
+    let owned = ModuleFile::claim(&dir, plan.code)?;
+    if let Some(file) = &owned {
+        let mut remap = std::ffi::OsString::from("--remap-path-prefix=");
+        remap.push(&file.0);
+        remap.push("=rustv/app.rs");
+        backend.arg(remap);
+    }
+    Ok(owned)
+}
+
 fn field(hash: &mut Sha256, bytes: &[u8]) {
     hash.update((bytes.len() as u64).to_le_bytes());
     hash.update(bytes);
@@ -114,7 +185,13 @@ impl Cache {
         }
         // The translation and the linker share an immutable snapshot of each
         // asset. Hash that snapshot even when the source itself is unchanged.
-        field(&mut hash, &[u8::from(plan.optimize)]);
+        field(
+            &mut hash,
+            &[
+                u8::from(plan.optimize),
+                u8::from(plan.portable.incremental.is_some()),
+            ],
+        );
         field(&mut hash, plan.code.as_bytes());
         for (file, data) in plan.libraries.assets.inputs() {
             name(&mut hash, file);

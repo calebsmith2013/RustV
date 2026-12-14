@@ -86,8 +86,12 @@ fn main() {
     file.write_text(MANIFEST.replace("serde_json", "unavailable"), encoding="utf-8")
     shared.write_text("fn total() -> int { return 45; }\n", encoding="utf-8")
     native.write_text('compile_error!("omitted");\n', encoding="utf-8")
-    result = run(driver, work, *args, *chosen, "--program", "plain-app")
+    result = run(driver, work, *args, *chosen, "--program", "plain-app", "--incremental")
     assert [Path(line).name for line in result] == [plain.name]
+    roots = work / "cache/rustv-incremental"
+    assert any((roots / "plain-app" / primary / "rustv-app").iterdir())
+    assert not (roots / "mixed").exists()
+    assert not list(roots.rglob("*.rs"))
     after = snapshot(out)
     assert {k for k in before if after[k] != before[k]} == {plain}
     run(driver, work, *args, *chosen, "--program", "mixed", fail="missing or ambiguous SDK crate")
@@ -112,6 +116,9 @@ fn main() {
         run(driver, work, *args, *chosen, *flags, fail=message)
     run(driver, work, "build", "--program", "mixed", source, "-o", "bad",
         fail="--program requires --programs")
+    run(driver, work, "build", "--incremental", source, "-o", "bad",
+        fail="--incremental requires --cache-dir")
+    run(driver, work, *args, "--incremental", "--incremental", fail="unexpected --incremental")
     assert snapshot(out) == before
 
     # The first program succeeds, the second fails. Neither output may change.

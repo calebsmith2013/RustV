@@ -1183,6 +1183,8 @@ fn link(
         arg.push(file);
         backend.arg("--extern").arg(arg);
     }
+    #[cfg(portable_sdk)]
+    let mut generated = None;
     if checking {
         backend.arg("--emit=metadata");
     } else if !native && !libraries.external {
@@ -1191,11 +1193,23 @@ fn link(
         #[cfg(not(portable_sdk))]
         let incremental = env::var_os("RUSTV_INCREMENTAL_DIR").filter(|s| !s.is_empty());
         if let Some(directory) = incremental {
-            let mut option = std::ffi::OsString::from("incremental=");
             #[cfg(portable_sdk)]
-            let directory = Path::new(&directory).join(target);
-            option.push(directory);
-            backend.arg("-C").arg(option);
+            {
+                let directory = directory.join(target);
+                if !host {
+                    generated = portable_reuse::application(&mut backend, &directory, plan, output)?;
+                } else {
+                    let mut option = std::ffi::OsString::from("incremental=");
+                    option.push(directory);
+                    backend.arg("-C").arg(option);
+                }
+            }
+            #[cfg(not(portable_sdk))]
+            {
+                let mut option = std::ffi::OsString::from("incremental=");
+                option.push(directory);
+                backend.arg("-C").arg(option);
+            }
         }
     }
     backend
@@ -1222,6 +1236,10 @@ fn link(
     let backend_output = staged_output.as_deref().unwrap_or(output);
     #[cfg(not(bundled_driver))]
     let backend_output = output;
+    #[cfg(portable_sdk)]
+    let source = generated.as_ref().map(|file| file.0.as_path());
+    #[cfg(not(portable_sdk))]
+    let source: Option<&Path> = None;
     if libraries.external {
         let mut cargo = Command::new(if cfg!(windows) { "python" } else { "python3" });
         cargo.arg(lib.join("cargo_build.py")).arg(input).arg(output);
@@ -1237,8 +1255,8 @@ fn link(
                 "unused",
                 "-A",
                 "nonstandard_style",
-                "-",
             ])
+            .arg(source.unwrap_or(Path::new("-")))
             .arg("-o")
             .arg(backend_output);
     }
@@ -1252,7 +1270,9 @@ fn link(
         Some(dir)
     };
     let success = if let Some(origins) = &libraries.origins {
-        origins.compile(&mut backend, code, None)?
+        origins.compile(&mut backend, code, source.map(|_| Path::new("rustv/app.rs")))?
+    } else if source.is_some() {
+        backend.status().map_err(|e| e.to_string())?.success()
     } else {
         let mut child = backend.stdin(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
         let sent = child.stdin.take().unwrap().write_all(code.as_bytes());
