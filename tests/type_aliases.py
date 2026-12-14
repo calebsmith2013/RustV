@@ -61,4 +61,68 @@ fn main() {
         result = subprocess.run([stage, "check", source], capture_output=True, text=True, timeout=30)
         assert result.returncode and "argument" in result.stderr and "Pair" in result.stderr, result
 
+    # Both parsers check all type positions, even inside unused functions.
+    cases = [
+        ("fn f(list<@txt> values) {}", "unknown type txt", "text"),
+        ("fn f(fn(@Readng) -> unit visit) {}", "unknown type Readng", "Reading"),
+        ("fn f() -> option<@Szie> { none() }", "unknown type Szie", "Size"),
+        ("fn f(bool flag) -> @txt { flag }", "unknown type txt", "text"),
+        ("type Bad = (@NoSuchType, bool);", "unknown type NoSuchType", None),
+        ("fn f() { let x = none::<@txt>(); }", "unknown type txt", "text"),
+        ("fn f() { let x = map<int, @Readng>(); }", "unknown type Readng", "Reading"),
+        ("fn f() { let x: @Entry<text, int> = (1, 2); }", "Entry expects 1 type argument, got 2", None),
+        ("struct Bad(@Entry value);", "Entry expects 1 type argument, got 0", None),
+        ("enum Bad { Case(@Reply<text, bool>) }", "Reply expects 1 type argument, got 2", None),
+        ("fn f(@Reading<int> value) {}", "Reading expects 0 type arguments, got 1", None),
+        ("fn f() { if let some(x): option<@list> = none() {} }", "list expects 1 type argument, got 0", None),
+        ("fn f() { let x: @map = 1; }", "map expects 2 type arguments, got 0", None),
+        ("fn f() { let x: @result = 1; }", "result expects 1 or 2 type arguments, got 0", None),
+        ("fn f(@Cxt value) {} struct Cat(int a); struct Cot(int a);", "unknown type Cxt", None),
+    ]
+    declarations = """
+type Size = int;
+type Entry<T> = (Size, T);
+struct Reading(text name);
+enum Reply<T> { Empty, Value(T) }
+fn main() {}
+"""
+    for marked, message, hint in cases:
+        before, after = marked.split("@")
+        source.write_text(before + after + declarations)
+        reports = []
+        for stage in STAGES:
+            result = subprocess.run([stage, "check", source], capture_output=True, text=True, timeout=30)
+            assert result.returncode != 0, marked
+            assert f"main.rv:1:{len(before) + 1}: {message}" in result.stderr, (stage, marked, result.stderr)
+            if hint:
+                assert f"did you mean `{hint}`?" in result.stderr, result.stderr
+            else:
+                assert "did you mean" not in result.stderr, result.stderr
+            reports.append(result.stderr)
+        assert len(set(reports)) == 1, reports
+
+    source.write_text("""fn visit<Entry>(fn(Entry) -> Entry copy, Entry x) -> Entry { copy(x) }
+fn take(Entry<(int, bool),> value) {}
+fn other(list<Entry<(int, text)>> rows) {}
+""" + declarations)
+    for stage in STAGES:
+        subprocess.run([stage, "check", source], check=True)
+    source.write_text("fn f(txt a, Reeding b) -> Szie { 2 }\n" + declarations)
+    extra = work / "other.rv"
+    extra.write_text("struct Payload(Unknown item);")
+    for stage in STAGES:
+        result = subprocess.run([stage, "check", extra, source], capture_output=True, text=True, timeout=30)
+        for location in ("main.rv:1:6: unknown type txt", "main.rv:1:13: unknown type Reeding",
+                         "main.rv:1:27: unknown type Szie", "other.rv:1:16: unknown type Unknown"):
+            assert location in result.stderr, (stage, location, result.stderr)
+        assert result.stderr.count("did you mean") == 3, result.stderr
+    source.write_text("fn f(" + ", ".join(f"Unknown x{i}" for i in range(50)) + ") {}\nfn main() {}")
+    for stage in STAGES:
+        result = subprocess.run([stage, "check", source], capture_output=True, text=True, timeout=30)
+        assert result.stderr.count("unknown type Unknown") == 20, result.stderr
+
+    # Emitted modules can be linked to types supplied by the embedding host.
+    source.write_text("fn pass(HostType item) -> HostType { item }")
+    for stage in STAGES:
+        subprocess.run([stage, "emit-module", source, "-o", work / "host.rs"], check=True)
 print("Generic type aliases, forward references, module privacy, JSON and diagnostics passed")

@@ -14,6 +14,10 @@
 
 `bootstrap/patterns.rs` parses callback parameters at the same pattern depth as loop items. A parameter must always match. Plain tuples and records lower directly to closure parameters. A capture or list view needs extraction in the body so it can borrow the argument and clone bound values. `playground/runtime.js` uses the existing `bindPattern` for each invocation. Check `tests/callback_patterns.rv` with `python3 tests/tuples.py` and `node tests/tuples.cjs`. Both cover nested destructuring and mutable captures. `tests/lsp.py` checks parameter scope and signature commas, and `tests/completion.cjs` checks field inference.
 
+## Type reference checks
+
+`bootstrap/declarations.rs` saves unqualified names and argument counts from parsed type spans. The two signature parsers record those spans separately in `bootstrap/parser.rs`. Skip parameters of the current item and dotted external paths. Validate after every input has supplied its declarations, including forward aliases and local modules. `Libraries.complete_types` is set for standalone programs and compiled web exports. Leave it clear when emitting a module that may use a host-provided type. The CLI and LSP collect up to 20 errors. The browser uses the first location for navigation. Check `tests/type_aliases.py`, `tests/type_aliases.cjs` and `tests/lsp.py` for cursor positions, module boundaries and spelling fixes.
+
 ## Type inference and generic headers
 
 `compiler/types.rv` parses generic parameter lists, bounds and explicit type arguments. Keep error cursors synchronized with the seed in `bootstrap/parser.rs`. The caller distinguishes declaration types from local annotations, where `_` can appear at any depth up to the shared limit of 96. `playground/parser.js` marks types containing holes. `Scope.resolve` in `playground/values.js` shares a slot for repeated uses of one alias argument and creates fresh slots for every evaluation. Test with `python3 tests/type_arguments.py`, `python3 tests/generic_bounds.py`, `node tests/type_arguments.cjs`, `node tests/completion.cjs` and `make bootstrap-report`.

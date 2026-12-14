@@ -4,6 +4,7 @@
 
 ### Added
 
+- Catch misspelled types and incorrect type argument counts in [compiler diagnostics](docs/language.md#read-a-compiler-error), including unused code. `rustv check` and editor diagnostics can show several locations together. Apply unambiguous name fixes in the editor or playground.
 - Infer [parts of a local type](docs/language.md#partial-type-inference) with `_` in annotations, collection constructors, callback results and nested call arguments. RustV now parses generic parameter lists and explicit call arguments in its own compiler sources. Deeply nested types report a source error.
 - Destructure tuples and records in [inline callbacks](docs/language.md#inline-callbacks) such as `seq.map(pairs, |(name, count)| count)`. Use `as` to retain the whole value. Editor navigation and field suggestions follow the parameter bindings.
 - Combine lists with [`seq.zip` and `seq.zip_exact`](docs/api/seq.md#tuple-operations), split pairs with `seq.unzip` and retain positions with `seq.enumerate`. Convert [ordered maps to pairs and back](docs/api/collections.md#ordered-map-entries) with a choice of replacing or rejecting duplicate keys.

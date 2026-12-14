@@ -24,6 +24,12 @@ const files = createRunner()({
 });
 assert.equal(files.stdout, "count 4\n", files.error);
 for (const [source, message] of [
+    ["fn unused(fn(list<txt>) -> int read) {} fn main() {}", /unknown type txt.*did you mean `text`/s],
+    ["fn unused() -> Readng { 0 } struct Reading(int x); fn main() {}", /unknown type Readng.*did you mean `Reading`/s],
+    ["fn unused() { let item = none::<Inex>(); } type Index = int; fn main() {}", /unknown type Inex.*did you mean `Index`/s],
+    ["struct Label(text value); fn f(Label<bool> x) {} fn main() {}", /Label expects 0 type arguments, got 1/],
+    ["enum Box<T> { Empty, Item(T) } type Bad = Box; fn main() {}", /Box expects 1 type argument, got 0/],
+    ["fn f(list xs) {} fn main() {}", /list expects 1 type argument, got 0/],
     ["type Bad = option<Bad>; fn main() {}", /recursive type alias Bad/],
     ["type A = B; type B = A; fn main() {}", /recursive type alias B/],
     ["type Pair<T> = (T,T); fn main() { let a: Pair = (1,2); }", /Pair expects 1 type argument/],

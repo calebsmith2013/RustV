@@ -135,6 +135,7 @@ fn compile(
 ) -> Result<Vec<u8>> {
     let mut libraries = Libraries {
         origins: super::diagnostics::Sources::enabled(),
+        complete_types: true,
         ..Default::default()
     };
     let mut code = String::from(ENTRY);

@@ -254,6 +254,9 @@ struct Libraries {
     #[cfg(browser_frontend)]
     browser_tokens: Vec<constants::Source>,
     origins: Option<diagnostics::Sources>,
+    // Standalone programs own the full set of unqualified type names.
+    // Emitted modules can refer to types supplied later by their host.
+    complete_types: bool,
     test_harness: bool,
     assets: assets::Assets,
     playground: Option<PlaygroundCalls>,
@@ -294,6 +297,7 @@ fn source_error(input: &Path, source: &str, offset: usize, message: String) -> S
 
 fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Libraries) -> Result<String> {
     let mut declarations = declarations::Declarations::default();
+    declarations.complete_types = libraries.complete_types;
     let mut items = String::new();
     let mut checks = Vec::new();
     let mut files = sources.iter().map(|(input, source)| {
@@ -329,10 +333,19 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
         items.push_str(&code);
         checks.push(pending);
     }
+    // The browser opens one source location at a time. CLI and LSP users
+    // can fix independent type references across files in one pass.
+    let limit = if cfg!(browser_frontend) || !libraries.complete_types { 1 } else { 20 };
+    let native = libraries.playground.as_ref().map(|calls| &calls.native_core);
+    let mut errors = Vec::new();
     for ((input, source), pending) in sources.iter().zip(checks) {
-        declarations.validate(pending, libraries.playground.as_ref().map(|calls| &calls.native_core))
-            .map_err(|(offset, message)| source_error(input, source.as_ref(), offset, message))?;
+        declarations.validate(pending, native, |offset, message| {
+            errors.push(source_error(input, source.as_ref(), offset, message));
+            errors.len() < limit
+        });
+        if errors.len() >= limit { break; }
     }
+    if !errors.is_empty() { return Err(errors.join("\n")); }
     libraries.has_main = declarations.has_main();
     Ok(items)
 }
@@ -926,6 +939,7 @@ fn compile_command(
     if (application || args[0] == "build-lib") &&
         sources.iter().all(|(path, _)| path.extension().is_some_and(|ext| ext == "rv")) {
         libraries.origins = diagnostics::Sources::enabled();
+        libraries.complete_types = host.is_none() && !native;
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(game) = &playground {
@@ -1583,8 +1597,8 @@ use self::interpolation::tokens;
 /// Return token positions as UTF-8 byte offsets together with the lowered
 /// module. The browser runtime never evaluates the generated Rust.
 #[cfg(browser_frontend)]
-pub(super) fn browser_module(source: &str) -> Result<String> {
-    browser_files(&[(Path::new("main.rv"), source)])
+pub(super) fn browser_module(source: &str, complete_types: bool) -> Result<String> {
+    browser_files(&[(Path::new("main.rv"), source)], complete_types)
 }
 
 // One frontend invocation preserves cross-file declarations, constant folding,
@@ -1606,13 +1620,13 @@ pub(super) fn browser_project(data: &[u8]) -> Result<String> {
         }
         sources.push((Path::new(name), source));
     }
-    browser_files(&sources)
+    browser_files(&sources, true)
 }
 
 #[cfg(browser_frontend)]
-fn browser_files(sources: &[(&Path, &str)]) -> Result<String> {
+fn browser_files(sources: &[(&Path, &str)], complete_types: bool) -> Result<String> {
     use std::fmt::Write as _;
-    let mut libraries = Libraries::default();
+    let mut libraries = Libraries { complete_types, ..Default::default() };
     let mut module = compile_sources(sources, &mut libraries)?;
     libraries.assets.append(&mut module, false);
     if libraries.external || !libraries.packages.is_empty() {

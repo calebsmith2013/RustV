@@ -1834,6 +1834,12 @@ score.rv:3:11: error[E0308]: expected `text`, found `int`
 
 Read the location as file, line and column, starting at one. Keep `int_text(score)` to display the score. For a missing argument, follow the function location to check its parameters, even when it is in another file.
 
+RustV checks names and type argument counts across all files, including
+unused functions. `rustv check` and the language server can report up to
+20 independent type errors in one pass. The playground highlights the
+first. A type name such as `txt` offers a correction to `text` when there
+is one closest match.
+
 For a misspelled local such as `socre`, the compiler checks the names in scope. It suggests `score` if that is the only closest match. It can also suggest a module name in an import, an alias or a sequence operation. If you forgot to import a standard module, the diagnostic shows the line to add. The [playground](playground.md#fix-a-spelling-mistake) can apply these edits for you.
 
 If a call returns `result<Sprite>` and the next step needs a `Sprite`, handle the error explicitly or add `?` inside a function that returns a result. For example, `let flag = lantern.rotate_sprite(original, angle, "nearest")?;` passes the sprite on and returns any error to the caller.

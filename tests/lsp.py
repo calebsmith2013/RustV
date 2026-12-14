@@ -227,6 +227,22 @@ fn main() {
         for arg, use in enumerate(["acc +", "27,", "4);"]):
             sig = ask("textDocument/signatureHelp", dict(textDocument=doc, position=position(sample, use)))
             assert sig["activeParameter"] == arg, sig
+        sample = 'fn main() { print("🦊"); let value: list<txt> = ["a"]; }'
+        edit(15, sample)
+        errors = diagnostics(15)
+        assert len(errors) == 1 and "unknown type txt" in errors[0]["message"], errors
+        assert errors[0]["range"]["start"] == position(sample, "txt"), errors
+        fixes = feature("codeAction", context=dict(diagnostics=errors))
+        assert len(fixes) == 1 and fixes[0]["edit"]["changes"][uri][0] == dict(
+            range=errors[0]["range"], newText="text"), (errors, fixes)
+        edit(16, "text", range=errors[0]["range"])
+        assert diagnostics(16) == []
+        sample = 'fn main() { let name: txt = ""; let n: itn = 3; }'
+        edit(17, sample)
+        errors = diagnostics(17)
+        assert len(errors) == 2, errors
+        fixes = feature("codeAction", context=dict(diagnostics=errors))
+        assert {fix["edit"]["changes"][uri][0]["newText"] for fix in fixes} == {"text", "int"}, fixes
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

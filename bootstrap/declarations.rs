@@ -25,6 +25,7 @@ enum Declaration {
 
 enum Usage {
     TypeArguments(String, usize),
+    TypeName(String, usize),
     Value {
         target: String,
         fields: Supplied,
@@ -37,8 +38,11 @@ enum Usage {
 #[derive(Default)]
 pub(super) struct Declarations {
     pub(super) constants: super::constants::Values,
+    pub(super) complete_types: bool,
     aliases: type_aliases::Aliases,
     types: HashMap<String, Declaration>,
+    type_arities: HashMap<String, usize>,
+    parameters: BTreeSet<String>,
     functions: HashMap<String, usize>,
     arities: HashMap<String, usize>,
     // Include functions without callbacks. A user function can shadow a
@@ -50,11 +54,77 @@ pub(super) struct Declarations {
     pending: Vec<(usize, Usage)>,
 }
 
+const SIMPLE_TYPES: &[&str] = &[
+    "int", "i64", "f32", "f64", "bool", "unit", "text", "path", "bytes", "Mount", "Space",
+    "image", "model",
+];
+const CONTAINERS: &[&str] = &[
+    "list", "option", "result", "map", "set", "map_key_view", "map_value_view",
+];
+
+// The type parser already checked the syntax. Count top-level arguments
+// only. In particular, a tuple parameter contributes a single argument.
+fn arity(words: &[String]) -> usize {
+    if words.first().is_none_or(|word| word != "<") { return 0; }
+    let mut depth = 0;
+    let mut n = 1;
+    for (i, word) in words.iter().enumerate().skip(1) {
+        match word.as_str() {
+            ">" if depth == 0 => break,
+            "(" | "<" => depth += 1,
+            ")" | ">" => depth -= 1,
+            "," if depth == 0 && words.get(i + 1).is_some_and(|word| word != ">") => n += 1,
+            _ => (),
+        }
+    }
+    n
+}
+
+fn check_arity(name: &str, expected: usize, actual: usize) -> Result<()> {
+    if expected == actual { return Ok(()); }
+    let suffix = if expected == 1 { "" } else { "s" };
+    Err(format!("{name} expects {expected} type argument{suffix}, got {actual}"))
+}
+
 // Offsets are local to the source that contains the reference, even when
 // the corresponding declaration is in a different file.
 pub(super) struct Checks(Vec<(usize, Usage)>);
 
 impl Declarations {
+    pub(super) fn begin_item(&mut self) {
+        self.parameters.clear();
+    }
+
+    pub(super) fn bind_parameters(&mut self, owner: Option<&str>, names: &[String]) {
+        if let Some(name) = owner {
+            if !names.is_empty() { self.type_arities.insert(name.to_owned(), names.len()); }
+        }
+        self.parameters.extend(names.iter().map(|s| s.strip_prefix("rv_").unwrap_or(s).to_owned()));
+    }
+
+    // Register only the type portions of a signature or expression.
+    // A dotted SDK path belongs to its backend. Local module paths have
+    // already been resolved to one symbol by modules::bind.
+    pub(super) fn reference_types(&mut self, words: &[String], range: std::ops::Range<usize>) {
+        let end = range.end;
+        for i in range {
+            let name = words[i].as_str();
+            if !super::modules::ident(name) || matches!(name, "_" | "mut" | "fn")
+                || i > 0 && words[i - 1] == "."
+                || words.get(i + 1).is_some_and(|next| next == ".")
+                || SIMPLE_TYPES.contains(&name) || self.parameters.contains(name)
+            {
+                continue;
+            }
+            let tail = &words[i + 1..end];
+            if CONTAINERS.contains(&name) && tail.first().is_some_and(|word| word == "<") {
+                // Built-in collection arities were checked during parsing.
+                continue;
+            }
+            self.pending.push((i, Usage::TypeName(name.to_owned(), arity(tail))));
+        }
+    }
+
     pub(super) fn has_main(&self) -> bool {
         // Record constructors share the function namespace. An enum of
         // the same name lives only in the type namespace.
@@ -197,7 +267,8 @@ impl Declarations {
         &self,
         checks: Checks,
         native_core: Option<&std::collections::HashSet<String>>,
-    ) -> std::result::Result<(), (usize, String)> {
+        mut report: impl FnMut(usize, String) -> bool,
+    ) {
         for (mut offset, usage) in checks.0 {
             // A local definition, including one later in the file, can
             // share a name with a native-only prelude function.
@@ -211,23 +282,38 @@ impl Declarations {
                         } else {
                             format!("{target} is unavailable in the playground")
                         };
-                        return Err((offset, reason));
+                        report(offset, reason);
+                        return;
                     }
                 }
             }
-            self.check(usage, &mut offset).map_err(|error| (offset, error))?;
+            // Type references are independent after declaration collection.
+            // Stop on structural errors that could cause cascading messages.
+            let independent = matches!(usage, Usage::TypeName(..));
+            if let Err(message) = self.check(usage, &mut offset) {
+                if !report(offset, message) || !independent { return; }
+            }
         }
-        Ok(())
     }
 
     fn check(&self, usage: Usage, at: &mut usize) -> Result<()> {
         match usage {
+            Usage::TypeName(name, actual) => {
+                if self.types.contains_key(&name) {
+                    check_arity(&name, self.type_arities.get(&name).copied().unwrap_or(0), actual)?;
+                } else if CONTAINERS.contains(&name.as_str()) {
+                    if name == "result" { return Err("result expects 1 or 2 type arguments, got 0".into()); }
+                    check_arity(&name, if name.starts_with("map") { 2 } else { 1 }, actual)?;
+                } else if self.complete_types {
+                    let visible = self.types.keys().map(String::as_str)
+                        .filter(|s| !s.starts_with("__rv_local_"));
+                    let choices = SIMPLE_TYPES.iter().chain(CONTAINERS).copied().chain(visible);
+                    return Err(super::spelling::unknown("type", &name, choices));
+                }
+            }
             Usage::TypeArguments(name, actual) => {
                 let expected = self.arities.get(&name).copied().unwrap_or(0);
-                if expected != actual {
-                    let suffix = if expected == 1 { "" } else { "s" };
-                    return Err(format!("{name} expects {expected} type argument{suffix}, got {actual}"));
-                }
+                check_arity(&name, expected, actual)?;
             }
             Usage::Value {
                 target,

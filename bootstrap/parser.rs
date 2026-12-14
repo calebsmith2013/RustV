@@ -444,8 +444,15 @@ impl Parser {
         self.read_type(false)
     }
 
-    #[cfg(rv_scanner)]
     fn read_type(&mut self, infer: bool) -> Result<String> {
+        let start = self.words.pos;
+        let code = self.parse_type(infer)?;
+        self.declarations.reference_types(&self.words.all, start..self.words.pos);
+        Ok(code)
+    }
+
+    #[cfg(rv_scanner)]
+    fn parse_type(&mut self, infer: bool) -> Result<String> {
         let (next, result) = super::scanner::parse_type(
             self.words.all.clone(),
             self.words.pos,
@@ -473,7 +480,7 @@ impl Parser {
     }
 
     #[cfg(not(rv_scanner))]
-    fn read_type(&mut self, infer: bool) -> Result<String> {
+    fn parse_type(&mut self, infer: bool) -> Result<String> {
         self.seed_type(infer, 0)
     }
 
@@ -1193,6 +1200,9 @@ impl Parser {
         let (next, result) = super::scanner::parse_type_arguments(
             self.words.all.clone(), self.words.pos, &self.standard, &self.external, &self.aliases,
         );
+        if result.is_ok() {
+            self.declarations.reference_types(&self.words.all, self.words.pos..next);
+        }
         self.words.pos = next;
         result
     }
@@ -1681,6 +1691,7 @@ impl Parser {
     pub(super) fn items(&mut self, mut abi: Option<&mut Interface>) -> Result<String> {
         let mut out = String::new();
         while self.words.len() > 0 {
+            self.declarations.begin_item();
             let first = self.words.pos;
             let offset = out.len();
             let copy = self.at("copy");
@@ -2091,6 +2102,7 @@ impl Parser {
             values.exported,
         );
         for param in params {
+            self.declarations.reference_types(&self.words.all, self.words.pos..param.p_next as usize - 1);
             self.words.pos = param.p_next as usize;
             let binding = if param.p_callback {
                 Binding::Callback { arity: param.p_arity as usize, writable: param.p_writable }
@@ -2100,6 +2112,9 @@ impl Parser {
                 Binding::Immutable
             };
             self.parameter(values, param.p_name, param.p_code, binding)?;
+        }
+        if result.is_ok() {
+            self.declarations.reference_types(&self.words.all, self.words.pos..next);
         }
         self.words.pos = next;
         result
@@ -2121,8 +2136,14 @@ impl Parser {
     // An unqualified type T is already rendered as rv_T by both type
     // parsers. Its declaration gives it scope in fields, function signatures
     // and bodies, including local annotations and callback types.
-    #[cfg(rv_scanner)]
     fn type_parameters(&mut self, owner: Option<&str>) -> Result<TypeParameters> {
+        let parameters = self.parse_parameters(owner)?;
+        self.declarations.bind_parameters(owner, &parameters.names);
+        Ok(parameters)
+    }
+
+    #[cfg(rv_scanner)]
+    fn parse_parameters(&mut self, owner: Option<&str>) -> Result<TypeParameters> {
         if !self.at("<") { return Ok(TypeParameters::default()); }
         self.take()?;
         let (next, result) = super::scanner::parse_type_parameters(
@@ -2135,7 +2156,7 @@ impl Parser {
     }
 
     #[cfg(not(rv_scanner))]
-    fn type_parameters(&mut self, owner: Option<&str>) -> Result<TypeParameters> {
+    fn parse_parameters(&mut self, owner: Option<&str>) -> Result<TypeParameters> {
         let mut parameters = TypeParameters::default();
         if !self.at("<") { return Ok(parameters); }
         self.expect("<")?;

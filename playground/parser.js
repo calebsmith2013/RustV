@@ -18,7 +18,7 @@ class Diagnostic extends Error {
     }
 }
 
-function frontend(binary, source, assets = []) {
+function frontend(binary, source, assets = [], library = false) {
     const bytes = utf8.encode(source);
     if (bytes.length > MAX_INPUT) throw new Error("The editor accepts up to 32 KiB of RustV source.");
     const files = [["main.rv", source]], sources = [bytes];
@@ -43,7 +43,7 @@ function frontend(binary, source, assets = []) {
     new Uint8Array(wasm.memory.buffer, ptr, request.length).set(request);
     let size;
     try {
-        size = multi ? wasm.compile_project() : wasm.compile();
+        size = multi ? wasm.compile_project() : library ? wasm.compile_module() : wasm.compile();
     } catch (error) {
         if (error instanceof WebAssembly.RuntimeError) {
             throw new Error("The front end reached its memory or nesting limit. Try a smaller program.");

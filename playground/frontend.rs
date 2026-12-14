@@ -35,19 +35,28 @@ pub extern "C" fn project_source(size: usize) -> *mut u8 {
 
 #[no_mangle]
 pub extern "C" fn compile() -> usize {
-    compile_input(false)
+    compile_input(Input::Program)
+}
+
+// The offline manual builds SDK fragments separately, like emit-module.
+// Their host supplies additional types after the token streams are joined.
+#[no_mangle]
+pub extern "C" fn compile_module() -> usize {
+    compile_input(Input::Module)
 }
 
 #[no_mangle]
 pub extern "C" fn compile_project() -> usize {
-    compile_input(true)
+    compile_input(Input::Project)
 }
 
-fn compile_input(project: bool) -> usize {
+enum Input { Program, Module, Project }
+
+fn compile_input(kind: Input) -> usize {
     let reply = SOURCE.with_borrow(|input| {
-        if project { return compiler::browser_project(input); }
+        if matches!(kind, Input::Project) { return compiler::browser_project(input); }
         let text = std::str::from_utf8(input).map_err(|_| "main.rv:1:1: expected UTF-8".to_owned())?;
-        compiler::browser_module(text)
+        compiler::browser_module(text, matches!(kind, Input::Program))
     });
     RESPONSE.with_borrow_mut(|buffer| {
         *buffer = match reply {

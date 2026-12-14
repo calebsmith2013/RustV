@@ -356,7 +356,7 @@ const fs = require("node:fs");
 const binary = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
 const libraries = JSON.parse(fs.readFileSync(0, "utf8"));
 for (const [name, files] of Object.entries(libraries)) {
-    libraries[name] = files.map(source => frontend(binary, source).tokens.map(
+    libraries[name] = files.map(source => frontend(binary, source, [], true).tokens.map(
         ({word, level, line, column}) => [word, level, line, column]));
 }
 process.stdout.write(JSON.stringify(libraries));
