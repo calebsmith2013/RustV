@@ -322,6 +322,7 @@ rustv web --playground --replay orchard/demo.json orchard -o pearlight.html
 ```
 
 Run `rustv play orchard` to [preview edits](lantern-web.md#preview-a-game-while-you-edit).
+Add `--tests` to [check the harvest](lantern-web.md#check-the-harvest-in-pearlight) while you play.
 In [the source](../examples/lantern/pearlight.rv), try these changes.
 
 - Set `PACE` to `170.0`. How soon do you have to move to catch a pear on

@@ -103,6 +103,13 @@ every frame and stereo sample. Both browser workers run
 game, score publication, quick controller taps, restart and damaged data.
 Recordings use the game's separate temporary score.
 
+The [harvest test](../docs/lantern-web.md#check-the-harvest-in-pearlight)
+uses the starter's own `quota` function. To reproduce the preview in
+`docs/assets/lantern-tests.png`, run `rustv play orchard --tests`, save
+the offered movement test beside `main.rv` and add `harvest_test.rv`.
+Editing only the expected total should rerun both tests without replacing
+the game frame.
+
 ## Backends
 
 See [architecture](architecture.md) for the engine package boundary and

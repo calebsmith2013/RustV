@@ -28,7 +28,7 @@
 
 #### Lantern games
 
-- [Play and inspect a Lantern game](docs/lantern-web.md#preview-a-game-while-you-edit) with `rustv play`. Sample colors, inspect frame timing and reload game assets on save. With [`--tests`](docs/lantern-web.md#test-movement-while-the-game-runs), download a movement test and see failures as you edit tests and fixtures without restarting the game. Run `rustv package` to share one offline HTML file.
+- [Play and inspect a Lantern game](docs/lantern-web.md#preview-a-game-while-you-edit) with `rustv play`. Sample colors, inspect frame timing and reload game assets on save. With [`--tests`](docs/lantern-web.md#test-movement-while-the-game-runs), download a movement test and [check Pearlight's harvest](docs/lantern-web.md#check-the-harvest-in-pearlight) without restarting the game. Run `rustv package` to share one offline HTML file.
 - [Play Pearlight](docs/lantern-sketch.md#bring-the-harvest-home), a three-grove Lantern game with keyboard, touch and controller input. Create a local copy and its perfect run with `rustv new --lantern --template pearlight --with-demo orchard`.
 - [Dig for treasure in Pocket Cove](docs/api/lantern.md#paint-a-tile-map). Turn rows of sprite IDs into a Lantern map with `tile_map`. Use the same map for drawing, pointer input and paths across the board.
 - [Switch scenes during a fade](docs/api/lantern.md#switch-scenes-during-a-fade) and [slide or bounce through a frame](docs/api/lantern.md#slide-or-bounce-through-a-frame) with Lantern. Movement reports floor support, contact normals and unused time after eight impacts.

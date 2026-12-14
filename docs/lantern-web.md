@@ -48,6 +48,29 @@ Put extra cases in `*_test.rv` or `*.test.rv` beside the entry point, or in `tes
 
 Test game logic without opening a second window. The browser supports up to 64 cases in ten seconds, subject to the [playground limits](playground.md#run-project-tests). Use `rustv watch test` with the native SDK for larger suites, dynamically named fixtures or native calls. `--tests` requires a live playground preview. It cannot be combined with `--compiled`, `--native` or `--once`.
 
+### Check the harvest in Pearlight
+
+How many pears does Pip need to finish [Pearlight](lantern-sketch.md#bring-the-harvest-home)? Stop the preview, return to the folder that contains `mygame` and create the orchard.
+
+```sh
+rustv new --lantern --template pearlight --with-demo orchard
+rustv play orchard --tests
+```
+
+Save the movement test in `orchard/` as before. The game's `quota` function takes a grove number starting at zero. Save this second test as `orchard/harvest_test.rv` to check the total for all three groves.
+
+```rustv
+use std test;
+
+fn test_harvest() {
+    test.equal(quota(0) + quota(1) + quota(2), 12);
+}
+```
+
+![The live preview shows two passing tests above the Pearlight title screen](assets/lantern-tests.png)
+
+Start a round. Change `12` to `11` in the test and save. The panel points to `harvest_test.rv:4:5`. Restore `12` and save again. Both tests pass and you keep playing the same round.
+
 ## Share a drawing
 
 Open [Signal Reef](index.html#play/reef). Change the receiver from `nv21` to `nv12` and press **Run**. In the Canvas tab, choose **PNG** for the 472 × 224 image or **HTML** for a copy that redraws the scene offline. The HTML file includes your source, inputs and attachments. Review them before sharing.
