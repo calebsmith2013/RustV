@@ -257,7 +257,9 @@ try:
         archive.addfile(ca, io.BytesIO(trust))
         for name, path in sorted(files.items()):
             archive.add(path, arcname=name, recursive=False)
-        if options.playground:
+        # The combined Lantern SDK supports live previews and both HTML
+        # exporters. Use the same offline manual as the portable SDKs.
+        if options.playground or options.web:
             add_manual(archive)
         for name, target in sorted(links.items()):
             info = tarfile.TarInfo(name)

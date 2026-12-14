@@ -245,7 +245,7 @@ def check_package(package, all_lessons=False):
                     raise RuntimeError(f"unexpected engine sources in {target}")
         check_sdk(sdk, root)
         check_lessons(sdk, root, all_lessons)
-        if (sdk / "site").is_dir():
+        if (sdk / "site").is_dir() or (sdk / "lantern-web").is_dir():
             check_playground(sdk, root)
         if (sdk / "lantern-engine").is_dir():
             probe = Path(__file__).resolve().parents[1] / "tests/lantern.py"

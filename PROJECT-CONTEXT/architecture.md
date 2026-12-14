@@ -163,4 +163,6 @@ while the release nightly accepted it. Recheck with
 
 `core/lantern*.rv` and the portable SDK provide Lantern core. `web --playground` embeds the offline browser interpreter. The separate compiled web and native window backends use LanternEngine. See [the engine guide](../docs/lantern.md), `native/` and `tools/build_lantern.py`.
 
-The pinned engine manifest at the 0.0.2 baseline does not declare GPL-3.0-only. RustV packaging checks the selected revision in `tools/lantern_package.py`. Keep local engine testing separate from public distribution until the selected revision declares the intended license. Changes to the engine itself are handled upstream.
+`tools/build_lantern.py` pins the public [GPL-3.0-only engine](https://github.com/ktheindifferent/LanternEngine/commit/5051e48af419e791d4fad81bb6693ecb3589789e). `tests/lantern_build.py` compares the default license with the pinned Git object. Keep overrides with different terms local. `tools/lantern_package.py` records the staged sources and `tools/check_staged_sdk.py` verifies them after extraction.
+
+Set `LANTERN_ENGINE_DIR` to the checkout and run `make sdk-linux-lantern-web` to check the native and WebAssembly targets and package both. The combined archive includes the manual for `play` and `web --playground`. The portable kits use Lantern core and the playground independently.

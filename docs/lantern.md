@@ -8,7 +8,7 @@ Use the [color and palette guide](color.md) to turn HTML colors into frame pixel
 
 ## Start a game
 
-With the 0.0.3 development SDK and its offline manual, run `rustv new --lantern sky` followed by `rustv play sky`. Save a change to restart the browser preview. [Inspect a frame or package the game](lantern-web.md#preview-a-game-while-you-edit).
+With the RustV 0.0.3 portable SDK and its offline manual, run `rustv new --lantern sky` followed by `rustv play sky`. Save a change to restart the browser preview. [Inspect a frame or package the game](lantern-web.md#preview-a-game-while-you-edit).
 
 [Draw your first sketch](lantern-sketch.md) with one callback, [paint a kitten](index.html#play/stack), [map a garden](lantern-sketch.md#map-a-garden) or choose a starter with `rustv1 new --lantern --list`. The command `rustv1 new --lantern --template sketch night` creates [Star Spiral](index.html#play/stars) in `night/main.rv`.
 
@@ -21,7 +21,7 @@ rustv1 run sky
 rustv1 preview sky --frame 17 -o sky.png
 ```
 
-The core development SDK can create and check this game. It checks the
+The portable SDK can create and check this game. It checks the
 frame operations, window settings and callback types using Lantern’s
 public interface. To play it, open `sky/main.rv` in the
 [playground](playground.md) or use the Lantern SDK for `run` and `preview`.
@@ -130,9 +130,24 @@ Each entry starts from neutral input. Optional top-level `width` and `height` mu
 
 A file can contain up to 36,000 ticks and 2 MiB. Longer live recordings keep the portion within those limits. Input drives the current code. Use the same starting assets, settings and arguments for a repeatable result. A wall clock, external services and unseeded randomness can change a run.
 
+## Use the Linux Lantern SDK
+
+On x86-64 Linux, extract `rustv-linux-lantern-web-sdk.tar.gz` into a directory of its own. The archive includes the native engine, the WebAssembly target, the offline manual and the linker. From that directory, try the same game in three ways.
+
+```sh
+./rustv new --lantern --template pearlight --with-tests orchard
+./rustv test orchard
+./rustv preview orchard --frame 17 -o orchard.png
+./rustv run orchard
+./rustv web orchard -o orchard.html
+./rustv web --playground orchard -o editable.html
+```
+
+Close the game window to continue. Open `orchard.html` to play the compiled game, or `editable.html` to play and download a copy of the source. Use `./rustv play orchard --tests` for a live browser preview while you edit. Keep the SDK directory in place when running native builds.
+
 ## Build the development SDK
 
-The engine-enabled build uses the public [LanternEngine repository](https://github.com/ktheindifferent/LanternEngine). The default commit is `ff7d776189e98777a4030441a1d4950b58aecee4`. It exports committed objects into the build directory, builds the locked sources with Lantern's Linux CMake configuration, then links a RustV interface to the precompiled engine. The checkout can have local edits. They stay outside this build.
+The engine-enabled build uses the public [LanternEngine repository](https://github.com/ktheindifferent/LanternEngine). The default commit is `5051e48af419e791d4fad81bb6693ecb3589789e`. It exports committed objects into the build directory, builds the locked sources with Lantern's Linux CMake configuration, then links a RustV interface to the precompiled engine. The checkout can have local edits. They stay outside this build.
 
 ```sh
 git clone https://github.com/ktheindifferent/LanternEngine.git ../LanternEngine
@@ -176,12 +191,13 @@ Building from source needs the RustV toolchain, CMake and SDL3's Linux developme
 
 ### Engine source and licensing
 
-Read `lantern-engine/NOTICE` in the SDK to identify the engine commit and its declared license. The default revision currently declares “All rights reserved”. Keep builds of that revision for local testing. The [offline playground](playground.md) runs RustV games without bundling the engine.
+Read `lantern-engine/NOTICE` in the SDK to identify the engine commit and its declared license. The default revision uses `GPL-3.0-only`. If you select a revision with different or missing terms, the packager marks that build for local testing. The [offline playground](playground.md) runs RustV games without bundling the engine.
 
-For a revision that declares `GPL-3.0-only` in its package manifest, RustV includes the GPL text, the exact staged engine sources under `sources/lantern/` and a `lantern-engine/SOURCES.sha256` inventory. The Web SDK also includes its adapted source under `sources/lantern-web/`. From an extracted SDK, check the desktop sources with the following command.
+For the default revision, RustV includes the GPL text, the exact staged engine sources under `sources/lantern/` and a `lantern-engine/SOURCES.sha256` inventory. The Web SDK also includes its adapted source under `sources/lantern-web/`. From the extracted SDK, check the desktop sources with the first command. Run the second in a kit that also includes the web target.
 
 ```sh
 (cd sources/lantern && sha256sum --check ../../lantern-engine/SOURCES.sha256)
+(cd sources/lantern-web && sha256sum --check ../../lantern-web/SOURCES.sha256)
 ```
 
 ### Use the matching SDK

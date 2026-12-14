@@ -179,7 +179,7 @@ or make a game with two commands.
 Open `lights.html`, add a few lights and tap **Code**. This bundle supports
 the [playground target](playground.md#understand-the-browser-target).
 Opening a native window or compiling a game with `web` without
-`--playground` requires the corresponding Lantern development SDK.
+`--playground` requires the [Lantern SDK](lantern.md#use-the-linux-lantern-sdk).
 
 Give `rustv web --playground` a file, a [project directory](toolchain.md#rustv-projects)
 or several `.rv` files. For example, try `rustv web --playground main.rv score.rv -o game.html`.
@@ -277,6 +277,6 @@ make check-lantern-web
 make sdk-linux-lantern-web
 ```
 
-The last command writes `build/rustv-linux-lantern-web-sdk.tar.gz`. This development package contains both targets and a matched compiler and linker. Extract it into its own directory. Game builds from that SDK need no Cargo, Node, network connection or separate WebAssembly installation. Desktop-only builds remain available through `make compiler-lantern`. Rerun `make compiler-lantern-web` after replacing the local installation with a desktop-only build.
+The last command writes `build/rustv-linux-lantern-web-sdk.tar.gz`. This package includes both targets, the offline manual with its playground, and a matching compiler and linker. Extract it into its own directory. Game builds from that SDK need no Cargo, Node, network connection or separate WebAssembly installation. Desktop-only builds remain available through `make compiler-lantern`. Rerun `make compiler-lantern-web` after replacing the local installation with a desktop-only build.
 
 To compare compiled games and native pixels, run `python3 tests/web_target.py build/lantern-local`. Use `--compare-playground` after `make docs` to compare every sample and pixel of the music and recording examples. Add `--browser` with Playwright, Chromium and Firefox installed to exercise actual browser controls and audio. Use **Licenses** in the player to save the notices. The player includes the engine revision and its notice from the desktop build. See [engine source and licensing](lantern.md#engine-source-and-licensing) for the terms of the selected revision.

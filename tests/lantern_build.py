@@ -16,7 +16,11 @@ repo = Path(sys.argv[1]).resolve()
 revision = (sdk.LOCAL / "lantern-engine/REVISION").read_text().strip()
 notice = (sdk.LOCAL / "lantern-engine/NOTICE").read_text()
 assert revision == sdk.REVISION and revision in notice
-sdk.lantern_package.verify(sdk.LOCAL / "lantern-engine", sdk.SOURCE)
+licensed = sdk.lantern_package.verify(sdk.LOCAL / "lantern-engine", sdk.SOURCE)
+if revision == sdk.DEFAULT_REVISION:
+    assert licensed and (sdk.SOURCE / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
+    assert (sdk.SOURCE / "LICENSE").read_bytes() == subprocess.check_output(
+        ["git", "-C", repo, "show", f"{revision}:LICENSE"])
 assert ("compiled with the rustv feature" in notice) == sdk.rustv_engine()
 # A desktop-only build may precede make docs. Once it exists, the same
 # manual must be available to the two local compilers without an override.

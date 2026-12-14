@@ -80,6 +80,7 @@
 
 ### Changed
 
+- The [Linux x86-64 Lantern SDK](docs/lantern.md#use-the-linux-lantern-sdk) now includes the offline playground alongside native windows and compiled WebAssembly games. The default LanternEngine revision is GPL-3.0-only. The SDK includes the adapted engine sources, license and checksums for each target.
 - With [portable incremental builds](docs/portable-sdk.md#reuse-unchanged-target-links), ordinary RustV applications can reuse the executable on each target after comment or spacing edits and reordered imports. The compiler translates the files first and checks the generated code, imports, assets and link inputs. Lantern builds still track the full source.
 - [Extend exported target packs](docs/portable-sdk.md#extend-exported-packs) with `tools/extend_portable_sdk.py --sdk-root DIR`. The tool uses each pack’s Rust standard library and writes the extended packs to a new directory. The receiving SDK only needs its native target.
 - Adding, moving or removing files in a [portable program](docs/portable-sdk.md#reuse-unchanged-target-links) replaces the previous cached executable for that manifest, program and target. Reordering the list can reuse the existing build. With `--incremental`, unchanged files keep their generated module names across source list edits.

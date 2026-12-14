@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 SOURCE = BUILD / "lantern-src"
 LOCAL = BUILD / "lantern-local"
-DEFAULT_REVISION = "ff7d776189e98777a4030441a1d4950b58aecee4"
+DEFAULT_REVISION = "5051e48af419e791d4fad81bb6693ecb3589789e"
 REVISION = os.environ.get("LANTERN_ENGINE_REVISION", DEFAULT_REVISION)
 
 
