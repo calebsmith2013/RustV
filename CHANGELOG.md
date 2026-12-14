@@ -21,6 +21,7 @@
 - Added a shared [project context index](PROJECT-CONTEXT/README.md) and [contributor instructions](AGENTS.md) for development decisions and verification.
 - Compress bytes and expand gzip members within an output limit with [the gzip SDK package](docs/api/gzip.md). [Extend an installed SDK](docs/portable-sdk.md#extend-an-installed-sdk-offline) offline using its precompiled dependencies.
 - Create SQLite files and commit checked batches through [`sqlite_store`](docs/api/sqlite_store.md). This development SDK package reuses the bundled engine. The existing `sqlite` reader stays read-only.
+- [Find local volume roots](docs/api/volume_metrics.md) on Linux, macOS and Windows with `volume_metrics.local()`. Use the precompiled SDK package to see which roots to check, then request capacity with a timeout for each path.
 - Create [ZIP files](docs/api/zip_writer.md) from named byte buffers with `zip_writer`. The writer uses consistent timestamps and file modes across platforms. Portable kits can precompile this package and the Rust `zip` crate for every selected target.
 - Create an application with `rustv new`, a library with `rustv new --lib` or a visual project with `rustv new --lantern`. [RustV.toml](docs/toolchain.md#rustv-projects) selects an entry, source files and local dependencies. Use `rustv sources` to inspect the result.
 - Prepare [precompiled data libraries](docs/portable-sdk.md#precompile-data-libraries) with `--data-libs` for Serde timestamps, time zones, UUIDs and IP networks, SQLite statement caching and backup, async file access and tracing.

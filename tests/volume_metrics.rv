@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk volume_metrics;
+
+fn check() -> result<unit> {
+    let listing = await_rust(volume_metrics.local())?;
+    if list_len(listing.volumes) == 0 && !listing.filtered {
+        return err("no local volumes and no excluded entries");
+    }
+    let mut seen = map<text,bool>();
+    for volume in listing.volumes {
+        if let ok(name) = path_text(volume.root) {
+            if name == "" || map_contains(seen, name) { return err("invalid local root"); }
+            put(seen, name, true);
+        }
+        if volume.filesystem == some("") { return err("empty filesystem name"); }
+    }
+    return ok(());
+}
+
+fn main() -> int {
+    match check() {
+        ok(done) { return 0; }
+        err(reason) { stderr(reason); return 1; }
+    }
+}

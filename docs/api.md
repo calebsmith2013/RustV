@@ -181,3 +181,4 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`service` · Manage a Linux user timer](api/service.md)
 - [`system` · Use the clipboard and notifications](api/system.md)
 - [`vault` · Manage named values in a private vault](api/vault.md)
+- [`volume_metrics` · Find local volumes](api/volume_metrics.md)

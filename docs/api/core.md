@@ -817,11 +817,11 @@ Return the Linux process’s mount table. Records contain `id`, `parent`, `major
 
 ### `space`
 
-Query the filesystem containing a native path on Linux. The result includes byte unit size, total, free and available block counts, plus inode counts. Unavailable statistics or unsupported platforms return an error.
+Query a native path on Linux, macOS or Windows. The result includes byte unit size, total, free and available block counts, plus inode counts on Unix. Unavailable statistics or unsupported platforms return an error. Use [local volumes](volume_metrics.md) to find roots across all three platforms.
 
 ### `space_with_timeout`
 
-Request the same Linux filesystem statistics with a millisecond deadline. Zero expires immediately. Timed-out probes may keep running. If eight probes are active the call reports that the workers are busy.
+Request the same filesystem statistics with a millisecond deadline. Zero expires immediately. Timed-out probes may keep running. If eight probes are active the call reports that the workers are busy.
 
 ## Locate SDK support files and pause a task
 

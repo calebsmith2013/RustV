@@ -102,7 +102,7 @@ def check_pack(sdk, pack, driver, work):
             subprocess.run([driver, "web", "--playground", project, "-o", html],
                            cwd=work, check=True, timeout=120)
             assert html.is_file() and html.stat().st_size > 100_000
-    for package in ("host_metrics", "gzip"):
+    for package in ("host_metrics", "volume_metrics", "gzip"):
         if not (pack / f"packages/lib{package}.rlib").exists():
             continue
         subprocess.run([driver, "build", *select, "--sdk-only", ROOT / f"tests/{package}.rv",
