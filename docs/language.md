@@ -889,8 +889,8 @@ Try the [bit fields lesson](index.html#play/masks).
 
 ## Control flow
 
-Both native compiler stages support statement blocks for `if`, `else if`,
-`else`, and `while`. Bindings declared inside a block are local to it.
+`if`, `else if`, `else`, `while`, `for` and `loop` use blocks.
+Bindings declared inside a block are local to it.
 `break;` exits the nearest loop and `continue;` starts its next iteration.
 Boolean expressions support `!`, `&&`, and `||`. Comparisons bind more
 tightly than `&&`, which binds more tightly than `||`. A skipped operand
@@ -916,6 +916,26 @@ up to the exclusive end. Use `start..=end` to include the end. Both bounds
 are required and evaluated once, left to right. A descending range is empty.
 The loop uses constant space, including when the inclusive end is the
 largest `int`.
+
+### Loop expressions
+
+`loop { ... }` repeats until control leaves the block. A `break value;`
+supplies the value of the loop expression. All exits with `break` must agree
+on a type. A plain `break;` supplies `unit`. The body itself has type `unit`.
+
+```rustv
+let mut i = 0;
+let found = loop {
+    let some(value) = list_get(items, i) else { break none(); };
+    if value > limit { break some((i, value)); }
+    i += 1;
+};
+```
+
+Each pass gets fresh local bindings. `break` and `continue` apply to the
+innermost loop and cannot cross a callback boundary. `for` and `while`
+accept only a plain `break;`. A `return` or a failing `?` still exits
+the enclosing function or callback.
 
 ### Chain conditions with let
 

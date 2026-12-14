@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn first_positive(list<int> items) -> option<(int, int)> {
+    let mut i = 0;
+    loop {
+        let some(value) = list_get(items, i) else { break none(); };
+        i += 1;
+        if value == 0 { continue; }
+        break some((i - 1, value));
+    }
+}
+
+fn stop(bool early) -> int {
+    let n = loop {
+        if early { return 17; }
+        let mut count = 0;
+        while true {
+            count += 1;
+            if count > 1 { break; }
+        }
+        for x in [2, 4, 6] {
+            if x == 4 { break; }
+            count += x;
+        }
+        let inner = loop { break count * 2; };
+        break inner + 1;
+    };
+    n + 1
+}
+
+fn read(option<int> value) -> option<int> {
+    let x = loop { break value?; };
+    let y = loop { break some(x); }?;
+    some(y + 1)
+}
+
+fn finish(int n) -> list<int> {
+    loop { break; }
+    [for i in 0..n { loop { break i * 2; } }]
+}
+
+fn main() -> result<unit> {
+    let some((index, item)) = first_positive([0, 0, 5]) else { return err("absent"); };
+    if first_positive([0, 0]) != none() { return err("all zero"); }
+    let mut rounds = 0;
+    let (key, number) = loop {
+        rounds += 1;
+        match rounds {
+            1 { continue; }
+            2 { break ("found", item); }
+            _ { return err("too many rounds"); }
+        }
+    };
+    let field = loop { break (key, index); }.1;
+    let subscript = loop { break [10, 20]; }[1];
+    if field != 2 || subscript != 20 || finish(3) != [0, 2, 4] { return err("postfix"); }
+    if read(none()) != none() || read(some(4)) != some(5) { return err("propagation"); }
+    let a = stop(true);
+    let b = stop(false);
+    print(f"{key} {number} at {field}, {a} {b}");
+    ok(())
+}

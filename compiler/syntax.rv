@@ -6,6 +6,8 @@ enum Statement {
     For,
     Return(bool),
     While,
+    Loop,
+    BreakValue,
     Exit(text),
     Bind { text name, bool mutable, bool pattern },
     Assignment,
@@ -79,10 +81,16 @@ fn parse_statement(list<text> tokens, int pos, bool in_loop) -> ParsedStatement 
         return ParsedStatement(Statement::Return(true), pos + 1);
     }
     if word == "while" { return ParsedStatement(Statement::While, pos + 1); }
+    if word == "loop" && type_token(tokens, pos + 1) == "{" {
+        return ParsedStatement(Statement::Loop, pos + 1);
+    }
     if word == "break" || word == "continue" {
         if !in_loop { return ParsedStatement(Statement::Failure(word + " outside a loop"), pos + 1); }
         let next = type_token(tokens, pos + 1);
         if next == "" { return ParsedStatement(Statement::Failure("unexpected end of file"), pos + 1); }
+        if word == "break" && next != ";" && next != "}" && next != "@}" {
+            return ParsedStatement(Statement::BreakValue, pos + 1);
+        }
         if next != ";" { return ParsedStatement(Statement::Failure(required_token(next, ";")), pos + 2); }
         return ParsedStatement(Statement::Exit(word), pos + 2);
     }
@@ -101,6 +109,7 @@ enum Primary {
     Group,
     Conditional,
     Match,
+    Loop,
     List,
     Number(text),
     Negative(text),
@@ -169,6 +178,7 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
     }
     if word == "true" || word == "false" { return ParsedPrimary(Primary::Code(word), next); }
     if word == "if" { return ParsedPrimary(Primary::Conditional, next); }
+    if word == "loop" && after == "{" { return ParsedPrimary(Primary::Loop, next); }
     if word == "match" { return ParsedPrimary(Primary::Match, next); }
     if word == "[" { return ParsedPrimary(Primary::List, next); }
     if word == "(" {

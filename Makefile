@@ -235,6 +235,7 @@ check-docs: docs compiler
 	node tests/browser_fixtures.cjs
 	node tests/typed_json.cjs
 	node tests/tuples.cjs
+	node tests/loop_values.cjs
 	node tests/type_aliases.cjs
 	node tests/type_arguments.cjs
 	node tests/playground_tests.cjs

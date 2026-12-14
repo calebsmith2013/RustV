@@ -106,6 +106,7 @@ fn space(prev: &str, word: &str, adjacent: bool) -> bool {
             "if" | "while"
                 | "for"
                 | "return"
+                | "break"
                 | "in"
                 | "match"
                 | "let"

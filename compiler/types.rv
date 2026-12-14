@@ -42,7 +42,7 @@ fn named_type(text base, list<text> tokens, int start, list<text> standard,
     if type_token(tokens, start) != "<" { return ParsedType(base, start, ""); }
     let mut pos = start + 1;
     let mut args = list<text>();
-    while true {
+    loop {
         let arg = parse_type(tokens, pos, standard, external, aliases, infer, depth + 1);
         if arg.error != "" { return arg; }
         push(args, arg.code);
@@ -157,7 +157,7 @@ fn parse_bounds(list<text> tokens, int start, text parameter, bool freestanding)
     let mut seen = list<text>();
     let mut code = "";
     let mut pos = start;
-    while true {
+    loop {
         let item = type_name_at(tokens, pos);
         if item.error != "" { return item; }
         let name = item.code;
@@ -181,7 +181,7 @@ fn parse_bounds(list<text> tokens, int start, text parameter, bool freestanding)
             return ParsedType("", item.next,
                 "unknown bound " + name + " for " + parameter + ", expected eq, ord, add, number, show, json or send");
         }
-        if type_token(tokens, item.next) != "+" { return ParsedType(code, item.next, ""); }
+        if type_token(tokens, item.next) != "+" { break ParsedType(code, item.next, ""); }
         pos = item.next + 1;
     }
 }

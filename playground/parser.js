@@ -504,11 +504,11 @@ class Parser {
             this.take("=");
             node.expr = this.expr();
             if (node.pattern && this.eat("else")) node.other = this.block();
-        } else if (this.eat("return")) {
+        } else if (this.eat("return") || this.eat("break")) {
             if (this.peek() !== ";") node.expr = this.expr();
         } else if (this.eat("spawn")) {
             throw new Diagnostic(at, "spawn requires the native scheduler");
-        } else if (!this.eat("break") && !this.eat("continue")) {
+        } else if (!this.eat("continue")) {
             node.kind = "evaluate";
             node.expr = this.expr(1, true);
             if (["=", "+=", "-=", "*=", "/=", "%="].includes(this.peek())) {
@@ -518,7 +518,7 @@ class Parser {
             } else if (this.peek() === "}") {
                 node.kind = "tail";
                 return node;
-            } else if (["choose", "match"].includes(node.expr.kind) && this.peek() !== ";") {
+            } else if (["choose", "match", "loop"].includes(node.expr.kind) && this.peek() !== ";") {
                 return node;
             }
         }
@@ -606,6 +606,8 @@ class Parser {
                 branch = branch.no;
                 this.take("if");
             }
+        } else if (word === "loop" && this.peek() === "{") {
+            node = {kind: "loop", at, body: this.block()};
         } else if (word === "match") {
             node = this.match(at);
         } else if (word === "(") {
@@ -687,7 +689,7 @@ class Parser {
                 node = {kind: "call", at, name, typeArgs, args, named};
             } else if (!node) node = this.reference(name, at);
         }
-        if (statement && (word === "if" || word === "match") && this.peek() === "[" && this.peek(1) === "for") return node;
+        if (statement && (word === "if" || word === "match" || node.kind === "loop") && this.peek() === "[" && this.peek(1) === "for") return node;
         for (;;) {
             const pos = this.at();
             if (this.eat(".")) node = {kind: "field", at: this.at(), base: node, name: this.take()};

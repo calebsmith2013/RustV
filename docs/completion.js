@@ -381,7 +381,7 @@ const rustvCalls = (() => {
             } else if (token[0] === "}") {
                 stack.pop();
                 if (!stack.length) return;
-                if (/^(if|while|for|match|else)\b/.test(top.head) && !top.head.endsWith("::")) {
+                if (/^(if|while|loop|for|match|else)\b/.test(top.head) && !top.head.endsWith("::")) {
                     stack.at(-1).start = boundary.lastIndex;
                 }
             } else {

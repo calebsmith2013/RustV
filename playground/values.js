@@ -414,6 +414,7 @@ class Scope {
     constructor(parent, generics, args) {
         this.parent = parent;
         this.returnType = parent?.returnType;
+        this.breakType = parent?.breakType;
         this.locals = new Map();
         this.types = generics?.length
             ? new Map(generics.map(({name, bound}, i) => [name, args?.[i] || typeVariable(bound)]))
@@ -465,7 +466,8 @@ class Scope {
 }
 
 class ReturnValue { constructor(value) { this.value = value; } }
-const BREAK = Symbol("break"), CONTINUE = Symbol("continue");
+class BreakValue { constructor(value) { this.value = value; } }
+const BREAK = new BreakValue(null), CONTINUE = Symbol("continue");
 
 function bindPattern(vm, scope, pattern, value, mutable = false) {
     if (pattern.choices) return pattern.choices.some(item => bindPattern(vm, scope, item, value, mutable));

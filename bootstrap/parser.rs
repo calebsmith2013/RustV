@@ -62,10 +62,20 @@ enum Binding {
     FrozenCallback,
 }
 
+// Only the innermost loop may receive a break. A callback starts a new
+// control-flow scope even when it captures bindings from the outer loop.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum LoopKind {
+    #[default]
+    Outside,
+    Iteration,
+    Value,
+}
+
 #[derive(Clone, Default)]
 struct Scope {
     bindings: HashMap<String, Binding>,
-    in_loop: bool,
+    loop_kind: LoopKind,
 }
 
 impl Scope {
@@ -73,7 +83,7 @@ impl Scope {
     // operation or larger expression on either side can mutate a binding
     // before the comparison. Only elide snapshots for two complete reads.
     fn comparison_operand(&self, before: &[String], after: &[String]) -> bool {
-        let left = |s: &str| matches!(s, "(" | "{" | "if" | "while" | "return" | "=" | "&&" | "||" | ",");
+        let left = |s: &str| matches!(s, "(" | "{" | "if" | "while" | "return" | "break" | "=" | "&&" | "||" | ",");
         let right = |s: &str| matches!(s, ")" | "}" | "{" | "]" | ";" | "," | "&&" | "||");
         let comparison = |op: &str| matches!(op, "==" | "!=" | "<" | ">" | "<=" | ">=");
         let simple = |word: &str| {
@@ -939,7 +949,7 @@ impl Parser {
             return Err("this call requires a named callback".into());
         }
         let mut inner = scope.clone();
-        inner.in_loop = false;
+        inner.loop_kind = LoopKind::Outside;
         if !writable {
             for binding in inner.bindings.values_mut() {
                 *binding = match *binding {
@@ -1569,6 +1579,7 @@ impl Parser {
             v_Number(token) if super::literals::is_float(&token) => token,
             v_Number(token) => integer_literal(&token, false)?,
             v_Match => format!("({})", self.match_body(scope)?),
+            v_Loop => format!("({})", self.loop_expression(scope)?),
             v_Conditional => format!("({})", self.conditional(scope, true)?.0),
             v_Name(token) => self.primary_name(token, scope, loop_source)?,
         };
@@ -1835,7 +1846,7 @@ impl Parser {
         }
         let mut prefix = String::new();
         let mut inner = scope.clone();
-        inner.in_loop = true;
+        inner.loop_kind = LoopKind::Iteration;
         let first = self.loop_pattern(&mut inner, filter, "loop_first", &mut prefix)?;
         let second = if self.at(",") {
             self.take()?;
@@ -1900,6 +1911,14 @@ impl Parser {
         Ok(())
     }
 
+    fn loop_expression(&mut self, scope: &Scope) -> Result<String> {
+        let mut body = scope.clone();
+        body.loop_kind = LoopKind::Value;
+        let mut code = String::from("loop ");
+        self.block(body, &mut code)?;
+        Ok(code)
+    }
+
     // The final flag says whether an else block completed the chain.
     fn conditional(&mut self, scope: &Scope, require_else: bool) -> Result<(String, bool)> {
         let mut code = String::new();
@@ -1922,7 +1941,9 @@ impl Parser {
     fn statement_inner(&mut self, scope: &mut Scope, code: &mut String) -> Result<()> {
         use syntax::rv_Statement::*;
         let first = self.words.pos;
-        let (form, next) = syntax::statement(self.words.all.clone(), first, scope.in_loop);
+        let (form, next) = syntax::statement(
+            self.words.all.clone(), first, scope.loop_kind != LoopKind::Outside,
+        );
         self.words.pos = next;
         match form {
             v_Failure(message) => return Err(message),
@@ -1943,8 +1964,16 @@ impl Parser {
                     code.push_str(&format!("while {guard} "));
                 }
                 let mut body = success.unwrap_or_else(|| scope.clone());
-                body.in_loop = true;
+                body.loop_kind = LoopKind::Iteration;
                 return self.block(body, code);
+            }
+            v_BreakValue => {
+                if scope.loop_kind != LoopKind::Value {
+                    return Err("only loop can break with a value".into());
+                }
+                let value = self.expression(scope, 0)?;
+                code.push_str(&format!("break {value};
+"));
             }
             v_Exit(keyword) => {
                 code.push_str(&keyword);
@@ -2021,12 +2050,16 @@ impl Parser {
                     "{{let child = {call}; tasks.push(schedule(Box::pin(async move {{ child.await; }})));}}\n"
                 ));
             }
-            v_Branch(_) | v_Evaluate => {
+            v_Branch(_) | v_Loop | v_Evaluate => {
                 let mutation = matches!(form, v_Evaluate) && matches!(self.words.as_slice(),
                     [name, open, ..] if open == "(" && Mutation::named(name).is_some());
-                let value = if let v_Branch(conditional) = form {
-                    let (branch, can_index) = if conditional { self.conditional(scope, false)? }
-                        else { (self.match_body(scope)?, true) };
+                let value = if !matches!(form, v_Evaluate) {
+                    let (branch, can_index) = match form {
+                        v_Branch(true) => self.conditional(scope, false)?,
+                        v_Branch(false) => (self.match_body(scope)?, true),
+                        v_Loop => (self.loop_expression(scope)?, true),
+                        _ => unreachable!(),
+                    };
                     // An if without else cannot produce a collection. A
                     // comprehension cannot be a subscript of a branch either.
                     // Keep indexing a complete conditional, e.g. if a { x }

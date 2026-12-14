@@ -4,6 +4,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from module_examples import program as check_program
+
 ROOT = Path(__file__).resolve().parents[1]
 stages = [ROOT / "build" / f"rustv{i}" for i in range(3)]
 programs = [
@@ -66,6 +68,11 @@ fn note() -> text { return embed_text("packet.dat",); }
 errors = [
     ("fn main() { ^break; }", "break outside a loop"),
     ("fn main() { ^continue; }", "continue outside a loop"),
+    ("fn main() { ^break 1; }", "break outside a loop"),
+    ("fn main() { while true { ^break 1; } }", "only loop can break with a value"),
+    ("fn main() { loop { for i in 0..1 { ^break i; } } }", "only loop can break with a value"),
+    ("fn main() { loop { continue ^1; } }", "expected ;, got 1"),
+    ("use std seq; fn main() { loop { seq.map([1], |n| { ^break n; }); } }", "break outside a loop"),
     ("fn main() { while true { break ^} }", "expected ;, got }"),
     ("fn main() { let mut ^; }", "expected identifier"),
     ("fn main() { let mut ^some(x) = none() else { return; }; }", "let-else bindings are immutable"),
@@ -88,6 +95,23 @@ with tempfile.TemporaryDirectory() as tmp:
     (directory / "packet.dat").write_bytes(b"rustv")
     source = directory / "input.rv"
     target = directory / "generated.rs"
+
+    loops = ROOT / "tests" / "loop_values.rv"
+    check_program(directory, loops, "found 5 at 2, 17 10\n")
+    for stage in stages:
+        formatted = subprocess.check_output([stage, "fmt", "--stdout", loops], text=True)
+        assert 'break ("found", item);' in formatted and 'break [10, 20];' in formatted
+        source.write_text(formatted, encoding="utf-8")
+        assert subprocess.check_output([stage, "fmt", "--stdout", source], text=True) == formatted
+        subprocess.run([stage, "check", source], check=True)
+        for body, error in [
+            ("let n: int = loop { break false; };", "expected `int`, found `bool`"),
+            ('let x = loop { if true { break 1; } break "bad"; };', "expected `int`, found `text`"),
+            ("let n = loop { 42 };", "expected `unit`, found `int`"),
+        ]:
+            source.write_text("fn main() { " + body + " }", encoding="utf-8")
+            result = subprocess.run([stage, "check", source], text=True, capture_output=True)
+            assert result.returncode and error in result.stderr, (stage, result.stderr)
 
     def emit(stage):
         return subprocess.run([stage, "emit-module", source, "-o", target],

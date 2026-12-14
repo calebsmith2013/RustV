@@ -743,6 +743,21 @@ class Runtime {
             }
             case "block": return this.block(node.body, new Scope(scope), null, returning, expected);
             case "match": return this.match(scope, node, returning, expected);
+            case "loop": {
+                for (;;) {
+                    this.tick(at);
+                    const inner = new Scope(scope);
+                    inner.breakType = expected;
+                    try {
+                        if (this.block(node.body, inner) !== null) {
+                            throw new Diagnostic(at, "use break to supply a loop value");
+                        }
+                    } catch (signal) {
+                        if (signal instanceof BreakValue) return signal.value;
+                        if (signal !== CONTINUE) throw signal;
+                    }
+                }
+            }
             case "try": {
                 const value = this.evaluate(scope, node.expr, false,
                     expected && {name: "result", args: [expected]});
@@ -875,7 +890,9 @@ class Runtime {
                     if (node.kind === "tail" || callable) return value;
                     throw new ReturnValue(value);
                 }
-                case "break": throw BREAK;
+                case "break":
+                    if (!node.expr) throw BREAK;
+                    throw new BreakValue(this.evaluate(scope, node.expr, false, scope.breakType));
                 case "continue": throw CONTINUE;
                 case "evaluate": {
                     const value = read(node.expr);
