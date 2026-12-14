@@ -78,6 +78,7 @@
 ### Changed
 
 - Native programs construct positional records directly in field order, removing a suspension point per value. When a field has the wrong type, the compiler now points to the argument, even in a nested constructor. Common in-memory text, math, JSON and collection operations use direct awaits. Constructors used as callbacks or spawned tasks retain their asynchronous interfaces. Recursive functions keep their existing indirection.
+- Native JSON field and pointer reads on variables and record fields now copy just the selected result when the key is a literal or a simple binding. Reading a primitive value or testing for null or a signed integer can also skip copying the JSON tree. Computed arguments retain their evaluation order.
 - [Separate test files](docs/playground.md#run-project-tests) stay in downloaded projects. Regular playground runs and HTML exports skip `tests/*.rv` and top-level `*_test.rv` or `*.test.rv`, matching the CLI. Move any application helpers with these names to regular source files. Earlier playground ZIPs still open.
 - The playground's sprite editor recognizes shared RGB constants in the active source file. Recolor a single swatch in [Sprites](docs/lantern-sketch.md#paint-the-kitten) or edit the shared value in Tune. Both dialogs show the active file name.
 - Web export tests now check that `rustv web` leaves both `main.rv` and `RustV.toml` unchanged. Replay tests compare the active frame numbers and the final exit status on both browser players.
