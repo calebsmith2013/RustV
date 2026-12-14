@@ -257,3 +257,79 @@ pub async fn rv_best(app: String, key: String, score: u64) -> Result<u64, String
     })
     .await
 }
+// Keep the payload as raw JSON. A parse through a generic number type could
+// change the meaning of a signed score or a 64-bit identifier.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope<'a> {
+    version: u64,
+    #[serde(borrow)]
+    data: &'a serde_json::value::RawValue,
+}
+
+#[derive(Clone)]
+pub struct Save {
+    pub p_version: u64,
+    pub p_data: String,
+}
+
+fn envelope(input: &str, supported: u64) -> Result<Envelope<'_>, String> {
+    let saved: Envelope<'_> =
+        serde_json::from_str(input).map_err(|e| format!("invalid versioned save: {e}"))?;
+    if saved.version > supported {
+        return Err(format!(
+            "save version {} is newer than supported version {supported}",
+            saved.version
+        ));
+    }
+    Ok(saved)
+}
+
+pub async fn rv_load_versioned(
+    app: String,
+    key: String,
+    supported: u64,
+) -> Result<Option<Save>, String> {
+    rv_load(app, key)
+        .await?
+        .map(|input| {
+            let saved = envelope(&input, supported)?;
+            Ok(Save {
+                p_version: saved.version,
+                p_data: saved.data.get().to_owned(),
+            })
+        })
+        .transpose()
+}
+
+pub async fn rv_save_versioned(
+    app: String,
+    key: String,
+    version: u64,
+    data: String,
+) -> Result<(), String> {
+    name(&key)?;
+    if data.len() > MAX_VALUE {
+        return Err("storage value exceeds 32 KiB".into());
+    }
+    let raw: &serde_json::value::RawValue =
+        serde_json::from_str(&data).map_err(|e| format!("invalid save JSON: {e}"))?;
+    let value = format!(r#"{{"version":{version},"data":{}}}"#, raw.get());
+    if value.len() > MAX_VALUE {
+        return Err("storage value exceeds 32 KiB".into());
+    }
+    worker(move || {
+        access(&app, |slots| {
+            // Check the latest value while holding the namespace lock.
+            if let Some(old) = slots.get(&key) {
+                envelope(old, version)?;
+                if old == &value {
+                    return Ok(((), false));
+                }
+            }
+            slots.insert(key, value);
+            Ok(((), true))
+        })
+    })
+    .await
+}

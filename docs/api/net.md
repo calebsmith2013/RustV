@@ -4,7 +4,7 @@ Use `std net` in native programs. Each example below runs both ends on your mach
 
 ## Send a byte over TCP
 
-Resolve a host, open a connection and send a one-byte signal. A TCP read returns whatever is ready up to its limit. A larger message can span several reads. Decide how your application marks the end of a message, for example with a newline or a length prefix.
+Resolve a host, open a connection and send a one-byte signal. A TCP read returns whatever is ready up to its limit. A larger message can span several reads. To exchange whole messages, [use a length prefix](#exchange-complete-messages).
 
 ```rustv
 use std net;
@@ -155,3 +155,42 @@ Receive one [`net.Message`](../api-types.md#netmessage) with kind `text`, `binar
 ### `net.ws_close`
 
 Send a close frame and release the shared socket. The timeout bounds the send. The call does not wait for a reply.
+
+## Exchange complete messages
+
+Use the same length prefix at both ends. This loopback example sends a short message, then reads an exact number of bytes for the reply.
+
+```rustv
+use std net;
+use std encoding;
+
+fn main() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let client = net.tcp_connect(room.address, 5000)?;
+    let some(server) = net.tcp_accept(room, 5000)? else { return err("No player"); };
+    net.tcp_send_frame(client, b"Ready", 5000)?;
+    if let some(message) = net.tcp_receive_frame(server, 64, 5000)? {
+        print(encoding.text(message)?);
+    }
+    net.tcp_write(server, b"OK", 5000)?;
+    if let some(reply) = net.tcp_read_exact(client, 2, 5000)? {
+        print(encoding.text(reply)?);
+    }
+    net.tcp_close(client);
+    net.tcp_close(server);
+    net.listener_close(room);
+    return ok(());
+}
+```
+
+### `net.tcp_send_frame`
+
+Write a four-byte unsigned big-endian byte count followed by one payload of up to 16 MiB. Empty payloads are valid. Concurrent calls on the same connection serialize both writes together. A failed or timed-out write closes the stream because the peer may have received a partial message.
+
+### `net.tcp_receive_frame`
+
+Wait up to `milliseconds` for a complete message. Return `none()` on timeout and keep all partial bytes for a retry. End of stream or a payload over `limit` returns an error. The limit can be at most 16 MiB and excludes the header. An oversized header remains queued. Retry with a larger limit if appropriate, or close the connection.
+
+### `net.tcp_read_exact`
+
+Wait up to `milliseconds` for exactly `count` bytes, at most 16 MiB. A timeout returns `none()` and keeps partial bytes on the connection. A premature end is an error. Raw reads see buffered bytes first, including any unconsumed message header.

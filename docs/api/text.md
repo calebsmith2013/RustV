@@ -756,3 +756,45 @@ Parse decimal text directly to a finite `f32`, including optional sign and expon
 ### `text.escape_html`
 
 Escape ampersands, angle brackets and both quote characters for HTML text and quoted attributes. Pass plain text once. This function also escapes the ampersand of an existing entity. Use separate handling for script, style and URL contexts.
+
+## Lay out a dialogue box
+
+Strip common indentation from a short script, then fit it into an eight-character column. Width counts Unicode scalar values. For a proportional font, measure the rendered label in Lantern too.
+
+```rustv playground
+use std text;
+
+fn main() -> result<unit> {
+    let script = text.dedent("  Walk to the lake\n    Take a boat");
+    for line in text.wrap(script, 8)? { print(line); }
+    print(text.trim_start("  Bon voyage!"));
+    for stop in text.iter_trimmed_lines("  Pier\n\n  Island  ") { print(stop); }
+    return ok(());
+}
+```
+
+```text
+Walk to
+the lake
+Take a
+boat
+Bon voyage!
+Pier
+Island
+```
+
+### `text.dedent`
+
+Remove the longest common prefix of spaces and tabs shared by nonblank lines. Blank lines do not set the prefix. Line endings and any remaining indentation stay intact.
+
+### `text.wrap`
+
+Split at hard line breaks and wrap words within each line. Separate words with one space. Split a long word only if it cannot fit on an empty line. Preserve blank lines, including a final empty line. A zero width is an error.
+
+### `text.trim_start`
+
+Remove leading Unicode whitespace and keep the rest of the text, including trailing spaces.
+
+### `text.iter_trimmed_lines`
+
+Iterate over nonempty lines after trimming Unicode whitespace. LF and CRLF end a line. Break early to skip the rest. Reuse the same view in another loop to start again.

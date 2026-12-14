@@ -3,6 +3,7 @@ use rustv_std::RvSlice;
 #[path = "text_segments.rs"]
 mod segments;
 pub use segments::{
+    rv_iter_trimmed_lines, TrimmedLines,
     rv_identifier_words, rv_iter_codepoints, rv_iter_lines, rv_iter_lowercase, rv_iter_split,
     rv_iter_uppercase, rv_iter_words, rv_lines, rv_split_delimiters, Codepoints, Lines, Lowercase,
     Split, Uppercase, Words,
@@ -409,4 +410,67 @@ pub async fn rv_radix(mut value: u64, base: u64, width: u64, upper: bool) -> Res
     digits.resize(digits.len().max(width as usize), b'0');
     digits.reverse();
     Ok(String::from_utf8(digits).expect("digits are ASCII"))
+}
+
+pub async fn rv_trim_start(value: String) -> String {
+    value.trim_start().to_owned()
+}
+
+/// Remove only the common ASCII indentation. A tab is not a run of spaces.
+pub async fn rv_dedent(value: String) -> String {
+    let mut prefix: Option<&str> = None;
+    for line in value.lines().filter(|line| !line.trim().is_empty()) {
+        let count = line.bytes().take_while(|b| matches!(b, b' ' | b'\t')).count();
+        let indent = &line[..count];
+        prefix = Some(match prefix {
+            None => indent,
+            Some(previous) => {
+                let shared = previous.bytes().zip(indent.bytes()).take_while(|(a, b)| a == b).count();
+                &indent[..shared]
+            }
+        });
+    }
+    let prefix = prefix.unwrap_or("");
+    if prefix.is_empty() {
+        return value;
+    }
+    let mut output = String::with_capacity(value.len());
+    for line in value.split_inclusive('\n') {
+        output.push_str(line.strip_prefix(prefix).unwrap_or(line));
+    }
+    output
+}
+
+/// Width counts Unicode scalars. Preserve hard breaks and split a word only
+/// when the word itself cannot fit on an empty line.
+pub async fn rv_wrap(value: String, width: u64) -> Result<super::RvList<String>, String> {
+    if width == 0 {
+        return Err("wrap width must be positive".into());
+    }
+    let mut output = Vec::new();
+    for paragraph in value.split('\n') {
+        let mut line = String::new();
+        let mut used = 0u64;
+        for word in paragraph.split_whitespace() {
+            let length = word.chars().count() as u64;
+            if used != 0 && length >= width - used {
+                output.push(std::mem::take(&mut line));
+                used = 0;
+            }
+            if used != 0 {
+                line.push(' ');
+                used += 1;
+            }
+            for ch in word.chars() {
+                if used == width {
+                    output.push(std::mem::take(&mut line));
+                    used = 0;
+                }
+                line.push(ch);
+                used += 1;
+            }
+        }
+        output.push(line);
+    }
+    Ok(super::RvList::from_vec(output))
 }

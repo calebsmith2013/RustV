@@ -137,3 +137,34 @@ fn dequeue<T>(PriorityQueue<T> jobs) -> option<Job<T>> {
     }
     none()
 }
+
+// A fixed-size history can drop the oldest item without sliding a list.
+fn remember<T>(Deque<T> items, T value, int capacity) -> Deque<T> {
+    if capacity == 0 { return deque(list<T>()); }
+    let mut saved = items;
+    while size(saved) >= capacity {
+        let some(item) = pop_front(saved) else { break; };
+        saved = item.rest;
+    }
+    return push_back(saved, value);
+}
+
+// A rotation moves the front toward the back. Take the shorter route.
+fn rotate<T>(Deque<T> items, int steps) -> Deque<T> {
+    let count = size(items);
+    if count < 2 { return items; }
+    let distance = steps % count;
+    let mut out = items;
+    if distance <= count / 2 {
+        for _ in 0..distance {
+            let some(item) = pop_front(out) else { break; };
+            out = push_back(item.rest, item.value);
+        }
+    } else {
+        for _ in 0..(count - distance) {
+            let some(item) = pop_back(out) else { break; };
+            out = push_front(item.rest, item.value);
+        }
+    }
+    return out;
+}

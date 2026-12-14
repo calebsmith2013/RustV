@@ -44,6 +44,8 @@ def exercise(work, stage):
     env = dict(os.environ, RUSTV_STORAGE_DIR=str(work))
     for key in MEMORY:
         env.pop(key, None)
+    subprocess.run([stage, "build", ROOT / "tests/versioned_storage.rv", "-o", exe], check=True, timeout=180)
+    assert subprocess.check_output([exe], cwd=work, env=env, text=True, timeout=30).strip() == '{"level":2,"stars":3}'
     subprocess.run([stage, "build", ROOT / "tests/storage.rv", "-o", exe], check=True, timeout=180)
 
     def run(*args, fail=False, **extra):
@@ -114,4 +116,4 @@ if __name__ == "__main__":
         for i, stage in enumerate(STAGES):
             exercise(work / f"native {i}", stage)
         os.environ["RUSTV_STORAGE_DIR"] = str(work / "guide")
-        print(f"Checked {examples(work, 'storage', 2)} storage guide examples")
+        print(f"Checked {examples(work, 'storage', 3)} storage guide examples")

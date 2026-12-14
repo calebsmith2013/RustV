@@ -53,9 +53,9 @@ with tempfile.TemporaryDirectory() as directory:
     untrusted_certificate(work, app)
 
     examples = re.findall(r"^\x60{3}rustv\n(.*?)^\x60{3}$", (ROOT / "docs/api/net.md").read_text(), re.M | re.S)
-    for example, expected in zip(examples, ["Ready\n", "Hello\n", "Hello, Ari\n"], strict=True):
+    for example, expected in zip(examples, ["Ready\n", "Hello\n", "Hello, Ari\n", "Ready\nOK\n"], strict=True):
         source = work / "main.rv"
         source.write_text(example)
         subprocess.run([stages[-1], "build", source, "-o", app], check=True, timeout=150)
         assert subprocess.check_output([app], text=True, timeout=25) == expected
-print("DNS, TCP, UDP, WebSocket text and binary messages, concurrent close and three examples passed")
+print("DNS, TCP, UDP, WebSocket text and binary messages, concurrent close, framed messages and four examples passed")

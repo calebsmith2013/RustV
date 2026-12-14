@@ -83,3 +83,39 @@ Check which storage mode the program started with. A persistent session can stil
 - Native programs save under `rustv-saves` in the user's data directory. RustV uses `XDG_DATA_HOME` or `~/.local/share` on Linux, `~/Library/Application Support` on macOS and `LOCALAPPDATA` on Windows. Set `RUSTV_STORAGE_DIR` to an absolute path to choose a different parent.
 - A standalone [Lantern web game](../lantern-web.md) can store progress in the current browser for that page's origin and path. Successful frame updates publish changed values. Keep the same path to find existing saves. If a second window changes the data or the browser refuses a write, the player displays a warning. Moving the HTML elsewhere does not transfer any saved progress.
 - Playground runs, native frame captures, recordings and replays start with empty temporary storage. Their changes stay in memory. A browser that blocks access to local storage also uses temporary saves.
+
+## Upgrade a save
+
+Use a separate slot for each adventure. Load with the highest version your game understands. Decode older data before you write a new version. An optional field lets this game read saves made before it counted stars.
+
+```rustv playground
+use std storage;
+use std json;
+
+json struct Trip(int level, option<int> stars);
+
+fn main() -> result<unit> {
+    let game = "maple-demo";
+    storage.save_versioned(game, "trip", 1, "{\"level\":2}")?;
+    if let some(save) = storage.load_versioned(game, "trip", 2)? {
+        let old: Trip = json.decode(save.data)?;
+        let next = Trip(old.level, some(3));
+        storage.save_versioned(game, "trip", 2, json.encode_record(next)?)?;
+        print(f"Upgraded version {save.version} at level {old.level}");
+    }
+    storage.remove(game, "trip")?;
+    return ok(());
+}
+```
+
+```text
+Upgraded version 1 at level 2
+```
+
+### `storage.load_versioned`
+
+Read a [versioned save](../api-types.md#storagesave). A missing slot returns `ok(none())`. A malformed envelope or a version above `supported` returns an error. Inspect `version` before decoding `data` into a record. Reading alone never upgrades a slot.
+
+### `storage.save_versioned`
+
+Store one JSON value with its schema version. An invalid payload, a damaged envelope or an existing higher version leaves the slot unchanged. The 32 KiB limit includes the JSON wrapper. Desktop writers check the previous version while holding the namespace lock. Ordinary `storage.save` slots keep their original text format. Use a new key when migrating plain text to a versioned slot.

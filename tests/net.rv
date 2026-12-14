@@ -12,6 +12,39 @@ fn wait_for_stream(net.Connection connection) -> bool {
     return false;
 }
 
+fn check_frames() -> result<unit> {
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    let client = net.tcp_connect(listener.address, 5000)?;
+    let some(server) = net.tcp_accept(listener, 5000)? else { return err("accept frames"); };
+    net.listener_close(listener);
+    net.tcp_send_frame(client, b"", 5000)?;
+    net.tcp_send_frame(client, b"abc", 5000)?;
+    test.equal(net.tcp_receive_frame(server, 0, 5000)?, some(b""));
+    if let ok(_) = net.tcp_receive_frame(server, 2, 5000) { return err("message limit"); }
+    test.equal(net.tcp_receive_frame(server, 3, 5000)?, some(b"abc"));
+    // Repeated timeouts on an incomplete header, payload and fixed-size
+    // read must retain the prefix for the next call on the connection.
+    net.tcp_write(client, hex"0000", 5000)?;
+    test.equal(net.tcp_receive_frame(server, 16, 5)?, none());
+    net.tcp_write(client, hex"0004aabb", 5000)?;
+    test.equal(net.tcp_receive_frame(server, 16, 5)?, none());
+    net.tcp_write(client, hex"ccdd0102", 5000)?;
+    test.equal(net.tcp_receive_frame(server, 16, 5000)?, some(hex"aabbccdd"));
+    test.equal(net.tcp_read_exact(server, 3, 5)?, none());
+    net.tcp_write(client, hex"030405", 5000)?;
+    test.equal(net.tcp_read_exact(server, 3, 5000)?, some(hex"010203"));
+    test.equal(net.tcp_read_exact(server, 5, 5)?, none());
+    test.equal(net.tcp_read(server, 1, 5000)?, some(hex"04"));
+    net.tcp_finish(client, 5000)?;
+    if let ok(_) = net.tcp_read_exact(server, 2, 5000) { return err("partial EOF"); }
+    test.equal(net.tcp_read(server, 1, 5000)?, some(hex"05"));
+    if let ok(_) = net.tcp_receive_frame(server, 5, 5000) { return err("framed EOF"); }
+    if let ok(_) = net.tcp_read_exact(server, 16777217, 1000) { return err("read cap"); }
+    net.tcp_close(server);
+    net.tcp_close(client);
+    return ok(());
+}
+
 fn check_tcp() -> result<unit> {
     let listener = net.tcp_listen("127.0.0.1:0")?;
     test.expect(listener.port > 0, "automatic port");
@@ -114,6 +147,7 @@ fn main() -> result<unit> {
         print(reason);
         return ok(());
     }
+    check_frames()?;
     check_tcp()?;
     check_udp()?;
     check_websocket()?;

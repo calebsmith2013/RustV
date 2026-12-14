@@ -22,7 +22,11 @@ const mismatch = run(prefix + 'let n: Data = json.decode("{\\"scores\\":[1,true]
 assert.match(mismatch.stderr, /\$\.scores\[1\].*expected int/);
 const unclear = run(prefix + 'let n = json.decode("[]")?; return ok(()); }');
 assert.match(unclear.error, /give json.decode a type/);
-console.log("Playground typed JSON passed");
+const saves = fs.readFileSync(path.join(__dirname, "versioned_storage.rv"), "utf8");
+const saved = run(saves);
+assert.equal(saved.status, 0, saved.error || saved.stderr);
+assert.equal(saved.stdout, '{"level":2,"stars":3}\n');
+console.log("Playground typed JSON and versioned saves passed");
 if (process.argv[2]) {
     const compiler = path.resolve(process.argv[2], "rustv1");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typed json "));
@@ -37,6 +41,21 @@ if (process.argv[2]) {
         const wasm = compiledGame(fs.readFileSync(path.join(dir, "level.wasm")))({args: []});
         assert.equal(wasm.stdout, expected, wasm.error || wasm.stderr);
         assert.equal(wasm.frame.width, 64);
+        const progress = 'use lantern;\n' + saves.replace('let app =',
+            'let page = lantern.frame(32, 32)?; lantern.clear(page, 0x123456); let app =');
+        fs.writeFileSync(path.join(dir, "main.rv"), progress);
+        exec("web", "main.rv", "-o", "progress.wasm");
+        const restored = compiledGame(fs.readFileSync(path.join(dir, "progress.wasm")))({args: []});
+        assert.equal(restored.stdout, saved.stdout, restored.error || restored.stderr);
+        const tools = fs.readFileSync(path.join(__dirname, "sequence_tools.rv"), "utf8");
+        const check = tools.replace("use std test;", "use lantern;")
+            .replace("fn main()", "fn verify<T: eq>(T a, T b) { if a != b { print(\"mismatch\"); } }\nfn main()")
+            .replaceAll("test.equal(", "verify(")
+            .replace("let part =", "let page = lantern.frame(32, 32)?; lantern.clear(page, 0); let part =");
+        fs.writeFileSync(path.join(dir, "main.rv"), check);
+        exec("web", "main.rv", "-o", "text.wasm");
+        const lines = compiledGame(fs.readFileSync(path.join(dir, "text.wasm")))({args: []});
+        assert.equal(lines.stdout, "Sequences passed\n", lines.error || lines.stderr);
         console.log("Native and compiled WebAssembly typed JSON matched the playground");
     } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 }

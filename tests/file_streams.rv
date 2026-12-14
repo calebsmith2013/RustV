@@ -3,6 +3,11 @@ use std task;
 use std test;
 
 fn main() -> result<unit> {
+    test.equal(fs.read_text_bounded(path("notes"), 15)?, "seed\r\n🌱\n\nend");
+    test.equal(fs.read_text_bounded(path("empty"), 0)?, "");
+    if let ok(_) = fs.read_text_bounded(path("notes"), 14) { return err("UTF-8 byte count"); }
+    if let ok(_) = fs.read_text_bounded(path("invalid"), 32) { return err("invalid UTF-8"); }
+    if let ok(_) = fs.read_text_bounded(path("edits"), 32) { return err("read directory"); }
     let lines: task.Receiver<result<text>> = fs.lines(path("notes"), 4, 1)?;
     for expected in ["seed", "🌱", "", "end"] {
         let some(row) = task.receive(lines) else { return err("short file"); };

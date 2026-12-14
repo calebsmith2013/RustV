@@ -1,0 +1,30 @@
+use std json;
+use std storage;
+
+json struct Progress(int level, option<int> stars);
+
+fn main() -> result<unit> {
+    let app = "orchard-test";
+    let key = "progress";
+    storage.remove(app, key)?;
+    if let some(_) = storage.load_versioned(app, key, 1)? { return err("expected new slot"); }
+    storage.save_versioned(app, key, 1, "{\"level\":2}")?;
+    let old = storage.load_versioned(app, key, 2)?;
+    if let some(save) = old {
+        let state: Progress = json.decode(save.data)?;
+        if state.stars != none() || state.level != 2 || save.version != 1 { return err("bad v1"); }
+        storage.save_versioned(app, key, 2, json.encode_record(Progress(state.level, some(3)))?)?;
+    } else { return err("missing v1"); }
+    if let ok(_) = storage.load_versioned(app, key, 1) { return err("loaded newer save"); }
+    if let ok(_) = storage.save_versioned(app, key, 1, "{}") { return err("downgrade"); }
+    if let ok(_) = storage.save_versioned(app, key, 2, "{") { return err("malformed JSON"); }
+    if let some(save) = storage.load_versioned(app, key, 2)? {
+        if save.version != 2 { return err("wrong version"); }
+        print(save.data);
+    } else { return err("missing v2"); }
+    storage.save(app, key, "damaged")?;
+    if let ok(_) = storage.save_versioned(app, key, 3, "{}") { return err("overwrite"); }
+    if storage.load(app, key)? != some("damaged") { return err("changed"); }
+    storage.remove(app, key)?;
+    return ok(());
+}

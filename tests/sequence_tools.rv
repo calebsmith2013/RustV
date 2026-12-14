@@ -1,0 +1,26 @@
+use std seq;
+use std text;
+use std test;
+
+fn main() -> result<unit> {
+    let part = seq.partition([4, 3, 2, 0, 1, 2], |x| x > 1);
+    test.equal(part.matched, [4, 3, 2, 2]);
+    test.equal(part.rest, [0, 1]);
+    test.equal(seq.rposition(part.matched, |x| x == 2), some(3));
+    test.equal(seq.rposition(part.rest, |x| x == 2), none());
+    let pairs = seq.zip_longest([2, 3], ["a"], |a, b| a != none() && b != none());
+    test.equal(pairs, [true, false]);
+    test.equal(text.wrap("  a bb c\n\n猫雪森\n", 2)?, ["a", "bb", "c", "", "猫雪", "森", ""]);
+    test.equal(text.wrap("one two", 7)?, ["one two"]);
+    test.equal(text.wrap("a", 18446744073709551615)?, ["a"]);
+    if let ok(_) = text.wrap("x", 0) { return err("zero width"); }
+    test.equal(text.dedent("\ta\r\n\t b\r\n"), "a\r\n b\r\n");
+    test.equal(text.dedent(" a\n\tb"), " a\n\tb");
+    let lines = text.iter_trimmed_lines("  a \r\n \n b \n");
+    for line in lines { test.equal(line, "a"); break; }
+    let mut all = list<text>();
+    for line in lines { push(all, line); }
+    test.equal(all, ["a", "b"]);
+    print("Sequences passed");
+    return ok(());
+}

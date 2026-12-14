@@ -651,6 +651,13 @@ pub mod fs {
             read_limited(regular_reader(&path)?, maximum)
         }))
     }
+    /// Apply the byte limit to the open file before decoding UTF-8.
+    pub fn rv_read_text_bounded(path: PathBuf, maximum: u64) -> TaskFuture<Result<String, String>> {
+        Box::pin(worker(move || {
+            let data = read_limited_vec(regular_reader(&path)?, maximum)?;
+            String::from_utf8(data).map_err(|e| e.to_string())
+        }))
+    }
     pub fn rv_read_bounded(path: PathBuf, maximum: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
         Box::pin(worker(move || {
             read_limited(
@@ -660,6 +667,9 @@ pub mod fs {
         }))
     }
     pub(super) fn read_limited(file: impl std::io::Read, maximum: u64) -> Result<Arc<[u8]>, String> {
+        read_limited_vec(file, maximum).map(Arc::from)
+    }
+    fn read_limited_vec(file: impl std::io::Read, maximum: u64) -> Result<Vec<u8>, String> {
         use std::io::Read;
         let mut data = Vec::new();
         file.take(maximum.saturating_add(1))
@@ -668,7 +678,7 @@ pub mod fs {
         if data.len() as u64 > maximum {
             return Err("file exceeds size limit".into());
         }
-        Ok(Arc::from(data))
+        Ok(data)
     }
     pub async fn rv_relative_to(path: PathBuf, base: PathBuf) -> Option<PathBuf> {
         path.strip_prefix(base).ok().map(std::path::Path::to_owned)

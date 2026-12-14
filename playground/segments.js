@@ -67,11 +67,19 @@ function* lineParts(data, first = 1n, last = MAX_INT, keep = false) {
     }
 }
 
+function* trimmedLines(text) {
+    for (const line of lineParts(text)) {
+        const item = line.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+        if (item) yield item;
+    }
+}
+
 function* blocks(data, width, step, end) {
     for (let i = 0; i < end; i += step) yield data.slice(i, i + width);
 }
 
 function segmentBindings(vm, def) {
+    def("text.iter_trimmed_lines", "text", s => new SegmentView("text.TrimmedLines", trimmedLines, s));
     def("text.iter_lines", "text", s => new SegmentView("text.Lines", lineParts, s));
     def("text.iter_words", "text", s => new SegmentView("text.Words", wordParts, s));
     def("text.iter_split", "text text", (s, sep) => new SegmentView("text.Split", splitParts, s, sep));

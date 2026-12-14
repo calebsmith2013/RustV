@@ -20,6 +20,9 @@ pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
         "text.contains_any" => Ok(json!(
             strings::rv_contains_any(text(a)?, integers(b)?).await
         )),
+        "text.trim_start" => Ok(json!(strings::rv_trim_start(text(a)?).await)),
+        "text.dedent" => Ok(json!(strings::rv_dedent(text(a)?).await)),
+        "text.wrap" => items(strings::rv_wrap(text(a)?, number(b)?).await?),
         "text.debug_literal" => Ok(json!(strings::rv_debug_literal(text(a)?).await)),
         "text.identifier_words" => items(strings::rv_identifier_words(text(a)?).await),
         "text.portable_name" => Ok(json!(strings::rv_portable_name(text(a)?).await)),

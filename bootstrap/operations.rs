@@ -91,7 +91,7 @@ const SEQ: &[Group] = &[
         2,
         &[],
     ),
-    (&["fold", "try_fold", "zip_with", "scan"], 3, &[(2, 2)]),
+    (&["fold", "try_fold", "zip_with", "zip_longest", "scan"], 3, &[(2, 2)]),
     (&["merge_by"], 3, &[(2, 1)]),
     (
         &[
@@ -118,6 +118,8 @@ const SEQ: &[Group] = &[
             "find",
             "try_find",
             "position",
+            "rposition",
+            "partition",
             "partition_point",
             "any",
             "all",

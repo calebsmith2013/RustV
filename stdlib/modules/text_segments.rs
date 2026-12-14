@@ -151,3 +151,19 @@ pub async fn rv_split_delimiters(value: String, delimiters: String) -> RvList<St
     }
     RvList::new(parts)
 }
+
+/// A reusable view over nonblank lines. Only yielded strings are copied.
+#[derive(Clone)]
+pub struct TrimmedLines(Arc<String>);
+
+impl RvSequence for TrimmedLines {
+    type Item = String;
+
+    fn elements(&self) -> impl Iterator<Item = String> + '_ {
+        self.0.lines().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+    }
+}
+
+pub async fn rv_iter_trimmed_lines(source: String) -> TrimmedLines {
+    TrimmedLines(Arc::new(source))
+}

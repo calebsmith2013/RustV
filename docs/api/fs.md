@@ -514,3 +514,21 @@ Return the first matching byte offset, including matches across read boundaries.
 ### `fs.sha256_stamped`
 
 Stream a stamped regular file through SHA-256 on a blocking worker. The result is a lowercase hexadecimal digest. The file can be larger than the available memory.
+
+## Load a small UTF-8 file
+
+Read a configuration file with an explicit byte budget. This example expects `settings.txt` in the working directory.
+
+```rustv
+use std fs;
+
+fn main() -> result<unit> {
+    let settings = fs.read_text_bounded(path("settings.txt"), 4096)?;
+    print(settings);
+    return ok(());
+}
+```
+
+### `fs.read_text_bounded`
+
+Read a regular file up to `maximum` bytes and decode UTF-8. Invalid UTF-8, a larger file, a directory or a final symbolic link returns an error. The byte limit applies before decoding and includes line endings.

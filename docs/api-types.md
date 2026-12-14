@@ -84,6 +84,18 @@ A snapshot returned by `map_iter_keys`. It retains the map’s key and value typ
 
 The values of a map snapshot in key order. Iterate the result of `map_iter_values` directly or use `map_values` for an indexable list.
 
+### `storage.Save`
+
+A [versioned save](api/storage.md#upgrade-a-save). Use the version to select a decoder for the JSON text.
+
+`int version` · `text data`
+
+### `seq.Partition`
+
+Two lists from a [single pass](api/seq.md#split-a-team-and-pair-the-players) in input order.
+
+`list<T> matched` · `list<T> rest`
+
 ### `collections.Deque`
 
 A [double-ended queue](api/collections.md). The front half is stored in
@@ -179,6 +191,10 @@ The input interval for one output index, returned by [resample.window](api/resam
 An input index and its unnormalized contribution to an output sample. [resample.tap](api/resample.md#reuse-an-axis-across-channels) clamps the index to the nearest edge.
 
 `int index` · `f64 weight`
+
+### `text.TrimmedLines`
+
+A reusable [line view](api/text.md#lay-out-a-dialogue-box) that trims Unicode whitespace and skips blank lines as you iterate.
 
 ### `text.Lines`
 

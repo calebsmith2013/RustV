@@ -106,6 +106,32 @@ pub async fn rv_try_send<T>(sender: Sender<T>, value: T) -> Result<bool, String>
     }
 }
 
+/// Time covers queueing for capacity. A timeout drops the waiter without
+/// removing a value already in the queue or enqueuing this one later.
+pub async fn rv_send_timeout<T>(
+    sender: Sender<T>,
+    value: T,
+    milliseconds: u64,
+) -> Result<bool, String> {
+    if milliseconds == 0 {
+        return rv_try_send(sender, value).await;
+    }
+    match sender
+        .send_timeout(value, Duration::from_millis(milliseconds))
+        .await
+    {
+        Ok(()) => Ok(true),
+        Err(mpsc::error::SendTimeoutError::Timeout(_)) => Ok(false),
+        Err(mpsc::error::SendTimeoutError::Closed(_)) => Err("channel closed".into()),
+    }
+}
+
+pub async fn rv_wait_cancelled_timeout(token: Cancellation, milliseconds: u64) -> bool {
+    tokio::time::timeout(Duration::from_millis(milliseconds), token.wait())
+        .await
+        .is_ok()
+}
+
 pub async fn rv_send_until<T>(
     sender: Sender<T>,
     value: T,

@@ -294,3 +294,29 @@ Snapshot a slot’s `revision` and optional `value` together. A subsequent publi
 ### `task.slot_publish`
 
 Store the supplied value and increment the revision only if it equals `expected`. A stale revision returns false with the slot unchanged. A successful publication returns true.
+
+## Limit a wait
+
+Give a busy consumer time to catch up. A zero timeout checks immediately. This example allows five milliseconds for the second update.
+
+```rustv
+use std task;
+
+fn main() -> result<unit> {
+    let events: task.Channel<int> = task.channel_of(1)?;
+    let stop = task.cancellation();
+    task.send(events.sender, 1)?;
+    if !task.send_timeout(events.sender, 2, 5)? { print("Queue full"); }
+    task.cancel(stop);
+    if task.wait_cancelled_timeout(stop, 100) { print("Stopped"); }
+    return ok(());
+}
+```
+
+### `task.send_timeout`
+
+Wait up to the given number of milliseconds for capacity. Return `true` when queued or `false` on timeout. A timed-out item never appears later. A closed channel returns an error.
+
+### `task.wait_cancelled_timeout`
+
+Return `true` if the token was already cancelled or if cancellation arrives before the timeout in milliseconds. A timeout leaves the token unchanged.

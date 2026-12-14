@@ -179,6 +179,8 @@ crate, so this package requires a new kit.
 
 The playground parses a bundled library with its own prefix in `playground/worker.js`. Type annotations keep this prefix when a generic record crosses into an application. The same-named records in `tests/collections.rv` exercise the distinction.
 
+`collections.remember` and `rotate` also run in synchronous hosts. `seq.partition` and `zip_longest` take callbacks registered in `bootstrap/operations.rs` and `playground/seq.js`. Keep `text.iter_trimmed_lines` lazy and reusable in `text_segments.rs` and `playground/segments.js`. Test `tests/sequence_tools.rv` with `python3 tests/queue_values.py` and `tests/docs_worker.cjs`.
+
 ## Typed JSON
 
 Native and compiled web builds share [json.rs](../stdlib/modules/json.rs) and the map visitor. The web runtime also exports Serde for derives. In the playground, [json_input.rs](../playground/json_input.rs) keeps integer spellings and duplicate keys across the JavaScript bridge. The interpreter passes the expected type from annotated bindings, function returns, arguments and branches to [json.js](../playground/json.js). An untyped decode needs a concrete destination. Run `node tests/typed_json.cjs build/lantern-local` after rebuilding the manual and engine SDK. The plain command checks the playground alone.
@@ -188,6 +190,8 @@ Native and compiled web builds share [json.rs](../stdlib/modules/json.rs) and th
 `stdlib/modules/storage.rs` serializes named text values. On native systems a per-namespace lock covers reading, comparing a score and atomically publishing the result. Use an absolute `RUSTV_STORAGE_DIR` in tests. Frame captures, recordings, replays and the editor have temporary storage. A standalone page reads just its own snapshot and publishes changes after successful frames. The worker and compiled game share the same validator. Avoid silently replacing damaged data or a newer save from another tab.
 
 Run `python3 tests/storage.py` for the three native stages. `tests/game_storage.cjs` exercises the two workers. `tests/storage_player.cjs` checks both export modes in actual browsers as part of `python3 tests/web_target.py build/lantern-local --browser --compare-playground`.
+
+For versioned JSON, preserve raw numbers. Recheck the old slot under the namespace lock before replacing it. A higher version, bad envelope or invalid new JSON must leave the old slot intact. The version covers the schema chosen by the application. Ordinary text slots have no version. `tests/versioned_storage.rv` runs through `tests/storage.py` and `tests/typed_json.cjs`.
 
 On Windows, inheriting the directory's permissions alone can leave a file
 owned by the Administrators group. Use `with_attributes` at creation in
@@ -219,10 +223,12 @@ The native, compiled web and playground paths share `stdlib/modules/raster_filte
 
 `stdlib/modules/net.rs` owns native sockets. Each shared handle stores an optional endpoint in a Tokio watch channel so explicit close wakes outstanding waits. Writes on a byte stream close on failure or timeout, since partial writes cannot be rolled back. `net_websocket.rs` uses the locked tungstenite decoder with a 4 MiB message limit. TLS clients use the SDK's rustls provider and WebPKI roots. The plain server example is for loopback. Run `python3 tests/net.py` for local transport, WebSocket and guide coverage.
 
+The TCP read half owns a queue of incomplete bytes. Drain only when an exact read or a length-prefixed message is complete. A raw read consumes the queue first. `tests/net.rv` interrupts headers and payloads and retries the same stream.
+
 ## Files
 
-`stdlib/modules/file_stream.rs` uses the shared `io.Reader` and a bounded task queue. The producer waits for space outside the blocking worker. Bad input sends a final error before closing. `stdlib/modules/watch.rs` shares one notification queue between `watch_change` (coalesced) and `watch_next` (one event). If detail is lost the consumer gets a rescan request. Run `python3 tests/file_streams.py` and `python3 tests/streams.py`.
+`fs.read_text_bounded` decodes the owned buffer from a regular file after the same one-byte limit probe as `read_regular_bounded`. `stdlib/modules/file_stream.rs` uses the shared `io.Reader` and a bounded task queue. The producer waits for space outside the blocking worker. Bad input sends a final error before closing. `stdlib/modules/watch.rs` shares one notification queue between `watch_change` (coalesced) and `watch_next` (one event). If detail is lost the consumer gets a rescan request. Run `python3 tests/file_streams.py` and `python3 tests/streams.py`.
 
 ## Tasks
 
-`stdlib/modules/task_channels.rs` backs the text and typed RustV APIs with one bounded queue implementation. Unparameterized handles default to text for compatibility. Selection polls receives in one task and stops after the first message, since separate consumers could remove messages from losing queues. Closing first signals the task holding the receive lock so an idle reader can finish. Cancellation is sticky and cooperative. Run `python3 tests/task_channels.py` after `make compiler build/rustv2`.
+`stdlib/modules/task_channels.rs` backs the text and typed RustV APIs with one bounded queue implementation. Unparameterized handles default to text for compatibility. Selection polls receives in one task and stops after the first message, since separate consumers could remove messages from losing queues. Closing first signals the task holding the receive lock so an idle reader can finish. Cancellation is sticky and cooperative. `send_timeout` distinguishes a full queue from a closed one and never retries in the background. Run `python3 tests/task_channels.py` after `make compiler build/rustv2`.

@@ -691,3 +691,46 @@ Build an ordered map from each callback key to its matching items. Every list re
 ### `seq.count_by`
 
 Build an ordered map from callback keys to occurrence counts. This stores one count per key without retaining a list of matching items.
+
+## Split a team and pair the players
+
+Choose teams in one pass. Combine the lists all the way to their longer end, including players still waiting for a partner.
+
+```rustv playground
+use std seq;
+
+fn pair(option<int> a, option<int> b) -> text {
+    if let some(left) = a && let some(right) = b {
+        return f"{left} plays {right}";
+    }
+    return "Waiting for a partner";
+}
+
+fn main() {
+    let players = [2, 1, 4, 6, 3];
+    let teams = seq.partition(players, |n| n % 2 == 0);
+    for game in seq.zip_longest(teams.matched, teams.rest, pair) {
+        print(game);
+    }
+    if let some(i) = seq.rposition(players, |n| n > 4) { print(f"Last high seed at {i}"); }
+}
+```
+
+```text
+2 plays 1
+4 plays 3
+Waiting for a partner
+Last high seed at 3
+```
+
+### `seq.partition`
+
+Call the predicate once per item from left to right. The [partition](../api-types.md#seqpartition) keeps matching items in `matched` and all others in `rest`. Each list preserves the order of the input.
+
+### `seq.zip_longest`
+
+Pair items at the same position until both lists end. Each argument is an option. The shorter side supplies `none()` when it has run out. For a result limited to the shorter list, use `seq.zip_with`.
+
+### `seq.rposition`
+
+Visit items from right to left. Return the first matching item's original zero-based position and stop, or `none()` if no item matches.

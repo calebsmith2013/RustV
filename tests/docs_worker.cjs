@@ -10,6 +10,11 @@ assert.deepEqual(WebAssembly.Module.imports(binary), []);
 assert.equal(execute({binary: bytes, source: 'fn main() { print("ok"); }', args: [], stdin: ""}).stdout, "ok\n");
 
 const run = (source, args = [], stdin = "") => execute({binary, source, args, stdin});
+{
+    const source = fs.readFileSync(path.join(__dirname, "sequence_tools.rv"), "utf8");
+    const checked = createRunner()({source, binary, args: [], stdin: ""});
+    assert.equal(checked.stdout, "Sequences passed\n", checked.error || checked.stderr);
+}
 require("./game_storage.cjs")(options => {
     const session = createRunner();
     const source = fs.readFileSync(path.join(__dirname, "storage_game.rv"), "utf8");

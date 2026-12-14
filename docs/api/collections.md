@@ -165,3 +165,34 @@ Build a queue from a map whose integer keys are priorities and whose values are 
 ### `collections.Job`
 
 Combine a priority, a value and the remaining priority queue.
+
+## Keep a short history
+
+Keep the last three moves and turn the next player to the front of the queue. Both operations leave the original deque available for undo.
+
+```rustv playground
+use std collections as c;
+
+fn main() {
+    let mut moves = c.deque(list<text>());
+    for step in ["up", "left", "down", "right"] {
+        moves = c.remember(moves, step, 3);
+    }
+    print(text_join(c.values(moves), " "));
+    let players = c.rotate(c.deque(["Rio", "Sal", "Ari"]), 4);
+    if let some(name) = c.front(players) { print(f"{name} plays next"); }
+}
+```
+
+```text
+left down right
+Sal plays next
+```
+
+### `collections.remember`
+
+Append a value and keep at most `capacity` items, discarding older entries from the front. A zero capacity returns an empty deque. A smaller capacity also trims an existing history.
+
+### `collections.rotate`
+
+Move the front item to the back `steps` times, skipping full turns. An empty deque stays empty.

@@ -5,6 +5,10 @@
 ### Added
 
 - Load typed levels and records with [json.decode and json.from_value](docs/api/json.md#decode-a-known-shape) in the playground and compiled Lantern games. Keep 64-bit IDs, ordered maps, sets, nested records and missing optional fields when sharing data with desktop programs. Compressed file snapshots still need the full native SDK.
+- [Upgrade a versioned save](docs/api/storage.md#upgrade-a-save) with `storage.load_versioned` and `storage.save_versioned`. A damaged slot or newer version stops an older game from overwriting progress.
+- Use [bounded deques](docs/api/collections.md#keep-a-short-history), [stable partitions, reverse search and uneven zips](docs/api/seq.md#split-a-team-and-pair-the-players) to keep move histories and build teams. [Wrap dialogue, remove indentation and stream nonblank lines](docs/api/text.md#lay-out-a-dialogue-box) in native and browser programs.
+- [Send and receive complete TCP messages](docs/api/net.md#exchange-complete-messages) or request an exact byte count. A timed-out read leaves partial data available to the next reader. [Limit queue sends and cancellation waits](docs/api/task.md#limit-a-wait) with timeouts.
+- Read a [bounded UTF-8 file](docs/api/fs.md#load-a-small-utf-8-file) with `fs.read_text_bounded`.
 
 ## [0.0.3](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.3) — 2026-12-14
 

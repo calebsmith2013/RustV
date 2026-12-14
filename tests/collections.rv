@@ -6,6 +6,12 @@ struct Deque(text label);
 struct Boxed<T>(Deque local, T value);
 
 fn main() -> result<unit> {
+    let four = c.deque([1, 2, 3, 4]);
+    if c.values(c.rotate(four, 3)) != [4, 1, 2, 3] { return err("rotate backward"); }
+    if c.values(c.rotate(four, 5)) != [2, 3, 4, 1] { return err("rotate forward"); }
+    if c.values(c.remember(four, 9, 2)) != [4, 9] { return err("shrink"); }
+    if c.size(c.remember(four, 9, 0)) != 0 { return err("forget"); }
+    if c.values(four) != [1, 2, 3, 4] { return err("snapshot"); }
     let boxed = Boxed(Deque("mine"), 1);
     let nested: c.PriorityQueue<Boxed<int>> = c.enqueue(c.priority_queue(), 2, boxed);
     let some(first) = c.dequeue(nested) else {

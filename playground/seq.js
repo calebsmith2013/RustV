@@ -206,6 +206,12 @@ function sequenceBindings(vm, def) {
         return output;
     });
     def("seq.flat_map", "list fn1", flatMap);
+    def("seq.zip_longest", "list list fn2", (left, right, combine) => {
+        const output = [];
+        for (let i = 0; i < Math.max(left.length, right.length); i++)
+            output.push(combine(opt(left[i]), opt(right[i])));
+        return output;
+    });
     def("seq.zip_with", "list list fn2", (left, right, combine) => {
         const output = [];
         for (let i = 0; i < Math.min(left.length, right.length); i++) output.push(combine(left[i], right[i]));
@@ -275,6 +281,16 @@ function sequenceBindings(vm, def) {
     };
     def("seq.take_while", "list fn1", (items, test, at) => items.slice(0, prefixLength(items, test, at)));
     def("seq.drop_while", "list fn1", (items, test, at) => items.slice(prefixLength(items, test, at)));
+    def("seq.rposition", "list fn1", (items, test, at) => {
+        for (let i = items.length - 1; i >= 0; i--)
+            if (requireType(test(items[i]), "bool", at)) return some(BigInt(i));
+        return none;
+    });
+    def("seq.partition", "list fn1", (items, test, at) => {
+        const yes = [], no = [];
+        for (const item of items) (requireType(test(item), "bool", at) ? yes : no).push(item);
+        return new RecordValue("seq.Partition", [["matched", vm.track(yes, at)], ["rest", vm.track(no, at)]]);
+    });
     def("seq.position", "list fn1", (items, test, at) => {
         const index = items.findIndex(predicate(test, at));
         return index < 0 ? none : some(BigInt(index));

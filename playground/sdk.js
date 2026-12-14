@@ -169,6 +169,9 @@ function sdkBindings(vm, def) {
     };
     bind("storage.persistent", "");
     fallible("storage.load", "text text", optional());
+    fallible("storage.load_versioned", "text text int", optional(([version, data]) =>
+        new RecordValue("storage.Save", [["version", BigInt(version)], ["data", data]])));
+    fallible("storage.save_versioned", "text text int text", changed(identity));
     fallible("storage.keys", "text");
     fallible("storage.save", "text text text", changed(identity));
     fallible("storage.remove", "text text", changed(identity));
@@ -227,6 +230,8 @@ function sdkBindings(vm, def) {
     bind("text.alnum_count", "text", BigInt);
     bind("text.alphanumeric text.debug_literal text.identifier_words text.portable_name " +
         "text.strip_extension text.trim_end_slashes", "text");
+    bind("text.trim_start text.dedent", "text");
+    fallible("text.wrap", "text int");
     bind("text.clean_lines text.truncate_utf8", "text int");
     bind("text.split_delimiters text.trim_ascii_identifier", "text text");
     bind("text.contains_any", "text list<int>");

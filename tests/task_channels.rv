@@ -33,7 +33,13 @@ fn main() -> result<unit> {
     let entry = Message("Quinn", [6, 8]);
     test.expect(task.try_send(records.sender, entry)?, "first send");
     test.expect(!task.try_send(records.sender, entry)?, "bounded queue");
+    test.expect(!task.send_timeout(records.sender, entry, 0)?, "would block");
+    test.expect(!task.send_timeout(records.sender, entry, 5)?, "timed out");
+    test.equal(task.receive(records.receiver), some(entry));
+    test.equal(task.try_receive(records.receiver)?, none());
+    test.expect(task.send_timeout(records.sender, entry, 500)?, "queue ready");
     task.close(records.receiver);
+    if let ok(_) = task.send_timeout(records.sender, entry, 1) { return err("closed"); }
     task.close(records.receiver);
     if let ok(sent) = task.try_send(records.sender, entry) { return err("send after close"); }
     test.equal(task.try_receive(records.receiver)?, some(entry));
@@ -49,6 +55,7 @@ fn main() -> result<unit> {
     task.send(left.sender, 11)?;
     task.send(right.sender, 22)?;
     let stop = task.cancellation();
+    test.expect(!task.wait_cancelled_timeout(stop, 1), "cancellation timeout");
     test.expect(!task.is_cancelled(stop), "new token");
     let senders = task.group();
     let waiters = task.group();
@@ -57,6 +64,7 @@ fn main() -> result<unit> {
     task.submit(waiters, stop, wait_for_stop);
     test.equal(task.next_timeout(senders, 1)?, none());
     test.expect(task.cancel(stop), "first cancellation");
+    test.expect(task.wait_cancelled_timeout(stop, 0), "cancel already arrived");
     test.expect(!task.cancel(stop), "repeat cancellation");
     task.wait_cancelled(stop);
     test.equal(task.next(senders)?, some(ok(false)));

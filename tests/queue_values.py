@@ -5,7 +5,7 @@ from pathlib import Path
 import random
 import tempfile
 
-from module_examples import ROOT, examples, program, run
+from module_examples import ROOT, STAGES, examples, program, run
 
 
 def reference(work):
@@ -53,6 +53,8 @@ fn main() {
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     program(work, ROOT / "tests/collections.rv", "Em, Ari, Mai, Teo\n")
+    for stage in STAGES:
+        assert run(work, ROOT / "tests/sequence_tools.rv", stage) == "Sequences passed\n"
     source, expected = reference(work)
     assert run(work, source) == expected
     count = examples(work, "collections", 3)

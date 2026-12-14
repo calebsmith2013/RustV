@@ -681,6 +681,15 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         "take-saves" => Ok(json!(crate::storage::take_changes())),
         "storage.persistent" => Ok(json!(crate::storage::rv_persistent().await)),
         "storage.load" => Ok(json!(crate::storage::rv_load(text(a)?, text(b)?).await?)),
+        "storage.load_versioned" => Ok(json!(
+            crate::storage::rv_load_versioned(text(a)?, text(b)?, number(c)?)
+                .await?
+                .map(|save| (save.p_version.to_string(), save.p_data))
+        )),
+        "storage.save_versioned" => {
+            crate::storage::rv_save_versioned(text(a)?, text(b)?, number(c)?, text(&v[4])?).await?;
+            Ok(Value::Null)
+        }
         "storage.keys" => Ok(json!(crate::storage::rv_keys(text(a)?)
             .await?
             .elements()

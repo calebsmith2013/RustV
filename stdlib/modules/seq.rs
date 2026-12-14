@@ -657,3 +657,56 @@ pub async fn rv_count_by<T: Clone, K: Ord>(
     }
     counts.into()
 }
+
+#[derive(Clone)]
+pub struct Partition<T> {
+    pub p_matched: RvList<T>,
+    pub p_rest: RvList<T>,
+}
+
+/// Visit each item once. Keep both groups in their original order.
+pub async fn rv_partition<T: Clone>(
+    items: RvList<T>,
+    test: impl AsyncFn(T) -> bool,
+) -> Partition<T> {
+    let mut matched = Vec::new();
+    let mut rest = Vec::new();
+    for value in items.into_vec() {
+        if test(value.clone()).await {
+            matched.push(value);
+        } else {
+            rest.push(value);
+        }
+    }
+    Partition {
+        p_matched: RvList::from_vec(matched),
+        p_rest: RvList::from_vec(rest),
+    }
+}
+
+pub async fn rv_zip_longest<T: Clone, U: Clone, V>(
+    left: RvList<T>,
+    right: RvList<U>,
+    combine: impl AsyncFn(Option<T>, Option<U>) -> V,
+) -> RvList<V> {
+    let count = left.len().max(right.len());
+    let mut a = left.elements();
+    let mut b = right.elements();
+    let mut output = Vec::with_capacity(count);
+    for _ in 0..count {
+        output.push(combine(a.next(), b.next()).await);
+    }
+    RvList::from_vec(output)
+}
+
+pub async fn rv_rposition<T: Clone>(
+    items: RvList<T>,
+    test: impl AsyncFn(T) -> bool,
+) -> Option<u64> {
+    for (i, item) in items.as_slice().iter().enumerate().rev() {
+        if test(item.clone()).await {
+            return Some(i as u64);
+        }
+    }
+    None
+}
