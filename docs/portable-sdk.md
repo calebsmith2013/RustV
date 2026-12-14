@@ -100,6 +100,15 @@ usual compiler privileges.
   run build scripts or select new dependency features. Provide required
   generated files and build environment variables before invoking the
   compiler. `--sdk-only` is accepted for consistency.
+- Set `RUSTV_INCREMENTAL_DIR` to a writable local folder for repeated
+  edits. The Rust backend saves intermediate compiler work separately
+  for each target, host source path and test mode. A build reads the
+  current RustV module, runs the backend and links each selected output.
+  Use a private folder. During compilation the driver also writes the
+  translated module there and removes it when the compiler returns.
+  A busy filename causes that job to use its own temporary directory.
+  The first build can take longer, so measure the edits you make most often.
+  Remove the variable or set it to an empty value to disable this option.
 - `--cache-dir` is unavailable for this mode. A Rust host can pull in
   additional source files, assets and environment values that a RustV
   source cache cannot track. Existing outputs survive a failed link.

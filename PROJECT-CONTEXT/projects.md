@@ -13,6 +13,18 @@ Lantern host entry point and its engine dependencies.
 
 The driver reuses target selection, backend flags, link staging and alias
 checks. It rejects the source cache for arbitrary native inputs.
+For `RUSTV_INCREMENTAL_DIR`, `Config::link` in `bootstrap/rust_host.rs`
+gives rustc a separate directory by target, absolute source path and test
+mode. It limits the incremental build to eight codegen units per target.
+A different `RUSTV_MODULE` on every edit invalidates compiler work.
+Create the generated file exclusively at a stable absolute path inside
+the slot and remove it when rustc returns, including error paths. If the
+name is busy or left over, use the private job directory and leave the
+other file untouched. Without incremental mode, always use that private
+directory. The driver still runs rustc so it sees live host modules,
+embedded files and environment values. See `tests/portable_host.py` for
+these inputs, busy paths, link failures and target isolation.
+
 `sdk-crates` lists only unambiguous rlib names. An early pipe close
 ends the listing successfully. Other write errors still fail. Crate names do not
 guarantee available versions or features. Run
