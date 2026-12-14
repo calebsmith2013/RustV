@@ -236,6 +236,7 @@ check-docs: docs compiler
 	node tests/typed_json.cjs
 	node tests/tuples.cjs
 	node tests/loop_values.cjs
+	node tests/try_blocks.cjs
 	node tests/collection_literals.cjs
 	node tests/type_aliases.cjs
 	node tests/type_arguments.cjs

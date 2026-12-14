@@ -321,6 +321,7 @@ class Runtime {
                 this.tick(node.at);
                 if (++this.depth > 96) throw new Diagnostic(node.at, "call depth exceeds 96");
                 const inner = new Scope(scope);
+                inner.tryKind = undefined;
                 const trace = this.program.prefix ? null : this.trace;
                 trace?.stack.push("callback");
                 let value;
@@ -838,13 +839,29 @@ class Runtime {
                     }
                 }
             }
+            case "tryBlock": {
+                const inner = new Scope(scope);
+                inner.tryKind = node.wrapper;
+                const hint = expected?.name === node.wrapper ? expected.args[0] : undefined;
+                try {
+                    const output = this.block(node.body, inner, null, false, hint);
+                    return node.wrapper === "option" ? some(output) : ok(output);
+                } catch (signal) {
+                    if (signal instanceof Propagated) return signal.value;
+                    throw signal;
+                }
+            }
             case "try": {
                 const value = this.evaluate(scope, node.expr, false,
-                    expected && {name: "result", args: [expected]});
+                    expected && {name: scope.tryKind || "result", args: [expected]});
                 if (!["result", "option"].includes(kind(value))) throw new Diagnostic(at, "? expects an option or result");
-                // The enclosing function supplies its own success type.
-                if (value.tag === "err") throw new ReturnValue(err(value.items[0]));
-                if (value.tag === "none") throw new ReturnValue(this.emptyOption(at));
+                if (scope.tryKind && kind(value) !== scope.tryKind) {
+                    throw new Diagnostic(at, scope.tryKind === "option"
+                        ? "try option needs an option before ?, found a result"
+                        : "try result needs a result before ?, found an option");
+                }
+                if (value.tag === "err") throw new Propagated(err(value.items[0]));
+                if (value.tag === "none") throw new Propagated(this.emptyOption(at));
                 return value.items[0];
             }
             default: throw new Diagnostic(at, "unsupported expression");

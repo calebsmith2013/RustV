@@ -11,6 +11,10 @@
 - Ordinary source files share declarations but keep their imports local. Explicit namespaces begin with `module name;`. `bootstrap/modules.rs` binds file-local imports, checks visibility and preserves source offsets before callback discovery and constant folding. The browser interpreter receives these same tokens. Keep user-facing diagnostics and test case names readable. Exercise both paths with `python3 tests/local_modules.py build/rustv1` and `node tests/local_modules.cjs` after rebuilding the manual.
 - The compiler sorts inputs to keep module identities stable. `tools/rust-import/` also handles Cargo migration. Its existing `RustV.toml` workspace settings are described in [native projects](../docs/native-projects.md).
 
+## Local propagation
+
+The seed and `compiler/syntax.rv` recognize `try option` and `try result` as expression prefixes. `bootstrap/parser.rs` gives each block a local destination for `RvPropagate::branch` and uses explicit loop targets when necessary. This preserves the surrounding task, return and loop scopes. Reset both targets inside callbacks. In the worker, `Propagated` also exits an ordinary call but is the only signal a try block handles. Cover nested control flow, custom errors, synchronous hosts and typed JSON with `python3 tests/syntax.py` and `node tests/try_blocks.cjs`.
+
 ## Named arguments
 
 The signature scan in `compiler/types.rv` and `bootstrap/signatures.rs` collects parameter names and callback positions before parsing bodies. `bootstrap/named_arguments.rs` checks the positional prefix and maps each label to its slot. Preserve source evaluation order, early exits, callback inference and source spans when reordering. A label becomes `@argN` in the browser token stream. The evaluator uses the corresponding parameter type when evaluating each argument in source order. Only functions declared in the input sources expose parameter names. Run `python3 tests/named_arguments.py` and `node tests/named_arguments.cjs`, plus the LSP and completion tests.

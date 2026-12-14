@@ -312,6 +312,16 @@ impl Sources {
             title = "Input has private fields. Use the input supplied by lantern.run or lantern.sketch".into();
         } else if id == Some("E0308") && word == "(__key, __value)" {
             title = "a map comprehension needs a (key, value) pair".into();
+        } else if id == Some("E0308") && word == "exit"
+            && file.unit.rendered[span.generated.clone()].contains("break '__rv_try_")
+        {
+            title = if label.starts_with("expected `Result<") && label.contains("found `Option<") {
+                "try result needs a result before ?, found an option".into()
+            } else if label.starts_with("expected `Option<") && label.contains("found `Result<") {
+                "try option needs an option before ?, found a result".into()
+            } else {
+                pretty(label)
+            };
         } else if let Some(ty) = title.strip_prefix("the trait bound `")
             .and_then(|s| s.strip_suffix(": Ord` is not satisfied"))
         {

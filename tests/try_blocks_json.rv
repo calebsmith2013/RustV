@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+fn main() {
+    let number: result<int> = try result { json.decode("37")? };
+    let group: result<(int, bool)> = try result { json.decode("[12,true]")? };
+    let failure: result<int> = try result { json.decode("false")? };
+    if let ok(n) = number && let ok((count, valid)) = group && is_err(failure) {
+        print(f"{n} {count} {valid}");
+    }
+}

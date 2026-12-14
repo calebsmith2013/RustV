@@ -627,6 +627,8 @@ class Parser {
             }
         } else if (word === "loop" && this.peek() === "{") {
             node = {kind: "loop", at, body: this.block()};
+        } else if (word === "try" && ["option", "result"].includes(this.peek())) {
+            node = {kind: "tryBlock", at, wrapper: this.take(), body: this.block()};
         } else if (word === "match") {
             node = this.match(at);
         } else if (word === "(") {

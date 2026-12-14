@@ -111,7 +111,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         }
         for name in [
             "fn", "const", "let", "mut", "copy", "eq", "struct", "enum", "type", "use", "std", "local",
-            "module", "pub", "for", "while", "loop", "if", "else", "in", "match", "return", "continue",
+            "module", "pub", "for", "while", "loop", "try", "if", "else", "in", "match", "return", "continue",
             "break", "spawn", "true", "false",
         ] {
             completion(&mut list, name, 14, "RustV keyword", "");

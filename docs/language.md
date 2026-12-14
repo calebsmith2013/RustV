@@ -225,6 +225,41 @@ The `bonus` binding is local to the successful arm. A final expression
 ends just that block. A `return` or a failed `?` inside the arm leaves
 the enclosing function or callback.
 
+## Handle failure in a block
+
+Use `try option { ... }` or `try result { ... }` to keep a failed
+`?` local to a group of expressions. Each block produces an ordinary
+option or result. The enclosing function can return any type.
+
+```rustv
+fn main() {
+    let fields = ["11", "23"];
+    let numbers = try option {
+        (list_get(fields, 0)?, list_get(fields, 1)?)
+    };
+    if let some((a, b)) = numbers {
+        let total = try result { parse_int(a)? + parse_int(b)? };
+        if let ok(n) = total { print(int_text(n)); }
+    }
+}
+```
+
+| Block | Last expression evaluates to `value` | An operation fails at `?` |
+| --- | --- | --- |
+| `try option` | `some(value)` | `none()` |
+| `try result` | `ok(value)` | `err(error)` with the original error |
+
+Each `?` must use the block's kind. A result block propagates one
+consistent error type, including a user-defined one. Annotate the binding
+when the type needs context, as in `let n: result<int> = try result { 3 };`.
+An empty block or a final statement supplies `unit`.
+
+Only the nearest block receives the failure. Functions and callbacks
+handle their own `?`. An explicit `return` still exits the function or
+callback. `break` and `continue` still target the innermost loop. A
+failed operation skips the rest of the block and keeps earlier effects.
+The block does not catch runtime errors such as an out-of-bounds index.
+
 ## Name a constant
 
 Put `const` after the imports, outside any function. A constant gives a
@@ -961,7 +996,7 @@ let found = loop {
 
 Each pass gets fresh local bindings. `break` and `continue` apply to the
 innermost loop and cannot cross a callback boundary. `for` and `while`
-accept only a plain `break;`. A `return` or a failing `?` still exits
+accept only a plain `break;`. Outside a [try block](#handle-failure-in-a-block), a `return` or a failing `?` still exits
 the enclosing function or callback.
 
 ### Chain conditions with let

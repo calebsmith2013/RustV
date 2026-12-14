@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+
+fn checked(int n) -> result<int, int> {
+    if n == 0 { return err(42); }
+    ok(n + 2)
+}
+
+fn read(int n) -> result<int, int> {
+    try result {
+        let first = checked(n)?;
+        checked(first)? * 2
+    }
+}
+
+fn early(bool leave) -> int {
+    let part = try option {
+        if leave { return 19; }
+        list_get([7], 1)?
+    };
+    option_unwrap_or(part, 8)
+}
+
+fn main() -> result<unit> {
+    let try = true;
+    if !try { return err("contextual"); }
+    let mut calls = 0;
+    let parsed = try result {
+        calls += 1;
+        let first = parse_int("19")?;
+        let second = parse_int("xyz")?;
+        calls += 1;
+        first + second
+    };
+    if is_ok(parsed) || calls != 1 { return err("fall through"); }
+    let value = try result { parse_int("12")? + parse_int("3")? }?;
+    if value != 15 || early(true) != 19 || early(false) != 8 { return err("return"); }
+    if read(0) != err(42) || read(3) != ok(14) { return err("typed error"); }
+
+    let boxed: option<option<int>> = try option { try option { list_get([4], 2)? } };
+    if boxed != some(none()) { return err("nested options"); }
+    let rows = [for i in 0..4 { try option { list_get([1, 3], i)? * 2 } }];
+    if rows != [some(2), some(6), none(), none()] { return err("comprehension"); }
+    let nested = try result {
+        let first = try option { list_get(rows, 0)?? };
+        let total = seq.map(["2", "bad"], |raw| -> result<int> { ok(parse_int(raw)?) });
+        let other = try option {
+            let kept = seq.map(rows, |x| -> result<int> { ok(parse_int("9")?) });
+            list_get(kept, 0)?
+        };
+        if other != some(ok(9)) || is_ok(total[1]) { return err("callback"); }
+        option_unwrap_or(first, 0) + total[0]?
+    };
+    if nested != ok(4) { return err("nested result"); }
+
+    let mut sum = 0;
+    for i in 0..5 {
+        let part = try option {
+            if i == 0 { continue; }
+            if i == 4 { break; }
+            list_get(rows, i)??
+        };
+        sum += option_unwrap_or(part, 1);
+    }
+    let mut n = 0;
+    while n < 5 {
+        n += 1;
+        let item: option<int> = try option {
+            if n == 1 { continue; }
+            if n == 3 { break; }
+            n
+        };
+        sum += option_unwrap_or(item, 0);
+    }
+    let last = loop {
+        let count = try option {
+            let x = loop { break sum + 1; };
+            if x > 1 { break x; }
+            some(x)?
+        };
+        break option_unwrap_or(count, 0);
+    };
+    if sum != 10 || n != 3 || last != 11 { return err("loop exits"); }
+    let finished: result<unit> = try result { calls += 1; };
+    finished?;
+    print(f"{value} {sum} {last} {calls}");
+    ok(())
+}

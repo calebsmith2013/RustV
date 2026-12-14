@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from module_examples import program as check_program
+from module_examples import program as check_program, run
 
 ROOT = Path(__file__).resolve().parents[1]
 stages = [ROOT / "build" / f"rustv{i}" for i in range(3)]
@@ -74,6 +74,9 @@ errors = [
     ("fn main() { loop { continue ^1; } }", "expected ;, got 1"),
     ("use std seq; fn main() { loop { seq.map([1], |n| { ^break n; }); } }", "break outside a loop"),
     ("fn main() { while true { break ^} }", "expected ;, got }"),
+    ("fn main() { let v = ^try { 3 }; }", "choose try option { ... } or try result { ... }"),
+    ("fn main() { let v = try result ^3; }", "expected {, got 3"),
+    ("fn main() { let v = try option { ^break; }; }", "break outside a loop"),
     ("fn main() { let mut ^; }", "expected identifier"),
     ("fn main() { let mut ^some(x) = none() else { return; }; }", "let-else bindings are immutable"),
     ("fn main() { let text = \"🌿\"; let a = ^; }", "expected an expression before ;"),
@@ -98,7 +101,15 @@ with tempfile.TemporaryDirectory() as tmp:
 
     loops = ROOT / "tests" / "loop_values.rv"
     check_program(directory, loops, "found 5 at 2, 17 10\n")
+    attempts = ROOT / "tests" / "try_blocks.rv"
+    check_program(directory, attempts, "15 10 11 2\n")
     for stage in stages:
+        assert run(directory, ROOT / "tests/try_blocks_json.rv", stage) == "37 12 true\n"
+        text = subprocess.check_output([stage, "fmt", "--stdout", attempts], text=True)
+        assert "try option {" in text and "try result {" in text
+        source.write_text(text, encoding="utf-8")
+        assert subprocess.check_output([stage, "fmt", "--stdout", source], text=True) == text
+        subprocess.run([stage, "check", source], check=True)
         formatted = subprocess.check_output([stage, "fmt", "--stdout", loops], text=True)
         assert 'break ("found", item);' in formatted and 'break [10, 20];' in formatted
         source.write_text(formatted, encoding="utf-8")
@@ -108,6 +119,10 @@ with tempfile.TemporaryDirectory() as tmp:
             ("let n: int = loop { break false; };", "expected `int`, found `bool`"),
             ('let x = loop { if true { break 1; } break "bad"; };', "expected `int`, found `text`"),
             ("let n = loop { 42 };", "expected `unit`, found `int`"),
+            ("let v: result<int> = try result { some(3)? };", "try result needs a result before ?"),
+            ('let v: option<int> = try option { parse_int("3")? };', "try option needs an option before ?"),
+            ("let v = try option { 1? };", "`?` expects an option or result"),
+            ("let v = try option { let a = 3; a }; print(int_text(a));", "unknown value a"),
         ]:
             source.write_text("fn main() { " + body + " }", encoding="utf-8")
             result = subprocess.run([stage, "check", source], text=True, capture_output=True)

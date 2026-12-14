@@ -415,6 +415,7 @@ class Scope {
         this.parent = parent;
         this.returnType = parent?.returnType;
         this.breakType = parent?.breakType;
+        this.tryKind = parent?.tryKind;
         this.locals = new Map();
         this.types = generics?.length
             ? new Map(generics.map(({name, bound}, i) => [name, args?.[i] || typeVariable(bound)]))
@@ -468,6 +469,8 @@ class Scope {
 }
 
 class ReturnValue { constructor(value) { this.value = value; } }
+// Function boundaries catch both signals. A local try block catches only ?.
+class Propagated extends ReturnValue {}
 class BreakValue { constructor(value) { this.value = value; } }
 const BREAK = new BreakValue(null), CONTINUE = Symbol("continue");
 

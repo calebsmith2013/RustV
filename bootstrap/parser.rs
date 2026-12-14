@@ -76,6 +76,8 @@ enum LoopKind {
 struct Scope {
     bindings: HashMap<String, Binding>,
     loop_kind: LoopKind,
+    loop_target: Option<usize>,
+    try_target: Option<usize>,
 }
 
 impl Scope {
@@ -213,6 +215,7 @@ impl TypeParameters {
 pub(super) struct Tokens {
     all: std::sync::Arc<Vec<String>>,
     pos: usize,
+    try_blocks: bool,
     #[cfg(browser_frontend)]
     literals: Vec<usize>,
     #[cfg(browser_frontend)]
@@ -222,6 +225,8 @@ pub(super) struct Tokens {
 impl From<Vec<String>> for Tokens {
     fn from(words: Vec<String>) -> Self {
         Self {
+            try_blocks: words.windows(2).any(|pair| pair[0] == "try"
+                && matches!(pair[1].as_str(), "option" | "result")),
             all: std::sync::Arc::new(words),
             pos: 0,
             #[cfg(browser_frontend)]
@@ -330,6 +335,9 @@ fn integer_literal(token: &str, negative: bool) -> Result<String> {
 
 impl Parser {
     fn unknown_value(&self, scope: &Scope, name: &str) -> String {
+        if name == "try" && self.at("{") {
+            return "choose try option { ... } or try result { ... }".into();
+        }
         let names = scope.bindings.keys().chain(self.declarations.constants.keys());
         super::spelling::unknown("value", name, names.map(String::as_str))
     }
@@ -979,6 +987,8 @@ impl Parser {
         }
         let mut inner = scope.clone();
         inner.loop_kind = LoopKind::Outside;
+        inner.loop_target = None;
+        inner.try_target = None;
         if !writable {
             for binding in inner.bindings.values_mut() {
                 *binding = match *binding {
@@ -1550,6 +1560,7 @@ impl Parser {
             v_Number(token) => integer_literal(&token, false)?,
             v_Match => format!("({})", self.match_body(scope)?),
             v_Loop => format!("({})", self.loop_expression(scope)?),
+            v_TryBlock(kind) => self.try_block(scope, &kind)?,
             v_Conditional => format!("({})", self.conditional(scope, true)?.0),
             v_Name(token) => self.primary_name(token, scope, loop_source)?,
         };
@@ -1625,7 +1636,7 @@ impl Parser {
                 lhs = self.subscript(&lhs, scope)?;
             } else if self.at("?") {
                 self.take()?;
-                lhs = self.propagate(lhs);
+                lhs = self.propagate(scope, lhs);
             } else {
                 break;
             }
@@ -1799,13 +1810,40 @@ impl Parser {
         Ok(body)
     }
 
-    fn propagate(&self, value: String) -> String {
+    // A labelled block changes only the destination of ?. It adds no
+    // callback, future, task list or return boundary.
+    fn try_block(&mut self, scope: &Scope, kind: &str) -> Result<String> {
+        let mut inner = scope.clone();
+        let target = self.words.pos;
+        inner.try_target = Some(target);
+        let wrap = if kind == "option" { "Option::Some" } else { "Result::Ok" };
+        let mut code = format!("('__rv_try_{target}: {{ {wrap}(");
+        self.block(inner, &mut code)?;
+        code.push_str(") })");
+        Ok(code)
+    }
+
+    fn propagate(&self, scope: &Scope, value: String) -> String {
+        if let Some(target) = scope.try_target {
+            return format!("(match RvPropagate::branch({value}) {{ Ok(next) => next, Err(exit) => break '__rv_try_{target} exit }})");
+        }
         // A Cargo dependency can supply a foreign Try implementation or
         // error conversion. Keep the backend operator for those files.
         if !self.external.is_empty() {
             return format!("({value})?");
         }
         format!("(match RvPropagate::branch({value}) {{ Ok(next) => next, Err(exit) => return exit }})")
+    }
+
+    // Rust requires an explicit loop target when a break or continue
+    // crosses a labelled block. Label only units using local propagation.
+    fn enter_loop(&self, scope: &mut Scope, kind: LoopKind, code: &mut String) {
+        scope.loop_kind = kind;
+        if self.words.try_blocks {
+            let target = self.words.pos;
+            scope.loop_target = Some(target);
+            code.push_str(&format!("'__rv_loop_{target}: "));
+        }
     }
 
     fn for_loop(&mut self, scope: &Scope, code: &mut String, collect: Option<Collection>) -> Result<()> {
@@ -1816,7 +1854,7 @@ impl Parser {
         }
         let mut prefix = String::new();
         let mut inner = scope.clone();
-        inner.loop_kind = LoopKind::Iteration;
+        self.enter_loop(&mut inner, LoopKind::Iteration, code);
         let first = self.loop_pattern(&mut inner, filter, "loop_first", &mut prefix)?;
         let second = if self.at(",") {
             self.take()?;
@@ -1885,8 +1923,9 @@ impl Parser {
 
     fn loop_expression(&mut self, scope: &Scope) -> Result<String> {
         let mut body = scope.clone();
-        body.loop_kind = LoopKind::Value;
-        let mut code = String::from("loop ");
+        let mut code = String::new();
+        self.enter_loop(&mut body, LoopKind::Value, &mut code);
+        code.push_str("loop ");
         self.block(body, &mut code)?;
         Ok(code)
     }
@@ -1930,13 +1969,13 @@ impl Parser {
             }
             v_While => {
                 let (guard, success) = self.condition(scope)?;
+                let mut body = success.unwrap_or_else(|| scope.clone());
+                self.enter_loop(&mut body, LoopKind::Iteration, code);
                 if guard == "true" {
                     code.push_str("loop ");
                 } else {
                     code.push_str(&format!("while {guard} "));
                 }
-                let mut body = success.unwrap_or_else(|| scope.clone());
-                body.loop_kind = LoopKind::Iteration;
                 return self.block(body, code);
             }
             v_BreakValue => {
@@ -1944,11 +1983,17 @@ impl Parser {
                     return Err("only loop can break with a value".into());
                 }
                 let value = self.expression(scope, 0)?;
-                code.push_str(&format!("break {value};
-"));
+                code.push_str("break");
+                if let Some(target) = scope.loop_target {
+                    code.push_str(&format!(" '__rv_loop_{target}"));
+                }
+                code.push_str(&format!(" {value};\n"));
             }
             v_Exit(keyword) => {
                 code.push_str(&keyword);
+                if let Some(target) = scope.loop_target {
+                    code.push_str(&format!(" '__rv_loop_{target}"));
+                }
                 code.push_str(";\n");
                 return Ok(());
             }

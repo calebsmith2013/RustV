@@ -110,6 +110,7 @@ enum Primary {
     Conditional,
     Match,
     Loop,
+    TryBlock(text),
     List,
     Number(text),
     Negative(text),
@@ -181,6 +182,9 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
     if word == "true" || word == "false" { return ParsedPrimary(Primary::Code(word), next); }
     if word == "if" { return ParsedPrimary(Primary::Conditional, next); }
     if word == "loop" && after == "{" { return ParsedPrimary(Primary::Loop, next); }
+    if word == "try" && (after == "option" || after == "result") {
+        return ParsedPrimary(Primary::TryBlock(after), next + 1);
+    }
     if word == "match" { return ParsedPrimary(Primary::Match, next); }
     if word == "[" { return ParsedPrimary(Primary::List, next); }
     if word == "(" {
