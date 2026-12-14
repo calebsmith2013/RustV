@@ -301,11 +301,28 @@ function playground(id, shared, openTool) {
         position();
         $(".source-panel").scrollIntoView({block: "start"});
     }
+    const samples = projectFiles(lesson.starterTests || []);
+    function addSamples() {
+        const previous = snapshot();
+        const assets = [...previous.assets, ...samples];
+        // Validate the entire batch before modifying the draft. The download,
+        // editor and preview must never replace a reader's existing files.
+        try { validateFiles(assets); }
+        catch (error) { notify(error.message); return; }
+        attachments.load(assets);
+        renderSources();
+        projectTests.clear();
+        refreshTargets(true);
+        drafts.set(id, read());
+        undoReset = previous;
+        $("#reset span").textContent = "Undo";
+        notify("Sample tests added. Choose Run tests to check your game.");
+    }
     const projectTests = projectTestControls(selectSource, testName => {
         if (running?.testing) { stop("Tests stopped"); return; }
         stop();
         executeProgram(true, {type: "tests", testName, trace: testName !== undefined});
-    });
+    }, samples.length, addSamples);
     const refreshTargets = targetControls(read, selectSource, !!lesson.checks, projectTests.discover);
     const challenge = challengeControls(lesson, traceCase => {
         stop();

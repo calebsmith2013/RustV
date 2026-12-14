@@ -120,6 +120,20 @@ to check a native project.
 
 ## Run project tests
 
+To try a game, open [Pearlight](index.html#play/pearlight). In **Project tests**,
+choose **Add sample tests**. This adds two editable tabs and keeps your
+changes to `main.rv`. Choose **Run tests** to see both cases pass.
+
+Open `harvest_test.rv`, change `12` to `11` and run the tests again.
+Choose the failed assertion to see its source, or **Trace** to follow the
+calls to `quota`. Restore `12` before your next run. **Download** saves the
+game and tests in a project ZIP. The HTML game leaves test files out.
+
+Every [Lantern starter](index.html#gallery) offers the same samples you get
+with [`rustv new --lantern --with-tests`](lantern-web.md#test-movement-while-the-game-runs).
+Use **Undo** immediately after adding them to return to your draft. A
+conflicting filename leaves the whole draft unchanged.
+
 Open [Test a station sign](index.html#play/test-a-sign). **Run** prints
 `HELLO`. Choose **Run tests** below the editor. The byte count passes,
 but the sign is missing an exclamation mark.

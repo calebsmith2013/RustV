@@ -77,6 +77,10 @@ before you run it.
 
 Open the [Lantern gallery](index.html#gallery) in the manual to play each lesson in the editor. The site generates a preview from the lesson itself. A game’s `gallery` entry in `tutorials/lessons.json` sets its display order, title, topic, short introduction and frame number. If the lesson has an example recording, that recording drives the preview.
 
+In a game lesson, choose **Add sample tests** under [Project tests](playground.md#run-project-tests).
+These files come from the same templates as `rustv new --lantern --with-tests`.
+Choose **Run tests** to check your edits, or **Download** to keep the project.
+
 Run `make lantern-starters` to build the manual and export every game through
 the playground. This path needs the [documentation toolchain](#build-a-local-copy)
 and works without a Lantern SDK. Extract `build/RustV-Lantern-starters.zip`

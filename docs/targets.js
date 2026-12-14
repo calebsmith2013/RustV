@@ -81,7 +81,7 @@ const projectTargets = (() => {
         }
         lines.push(report.main ? "rustv check" : "rustv check --lib");
         if (tests || report.testCount) lines.push("rustv test");
-        if (report.playable) lines.push("rustv play");
+        if (report.playable) lines.push(report.testCount ? "rustv play --tests" : "rustv play");
         else if (report.main) lines.push("rustv run");
         return lines;
     }

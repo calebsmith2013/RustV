@@ -83,6 +83,19 @@ def starter_commands(lesson):
             f"rustv1 web --playground{tape} {folder} -o {folder}/game.html")
 
 
+def starter_tests(name):
+    """Use the seed's own samples. Building the manual needs no native SDK."""
+    with tempfile.TemporaryDirectory(prefix="rustv-guide-") as temporary:
+        project = Path(temporary) / "game"
+        subprocess.run([BUILD / "rustv0", "new", "--lantern", "--template", name,
+                        "--with-tests", project], stdout=subprocess.DEVNULL, check=True)
+        files = sorted(project.glob("*_test.rv"))
+        if not files:
+            raise ValueError(f"missing starter tests for {name}")
+        return [[base64.b64encode(part).decode("ascii")
+                 for part in (path.name.encode(), path.read_bytes())] for path in files]
+
+
 class Manual:
     def __init__(self):
         self.sources = {}
@@ -117,6 +130,7 @@ class Manual:
                 self.sources[lesson["replay"]] = lesson["exampleReplay"]
             if "gallery" in lesson:
                 lesson["starterCommands"] = starter_commands(lesson)
+                lesson["starterTests"] = starter_tests(lesson["id"])
             if len(lesson["source"].encode()) > 32768:
                 raise ValueError("lesson exceeds playground limit")
         ids = [entry["id"] for entry in self.lessons]

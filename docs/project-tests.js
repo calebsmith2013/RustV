@@ -11,22 +11,24 @@ function projectTestPanel() {
 
 // The source scan controls visibility. The worker alone determines the
 // cases, their locations and their outcomes. A trace reruns just one case.
-function projectTestControls(select, execute) {
+function projectTestControls(select, execute, sampleCount, addSamples) {
     const panel = $("#project-tests"), run = $("#run-tests"), list = $("#test-results");
     const summary = $("#test-summary");
     let cases = [], count = 0, running = false;
-    run.onclick = () => execute();
+    run.onclick = () => running || count ? execute() : addSamples();
     function describe() {
         const passed = cases.filter(test => test.pass).length;
+        panel.hidden = !count && !sampleCount;
+        run.textContent = running ? "Stop tests" : count ? "Run tests" : "Add sample tests";
         summary.textContent = running ? "Running…" : cases.length ?
-            passed + " passed, " + (cases.length - passed) + " failed" :
-            count + (count === 1 ? " test" : " tests");
+            passed + " passed, " + (cases.length - passed) + " failed" : count ?
+            count + (count === 1 ? " test" : " tests") :
+            sampleCount + (sampleCount === 1 ? " sample" : " samples");
         summary.className = running || !cases.length ? "" : passed === cases.length ? "passed" : "failed";
     }
     function discover(amount) {
         if (amount === count) return;
         count = amount;
-        panel.hidden = !count;
         describe();
     }
     function clear() {
@@ -36,7 +38,6 @@ function projectTestControls(select, execute) {
     }
     function busy(value) {
         running = value;
-        run.textContent = running ? "Stop tests" : "Run tests";
         list.inert = running;
         describe();
     }

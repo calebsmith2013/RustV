@@ -32,12 +32,14 @@ def exercise(sdk, stage, work, primary, other, native):
     def exe(target):
         return output / target / ("demo.exe" if "-windows-" in target else "demo")
 
-    def build(expected, *, optimize=False, failure=None, **extra):
+    def build(expected, *, optimize=False, incremental=False, failure=None, **extra):
         args = [driver, "build", "--sdk-root", packs, "--cache-dir", cache,
                 "--all-targets", "--out-dir", output, "--jobs", "1" if failure else "2",
                 source, label, "-o", "demo"]
         if optimize:
             args.insert(2, "-O")
+        if incremental:
+            args.insert(2, "--incremental")
         run = subprocess.run(args, cwd=work, env={**env, **extra}, capture_output=True,
                              timeout=180, text=True)
         if failure is None:
@@ -82,6 +84,12 @@ def exercise(sdk, stage, work, primary, other, native):
     build(set())
     check_result("dog\n")
     build(targets)
+    build(set(), incremental=True)
+    build(targets, incremental=True)
+    asset.write_text("owl", encoding="utf-8")
+    os.utime(asset, ns=(stamp, stamp))
+    build(set(), incremental=True)
+    check_result("owl\n")
     label.write_text('fn label() -> text { return "one"; }\n', encoding="utf-8")
     build(set())
 
@@ -130,6 +138,48 @@ def exercise(sdk, stage, work, primary, other, native):
             build(targets)
     build(set(), RUSTV_FORCE_REBUILD="1")
     build(set(), RUSTV_INCREMENTAL_DIR=str(work / "incremental"))
+    build(targets)
+
+    # Intermediate compilation and exact executable restores can coexist.
+    # The opt-in has its own key, even if a plain build just populated it.
+    build(set(), incremental=True)
+    build(targets, incremental=True)
+    root = cache / "rustv-incremental"
+    slots = {}
+    for target in targets:
+        slot, = (root / target / "rustv-app").iterdir()
+        assert any(slot.iterdir())
+        slots[target] = slot
+    assert not list(root.rglob("*.rs"))
+    label.write_text('fn label() -> text { return "three"; }\n', encoding="utf-8")
+    build(set(), incremental=True)
+    check_result("three\n")
+    previous = snapshot()
+    for target in targets:
+        assert list((root / target / "rustv-app").iterdir()) == [slots[target]]
+        exe(target).unlink()
+    build(targets, incremental=True)
+    assert snapshot() == previous
+
+    # Keep locations on the original RustV file after staging the translation.
+    label.write_text("fn label() -> text {\n    return 42;\n}\n", encoding="utf-8")
+    build(set(), incremental=True, failure="label.rv:2:12:")
+    assert snapshot() == previous
+    assert not list(root.rglob("*.rs"))
+
+    # Concurrent jobs and interrupted builds can own this path. Never
+    # compile, overwrite or remove that file, even after a failed link.
+    busy = slots[primary] / "rustv-module.rs"
+    busy.write_bytes(b'compile_error!("busy");\n')
+    label.write_text('fn label() -> text { return "two"; }\n', encoding="utf-8")
+    build(set(), incremental=True)
+    check_result("two\n")
+    assert busy.read_bytes() == b'compile_error!("busy");\n'
+    busy.unlink()
+    build(set(), incremental=True, RUSTV_FORCE_REBUILD="1")
+    build(targets, incremental=True)
+    build(set(), incremental=True, failure="or RUSTV_INCREMENTAL_DIR", RUSTV_INCREMENTAL_DIR=str(root))
+    build(set())
     build(targets)
 
     # A restored first target cannot leak through a failed second link.

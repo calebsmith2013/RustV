@@ -30,7 +30,7 @@
 
 - Run `rustv test` and `rustv watch test` on Lantern games with a core SDK. [Test movement and scoring](docs/lantern-web.md#check-the-harvest-in-pearlight) without a display. A case that needs the native engine identifies the call and fails without interrupting other cases.
 - [Play and inspect a Lantern game](docs/lantern-web.md#preview-a-game-while-you-edit) with `rustv play`. Sample colors, inspect frame timing and reload game assets on save. With [`--tests`](docs/lantern-web.md#test-movement-while-the-game-runs), download a movement test and [check Pearlight's harvest](docs/lantern-web.md#check-the-harvest-in-pearlight) without restarting the game. Run `rustv package` to share one offline HTML file.
-- Add `--with-tests` to `rustv new --lantern` for ready-to-run RustV tests in all 25 starters. Try a wing sheet, a bell octave, a postcard round trip or the growth rules in Tiny Terrarium.
+- Add `--with-tests` to `rustv new --lantern` or choose [Add sample tests](docs/playground.md#run-project-tests) in the offline playground. All 25 starters include RustV tests. Try a wing sheet, a bell octave, a postcard round trip or the growth rules in Tiny Terrarium.
 - [Play Pearlight](docs/lantern-sketch.md#bring-the-harvest-home), a three-grove Lantern game with keyboard, touch and controller input. Create a local copy with tests and a perfect run using `rustv new --lantern --template pearlight --with-demo --with-tests orchard`.
 - [Dig for treasure in Pocket Cove](docs/api/lantern.md#paint-a-tile-map). Turn rows of sprite IDs into a Lantern map with `tile_map`. Use the same map for drawing, pointer input and paths across the board.
 - [Switch scenes during a fade](docs/api/lantern.md#switch-scenes-during-a-fade) and [slide or bounce through a frame](docs/api/lantern.md#slide-or-bounce-through-a-frame) with Lantern. Movement reports floor support, contact normals and unused time after eight impacts.
@@ -53,7 +53,7 @@
 
 #### Portable SDK and packages
 
-- [Read Windows performance counters](docs/api/windows_metrics.md) with the precompiled `windows_metrics` package. Sample local CPU, memory and disk counters together and keep partial readings when an individual counter is unavailable.
+- For repeated edits, use [`--cache-dir DIR --incremental`](docs/portable-sdk.md#reuse-unchanged-target-links) with the portable compiler. It restores unchanged executables and keeps per-target compiler work for changed RustV programs. The first build uses extra disk space.
 - [Build several programs](docs/portable-sdk.md#build-several-programs) with one portable compiler invocation. A TOML manifest can mix RustV applications and Rust hosts, share sources and name precompiled libraries. Repeat `--program NAME` to build a subset without requiring other programs' SDK packages. A failed build preserves the previous set of executables.
 - Link a Rust crate root and synchronous RustV modules with [`build --rust-host`](docs/portable-sdk.md#compile-a-rust-host). Use `sdk-crates` to inspect the portable kit and repeat `--sdk-crate NAME` to select its installed libraries. The listing supports consumers that close their pipe early. Set `RUSTV_INCREMENTAL_DIR` to reuse intermediate compiler work across edits, separated by target, host source and test mode.
 - [Share a Rust ordered map with a synchronous module](docs/embedded.md#share-an-ordered-map-with-rust). Use `RvMap::as_map` to borrow the index and `into_map` to recover a uniquely owned tree without copying its entries.
@@ -66,6 +66,7 @@
 - [Read processor details](docs/api/host_metrics.md#describe-the-processor) with `host_metrics.topology()`. Display the model, physical cores and online logical processors independently of the worker count available to a program.
 - [Find local volume roots](docs/api/volume_metrics.md) on Linux, macOS and Windows with `volume_metrics.local()`. Use the precompiled SDK package to see which roots to check, then request capacity with a timeout for each path.
 - [Read Linux pressure and group limits](docs/api/pressure_metrics.md) using the precompiled `pressure_metrics` package. Choose the current process's cgroup v2 or request individual system pressure files. Other platforms return absent readings.
+- [Read Windows performance counters](docs/api/windows_metrics.md) with the precompiled `windows_metrics` package. Sample local CPU, memory and disk counters together and keep partial readings when an individual counter is unavailable.
 
 #### Contributing
 

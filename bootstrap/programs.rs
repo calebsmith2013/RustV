@@ -19,7 +19,7 @@ use std::{
 };
 
 pub(super) const USAGE: &str =
-    "rustv1 build --programs FILE.toml [--program NAME ...] --out-dir DIR [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--cache-dir DIR] [--jobs N] [-O]";
+    "rustv1 build --programs FILE.toml [--program NAME ...] --out-dir DIR [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--cache-dir DIR [--incremental]] [--jobs N] [-O]";
 
 #[derive(Default)]
 struct Program {
