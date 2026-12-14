@@ -68,6 +68,7 @@
 - [Read Linux pressure and group limits](docs/api/pressure_metrics.md) using the precompiled `pressure_metrics` package. Choose the current process's cgroup v2 or request individual system pressure files. Other platforms return absent readings.
 - [Read Windows performance counters](docs/api/windows_metrics.md) with the precompiled `windows_metrics` package. Sample local CPU, memory and disk counters together and keep partial readings when an individual counter is unavailable.
 - [Read Linux clock synchronization](docs/api/clock_metrics.md) with the precompiled `clock_metrics` package. Keep reported clock faults separate from unavailable observations.
+- [Add Linux pressure and clock readings offline](docs/portable-sdk.md#extend-an-installed-sdk-offline) to a compatible portable kit, including 0.0.2. The extension builds just the selected bindings with the kit's existing libraries.
 
 #### Contributing
 

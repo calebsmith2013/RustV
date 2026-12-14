@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise a package-only upgrade of an existing kit without Cargo."""
 
+import argparse
 import hashlib
 import os
 from pathlib import Path
@@ -17,7 +18,9 @@ def digest(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def exercise(source, work):
+def exercise(source, work, bindings):
+    binding = bindings[0]
+    dependency = {"gzip": "flate2", "clock_metrics": "libc", "pressure_metrics": "libc"}[binding]
     tool = ROOT / "tools/extend_portable_sdk.py"
     output = work / "extended kit"
     original = {p: digest(p) for p in source.rglob("sdk.version")}
@@ -29,42 +32,47 @@ def exercise(source, work):
     if (source / "toolchain").is_dir():
         setup["PATH"] = ""
 
-    def run(package, destination, error=None, sdk=source):
-        command = [sys.executable, tool, "--sdk", sdk, "--package", package, "--output", destination]
+    def run(package, destination, error=None, sdk=source, extra=()):
+        command = [sys.executable, tool, "--sdk", sdk, "--output", destination]
+        for name in (package, *extra):
+            command.extend(["--package", name])
         result = subprocess.run(command, cwd=work, env=setup, text=True, capture_output=True, timeout=240)
         if error:
             assert result.returncode != 0 and error in result.stderr, result.stderr
         else:
             assert result.returncode == 0, result.stderr
 
-    run("gzip", source, "new output")
-    run("gzip", source / "nested", "new output")
-    run("../gzip", output, "invalid package")
+    run(binding, source, "new output")
+    run(binding, source / "nested", "new output")
+    run("../" + binding, output, "invalid package")
     run("sqlite", output, "normal SDK build")
     assert not output.exists()
-    run("gzip", output)
+    run(binding, output, extra=bindings[1:])
     assert not (work / "no-cargo").exists()
     for file, checksum in original.items():
         assert digest(file) == checksum
         manifest = output / file.relative_to(source)
         lines = manifest.read_text(encoding="utf-8").splitlines()
-        rlib = "packages/libgzip.rlib"
-        assert lines[:-1] == file.read_text(encoding="utf-8").splitlines()
-        assert lines[-1] == f"{digest(manifest.parent / rlib)}  {rlib}"
-        assert not (file.parent / rlib).exists()
         target = next(s.split()[1] for s in lines if s.startswith("target: "))
         host = next(s.split()[1] for s in lines if s.startswith("host: "))
-        for driver in ("rustv0", "rustv1"):
-            program = work / ("roundtrip.exe" if "-windows-" in target else "roundtrip")
-            subprocess.run([output / (driver + SUFFIX), "build", "--sdk-only", "--target", target,
-                            ROOT / "tests/gzip.rv", "-o", program], cwd=work, env=env,
-                           timeout=180, check=True)
-            check_target(program, target)
-            if host == target:
-                subprocess.run([program], cwd=work, check=True, timeout=20)
+        expected = file.read_text(encoding="utf-8").splitlines()
+        for name in bindings:
+            rlib = f"packages/lib{name}.rlib"
+            expected.append(f"{digest(manifest.parent / rlib)}  {rlib}")
+            assert not (file.parent / rlib).exists()
+        assert lines == expected
+        for name in bindings:
+            for driver in ("rustv0", "rustv1"):
+                program = work / ("roundtrip.exe" if "-windows-" in target else "roundtrip")
+                subprocess.run([output / (driver + SUFFIX), "build", "--sdk-only", "--target", target,
+                                ROOT / f"tests/{name}.rv", "-o", program], cwd=work, env=env,
+                               timeout=180, check=True)
+                check_target(program, target)
+                if host == target:
+                    subprocess.run([program], cwd=work, check=True, timeout=20)
     # Simulate a damaged SDK on a private copy. No partial output is published.
     reject = work / "incomplete"
-    run("gzip", reject, "already installed", sdk=output)
+    run(binding, reject, "already installed", sdk=output, extra=bindings[1:])
     assert not reject.exists()
     damaged = work / "incompatible"
     damaged.mkdir()
@@ -73,25 +81,32 @@ def exercise(source, work):
     (damaged / "sdk.version").write_text("portable\ntarget: unknown\n", encoding="utf-8")
     # Select the real host backend without copying another toolchain.
     setup["PATH"] = str(source / "toolchain/rust/bin") + os.pathsep + env.get("PATH", "")
-    run("gzip", reject, "incompatible", sdk=damaged)
+    run(binding, reject, "incompatible", sdk=damaged)
     identity = subprocess.check_output(["rustc", "-vV"], env=setup, text=True)
     (damaged / "sdk.version").write_text(identity + "target: fixture\nportable\n", encoding="utf-8")
     (damaged / "VERSION").write_text("0.0.0-unsupported\n", encoding="utf-8")
-    run("gzip", reject, "does not support SDK version", sdk=damaged)
+    run(binding, reject, "does not support SDK version", sdk=damaged)
     (damaged / "VERSION").write_text("0.0.2\n", encoding="utf-8")
-    run("gzip", reject, "exactly one precompiled flate2", sdk=damaged)
+    run(binding, reject, f"exactly one precompiled {dependency}", sdk=damaged)
     deps = damaged / "stdlib-deps"
     deps.mkdir()
-    for suffix in ("one", "two"):
-        (deps / f"libflate2-{suffix}.rlib").touch()
-    run("gzip", reject, "exactly one precompiled flate2", sdk=damaged)
+    (deps / f"lib{dependency}-one.rlib").touch()
+    if binding == "pressure_metrics":
+        run(binding, reject, "exactly one precompiled rustv_std", sdk=damaged)
+    (deps / f"lib{dependency}-two.rlib").touch()
+    run(binding, reject, f"exactly one precompiled {dependency}", sdk=damaged)
     assert not reject.exists()
     assert not list(work.glob(".extended-*"))
-    print(f"extended {len(original)} target packs with both compilers")
+    print(f"extended {len(original)} target packs with {bindings} and checked both compilers")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("usage: python3 tests/extend_portable_sdk.py SDK_WITHOUT_GZIP")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("sdk", type=Path, help="portable kit without the selected packages")
+    parser.add_argument("--package", action="append", choices=("gzip", "clock_metrics", "pressure_metrics"),
+                        help="repeat to install several packages together (default: gzip)")
+    args = parser.parse_args()
+    if args.package and len(set(args.package)) != len(args.package):
+        parser.error("select each package once")
     with tempfile.TemporaryDirectory(prefix="RustV extend ") as directory:
-        exercise(Path(sys.argv[1]).resolve(), Path(directory))
+        exercise(args.sdk.resolve(), Path(directory), args.package or ["gzip"])

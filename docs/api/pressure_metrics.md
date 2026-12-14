@@ -3,6 +3,8 @@
 Use `use sdk pressure_metrics;` to read Linux resource accounting from
 a desktop or server program. Include `--package pressure_metrics` or the
 release packages when preparing a [portable kit](../portable-sdk.md).
+If the matching `rustv_std` and libc are already installed, you can
+[extend the kit offline](../portable-sdk.md#extend-an-installed-sdk-offline).
 The calls use the SDK worker pool. They take no process IDs or paths.
 
 ## Choose a measurement scope

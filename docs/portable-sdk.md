@@ -328,6 +328,18 @@ python3 tools/extend_portable_sdk.py --sdk build/host --package sqlite_store --p
 
 Use a normal SDK build if your kit lacks the reader's compiled dependencies.
 
+To add [Linux clock status](api/clock_metrics.md) and [resource pressure](api/pressure_metrics.md)
+to a 0.0.2 or current kit with a single precompiled libc and the matching
+`rustv_std` in each pack, select either binding or both. Choose only
+packages the kit lacks. Extending the kit keeps its linker requirements.
+On 0.0.2, keep the host C linker on PATH when building the programs.
+
+```sh
+python3 tools/extend_portable_sdk.py --sdk build/host --package clock_metrics --package pressure_metrics --output build/metrics-kit
+build/metrics-kit/rustv1 build --sdk-only tests/clock_metrics.rv -o build/clock-sample
+build/metrics-kit/rustv1 build --sdk-only tests/pressure_metrics.rv -o build/pressure-sample
+```
+
 The extension tool copies the trusted SDK, compiles only the new binding
 as an rlib for each installed target and records each digest in
 `sdk.version`. It uses the kit's embedded compiler if present, otherwise
