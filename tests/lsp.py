@@ -204,6 +204,13 @@ fn bonus() -> int { return 2; }
         found = ask("textDocument/definition", inside)
         assert found["range"]["start"] == position(sample, "Pair<T>"), found
         assert "type Pair<T> = (T, T)" in str(ask("textDocument/hover", inside))
+        sample = """fn combine<A, B>(A first, B second) -> (A, B) { (first, second) }
+fn main() { let value = combine(combine::<(int, int), bool>((2, 3), true), 4); }"""
+        edit(13, sample)
+        assert diagnostics(13) == []
+        for argument in ["true", "4);"]:
+            sig = ask("textDocument/signatureHelp", dict(textDocument=doc, position=position(sample, argument)))
+            assert sig["activeParameter"] == 1 and "combine" in sig["signatures"][0]["label"], sig
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

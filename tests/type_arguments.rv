@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+type Row<T> = (text, T);
+struct Boxed<T>(T item);
+enum Status<T> { Waiting, Ready(T), Done { T value } }
+
+fn combine<A, B>(A a, B b) -> (A, B) { (a, b) }
+fn apply<A, B>(A item, fn(A) -> B action) -> B { action(item) }
+fn empty<T>() -> list<T> { list<T>() }
+fn defaulted<T>(option<T> item, T fallback) -> T { option_unwrap_or(item, fallback) }
+fn init<T>() -> Status<T> { Status::<T>::Waiting }
+
+fn main() -> result<unit> {
+    let mut rows = empty::<Row<int>>();
+    push(rows, combine::<_, int>("x", 11));
+    let (key, n) = rows[0];
+    let copied = apply::<int, _>(n, |v| v + 1);
+    let cell = Boxed::<list<(text, int)>>(rows);
+    let next = Boxed::<int>::{item: copied};
+    let awaiting = init::<text>();
+    let status = Status::<int>::Ready(next.item);
+    let answer = Status::<int>::Done::{value: n};
+    let Status::Ready(value) = status else { return err("wrong status"); };
+    let Status::Done::{value: answer_n} = answer else { return err("wrong answer"); };
+    let Status::Waiting = awaiting else { return err("expected no value"); };
+    let mut name = none::<text>();
+    name = some::<text>(key);
+    let absent = none::<int>();
+    let r = ok::<int>(value);
+    let success = r?;
+    let problem = err::<bool, int>(answer_n);
+    let err(code) = problem else { return err("wrong result"); };
+    print(f"{defaulted::<text>(name, key)} {cell.item[0].1} {defaulted::<int>(absent, success)} {code}");
+    let mut c = 0;
+    for i in 0..3 { c += i; }
+    if c < 2 || c >> 1 != 1 { return err("operators"); }
+    ok(())
+}

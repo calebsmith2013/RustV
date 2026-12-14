@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json as codec;
+json struct Config(text name, int count);
+type Pair = (text, int);
+fn read<T: json>(text raw) -> result<T> { codec.decode::<T>(raw) }
+fn main() -> result<unit> {
+    let record = codec.decode::<Config>("{\"name\":\"requests\",\"count\":7}")?;
+    let value = codec.parse("[\"hits\",5]")?;
+    let (name, n) = codec.from_value::<Pair>(value)?;
+    let rows = read::<list<Pair>>("[[\"misses\",2]]")?;
+    print(f"{record.name} {record.count} {name} {n} {rows[0].0} {rows[0].1}");
+    ok(())
+}

@@ -88,7 +88,7 @@ const rustvCalls = (() => {
     // parameters, callback result types, nested records, collection literals and other calls.
     function enclosing(before, entries, imports, local) {
         const stack = [];
-        const pattern = /\|\s*(?:\w+\s*,\s*)*\w+\s*(?:,\s*)?\||->\s*[\w.]+\s*<[\w.,\s<>]*>|(?:list|map|set)<[\w.,\s<>]+>\s*\(\s*\)|[()[\]{},]/g;
+        const pattern = /\|\s*(?:\w+\s*,\s*)*\w+\s*(?:,\s*)?\||::\s*<[\w.,()\s<>]*?>(?=\s*(?:\(|::))|->\s*[\w.]+\s*<[\w.,\s<>]*>|(?:list|map|set)<[\w.,()\s<>]+>\s*\(\s*\)|[()[\]{},]/g;
         for (const token of before.matchAll(pattern)) {
             const value = token[0];
             if ("([{".includes(value)) stack.push({value, start: token.index, arg: 0, last: token.index});
@@ -100,7 +100,7 @@ const rustvCalls = (() => {
         }
         const frame = stack.findLast(item => item.value === "(");
         if (!frame) return;
-        const head = before.slice(0, frame.start).trimEnd();
+        const head = before.slice(0, frame.start).trimEnd().replace(/::\s*<[\w.,()\s<>]*>$/, "").trimEnd();
         const name = /(?:^|[^\w.])(?:([a-zA-Z_]\w*)\.)?([a-zA-Z_]\w*)$/.exec(head);
         if (!name || /\b(?:fn|struct)\s+\w+$/.test(head)) return;
         const key = name[1] ? (imports.get(name[1]) || name[1]) + "." + name[2] : name[2];

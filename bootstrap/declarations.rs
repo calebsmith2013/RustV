@@ -24,6 +24,7 @@ enum Declaration {
 }
 
 enum Usage {
+    TypeArguments(String, usize),
     Value {
         target: String,
         fields: Supplied,
@@ -39,6 +40,7 @@ pub(super) struct Declarations {
     aliases: type_aliases::Aliases,
     types: HashMap<String, Declaration>,
     functions: HashMap<String, usize>,
+    arities: HashMap<String, usize>,
     // Include functions without callbacks. A user function can shadow a
     // runtime helper and recurse even when its definition follows the call.
     signatures: HashMap<String, Vec<CallbackSlot>>,
@@ -145,6 +147,14 @@ impl Declarations {
         Ok(())
     }
 
+    pub(super) fn type_parameters(&mut self, name: &str, count: usize) {
+        if count != 0 { self.arities.insert(name.to_owned(), count); }
+    }
+
+    pub(super) fn type_arguments(&mut self, pos: usize, name: &str, count: usize) {
+        self.pending.push((pos, Usage::TypeArguments(name.to_owned(), count)));
+    }
+
     pub(super) fn value(&mut self, pos: usize, target: &str, fields: Supplied, rest: bool) {
         if let Some(target) = target.strip_prefix("rv_") {
             self.pending.push((
@@ -212,6 +222,13 @@ impl Declarations {
 
     fn check(&self, usage: Usage, at: &mut usize) -> Result<()> {
         match usage {
+            Usage::TypeArguments(name, actual) => {
+                let expected = self.arities.get(&name).copied().unwrap_or(0);
+                if expected != actual {
+                    let suffix = if expected == 1 { "" } else { "s" };
+                    return Err(format!("{name} expects {expected} type argument{suffix}, got {actual}"));
+                }
+            }
             Usage::Value {
                 target,
                 fields,

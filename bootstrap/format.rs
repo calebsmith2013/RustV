@@ -84,6 +84,7 @@ fn opening_generic(words: &[String], index: usize, adjacent: bool) -> bool {
     }
     let prev = words[index - 1].as_str();
     matches!(prev, "list" | "map" | "set" | "option" | "result" | "task")
+        || index >= 2 && prev == ":" && words[index - 2] == ":"
         || (index >= 2 && matches!(words[index - 2].as_str(), "fn" | "struct" | "enum" | "type"))
         || (adjacent && prev.as_bytes().first().is_some_and(u8::is_ascii_uppercase))
 }

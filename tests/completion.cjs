@@ -33,6 +33,9 @@ assert.equal(lookup(tupleFn + "get(measure, ▏").call.arg, 1);
 assert.equal(apply(tupleFn + "let (ok, m) = get(measure, 1); m.t▏", "m.ticks"),
     tupleFn + "let (ok, m) = get(measure, 1); m.ticks▏");
 assert.equal(lookup("type A = B; type B = A; fn f(A x) { x.▏").matches, undefined);
+const calls = "fn combine<T, U>(T a, U b) -> (T, U) { (a, b) } fn main() { ";
+assert.equal(lookup(calls + "combine::<list<(text, int)>, bool>(items, ▏").call.arg, 1);
+assert.equal(lookup(calls + "combine(combine::<int, bool>(1, false), ▏").call.arg, 1);
 const art = "use lantern as art;\nfn main() { ";
 const draw = "use lantern as art;\nfn draw(art.Frame p, art.Input e) -> result<unit> {\n";
 const mouse = lookup(draw + "e.mouse_▏").matches[0];

@@ -510,6 +510,30 @@ different types of values. In `fn first_or<T>(list<T> items, T fallback) -> T`,
 the list items, fallback and return value all share one type. RustV infers
 it separately on each call from the arguments and the expected result.
 
+### Explicit type arguments
+
+A call may supply types in declaration order. In `first_or::<text>(items, fallback)`
+the caller selects `text`. In `combine::<_, int>(a, b)` the first type
+comes from the arguments and the second must be `int`. Each `_` occupies
+one slot. Provide a slot for every type parameter or leave off the entire
+`::<…>` list. Declared bounds still apply.
+
+| Expression | Type selected by the caller |
+| --- | --- |
+| `empty::<(text, int)>()` for `fn empty<T>() -> list<T>` | `list<(text, int)>` |
+| `Boxed::<int>(42)` for `struct Boxed<T>(T item);` | `Boxed<int>` |
+| `Prize::<text>::Waiting` | `Prize<text>` |
+| `none::<int>()` or `some::<int>(42)` | `option<int>` |
+| `ok::<int>(42)` or `err::<int>("missing")` | `result<int>` with the default `text` error |
+| `err::<int, bool>(false)` | `result<int, bool>` |
+| `json.decode::<Config>(raw)` or `json.from_value::<Config>(value)` | `result<Config>` |
+
+These forms work with user declarations across local modules, including
+generic record and enum constructors. Keep the usual `list<T>()`, `set<T>()`
+and `map<K, V>()` spelling for empty collections.
+
+### Generic constraints
+
 Here `winner` picks a player by score, then a word by length. The player
 record needs no ordering of its own. Only the key returned by `rank`
 must be ordered. Change Pip's score to 9 to try a tie.
@@ -640,7 +664,7 @@ Rae earned a comet
 ```
 
 Write type arguments in annotations, including nested ones like
-`list<Prize<int>>`. Calls and patterns just use the constructor name.
+`list<Prize<int>>`. Patterns use the constructor name. Calls may supply explicit types.
 The annotation on `badge` supplies the missing type for the payload-free
 `Waiting` variant. A record can have several parameters, such as
 `struct Pair<A, B>(A left, B right);`. Reuse the same letter to require

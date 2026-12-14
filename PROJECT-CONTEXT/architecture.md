@@ -10,6 +10,10 @@
 - Ordinary source files share declarations but keep their imports local. Explicit namespaces begin with `module name;`. `bootstrap/modules.rs` binds file-local imports, checks visibility and preserves source offsets before callback discovery and constant folding. The browser interpreter receives these same tokens. Keep user-facing diagnostics and test case names readable. Exercise both paths with `python3 tests/local_modules.py build/rustv1` and `node tests/local_modules.cjs` after rebuilding the manual.
 - The compiler sorts inputs to keep module identities stable. `tools/rust-import/` also handles Cargo migration. Its existing `RustV.toml` workspace settings are described in [native projects](../docs/native-projects.md).
 
+## Explicit calls
+
+`bootstrap/parser.rs` recognizes `::<…>` before variant parsing. Keep the original declaration key separate from the generated type arguments. Callback arity, direct record construction and declaration diagnostics use that key. `bootstrap/declarations.rs` checks the number of supplied slots after all files have been parsed. `playground/runtime.js` allocates fresh slots for each call and forwards the expected type to the JSON decoders. Run `python3 tests/type_arguments.py` and `node tests/type_arguments.cjs`.
+
 ## Type aliases
 
 `bootstrap/parser.rs` lowers a transparent alias to a public Rust type alias. Export the same symbol from a multi-file unit. `bootstrap/declarations.rs` checks for cycles as each declaration closes a path, ignoring qualified SDK types and the alias's own parameters. `type` is contextual so records can keep a field named `type`.

@@ -167,7 +167,34 @@ class Runtime {
         if (!record.fields.has(name)) throw this.unknown("field", name, at, record.fields.keys());
         return record.fields.get(name);
     }
-    invoke(name, args, at, named, expected) {
+    // Build fresh generic slots for each evaluation. Inferred placeholders
+    // must never leak back into the reference or the caller's type variables.
+    specialize(node, scope, expected) {
+        const name = node.name, owner = name.split("::")[0];
+        const fn = this.program.functions.get(name);
+        const params = fn?.generics || this.program.dataGenerics.get(owner);
+        const args = node.typeArgs.map((type, i) => {
+            const bound = params?.[i]?.bound || [];
+            if (!type) return typeVariable(bound);
+            const actual = scope.resolve(type);
+            return {...actual, bound: [...new Set([...bound, ...(actual.bound || [])])]};
+        });
+        const bindings = new Scope(undefined, params, args);
+        let output;
+        if (fn) {
+            bindings.inferResult(fn.result, expected);
+            output = bindings.resolve(fn.result);
+        } else if (params) {
+            output = {name: owner, args};
+        } else {
+            const option = name === "some" || name === "none";
+            if (!args[0].name && expected?.args?.[0]) args[0] = expected.args[0];
+            if (!option && args.length === 1) args.push({name: "text", args: []});
+            output = {name: option ? "option" : "result", args};
+        }
+        return {bindings, output};
+    }
+    invoke(name, args, at, named, expected, specialization) {
         this.tick(at);
         // A call into bundled RustV code has its own declarations and imports.
         // Keep the same budget, WebAssembly handles and live input snapshot.
@@ -185,7 +212,7 @@ class Runtime {
         const fn = this.program.functions.get(name);
         if (fn) {
             if (named || fn.params.length !== args.length) throw new Diagnostic(at, "wrong arguments for " + name);
-            const scope = new Scope(undefined, fn.generics);
+            const scope = specialization?.bindings || new Scope(undefined, fn.generics);
             fn.params.forEach(({name: parameter, type: annotation, mutable}, i) => {
                 const type = scope.resolve(annotation);
                 if (type.name === "fn") {
@@ -230,7 +257,7 @@ class Runtime {
             const variant = this.program.variants.get(name);
             const fields = record ? this.program.records.get(name) : variant.fields;
             const generics = this.program.dataGenerics.get(record ? name : name.split("::")[0]);
-            const bindings = generics && new Scope(undefined, generics);
+            const bindings = specialization?.bindings || (generics && new Scope(undefined, generics));
             if ((named ? named.size : args.length) !== fields.length || (variant && variant.named !== !!named)) {
                 throw new Diagnostic(at, "wrong fields for " + name);
             }
@@ -645,7 +672,13 @@ class Runtime {
                     items.sort((a, b) => compare(this, a.key, b.key, at));
                     return this.track(items.slice(0, limit).map(x => x.item), at);
                 }
-                const named = node.named && new Map(node.named.fields.map(({name, value}) => [name, read(value)]));
+                const specialized = node.typeArgs && this.specialize(node, scope, expected);
+                const fields = this.program.records.get(node.name) || this.program.variants.get(node.name)?.fields;
+                const hint = type => specialized ? specialized.bindings.resolve(type) : type;
+                const named = node.named && new Map(node.named.fields.map(({name, value}) => {
+                    const type = fields?.find(field => field.name === name)?.type;
+                    return [name, this.evaluate(scope, value, false, hint(type))];
+                }));
                 if (node.named?.rest) {
                     const name = this.program.prefix && this.program.records.has(node.name)
                         ? this.program.prefix + "." + node.name : node.name;
@@ -662,9 +695,11 @@ class Runtime {
                 const args = node.args.map((arg, i) => {
                     const type = params?.[i]?.type;
                     if (type?.name !== "fn") {
-                        const field = this.program.records.get(node.name)?.[i]?.type;
-                        const inner = (node.name === "ok" || node.name === "some") && expected?.args[0];
-                        return this.evaluate(scope, arg, false, type || field || inner || undefined);
+                        const field = fields?.[i]?.type;
+                        const context = specialized?.output || expected;
+                        const inner = (node.name === "ok" || node.name === "some") ? context?.args[0] :
+                            node.name === "err" ? context?.args[1] : undefined;
+                        return this.evaluate(scope, arg, false, hint(type || field) || inner);
                     }
                     const callback = this.callback(arg, type.args.length, scope);
                     if (!helper) return callback;
@@ -678,7 +713,9 @@ class Runtime {
                         finally { this.program = library; }
                     };
                 });
-                return this.invoke(node.name, args, at, named, expected);
+                const result = this.invoke(node.name, args, at, named, specialized?.output || expected, specialized);
+                if (specialized) typeCheck(this, result, specialized.output, at);
+                return result;
             }
             case "unary": {
                 const value = read(node.expr);
@@ -818,6 +855,7 @@ class Runtime {
                         }
                     } else {
                         const type = hint || (node.expr.kind === "empty" && scope.resolve(node.expr.type))
+                            || (node.mutable && node.expr.typeArgs && this.specialize(node.expr, scope).output)
                             || (node.mutable && (value?.schema || value?.name === TUPLE) ? typeVariable() : undefined);
                         if (type) typeCheck(this, value, type, node.at);
                         scope.bind(node.name, value, node.mutable, type);

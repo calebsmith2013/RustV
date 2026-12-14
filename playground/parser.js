@@ -110,7 +110,7 @@ function literal(token, negative = false) {
 }
 
 function noneLiteral(node) {
-    return node.kind === "call" && node.name === "none" && !node.args.length && !node.named;
+    return node.kind === "call" && node.name === "none" && !node.typeArgs && !node.args.length && !node.named;
 }
 
 // Parse the validated tokens into a small tree for the isolated interpreter.
@@ -659,23 +659,27 @@ class Parser {
             this.take(")");
             node = {kind: "empty", at, type};
         } else {
-            let name = word, named;
+            let name = word, named, typeArgs;
             if (this.peek() === "." && ["(", ":"].includes(this.peek(2))) {
                 this.take(".");
                 name = (this.aliases.get(name) || name) + "." + this.take();
+            }
+            if (this.peek() === ":" && this.peek(1) === ":" && this.peek(2) === "<") {
+                this.pos += 3;
+                typeArgs = this.items(">", () => this.eat("_") ? null : this.type());
             }
             if (this.eat(":")) {
                 this.take(":");
                 if (this.peek() !== "{") {
                     name += "::" + this.take();
                     if (this.eat(":")) this.take(":");
-                    else if (this.peek() !== "(") node = {kind: "call", at, name, args: []};
+                    else if (this.peek() !== "(") node = {kind: "call", at, name, typeArgs, args: []};
                 }
                 if (!node && this.peek() === "{") named = this.named(false);
             }
             if (named || this.eat("(")) {
                 const args = named ? [] : this.items(")", () => this.expr());
-                node = {kind: "call", at, name, args, named};
+                node = {kind: "call", at, name, typeArgs, args, named};
             } else if (!node) node = this.reference(name, at);
         }
         if (statement && (word === "if" || word === "match") && this.peek() === "[" && this.peek(1) === "for") return node;

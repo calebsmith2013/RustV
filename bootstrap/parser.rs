@@ -589,6 +589,7 @@ impl Parser {
             return Err("native record layouts cannot have type parameters".into());
         }
         let parameters = self.type_parameters(Some(&name))?;
+        self.declarations.type_parameters(&name, parameters.names.len());
         let declaration = parameters.declaration();
         let applied = parameters.arguments();
         self.expect("(")?;
@@ -669,7 +670,9 @@ impl Parser {
         self.expect("enum")?;
         let name = self.name()?;
         self.exports.push(format!("rv_{name}"));
-        let declaration = self.type_parameters(Some(&name))?.declaration();
+        let parameters = self.type_parameters(Some(&name))?;
+        self.declarations.type_parameters(&name, parameters.names.len());
+        let declaration = parameters.declaration();
         self.expect("{")?;
         let mut variants = Vec::new();
         let mut layouts = BTreeMap::new();
@@ -780,25 +783,29 @@ impl Parser {
             && self.at(".") && self.words.as_slice().get(2).is_some_and(|t| t == ":")
     }
 
-    fn construct_named_type(&mut self, mut target: String, scope: &Scope) -> Result<String> {
+    fn construct_named_type(&mut self, mut target: String, scope: &Scope, types: &str) -> Result<String> {
         let pos = self.words.pos - 1;
         self.path_separator()?;
+        let mut path = format!("{target}{types}");
         // A qualified record's generated module path also contains ::.
         // Only a variant has a name between the type and its payload.
         let variant = !self.at("{");
         if variant {
-            target.push_str(&format!("::v_{}", self.name()?));
+            let suffix = format!("::v_{}", self.name()?);
+            target.push_str(&suffix);
+            path.push_str(&suffix);
             if self.at("(") {
-                return self.call(&target, scope);
+                let args = self.call_arguments(&target, scope)?;
+                return Ok(format!("{path}({})", args.join(",")));
             }
             if !self.at(":") {
                 self.declarations.value(pos, &target, Fields::Unit, false);
-                return Ok(target);
+                return Ok(path);
             }
             self.path_separator()?;
         }
         let fields = self.named_entries(scope, &target, pos, variant)?;
-        Ok(format!("({target} {fields})"))
+        Ok(format!("({path} {fields})"))
     }
 
     // The synchronous host may expose native enums. Preserve their actual
@@ -1156,6 +1163,71 @@ impl Parser {
         call
     }
 
+    fn has_type_arguments(&self) -> bool {
+        let words = self.words.as_slice();
+        let rest = match words {
+            [dot, _, rest @ ..] if dot == "." => rest,
+            _ => words,
+        };
+        matches!(rest, [a, b, open, ..] if a == ":" && b == ":" && open == "<")
+    }
+
+    // Keep the declaration key independent of the rendered path. Callback
+    // slots, record fields and arity checks still use the unadorned name.
+    fn explicit_call(&mut self, token: String, scope: &Scope) -> Result<String> {
+        let pos = self.words.pos - 1;
+        let target = self.qualified(token)?;
+        self.path_separator()?;
+        self.expect("<")?;
+        if self.at(">") { return Err("expected at least one type argument".into()); }
+        let mut types = Vec::new();
+        while !self.at(">") {
+            let ty = if self.at("_") { self.take()? } else { self.ty()? };
+            types.push(ty);
+            if !self.at(",") { break; }
+            self.take()?;
+        }
+        self.expect(">")?;
+        let n = types.len();
+        match target.as_str() {
+            "rv_some" | "rv_none" | "rv_ok" | "rv_err" => {
+                let name = &target[3..];
+                let option = matches!(name, "some" | "none");
+                if option && n != 1 {
+                    return Err(format!("{name} expects 1 type argument, got {n}"));
+                }
+                if !option {
+                    if n > 2 { return Err(format!("{name} expects 1 or 2 type arguments, got {n}")); }
+                    if n == 1 { types.push("String".into()); }
+                }
+                self.expect("(")?;
+                let path = types.join(",");
+                if name == "none" {
+                    self.expect(")")?;
+                    return Ok(format!("Option::<{path}>::None"));
+                }
+                let value = self.expression(scope, 0)?;
+                self.end_arguments()?;
+                return Ok(match name {
+                    "some" => format!("Option::<{path}>::Some({value})"),
+                    "ok" => format!("Result::<{path}>::Ok({value})"),
+                    _ => format!("Result::<{path}>::Err({value})"),
+                });
+            }
+            "rustv_modules::json::rv_decode" | "rustv_modules::json::rv_from_value" => {
+                if n != 1 { return Err(format!("JSON decoding expects 1 type argument, got {n}")); }
+            }
+            _ if target.starts_with("rv_") => self.declarations.type_arguments(pos, &target[3..], n),
+            _ => return Err("explicit types require a generic declaration, an option or result constructor, or a JSON decoder".into()),
+        }
+        let suffix = format!("::<{}>", types.join(","));
+        if self.at(":") {
+            return self.construct_named_type(target, scope, &suffix);
+        }
+        if !self.at("(") { return Err("expected a call or constructor after type arguments".into()); }
+        self.resolved_call(pos, target, &suffix, scope, false)
+    }
+
     fn named_call(&mut self, token: String, scope: &Scope, loop_source: bool) -> Result<String> {
         if matches!(scope.bindings.get(&token), Some(Binding::FrozenCallback)) {
             return Err(format!("cannot use mutable callback {token} inside a read-only callback"));
@@ -1174,6 +1246,10 @@ impl Parser {
         }
         let pos = self.words.pos - 1;
         let target = self.qualified(token)?;
+        self.resolved_call(pos, target, "", scope, loop_source)
+    }
+
+    fn resolved_call(&mut self, pos: usize, target: String, types: &str, scope: &Scope, loop_source: bool) -> Result<String> {
         if let Some(kind) = target.strip_prefix("rustv_modules::native::rv_table_") {
             return self.native_table(kind);
         }
@@ -1185,11 +1261,11 @@ impl Parser {
             // The pending declaration check owns arity errors. Never zip a
             // mismatched call into a partial record or discard an argument.
             if self.synchronous || fields.len() != args.len() {
-                return Ok(format!("{target}({})", args.join(",")));
+                return Ok(format!("{target}{types}({})", args.join(",")));
             }
             let values = fields.iter().zip(args).map(|(field, value)| format!("{field}: {value}"))
                 .collect::<Vec<_>>().join(",");
-            return Ok(format!("({target} {{ {values} }})"));
+            return Ok(format!("({target}{types} {{ {values} }})"));
         }
         if let Some(operation) = target.strip_prefix("rustv_modules::json::rv_") {
             let words = &self.words.all[start..self.words.pos - 1];
@@ -1236,7 +1312,7 @@ impl Parser {
         } else {
             &target
         };
-        let call = self.test_call(pos, target, format!("{target}({args})"));
+        let call = self.test_call(pos, target, format!("{target}{types}({args})"));
         Ok(if self.synchronous || target.starts_with("::") {
             call
         } else if operations::value_call(target) && !self.declarations.is_function(target) {
@@ -1425,11 +1501,12 @@ impl Parser {
     // Only the name form needs the current scope, import and callback tables.
     fn primary_name(&mut self, token: String, scope: &Scope, loop_source: bool) -> Result<String> {
         Ok(match token.as_str() {
-            _ if self.at(":") => self.construct_named_type(format!("rv_{token}"), scope)?,
+            _ if self.has_type_arguments() => self.explicit_call(token, scope)?,
+            _ if self.at(":") => self.construct_named_type(format!("rv_{token}"), scope, "")?,
             _ if self.starts_imported_variant(&token) => self.imported_variant(&token)?,
             _ if self.starts_library_type(&token) => {
                 let target = self.qualified(token)?;
-                self.construct_named_type(target, scope)?
+                self.construct_named_type(target, scope, "")?
             }
             _ if self.at(".") && self.aliases.get(&token).is_some_and(|module|
                 self.words.as_slice().get(2).is_some_and(|t| t == "(")
@@ -2111,6 +2188,7 @@ impl Parser {
             Vec::new()
         };
         let mut values = Parameters { exported: abi.is_some(), ..Default::default() };
+        self.declarations.type_parameters(&name, parameters.len());
         let mut result = self.signature(&mut values)?;
         let Parameters { mut params, external: external_params, scope, .. } = values;
         if let Some(abi) = abi {

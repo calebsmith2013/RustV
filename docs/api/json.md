@@ -183,11 +183,11 @@ Lake
 
 ### `json.decode`
 
-Deserialize JSON text into the type inferred from the surrounding RustV code. Bad syntax, missing required fields and incompatible field types return errors.
+Deserialize JSON text into the type inferred from the surrounding RustV code or specify it directly with `json.decode::<Config>(raw)`. Bad syntax, missing required fields and incompatible field types return errors.
 
 ### `json.from_value`
 
-Deserialize an existing JSON value into the expected typed record or collection. A shape mismatch yields an error. No text serialization round trip is required.
+Deserialize an existing JSON value into the expected typed record or collection. Use `json.from_value::<Config>(value)` to set the type on the call. A shape mismatch yields an error. No text serialization round trip is required.
 
 ## Check a measurement
 

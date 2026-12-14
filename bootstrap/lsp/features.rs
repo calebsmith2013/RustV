@@ -165,18 +165,46 @@ fn completion_kind(symbol: u8) -> u8 {
     }
 }
 
+// Walk back over a complete ::<...> list only. A comparison or right
+// shift in a neighboring expression must not hide the enclosing call.
+fn type_arguments_start(doc: &Document, close: usize) -> Option<usize> {
+    if doc.word(close) != ">" { return None; }
+    let mut depth = 1;
+    for i in (0..close).rev() {
+        match doc.word(i) {
+            ">" => depth += 1,
+            "<" => {
+                depth -= 1;
+                if depth == 0 {
+                    return (i >= 3 && doc.word(i - 1) == ":" && doc.word(i - 2) == ":")
+                        .then(|| i - 2);
+                }
+            }
+            ";" | "{" | "}" | "=" => break,
+            _ => (),
+        }
+    }
+    None
+}
+
 fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> String {
     let mut depth = 0usize;
     let mut arg = 0;
     let end = doc.starts.partition_point(|&o| o < offset);
-    for i in (0..end).rev() {
+    let mut i = end;
+    while i > 0 {
+        i -= 1;
         match doc.word(i) {
+            ">" if depth == 0 && doc.word(i + 1) == "(" => {
+                if let Some(open) = type_arguments_start(doc, i) { i = open; }
+            }
             "]" | "}" | ")" => depth += 1,
             "[" | "{" | "(" if depth != 0 => depth -= 1,
             "," if depth == 0 => arg += 1,
             ";" | "{" if depth == 0 => break,
             "(" if depth == 0 && i > 0 => {
-                let Some(key) = index.resolve(doc, i - 1) else {
+                let start = type_arguments_start(doc, i - 1).unwrap_or(i);
+                let Some(key) = index.resolve(doc, start - 1) else {
                     break;
                 };
                 let (label, params, docs) = if let Some((_, d)) = index.find(&key) {
