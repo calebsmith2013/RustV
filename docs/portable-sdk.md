@@ -473,9 +473,9 @@ target libraries and use Zig 0.14.1 for setup. From an Intel or ARM Mac
 with its platform SDK, add `--target x86_64-apple-darwin` and
 `--target aarch64-apple-darwin` as needed. The Apple SDK remains external.
 Set `SDKROOT` to its absolute path when `xcrun` is unavailable. No foreign
-program runs during preparation. Keep the native driver and target packs
-together. Matching backend versions alone cannot make proc macros from
-one build host usable on another.
+program runs during preparation. A [target export](#export-prebuilt-targets)
+can move individual packs between compatible kits. Matching backend
+versions alone cannot make proc macros from one build host usable on another.
 
 On Linux GNU, the kit carries startup objects, link-time glibc stubs and
 unwind support. Executables still need glibc and the platform loader at
@@ -502,6 +502,44 @@ is missing, reinstall the matching SDK. Headless packs omit both files.
 only an exact host match.
 To test a foreign-only kit, use explicit target flags or `--all-targets`.
 The unqualified multi-target build still selects the host by default.
+
+## Export prebuilt targets
+
+Use the development driver's `targets --export` command to share
+prebuilt targets with a compatible installation. The producer needs a kit
+prepared with [`--prebuilt-runtime`](#prepare-native-linker-inputs-once).
+Choose a new directory outside that kit with an existing parent. Repeat
+`--target` for a subset or omit it for all installed packs.
+
+```sh
+build/native-kit/rustv1 targets --export build/extra-packs \
+    --target aarch64-unknown-linux-gnu --target x86_64-pc-windows-gnu
+```
+
+Move the resulting directory as a unit. The receiving machine needs a
+RustV driver with export support, the same host triple, Rust compiler
+commit and RustV version, and the bundled host toolchain including LLD.
+Use trusted packs because they include host proc macros and may contain
+a linker adapter. The receiving kit can have just its native target.
+
+```sh
+rustv1 targets --sdk-root build/extra-packs
+rustv1 build --sdk-only --sdk-root build/extra-packs --all-targets \
+    --out-dir build/out examples/word_count.rv -o words
+```
+
+The export carries the selected Rust standard libraries, RustV libraries,
+precompiled packages, runtime inputs and available notices. The driver
+uses the original installation's compiler and linker. No dependency
+build, rustup download or Zig invocation is needed on the receiving
+machine. Apple targets still require a local Apple SDK. Review component
+notices before redistributing a pack.
+
+`--sdk-root` selects the exported set for that invocation. It also works
+with `--programs`, `--rust-host` and `--cache-dir`. Use `--target` or
+`--all-targets` for exports that omit the default target. The export
+command reads the packs installed beside the driver and leaves that
+installation unchanged.
 
 ## Reuse unchanged target links
 

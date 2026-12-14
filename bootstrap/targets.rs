@@ -12,6 +12,8 @@ use std::thread;
 
 #[path = "programs.rs"]
 mod programs;
+#[path = "target_export.rs"]
+mod target_export;
 
 const DEFAULT: &str = env!("RUSTV_PORTABLE_TARGET");
 const USAGE: &str = "rustv1 build [--sdk-only] [-O] [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--out-dir DIR] [--cache-dir DIR [--incremental]] [--jobs N] SOURCE ... -o OUTPUT | targets [--sdk-root DIR]";
@@ -20,6 +22,7 @@ pub(super) fn help() {
     println!("RustV {} (portable SDK)\n{USAGE}", include_str!("../VERSION").trim());
     println!("{}", super::rust_host::USAGE);
     println!("{}", programs::USAGE);
+    println!("{}", target_export::USAGE);
     println!("Use --out-dir with multiple targets. Run rustv1 --modules to list standard modules.");
     if headless().unwrap_or(false) {
         println!("Headless SDK. Run rustv1 doctor to check installed target packs.");
@@ -58,11 +61,19 @@ pub(super) fn installed_modules() -> Result<()> {
 
 /// An embedded backend is relative to the native driver. Packs can live
 /// elsewhere and never choose which host compiler to execute.
-pub fn backend() -> Result<Command> {
+pub fn backend(pack: Option<&Path>) -> Result<Command> {
+    let local = match pack {
+        Some(path) => target_sysroot(path, &read(&path.join("sdk.version"))?),
+        None => None,
+    };
     let tools = super::driver_path()?
         .with_file_name("toolchain");
     if !tools.is_dir() {
-        return Ok(Command::new("rustc"));
+        let mut command = Command::new("rustc");
+        if let Some(root) = local {
+            command.arg("--sysroot").arg(root);
+        }
+        return Ok(command);
     }
     let rust = tools.join("rust");
     let bin = rust
@@ -72,7 +83,7 @@ pub fn backend() -> Result<Command> {
         return Err(format!("missing embedded compiler {}", bin.display()));
     }
     let mut command = Command::new(bin);
-    command.arg("--sysroot").arg(rust);
+    command.arg("--sysroot").arg(local.unwrap_or(rust));
     let zig = tools
         .join("zig")
         .join(format!("zig{}", env::consts::EXE_SUFFIX));
@@ -87,7 +98,7 @@ pub(super) fn sysroot() -> Result<PathBuf> {
     if tools.is_dir() {
         return Ok(tools.join("rust"));
     }
-    let result = backend()?.args(["--print", "sysroot"]).output()
+    let result = backend(None)?.args(["--print", "sysroot"]).output()
         .map_err(|e| format!("cannot locate the host Rust toolchain: {e}"))?;
     let path = PathBuf::from(std::str::from_utf8(&result.stdout)
         .map_err(|_| "invalid Rust sysroot path")?.trim_end());
@@ -95,6 +106,12 @@ pub(super) fn sysroot() -> Result<PathBuf> {
         return Err("rustc did not report an absolute sysroot".into());
     }
     Ok(path)
+}
+
+// A detached pack can supply the target standard library. The host
+// compiler and linker always come from the original toolchain.
+pub(super) fn target_sysroot(pack: &Path, manifest: &str) -> Option<PathBuf> {
+    manifest.lines().any(|line| line == "target-std").then(|| pack.join("target-std"))
 }
 
 fn valid_triple(s: &str) -> bool {
@@ -126,6 +143,7 @@ impl Options {
             ..Options::default()
         };
         let list = args.first().is_some_and(|s| s == "targets" || s == "sdk-crates");
+        let export = args.first().is_some_and(|s| s == "targets") && args.iter().any(|s| s == "--export");
         if !list && args.first().is_none_or(|s| s != "build") {
             return Ok((args, options));
         }
@@ -139,9 +157,20 @@ impl Options {
                     .ok_or_else(|| format!("missing value for {}\n{USAGE}", flag.to_string_lossy()))
             };
             match flag.to_str() {
-                Some("--sdk-root") if options.root.is_none() => {
+                Some("--export") if export && options.dir.is_none() => {
+                    options.dir = Some(value()?.into())
+                }
+                Some("--sdk-root") if !export && options.root.is_none() => {
                     options.root = Some(value()?.into())
                 }
+                Some("--target") if (!list || export) && !options.all => {
+                    let target = value()?.into_string().map_err(|_| "invalid target name")?;
+                    if !valid_triple(&target) || options.requested.contains(&target) {
+                        return Err(format!("invalid or duplicate target {target:?}"));
+                    }
+                    options.requested.push(target);
+                }
+                _ if export => return Err(target_export::USAGE.into()),
                 _ if list => return Err(USAGE.into()),
                 Some("--programs") if options.programs.is_none() => {
                     options.programs = Some(value()?.into());
@@ -163,13 +192,6 @@ impl Options {
                 Some("--sdk-only" | "--optimize" | "-O") => rest.push(flag),
                 Some("--all-targets") if !options.all && options.requested.is_empty() => {
                     options.all = true
-                }
-                Some("--target") if !options.all => {
-                    let target = value()?.into_string().map_err(|_| "invalid target name")?;
-                    if !valid_triple(&target) || options.requested.contains(&target) {
-                        return Err(format!("invalid or duplicate target {target:?}"));
-                    }
-                    options.requested.push(target);
                 }
                 Some("--out-dir") if options.dir.is_none() => options.dir = Some(value()?.into()),
                 Some("--cache-dir") if options.cache.is_none() => {
@@ -288,7 +310,11 @@ impl Options {
 
     pub fn list(&self) -> Result<()> {
         let exe = super::driver_path()?;
-        for pack in self.packs(exe.parent().ok_or("missing compiler directory")?, true)? {
+        let kit = exe.parent().ok_or("missing compiler directory")?;
+        if let Some(dir) = &self.dir {
+            return target_export::export(kit, dir, &self.requested);
+        }
+        for pack in self.packs(kit, true)? {
             println!("{}", pack.target);
         }
         Ok(())
@@ -528,6 +554,9 @@ impl Pack {
                 lib.display()
             ));
         }
+        if let Some(root) = target_sysroot(&lib, &manifest) {
+            target_export::libraries(&root, &target)?;
+        }
         let headless = manifest.lines().any(|line| line == "headless");
         let pack = Self { lib, target, headless };
         pack.require("librustv_std.rlib")?;
@@ -576,6 +605,14 @@ impl Job {
             output,
             staged: dir.join(name),
         })
+    }
+}
+
+struct Stage(PathBuf);
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
