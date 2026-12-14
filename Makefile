@@ -415,6 +415,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/http_server.py
 	python3 tests/streams.py
 	python3 tests/file_streams.py
+	python3 tests/net.py
 	python3 tests/data.py
 	python3 tests/terminal.py
 	build/rustv0 build tests/qr.rv -o build/test-qr-seed

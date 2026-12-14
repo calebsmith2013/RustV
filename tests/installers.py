@@ -118,6 +118,8 @@ def exercise(dist, target):
                        check=True, timeout=180)
         subprocess.run([sys.executable, ROOT / "tests/task_channels.py", primary], cwd=work,
                        check=True, timeout=300)
+        assert subprocess.check_output([primary, "run", ROOT / "tests/net.rv"], cwd=work,
+                                       text=True, timeout=180) == "network\n"
         marker = kit / "keep local changes.txt"
         marker.write_text("unchanged")
         install(dist, prefix)
