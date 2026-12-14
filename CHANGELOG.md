@@ -78,6 +78,7 @@
 
 ### Changed
 
+- Adding, moving or removing files in a [portable program](docs/portable-sdk.md#reuse-unchanged-target-links) replaces the previous cached executable for that manifest, program and target. Reordering the list can reuse the existing build. With `--incremental`, unchanged files keep their generated module names across source list edits.
 - Native programs construct positional records directly in field order, removing a suspension point per value. When a field has the wrong type, the compiler now points to the argument, even in a nested constructor. Common in-memory text, math, JSON and collection operations use direct awaits. Constructors used as callbacks or spawned tasks retain their asynchronous interfaces. Recursive functions keep their existing indirection.
 - [JSON field and pointer reads](docs/api/json.md) on native targets copy only the selected value when the input is a variable or record field and the key is a literal, variable or field. Scalar conversions and type checks can also skip copying the tree. Computed arguments still run in source order.
 - [Separate test files](docs/playground.md#run-project-tests) stay in downloaded projects. Regular playground runs and HTML exports skip `tests/*.rv` and top-level `*_test.rv` or `*.test.rv`, matching the CLI. Move any application helpers with these names to regular source files. Earlier playground ZIPs still open.
