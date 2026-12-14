@@ -405,11 +405,14 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/standard.py
 	python3 tests/task_channels.py
 	python3 tests/sqlite_snapshot.py build/rustv0 build/rustv1
+	python3 tests/sqlite_store.py build/rustv0 build/rustv1
 	python3 tests/local_http.py build/rustv0 build/rustv1
 	cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p host_metrics
 	@set -e; for stage in 0 1 2; do \
 		build/rustv$$stage build --sdk-only tests/host_metrics.rv -o build/test-host-metrics; \
 		build/test-host-metrics; \
+		build/rustv$$stage build --sdk-only tests/gzip.rv -o build/test-gzip; \
+		build/test-gzip; \
 	done
 	python3 tests/sdk_cli.py
 	python3 tests/checksums.py

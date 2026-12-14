@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// SQL comes only from the test harness, in a disposable directory.
+use sdk sqlite_store;
+use std encoding;
+use std fs;
+use std json;
+
+json struct Operation(text statement, list<json.Value> parameters, int expected);
+json struct Request(int app, int version, option<list<text>> schema, list<Operation> operations);
+json struct Outcome(list<int> changes, list<json.Value> ids, int total);
+
+fn perform(path database, Request test) -> result<sqlite_store.Receipt> {
+    let mut actions = list<sqlite_store.Change>();
+    for op in test.operations {
+        push(actions, sqlite_store.change(op.statement, op.parameters, op.expected));
+    }
+    if let some(schema) = test.schema {
+        return await_rust(sqlite_store.create(database, test.app, test.version, schema, actions));
+    }
+    return await_rust(sqlite_store.apply(database, test.app, test.version, actions));
+}
+
+fn run(list<path> files) -> result<text> {
+    let raw = fs.read_stamped(files[1], fs.file_stamp(files[1])?, 32 * 1024 * 1024)?;
+    let test: Request = json.decode(encoding.text(raw)?)?;
+    let receipt = perform(files[0], test)?;
+    return json.encode_record(Outcome(receipt.changes, receipt.last_insert_ids, receipt.total_changes));
+}
+
+fn main() -> int {
+    match run(args()) {
+        ok(output) { print(output); return 0; }
+        err(reason) { stderr(reason); return 1; }
+    }
+}

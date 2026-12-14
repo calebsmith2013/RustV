@@ -1,0 +1,21 @@
+[package]
+name = "sqlite_store"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[package.metadata.rustv]
+portable = true
+release = true
+guide = "Text and data"
+precompiled-deps = true
+compatible-sdk-versions = ["0.0.2"]
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+rusqlite = { version = "0.41.1", default-features = false, features = ["bundled", "hooks"] }
+rustv_std = { path = "../.." }
+serde_json = "1"
+tempfile = "3"

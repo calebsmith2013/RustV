@@ -29,7 +29,7 @@ def qualify(kit, target):
         assert subprocess.check_output([driver, "targets"], text=True).strip() == target
         assert subprocess.check_output([driver, "--lantern"], text=True).strip() == "Lantern core"
     for suite, arguments in [("portable_sdk", [kit]), ("sqlite_snapshot", drivers),
-                             ("local_http", drivers)]:
+                             ("sqlite_store", drivers), ("local_http", drivers)]:
         subprocess.run([sys.executable, ROOT / "tests" / (suite + ".py"), *arguments],
                        cwd=ROOT, check=True, timeout=1200)
     # Exercise the installed importer and a multi-file application in a path with spaces.

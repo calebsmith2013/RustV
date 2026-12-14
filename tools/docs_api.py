@@ -150,7 +150,7 @@ def type_name(group, raw):
         inputs = ", ".join(type_name(group, raw) for raw in split_args(params))
         mode = "mut " if word.startswith("implAsyncFnMut(") else ""
         return f"{mode}fn({inputs}) -> {type_name(group, output)}"
-    if group == "sqlite" and word == "Value":
+    if group in ("sqlite", "sqlite_store") and word == "Value":
         return "json.Value"
     if word == "F":
         # These callbacks return a future in Rust and a plain value in RustV.
