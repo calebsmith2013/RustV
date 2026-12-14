@@ -53,6 +53,7 @@
 
 #### Portable SDK and packages
 
+- For repeated edits, use [`--cache-dir DIR --incremental`](docs/portable-sdk.md#reuse-unchanged-target-links) with the portable compiler. It restores unchanged executables and keeps per-target compiler work for changed RustV programs. The first build uses extra disk space.
 - [Build several programs](docs/portable-sdk.md#build-several-programs) with one portable compiler invocation. A TOML manifest can mix RustV applications and Rust hosts, share sources and name precompiled libraries. Repeat `--program NAME` to build a subset without requiring other programs' SDK packages. A failed build preserves the previous set of executables.
 - Link a Rust crate root and synchronous RustV modules with [`build --rust-host`](docs/portable-sdk.md#compile-a-rust-host). Use `sdk-crates` to inspect the portable kit and repeat `--sdk-crate NAME` to select its installed libraries. The listing supports consumers that close their pipe early. Set `RUSTV_INCREMENTAL_DIR` to reuse intermediate compiler work across edits, separated by target, host source and test mode.
 - [Share a Rust ordered map with a synchronous module](docs/embedded.md#share-an-ordered-map-with-rust). Use `RvMap::as_map` to borrow the index and `into_map` to recover a uniquely owned tree without copying its entries.

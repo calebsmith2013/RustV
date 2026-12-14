@@ -2,57 +2,19 @@
 //! Compile a trusted Rust crate root with an optional synchronous RustV
 //! module. Reuse the portable driver's validation, target jobs and linker.
 use super::{
-    compile_sources, driver_path, link, read_source, synchronous, targets, Libraries, LinkPlan,
-    Result,
+    compile_sources, driver_path, link, portable_reuse::ModuleFile, read_source, synchronous,
+    targets, Libraries, LinkPlan, Result,
 };
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fs,
-    io::{self, Write},
     path::{Path, PathBuf},
     process::Command,
 };
 
 pub(super) const USAGE: &str = "rustv1 build --rust-host HOST.rs [--sdk-crate NAME ...] [--test] [--deny-warnings] [TARGET OPTIONS] [MODULE.rv ...] -o OUTPUT | rustv1 sdk-crates [--sdk-root DIR]";
-
-// include!(env!("RUSTV_MODULE")) tracks the path as well as the contents.
-// Reuse the name, never the contents. A busy or stale name belongs to
-// someone else, so that build can still use the normal private stage.
-struct ModuleFile(PathBuf);
-
-impl ModuleFile {
-    fn claim(dir: &Path, module: &str) -> Result<Option<Self>> {
-        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let path = std::path::absolute(dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?
-            .join("rustv-module.rs");
-        let mut options = fs::OpenOptions::new();
-        options.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = match options.open(&path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(None),
-            Err(e) => return Err(format!("{}: {e}", path.display())),
-        };
-        let owned = Self(path);
-        let result = file.write_all(module.as_bytes());
-        drop(file);
-        result.map_err(|e| format!("{}: {e}", owned.0.display()))?;
-        Ok(Some(owned))
-    }
-}
-
-impl Drop for ModuleFile {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
 
 #[derive(Clone, Default)]
 pub(super) struct Config {
