@@ -716,12 +716,15 @@ fn compile_command(
         return Ok(());
     }
     if args.len() == 1 && args[0] == "--modules" {
-        for (module, _) in STANDARD_MODULES {
-            #[cfg(portable_sdk)]
-            if !targets::supports(module) { continue; }
-            println!("{module}");
+        #[cfg(portable_sdk)]
+        return targets::installed_modules();
+        #[cfg(not(portable_sdk))]
+        {
+            for (module, _) in STANDARD_MODULES {
+                println!("{module}");
+            }
+            return Ok(());
         }
-        return Ok(());
     }
     if args.len() == 1 && args[0] == "--sdl" {
         let path = driver_path()?
@@ -736,6 +739,11 @@ fn compile_command(
         return Ok(());
     }
     if args.len() == 1 && args[0] == "--lantern" {
+        #[cfg(portable_sdk)]
+        if targets::headless()? {
+            println!("No Lantern (headless SDK)");
+            return Ok(());
+        }
         let path = driver_path()?
             .with_file_name("lantern-engine");
         if path.join("librustv_visual.rlib").is_file() {

@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from portable_sdk import ROOT, SUFFIX, check_target
+from portable_sdk import ROOT, SUFFIX, check_profile, check_target
 
 
 def check_pack(pack):
@@ -58,6 +58,8 @@ def exercise(sdk, work):
             shortcut.symlink_to(driver)
             driver = shortcut
         has_host = any(target == host for target, host in info.items())
+        packs = [sdk / "targets" / target for target in info] if (sdk / "targets").is_dir() else [sdk]
+        check_profile(driver, packs, work, env)
         for flags in (["--quick"], []):
             check = subprocess.run([driver, "doctor", *flags], cwd=work,
                                    env=dict(env, RUSTV_TARGET_DIR=str(work / "absent")),

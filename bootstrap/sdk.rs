@@ -149,19 +149,21 @@ pub(super) fn doctor(args: &[OsString]) -> Result<()> {
     #[cfg(not(portable_sdk))]
     let packs = vec![(String::new(), kit.to_owned())];
     let mut prebuilt = false;
+    let mut headless = false;
     for (target, root) in &packs {
         if !target.is_empty() {
             println!("  target: {target}");
         }
-        for file in [
-            "sdk.version",
-            "librustv_std.rlib",
-            "librustv_modules.rlib",
-            "librustv_lantern.rlib",
-        ] {
+        for file in ["sdk.version", "librustv_std.rlib", "librustv_modules.rlib"] {
             check(root.join(file).is_file(), file);
         }
         let manifest = fs::read_to_string(root.join("sdk.version")).unwrap_or_default();
+        if cfg!(portable_sdk) && manifest.lines().any(|line| line == "headless") {
+            headless = true;
+            println!("  headless  QR, raster, SDL and Lantern omitted");
+        } else {
+            check(root.join("librustv_lantern.rlib").is_file(), "librustv_lantern.rlib");
+        }
         if manifest.lines().any(|line| line == "prebuilt-runtime") {
             prebuilt |= !manifest.lines().any(|line| line == "host-toolchain");
             #[cfg(portable_sdk)]
@@ -217,7 +219,9 @@ pub(super) fn doctor(args: &[OsString]) -> Result<()> {
     } else {
         println!("  optional  matching manual missing. Run make docs or set RUSTV_DOCS.");
     }
-    if kit.join("lantern-engine/librustv_visual.rlib").is_file() {
+    if headless {
+        println!("  No Lantern in headless packs.");
+    } else if kit.join("lantern-engine/librustv_visual.rlib").is_file() {
         println!("  ok  Lantern native windows");
     } else {
         println!("  Lantern core. Use rustv web --playground for the browser. Native windows need an engine build.");

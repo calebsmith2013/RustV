@@ -42,6 +42,42 @@ def check_target(program, target):
             assert binary.read(6) == b"PE\0\0" + struct.pack("<H", {"x86_64": 0x8664, "aarch64": 0xAA64}[arch])
 
 
+def check_profile(driver, packs, work, env):
+    """Check installed capabilities and reject unavailable modules before linking."""
+    graphics = {"qr", "raster", "sdl"}
+    modules = set(subprocess.check_output([driver, "--modules"], cwd=work, env=env,
+                                          text=True, timeout=30).splitlines())
+    assert {"json", "math", "fs", "text"} <= modules
+    headless = []
+    for pack in packs:
+        lines = (pack / "sdk.version").read_text(encoding="utf-8").splitlines()
+        if "headless" in lines:
+            headless.append(pack)
+            for crate in ("image", "qrcode", "resvg", "rqrr", "rav1e"):
+                assert not list((pack / "stdlib-deps").glob(f"lib{crate}-*.rlib")), crate
+        for name in ("librustv_lantern.rlib", "librustv_visual_check.rmeta"):
+            assert (pack / name).exists() == ("headless" not in lines), (pack, name)
+    if not headless:
+        assert graphics <= modules
+        return
+    assert graphics.isdisjoint(modules)
+    assert "headless SDK" in subprocess.check_output([driver, "--lantern"], cwd=work, env=env,
+                                                     text=True, timeout=30)
+    identity = (headless[0] / "sdk.version").read_text(encoding="utf-8")
+    target = next(line.split()[1] for line in identity.splitlines() if line.startswith("target: "))
+    source = work / "graphics.rv"
+    output = work / "previous"
+    output.write_bytes(b"sentinel")
+    for item in ("std qr", "std raster", "std sdl", "lantern"):
+        source.write_text(f"use {item};\nfn main() {{}}\n", encoding="utf-8")
+        result = subprocess.run([driver, "build", "--sdk-root", headless[0],
+                                 "--target", target, source, "-o", output],
+                                cwd=work, env=env, capture_output=True, text=True, timeout=30)
+        assert result.returncode and "headless SDK" in result.stderr, result.stderr
+        assert item.split()[-1] in result.stderr
+        assert output.read_bytes() == b"sentinel"
+
+
 def exercise(sdk):
     lines = (sdk / "sdk.version").read_text(encoding="utf-8").splitlines()
     assert "portable" in lines
@@ -51,6 +87,7 @@ def exercise(sdk):
         driver = sdk / (stage + SUFFIX)
         with tempfile.TemporaryDirectory(prefix="rustv port ") as directory:
             work = Path(directory)
+            check_profile(driver, [sdk], work, os.environ)
             program = work / ("app.exe" if "-windows-" in target else "app")
             for case in ("byte_runs.rv", "regex_time.rv"):
                 subprocess.run([driver, "build", ROOT / "tests" / case, "-o", program],
@@ -58,15 +95,16 @@ def exercise(sdk):
                 check_target(program, target)
                 if host == target:
                     subprocess.run([program], cwd=work, check=True, timeout=15)
-            project = work / "song"
-            subprocess.run([driver, "new", "--lantern", "--template", "garden", project],
-                           cwd=work, check=True, timeout=15)
-            subprocess.run([driver, "check", project], cwd=work, check=True, timeout=120)
-            if (sdk / "site/compiled").is_dir():
-                html = work / "song.html"
-                subprocess.run([driver, "web", "--playground", project, "-o", html],
-                               cwd=work, check=True, timeout=120)
-                assert html.is_file() and html.stat().st_size > 100_000
+            if "headless" not in lines:
+                project = work / "song"
+                subprocess.run([driver, "new", "--lantern", "--template", "garden", project],
+                               cwd=work, check=True, timeout=15)
+                subprocess.run([driver, "check", project], cwd=work, check=True, timeout=120)
+                if (sdk / "site/compiled").is_dir():
+                    html = work / "song.html"
+                    subprocess.run([driver, "web", "--playground", project, "-o", html],
+                                   cwd=work, check=True, timeout=120)
+                    assert html.is_file() and html.stat().st_size > 100_000
             for package in ("host_metrics", "gzip"):
                 if not (sdk / f"packages/lib{package}.rlib").exists():
                     continue
