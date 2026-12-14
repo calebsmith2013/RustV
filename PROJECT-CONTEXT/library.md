@@ -39,6 +39,11 @@ Windows host after concurrent saves. Use the built-in .NET Framework file
 and directory APIs from `powershell.exe`. On the ARM64 runner the `Get-Acl`
 module could not load in that shell.
 
+Both Windows SDK profiles use `windows_private.rs` for ownership checks.
+Only `full` includes `vault.rs` and its `protect` helper. Keep the vault
+function and its cryptography imports under the same feature flag. In
+`io_writer.rs` only Unix syncs the destination directory after publishing.
+
 `stdlib/modules/system.rs` uses fixed desktop helpers and bounded text. `python3 tests/desktop_actions.py` passes invalid input before invoking a desktop helper and tests Linux calls with a temporary PATH. Keep automated tests isolated from the user's clipboard and notifications.
 
 ## Sound and images

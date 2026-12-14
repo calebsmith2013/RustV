@@ -2,7 +2,7 @@
 //! Atomic output in the destination directory. Dropping all handles or a
 //! failed write discards a staged file. Only commit can replace the target.
 use rustv_std::{prelude::TaskFuture, worker};
-use std::fs::{self, File, Permissions};
+use std::fs::{self, Permissions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -62,7 +62,7 @@ impl Staged {
         self.temp.as_file().sync_all().map_err(|e| e.to_string())?;
         self.temp.persist(&self.target).map_err(|e| e.to_string())?;
         #[cfg(unix)]
-        File::open(parent(&self.target))
+        fs::File::open(parent(&self.target))
             .and_then(|dir| dir.sync_all())
             .map_err(|e| format!("file replaced but directory sync failed: {e}"))?;
         Ok(())

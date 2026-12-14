@@ -2,7 +2,7 @@
 use std::{ffi::c_void, io, os::windows::ffi::OsStrExt, path::Path, ptr};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, LocalFree},
-    Security::{self as sec, Authorization as auth, Cryptography as crypto},
+    Security::{self as sec, Authorization as auth},
     System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
 
@@ -93,8 +93,11 @@ pub fn owned_pipe(handle: windows_sys::Win32::Foundation::HANDLE) -> io::Result<
     }
 }
 
+#[cfg(feature = "full")]
 pub fn protect(data:&[u8], encrypt:bool)->io::Result<Vec<u8>> {
-    use crypto::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
+    use windows_sys::Win32::Security::Cryptography::{
+        CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
     let n=u32::try_from(data.len()).map_err(io::Error::other)?;
     let input=CRYPT_INTEGER_BLOB {cbData:n,pbData:data.as_ptr().cast_mut()};
     unsafe {
