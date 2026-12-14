@@ -595,7 +595,7 @@ build/librustv_sdk.so: stdlib/sdk.rs $(addprefix build/,$(SDK_LIBS)) build/sdk-d
 
 sdk-linux: build/rustv-linux-sdk.tar.gz
 
-LINUX_SDK_INPUTS := VERSION LICENSE README.md $(SDK_GUIDES) $(GITBOX_PORT_FILES) tools/package_backend.py tools/lantern_package.py tools/release_sources.py tools/check_staged_sdk.py build/rustv-import build/sdk.version build/cargo_build.py build/sdk-deps.list build/rustv-linux-driver build/rustv-linker build/librustv_sdk.so
+LINUX_SDK_INPUTS := VERSION LICENSE README.md $(SDK_GUIDES) $(GITBOX_PORT_FILES) $(wildcard stdlib/packages/*/*/tests.rs) tools/package_backend.py tools/lantern_package.py tools/release_sources.py tools/check_staged_sdk.py build/rustv-import build/sdk.version build/cargo_build.py build/sdk-deps.list build/rustv-linux-driver build/rustv-linker build/librustv_sdk.so
 build/rustv-linux-sdk.tar.gz: $(LINUX_SDK_INPUTS)
 	python3 tools/package_backend.py
 

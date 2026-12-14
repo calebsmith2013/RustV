@@ -18,6 +18,10 @@ def check_sdk(sdk, work):
                    "stdlib/sdl/LICENSE.yuv2rgb.txt", "stdlib/sdl.lock"):
         if not (sdk / notice).is_file():
             raise RuntimeError(f"missing RustV-SDL attribution file {notice}")
+    for module in ("pressure_metrics/scope", "windows_metrics/sample"):
+        path = sdk / "stdlib/packages" / module
+        if path.with_suffix(".rs").is_file() and not (path / "tests.rs").is_file():
+            raise RuntimeError(f"missing unit tests for {module}")
     for name, source in {
         "static": 'use std text; fn main() { print(text.trim(" ready ")); }',
         "command": '''
@@ -200,17 +204,25 @@ def check_playground(sdk, work):
     data = json.loads(manual.split(" = ", 1)[1].strip().removesuffix(";"))
     if set(data["modules"]) != set(run("--modules").decode().splitlines()):
         raise RuntimeError("installed compiler and manual list different modules")
-    run("new", "--lantern", "--template", "parade", project)
+    run("doctor", "--quick")
+    run("new", "--lantern", "--template", "parade", "--with-tests", project)
     run("check", project)
+    results = run("test", project)
+    for expected in (b"ok  test_arrival", b"ok  test_postcard", b"2 passed, 0 failed"):
+        if expected not in results:
+            raise RuntimeError(f"staged Sky Parade tests did not run: {results!r}")
     run("web", "--playground", project, "-o", game)
     page = game.read_text()
     match = re.search(r"^const RUSTV_INPUT = (.+);$", page, re.M)
     if not match or "@@PROGRAM@@" in page or "AGFzbQ" not in page:
         raise RuntimeError("incomplete standalone playground game")
-    source = base64.b64decode(json.loads(match[1])["source"], validate=True)
+    program = json.loads(match[1])
+    if program.get("files"):
+        raise RuntimeError("export included unexpected files from the Sky Parade test project")
+    source = base64.b64decode(program["source"], validate=True)
     if source != (sdk / "examples/lantern/parade.rv").read_bytes():
         raise RuntimeError("exported project differs from the installed Sky Parade source")
-    print("Created, checked and exported Sky Parade with the bundled manual and an empty PATH")
+    print("Created, checked, tested and exported Sky Parade with the bundled manual and an empty PATH")
 
 
 def check_package(package, all_lessons=False):
