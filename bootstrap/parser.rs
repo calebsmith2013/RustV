@@ -85,6 +85,40 @@ struct Scope {
 }
 
 impl Scope {
+    // A JSON value owns its whole tree. Read simple bindings in place and
+    // clone only the selected result. An expression for either argument
+    // can change the other one, so it keeps the usual value-call order.
+    fn json_read(&self, operation: &str, words: &[String], count: usize) -> Option<String> {
+        const VALUE: &str = "rustv_modules::json::Value";
+        if count == 1 {
+            let place = self.simple_place(words)?;
+            let conversion = match operation {
+                "int" => "as_u64",
+                "real" => "as_f64",
+                "bool" => "as_bool",
+                "is_i64" => "is_i64",
+                "is_null" => "is_null",
+                "text" => return Some(format!("{VALUE}::as_str(&{place}).map(str::to_owned)")),
+                _ => return None,
+            };
+            return Some(format!("{VALUE}::{conversion}(&{place})"));
+        }
+        if count != 2 || !matches!(operation, "get" | "pointer") {
+            return None;
+        }
+        let comma = words.iter().position(|word| word == ",")?;
+        let place = self.simple_place(&words[..comma])?;
+        let key = match &words[comma + 1..] {
+            [key @ .., comma] if comma == "," => key,
+            key => key,
+        };
+        let key = match key {
+            [word] if word.starts_with('"') => word.clone(),
+            _ => format!("String::as_str(&{})", self.simple_place(key)?),
+        };
+        Some(format!("{VALUE}::{operation}(&{place}, {key}).cloned()"))
+    }
+
     // A field path with no evaluation of its own. A value computed by a
     // function, subscript, or other expression still uses the normal call.
     fn simple_place(&self, words: &[String]) -> Option<String> {
@@ -1071,6 +1105,15 @@ impl Parser {
                 .collect::<Vec<_>>().join(",");
             return Ok(format!("({target} {{ {values} }})"));
         }
+        if let Some(operation) = target.strip_prefix("rustv_modules::json::rv_") {
+            let words = &self.words.all[start..self.words.pos - 1];
+            if let Some(read) = scope.json_read(operation, words, args.len()) {
+                if let Some(trace) = &mut self.trace {
+                    trace.borrow_arguments(start);
+                }
+                return Ok(read);
+            }
+        }
         let args = args.join(",");
         // Inspect fields directly. Cloning a record's text or collection to
         // test its discriminant would make polling a large result expensive.
@@ -1084,6 +1127,9 @@ impl Parser {
         };
         if let Some(inspect) = inspect {
             if let Some(place) = scope.simple_place(&self.words.all[start..self.words.pos - 1]) {
+                if let Some(trace) = &mut self.trace {
+                    trace.borrow_arguments(start);
+                }
                 return Ok(if target == "rv_list_len" {
                     format!("({inspect}(&{place}) as u64)")
                 } else {

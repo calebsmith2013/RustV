@@ -25,6 +25,24 @@ pub(super) struct Trace {
 }
 
 impl Trace {
+    // A direct read replaces a simple argument's Clone::clone(&place)
+    // with &place. Keep its source span so the enclosing call can locate
+    // each argument separately, even when both refer to the same field.
+    pub(super) fn borrow_arguments(&mut self, start: usize) {
+        for part in self.pending.iter_mut().rev() {
+            let [span] = part.spans.as_mut_slice() else { break };
+            if span.tokens.start < start {
+                break;
+            }
+            if let Some(reference) = part.rendered.strip_prefix("Clone::clone(")
+                .and_then(|arg| arg.strip_suffix(')'))
+            {
+                span.generated = 0..reference.len();
+                part.rendered = reference.to_owned();
+            }
+        }
+    }
+
     // The parser finishes expressions from the inside out. Relocate each
     // child once inside the string its parent actually produced. Match in
     // source order, so identical arguments refer to different occurrences.

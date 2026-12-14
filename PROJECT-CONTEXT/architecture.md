@@ -44,6 +44,28 @@ Run `make build/rustv2` and `python3 tests/value_calls.py` to compare
 both input orders and execute the three compilers' output, including
 nested records, argument ordering and recursive shadowing. `tests/synchronous.py` covers direct host calls.
 
+## Borrowed JSON reads
+
+An SDK JSON value owns its tree. `Scope::json_read` in
+`bootstrap/parser.rs` inspects an existing binding or field directly.
+For `json.get` and `json.pointer`, borrow only a literal key or a second
+simple field path and clone the selected value. A computed key can
+change the input, so preserve the normal call in that case. Keep numeric,
+text, boolean and null operations aligned with the conversions in
+`stdlib/modules/lib.rs`. Qualifying methods through the SDK value type
+preserves argument type checks. Other calls and registered callbacks
+continue to use the original async functions.
+
+When a call borrows places directly, use `Trace::borrow_arguments` in
+`bootstrap/diagnostics.rs` to match the borrowed expressions to their
+original argument spans. Apply it only after deciding to borrow the
+arguments. The source map must handle identical fields separately
+without changing generated code. Run `python3 tests/diagnostics.py`.
+
+Run `python3 tests/value_calls.py` after building all three stages to
+check alias resolution, escaped keys, trailing commas, the unsigned
+integer boundary, independent results and computed argument order.
+
 ## Literal option comparisons
 
 The seed in [parser.rs](../bootstrap/parser.rs) and the regenerated

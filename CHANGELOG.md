@@ -78,6 +78,7 @@
 ### Changed
 
 - Native programs construct positional records directly in field order, removing a suspension point per value. When a field has the wrong type, the compiler now points to the argument, even in a nested constructor. Common in-memory text, math, JSON and collection operations use direct awaits. Constructors used as callbacks or spawned tasks retain their asynchronous interfaces. Recursive functions keep their existing indirection.
+- [JSON field and pointer reads](docs/api/json.md) on native targets copy only the selected value when the input is a variable or record field and the key is a literal, variable or field. Scalar conversions and type checks can also skip copying the tree. Computed arguments still run in source order.
 - [Separate test files](docs/playground.md#run-project-tests) stay in downloaded projects. Regular playground runs and HTML exports skip `tests/*.rv` and top-level `*_test.rv` or `*.test.rv`, matching the CLI. Move any application helpers with these names to regular source files. Earlier playground ZIPs still open.
 - The playground's sprite editor recognizes shared RGB constants in the active source file. Recolor a single swatch in [Sprites](docs/lantern-sketch.md#paint-the-kitten) or edit the shared value in Tune. Both dialogs show the active file name.
 - Web export tests now check that `rustv web` leaves both `main.rv` and `RustV.toml` unchanged. Replay tests compare the active frame numbers and the final exit status on both browser players.
@@ -91,6 +92,7 @@
 
 ### Fixed
 
+- Type errors in borrowed JSON reads, list lengths and option or result checks now point to the offending argument, including repeated uses of the same field.
 - After `make docs`, the local Lantern SDK finds the manual for `rustv docs`, `rustv play` and `rustv web --playground`. You can build the manual and engine in either order.
 - Linux SDK archives now include the nested unit tests that accompany the pressure and Windows metrics source files.
 - The playground [sprite editor](docs/lantern-sketch.md#animate-a-pair-of-claws) recognizes sheets such as Butterfly when a separate function returns the artwork. You can edit one pose without changing the others.

@@ -11,6 +11,7 @@ use std json;
 use std math;
 
 fn main() -> result<unit> {
+    json_reads()?;
     let mut table = map<text,int>();
     put(table, "answer", 42);
     let n = option_unwrap_or(map_get(table, "answer"), 0);
@@ -46,8 +47,44 @@ fn main() -> result<unit> {
 }
 '''
 HELPERS = r'''
-use std json;
+use std json as data;
 use std time;
+struct Document(data.Value body, text key);
+
+fn read_key() -> text { print("key"); return "n"; }
+fn choose_key(mut fn() -> text choose) -> text { return choose(); }
+fn read_doc() -> result<data.Value> {
+    print("doc");
+    return data.parse("{\"n\":9}");
+}
+
+fn json_reads() -> result<unit> {
+    let body = data.parse("{\"n\":18446744073709551615,\"k\\\"x\":\"ok\",\"f\":false,\"x\":null,\"items\":[1.5]}")?;
+    let mut doc = Document(body, "n");
+    let n = option_ok_or(data.get(doc.body, doc.key), "field")?;
+    if data.int(n) != some(18446744073709551615) || data.is_i64(n) { return err("number"); }
+    let f = option_ok_or(data.get(doc.body, "f",), "boolean")?;
+    if data.bool(f) != some(false) { return err("flag"); }
+    let nothing = option_ok_or(data.get(body, "x"), "missing null")?;
+    if !data.is_null(nothing) || data.get(body, "absent") != none() { return err("null"); }
+    let item = option_ok_or(data.pointer(doc.body, "/items/0"), "pointer")?;
+    if data.real(item) != some(1.5f64) { return err("real"); }
+    let key = "k\"x";
+    let value = option_ok_or(data.get(body, "k\"x"), "escaped text")?;
+    if data.get(doc.body, key) != some(value) || data.text(value) != some("ok") { return err("text"); }
+    let empty = data.parse("{}")?;
+    doc.body = empty;
+    if data.int(n) != some(18446744073709551615) { return err("snapshot"); }
+    if data.get(body, read_key()) != some(n) { return err("computed key"); }
+    let dynamic = option_ok_or(data.get(read_doc()?, read_key()), "computed")?;
+    if data.int(dynamic) != some(9) { return err("evaluation order"); }
+    // A computed key can replace the input before the lookup executes.
+    let mut current = body;
+    let before = data.get(current, choose_key(|| { current = empty; return key; }));
+    if before != some(value) || data.get(current, key) != none() { return err("input snapshot"); }
+    return ok(());
+}
+
 json sparse struct Row(text label, int n);
 struct Pair<T>(T first, T second);
 struct Group<T,U>(T left, Pair<U> right);
@@ -100,6 +137,13 @@ with tempfile.TemporaryDirectory(prefix="value calls ") as directory:
             module = output.read_text()
             assert expected in (None, module), stage
             expected = module
+            value = "rustv_modules::json::Value"
+            for operation in ("as_str", "as_f64", "as_u64", "as_bool", "is_i64", "is_null", "pointer"):
+                assert f"{value}::{operation}(&p_" in module, (stage, operation)
+            assert f"{value}::get(&p_doc.p_body, String::as_str(&p_doc.p_key)).cloned()" in module
+            assert r'::get(&p_body, "k\"x").cloned()' in module
+            assert "Clone::clone(&p_doc.p_body)" not in module
+            assert module.count("rustv_modules::json::rv_get(") == 3
             for name in ("rv_Row", "rv_Pair", "rv_Empty", "rv_Group", "rv_list_len",
                          "rv_is_none", "rv_is_some", "rv_is_ok", "rv_is_err"):
                 assert f"({name} {{ " in module, (stage, name)
@@ -116,7 +160,7 @@ with tempfile.TemporaryDirectory(prefix="value calls ") as directory:
                 assert f"Box::pin({name}(" in module, (stage, name)
         subprocess.run([driver, "build", "--sdk-only", first, second, "-o", binary], check=True)
         assert subprocess.check_output([binary], timeout=10).splitlines() == [
-            b'7', b'2', b'{"label":"east","n":43}', b'west', b'24', b'42', b'3', b'1', b'210'
+            b'key', b'doc', b'key', b'7', b'2', b'{"label":"east","n":43}', b'west', b'24', b'42', b'3', b'1', b'210'
         ]
 
 print("All three stages agree on value calls, callbacks and recursion")

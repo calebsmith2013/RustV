@@ -114,6 +114,25 @@ fn parse_title() -> result<text> { return ok("boat"); }
                  "did you mean `geometry`?", "boat.rv:9:23:", "print(▶123);"]:
         assert text in report, (text, report)
 
+    # A borrowed read rewrites the generated arguments. Even repeated field
+    # paths must point to the failing argument, not to the start of the call.
+    borrowed = save("borrowed.rv", '''use std json as data;
+struct Row(int id);
+fn main() -> result<unit> {
+    let row = Row(3);
+    let doc = data.parse("{}")?;
+    let a = data.get(doc, row.id);
+    let b = data.pointer(row.id, row.id);
+    let c = data.bool(row.id);
+    let d = list_len(row.id);
+    return ok(());
+}
+''')
+    report = error("check", borrowed)
+    for pos in ["6:27", "7:26", "7:34", "8:23", "9:22"]:
+        assert f"borrowed.rv:{pos}: error[E0308]" in report, report
+    assert report.count("expected `text`, found `int`") == 2, report
+
     bad_try = save("question.rv", "fn main() -> result<unit> {\n    let n = 1?;\n    return ok(());\n}")
     report = error("check", bad_try)
     assert "question.rv:2:" in report and report.count("`?` expects an option or result") == 1, report
