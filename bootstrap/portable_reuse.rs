@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 type Hash = [u8; 32];
@@ -271,11 +271,27 @@ pub struct Entry {
     key: Hash,
 }
 
-fn digest(file: &Path, mode: u32) -> io::Result<Hash> {
+// Keep the v1 digest (mode followed by executable bytes). Hash the same
+// chunks we write, so neither a hit nor a store needs a second full read.
+fn copy_payload(input: &mut File, output: &mut File, mode: u32) -> io::Result<Hash> {
     let mut hash = Sha256::new();
     hash.update(mode.to_le_bytes());
-    io::copy(&mut File::open(file)?, &mut hash)?;
-    Ok(hash.finalize().into())
+    let mut buffer = vec![0_u8; 128 * 1024];
+    let mut empty = true;
+    loop {
+        match input.read(&mut buffer) {
+            Ok(0) if empty => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(0) => return Ok(hash.finalize().into()),
+            Ok(n) => {
+                let bytes = &buffer[..n];
+                output.write_all(bytes)?;
+                hash.update(bytes);
+                empty = false;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 impl Entry {
@@ -310,9 +326,7 @@ impl Entry {
             options.mode(mode & 0o777);
         }
         let mut output = options.open(staged)?;
-        let n = io::copy(&mut input, &mut output)?;
-        drop(output);
-        Ok(n != 0 && digest(staged, mode)? == expected)
+        Ok(copy_payload(&mut input, &mut output, mode)? == expected)
     }
 
     // A private temporary file makes concurrent stores and interrupted writes
@@ -335,9 +349,11 @@ impl Entry {
         let mut output = options.open(&temp)?;
         let write = || -> io::Result<()> {
             output.write_all(&self.key)?;
-            output.write_all(&digest(staged, mode)?)?;
+            output.write_all(&[0; 32])?;
             output.write_all(&mode.to_le_bytes())?;
-            io::copy(&mut File::open(staged)?, &mut output)?;
+            let digest = copy_payload(&mut File::open(staged)?, &mut output, mode)?;
+            output.seek(SeekFrom::Start(self.key.len() as u64))?;
+            output.write_all(&digest)?;
             drop(output);
             fs::rename(&temp, &self.path)
         };

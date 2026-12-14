@@ -33,3 +33,14 @@ or more targets, also run `python3 tests/multi_target.py KIT` and
 `python3 tests/portable_reuse.py KIT`. File headers and successful links
 do not prove that an executable runs on another system. Cross-check on
 the destination platform before shipping.
+
+## Link cache
+
+`bootstrap/portable_reuse.rs` hashes each chunk during the copy. A v1
+entry contains the 32-byte input key, 32-byte SHA-256 digest, little-endian
+four-byte mode and executable bytes. The digest covers the mode and bytes.
+Only the private temporary file gets a placeholder digest. Seek back and
+finish the header before renaming. A missing or empty payload, failed
+read or mismatched digest causes a relink. Run
+`python3 tests/portable_reuse.py KIT` with two or more targets to check
+both stages, the byte layout, corrupted entries and failed-link staging.
