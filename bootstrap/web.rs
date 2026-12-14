@@ -180,12 +180,16 @@ fn compile(
         {
             let root = super::targets::sysroot()?;
             let compiler = root.join("bin").join(format!("rustc{}", std::env::consts::EXE_SUFFIX));
-            let linker = root.join("lib/rustlib").join(env!("RUSTV_PORTABLE_HOST"))
-                .join("bin").join(format!("rust-lld{}", std::env::consts::EXE_SUFFIX));
+            let linker = super::platform_runtime::lld(&root);
             if !compiler.is_file() || !linker.is_file() {
                 return Err("compiled web builds need rustc and rust-lld in the host toolchain".into());
             }
             let mut cmd = Command::new(compiler);
+            // The wasm sysroot below contains only target libraries. On
+            // macOS rust-lld also needs the compiler's host libLLVM.dylib.
+            if cfg!(target_os = "macos") {
+                cmd.env("DYLD_LIBRARY_PATH", root.join("lib"));
+            }
             cmd.arg(flag("-Clinker=", &linker));
             cmd
         }

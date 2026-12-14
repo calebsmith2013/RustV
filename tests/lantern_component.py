@@ -67,6 +67,9 @@ fn main() -> result<unit> {
     html = work / "paint.html"
     # A compiled browser export must not fall back to PATH rustc or rustup.
     env = dict(os.environ, PATH="", RUSTC="unavailable", CARGO_HOME=str(work / "no cargo"))
+    # Exercise the same launch from a shell without rustup's loader paths.
+    for key in ("DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "LD_LIBRARY_PATH"):
+        env.pop(key, None)
     call("web", source, "-o", html, env=env)
     page = html.read_text(encoding="utf-8")
     data = base64.b64decode(re.search(r'^const RUSTV_GAME = "(.+)";$', page, re.M)[1], validate=True)

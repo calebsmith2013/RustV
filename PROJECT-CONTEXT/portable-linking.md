@@ -172,3 +172,12 @@ finish the header before renaming. A missing or empty payload, failed
 read or mismatched digest causes a relink. Run
 `python3 tests/portable_reuse.py KIT` with two or more targets to check
 both stages, the byte layout, corrupted entries and failed-link staging.
+
+## Compiled web exports on macOS
+
+In `bootstrap/web.rs` the WebAssembly target supplies `--sysroot` while
+the host toolchain provides `rustc` and `rust-lld`. The macOS linker needs
+`libLLVM.dylib` under the host `lib`. Set `DYLD_LIBRARY_PATH` for that
+compiler process. Avoid depending on a path inherited from rustup.
+`tests/lantern_component.py` clears loader paths and PATH for the
+installed export checks on both Apple architectures.
