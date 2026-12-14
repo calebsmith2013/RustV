@@ -58,7 +58,7 @@ pub(super) fn display(message: String) -> String {
 fn word(words: &[String], index: usize) -> &str {
     words.get(index).map(String::as_str).unwrap_or("")
 }
-fn ident(name: &str) -> bool {
+pub(super) fn ident(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         && name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
 }

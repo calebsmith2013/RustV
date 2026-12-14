@@ -474,15 +474,6 @@ impl Parser {
         if sparse {
             self.take()?;
         }
-        #[cfg(rv_scanner)]
-        let layout = {
-            let words = self.words.as_slice();
-            let end = words.iter().position(|w| w == ";").unwrap_or(words.len());
-            let tokens = words[..(end + 1).min(words.len())].to_vec();
-            super::scanner::record_fields(tokens)
-        };
-        #[cfg(rv_scanner)]
-        let before = self.words.len();
         self.expect("struct")?;
         let name = self.name()?;
         self.exports.push(format!("rv_{name}"));
@@ -501,12 +492,6 @@ impl Parser {
         while !self.at(")") {
             let omit = sparse && self.at("option");
             let ty = self.ty()?;
-            #[cfg(rv_scanner)]
-            if let Some(layout) = &layout {
-                if layout.get(fields.len()).copied() != Some(before - self.words.len()) {
-                    return Err("invalid record field declaration".into());
-                }
-            }
             let field = self.name()?;
             if !names.insert(field.clone()) {
                 return Err(format!("duplicate field {field} in {name}"));
@@ -540,6 +525,11 @@ impl Parser {
             ""
         };
         self.declarations.record(&name, names)?;
+        if let Some(expected) = self.declarations.constructor_fields(&format!("rv_{name}")) {
+            if expected != init {
+                return Err(format!("invalid record field order in {name}"));
+            }
+        }
         #[cfg(rv_scanner)]
         return Ok(super::scanner::render_record(
             name,
@@ -713,7 +703,7 @@ impl Parser {
     }
 
     fn call(&mut self, target: &str, scope: &Scope) -> Result<String> {
-        Ok(format!("{target}({})", self.call_arguments(target, scope)?))
+        Ok(format!("{target}({})", self.call_arguments(target, scope)?.join(",")))
     }
 
     // Each slot specifies whether the callee may advance captured state.
@@ -809,7 +799,7 @@ impl Parser {
         Ok(format!("{prefix}|{}|{annotation} {body}", params.join(",")))
     }
 
-    fn call_arguments(&mut self, target: &str, scope: &Scope) -> Result<String> {
+    fn call_arguments(&mut self, target: &str, scope: &Scope) -> Result<Vec<String>> {
         let pos = self.words.pos - 1;
         let game = matches!(target, "lantern::rv_run" | "lantern::rv_sketch");
         self.game_loop |= game;
@@ -922,7 +912,7 @@ impl Parser {
             }
         }
         self.declarations.value(pos, target, Fields::Positional(args.len()), false);
-        Ok(args.join(","))
+        Ok(args)
     }
 
     // Evaluate subscript expressions in source order before the RHS. The
@@ -1071,11 +1061,20 @@ impl Parser {
         let args = self.call_arguments(&target, scope)?;
         // A record can share a helper's name. Its constructor must take
         // precedence for a variable or field just as it does for a literal.
-        let constructor = self.declarations.is_constructor(&target);
+        if let Some(fields) = self.declarations.constructor_fields(&target) {
+            // The pending declaration check owns arity errors. Never zip a
+            // mismatched call into a partial record or discard an argument.
+            if self.synchronous || fields.len() != args.len() {
+                return Ok(format!("{target}({})", args.join(",")));
+            }
+            let values = fields.iter().zip(args).map(|(field, value)| format!("{field}: {value}"))
+                .collect::<Vec<_>>().join(",");
+            return Ok(format!("({target} {{ {values} }})"));
+        }
+        let args = args.join(",");
         // Inspect fields directly. Cloning a record's text or collection to
         // test its discriminant would make polling a large result expensive.
         let inspect = match target.as_str() {
-            _ if constructor => None,
             "rv_list_len" => Some("RvList::len"),
             "rv_is_some" => Some("::core::option::Option::is_some"),
             "rv_is_none" => Some("::core::option::Option::is_none"),
@@ -1108,9 +1107,7 @@ impl Parser {
         let call = self.test_call(pos, target, format!("{target}({args})"));
         Ok(if self.synchronous || target.starts_with("::") {
             call
-        } else if constructor
-            || (operations::value_call(target) && !self.declarations.is_function(target))
-        {
+        } else if operations::value_call(target) && !self.declarations.is_function(target) {
             // Await the value directly. Keep indirection for possible
             // recursive calls, callbacks and tasks with an opaque frame.
             format!("{call}.await")
