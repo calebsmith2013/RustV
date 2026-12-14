@@ -9,9 +9,17 @@ CALLER = r'''
 use std text as words;
 use std json;
 use std math;
+use std seq;
+use std collections;
+use std history;
 
 fn main() -> result<unit> {
     json_reads()?;
+    let visits = collections.deque([4, 5]);
+    let steps = seq.unique(collections.values(visits));
+    if seq.cycle_at(steps, 2) != some(4) { return err("wrong turn"); }
+    if history.can_undo(history.start(steps, 4)) { return err("unexpected history"); }
+    if seq.map(steps, |n| n + 2) != [6, 7] { return err("callback"); }
     let mut table = map<text,int>();
     put(table, "answer", 42);
     let n = option_unwrap_or(map_get(table, "answer"), 0);
@@ -151,11 +159,14 @@ with tempfile.TemporaryDirectory(prefix="value calls ") as directory:
                 assert f"Box::pin({name}(" not in module, (stage, name)
             assert "let child = rv_Empty();" in module
             assert "(rv_Pair { p_first: (rv_Pair { p_first: " in module
-            for name in ("rustv_modules::text::rv_trim",
+            for name in ("rustv_modules::text::rv_trim", "rustv_modules::seq::rv_unique",
+                         "rustv_modules::seq::rv_cycle_at", "rustv_modules::collections::rv_deque",
+                         "rustv_modules::collections::rv_values", "rustv_modules::history::rv_start",
+                         "rustv_modules::history::rv_can_undo",
                          "rustv_modules::json::rv_encode_record", "rustv_modules::math::rv_real",
                          "rv_int_text", "rv_map_get", "rv_map_len", "rv_option_unwrap_or"):
                 assert f"{name}(" in module and f"Box::pin({name}(" not in module, (stage, name)
-            for name in ("rv_descend", "rv_recur", "rv_other", "p_transform", "p_build",
+            for name in ("rustv_modules::seq::rv_map", "rv_descend", "rv_recur", "rv_other", "p_transform", "p_build",
                          "rv_map_first_key", "rustv_modules::time::rv_sleep"):
                 assert f"Box::pin({name}(" in module, (stage, name)
         subprocess.run([driver, "build", "--sdk-only", first, second, "-o", binary], check=True)

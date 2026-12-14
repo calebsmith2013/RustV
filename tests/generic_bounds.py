@@ -30,6 +30,10 @@ fn main() {
 }
 """
 bad = [
+    ("fn a<T: json>(T value) {}", "the json bound requires use std json"),
+    ("use std json; fn a<T>(text x) -> result<T> { json.decode(x) }", "declare `T: json`"),
+    ("use std json; struct Bag(int n); fn a<T: json>(T x) {} fn main() { a(Bag(1)); }",
+     "expected a JSON-compatible type"),
     ("fn a<T: number + number>() {}", "duplicate bound number for T"),
     ("fn a<T: eq + display>() {}", "unknown bound display for T"),
     ("fn a<T: show +>() {}", "expected identifier, got >"),

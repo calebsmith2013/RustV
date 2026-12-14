@@ -10,6 +10,13 @@
 - [Send and receive complete TCP messages](docs/api/net.md#exchange-complete-messages) or request an exact byte count. A timed-out read leaves partial data available to the next reader. [Limit queue sends and cancellation waits](docs/api/task.md#limit-a-wait) with timeouts.
 - Read a [bounded UTF-8 file](docs/api/fs.md#load-a-small-utf-8-file) with `fs.read_text_bounded`.
 
+- [Read a typed pattern](docs/language.md#read-a-level-with-a-typed-pattern), try alternatives in `if let`, `while let` and `let … else`, and share record loaders with the `json` generic bound. Compiler errors and editor suggestions identify the bound.
+
+### Changed
+
+- RustV now parses pattern heads, variant paths and field selectors in [a sixth self-hosted compiler component](compiler/patterns.rv).
+- Native calls to collection operations and callback-free sequence, grid, music, history, option and result helpers avoid boxing a future per call.
+
 ## [0.0.3](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.3) — 2026-12-14
 
 ### Added

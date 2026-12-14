@@ -1337,6 +1337,25 @@ mod scanner {
 
     include!(env!("RUSTV_SYNTAX_RS"));
 
+    include!(env!("RUSTV_PATTERNS_RS"));
+
+    pub fn pattern_head(words: Arc<Vec<String>>, pos: usize, depth: usize,
+                        constant: bool, imported: bool, library: bool) -> (rv_PatternHead, usize) {
+        let parsed = block_on(rv_parse_pattern_head(RvList(words), pos as u64, depth as u64,
+                                                    constant, imported, library));
+        (parsed.p_form, parsed.p_next as usize)
+    }
+
+    pub fn pattern_path(words: Arc<Vec<String>>, pos: usize) -> (rv_PatternPath, usize) {
+        let parsed = block_on(rv_parse_pattern_path(RvList(words), pos as u64));
+        (parsed.p_form, parsed.p_next as usize)
+    }
+
+    pub fn pattern_field(words: Arc<Vec<String>>, pos: usize) -> (rv_PatternField, usize) {
+        let parsed = block_on(rv_parse_pattern_field(RvList(words), pos as u64));
+        (parsed.p_form, parsed.p_next as usize)
+    }
+
     async fn rv_token_first_byte(word: String) -> u64 {
         word.as_bytes().first().map_or(256, |b| u64::from(*b))
     }

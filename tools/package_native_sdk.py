@@ -40,7 +40,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = "x86_64-pc-windows-gnu"
 MACOS = "aarch64-apple-darwin"
 LIBRARIES = ("rustv_std", "rustv_modules", "rustv_parquet", "rustv_audio", "rustv_lantern")
-COMPILER_MODULES = ("scanner", "records", "expressions", "types", "syntax")
+COMPILER_MODULES = ("scanner", "records", "expressions", "types", "syntax", "patterns")
 
 
 def sha(path):

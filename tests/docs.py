@@ -405,6 +405,7 @@ guide_outputs = {
     "guide-callback-types": "3 open seats\n",
     "guide-mutable-callbacks": "3, 7 after 4 calls\n",
     "guide-generic-functions": "Mai wins with 9\nLongest word is rainbow\nRain count 2\n",
+    "guide-typed-patterns": "Quarry leads north\n",
     "guide-combine-bounds": "Score: 11\nTeam: Blue Birds\n",
     "guide-keep-a-match": "Opened with 3 across 3 games\nBonus for 3\nBonus for 5\n",
     "guide-generic-data": "Pip earned 8\nRae earned a comet\n",

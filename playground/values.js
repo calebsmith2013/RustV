@@ -168,6 +168,11 @@ function typeCheck(vm, value, type, at) {
         throw new Diagnostic(at, "expected a totally ordered type, received " + type.name);
     }
     if (type.bound?.includes("eq")) requireEquality(vm, type.name, at);
+    if (type.bound?.includes("json") && !vm.program.jsonRecords.has(type.name) &&
+        !["unit", "text", "bool", "int", "i64", "f32", "f64", "bytes", "path",
+          "list", "set", "map", "option", "result", "json.Value"].includes(type.name)) {
+        throw new Diagnostic(at, "expected a JSON-compatible type. Use `json struct` for a record or `T: json` for a type parameter");
+    }
     if (vm.typeHints && type.args?.length && value !== none &&
         (value instanceof Variant || Array.isArray(value) || value instanceof OrderedMap)) {
         const known = vm.typeHints.get(value);
@@ -390,6 +395,22 @@ class Scope {
             ? new Map(generics.map(({name, bound}, i) => [name, args?.[i] || typeVariable(bound)]))
             : parent?.types;
     }
+    // A generic factory may have no argument from which to infer its output.
+    // Bind only this invocation's open slots, never shared AST annotations.
+    inferResult(result, expected) {
+        if (!expected?.name || !result) return;
+        const slot = this.types?.get(result.name);
+        if (slot) {
+            if (!slot.name) {
+                slot.name = expected.name;
+                slot.args = expected.args;
+                slot.prefix = expected.prefix;
+            }
+            return;
+        }
+        if (result.name !== expected.name) return;
+        result.args.forEach((arg, i) => this.inferResult(arg, expected.args?.[i]));
+    }
     // Resolve annotations against this invocation, never the shared AST.
     resolve(type) {
         if (!this.types || !type) return type;
@@ -414,6 +435,7 @@ class ReturnValue { constructor(value) { this.value = value; } }
 const BREAK = Symbol("break"), CONTINUE = Symbol("continue");
 
 function bindPattern(vm, scope, pattern, value) {
+    if (pattern.choices) return pattern.choices.some(item => bindPattern(vm, scope, item, value));
     if (!pattern.capture && pattern.binding) { scope.bind(pattern.binding, value); return true; }
     if (!pattern.capture && pattern.any) return true;
     // Only publish bindings after every child has matched. In particular a

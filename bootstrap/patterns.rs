@@ -356,10 +356,19 @@ impl Coverage {
             Some("integer" | "signed") => {
                 Err("integer match has a gap. Add a final _ arm or cover every value".into())
             }
-            Some("bool") => Err("bool matches require both true and false or a final _ arm".into()),
+            Some("bool") => {
+                let missing = if self.booleans[0] { "true" } else { "false" };
+                Err(format!("bool matches require both true and false or a final _ arm. Add an unconditional {missing} arm"))
+            }
             Some("option" | "result") => {
                 let [Some(left), Some(right)] = &self.branches else {
-                    return Err("match requires ok/err or some/none arms".into());
+                    let missing = match (self.family, self.branches[0].is_some()) {
+                        (Some("option"), true) => "none()",
+                        (Some("option"), false) => "some(_)",
+                        (_, true) => "err(_)",
+                        (_, false) => "ok(_)",
+                    };
+                    return Err(format!("match requires ok/err or some/none arms. Add an unconditional {missing} arm"));
                 };
                 left.check(declarations, pos)?;
                 right.check(declarations, pos)
@@ -528,128 +537,170 @@ impl Parser {
         names: &mut BTreeSet<String>,
         depth: usize,
     ) -> Result<Case> {
-        if depth > 96 {
-            return Err("pattern nesting exceeds 96 levels".into());
-        }
-        if token == "_" {
-            return Ok(Case::Any);
-        }
-        if token == "[" {
-            return self.list_pattern(names, depth);
-        }
-        if !self.at(":") && !self.at("(") {
-            match self.declarations.constants.get(&token) {
-                Some(Value::Bool(flag)) => return Ok(Case::Bool(*flag)),
-                Some(Value::Text(text)) => return Ok(Case::Text(text.to_string())),
-                Some(Value::Integer(..)) => return self.integer_pattern(token),
-                Some(_) => return Err("floating-point constants cannot be patterns".into()),
-                None => {}
-            }
-        }
-        if token == "true" || token == "false" {
-            return Ok(Case::Bool(token == "true"));
-        }
-        if token.starts_with('"') {
-            return Ok(Case::Text(token));
-        }
-        if token == "-" || token.starts_with(|ch: char| ch.is_ascii_digit()) {
-            return self.integer_pattern(token);
-        }
-        if !token.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_') {
-            return Err(format!("expected a pattern, got {token}"));
-        }
-        if self.starts_imported_variant(&token) {
-            return Ok(Case::Unit(self.imported_variant(&token)?));
-        }
-        if self.at(":") || self.starts_library_type(&token) {
-            let pos = self.words.pos - 1;
-            let mut tag = if self.at(":") {
-                format!("rv_{token}")
-            } else {
-                self.qualified(token.clone())?
-            };
-            self.path_separator()?;
-            if !self.at("{") {
-                tag.push_str(&format!("::v_{}", self.name()?));
-                if self.at("(") {
-                    self.take()?;
-                    let mut fields = Vec::new();
-                    while !self.at(")") {
-                        fields.push(self.pattern(names, depth + 1)?);
-                        if !self.at(",") {
-                            break;
-                        }
-                        self.take()?;
-                    }
-                    self.expect(")")?;
-                    self.declarations
-                        .value(pos, &tag, Fields::Positional(fields.len()), false);
-                    return Ok(Case::Positional(tag, fields));
-                }
-                if !self.at(":") {
-                    self.declarations.value(pos, &tag, Fields::Unit, false);
-                    return Ok(Case::Unit(tag));
-                }
-                self.path_separator()?;
-            }
-            self.expect("{")?;
-            let mut fields = BTreeMap::new();
-            let mut positions = BTreeMap::new();
-            let mut rest = false;
-            while !self.at("}") {
-                if self.at("..") {
-                    self.take()?;
-                    rest = true;
-                    if !self.at("}") {
-                        return Err(".. must be last in a field pattern".into());
-                    }
-                    break;
-                }
-                let name = self.name()?;
-                if positions.insert(name.clone(), self.words.pos - 1).is_some() {
-                    return Err(format!("duplicate field {name}"));
-                }
-                let case = if self.at(":") {
-                    self.take()?;
-                    self.pattern(names, depth + 1)?
-                } else if self.declarations.constants.contains_key(&name) {
-                    self.pattern_from(name.clone(), names, depth + 1)?
-                } else {
-                    bind(names, name.clone())?
+        use super::syntax::rv_PatternHead::*;
+        let pos = self.words.pos - 1;
+        let (form, next) = super::syntax::pattern_head(
+            self.words.all.clone(),
+            pos,
+            depth,
+            self.declarations.constants.contains_key(&token),
+            self.starts_imported_variant(&token),
+            self.starts_library_type(&token),
+        );
+        self.words.pos = next;
+        match form {
+            v_Any => Ok(Case::Any),
+            v_List => self.list_pattern(names, depth),
+            v_Constant => match self.declarations.constants.get(&token) {
+                Some(Value::Bool(flag)) => Ok(Case::Bool(*flag)),
+                Some(Value::Text(text)) => Ok(Case::Text(text.to_string())),
+                Some(Value::Integer(..)) => self.integer_pattern(token),
+                _ => Err("floating-point constants cannot be patterns".into()),
+            },
+            v_Boolean(flag) => Ok(Case::Bool(flag)),
+            v_Literal => Ok(Case::Text(token)),
+            v_Integer => self.integer_pattern(token),
+            v_Imported => Ok(Case::Unit(self.imported_variant(&token)?)),
+            v_Local => bind(names, token),
+            v_Named => self.named_pattern(token, names, depth, pos),
+            v_Empty => Ok(Case::Unit("Option::None".into())),
+            v_Wrapped(word) => {
+                let tag = match word.as_str() {
+                    "ok" => "Result::Ok",
+                    "err" => "Result::Err",
+                    "some" => "Option::Some",
+                    _ => return Err(format!("unknown variant pattern {word}")),
                 };
-                fields.insert(name, case);
-                if !self.at(",") {
-                    break;
-                }
-                self.take()?;
+                let item = self.pattern(names, depth + 1)?;
+                self.end_arguments()?;
+                Ok(Case::Positional(tag.into(), vec![item]))
             }
-            self.expect("}")?;
-            self.declarations.value(
-                pos,
-                &tag,
-                Fields::Named(positions),
-                rest,
-            );
-            return Ok(Case::Named(tag, fields, rest));
+            v_Failure(message) => Err(message),
         }
-        if depth != 0 && !self.at("(") {
-            return bind(names, token);
+    }
+
+    fn named_pattern(
+        &mut self,
+        token: String,
+        names: &mut BTreeSet<String>,
+        depth: usize,
+        pos: usize,
+    ) -> Result<Case> {
+        use super::syntax::{self, rv_PatternPath::*};
+        let mut tag = if self.at(":") { format!("rv_{token}") } else { self.qualified(token)? };
+        self.path_separator()?;
+        let (form, next) = syntax::pattern_path(self.words.all.clone(), self.words.pos);
+        self.words.pos = next;
+        match form {
+            v_Failure(message) => return Err(message),
+            v_Unit(name) => {
+                tag.push_str(&format!("::v_{name}"));
+                self.declarations.value(pos, &tag, Fields::Unit, false);
+                return Ok(Case::Unit(tag));
+            }
+            v_Tuple(name) => {
+                tag.push_str(&format!("::v_{name}"));
+                let mut fields = Vec::new();
+                while !self.at(")") {
+                    fields.push(self.pattern(names, depth + 1)?);
+                    if !self.at(",") { break; }
+                    self.take()?;
+                }
+                self.expect(")")?;
+                self.declarations.value(pos, &tag, Fields::Positional(fields.len()), false);
+                return Ok(Case::Positional(tag, fields));
+            }
+            v_Record => {}
+            v_Fields(name) => tag.push_str(&format!("::v_{name}")),
         }
-        let tag = match token.as_str() {
-            "ok" => "Result::Ok",
-            "err" => "Result::Err",
-            "some" => "Option::Some",
-            "none" => "Option::None",
-            _ => return Err(format!("unknown variant pattern {token}")),
+        let mut fields = BTreeMap::new();
+        let mut positions = BTreeMap::new();
+        let mut rest = false;
+        while !self.at("}") {
+            use syntax::rv_PatternField::*;
+            let start = self.words.pos;
+            let (form, next) = syntax::pattern_field(self.words.all.clone(), start);
+            self.words.pos = next;
+            let (name, explicit) = match form {
+                v_Rest => { rest = true; break; }
+                v_Failure(message) => return Err(message),
+                v_Named(name) => (name, true),
+                v_Short(name) => (name, false),
+            };
+            if positions.insert(name.clone(), start).is_some() {
+                self.words.pos = start + 1;
+                return Err(format!("duplicate field {name}"));
+            }
+            let case = if explicit {
+                self.pattern(names, depth + 1)?
+            } else if self.declarations.constants.contains_key(&name) {
+                self.pattern_from(name.clone(), names, depth + 1)?
+            } else {
+                bind(names, name.clone())?
+            };
+            fields.insert(name, case);
+            if !self.at(",") { break; }
+            self.take()?;
+        }
+        self.expect("}")?;
+        self.declarations.value(pos, &tag, Fields::Named(positions), rest);
+        Ok(Case::Named(tag, fields, rest))
+    }
+
+    // Conditional alternatives all publish the same names. Use the borrowed
+    // projection path for retries so the subject is evaluated only once.
+    fn binding_alternatives(
+        &mut self,
+        first: Case,
+        names: &BTreeSet<String>,
+    ) -> Result<Vec<Case>> {
+        let mut choices = vec![first];
+        if self.at("|") {
+            let mut coverage = Coverage::default();
+            coverage.observe(&choices[0], false)?;
+            while self.at("|") {
+                self.take()?;
+                let mut bindings = BTreeSet::new();
+                let case = self.pattern(&mut bindings, 0)?;
+                if &bindings != names {
+                    return Err("all binding alternatives must bind the same names".into());
+                }
+                coverage.observe(&case, false)?;
+                choices.push(case);
+            }
+        }
+        Ok(choices)
+    }
+
+    fn binding_test(choices: &[Case], names: &BTreeSet<String>, value: String) -> String {
+        if let [only] = choices {
+            return only.test(names, value);
+        }
+        let bindings = lists::tuple(names);
+        let mut code = format!("Option::Some({bindings}) = ('rv_choice: {{ let subject = &({value}); ");
+        for choice in choices {
+            let attempt = choice.extract(names, "subject");
+            code.push_str(&format!("if let Option::Some(found) = {attempt} {{ break 'rv_choice Option::Some(found); }} "));
+        }
+        code.push_str("Option::None })");
+        code
+    }
+
+    // Scope the annotation to the original subject, before extracting
+    // fields or comparing literals. The initializer runs exactly once.
+    fn pattern_subject(&mut self, scope: &Scope, minimum: u8) -> Result<String> {
+        let annotation = if self.at(":") {
+            self.take()?;
+            Some(self.ty()?)
+        } else {
+            None
         };
-        self.expect("(")?;
-        if token == "none" {
-            self.expect(")")?;
-            return Ok(Case::Unit(tag.into()));
-        }
-        let item = self.pattern(names, depth + 1)?;
-        self.end_arguments()?;
-        Ok(Case::Positional(tag.into(), vec![item]))
+        self.expect("=")?;
+        let value = self.expression(scope, minimum)?;
+        Ok(match annotation {
+            Some(ty) => format!("({{ let pattern_input: {ty} = {value}; pattern_input }})"),
+            None => value,
+        })
     }
 
     pub(super) fn loop_pattern(
@@ -689,12 +740,16 @@ impl Parser {
                 self.take()?;
                 let mut names = BTreeSet::new();
                 let case = self.pattern(&mut names, 0)?;
-                self.expect("=")?;
+                let choices = self.binding_alternatives(case, &names)?;
                 // A boolean or wildcard pattern can already match an entire
                 // logical expression, e.g. `if let false = ready && running`.
-                let minimum = if matches!(case.shape(), Case::Any | Case::Bool(_)) { 0 } else { and + 1 };
-                let value = self.expression(current, minimum)?;
-                tests.push(format!("let {}", case.test(&names, value)));
+                let minimum = if choices.len() == 1 && matches!(choices[0].shape(), Case::Any | Case::Bool(_)) {
+                    0
+                } else {
+                    and + 1
+                };
+                let value = self.pattern_subject(current, minimum)?;
+                tests.push(format!("let {}", Self::binding_test(&choices, &names, value)));
                 let inner = success.get_or_insert_with(|| scope.clone());
                 for name in names {
                     if !bound.insert(name.clone()) {
@@ -743,16 +798,16 @@ impl Parser {
     ) -> Result<()> {
         let mut names = BTreeSet::new();
         let case = self.pattern_from(local, &mut names, 0)?;
-        self.expect("=")?;
-        let value = self.expression(scope, 0)?;
+        let choices = self.binding_alternatives(case, &names)?;
+        let value = self.pattern_subject(scope, 0)?;
         code.push_str("let ");
-        code.push_str(&case.test(&names, value));
-        if !case.irrefutable() || self.at("else") {
+        code.push_str(&Self::binding_test(&choices, &names, value));
+        if choices.len() > 1 || !choices[0].irrefutable() || self.at("else") {
             self.expect("else")?;
             code.push_str(" else ");
             // Both the initializer and the failure block see the old scope.
             self.block(scope.clone(), code)?;
-        } else if case.needs_extraction() {
+        } else if choices[0].needs_extraction() {
             code.push_str(" else { unreachable!() }");
         }
         self.expect(";")?;

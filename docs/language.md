@@ -515,6 +515,9 @@ Rain count 2
   multiplication, division and remainder, including compound assignment.
 * Use `T: show` to insert a number, boolean or text into an interpolated
   string. For custom types, accept a formatting callback.
+* Use `T: json` with `use std json;` to write a loader or encoder for
+  several [JSON record types](api/json.md#decode-a-known-shape). Use `json struct`
+  for each record that should cross the file boundary.
 * Use `T: send` for owned values you can pass to and share with a native
   task. The native compiler checks the thread-safety and lifetime requirements.
 
@@ -1141,6 +1144,42 @@ while let some(entry) = glob.next(entries)? {
     push(found, entry);
 }
 ```
+
+### Read a level with a typed pattern
+
+Write the type of the **whole input** after the pattern. In this example
+`read` needs to know what it should decode. The annotation tells it to
+return `result<Level>`. The first tile can be a gate or a sign. Try
+changing `"sign"` to `"rock"` in the input to follow the fallback.
+
+```rustv playground id=typed-patterns
+use std json;
+json struct Level(text name, list<text> tiles);
+
+fn read<T: json>(text source) -> result<T> {
+    return json.decode(source);
+}
+
+fn main() {
+    let data = "{\"name\":\"Quarry\",\"tiles\":[\"sign\",\"north\"]}";
+    if let ok(Level::{name, tiles}): result<Level> = read(data) {
+        let ["gate", direction] | ["sign", direction] = tiles else {
+            print("No direction here");
+            return;
+        };
+        print(f"{name} leads {direction}");
+    }
+}
+```
+
+```text
+Quarry leads north
+```
+
+`if let`, `while let` and `let … else` try alternatives from left to right.
+The input runs once per test. Each choice must bind the same names with
+compatible types. A later `&&` condition runs after the first match.
+If the condition fails, the branch is skipped.
 
 ### Check for an empty seat
 

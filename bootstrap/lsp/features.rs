@@ -54,6 +54,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             ("add", "Addition and text concatenation"),
             ("number", "Arithmetic on int, i64, f32 and f64"),
             ("show", "Text interpolation"),
+            ("json", "Read and write typed JSON with use std json"),
             ("send", "Owned values that can be shared with a native task"),
         ] {
             if !bounds.split('+').any(|word| word.trim() == name) {

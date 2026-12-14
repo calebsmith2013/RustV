@@ -146,10 +146,13 @@ fn parse_bounds(list<text> tokens, int start, text parameter, bool freestanding)
             if freestanding { return ParsedType("", item.next, "show requires the text runtime"); }
             code += " + RvTextPart";
         }
+        else if name == "json" {
+            code += " + rustv_modules::serde::Serialize + rustv_modules::serde::de::DeserializeOwned";
+        }
         else if name == "send" { code += " + Send + Sync + 'static"; }
         else {
             return ParsedType("", item.next,
-                "unknown bound " + name + " for " + parameter + ", expected eq, ord, add, number, show or send");
+                "unknown bound " + name + " for " + parameter + ", expected eq, ord, add, number, show, json or send");
         }
         if type_token(tokens, item.next) != "+" { return ParsedType(code, item.next, ""); }
         pos = item.next + 1;

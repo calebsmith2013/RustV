@@ -201,6 +201,7 @@ class Runtime {
                     scope.bind(parameter, args[i], mutable, type);
                 }
             });
+            if (fn.generics.length && expected) scope.inferResult(fn.result, expected);
             if (++this.depth > 96) throw new Diagnostic(at, "call depth exceeds 96");
             const trace = this.program.prefix ? null : this.trace;
             trace?.stack.push(traceLabel(name).slice(0, 96));
@@ -723,8 +724,10 @@ class Runtime {
     }
     test(scope, tests) {
         const inner = new Scope(scope);
-        for (const {pattern, expr} of tests) {
-            const value = this.evaluate(inner, expr);
+        for (const {pattern, expr, type} of tests) {
+            const hint = inner.resolve(type);
+            const value = this.evaluate(inner, expr, false, hint);
+            if (hint) typeCheck(this, value, hint, expr.at);
             if (!(pattern ? bindPattern(this, inner, pattern, value) : requireType(value, "bool", expr.at))) return null;
         }
         return inner;
@@ -802,6 +805,7 @@ class Runtime {
                     const hint = scope.resolve(node.type);
                     const value = this.evaluate(scope, node.expr, false, hint);
                     if (node.pattern) {
+                        if (hint) typeCheck(this, value, hint, node.at);
                         if (!bindPattern(this, scope, node.pattern, value)) {
                             if (!node.other) throw new Diagnostic(node.at, "record pattern did not match");
                             this.block(node.other, new Scope(scope));

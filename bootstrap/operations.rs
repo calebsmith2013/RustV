@@ -14,6 +14,14 @@ pub(super) fn value_call(target: &str) -> bool {
         if standard.starts_with("text::rv_") || standard.starts_with("math::rv_") {
             return true;
         }
+        // These libraries are pure. Preserve the indirection whenever a
+        // callback could lead back into the current function.
+        if standard.starts_with("collections::rv_") {
+            return true;
+        }
+        if let Ok(Some(operation)) = lookup(target) {
+            return operation.callbacks.is_empty();
+        }
         // The JSON module also contains snapshot I/O. Only inline its
         // in-memory operations. Encoding has worker-backed operations too.
         if let Some(name) = standard.strip_prefix("json::rv_") {

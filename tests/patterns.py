@@ -61,6 +61,9 @@ def check(stage, work):
     actual = subprocess.check_output([app], text=True, timeout=15)
     assert actual.splitlines() == ["label", "base", "read", "read", "read", "snow",
                                    "right", "left", "ready"], actual
+    actual = subprocess.check_output([stage, "run", ROOT / "tests/typed_patterns.rv"], text=True, timeout=60)
+    assert actual.splitlines() == ["Basil found 15", "Basil", "3 and 2 more", "Moon", "go", "1", "2",
+                                   "once", "Won 4", "letter"], (stage, actual)
     # A nested arm and guard must be lowered once, even when alternatives
     # compare different strings in the same position.
     for guard in (False, True):
@@ -85,6 +88,9 @@ def check(stage, work):
                       wrapped + " {} N::Value(4096..=0xffffffffffffffff) {} } }")
     subprocess.run([stage, "emit-module", source, "-o", target], check=True, timeout=10)
     bad = [
+        ('if let some(n) | none() = some(2) {}', "must bind the same names"),
+        ('let [x] | [x, y] = [1] else { return; };', "must bind the same names"),
+        ('while let 1 | 1 = 2 {}', "duplicate or unreachable"),
         ('let [a, a] = [1, 2] else { return; };', "duplicate binding a"),
         ('if let [a, ..a] = [1] {}', "duplicate binding a"),
         ('if let [..a, ..b] = [1] {}', "only one .."),

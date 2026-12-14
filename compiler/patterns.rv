@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The RustV parser consumes the head, payload opener and suffix of each
+// pattern. The driver owns the declaration table, scope and coverage checks.
+// Positions use the same absolute cursors as statements and expressions.
+enum PatternHead {
+    Any,
+    List,
+    Constant,
+    Boolean(bool),
+    Literal,
+    Integer,
+    Local,
+    Imported,
+    Named,
+    Empty,
+    Wrapped(text),
+    Failure(text),
+}
+struct ParsedPattern(PatternHead form, int next);
+
+fn parse_pattern_head(list<text> tokens, int start, int depth, bool constant, bool imported, bool library) -> ParsedPattern {
+    let word = type_token(tokens, start);
+    let pos = start + 1;
+    if depth > 96 {
+        return ParsedPattern(PatternHead::Failure("pattern nesting exceeds 96 levels"), pos);
+    }
+    if word == "_" { return ParsedPattern(PatternHead::Any, pos); }
+    if word == "[" { return ParsedPattern(PatternHead::List, pos); }
+    let next = type_token(tokens, pos);
+    let qualified = next == ":" && type_token(tokens, pos + 1) == ":";
+    if constant && !qualified && next != "(" { return ParsedPattern(PatternHead::Constant, pos); }
+    if word == "true" || word == "false" {
+        return ParsedPattern(PatternHead::Boolean(word == "true"), pos);
+    }
+    let first = token_first_byte(word);
+    if first == 34 { return ParsedPattern(PatternHead::Literal, pos); }
+    if word == "-" || digit(first) { return ParsedPattern(PatternHead::Integer, pos); }
+    if !letter(first) {
+        return ParsedPattern(PatternHead::Failure("expected a pattern, got " + word), pos);
+    }
+    if imported { return ParsedPattern(PatternHead::Imported, pos); }
+    if qualified || library { return ParsedPattern(PatternHead::Named, pos); }
+    if depth > 0 && next != "(" { return ParsedPattern(PatternHead::Local, pos); }
+    if word != "none" && word != "some" && word != "ok" && word != "err" {
+        return ParsedPattern(PatternHead::Failure("unknown variant pattern " + word), pos);
+    }
+    if next != "(" {
+        return ParsedPattern(PatternHead::Failure(required_token(next, "(")), pos + int_from_flag(next != ""));
+    }
+    if word == "none" {
+        let end = type_token(tokens, pos + 1);
+        if end != ")" {
+            return ParsedPattern(PatternHead::Failure(required_token(end, ")")), pos + 1 + int_from_flag(end != ""));
+        }
+        return ParsedPattern(PatternHead::Empty, pos + 2);
+    }
+    return ParsedPattern(PatternHead::Wrapped(word), pos + 1);
+}
+
+fn int_from_flag(bool present) -> int {
+    if present { 1 } else { 0 }
+}
+
+// A doubled colon introduces a payload, a single colon annotates the
+// subject. Leave the latter for a typed let or conditional binding.
+enum PatternPath {
+    Record,
+    Unit(text),
+    Tuple(text),
+    Fields(text),
+    Failure(text),
+}
+struct ParsedPath(PatternPath form, int next);
+
+fn parse_pattern_path(list<text> tokens, int start) -> ParsedPath {
+    let first = type_token(tokens, start);
+    if first == "{" { return ParsedPath(PatternPath::Record, start + 1); }
+    let name = type_name_at(tokens, start);
+    if name.error != "" { return ParsedPath(PatternPath::Failure(name.error), name.next); }
+    let next = type_token(tokens, name.next);
+    if next == "(" { return ParsedPath(PatternPath::Tuple(name.code), name.next + 1); }
+    if next == ":" && type_token(tokens, name.next + 1) == ":" {
+        let pos = name.next + 2;
+        let brace = type_token(tokens, pos);
+        if brace != "{" {
+            return ParsedPath(PatternPath::Failure(required_token(brace, "{")), pos + int_from_flag(brace != ""));
+        }
+        return ParsedPath(PatternPath::Fields(name.code), pos + 1);
+    }
+    return ParsedPath(PatternPath::Unit(name.code), name.next);
+}
+
+enum PatternField {
+    Rest,
+    Named(text),
+    Short(text),
+    Failure(text),
+}
+struct ParsedField(PatternField form, int next);
+
+fn parse_pattern_field(list<text> tokens, int start) -> ParsedField {
+    if type_token(tokens, start) == ".." {
+        if type_token(tokens, start + 1) != "}" {
+            return ParsedField(PatternField::Failure(".. must be last in a field pattern"), start + 1);
+        }
+        return ParsedField(PatternField::Rest, start + 1);
+    }
+    let field = type_name_at(tokens, start);
+    if field.error != "" { return ParsedField(PatternField::Failure(field.error), field.next); }
+    if type_token(tokens, field.next) == ":" {
+        return ParsedField(PatternField::Named(field.code), field.next + 1);
+    }
+    return ParsedField(PatternField::Short(field.code), field.next);
+}

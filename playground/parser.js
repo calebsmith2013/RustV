@@ -364,19 +364,31 @@ class Parser {
             return {binding: tag, at};
         }
         const items = this.eat("(") ? this.items(")", () => this.pattern(true)) : [];
-        if (this.eat(":")) {
+        if (this.peek() === ":" && this.peek(1) === ":") {
+            this.take(":");
             this.take(":");
             return {tag, items, ...this.named(true), at};
         }
         return {tag, items, fields: [], at};
     }
+    bindingPattern() {
+        const first = this.pattern();
+        if (this.peek() !== "|") return first;
+        const choices = [first];
+        while (this.eat("|")) choices.push(this.pattern());
+        return {choices, at: first.at};
+    }
     condition() {
         const tests = [];
         do {
-            let pattern;
-            if (this.eat("let")) { pattern = this.pattern(); this.take("="); }
+            let pattern, type;
+            if (this.eat("let")) {
+                pattern = this.bindingPattern();
+                if (this.eat(":")) type = this.type();
+                this.take("=");
+            }
             const guarded = pattern && !pattern.any && typeof pattern.literal !== "boolean";
-            tests.push({pattern, expr: this.expr(1, false, guarded)});
+            tests.push({pattern, type, expr: this.expr(1, false, guarded)});
         } while (this.eat("&&"));
         return tests;
     }
@@ -422,11 +434,11 @@ class Parser {
                 (this.peek() === "_" && ["=", "as"].includes(this.peek(1))) || this.peek(1) === "(" ||
                 (this.peek(1) === "." && this.peek(3) === ":") ||
                 (this.peek(1) === ":" && this.peek(2) === ":")) {
-                node.pattern = this.pattern();
+                node.pattern = this.bindingPattern();
             } else {
                 node.name = this.take();
-                if (this.eat(":")) node.type = this.type();
             }
+            if (this.eat(":")) node.type = this.type();
             this.take("=");
             node.expr = this.expr();
             if (node.pattern && this.eat("else")) node.other = this.block();

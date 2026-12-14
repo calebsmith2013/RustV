@@ -552,11 +552,22 @@ impl Parser {
         self.expect(";")?;
         let attrs = if let Some(abi) = abi {
             abi.record(&name, layout_fields)?;
-            "#[repr(C)] "
+            String::from("#[repr(C)] ")
         } else if json {
-            "#[derive(rustv_modules::serde::Serialize,rustv_modules::serde::Deserialize)] #[serde(crate = \"rustv_modules::serde\")] "
+            // DeserializeOwned already covers every input lifetime. Asking
+            // Serde to infer a second bound on the same parameter is ambiguous.
+            let extra = if declaration.contains("::DeserializeOwned") {
+                let bounds = parameters.names.iter().zip(&parameters.bounds)
+                    .filter(|(_, bound)| !bound.contains("::DeserializeOwned"))
+                    .map(|(name, _)| format!("{name}: rustv_modules::serde::Deserialize<'de>"))
+                    .collect::<Vec<_>>().join(",");
+                format!(", bound(deserialize = {bounds:?})")
+            } else {
+                String::new()
+            };
+            format!("#[derive(rustv_modules::serde::Serialize,rustv_modules::serde::Deserialize)] #[serde(crate = \"rustv_modules::serde\"{extra})] ")
         } else {
-            ""
+            String::new()
         };
         self.declarations.record(&name, names)?;
         if let Some(expected) = self.declarations.constructor_fields(&format!("rv_{name}")) {
@@ -567,7 +578,7 @@ impl Parser {
         #[cfg(rv_scanner)]
         return Ok(super::scanner::render_record(
             name,
-            attrs.into(),
+            attrs,
             declaration,
             applied,
             fields,
@@ -1940,6 +1951,9 @@ impl Parser {
                 self.take()?;
                 self.type_bounds(&name)?
             } else { String::new() };
+            if bound.contains("::DeserializeOwned") && !self.standard.contains("json") {
+                return Err("the json bound requires use std json;".into());
+            }
             parameters.names.push(format!("rv_{name}"));
             parameters.bounds.push(format!("rv_{name}: Clone{bound}"));
             if !self.at(",") { break; }
@@ -1973,8 +1987,9 @@ impl Parser {
                 "number" => " + RvNumber",
                 "show" if self.freestanding => return Err("show requires the text runtime".into()),
                 "show" => " + RvTextPart",
+                "json" => " + rustv_modules::serde::Serialize + rustv_modules::serde::de::DeserializeOwned",
                 "send" => " + Send + Sync + 'static",
-                _ => return Err(format!("unknown bound {bound} for {name}, expected eq, ord, add, number, show or send")),
+                _ => return Err(format!("unknown bound {bound} for {name}, expected eq, ord, add, number, show, json or send")),
             });
             if !self.at("+") { return Ok(code); }
             self.take()?;

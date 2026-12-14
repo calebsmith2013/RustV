@@ -184,7 +184,7 @@ fn bonus() -> int { return 2; }
         edit(10, sample)
         choices = ask("textDocument/completion", dict(textDocument=doc, position=dict(line=0, character=len(sample))))
         names = {c["label"] for c in choices}
-        assert names == {"number", "show", "send", "eq", "ord"}, names
+        assert names == {"number", "show", "send", "eq", "ord", "json"}, names
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

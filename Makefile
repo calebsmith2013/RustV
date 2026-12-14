@@ -25,7 +25,7 @@ COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs
 COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/option.rs stdlib/modules/result.rs
 COMPILER_SOURCES += bootstrap/starters.rs bootstrap/exercises.rs $(wildcard examples/lantern/*.rv examples/lantern/*.json)
 COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tutorials/ferry/* docs/tutorials/post/*)
-COMPONENTS := scanner records expressions types syntax
+COMPONENTS := scanner records expressions types syntax patterns
 STAGE1 := $(addprefix build/,$(addsuffix .rs,$(COMPONENTS)))
 STAGE2 := $(addprefix build/,$(addsuffix -stage2.rs,$(COMPONENTS)))
 LIBRARIES := librustv_std.rlib librustv_modules.rlib librustv_audio.rlib librustv_parquet.rlib
@@ -113,6 +113,7 @@ RUSTV_RECORDS_RS="$(abspath build/records$(1).rs)" \
 RUSTV_TYPES_RS="$(abspath build/types$(1).rs)" \
 RUSTV_EXPRESSIONS_RS="$(abspath build/expressions$(1).rs)" \
 RUSTV_SYNTAX_RS="$(abspath build/syntax$(1).rs)" \
+RUSTV_PATTERNS_RS="$(abspath build/patterns$(1).rs)" \
 rustc --edition=2021 $(2) --cfg rv_scanner bootstrap/compiler.rs)
 endef
 

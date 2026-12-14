@@ -1,0 +1,39 @@
+use std json;
+
+json struct Bag(text name, int score);
+enum Mode { Play, End(int), Prize { text tag, int score } }
+json struct Packet<T: json, U>(T data, U note);
+fn read<T: json>(text s) -> result<T> { return json.decode(s); }
+fn write<T: json>(T item) -> result<text> { return json.encode_record(item); }
+
+fn once() -> list<int> { print("once"); [8, 7, 6] }
+fn main() -> result<unit> {
+    let input = "{\"name\":\"Basil\",\"score\":13}";
+    if let ok(Bag::{name, score} as bag): result<Bag> = json.decode(input)
+       && let some(bonus): option<int> = some(2) && score > 10 {
+        print(f"{name} found {bag.score + bonus}");
+    }
+    let ok(done): result<Bag> = json.decode(input) else { return err("decode"); };
+    print(done.name);
+    let stored: Packet<Bag, text> = read(write(Packet(done, "later"))?)?;
+    if stored.note != "later" || stored.data.name != done.name { return err("generic"); }
+    if let ok(score): result<int> = read("17") && score != 17 { return err("generic integer"); }
+    let [first, ..rest]: list<int> = json.decode("[3,5,8]")? else { return err("empty"); };
+    print(f"{first} and {list_len(rest)} more");
+    let mode = Mode::Prize::{tag: "Moon", score: 4};
+    if let Mode::Prize::{tag, ..}: Mode = mode { print(tag); }
+    if let Mode::Play: Mode = Mode::Play { print("go"); }
+    if let ok(_): result<Bag> = json.decode("[]") { return err("invalid level"); }
+    let mut n = 0;
+    while let some(value): option<int> = list_get([1, 2], n) {
+        n += 1;
+        print(int_text(value));
+    }
+    let [move, 9, ..] | [8, move, ..]: list<int> = once() else { return err("no move"); };
+    if move != 7 { return err("retried binding"); }
+    if let Mode::End(score) | Mode::Prize::{score, ..} = mode && score > 3 {
+        print(f"Won {score}");
+    }
+    if let "x" | "y" = "y" { print("letter"); }
+    return ok(());
+}

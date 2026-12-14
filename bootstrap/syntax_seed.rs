@@ -258,3 +258,126 @@ pub(super) fn primary(
         _ => (v_Name(word.into()), next),
     }
 }
+
+// Seed counterpart of compiler/patterns.rv. Each result includes the first
+// unread token so the driver can point at a malformed payload or field.
+pub(super) enum rv_PatternHead {
+    v_Any,
+    v_List,
+    v_Constant,
+    v_Boolean(bool),
+    v_Literal,
+    v_Integer,
+    v_Local,
+    v_Imported,
+    v_Named,
+    v_Empty,
+    v_Wrapped(String),
+    v_Failure(String),
+}
+
+pub(super) fn pattern_head(
+    words: Arc<Vec<String>>,
+    start: usize,
+    depth: usize,
+    constant: bool,
+    imported: bool,
+    library: bool,
+) -> (rv_PatternHead, usize) {
+    use rv_PatternHead::*;
+    let at = |i| words.get(i).map(String::as_str).unwrap_or("");
+    let word = at(start);
+    let pos = start + 1;
+    let next = at(pos);
+    let qualified = next == ":" && at(pos + 1) == ":";
+    let form = match word {
+        _ if depth > 96 => v_Failure("pattern nesting exceeds 96 levels".into()),
+        "_" => v_Any,
+        "[" => v_List,
+        _ if constant && !qualified && next != "(" => v_Constant,
+        "true" | "false" => v_Boolean(word == "true"),
+        _ if word.starts_with('"') => v_Literal,
+        _ if word == "-" || word.starts_with(|ch: char| ch.is_ascii_digit()) => v_Integer,
+        _ if !word.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_') =>
+            v_Failure(format!("expected a pattern, got {word}")),
+        _ if imported => v_Imported,
+        _ if qualified || library => v_Named,
+        _ if depth > 0 && next != "(" => v_Local,
+        "ok" | "err" | "some" | "none" => {
+            if next != "(" {
+                return (v_Failure(expected(next, "(")), pos + usize::from(!next.is_empty()));
+            }
+            if word != "none" {
+                return (v_Wrapped(word.into()), pos + 1);
+            }
+            let close = at(pos + 1);
+            if close != ")" {
+                return (v_Failure(expected(close, ")")), pos + 1 + usize::from(!close.is_empty()));
+            }
+            return (v_Empty, pos + 2);
+        }
+        _ => v_Failure(format!("unknown variant pattern {word}")),
+    };
+    (form, pos)
+}
+
+pub(super) enum rv_PatternPath {
+    v_Record,
+    v_Unit(String),
+    v_Tuple(String),
+    v_Fields(String),
+    v_Failure(String),
+}
+
+fn pattern_name(words: &[String], pos: usize) -> Result<String, String> {
+    let word = words.get(pos).ok_or("unexpected end of file")?;
+    if word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+        Ok(word.clone())
+    } else {
+        Err(format!("expected identifier, got {word}"))
+    }
+}
+
+pub(super) fn pattern_path(words: Arc<Vec<String>>, start: usize) -> (rv_PatternPath, usize) {
+    use rv_PatternPath::*;
+    let at = |i| words.get(i).map(String::as_str).unwrap_or("");
+    if at(start) == "{" {
+        return (v_Record, start + 1);
+    }
+    let name = match pattern_name(&words, start) {
+        Ok(name) => name,
+        Err(message) => return (v_Failure(message), (start + 1).min(words.len())),
+    };
+    match at(start + 1) {
+        "(" => (v_Tuple(name), start + 2),
+        ":" if at(start + 2) == ":" => match at(start + 3) {
+            "{" => (v_Fields(name), start + 4),
+            word => (v_Failure(expected(word, "{")), (start + 4).min(words.len())),
+        },
+        _ => (v_Unit(name), start + 1),
+    }
+}
+
+pub(super) enum rv_PatternField {
+    v_Rest,
+    v_Named(String),
+    v_Short(String),
+    v_Failure(String),
+}
+
+pub(super) fn pattern_field(words: Arc<Vec<String>>, start: usize) -> (rv_PatternField, usize) {
+    use rv_PatternField::*;
+    let at = |i| words.get(i).map(String::as_str).unwrap_or("");
+    if at(start) == ".." {
+        return if at(start + 1) == "}" {
+            (v_Rest, start + 1)
+        } else {
+            (v_Failure(".. must be last in a field pattern".into()), start + 1)
+        };
+    }
+    match pattern_name(&words, start) {
+        Err(message) => (v_Failure(message), (start + 1).min(words.len())),
+        Ok(name) if at(start + 1) == ":" => (v_Named(name), start + 2),
+        Ok(name) => (v_Short(name), start + 1),
+    }
+}
