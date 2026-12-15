@@ -3043,6 +3043,9 @@ impl Parser {
             let binding = if writable { Binding::Mutable } else { Binding::Immutable };
             values.scope.bindings.insert("self".into(), binding);
             values.scope.receivers.insert("self".into(), owner.into());
+            if values.interface.receiver != 0 {
+                values.scope.types.insert("self".into(), values.interface.receiver);
+            }
             prefix.push_str(if writable { "let mut p_self = self;\n" } else { "let p_self = self;\n" });
             receiver = "self,";
             if !self.at(")") { self.expect(",")?; }

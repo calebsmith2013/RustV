@@ -711,6 +711,26 @@ impl Graph {
         Some(format!("{}<{}>", term.name, args.join(", ")))
     }
 
+    // Compare two fully substituted declaration types. Host types remain
+    // opaque. Ignore those leaves while checking the known structure.
+    pub fn mismatch(&self, expected: Id, actual: Id) -> Option<(String, String)> {
+        let mut queue = vec![(expected, actual)];
+        let mut seen = HashSet::new();
+        while let Some((a, b)) = queue.pop() {
+            if a == b || a == UNKNOWN || b == UNKNOWN || !seen.insert((a, b)) {
+                continue;
+            }
+            let lhs = &self.terms[a as usize];
+            let rhs = &self.terms[b as usize];
+            if lhs.name != rhs.name || lhs.args.len() != rhs.args.len() {
+                let links: Vec<_> = (0..self.terms.len() as Id).collect();
+                return Some((self.show(&links, expected, &mut 192)?, self.show(&links, actual, &mut 192)?));
+            }
+            queue.extend(lhs.args.iter().copied().zip(rhs.args.iter().copied()));
+        }
+        None
+    }
+
     pub fn finish(
         mut self,
         starts: &[usize],

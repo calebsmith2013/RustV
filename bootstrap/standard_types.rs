@@ -75,6 +75,7 @@ fn parse(types: &str) -> Header {
         definition: None,
         variables: variables.len(),
         bounds: vec![],
+        member: None,
         params: fields.collect(),
         output,
     }

@@ -14,6 +14,8 @@
 
 ### Fixed
 
+- Generic method calls preserve the receiver’s type arguments through callbacks, field reads and methods returning `Self`. RustV checks the types and generic bounds of trait methods at their implementation, including when the trait is declared later.
+
 - RustV follows generic fields through long chains of indexes, tuple fields and other projections. It also checks reads inside a stored callback when a later call determines its input type.
 
 ## 0.0.5-dev — development snapshot (unreleased)

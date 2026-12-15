@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Resolve nominal trait names before parsing generic declarations. RustV
-//! checks method presence and argument labels. The backend checks that
-//! translated signatures agree for each concrete instantiation.
+//! checks method presence and argument labels before comparing the
+//! substituted parameter and return types in semantic_types.rs.
 use super::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

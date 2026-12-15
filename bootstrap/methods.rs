@@ -25,6 +25,14 @@ pub(super) fn receiver_name(ty: &str) -> &str {
 }
 
 impl Methods {
+    pub fn declared(&self, name: &str) -> bool {
+        self.types.contains_key(name)
+    }
+
+    pub fn known(&self, name: &str) -> bool {
+        self.declared(self.expand(name)) || self.traits.contains(name)
+    }
+
     pub fn named(&self, name: &str) -> bool {
         self.owners.contains_key(name)
     }
@@ -75,7 +83,8 @@ impl Methods {
                 ")" => depth = depth.saturating_sub(1),
                 "-" if depth == 0 && item.get(i + 1).is_some_and(|t| t == ">") => {
                     if let Some(output) = item.get(i + 2) {
-                        self.outputs.insert(output_key.clone(), output.clone());
+                        let result = if output == "Self" { owner.unwrap_or(output) } else { output };
+                        self.outputs.insert(output_key.clone(), result.into());
                     }
                     break;
                 }

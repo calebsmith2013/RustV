@@ -175,6 +175,7 @@ impl Declarations {
         // ownership to the source before folding constants.
         let symbols = super::symbols::source_symbols(storage);
         let words = std::sync::Arc::new(std::mem::take(storage));
+        let mut enclosing: (&[String], &[String]) = (&[], &[]);
         for symbol in symbols {
             let item = &words[symbol.first..symbol.end];
             let name = &item[1];
@@ -183,11 +184,13 @@ impl Declarations {
                 self.typing.rules.declare(name, modifier);
             }
             match item[0].as_str() {
-                "impl" if symbol.owner >= symbol.first + 3 && words[symbol.owner - 1] == "for" => {
-                    self.typing.rules.implement(
-                        &words[symbol.first + 1..symbol.owner - 2], &words[symbol.owner..symbol.end],
-                        &words[symbol.owner - 2],
-                    );
+                "impl" => {
+                    let implemented = symbol.owner >= symbol.first + 3 && words[symbol.owner - 1] == "for";
+                    let limit = if implemented { symbol.owner - 2 } else { symbol.owner };
+                    enclosing = (&words[symbol.first + 1..limit], &words[symbol.owner..symbol.end]);
+                    if implemented {
+                        self.typing.rules.implement(enclosing.0, enclosing.1, &words[limit]);
+                    }
                 }
                 "fn" => {
                     let Some(open) = item.iter().position(|t| t == "(") else { continue };
@@ -209,7 +212,8 @@ impl Declarations {
                     } else {
                         format!("rv_{name}")
                     };
-                    self.typing.declare(&target, item, open, symbol.owner != 0, (file, starts[symbol.first]));
+                    self.typing.declare(&target, item, open, (symbol.owner != 0).then_some(enclosing),
+                        (file, starts[symbol.first]));
                     let shape = super::signatures::signature(&words, symbol.end - header.len()..symbol.end);
                     if symbol.owner > 0 && words[symbol.owner - 1] == "trait" {
                         let owner = &words[symbol.owner];
@@ -222,6 +226,7 @@ impl Declarations {
                     self.signatures.insert(target, Signature { layout: shape, leaf });
                 }
                 "trait" => {
+                    enclosing = (&[], &[]);
                     self.contracts.members.entry(name.clone()).or_default();
                     self.methods.trait_name(name);
                 }

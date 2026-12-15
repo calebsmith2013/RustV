@@ -266,11 +266,20 @@ pub(super) struct Interface {
     // become known only after earlier constraints have been solved.
     pending: Id,
     pub inputs: Vec<Id>,
+    pub receiver: Id,
     pub output: Id,
     pub definition: Option<Definition>,
 }
 
+// Method variables occupy the explicit slots first. The enclosing
+// implementation supplies the next slots and Self is always last.
+struct Member {
+    parameters: usize,
+    receiver: Shape,
+}
+
 struct Header {
+    member: Option<Box<Member>>,
     definition: Option<Definition>,
     variables: usize,
     bounds: Vec<(usize, String)>,
@@ -329,7 +338,7 @@ impl Types {
         target: &str,
         item: &[String],
         open: usize,
-        method: bool,
+        owner: Option<(&[String], &[String])>,
         definition: (usize, usize),
     ) {
         if open < 2 {
@@ -346,10 +355,20 @@ impl Types {
         }) else {
             return;
         };
-        let variables = variables(&item[2..open]);
+        let mut names = variables(&item[2..open]);
+        let explicit = names.len();
+        let mut requirements = bounds(&item[2..open]);
+        let member = owner.map(|(generics, receiver)| {
+            let parameters = variables(generics);
+            requirements.extend(bounds(generics).into_iter().map(|(slot, name)| (explicit + slot, name)));
+            names.extend_from_slice(&parameters);
+            let receiver = Shape::read(receiver, &names, Some(&self.imports));
+            names.push("Self");
+            Box::new(Member { parameters: parameters.len(), receiver })
+        });
         let params = signatures::parameters(item, open, close)
             .into_iter()
-            .skip(usize::from(method))
+            .skip(usize::from(owner.is_some()))
             .map(|param| {
                 let words = &item[param.start..param.name];
                 let words = if words.first().is_some_and(|s| s == "mut") {
@@ -357,16 +376,16 @@ impl Types {
                 } else {
                     words
                 };
-                Shape::read(words, &variables, Some(&self.imports))
+                Shape::read(words, &names, Some(&self.imports))
             })
             .collect();
         let output = if item[0] == "struct" {
-            let arguments = (0..variables.len()).map(Shape::Parameter).collect();
+            let arguments = (0..explicit).map(Shape::Parameter).collect();
             Shape::Named(item[1].clone(), arguments)
         } else {
             match &item[close + 1..] {
                 [dash, more, words @ ..] if dash == "-" && more == ">" => {
-                    Shape::read(words, &variables, Some(&self.imports))
+                    Shape::read(words, &names, Some(&self.imports))
                 }
                 [] => Shape::Scalar("unit"),
                 _ => Shape::Opaque,
@@ -380,14 +399,15 @@ impl Types {
                     offset: definition.1,
                     kind: if item[0] == "struct" {
                         "record"
-                    } else if method {
+                    } else if owner.is_some() {
                         "method"
                     } else {
                         "function"
                     },
                 }),
-                variables: variables.len(),
-                bounds: bounds(&item[2..open]),
+                variables: explicit,
+                bounds: requirements,
+                member,
                 params,
                 output,
             },
@@ -414,7 +434,7 @@ impl Types {
         }
         let name = &item[1];
         let target = format!("rv_{name}");
-        self.declare(&target, item, open, false, definition);
+        self.declare(&target, item, open, None, definition);
         self.model.records.insert(name.clone(), (target, fields));
     }
 
@@ -464,6 +484,7 @@ impl Types {
                     }),
                     variables: variables.len(),
                     bounds: bounds(&item[2..]),
+                    member: None,
                     params,
                     output: Shape::Named(name.clone(), arguments),
                 },
@@ -566,6 +587,50 @@ impl Types {
         Shape::read(words, &names, Some(&self.imports)).instance(&mut self.graph, &self.model, &[])
     }
 
+    pub fn signature_problem(
+        &self, owner: &str, contract: &str, method: &str, labels: &[String],
+    ) -> Option<String> {
+        let find = |name| self.model.functions.get(&super::methods::key(name, method));
+        let want = find(contract)?;
+        let have = find(owner)?;
+        let label = format!("method {contract}.{method}");
+        if want.variables != have.variables {
+            return Some(format!("{label} expects {} type parameters, got {}", want.variables, have.variables));
+        }
+        // Rename type parameters by position. An implementation can spell
+        // them differently and can use the concrete type in place of Self.
+        let member = have.member.as_ref()?;
+        let mut graph = Graph::default();
+        let mut required: Vec<_> = (0..want.variables).map(|i| graph.atom(&format!("T{i}"))).collect();
+        let mut supplied = required.clone();
+        supplied.extend((0..member.parameters).map(|i| graph.atom(&format!("V{i}"))));
+        let this = member.receiver.instance(&mut graph, &self.model, &supplied);
+        required.push(this);
+        supplied.push(this);
+        let signature = |header: &Header| {
+            let mut bounds: Vec<_> = header.bounds.iter().filter(|(i, _)| *i < header.variables)
+                .map(|(i, name)| (*i, name.clone())).collect();
+            bounds.sort();
+            bounds
+        };
+        if signature(want) != signature(have) {
+            return Some(format!("{label} has different generic bounds from the trait"));
+        }
+        let inputs = want.params.iter().zip(&have.params);
+        for (index, (a, b)) in inputs.chain(std::iter::once((&want.output, &have.output))).enumerate() {
+            let expected = a.instance(&mut graph, &self.model, &required);
+            let actual = b.instance(&mut graph, &self.model, &supplied);
+            if let Some((expected, actual)) = graph.mismatch(expected, actual) {
+                let where_ = match labels.get(index) {
+                    Some(name) => format!("parameter {name}"),
+                    None => "return type".to_owned(),
+                };
+                return Some(format!("{label} {where_} expects `{expected}`, found `{actual}`"));
+            }
+        }
+        None
+    }
+
     pub fn check_call(&self, target: &str, count: usize) -> super::Result<()> {
         if !self.standalone || self.model.functions.contains_key(target) {
             return Ok(());
@@ -578,6 +643,10 @@ impl Types {
     }
 
     pub fn instantiate(&mut self, target: &str, site: Option<usize>, slots: &[Id]) -> Interface {
+        self.specialize(target, site, slots, UNKNOWN)
+    }
+
+    pub fn specialize(&mut self, target: &str, site: Option<usize>, slots: &[Id], receiver: Id) -> Interface {
         let header = self
             .model
             .functions
@@ -593,7 +662,7 @@ impl Types {
         };
         // A generic body must be valid for every T. Only a call introduces
         // fresh variables. Never bind a declaration to its first use.
-        let variables = if site.is_some() {
+        let mut variables = if site.is_some() {
             (0..header.variables)
                 .map(|i| {
                     slots
@@ -606,6 +675,24 @@ impl Types {
         } else {
             vec![]
         };
+        let mut this = UNKNOWN;
+        if let Some(member) = &header.member {
+            if let Some(pos) = site {
+                if !slots.is_empty() && slots.len() != header.variables {
+                    let name = target.rsplit('.').next().unwrap_or(target);
+                    self.graph.note(pos, "E0107", format!("method {name} expects {} type arguments, got {}", header.variables, slots.len()));
+                }
+                variables.extend((0..member.parameters).map(|_| self.graph.fresh()));
+            } else {
+                variables.resize(header.variables + member.parameters, UNKNOWN);
+            }
+            let expected = member.receiver.instance(&mut self.graph, &self.model, &variables);
+            if let Some(pos) = site {
+                self.graph.expect(pos, expected, receiver);
+            }
+            this = if expected == UNKNOWN { receiver } else { expected };
+            variables.push(this);
+        }
         if let Some(site) = site {
             for (index, bound) in &header.bounds {
                 if let Some(&id) = variables.get(*index) {
@@ -623,6 +710,7 @@ impl Types {
             .instance(&mut self.graph, &self.model, &variables);
         Interface {
             pending: UNKNOWN,
+            receiver: this,
             inputs,
             output,
             definition: header.definition,

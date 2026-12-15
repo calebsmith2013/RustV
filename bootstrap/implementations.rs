@@ -90,6 +90,14 @@ impl Parser {
                 self.words.pos = locations.get(index).copied().unwrap_or(self.words.pos) + 1;
                 return Err(message);
             }
+            for (method, location) in provided.iter().zip(locations) {
+                if let Some(problem) = self.declarations.typing.signature_problem(
+                    &owner, contract, &method.name, &method.labels,
+                ) {
+                    self.words.pos = location + 1;
+                    return Err(problem);
+                }
+            }
         }
         self.expect("}")?;
         code.push_str("}\n");
@@ -106,7 +114,12 @@ impl Parser {
             self.declarations.typing.graph.remember(first, self.words.pos, field);
             return self.invoke_value(first, &format!("({receiver}).p_{name}"), scope);
         }
-        let owner = methods.receiver(&self.words.all[first..before], &scope.receivers);
+        // Pattern bindings and callback arguments can have a precise type
+        // without a named local or a constructor in the expression.
+        let owner = self.declarations.typing.graph.parts(ty)
+            .filter(|(name, _)| methods.declared(name))
+            .map(|(name, _)| name.to_owned())
+            .or_else(|| methods.receiver(&self.words.all[first..before], &scope.receivers));
         let resolved = owner.as_deref().map(|ty| self.declarations.contracts.receiver(ty, name)).transpose()?;
         let target = match methods.resolve(resolved, name, &self.declarations.namespace, |a, b| self.declarations.same_parameters(a, b)) {
             Ok(key) => key,
@@ -115,6 +128,9 @@ impl Parser {
             }
             Err(message) => return Err(message),
         };
+        // An unresolved receiver can borrow a common label layout. That
+        // does not establish the concrete type of the first candidate.
+        let concrete = if resolved.is_some_and(|name| methods.known(name)) { ty } else { 0 };
         let (types, slots) = if self.at(":") {
             self.path_separator()?;
             self.expect("<")?;
@@ -124,7 +140,8 @@ impl Parser {
             (String::new(), Vec::new())
         };
         if scope.stored_body { self.deferred_calls.insert(target.clone()); }
-        let Arguments { setup, values, omitted } = self.call_arguments(&target, scope, first, &slots)?;
+        let signature = self.declarations.typing.specialize(&target, Some(before + 1), &slots, concrete);
+        let Arguments { setup, values, omitted } = self.arguments_for(&target, scope, first, signature)?;
         let expected = self.declarations.parameter_names(&target).unwrap().len();
         if values.len() != expected {
             return Err(format!("method {name} expects {}, got {}",
