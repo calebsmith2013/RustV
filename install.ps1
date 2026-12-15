@@ -87,7 +87,19 @@ if (Test-Path -LiteralPath $Target) {
         $Entries = @(Select-String -LiteralPath (Join-Path $Work 'SHA256SUMS') -Pattern $Pattern)
         if ($Entries.Count -ne 1) { throw "Missing or ambiguous checksum for $Asset." }
         $Zip = Join-Path $Work $Asset
-        $Actual = (Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash
+        # The Get-FileHash cmdlet can be missing in Windows PowerShell.
+        # Stream even the largest SDKs and release the file before cleanup.
+        $Hasher = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $Stream = [System.IO.File]::OpenRead($Zip)
+            try {
+                $Actual = [System.BitConverter]::ToString($Hasher.ComputeHash($Stream)).Replace('-', '')
+            } finally {
+                $Stream.Dispose()
+            }
+        } finally {
+            $Hasher.Dispose()
+        }
         if ($Actual -ne $Entries[0].Matches[0].Groups[1].Value) {
             throw "Checksum mismatch for $Asset."
         }

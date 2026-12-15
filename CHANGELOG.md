@@ -45,6 +45,7 @@
 
 ### Fixed
 
+- Windows updates initialize PowerShell's own module path. The installer verifies SDK downloads with SHA-256 even when `Get-FileHash` is unavailable.
 - `rustv --modules` lists `iter` after `io` so tools can continue to rely on alphabetical output.
 - Passing a named callback with accidental parentheses reports how to pass it by name. A call that returns a function can still supply a callback, including through a module alias or an indexed collection.
 - A compiler source edit made during an active build now triggers a rebuild on the next `make`. A failed bootstrap stage keeps the previous complete file.

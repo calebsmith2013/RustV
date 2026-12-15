@@ -52,6 +52,12 @@ still requires the complete version-matched manual. Both paths use
 the same native kit builder, archive writer, checksum handling and
 installed compiler checks.
 
+On Windows, `tests/installers.py` clears the inherited `PSModulePath`
+for the 0.0.4 update process. Its embedded script needs the Windows
+PowerShell `Get-FileHash` cmdlet. The current updater clears the variable
+for its own child and the installer streams the ZIP through .NET SHA-256.
+Test a corrupt archive with an unusable module path and a fresh prefix.
+
 For one host, build a fresh native kit with `--embed-tools --embed-cargo
 --release-packages --data-libs`. After building its optional Lantern
 component, run the following command with the appropriate target.

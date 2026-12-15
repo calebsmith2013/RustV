@@ -166,7 +166,10 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         let script = scratch.0.join("install.ps1");
         fs::write(&script, include_bytes!("../install.ps1")).map_err(|e| e.to_string())?;
         let mut shell = Command::new("powershell.exe");
+        // A PowerShell 7 parent can pass modules that Windows PowerShell
+        // cannot load. Let powershell.exe initialize its own search path.
         shell
+            .env_remove("PSModulePath")
             .args(["-NoProfile", "-NonInteractive", "-File"])
             .arg(script)
             .arg("-Release");

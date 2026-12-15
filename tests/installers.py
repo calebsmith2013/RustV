@@ -129,7 +129,12 @@ def exercise(dist, target, *, language_only=False, previous=None):
                       "--no-path"]
             check = subprocess.check_output([*update, "--check"], cwd=work, text=True, timeout=60)
             assert "A newer SDK is available." in check and not kit.exists(), check
-            subprocess.run(update, cwd=work, check=True, timeout=600)
+            # The published 0.0.4 updater starts Windows PowerShell. Give
+            # that child its normal module path even under a pwsh runner.
+            env = os.environ.copy()
+            if windows:
+                env.pop("PSMODULEPATH", None)
+            subprocess.run(update, cwd=work, env=env, check=True, timeout=600)
             assert command.exists() and kit.is_dir()
             upgraded = kit / "rustv.exe" if windows else prefix / "bin/rustv"
             assert subprocess.check_output([upgraded, "--version"], text=True).strip() == f"rustv {version}"
@@ -171,6 +176,15 @@ def exercise(dist, target, *, language_only=False, previous=None):
         bundled_rust(work, kit)
         if windows:
             windows_path(dist, prefix, kit)
+            # Exercise this SDK's embedded installer with a broken module
+            # search path, a new prefix and an invalid archive.
+            shutil.copyfile(dist / "SHA256SUMS", bad / "SHA256SUMS")
+            other = work / "failed update"
+            env = dict(os.environ, PSMODULEPATH=str(work / "no modules"))
+            attempt = subprocess.run([primary, "update", "--from", bad, "--prefix", other, "--no-path"],
+                                     cwd=work, env=env, capture_output=True, text=True, timeout=90)
+            assert attempt.returncode and "Checksum mismatch" in attempt.stderr, attempt
+            assert not list(other.rglob(".install-*")) and not list(other.rglob("rustv*.exe"))
         else:
             # Exercise the default location without changing the caller's profile.
             profile = home / ".profile"
