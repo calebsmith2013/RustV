@@ -274,6 +274,12 @@ impl Cursor {
                 return Err(self.fail("response too large for memory".into()));
             }
             self.buffered.extend_from_slice(&bytes);
+            // The transport reports the exact remaining body length when
+            // known. Release capacity on the final frame, even if the reader
+            // never asks for EOF. The byte limit alone cannot tell us this.
+            if job.response.content_length() == Some(0) {
+                self.live = None;
+            }
             return Ok(true);
         }
     }

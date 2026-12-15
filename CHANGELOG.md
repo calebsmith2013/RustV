@@ -48,6 +48,7 @@
 
 ### Fixed
 
+- An HTTP stream releases its request slot on the final chunk of a known-length body. A client with one slot can make the next request without an extra read.
 - Missing imports in type paths now point to the module name in annotations, signatures and explicit type arguments. All compiler stages suggest standard imports and nearby aliases.
 - In mixed Cargo projects, type errors in ordinary RustV modules no longer hide errors in native siblings. Short diagnostics point to both original files.
 - Translation benchmarks wait directly for compiler exit. Short runs on Unix no longer include up to 50 milliseconds of polling delay.

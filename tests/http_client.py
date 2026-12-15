@@ -19,6 +19,7 @@ class Service(BaseHTTPRequestHandler):
         pass
 
     def handle(self):
+        self.replied = False
         try:
             super().handle()
         except ConnectionError:
@@ -26,9 +27,13 @@ class Service(BaseHTTPRequestHandler):
             pass
 
     def reply(self, body, *, status=200, length=None, headers=()):
+        # One handler serves a whole connection. A pool can choose another
+        # idle socket between any two requests, even for sequential calls.
+        if self.replied:
+            self.server.reused.set()
+        self.replied = True
         self.send_response(status)
         self.send_header("Content-Length", str(len(body) if length is None else length))
-        self.send_header("X-Socket", str(self.client_address[1]))
         for name, value in headers:
             self.send_header(name, value)
         self.end_headers()
@@ -79,14 +84,17 @@ class Service(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def peer():
+def peer(*, check_reuse=False):
     with ThreadingHTTPServer(("127.0.0.1", 0), Service) as server:
+        server.reused = threading.Event()
         server.release = threading.Event()
         server.finish = threading.Event()
         thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
         thread.start()
         try:
             yield f"http://127.0.0.1:{server.server_port}"
+            if check_reuse:
+                assert server.reused.is_set(), "no HTTP connection handled two requests"
         finally:
             server.release.set()
             server.finish.set()
@@ -100,7 +108,7 @@ with tempfile.TemporaryDirectory() as directory:
     for driver in STAGES:
         subprocess.run([driver, "build", ROOT / "tests/http_client.rv", "-o", app],
                        cwd=work, timeout=180, check=True)
-        with peer() as base:
+        with peer(check_reuse=True) as base:
             output = subprocess.check_output([app, base], encoding="utf-8", timeout=30)
             assert output == "client\n", (driver, output)
     with peer() as base:

@@ -117,7 +117,7 @@ fn main() -> result<unit> {
 
 ### `http.client`
 
-Create a native HTTP and HTTPS client. Copies share idle connections and a limit of `maximum_active` requests. Each request has one deadline in milliseconds covering the wait for capacity, headers and body reads. Both arguments must be positive. The client leaves redirects to the caller.
+Create a native HTTP and HTTPS client. Copies share idle connections and a limit of `maximum_active` requests. A request may use any available connection to that server. Each request has one deadline in milliseconds covering the wait for capacity, headers and body reads. Both arguments must be positive. The client leaves redirects to the caller.
 
 ### `http.request`
 
@@ -175,7 +175,7 @@ Serialize a value and replace the request body. The default media type is `appli
 
 ### `http.open`
 
-Send a request and return a shared response cursor after the headers arrive. The total byte limit applies across all reads. Known oversized bodies fail immediately and streams of unknown length fail on the read that crosses the limit. Read to the end or call `http.close` to release the active slot.
+Send a request and return a shared response cursor after the headers arrive. The total byte limit applies across all reads. Known oversized bodies fail immediately and streams of unknown length fail on the read that crosses the limit. The client releases the active slot as soon as it receives the last byte of a known-length body. For an unknown length, read to the end or call `http.close` to release the slot.
 
 ### `http.stream_header`
 

@@ -25,7 +25,9 @@ fn requests(text base, http.Client pool) -> result<unit> {
     let c = http.send(pool, second, 256)?;
     if a.body != "/echo?a=1 " || b.body != "/echo?a=1&a=caf%C3%A9+%2B%26 one" ||
        c.body != "/echo?a=1&a=caf%C3%A9+%2B%26 two" { return err(f"query {a.body} {b.body} {c.body}"); }
-    if http.header(a, "X-Socket") == none() || http.header(a, "X-Socket") != http.header(c, "x-socket") { return err("connection reuse"); }
+    if http.header(a, "Content-Length") != some("10") || http.header(a, "content-length") != some("10") {
+        return err("response header lookup");
+    }
     let post = http.request("POST", f"{base}/echo")?;
     let text = http.send(pool, http.text_body(post, "snow 雪"), 64)?;
     if text.status != 201 || text.body != "snow 雪" ||
@@ -92,6 +94,12 @@ fn cancellation(text base) -> result<unit> {
     http.send(pool, release, 32)?;
     if http.read_text(waiting)? != "first second" { return err("lost cancelled bytes"); }
     let one = http.client(1, 5000)?;
+    // An exact final chunk frees the only slot without another read.
+    let post = http.request("POST", f"{base}/echo")?;
+    let final = http.open(one, http.bytes_body(post, hex"7f"), 32)?;
+    if http.read_chunk(final, 1)? != some(hex"7f") { return err("last byte"); }
+    if http.send(one, release, 32)?.status != 200 { return err("last chunk holds slot"); }
+    if http.read_chunk(final, 1)? != none() { return err("missing end"); }
     let blocked = http.open(one, http.request("GET", f"{base}/park")?, 12)?;
     let reader = task.group();
     task.submit(reader, blocked, |s| http.read_bytes(s));
