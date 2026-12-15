@@ -58,6 +58,110 @@ pub(super) fn suggestion(doc: &Document, i: usize, message: &str) -> Option<(Str
     None
 }
 
+// Return the name and last token of one declared type parameter. Bounds
+// can be local traits, including a module-qualified name such as tags.Rank.
+fn parameter(doc: &Document, open: usize, name: &str) -> Option<(usize, usize)> {
+    if doc.word(open) != "<" {
+        return None;
+    }
+    let mut at = open + 1;
+    while at < doc.names.len() && doc.word(at) != ">" {
+        let end = (at + 1..doc.names.len()).find(|&j| matches!(doc.word(j), ">" | ","))?;
+        if doc.word(at) == name {
+            return Some((at, end - 1));
+        }
+        at = end + 1;
+    }
+    None
+}
+
+// Only suggest source spellings that are already in scope. Do not add
+// an import or expose the compiler's internal name for a local trait.
+fn trait_name(doc: &Document, needed: &str) -> Option<String> {
+    use super::super::modules::ident;
+    let Some((module, name)) = needed.split_once('.') else {
+        return ident(needed).then(|| needed.to_owned());
+    };
+    if !ident(module) || !ident(name) {
+        return None;
+    }
+    if doc.namespace == module {
+        return Some(name.to_owned());
+    }
+    doc.imports.iter().find_map(|(alias, (local, original))| {
+        (*local && original == module).then(|| format!("{alias}.{name}"))
+    })
+}
+
+// Tightening a declaration changes what callers may pass. Offer it as
+// an explicit editor action only. Never apply it through the CLI fixer.
+pub(super) fn bound(
+    doc: &Document,
+    symbols: &[super::super::symbols::Symbol],
+    site: usize,
+    message: &str,
+) -> Option<(String, Edit)> {
+    let (name, bounds) = message
+        .strip_prefix("declare `")?
+        .strip_suffix("` in the type parameters")?
+        .split_once(": ")?;
+    let needed = trait_name(doc, bounds.rsplit(" + ").next()?)?;
+    if needed == "json" && !doc.imports.contains_key("json") {
+        return None;
+    }
+    let item = symbols.iter().rev().find(|s| s.first <= site)?;
+    let open = match doc.word(item.first) {
+        "fn" | "struct" | "enum" | "type" => item.first + 2,
+        "impl" => item.first + 1,
+        _ => return None,
+    };
+    let (start, end) = parameter(doc, open, name).or_else(|| {
+        // A method can require a bound on the surrounding implementation.
+        let owner = symbols
+            .iter()
+            .find(|s| s.owner == item.owner && doc.word(s.first) == "impl")?;
+        parameter(doc, owner.first + 1, name)
+    })?;
+    let title = format!("Require {needed} for {name}");
+    let after = doc.end(end);
+    if start == end {
+        return Some((title, Edit::new(after..after, format!(": {needed}"))));
+    }
+    if doc.word(start + 1) != ":" {
+        return None;
+    }
+    let mut weaker = vec![];
+    let mut kept = vec![];
+    let mut at = start + 2;
+    while at <= end {
+        let last = if doc.word(at + 1) == "." { at + 2 } else { at };
+        if last > end || (last < end && doc.word(last + 1) != "+") {
+            return None;
+        }
+        if last == at && !super::super::obligations::adds_bound(&needed, doc.word(at)) {
+            weaker.push(at);
+        } else {
+            kept.push(doc.text.get(doc.offset(at)..doc.end(last))?);
+        }
+        at = last + 2;
+    }
+    let edit = match weaker.as_slice() {
+        [] => Edit::new(after..after, format!(" + {needed}")),
+        [i] => Edit::new(doc.offset(*i)..doc.end(*i), needed),
+        _ => {
+            let span = doc.offset(start + 2)..after;
+            // Preserve comments between bounds, even when two or more
+            // weaker bounds would otherwise be simplified at once.
+            if doc.text.get(span.clone())?.contains('/') {
+                return None;
+            }
+            kept.push(&needed);
+            Edit::new(span, kept.join(" + "))
+        }
+    };
+    Some((title, edit))
+}
+
 pub(super) fn import(doc: &Document, name: &str) -> Option<Edit> {
     if !STANDARD_MODULES.iter().any(|(m, _)| *m == name) || doc.imports.contains_key(name) {
         return None;

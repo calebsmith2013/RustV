@@ -4,6 +4,8 @@
 
 ### Added
 
+- Editor [quick fixes](docs/toolchain.md#editor-support) can add or strengthen missing generic bounds on functions, methods and enclosing implementations. Only the current compiler report can offer an edit. The command-line fixer leaves generic declarations unchanged.
+
 - [`rustv --modules`](docs/cli.md#list-available-imports) lists synchronous imports with `--sync`, compiled WebAssembly imports with `--web` and all three target lists with `--json`. Unsupported embedded imports now name the failing module and point to the list.
 
 - [Numeric generic bounds](docs/language.md#generic-constraints) let one function work with integer masks and ranges (`T: integer`), negation (`T: signed`) or decimal precision (`T: float`). These names are now reserved for built-in bounds. Rename any user trait that used one of them.

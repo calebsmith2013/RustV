@@ -352,6 +352,8 @@ In an annotation, typing a dot after a library name suggests [types](language.md
 
 Use **Go to Definition**, **Find All References** and the outline to explore functions, methods, variables, record fields and local modules. For a field, references include labels in record literals and accesses through nested records. The server checks unsaved buffers together, reports source errors and offers quick fixes for suggested spellings and missing standard imports. **Format Document** returns the same edits as `rustv fmt`.
 
+If an operation needs a stronger [generic bound](language.md#generic-constraints), select the operation and open **Quick Fix**. For example, using `x & x` with `T: show + number` offers **Require integer for T**. It changes the declaration to `T: show + integer`. Review callers before accepting this change. Floating-point arguments will no longer be accepted. The command-line fixer leaves these decisions to you.
+
 Use **Go to Symbol in Workspace** to search the project's source files, local libraries, tests and open files. A qualified search such as `deliveries.score` narrows the results to one module.
 
 **Rename Symbol** (F2 in VS Code) updates a declaration and its uses, including named arguments, interpolated expressions and matching trait implementations. The server checks for changes in name resolution and asks the compiler to verify the edited project, including test files. Review the proposed edits in the editor. Other projects that import a public name need a separate update. The entry point, module names, standard APIs and dependencies are outside the rename scope.

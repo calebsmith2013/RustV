@@ -213,10 +213,15 @@ fn serve() -> Result<()> {
                 Ok("null".into())
             }
             "workspace/symbol" => search::symbols(params, &roots, &open),
+            "textDocument/codeAction" => file(params).and_then(|(_, uri, path)| {
+                let Some(buffer) = open.get(&path).filter(|b| b.uri == uri) else {
+                    return Ok("[]".into());
+                };
+                features::actions(buffer, params, checker.published(uri))
+            }),
             "textDocument/prepareRename"
             | "textDocument/rename"
             | "textDocument/documentHighlight"
-            | "textDocument/codeAction"
             | "textDocument/inlayHint"
             | "textDocument/hover"
             | "textDocument/definition"

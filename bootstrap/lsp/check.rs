@@ -310,6 +310,7 @@ fn publish(uri: &str, version: Option<usize>, errors: &BTreeSet<String>) -> Resu
 #[derive(Default)]
 struct Latest {
     buffers: Buffers,
+    reports: Reports,
     generation: u64,
     stopped: bool,
 }
@@ -362,7 +363,7 @@ impl Checker {
                     if documents.is_empty() {
                         frontend = None;
                     }
-                    let now = shared.lock().unwrap();
+                    let mut now = shared.lock().unwrap();
                     if now.stopped {
                         break;
                     }
@@ -375,11 +376,12 @@ impl Checker {
                         }
                     }
                     previous = reports.keys().cloned().collect();
-                    for (uri, (version, errors)) in reports {
-                        if publish(&uri, version, &errors).is_err() {
+                    for (uri, (version, errors)) in &reports {
+                        if publish(uri, *version, errors).is_err() {
                             return;
                         }
                     }
+                    now.reports = reports;
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -389,9 +391,20 @@ impl Checker {
             worker: Some(worker),
         })
     }
+    // A client can return only part of a diagnostic or keep it across
+    // edits. Only the current check can supply a replacement.
+    pub fn published(&self, uri: &str) -> BTreeSet<String> {
+        let state = self.state.lock().unwrap();
+        match state.reports.get(uri) {
+            Some((Some(_), reports)) => reports.clone(),
+            _ => BTreeSet::new(),
+        }
+    }
+
     pub fn update(&self, buffers: &Buffers) {
         let mut now = self.state.lock().unwrap();
         now.generation += 1;
+        now.reports.clear();
         now.buffers.clone_from(buffers);
         let _ = self.changed.try_send(());
     }

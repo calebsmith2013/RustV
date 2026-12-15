@@ -5,7 +5,7 @@ use super::{
     protocol::{quote, Position},
     Result, Value, STANDARD_MODULES,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn array(rows: impl Iterator<Item = String>) -> String {
     format!("[{}]", rows.collect::<Vec<_>>().join(","))
@@ -562,9 +562,75 @@ pub(super) fn references(index: &Index, doc: &Document, key: &Key, declare: bool
     found
 }
 
+// Match core fields, since editors may drop the code and related notes.
+// Use the server's message and ranges for edits, never client-supplied text.
+fn diagnostic_key(item: &Value) -> Option<(&str, usize, usize, usize, usize)> {
+    if item.field("source").ok()?.text().ok()? != "RustV" {
+        return None;
+    }
+    let range = item.field("range").ok()?;
+    let start = Position::read(range.field("start").ok()?).ok()?;
+    let end = Position::read(range.field("end").ok()?).ok()?;
+    let message = item.field("message").ok()?.text().ok()?;
+    Some((
+        message,
+        start.line,
+        start.character,
+        end.line,
+        end.character,
+    ))
+}
+
+pub(super) fn actions(
+    buffer: &super::Open,
+    params: &Value,
+    published: BTreeSet<String>,
+) -> Result<String> {
+    let context = params.field("context")?;
+    if let Some(only) = context.optional("only")? {
+        if !only
+            .list()?
+            .iter()
+            .any(|kind| kind.text().is_ok_and(|s| s == "quickfix" || s.is_empty()))
+        {
+            return Ok("[]".into());
+        }
+    }
+    let requested: BTreeSet<_> = context
+        .field("diagnostics")?
+        .list()?
+        .iter()
+        .filter_map(diagnostic_key)
+        .collect();
+    if published.is_empty() || requested.is_empty() {
+        return Ok("[]".into());
+    }
+    let mut doc = Document::new(buffer.uri.clone(), buffer.text.clone());
+    let symbols = if requested.iter().any(|d| d.0.starts_with("declare `")) {
+        super::super::symbols::source_symbols(&mut doc.names)
+    } else {
+        vec![]
+    };
+    let fixes: BTreeSet<_> = published
+        .iter()
+        .filter_map(|report| {
+            let item = super::json::parse(report.as_bytes()).ok()?;
+            if !requested.contains(&diagnostic_key(&item)?) {
+                return None;
+            }
+            quick_fix(&doc, &symbols, &item)
+        })
+        .collect();
+    Ok(array(fixes.into_iter()))
+}
+
 // Only offer edits for a compiler hint that still matches the exact token.
 // Keep the user's module alias when correcting a qualified operation.
-fn quick_fix(doc: &Document, d: &Value) -> Option<String> {
+fn quick_fix(
+    doc: &Document,
+    symbols: &[super::super::symbols::Symbol],
+    d: &Value,
+) -> Option<String> {
     let string = |key| d.field(key).ok()?.text().ok();
     if string("source")? != "RustV" {
         return None;
@@ -578,17 +644,24 @@ fn quick_fix(doc: &Document, d: &Value) -> Option<String> {
     };
     let start = byte("start")?;
     let end = byte("end")?;
-    let i = doc.token(start)?;
-    if start != doc.offset(i) || end != doc.end(i) {
+    // A bound failure can point at an operator, including a shift.
+    let i = doc.starts.binary_search(&start).ok()?;
+    if end != doc.end(i) {
         return None;
     }
-    let (title, edit) = super::fixes::suggestion(doc, i, string("message")?)?;
+    let message = string("message")?;
+    let preferred = string("code") != Some("E0277");
+    let (title, edit) = if !preferred {
+        super::fixes::bound(doc, symbols, i, message)?
+    } else {
+        super::fixes::suggestion(doc, i, message)?
+    };
     let range = doc.lines.range(&doc.text, edit.span.start, edit.span.end);
     let text = edit.text;
     let edit = format!(r#"{{"range":{range},"newText":{}}}"#, quote(&text));
     let changes = format!(r#"{{{}:[{edit}]}}"#, quote(&doc.uri));
     Some(format!(
-        r#"{{"title":{},"kind":"quickfix","isPreferred":true,"edit":{{"changes":{changes}}}}}"#,
+        r#"{{"title":{},"kind":"quickfix","isPreferred":{preferred},"edit":{{"changes":{changes}}}}}"#,
         quote(&title)
     ))
 }
@@ -603,10 +676,6 @@ pub(super) fn request(
 ) -> Result<String> {
     if method == "textDocument/inlayHint" {
         return hints.inlay(index, doc, params);
-    }
-    if method == "textDocument/codeAction" {
-        let diagnostics = params.field("context")?.field("diagnostics")?.list()?;
-        return Ok(array(diagnostics.iter().filter_map(|d| quick_fix(doc, d))));
     }
     if method == "textDocument/formatting" {
         let after = super::super::format::format(&doc.text)?;

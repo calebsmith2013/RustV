@@ -345,6 +345,13 @@ fn main() { let ch: task.Channel = loop {}; }
         fixes = feature("codeAction", context=dict(diagnostics=errors))
         assert len(fixes) == 1 and fixes[0]["edit"]["changes"][uri][0] == dict(
             range=errors[0]["range"], newText="total"), (errors, fixes)
+        # Diagnostics are selectors. Only a current server result can supply a change.
+        context = dict(diagnostics=errors, only=["source.organizeImports"])
+        assert feature("codeAction", context=context) == []
+        selection = {key: errors[0][key] for key in ("message", "source", "range")}
+        assert feature("codeAction", context=dict(diagnostics=[selection, selection], only=["quickfix"])) == fixes
+        forged = dict(selection, message=selection["message"].replace("`total`", "`unsafe_edit`"))
+        assert forged != selection and feature("codeAction", context=dict(diagnostics=[forged])) == []
         edit(8, "module example;\nfn run() { let n = seq.count([2]); }")
         errors = diagnostics(8)
         fixes = feature("codeAction", context=dict(diagnostics=errors))
@@ -352,8 +359,10 @@ fn main() { let ch: task.Channel = loop {}; }
         fix = fixes[0]["edit"]["changes"][uri][0]
         assert fix["range"]["start"] == dict(line=0, character=15) and fix["newText"] == "\nuse std seq;", fix
         assert feature("codeAction", context=dict(diagnostics=[dict(errors[0], source="other")])) == []
+        old = errors
         sample = "fn main() { match 3 { 1..=5 as score { print(int_text(score)); } _ {} } }"
         edit(9, sample)
+        assert feature("codeAction", context=dict(diagnostics=old)) == []
         assert diagnostics(9) == []
         found = ask("textDocument/definition", dict(textDocument=doc, position=position(sample, "score)", 1)))
         assert found["range"]["start"] == position(sample, "as score", 3), found
@@ -1011,6 +1020,74 @@ fn main() {}"""
         edit(43, "fn mask<T: number>(T x) -> T { x & x } fn main() {}")
         issues = diagnostics(43)
         assert len(issues) == 1 and "declare `T: integer`" in issues[0]["message"], issues
+
+        def actions(errors):
+            return feature("codeAction", context=dict(diagnostics=errors))
+
+        def edit_of(action):
+            assert action["kind"] == "quickfix" and not action["isPreferred"], action
+            change, = action["edit"]["changes"][uri]
+            return change
+
+        action, = actions(issues)
+        assert edit_of(action) == dict(range=dict(start=dict(line=0, character=11),
+                                                end=dict(line=0, character=17)), newText="integer")
+        # Keep the exact same operator at exactly the same location.
+        # A new document invalidates the previous compiler's suggestion.
+        edit(44, "fn mask<T:  float>(T x) -> T { x & x } fn main() {}")
+        assert actions(issues) == []
+        assert len(diagnostics(44)) == 1
+        sample = """trait Named { fn label(self) -> text; }
+fn helper<T: Named>(T x) {}
+fn mask<A, B: show + number>(A y, B x) -> B { x & x }
+fn compare<U: eq + show>(U x, U y) -> bool { x < y }
+fn need<T>(T x) { helper(x); }
+fn sign<T: eq + add + send>(T x) -> T { -x }
+struct Bag<T>(T value);
+impl<T> Bag<T> {
+    fn clear(self) -> T { ~self.value }
+    fn shift<U: show>(self, U count) -> U { count >> 1 }
+}
+fn main() {}"""
+        edit(45, sample)
+        errors = diagnostics(45)
+        fixes = actions(errors)
+        assert len(errors) == len(fixes) == 6, (errors, fixes)
+        changes = [edit_of(action) for action in fixes]
+        lines = sample.splitlines()
+        for change in changes:
+            start, end = (change["range"][key] for key in ["start", "end"])
+            i = start["line"]
+            assert end["line"] == i, change
+            lines[i] = lines[i][:start["character"]] + change["newText"] + lines[i][end["character"]:]
+        fixed = "\n".join(lines)
+        assert "B: show + integer" in fixed and "U: ord + show" in fixed, fixed
+        assert "need<T: Named>" in fixed and "sign<T: send + signed>" in fixed, fixed
+        assert "impl<T: integer>" in fixed and "shift<U: show + integer>" in fixed, fixed
+        edit(46, fixed)
+        assert diagnostics(46) == []
+        assert actions(errors) == []
+        # The check names the original module. Use the spelling in this file.
+        day.write_text("""module sunrise;
+pub trait Named { fn title(self) -> text; }
+pub fn label<T: Named>(T x) -> text { x.title() }
+""", encoding="utf-8")
+        qualified = """use local sunrise as day;
+fn report<T: send>(T x) -> text { day.label(x) }
+fn mask<T: day.Named + number>(T x) -> T { x & x }
+fn both<T: eq + // keep this note
+    add>(T x) -> T { -x }
+fn main() {}"""
+        edit(47, qualified)
+        errors = diagnostics(47)
+        assert len(errors) == 3, errors
+        updates = [edit_of(action) for action in actions(errors)]
+        assert {c["newText"] for c in updates} == {" + day.Named", "integer"}, updates
+        # Leave disconnected comments alone. Never turn a conflicting bound into a fix.
+        assert all(c["range"]["start"]["line"] in (1, 2) for c in updates)
+        edit(48, "fn mask<T: float>(T x) -> T { x & x } fn main() {}")
+        errors = diagnostics(48)
+        assert len(errors) == 1 and "excludes" in errors[0]["message"] and not actions(errors), errors
         shutdown()
     finally:
         if proc.poll() is None:
