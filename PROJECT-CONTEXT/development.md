@@ -27,9 +27,15 @@ For a broader comparison, compile both drivers with `-Copt-level=2` and use `--c
 
 The last row uses the public UTF-8 byte read, fewer temporary strings in `compiler/types.rv`, final-use transfers and shared argument lists in the solver. Valgrind DHAT counted 98,101 allocations on the generic headers, down from 126,282 before the SDK signature and parser work. Wall-clock and CPU timings varied on this shared machine. Use the instruction counts for a repeatable comparison of these inputs.
 
+### Queue measurements on 2026-12-15
+
+Compare `7151f97` to `334a053` with `python3 tools/bench_native.py --updates --rounds 12 --count 16000 --seed 314159 --reference previous/build/rustv1`. Two runs on a shared x86-64 Linux host produced matching checksums. Both queues used less process CPU in all 24 pairs. Deque appends saved 98.8% and 98.9% at the median, priority queues saved 82.4% and 80.3%. The six list, text and callback cases ranged from 5.5% slower to 3.1% faster.
+
+Times varied with machine load. The reference priority queue took 169 ms in one run and 36 ms in the other. For a second measure build [updates.rv](../tools/kernels/updates.rv) with each compiler using `build -O`. Run `perf stat -r 3 -e instructions:u -- ./updates deque 16000 314159` on one CPU and repeat for `priority`. User instructions fell from 24.25 to 1.52 million for deque appends and from 115.62 to 18.76 million for the priority queue. The six other cases changed by less than 0.1%. [Storage tests](../tests/queue_storage.rs) count element copies independently.
+
 ### Indexed reads on 2026-12-15
 
-Compare to `334a053` with `python3 tools/bench_native.py --rounds 12 --count 5000000 --seed 314159 --reference previous/build/rustv1`. On this shared x86-64 Linux host the new `fields` case took less CPU time in all 12 pairs, with an 89% median reduction. The `records` case with a local binding measured 7% slower in the combined program. Building that case alone produced identical binaries with the two compilers. For the isolated `fields` loop, Valgrind DHAT counted 64,334 and 4,334 allocations at 20,000 iterations. This change avoids copying unselected record fields and borrowing a string for a test no longer requires an owned copy.
+Compare to `334a053` with `python3 tools/bench_native.py --rounds 12 --count 5000000 --seed 314159 --reference previous/build/rustv1`. On this shared x86-64 Linux host the new `fields` case took less CPU time in all 12 pairs, with an 89% median reduction. A repeat at `7151f97` gave 88.9% across 12 pairs. The `records` case with a local binding measured 7% and 11% slower in the combined program. Building that case alone produced identical binaries with the two compilers. For the isolated `fields` loop, Valgrind DHAT counted 64,334 and 4,334 allocations at 20,000 iterations. This change avoids copying unselected record fields and borrowing a string for a test no longer requires an owned copy.
 
 ### Single operators on 2026-12-15
 
