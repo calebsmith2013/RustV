@@ -408,7 +408,8 @@ A type such as [`graph.Graph<int>`](api/graph.md) needs a key type. In the
 [task module](api/task.md), `task.Channel`, `task.Sender` and `task.Receiver`
 default to `text`. Use `task.Channel<int>` for integers. The fast checker
 points to unknown standard and Lantern type names and reports missing or
-extra type arguments. Rust and host bindings supply their own types.
+extra type arguments. In a synchronous module, `use lantern engine;`
+makes both `engine.Camera` and `lantern.Vec3` available. Rust and host bindings supply their own types.
 
 ## Local modules
 
@@ -879,6 +880,14 @@ known. A record with a method called `score` still needs an explicit
 `impl Scored` to satisfy `T: Scored`. When a type fails a bound, look
 for the argument location and the declaration named in the diagnostic.
 The native backend checks thread safety and host-specific requirements.
+
+The same bounds apply when a type appears in a field, a callback, a
+function signature or an implementation. For example, after
+`struct Key<T: ord>(T value);`, the annotation `Key<f64>` is invalid even
+if the function never constructs a key. A type alias preserves that
+requirement. Use `K: ord` for the key of `map<K, V>`, `map_key_view<K, V>`
+or `map_value_view<K, V>`, and for the element of `set<K>`. The value
+`V` may be a floating-point type.
 
 RustV also checks the body of a generic function before anyone calls it.
 For example, `fn keep<T>(T value) -> T { 7 }` fails because a caller

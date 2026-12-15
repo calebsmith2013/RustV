@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Check references to RustV declarations after parsing all source files.
-//! Keep checks for imported types and built-ins in their respective backends.
+//! Only trusted library metadata participates in checks on imported types.
 use super::signatures::{CallbackSlot, Layout};
 use super::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -131,7 +131,8 @@ impl Declarations {
         for i in range {
             let name = words[i].as_str();
             if i + 2 < end && words[i + 1] == "." && (i == 0 || words[i - 1] != ".") {
-                self.typing.library_type(i + 2, name, &words[i + 2], arity(&words[i + 3..end]));
+                let tail = &words[i + 3..end];
+                self.typing.type_use(i + 2, Some(name), &words[i + 2], tail, arity(tail), &self.parameters);
                 continue;
             }
             if !super::modules::ident(name) || matches!(name, "_" | "mut" | "fn")
@@ -143,10 +144,18 @@ impl Declarations {
             }
             let tail = &words[i + 1..end];
             if CONTAINERS.contains(&name) && tail.first().is_some_and(|word| word == "<") {
-                // Built-in collection arities were checked during parsing.
+                // The parser checked collection arity. Only the key of
+                // a map, view or set carries a declaration constraint.
+                if super::semantic_types::ordered_key(name) {
+                    self.typing.type_use(i, None, name, tail, 1, &self.parameters);
+                }
                 continue;
             }
-            self.pending.push((i, Usage::TypeName(name.to_owned(), arity(tail))));
+            let count = arity(tail);
+            if count != 0 {
+                self.typing.type_use(i, None, name, tail, count, &self.parameters);
+            }
+            self.pending.push((i, Usage::TypeName(name.to_owned(), count)));
         }
     }
 
@@ -182,6 +191,7 @@ impl Declarations {
                     [] => "",
                 };
                 self.typing.rules.declare(name, modifier);
+                self.typing.type_requirements(item, file, starts[symbol.first + 1]);
             }
             match item[0].as_str() {
                 "impl" => {

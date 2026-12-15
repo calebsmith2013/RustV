@@ -9,6 +9,9 @@ use std::collections::{HashMap, HashSet};
 
 #[path = "standard_types.rs"]
 mod standard;
+#[path = "type_requirements.rs"]
+mod type_requirements;
+pub(super) use type_requirements::ordered_key;
 #[path = "layout.rs"]
 pub(super) mod layout;
 pub(super) use standard::{explicit_parameters, operation_labels, operation_layout, operation_names};
@@ -84,8 +87,8 @@ impl Shape {
                     if let Some(&(view, item)) = view {
                         return Some(Self::Composite(view, vec![Self::Scalar(item)]));
                     }
-                    record = standard::type_name(name, member);
-                    record?
+                    record = standard::library_type(name, member);
+                    record?.name.as_str()
                 }
             }
         } else {
@@ -109,10 +112,8 @@ impl Shape {
         } else {
             if words.get(*pos).is_none_or(|w| w != "<") {
                 return Some(match record {
-                    Some(name @ ("task.Channel" | "task.Sender" | "task.Receiver")) => {
-                        Self::Composite(name, vec![Self::Scalar("text")])
-                    }
-                    Some(name) => Self::Composite(name, vec![]),
+                    Some(entry) => Self::Composite(&entry.name,
+                        entry.defaults.iter().map(|&name| Self::Scalar(name)).collect()),
                     None => Self::Named(name.into(), vec![]),
                 });
             }
@@ -130,7 +131,7 @@ impl Shape {
                     "map_value_view" => "map_value_view",
                     "option" => "option",
                     "result" => "result",
-                    _ => record.unwrap_or(""),
+                    _ => record.map_or("", |entry| entry.name.as_str()),
                 },
                 ">",
             )
@@ -302,6 +303,8 @@ struct Model {
     enums: HashSet<String>,
     variants: HashMap<String, Vec<String>>,
     aliases: HashMap<String, (usize, Shape)>,
+    type_bounds: HashMap<String, (Definition, Vec<(usize, String)>)>,
+    constrained_aliases: std::cell::OnceCell<HashSet<String>>,
 }
 
 impl Model {
@@ -422,7 +425,11 @@ impl Types {
             let statement = &words[1..end];
             words = &words[end + 1..];
             let (module, tail) = match statement {
-                [kind, engine, tail @ ..] if kind == "lantern" && engine == "engine" => ("engine", tail),
+                [kind, engine, tail @ ..] if kind == "lantern" && engine == "engine" => {
+                    self.imports.insert("lantern".into(), "lantern".into());
+                    ("engine", tail)
+                }
+                [kind, tail @ ..] if kind == "native" => ("native", tail),
                 [kind, tail @ ..] if kind == "lantern" => ("lantern", tail),
                 [kind, module, tail @ ..] if kind == "std" => (module.as_str(), tail),
                 _ => continue,
@@ -433,14 +440,6 @@ impl Types {
                     self.imports.insert(alias.clone(), module.into());
                 }
             }
-        }
-    }
-
-    pub fn library_type(&mut self, site: usize, module: &str, item: &str, count: usize) {
-        // Host, Cargo and package imports can supply their own types.
-        let Some(resolved) = self.imports.get(module) else { return; };
-        if let Some((code, message)) = standard::type_issue(resolved, item, count) {
-            self.graph.note(site, code, message);
         }
     }
 

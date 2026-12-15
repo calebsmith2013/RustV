@@ -75,6 +75,21 @@ expected = [
 with tempfile.TemporaryDirectory(prefix="RustV library types ") as folder:
     path = Path(folder) / "types.rv"
     source, count = inventory(STAGES[0])
+    # The engine import makes both namespaces visible. The native views
+    # and engine handles are available only in host modules.
+    embedded = ["use native as raw;", "use lantern engine as game;", "fn vector(lantern.Vec3 v) {}"]
+    for line in (ROOT / "bootstrap/library_types.api").read_text(encoding="utf-8").splitlines():
+        if line.startswith("#"):
+            continue
+        owner, name, params = line.split("\t")
+        if owner in {"engine", "native"}:
+            module = "raw" if owner == "native" else "game"
+            assert params == "-"
+            embedded.append(f"fn take_{len(embedded)}({module}.{name} v) {{}}")
+    host_count = len(embedded) - 3
+    assert host_count > 20
+    embedded.extend(['fn ascii() -> raw.View { b"tag" }', 'fn hex_bytes() -> raw.View { hex"F00D" }',
+                     'fn table() -> raw.View { raw.table_u32(1, 2) }'])
     for stage in STAGES:
         for case in (source, valid):
             issues = report(stage, path, case)
@@ -86,8 +101,23 @@ with tempfile.TemporaryDirectory(prefix="RustV library types ") as folder:
             assert invalid.encode()[span["start"]:span["end"]].decode() == token, issue
             assert (issue["code"], issue["message"]) == (code, message), issue
         assert issues[0]["help"] == ["did you mean `stats.Summary`?"], issues[0]
+        issue, = report(stage, path, "fn read(lantern.Vec3 v) {}")
+        assert issue["code"] == "E0433" and "use lantern;" in issue["help"][0], issue
+        assert issue["location"]["column"] == 9, issue
+        command = [stage, "emit-sync", path, "-o", path.with_suffix(".rs")]
+        path.write_text("\n".join(embedded), encoding="utf-8")
+        subprocess.run(command, check=True, timeout=40)
+        for ty, reason in (("lantern.Vec33", "unknown type `lantern.Vec33`"),
+                           ("game.Camra", "unknown type `engine.Camra`"),
+                           ("raw.View<int>", "native.View expects 0 type arguments")):
+            path.write_text("\n".join(embedded[:2]) + f"\nfn read({ty} value) {{}}", encoding="utf-8")
+            bad = subprocess.run(command, capture_output=True, text=True, timeout=40)
+            assert bad.returncode == 1 and reason in bad.stderr, bad
+        for expression in ('b"tag"', 'hex"F00D"', 'raw.table_i16(1)'):
+            path.write_text(f"use native as raw; fn owned() -> bytes {{ {expression} }}", encoding="utf-8")
+            bad = subprocess.run(command, text=True, capture_output=True, timeout=40)
+            assert bad.returncode == 1 and "expected `bytes`, found `native.View`" in bad.stderr, bad
         # A host can reuse a library's name without sharing its types.
         path.write_text("use host as stats; fn f(stats.Custom value) {}", encoding="utf-8")
-        subprocess.run([stage, "emit-sync", path, "-o", path.with_suffix(".rs")],
-                       check=True, timeout=40)
-print(f"Checked {count} standard and Lantern type names, defaults and six diagnostic spans")
+        subprocess.run(command, check=True, timeout=40)
+print(f"Checked {count + host_count} library and host types, defaults, imports and diagnostic spans")

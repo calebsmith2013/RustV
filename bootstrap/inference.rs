@@ -874,11 +874,6 @@ impl Graph {
             [word] => locals.get(word).copied().unwrap_or(UNKNOWN),
             [left, right] if left == "(" && right == ")" => self.atom("unit"),
             [minus, _] if minus == "-" => self.expression(words, locals, start + 1, end),
-            [first, literal]
-                if matches!(first.as_str(), "b" | "hex") && literal.starts_with('"') =>
-            {
-                self.atom("bytes")
-            }
             _ => UNKNOWN,
         }
     }

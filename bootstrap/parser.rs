@@ -950,7 +950,7 @@ impl Parser {
         if self.at("<") && abi.is_some() {
             return Err("native record layouts cannot have type parameters".into());
         }
-        let parameters = self.type_parameters(Some(&name))?;
+        let parameters = self.type_header(Some(&name))?;
         self.declarations.type_parameters(&name, parameters.names.len());
         let declaration = parameters.declaration();
         let applied = parameters.arguments();
@@ -1054,7 +1054,7 @@ impl Parser {
         self.expect("enum")?;
         let name = self.name()?;
         self.exports.push(format!("rv_{name}"));
-        let parameters = self.type_parameters(Some(&name))?;
+        let parameters = self.type_header(Some(&name))?;
         self.declarations.type_parameters(&name, parameters.names.len());
         let declaration = parameters.declaration();
         self.expect("{")?;
@@ -1905,7 +1905,11 @@ impl Parser {
             return self.sorted_by(scope, pos, &target, types, slots);
         }
         if let Some(kind) = target.strip_prefix("rustv_modules::native::rv_table_") {
-            return self.native_table(kind);
+            let code = self.native_table(kind)?;
+            let graph = &mut self.declarations.typing.graph;
+            let view = graph.atom("native.View");
+            graph.remember(pos, self.words.pos, view);
+            return Ok(code);
         }
         let start = self.words.pos + 1;
         let Arguments { setup, values: args, omitted } = self.call_arguments(&target, scope, pos, slots)?;
@@ -2126,27 +2130,31 @@ impl Parser {
                 self.end_arguments()?;
                 value
             }
-            v_Bytes { p_value: literal, p_hex: false } => {
-                if self.standard.contains("native") {
-                    format!("rustv_modules::native::literal({literal}.as_bytes())")
+            v_Bytes { p_value: literal, p_hex: hex } => {
+                let input = if hex {
+                    let digits = &literal[1..literal.len() - 1];
+                    if digits.len() % 2 != 0 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                        return Err("hex byte literal requires pairs of hexadecimal digits".into());
+                    }
+                    let mut escaped = String::with_capacity(digits.len() * 2);
+                    for i in (0..digits.len()).step_by(2) {
+                        escaped.push_str("\\x");
+                        escaped.push_str(&digits[i..i + 2]);
+                    }
+                    format!("b\"{escaped}\"")
                 } else {
-                    format!("std::sync::Arc::<[u8]>::from({literal}.as_bytes())")
-                }
-            }
-            v_Bytes { p_value: literal, p_hex: true } => {
-                let digits = &literal[1..literal.len() - 1];
-                if digits.len() % 2 != 0 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                    return Err("hex byte literal requires pairs of hexadecimal digits".into());
-                }
-                let mut escaped = String::with_capacity(digits.len() * 2);
-                for i in (0..digits.len()).step_by(2) {
-                    escaped.push_str("\\x");
-                    escaped.push_str(&digits[i..i + 2]);
-                }
-                if self.standard.contains("native") {
-                    format!("rustv_modules::native::literal(b\"{escaped}\")")
+                    format!("{literal}.as_bytes()")
+                };
+                let native = self.standard.contains("native");
+                let graph = &mut self.declarations.typing.graph;
+                let ty = graph.atom(if native { "native.View" } else { "bytes" });
+                graph.remember(first, self.words.pos, ty);
+                if native {
+                    format!("rustv_modules::native::literal({input})")
+                } else if hex {
+                    format!("std::sync::Arc::<[u8]>::from(&{input}[..])")
                 } else {
-                    format!("std::sync::Arc::<[u8]>::from(&b\"{escaped}\"[..])")
+                    format!("std::sync::Arc::<[u8]>::from({input})")
                 }
             }
             v_Collection(token) => self.collection(scope, &token, first)?,
@@ -3161,6 +3169,17 @@ impl Parser {
             | "f32" | "f64" | "bytes" | "text" | "path" | "image" | "model" | "Space"
             | "Mount" | "option" | "result" | "box" | "list" | "set" | "map" | "map_key_view"
             | "map_value_view")
+    }
+
+    // Record fields, enum payloads and impl targets must prove their
+    // bounds before a constructor or method signature is instantiated.
+    fn type_header(&mut self, owner: Option<&str>) -> Result<TypeParameters> {
+        let start = self.words.pos;
+        let parameters = self.type_parameters(owner)?;
+        if !parameters.names.is_empty() {
+            self.declarations.typing.bind_type_header(&self.words.all[start..self.words.pos]);
+        }
+        Ok(parameters)
     }
 
     // An unqualified type T is already rendered as rv_T by both type

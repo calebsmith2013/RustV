@@ -193,6 +193,9 @@ impl Document {
         } else {
             name.clone()
         };
+        if kind == "lantern" && name == "engine" {
+            self.imports.insert("lantern".into(), (false, "lantern".into()));
+        }
         if !local {
             self.imports.insert(name.clone(), (false, name.clone()));
         }

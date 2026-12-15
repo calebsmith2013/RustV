@@ -41,7 +41,7 @@ impl Parser {
 
     pub(super) fn implementation(&mut self) -> Result<String> {
         self.expect("impl")?;
-        let generics = self.type_parameters(None)?;
+        let generics = self.type_header(None)?;
         let contract = if self.words.as_slice().get(1).is_some_and(|t| t == "for") {
             let name = self.name()?;
             self.expect("for")?;

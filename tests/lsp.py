@@ -241,6 +241,8 @@ fn main() -> result<unit> {
             assert "available" not in members("title);\n    ok")
             sample = """use std stats as s;
 use std graph as g;
+use lantern engine as game;
+fn view(lantern.Vec3 v, game.Camera camera) {}
 host fn count(int input) -> int;
 fn copy(int n) -> int { count(n) }
 fn accept(list<s.Summary> snapshots, g.Graph<int> roads) -> s.Line { s.Line(1f64, 2f64, none()) }
@@ -248,6 +250,8 @@ fn main() { let ch: task.Channel = loop {}; }
 """
             edit(4, sample)
             assert members("Summary>")["Summary"]["kind"] == 25
+            assert members("Camera camera")["Camera"]["detail"] == "engine.Camera"
+            assert members("Vec3 v")["Vec3"]["detail"] == "lantern.Vec3"
             assert members("Line {")["Line"]["detail"] == "stats.Line"
             assert members("Line(")["Line"]["detail"].startswith("stats.Line(")
             assert members("Graph<int>")["Graph"]["detail"] == "graph.Graph<K: ord>"

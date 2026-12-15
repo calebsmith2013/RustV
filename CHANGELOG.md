@@ -76,6 +76,9 @@
 
 ### Fixed
 
+- RustV checks [type arguments](docs/language.md#generic-constraints) against declared bounds even without a constructor call. Missing bounds now point to the type argument in signatures, fields, implementations and nested aliases. Add `K: ord` when declaring a generic key for a map, map view or set.
+- The compiler and editor resolve both `engine` and `lantern` with `use lantern engine;`. RustV reports a missing import on Lantern type paths and checks the type names of native views in embedded modules.
+
 - Running statistics preserve the variation between adjacent large readings and handle finite variances whose intermediate sums of squares overflow. Count overflow is checked at 64 bits on every target.
 
 - The checker now accepts generic calls with deeply shared aliases and catches mismatches past the first 1,024 comparisons. Long types can no longer suppress errors when they exceed the display limit. Impossible inferred types and excessive alias expansion get explicit diagnostics.

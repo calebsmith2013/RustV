@@ -12,7 +12,6 @@ use catalog_index::Index;
 static SIGNATURES: Index<Signature> = Index::new(include_str!("standard.api"));
 static LABELS: Index<Vec<String>> = Index::new(include_str!("lsp/catalog.api"));
 static RECORDS: Index<Record> = Index::new(include_str!("records.api"));
-
 static TYPES: Index<LibraryType> = Index::new(include_str!("library_types.api"));
 
 struct Record {
@@ -33,47 +32,51 @@ fn record(name: &str) -> Option<&'static Record> {
 
 // Handles have a name and type parameters even when they expose no
 // fields. Keep their type identity in the same index as record names.
-struct LibraryType {
-    name: String,
-    min: usize,
-    max: usize,
+pub(super) struct LibraryType {
+    pub name: String,
+    pub bounds: Vec<(usize, String)>,
+    pub defaults: Vec<&'static str>,
+    slots: usize,
 }
 
-fn library_type(module: &str, name: &str) -> Option<&'static LibraryType> {
+pub(super) fn library_type(module: &str, name: &str) -> Option<&'static LibraryType> {
     TYPES.find(module, name, |(module, name, declaration)| {
-        let mut min = 0;
-        let mut max = 0;
+        let mut entry = LibraryType {
+            name: format!("{module}.{name}"), bounds: vec![], defaults: vec![], slots: 0,
+        };
         if declaration != "-" {
             for slot in declaration.split(',') {
-                if !slot.contains('=') { min += 1; }
-                max += 1;
+                let spec = if let Some((param, default)) = slot.split_once('=') {
+                    entry.defaults.push(default);
+                    param
+                } else { slot };
+                if let Some((_, bounds)) = spec.split_once(':') {
+                    entry.bounds.extend(bounds.split('+').map(|b| (entry.slots, b.to_owned())));
+                }
+                entry.slots += 1;
             }
         }
-        LibraryType { name: format!("{module}.{name}"), min, max }
+        entry
     })
 }
 
-pub(super) fn type_name(module: &str, name: &str) -> Option<&'static str> {
-    library_type(module, name).map(|entry| entry.name.as_str())
-}
-
-pub(super) fn type_issue(module: &str, name: &str, arity: usize) -> Option<(&'static str, String)> {
+pub(super) fn check_type(
+    module: &str, name: &str, arity: usize,
+) -> Result<&'static LibraryType, (&'static str, String)> {
     let Some(entry) = library_type(module, name) else {
         let candidates = TYPES.iter().filter(|&(owner, _, _)| owner == module).map(|(_, name, _)| name);
         let mut message = format!("unknown type `{module}.{name}`");
         if let Some(best) = super::super::spelling::closest(name, candidates) {
             message.push_str(&format!("\n  = did you mean `{module}.{best}`?"));
         }
-        return Some(("E0412", message));
+        return Err(("E0412", message));
     };
-    if (entry.min..=entry.max).contains(&arity) { return None; }
-    let expected = if entry.min == entry.max {
-        entry.max.to_string()
-    } else {
-        format!("{} or {}", entry.min, entry.max)
-    };
-    let plural = if entry.max == 1 { "" } else { "s" };
-    Some(("E0107", format!("{} expects {expected} type argument{plural}, got {arity}", entry.name)))
+    let min = entry.slots - entry.defaults.len();
+    let max = entry.slots;
+    if (min..=max).contains(&arity) { return Ok(entry); }
+    let expected = if min == max { max.to_string() } else { format!("{min} or {max}") };
+    let plural = if max == 1 { "" } else { "s" };
+    Err(("E0107", format!("{} expects {expected} type argument{plural}, got {arity}", entry.name)))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
