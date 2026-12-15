@@ -562,6 +562,26 @@ later, use a type alias like `Change` and declare a `Change f` parameter.
 This also works in generic APIs and record fields. Type annotations help
 when a closure reads fields, as in `let key: fn(Item) -> int = |item| item.id;`.
 
+A stored function can call the function that created it. This lets a
+record describe the next step without building every later step up front.
+
+```rust
+struct Counter(int value, fn() -> Counter next);
+
+fn count_up(int value = 0) -> Counter {
+    Counter(value, || count_up(value + 1))
+}
+
+fn main() {
+    let start = count_up();
+    print(int_text(start.next().next().value));
+}
+```
+
+The example prints `2`. Calling `start.next()` again produces a counter
+at `1`. A generic value captured by a stored function needs the `send`
+bound. A closure can follow an early-return `if` directly.
+
 ## Callback parameters
 
 Use a function type for an operation the caller supplies. For example,

@@ -10,6 +10,23 @@ fn arguments(n: usize) -> Vec<String> {
 }
 
 impl Parser {
+    // A stored function returns a Send future. If it calls its own factory
+    // again, inferring the factory's Send bound from that same closure would
+    // form a cycle. State the bound on the factory and let Rust check it.
+    // Other functions keep their usual inferred auto traits.
+    pub(super) fn definition(
+        &self, target: &str, signature: &str, entry: &str, output: &str, body: &str,
+    ) -> String {
+        if !self.synchronous && self.deferred_calls.contains(target) {
+            let signature = if signature == "async fn" { "fn" } else { "pub fn" };
+            // Keep the declared output as the expected type of a closure
+            // or branch in tail position, including a dyn Fn coercion.
+            format!("{signature} {entry} -> impl std::future::Future<Output={output}> + Send {{ async move {{ let result: {output} = {body}; result }} }}")
+        } else {
+            format!("{signature} {entry} -> {output} {body}")
+        }
+    }
+
     pub(super) fn snapshot(&self, scope: &Scope, start: usize) -> Result<String> {
         let mut captured = BTreeSet::new();
         let words = &self.words.all;

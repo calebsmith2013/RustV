@@ -402,6 +402,7 @@ fn compile_file(
         synchronous: libraries.synchronous,
         freestanding: libraries.abi.is_some(),
         spawned: false,
+        deferred_calls: Default::default(),
         game_loop: false,
         canvas: false,
         exports: Vec::new(),

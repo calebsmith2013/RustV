@@ -51,6 +51,10 @@ fn main() -> result<unit> {
     if reduce() != 7 || reduce(|a, b| a * b) != 12 { return err("default callback value"); }
     let keys = sorted_by([4, 1, 6], add, 2);
     if keys != [1, 4] { return err("sort keys"); }
+    if countdown_thunk(4)() != 4 || countdown_thunk(1)() != 1 || identity_or_double(true)(3) != 3 { return err("recursive early return"); }
+    let counter = count_up();
+    if counter.next().next().value != 2 || counter.value != 0 { return err("lazy factory"); }
+    if count_down(5) != 5 || Countdown(7).step()() != 6 { return err("recursive function"); }
     let get: fn() -> int = || 42;
     print(f"{get()} {greet(rule.name)} {compose(twice, one)(3)}");
     ok(())
@@ -73,4 +77,37 @@ fn after_match(bool read) -> (int, int) {
 
 fn immediate(bool flag) -> int {
     (if flag { choose(true) } else { choose(false) })(7)
+}
+
+struct Counter(int value, fn() -> Counter next);
+
+fn count_up(int value = 0) -> Counter {
+    Counter(value, || count_up(value + 1))
+}
+
+fn count_down(int value) -> int {
+    if value == 0 { return 0; }
+    let again: Change = count_down;
+    1 + again(value - 1)
+}
+
+struct Countdown(int left);
+impl Countdown {
+    fn step(self) -> fn() -> int {
+        || {
+            if self.left <= 1 { return 0; }
+            1 + Countdown(self.left - 1).step()()
+        }
+    }
+}
+
+fn countdown_thunk(int value) -> fn() -> int {
+    if value == 0 { return || 0; }
+    if value == 1 { return || 1; }
+    || countdown_thunk(value - 1)() + 1
+}
+
+fn identity_or_double(bool id) -> Change {
+    if !id { return double; }
+    |value| value
 }

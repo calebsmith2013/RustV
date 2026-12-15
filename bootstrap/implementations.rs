@@ -120,6 +120,7 @@ impl Parser {
         } else {
             String::new()
         };
+        if scope.stored_body { self.deferred_calls.insert(target.clone()); }
         let Arguments { setup, values, omitted } = self.call_arguments(&target, scope)?;
         let expected = self.declarations.parameter_names(&target).unwrap().len();
         if values.len() != expected {

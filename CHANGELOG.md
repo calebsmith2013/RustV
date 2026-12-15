@@ -25,6 +25,7 @@
 
 ### Fixed
 
+- A stored function can call its own enclosing function or method, including through a function reference. Closures after an early-return `if` and different closures returned along separate paths keep the declared function type.
 - Embedded RustV modules now let user declarations take precedence over value helpers, matching native programs.
 - A local binding can share a name with a declared function used as a callback, including after record destructuring. Use parentheses to select the stored local function explicitly.
 - The manual links generic calls such as `json.decode_at::<int>(doc, key)` to their API entries, including calls with nested type arguments.

@@ -78,6 +78,8 @@ struct Scope {
     types: HashMap<String, super::inference::Id>,
     return_type: super::inference::Id,
     function_start: Option<usize>,
+    stored_body: bool,
+    output_hint: Option<std::rc::Rc<str>>,
     tail: bool,
     receivers: HashMap<String, String>,
     loop_kind: LoopKind,
@@ -317,6 +319,7 @@ pub(super) struct Parser {
     pub(super) synchronous: bool,
     pub(super) freestanding: bool,
     pub(super) spawned: bool,
+    pub(super) deferred_calls: HashSet<String>,
     pub(super) game_loop: bool,
     pub(super) canvas: bool,
     pub(super) exports: Vec<String>,
@@ -1075,7 +1078,9 @@ impl Parser {
         inner.loop_target = None;
         inner.try_target = None;
         inner.return_type = 0;
+        inner.output_hint = None;
         inner.function_start = None;
+        inner.stored_body |= expected.is_none();
         if !writable {
             for binding in inner.bindings.values_mut() {
                 *binding = match *binding {
@@ -1532,6 +1537,9 @@ impl Parser {
             }
         }
         let leaf = self.declarations.leaf(&target);
+        if scope.stored_body && leaf.is_some() {
+            self.deferred_calls.insert(target.clone());
+        }
         let builtin = setup.is_empty() && types.is_empty() && !omitted && leaf.is_none();
         if builtin {
             let words = &self.words.all[start..self.words.pos - 1];
@@ -1803,6 +1811,7 @@ impl Parser {
             _ if self.declarations.is_function(&format!("rv_{token}")) => {
                 let target = format!("rv_{token}");
                 let arity = self.declarations.parameter_names(&target).unwrap().len();
+                self.deferred_calls.insert(target.clone());
                 self.function_reference(&target, arity)
             }
             _ => match self.declarations.constants.get(&token) {
@@ -2173,7 +2182,14 @@ impl Parser {
                 let start = self.words.pos;
                 let value = self.expression(scope, 0)?;
                 self.expect_expression(scope, start, scope.return_type);
-                code.push_str(&format!("return {value};\n"));
+                let closure = scope.output_hint.as_ref().filter(|_| {
+                    self.words.all[start..self.words.pos].iter().any(|word| matches!(word.as_str(), "|" | "||"))
+                });
+                if let Some(ty) = closure {
+                    code.push_str(&format!("return {{ let out: {ty} = {value}; out }};\n"));
+                } else {
+                    code.push_str(&format!("return {value};\n"));
+                }
             }
             v_While => {
                 let (guard, success) = self.condition(scope)?;
@@ -2311,7 +2327,11 @@ impl Parser {
                     // branch to call it in this position.
                     // Keep indexing a complete conditional, e.g. if a { x }
                     // else { y }[0], working as before.
-                    if self.at("(") || self.at("[") && (!can_index || self.words.as_slice().get(1).is_some_and(|w| w == "for")) {
+                    // Without an else there is no left-hand value for |
+                    // or ||. A following closure starts a new expression.
+                    if self.at("(") || !can_index && (self.at("|") || self.at("||"))
+                        || self.at("[") && (!can_index || self.words.as_slice().get(1).is_some_and(|w| w == "for"))
+                    {
                         code.push_str(&branch);
                         return Ok(());
                     }
@@ -2560,6 +2580,7 @@ impl Parser {
     }
 
     fn function(&mut self, abi: Option<&mut Interface>, borrowed: bool, kind: FunctionKind<'_>) -> Result<String> {
+        self.deferred_calls.clear();
         let owner = kind.owner();
         self.expect("fn")?;
         let name = self.name()?;
@@ -2623,6 +2644,11 @@ impl Parser {
         let mut result = self.signature(&mut values)?;
         values.scope.function_start = Some(self.words.pos);
         values.scope.return_type = values.interface.output;
+        if !self.synchronous && (result.contains("dyn Fn(") || result.contains("rv_")) {
+            // This includes aliases and nested function types. Other
+            // outputs need no extra coercions at explicit returns.
+            values.scope.output_hint = Some(std::rc::Rc::from(result.as_str()));
+        }
         let Parameters { mut params, names, defaults, external: external_params, scope, .. } = values;
         if let Some(abi) = abi {
             abi.export(&name, external_params, &result)?;
@@ -2647,17 +2673,17 @@ impl Parser {
             (false, true) => "#[inline] pub fn",
             (false, false) => "pub async fn",
         };
-        let header = format!("{signature} rv_{name}{generics}({receiver}{}) -> {result}", params.join(","));
+        let entry = format!("rv_{name}{generics}({receiver}{})", params.join(","));
         if member && !defaults.is_empty() {
             return Err("trait methods cannot have parameter defaults".into());
         }
         if matches!(kind, FunctionKind::Required(_)) {
             self.expect(";")?;
-            return Ok(format!("{header};\n"));
+            return Ok(format!("{signature} {entry} -> {result};\n"));
         }
         if defaults.is_empty() {
             let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
-            return Ok(format!("{header} {body}"));
+            return Ok(self.definition(&target, signature, &entry, &result, &body));
         }
         // Keep the full arity entry point for function references, callbacks
         // and synchronous hosts. Omission has its own entry point so even
@@ -2683,9 +2709,10 @@ impl Parser {
         let types = parameters.iter().filter_map(|param| param.split_once(':').map(|t| t.0)).collect::<Vec<_>>();
         let types = if types.is_empty() { String::new() } else { format!("::<{}>", types.join(",")) };
         let wait = if self.synchronous { "" } else { ".await" };
-        Ok(format!(
-            "{header} {{ {call_site}{helper}{types}({}){wait} }}\n{signature} {helper}{generics}({receiver}{}) -> {result} {body}",
-            args.join(","), params.join(",")
-        ))
+        let forward = format!("{{ {call_site}{helper}{types}({}){wait} }}", args.join(","));
+        let full = self.definition(&target, signature, &entry, &result, &forward);
+        let helper = format!("{helper}{generics}({receiver}{})", params.join(","));
+        let omitted = self.definition(&target, signature, &helper, &result, &body);
+        Ok(format!("{full}\n{omitted}"))
     }
 }
