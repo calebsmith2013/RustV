@@ -417,6 +417,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tools/standard_signatures.py
 	python3 tests/inference.py
 	python3 tests/inference_holes.py
+	python3 tests/inference_graphs.py
 	python3 tests/comparisons.py
 	python3 tests/control_paths.py
 	python3 tests/layouts.py

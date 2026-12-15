@@ -168,73 +168,129 @@ impl Shape {
         Some(Self::Composite(kind, parts))
     }
 
-    fn instance(&self, graph: &mut Graph, model: &Model, parameters: &[Id]) -> Id {
-        self.expand(graph, model, parameters, 0, &mut 2048)
-    }
-
-    // A type argument is materialized once. Reusing its ID for every
-    // occurrence both preserves `_` sharing and avoids copying an alias tree.
-    fn expand(
-        &self,
-        graph: &mut Graph,
-        model: &Model,
-        parameters: &[Id],
-        depth: usize,
-        budget: &mut usize,
-    ) -> Id {
-        if depth > 96 || *budget == 0 {
-            return UNKNOWN;
-        }
-        *budget -= 1;
-        match self {
+    fn leaf(&self, graph: &mut Graph, parameters: &[Id]) -> Option<Id> {
+        Some(match self {
             Self::Opaque => UNKNOWN,
             Self::Inferred => graph.fresh(),
             Self::Parameter(n) => parameters.get(*n).copied().unwrap_or(UNKNOWN),
             Self::Scalar(name) => graph.atom(name),
-            Self::Named(name, fields) => {
-                let alias = model.aliases.get(name);
-                if alias.is_none()
-                    && !model.records.contains_key(name)
-                    && !model.enums.contains(name)
-                {
-                    return UNKNOWN;
-                }
-                let parts: Vec<_> = fields
-                    .iter()
-                    .map(|f| f.expand(graph, model, parameters, depth + 1, budget))
-                    .collect();
-                let Some((arity, body)) = alias else {
-                    return graph.record(name, parts);
-                };
-                if *arity != parts.len() {
-                    return UNKNOWN;
-                }
-                let key = (name.clone(), parts);
-                if let Some(&id) = graph.expanded.get(&key) {
-                    return id;
-                }
-                // Header checks diagnose cycles and invalid arity. Until then
-                // a recursive use must not recursively expand the same alias.
-                graph.expanded.insert(key.clone(), UNKNOWN);
-                let id = body.expand(graph, model, &key.1, depth + 1, budget);
-                graph.expanded.insert(key, id);
-                id
-            }
-            Self::Composite(name, fields) => {
-                let parts: Vec<_> = fields
-                    .iter()
-                    .map(|f| f.expand(graph, model, parameters, depth + 1, budget))
-                    .collect();
-                // Use the same accumulator slot for the argument and return
-                // type of a reducer, even when its type is inferred.
-                match (*name, parts.as_slice()) {
-                    ("iter.Mapper", [_, _]) => graph.term("fn", parts),
-                    ("iter.Reducer", &[a, t]) => graph.term("fn", vec![a, t, a]),
-                    ("iter.Mapper" | "iter.Reducer", _) => UNKNOWN,
-                    _ => graph.term(name, parts),
-                }
-            }
+            _ => return None,
+        })
+    }
+
+    fn composite(graph: &mut Graph, name: &'static str, parts: Vec<Id>) -> Id {
+        match (name, parts.as_slice()) {
+            ("iter.Mapper", [_, _]) => graph.term("fn", parts),
+            ("iter.Reducer", &[a, t]) => graph.term("fn", vec![a, t, a]),
+            ("iter.Mapper" | "iter.Reducer", _) => UNKNOWN,
+            _ => graph.term(name, parts),
         }
+    }
+
+    // Syntax trees are limited to 96 levels. Only alias substitution can
+    // exceed that depth, so plain signatures need no expansion stack.
+    fn instance(&self, graph: &mut Graph, model: &Model, parameters: &[Id]) -> Id {
+        if let Some(value) = self.leaf(graph, parameters) { return value; }
+        let fields = match self {
+            Self::Composite(_, fields) => fields,
+            Self::Named(name, fields) => {
+                if model.aliases.contains_key(name) {
+                    return self.expand(graph, model, parameters);
+                }
+                if !model.records.contains_key(name) && !model.enums.contains(name) { return UNKNOWN; }
+                fields
+            }
+            _ => unreachable!(),
+        };
+        let parts = fields.iter().map(|field| field.instance(graph, model, parameters)).collect();
+        match self {
+            Self::Composite(name, _) => Self::composite(graph, name, parts),
+            Self::Named(name, _) => graph.record(name, parts),
+            _ => unreachable!(),
+        }
+    }
+
+    // Materialize aliases in postorder. The shared IDs preserve the meaning
+    // of repeated parameters. An alias chain never consumes the host stack.
+    fn expand(&self, graph: &mut Graph, model: &Model, parameters: &[Id]) -> Id {
+        if graph.expansion_limit.is_some() { return UNKNOWN; }
+        enum Step<'a> {
+            Visit(&'a Shape),
+            Apply(&'a Shape, usize),
+            FinishAlias,
+        }
+        let mut work = vec![Step::Visit(self)];
+        let mut aliases: Vec<(String, Vec<Id>)> = Vec::new();
+        let mut active = HashSet::new();
+        let mut values = Vec::new();
+        // Charge only syntax reached through alias substitution. Explicit
+        // tuple width is already bounded by the size of the source. Distinct
+        // nested arguments, however, can double the work at each declaration.
+        let mut budget = 65_536usize;
+        while let Some(step) = work.pop() {
+            let id = match step {
+                Step::Visit(shape) => {
+                    if !aliases.is_empty() {
+                        if budget == 0 {
+                            graph.expansion_limit = Some(aliases[0].0.clone());
+                            return UNKNOWN;
+                        }
+                        budget -= 1;
+                    }
+                    let args = aliases.last().map_or(parameters, |(_, args)| args.as_slice());
+                    if let Some(value) = shape.leaf(graph, args) {
+                        values.push(value);
+                        continue;
+                    }
+                    let fields = match shape {
+                        Self::Named(name, _) if !model.aliases.contains_key(name)
+                            && !model.records.contains_key(name) && !model.enums.contains(name) => {
+                            values.push(UNKNOWN);
+                            continue;
+                        }
+                        Self::Named(_, fields) | Self::Composite(_, fields) => fields,
+                        _ => unreachable!(),
+                    };
+                    work.push(Step::Apply(shape, values.len()));
+                    work.extend(fields.iter().rev().map(Step::Visit));
+                    continue;
+                }
+                Step::Apply(Self::Named(name, _), start) => {
+                    let parts = values.split_off(start);
+                    if let Some((arity, body)) = model.aliases.get(name) {
+                        if *arity != parts.len() || active.contains(name.as_str()) {
+                            // Header validation reports arity and recursive aliases.
+                            UNKNOWN
+                        } else {
+                            let key = (name.clone(), parts);
+                            if let Some(&id) = graph.expanded.get(&key) {
+                                id
+                            } else {
+                                active.insert(name.as_str());
+                                aliases.push(key);
+                                work.push(Step::FinishAlias);
+                                work.push(Step::Visit(body));
+                                continue;
+                            }
+                        }
+                    } else {
+                        graph.record(name, parts)
+                    }
+                }
+                Step::Apply(Self::Composite(name, _), start) => {
+                    Self::composite(graph, name, values.split_off(start))
+                }
+                Step::Apply(_, _) => unreachable!(),
+                Step::FinishAlias => {
+                    let key = aliases.pop().unwrap();
+                    active.remove(key.0.as_str());
+                    graph.expanded.insert(key, *values.last().unwrap());
+                    continue;
+                }
+            };
+            values.push(id);
+        }
+        values[0]
     }
 }
 
@@ -609,10 +665,10 @@ impl Types {
         Ok(output)
     }
 
-    pub fn finish(&mut self, starts: &[usize], types: Option<&mut super::inference::LocalTypes>) -> Vec<super::inference::Issue> {
+    pub fn finish(&mut self, words: &[String], starts: &[usize], types: Option<&mut super::inference::LocalTypes>) -> Vec<super::inference::Issue> {
         self.active.clear();
         let graph = std::mem::take(&mut self.graph);
-        graph.finish(starts, types, &self.rules, |graph, pos, id, field| {
+        graph.finish(words, starts, types, &self.rules, |graph, pos, id, field| {
             self.model.record_field(graph, pos, id, field)
         })
     }

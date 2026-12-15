@@ -146,7 +146,12 @@ impl Parser {
         } else {
             vec![key]
         };
-        let whole = self.declarations.typing.graph.term(name, args);
+        let container = match kind {
+            Collection::Map => "map",
+            Collection::Set => "set",
+            Collection::List => "list",
+        };
+        let whole = self.declarations.typing.graph.term(container, args);
         if !self.at("[") || self.words.as_slice().get(1).is_some_and(|w| w == "]") {
             self.declarations.typing.graph.incomplete_value(start, whole);
         }

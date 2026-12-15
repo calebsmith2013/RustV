@@ -175,7 +175,7 @@ impl Rules {
                 }
                 continue;
             }
-            let facts = self.declarations.get(&term.name);
+            let facts = self.declarations.get(term.name.as_ref());
             let conditions = facts.and_then(|set| set.get(bound));
             match bound_rule(&term.name, bound, facts.is_some(), conditions.is_some()) {
                 Rule::Accept => {

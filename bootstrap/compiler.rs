@@ -625,17 +625,17 @@ fn compile_file(
         Some(sites) if !sites.is_empty() => testing::with_sites(items, input, source, &starts, sites),
         _ => items,
     };
-    #[cfg(browser_frontend)]
-    libraries.browser_tokens.push(constants::Source {
-        words: parser.words.browser_words(), starts: starts.clone(),
-    });
     if parser.external.is_empty() && !libraries.for_cargo {
         parser.flow.validate(&mut parser.declarations.typing.graph);
     }
     *declarations = parser.declarations;
     let checks = declarations.finish_file(&starts);
     let types = libraries.local_types.as_mut().map(|files| files.entry(input.to_owned()).or_default());
-    let issues = declarations.typing.finish(&starts, types);
+    let issues = declarations.typing.finish(parser.words.tokens(), &starts, types);
+    #[cfg(browser_frontend)]
+    libraries.browser_tokens.push(constants::Source {
+        words: parser.words.browser_words(), starts: starts.clone(),
+    });
     libraries.game_loop |= parser.game_loop;
     libraries.playground = parser.playground;
     libraries.canvas |= parser.canvas;
@@ -1610,7 +1610,7 @@ mod scanner {
         let empty = RvList::new(Vec::new());
         let mut names = std::collections::HashMap::new();
         let terms = RvList::new(terms.iter().map(|ty| rv_TypeTerm {
-            p_kind: match ty.name.as_str() {
+            p_kind: match ty.name.as_ref() {
                 "?" => Kind::v_Variable,
                 "bytes" => Kind::v_Bytes,
                 "list" => Kind::v_List,

@@ -545,6 +545,11 @@ python3 tools/bench_frontend.py --repetitions 15 \
   --compiler-sources previous/compiler build/rustv1
 ```
 
+Pass `--links 4000` to add a type inference workload. It links 4,000 option
+variables before assigning a concrete value. Checking that value must
+resolve the whole group. The other workloads cover the compiler sources,
+generic signatures and comparisons.
+
 The tool warms each driver, rotates the order, and checks that the current
 stages produce identical Rust. It checks the previous version separately.
 `build/bench-frontend.json` includes input hashes, generated size, clone and

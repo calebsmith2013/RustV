@@ -3,6 +3,7 @@
 //! by the host, unrecognized signatures and incomplete expressions. A "?" is
 //! a fresh inference variable, never shared between different calls.
 use super::interpolation::Field;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(super) type LocalTypes = BTreeMap<usize, String>;
@@ -40,7 +41,7 @@ pub(super) fn iterable(name: &str) -> bool {
 }
 
 pub(super) struct Term {
-    pub name: String,
+    pub name: Cow<'static, str>,
     pub args: Vec<Id>,
 }
 
@@ -59,7 +60,7 @@ pub(super) enum Projection {
 
 impl Projection {
     fn select(self, source: &Term) -> Id {
-        match (self, source.name.as_str(), source.args.as_slice()) {
+        match (self, source.name.as_ref(), source.args.as_slice()) {
             (Self::Item(byte), "bytes", _) => byte,
             (Self::Item(_), "list", &[first]) => first,
             (Self::IterIndex(_), "map", &[key, _]) => key,
@@ -115,25 +116,27 @@ use super::scanner::solve_types;
 
 #[cfg(not(rv_scanner))]
 fn solve_types(terms: &[Term], edges: &[Edge]) -> Solution {
-    fn can_bind(terms: &[Term], links: &[Id], variable: Id, other: Id) -> bool {
+    enum BindingCheck { Valid, Opaque, Recursive }
+
+    fn can_bind(terms: &[Term], links: &[Id], variable: Id, other: Id) -> BindingCheck {
         let mut pending = vec![other];
-        for _ in 0..1024 {
-            let Some(next) = pending.pop() else {
-                return true;
-            };
+        let mut seen = HashSet::new();
+        while let Some(next) = pending.pop() {
             let id = root(links, next);
-            if id == UNKNOWN || id == variable {
-                return false;
-            }
-            pending.extend(&terms[id as usize].args);
+            if id == variable { return BindingCheck::Recursive; }
+            if id == UNKNOWN { return BindingCheck::Opaque; }
+            let args = &terms[id as usize].args;
+            if !args.is_empty() && seen.insert(id) { pending.extend(args); }
         }
-        pending.is_empty()
+        BindingCheck::Valid
     }
 
     let mut links: Vec<_> = (0..terms.len() as Id).collect();
+    let mut ranks = vec![0u8; terms.len()];
     let mut conflicts = vec![];
     let mut queue = Vec::new();
     let mut waiting = vec![];
+    let mut seen = HashSet::new();
     for (i, edge) in edges.iter().enumerate() {
         queue.clear();
         let actual = match edge.access {
@@ -147,26 +150,43 @@ fn solve_types(terms: &[Term], edges: &[Edge]) -> Solution {
             }
         };
         queue.push((edge.expected, actual));
-        for _ in 0..1024 {
-            let Some((a, b)) = queue.pop() else { break };
+        let mut pairs = 0;
+        seen.clear();
+        while let Some((a, b)) = queue.pop() {
             let (a, b) = (root(&links, a), root(&links, b));
             if a == b || a == UNKNOWN || b == UNKNOWN {
                 continue;
             }
             let left = &terms[a as usize];
             let right = &terms[b as usize];
-            if left.name == "?" {
-                if can_bind(terms, &links, a, b) {
-                    links[a as usize] = b;
+            if left.name == "?" && right.name == "?" {
+                let (x, y) = (a as usize, b as usize);
+                if ranks[x] < ranks[y] {
+                    links[x] = b;
+                } else {
+                    links[y] = a;
+                    if ranks[x] == ranks[y] { ranks[x] += 1; }
                 }
-            } else if right.name == "?" {
-                if can_bind(terms, &links, b, a) {
-                    links[b as usize] = a;
+            } else if left.name == "?" || right.name == "?" {
+                let (variable, term) = if left.name == "?" { (a, b) } else { (b, a) };
+                if terms[term as usize].args.is_empty() {
+                    links[variable as usize] = term;
+                    continue;
+                }
+                match can_bind(terms, &links, variable, term) {
+                    BindingCheck::Valid => links[variable as usize] = term,
+                    BindingCheck::Opaque => (),
+                    BindingCheck::Recursive => {
+                        conflicts.push((i, a, b));
+                        break;
+                    }
                 }
             } else if left.name != right.name || left.args.len() != right.args.len() {
                 conflicts.push((i, a, b));
                 break;
             } else {
+                pairs += 1;
+                if pairs > 32 && !seen.insert((a, b)) { continue; }
                 queue.extend(
                     left.args
                         .iter()
@@ -216,12 +236,12 @@ impl Requirement {
 
     fn structural(self, term: &Term) -> bool {
         matches!(self, Self::Equality | Self::Comparison)
-            && !matches!(term.name.as_str(), "int" | "i64" | "f32" | "f64" | "bool" |
+            && !matches!(term.name.as_ref(), "int" | "i64" | "f32" | "f64" | "bool" |
                 "bytes" | "unit" | "text" | "path")
     }
 
     fn problem(self, term: &Term) -> Option<&'static str> {
-        let name = term.name.as_str();
+        let name = term.name.as_ref();
         let integer = matches!(name, "int" | "i64");
         let number = integer || matches!(name, "f32" | "f64");
         match self {
@@ -280,6 +300,7 @@ pub(super) struct Graph {
     scalars: [Id; 10],
     atoms: HashMap<String, Id>,
     pub(super) expanded: HashMap<(String, Vec<Id>), Id>,
+    pub(super) expansion_limit: Option<String>,
     records: HashSet<Id>,
     map_pairs: HashSet<Id>,
     initializers: HashMap<Id, (usize, usize)>,
@@ -403,7 +424,7 @@ impl Graph {
                 ),
                 Need::Value(id) => {
                     if !sites.insert(pos) { continue; }
-                    let shape = self.show(links, id, &mut 192).unwrap_or_else(|| "_".into());
+                    let shape = self.describe(links, id);
                     format!("cannot infer a complete type for `{shape}`\n  = add a type annotation or explicit type arguments")
                 }
             };
@@ -412,7 +433,11 @@ impl Graph {
         }
     }
 
-    pub fn term(&mut self, name: &str, args: Vec<Id>) -> Id {
+    pub fn term(&mut self, name: &'static str, args: Vec<Id>) -> Id {
+        self.add_term(Cow::Borrowed(name), args)
+    }
+
+    fn add_term(&mut self, name: Cow<'static, str>, args: Vec<Id>) -> Id {
         if self.terms.is_empty() {
             self.terms.push(Term {
                 name: "_".into(),
@@ -420,10 +445,7 @@ impl Graph {
             });
         }
         let id = self.terms.len() as Id;
-        self.terms.push(Term {
-            name: name.into(),
-            args,
-        });
+        self.terms.push(Term { name, args });
         id
     }
 
@@ -443,27 +465,27 @@ impl Graph {
                 if let Some(&id) = self.atoms.get(name) {
                     return id;
                 }
-                let id = self.term(name, vec![]);
+                let id = self.add_term(Cow::Owned(name.into()), vec![]);
                 self.atoms.insert(name.to_owned(), id);
                 return id;
             }
         };
         if self.scalars[slot] == UNKNOWN {
-            self.scalars[slot] = self.term(name, vec![]);
+            self.scalars[slot] = self.add_term(Cow::Owned(name.into()), vec![]);
         }
         self.scalars[slot]
     }
 
     pub fn is_copy_scalar(&self, id: Id) -> bool {
         self.terms.get(id as usize).is_some_and(|term| {
-            matches!(term.name.as_str(), "int" | "i64" | "f32" | "f64" | "bool" | "unit")
+            matches!(term.name.as_ref(), "int" | "i64" | "f32" | "f64" | "bool" | "unit")
         })
     }
 
     pub fn parameter(&mut self, name: &str, bounds: Vec<String>) -> Id {
         // A separate nominal identity prevents one declaration's T from
         // acquiring constraints from an unrelated declaration or record.
-        let id = self.term(&format!("$param{}", self.parameters.len()), vec![]);
+        let id = self.add_term(Cow::Owned(format!("$param{}", self.parameters.len())), vec![]);
         self.parameters.insert(id, super::obligations::Parameter { name: name.into(), bounds });
         id
     }
@@ -494,7 +516,7 @@ impl Graph {
         if args.is_empty() {
             return self.atom(name);
         }
-        let id = self.term(name, args);
+        let id = self.add_term(Cow::Owned(name.into()), args);
         self.records.insert(id);
         id
     }
@@ -696,7 +718,7 @@ impl Graph {
         if kind == "result" {
             parts.push(self.fresh());
         }
-        let output = self.term(kind, parts);
+        let output = self.term(if kind == "result" { "result" } else { "option" }, parts);
         if kind == "result" {
             self.need(pos, self.terms[output as usize].args[1], Need::Value(output));
         }
@@ -861,11 +883,8 @@ impl Graph {
         }
     }
 
-    fn show(&self, links: &[Id], mut id: Id, budget: &mut usize) -> Option<String> {
-        while links[id as usize] != id {
-            *budget = budget.checked_sub(1)?;
-            id = links[id as usize];
-        }
+    fn show(&self, links: &[Id], id: Id, budget: &mut usize) -> Option<String> {
+        let id = root(links, id);
         *budget = budget.checked_sub(1)?;
         let term = &self.terms[id as usize];
         if term.name == "?" || id == UNKNOWN {
@@ -873,7 +892,7 @@ impl Graph {
         }
         if let Some(parameter) = self.parameters.get(&id) { return Some(parameter.name.clone()); }
         if term.args.is_empty() || view_index(&term.name).is_some() {
-            return Some(term.name.clone());
+            return Some(term.name.to_string());
         }
         let args = term
             .args
@@ -894,6 +913,30 @@ impl Graph {
         Some(format!("{}<{}>", term.name, args.join(", ")))
     }
 
+    // Limit expansion in messages, never the validity of the underlying
+    // constraint. A short alias can expand to billions of tuple fields.
+    fn describe(&self, links: &[Id], id: Id) -> String {
+        self.show(links, id, &mut 192).unwrap_or_else(|| {
+            let term = &self.terms[root(links, id) as usize];
+            match term.name.as_ref() {
+                "tuple" => format!("tuple with {} elements", term.args.len()),
+                "fn" => "fn(…) -> …".into(),
+                name => format!("{name}<…>"),
+            }
+        })
+    }
+
+    fn mismatch_names(&self, links: &[Id], outer: (Id, Id), inner: (Id, Id)) -> (String, String) {
+        // For records preserve context if both sides fit. Otherwise print
+        // the actual conflicting fields rather than two identical outlines.
+        if outer != inner {
+            if let (Some(a), Some(b)) = (self.show(links, outer.0, &mut 192), self.show(links, outer.1, &mut 192)) {
+                return (a, b);
+            }
+        }
+        (self.describe(links, inner.0), self.describe(links, inner.1))
+    }
+
     // Compare two fully substituted declaration types. Host types remain
     // opaque. Ignore those leaves while checking the known structure.
     pub fn mismatch(&self, expected: Id, actual: Id) -> Option<(String, String)> {
@@ -907,7 +950,7 @@ impl Graph {
             let rhs = &self.terms[b as usize];
             if lhs.name != rhs.name || lhs.args.len() != rhs.args.len() {
                 let links: Vec<_> = (0..self.terms.len() as Id).collect();
-                return Some((self.show(&links, expected, &mut 192)?, self.show(&links, actual, &mut 192)?));
+                return Some(self.mismatch_names(&links, (expected, actual), (a, b)));
             }
             queue.extend(lhs.args.iter().copied().zip(rhs.args.iter().copied()));
         }
@@ -980,17 +1023,27 @@ impl Graph {
 
     pub fn finish(
         mut self,
+        words: &[String],
         starts: &[usize],
         types: Option<&mut LocalTypes>,
         rules: &super::obligations::Rules,
         resolve: impl Fn(&mut Graph, usize, Id, &str) -> Id,
     ) -> Vec<Issue> {
         if self.edges.is_empty() && self.requirements.is_empty() && self.notes.is_empty() && self.bounds.is_empty()
+            && self.expansion_limit.is_none()
             && self.inferred.as_ref().is_none_or(Vec::is_empty) && self.empty_options.is_empty()
             && self.locals.as_ref().is_none_or(|locals| locals.values().all(|&id| id == UNKNOWN)) {
             return vec![];
         }
         let solution = self.solve(resolve);
+        if let Some(name) = &self.expansion_limit {
+            let pos = words.iter().position(|word| word == name).unwrap_or(0);
+            return vec![Issue {
+                offset: starts.get(pos).copied().unwrap_or_default(), code: "E0275",
+                title: format!("type alias `{name}` is too complex to expand\n  = split the expansion into named record types"),
+                call: None, result_matches: false,
+            }];
+        }
         let Solution { links, conflicts, .. } = solution;
         if let (Some(types), Some(locals)) = (types, self.locals.as_ref()) {
             for (&pos, &id) in locals {
@@ -1010,7 +1063,8 @@ impl Graph {
                 let constraint = &self.edges[edge];
                 let a = root(&links, constraint.expected);
                 let b = root(&links, constraint.actual);
-                let (left, right) = if matches!(constraint.access, Projection::Direct)
+                let recursive = self.terms[left as usize].name == "?" || self.terms[right as usize].name == "?";
+                let outer = if matches!(constraint.access, Projection::Direct)
                     && self.records.contains(&a)
                     && self.records.contains(&b)
                 {
@@ -1018,8 +1072,7 @@ impl Graph {
                 } else {
                     (left, right)
                 };
-                let expected = self.show(&links, left, &mut 192)?;
-                let found = self.show(&links, right, &mut 192)?;
+                let (expected, found) = self.mismatch_names(&links, outer, (left, right));
                 let call = self
                     .calls
                     .get(&edge)
@@ -1035,7 +1088,9 @@ impl Graph {
                             .is_some_and(|&payload| {
                                 self.show(&links, payload, &mut 192).as_ref() == Some(&expected)
                             }),
-                    title: if self.map_pairs.contains(&left) {
+                    title: if recursive {
+                        "cannot infer a finite type because this type would contain itself".into()
+                    } else if self.map_pairs.contains(&left) {
                         format!("a map comprehension needs a (key, value) pair, found `{found}`")
                     } else if self.implicit_units.contains(&edge) {
                         format!("expected `{expected}`, found `unit` because this block can finish without a value")
@@ -1075,16 +1130,14 @@ impl Graph {
                 let title = if self.parameters.contains_key(&part) {
                     reason
                 } else {
-                    let Some(found) = self.show(&links, part, &mut 192) else { continue };
+                    let found = self.describe(&links, part);
                     let mut message = if equality {
                         format!("equality requires a comparable type, found `{found}`")
                     } else {
                         format!("{reason}, found `{found}`")
                     };
                     if part != actual {
-                        if let Some(outer) = self.show(&links, actual, &mut 192) {
-                            message.push_str(&format!(" inside `{outer}`"));
-                        }
+                        message.push_str(&format!(" inside `{}`", self.describe(&links, actual)));
                     }
                     if equality && rules.declared(&self.terms[part as usize].name) {
                         message.push_str("\n  = add `eq` before the declaration if all its fields support equality");
@@ -1106,7 +1159,7 @@ impl Graph {
                     if !local {
                         culprit = target;
                     }
-                    problem = Some(match (local, term.name.as_str()) {
+                    problem = Some(match (local, term.name.as_ref()) {
                         (true, "option") => "try result needs a result before ?",
                         (true, _) => "try option needs an option before ?",
                         (false, "option") => "`?` on an option needs an option return type or `try option`",
@@ -1115,9 +1168,7 @@ impl Graph {
                 }
             }
             if let Some(problem) = problem {
-                let Some(found) = self.show(&links, culprit, &mut 192) else {
-                    continue;
-                };
+                let found = self.describe(&links, culprit);
                 issues.push(Issue {
                     offset: starts[pos],
                     call: None,
@@ -1145,7 +1196,7 @@ impl Graph {
             let Some((part, bound, reason)) = rules.failure(&self.terms, &links, &self.parameters, *id, bound) else {
                 continue;
             };
-            let Some(found) = self.show(&links, part, &mut 192) else { continue };
+            let found = self.describe(&links, part);
             let title = if self.parameters.contains_key(&part) {
                 reason
             } else if reason == "the trait bound" {

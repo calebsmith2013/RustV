@@ -397,6 +397,8 @@ impl Tokens {
         words
     }
 
+    pub(super) fn tokens(&self) -> &[String] { &self.all }
+
     fn as_slice(&self) -> &[String] {
         &self.all[self.pos..]
     }

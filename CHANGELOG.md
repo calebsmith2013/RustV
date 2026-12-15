@@ -46,6 +46,8 @@
 
 ### Changed
 
+- Type inference balances links between unresolved variables. `tools/bench_frontend.py --links 4000` measures how quickly a late annotation or assignment resolves a group of related types.
+
 - Simple updates such as `rows = append(rows, item);` can reuse storage across helper calls, callbacks and methods. Returning a final local can also avoid a copy. Saved snapshots still see their original values. `make bench-updates` measures these patterns.
 
 - Standalone checks now report `E0282` when a value or generic call still needs type information after all uses are known. Annotate empty values such as `let rows: list<int> = [];` or specify an argument such as `none::<text>()`.
@@ -65,6 +67,8 @@
 - The source compiler and Cargo project tool identify this development series as 0.0.6-dev. Pre-1.0 language and library interfaces can change between versions.
 
 ### Fixed
+
+- The checker now accepts generic calls with deeply shared aliases and catches mismatches past the first 1,024 comparisons. Long types can no longer suppress errors when they exceed the display limit. Impossible inferred types and excessive alias expansion get explicit diagnostics.
 
 - `check --fast` reports invalid comparisons inside containers and identifies the element that lacks equality or ordering. A comparison against literal `none()` still works for every payload type.
 

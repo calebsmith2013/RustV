@@ -115,6 +115,8 @@ The seed and `compiler/syntax.rv` keep `map[i]` and `set[i]` as subscripts when 
 
 ## Type inference and generic headers
 
+`compiler/inference.rv` and the Rust seed link two variables by rank. An occurs check distinguishes a recursive constraint from an opaque host value. Compare all child pairs, remembering visited pairs on larger graphs. The display budget in `Graph::show` can skip a hint but must never discard a conflict. `Shape::expand` in `bootstrap/semantic_types.rs` traverses alias bodies iteratively. Repeated arguments share type IDs. Only visits through aliases consume the 65,536-node expansion budget. Keep that distinct from the parser's nesting limit. Verify with `python3 tests/inference_graphs.py` and `python3 tools/bench_frontend.py --links 4000`.
+
 Operators reuse the recursive bound checker after unification. `compiler/obligations.rv` and `compiler/parameters.rv` use the internal string `<=` for partial ordering so a user trait named `compare` stays distinct. Keep `ord` stricter for keys and sorting. `python3 tests/comparisons.py` compares the standalone frontend with independent rustc checks on the host embedding path.
 
 For standalone programs, `Graph::check_holes` in `bootstrap/inference.rs` checks unsolved type slots after ordinary constraints, projections and bounds. Register the slot when an empty value, closure parameter or generic call needs a type. Checking every local instead would reject diverging branches and opaque host values. A literal `none()` in a tag check needs no payload. Keep the parser's special sort evaluation order while instantiating the same signatures as the other generic built-ins. Run `python3 tests/inference_holes.py` and `python3 tests/boxed_values.py`.

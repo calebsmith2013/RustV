@@ -26,19 +26,22 @@ fn type_root(list<int> links, int id) -> int {
     0
 }
 
-// A parameter cannot be bound to a type containing itself. An opaque or
-// exceptionally deep type leaves the constraint open for the host checker.
-fn can_bind_type(list<TypeTerm> terms, list<int> links, int variable, int term) -> bool {
+// A type argument can occur repeatedly inside an alias. Visit the
+// underlying type graph, without expanding every path through it.
+copy enum BindingCheck { Valid, Opaque, Recursive }
+
+fn can_bind_type(list<TypeTerm> terms, list<int> links, int variable, int term) -> BindingCheck {
     let mut pending = [term];
-    let mut left = 1024;
+    let mut seen = set<int>();
     while let some(next) = list_pop(pending) {
-        if left == 0 { return false; }
-        left -= 1;
         let id = type_root(links, next);
-        if id == variable || id == 0 { return false; }
-        for part in terms[id].args { push(pending, part); }
+        if id == variable { return BindingCheck::Recursive; }
+        if id == 0 { return BindingCheck::Opaque; }
+        let args = terms[id].args;
+        if list_len(args) == 0 || !set_insert(seen, id) { continue; }
+        for part in args { push(pending, part); }
     }
-    true
+    BindingCheck::Valid
 }
 
 // A generic call or a list element can be a receiver. Resolve its type
@@ -99,8 +102,10 @@ fn projected_type(TypeTerm source, Projection access) -> int {
 
 fn infer_types(list<TypeTerm> terms, list<TypeEdge> edges) -> InferredTypes {
     let mut links = [for id in 0..list_len(terms) { id }];
+    let mut ranks = [for id in 0..list_len(terms) { 0 }];
     let mut conflicts = list<TypeConflict>();
     let mut pending = list<TypePair>();
+    let mut seen = set<(int, int)>();
     let mut waiting = list<int>();
     for edge, check in edges {
         let input = match check.access {
@@ -114,24 +119,40 @@ fn infer_types(list<TypeTerm> terms, list<TypeEdge> edges) -> InferredTypes {
             }
         };
         push(pending, TypePair(check.expected, input));
-        let mut left = 1024;
+        let mut pairs = 0;
         while let some(test) = list_pop(pending) {
-            if left == 0 { break; }
-            left -= 1;
             let a = type_root(links, test.expected);
             let b = type_root(links, test.actual);
             if a == b || a == 0 || b == 0 { continue; }
             let expected = terms[a];
             let actual = terms[b];
-            // Distinct, nonzero roots with no children cannot form a cycle.
-            if expected.kind == TypeKind::Variable {
-                if list_len(actual.args) == 0 || can_bind_type(terms, links, a, b) { links[a] = b; }
-            } else if actual.kind == TypeKind::Variable {
-                if list_len(expected.args) == 0 || can_bind_type(terms, links, b, a) { links[b] = a; }
+            if expected.kind == TypeKind::Variable && actual.kind == TypeKind::Variable {
+                // Link the shorter variable tree under the taller one.
+                // A later concrete constraint still wins at the root.
+                let left = ranks[a];
+                let right = ranks[b];
+                if left < right { links[a] = b; }
+                else {
+                    links[b] = a;
+                    if left == right { ranks[a] = left + 1; }
+                }
+            } else if expected.kind == TypeKind::Variable || actual.kind == TypeKind::Variable {
+                let (variable, term) = if expected.kind == TypeKind::Variable { (a, b) } else { (b, a) };
+                if list_len(terms[term].args) == 0 { links[variable] = term; continue; }
+                let decision = can_bind_type(terms, links, variable, term);
+                if decision == BindingCheck::Recursive {
+                    push(conflicts, TypeConflict(edge, a, b));
+                    break;
+                }
+                if decision == BindingCheck::Valid { links[variable] = term; }
             } else if expected.kind != actual.kind || list_len(expected.args) != list_len(actual.args) {
                 push(conflicts, TypeConflict(edge, a, b));
                 break;
             } else {
+                // Small types need no set allocations. For larger ones
+                // remember pairs so a shared subtree is checked only once.
+                pairs += 1;
+                if pairs > 32 && !set_insert(seen, (a, b)) { continue; }
                 let mut n = list_len(expected.args);
                 while n > 0 {
                     n -= 1;
@@ -139,6 +160,7 @@ fn infer_types(list<TypeTerm> terms, list<TypeEdge> edges) -> InferredTypes {
                 }
             }
         }
+        if pairs > 32 { seen = set<(int, int)>(); }
         if list_len(pending) != 0 { pending = []; }
         if list_len(conflicts) == 64 { break; }
     }

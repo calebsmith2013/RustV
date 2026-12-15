@@ -20,7 +20,17 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 
 
-def workloads(work, compiler_sources=ROOT / "compiler"):
+def linked_variables(count):
+    # Delay the first concrete payload until the very end. Re-reading
+    # the first variable exposes a linear chain of unresolved aliases.
+    return ("fn linked() {\n"
+            + "".join(f"let mut v{i} = none();\n" for i in range(count))
+            + "".join(f"v{i} = v{i + 1};\n" for i in range(count - 1))
+            + "".join(f"v0 = v{i};\n" for i in range(1, count))
+            + "v0 = some(5);\n}\n")
+
+
+def workloads(work, compiler_sources=ROOT / "compiler", links=0):
     files = sorted(compiler_sources.glob("*.rv"))
     if not files:
         raise SystemExit(f"No RustV compiler inputs in {compiler_sources}")
@@ -42,6 +52,10 @@ def workloads(work, compiler_sources=ROOT / "compiler"):
 }}
 """ for i in range(384)), encoding="utf-8")
     yield "comparisons", [comparisons]
+    if links:
+        source = work / "linked.rv"
+        source.write_text(linked_variables(links), encoding="utf-8")
+        yield f"{links} linked variables", [source]
 
 
 def child_cpu():
@@ -130,10 +144,14 @@ def main():
     cli.add_argument("--reference", type=Path, help="compare with an earlier compiler executable")
     cli.add_argument("--compiler-sources", type=Path, default=ROOT / "compiler",
                      help="directory of compiler inputs understood by both versions")
+    cli.add_argument("--links", type=int, default=0,
+                     help="also check this many linked variables before resolving their element type")
     cli.add_argument("--repetitions", type=int, default=5)
     cli.add_argument("--output", type=Path, default=BUILD / "bench-frontend.json")
     cli.add_argument("drivers", type=Path, nargs="*", default=[BUILD / f"rustv{i}" for i in range(3)])
     args = cli.parse_args()
+    if args.links < 0:
+        cli.error("--links must be non-negative")
     if args.repetitions < 1:
         cli.error("--repetitions must be positive")
     drivers = [path.resolve() for path in args.drivers]
@@ -144,7 +162,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp, ThreadPoolExecutor(max_workers=1) as waiter:
         work = Path(tmp)
         results = [measure(name, sources, drivers, args.repetitions, work, waiter, reference)
-                   for name, sources in workloads(work, args.compiler_sources)]
+                   for name, sources in workloads(work, args.compiler_sources, args.links)]
     report = dict(version=(ROOT / "VERSION").read_text().strip(), repetitions=args.repetitions,
                   runs=results, totals=totals(results))
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

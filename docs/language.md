@@ -236,6 +236,14 @@ Aliases can refer to types declared later and to other aliases, as in
 target. Put bounds on the function or record that uses the alias.
 Recursive aliases and built-in names such as `int` are rejected.
 
+A repeated type argument shares one underlying type. Even a long chain of
+`Pair<T> = (T, T)` aliases can be checked without spelling out every field.
+An alias that substitutes different types down each branch can grow
+exponentially. If expansion exceeds 65,536 nodes in alias bodies for one
+use, RustV reports `E0275`. Introduce named records for intermediate types
+to keep the structure small. This limit is independent of how many fields
+you write directly.
+
 The compiler checks the underlying type before generating code. With
 `type Pair<T> = (T, T);`, both items in `Pair<_>` must have the same type.
 In `let row: Pair<_> = ("oak", 5);` the two items disagree. Use
