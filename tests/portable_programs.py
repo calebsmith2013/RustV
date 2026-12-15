@@ -137,6 +137,12 @@ fn main() {
         verify(target, b"42")
 
     chosen = ["--target", primary]
+    explicit = work / "explicit cache"
+    run(driver, work, *args[:-2], *chosen, "--incremental-dir", explicit)
+    assert (explicit / "plain-app" / primary / "rustv-app").is_dir()
+    assert (explicit / "mixed" / primary / "rust-host").is_dir()
+    assert not list(explicit.rglob("*.rs"))
+    verify(primary, b"42")
     shared.write_text("fn total() -> int { return 43; }\n", encoding="utf-8")
     run(driver, work, *args, *chosen, "--jobs", "2", "--sdk-only",
         RUSTV_INCREMENTAL_DIR=str(work / "incremental"))

@@ -432,7 +432,7 @@ pub(super) fn resolve(args: &[OsString]) -> Result<Option<Project>> {
     }
 }
 
-pub(super) fn expand(args: &mut Vec<OsString>, output: Option<&Path>) -> Result<()> {
+pub(super) fn expand(args: &mut Vec<OsString>, output: Option<&Path>) -> Result<Option<PathBuf>> {
     if let Some(project) = resolve(args)? {
         if let Some(path) = output {
             project.protect(path)?;
@@ -442,12 +442,13 @@ pub(super) fn expand(args: &mut Vec<OsString>, output: Option<&Path>) -> Result<
             .into_iter()
             .map(PathBuf::into_os_string)
             .collect();
+        return Ok(Some(project.root));
     }
-    Ok(())
+    Ok(None)
 }
 
 // Called after consuming build flags (including the portable target options).
-pub(super) fn build(args: &mut Vec<OsString>) -> Result<()> {
+pub(super) fn build(args: &mut Vec<OsString>) -> Result<Option<PathBuf>> {
     let end = if args.len() >= 3 && args[args.len() - 2] == "-o" {
         args.len() - 2
     } else {
@@ -464,6 +465,7 @@ pub(super) fn build(args: &mut Vec<OsString>) -> Result<()> {
             1..end,
             project.files.into_iter().map(PathBuf::into_os_string),
         );
+        return Ok(Some(project.root));
     }
-    Ok(())
+    Ok(None)
 }

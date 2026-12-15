@@ -205,6 +205,28 @@ A project measures its own sources. Dedicated test files, inline `test_` and `be
 
 LCOV stores absolute source paths and the number of tests that reached each line. A relative report filename resolves from the command's working directory. Use a new file or an existing RustV coverage report. Ordinary assertion failures still produce a report and a failing exit status. If a test exits without returning coverage data, the runner reports incomplete coverage and preserves the previous file.
 
+### Reuse work between edits
+
+For a multi-file RustV project, choose a private directory on a local disk.
+
+```sh
+rustv check --incremental-dir .rustv/cache
+rustv build --incremental-dir .rustv/cache
+```
+
+Both commands resolve the current project, read its local dependencies and
+embedded files, and report errors in the original sources on each pass.
+The backend can reuse work for unchanged modules. Adding a sibling file
+keeps the other modules' names stable. Checks and executable builds have
+separate entries. Optimized builds also have their own entries.
+
+Set `RUSTV_INCREMENTAL_DIR` to enable this for builds in your shell.
+An explicit flag takes precedence. Plain `rustv check` ignores the variable
+to keep editor and command-line checks free of cache writes. Set
+`RUSTV_FORCE_REBUILD=1` for a fresh build or delete the cache between
+builds to reclaim space. For whole-executable reuse in portable SDKs,
+see [the link cache](portable-sdk.md#reuse-unchanged-target-links).
+
 ### Watch for changes
 
 Run `rustv watch` to check the project and repeat after a change. Use `rustv watch --lib` for libraries. Choose `rustv watch build`, `rustv watch test` or `rustv watch run` to repeat another command. The watcher waits for each command to finish and picks up edits made while that command was running.
@@ -461,4 +483,4 @@ python3 tools/release_sources.py mirror SOURCE-MANIFEST.json ./source-cache ./re
 
 Run `make check-sdk-linux-full` to unpack and test the release archive, including the Rust importer, virtual desktop, timer, vault, Git LFS and document engines. The standalone desktop fixture uses a host `gdbus` client to check the SDK’s StatusNotifierItem interface. The SSH fixture uses Paramiko, Git, Git LFS and OpenSSH tools on the test host. The Linux SDK tests use Bubblewrap to run an application build with an empty executable search path.
 
-For incremental compilation set `RUSTV_INCREMENTAL_DIR` to a writable application cache directory. Compare the time for a first build with the time after editing a single input file.
+To measure [incremental compilation](#reuse-work-between-edits), compare a first build with a second build after editing a single input file. Use the same output path for both.

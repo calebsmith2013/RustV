@@ -655,7 +655,15 @@ Reordering the same `sources` entries can reuse that executable. Adding,
 moving or removing a file replaces it after a successful link. If a new
 file has a syntax error, undoing the edit can restore the last good build.
 With `--incremental`, unchanged files in a multi-file program keep their
-generated module names even when another file sorts before them.
+generated module names even when another file sorts before them. The same
+applies to a `RustV.toml` project, including local dependencies. Editing
+the source list replaces the project's previous successful link for
+that output name and target.
+
+To save only backend intermediates, use
+`rustv build --incremental-dir .rustv/cache`. This also works with
+`--programs` and the [ordinary compiler](toolchain.md#reuse-work-between-edits).
+Use `--incremental-dir` separately from `--cache-dir` and `--incremental`.
 
 With `--incremental`, an ordinary application can also restore a link
 after a comment or formatting edit. The compiler reads and translates

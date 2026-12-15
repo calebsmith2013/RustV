@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Export prebuilt packs for use with a matching native driver. Keep
 //! rustc, LLD, the import tool and host executables in the original kit.
-use super::{installed_packs, read, staging_dir, target_sysroot, Pack, Result, Stage};
+use super::{installed_packs, read, target_sysroot, Pack, Result, Work};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -110,7 +110,7 @@ pub(super) fn export(kit: &Path, out: &Path, names: &[String]) -> Result<()> {
     {
         return Err("choose a new export directory outside the SDK".into());
     }
-    let stage = Stage(staging_dir(&parent)?);
+    let stage = Work::new(&parent)?;
     let root = stage.0.join("packs");
     fs::create_dir(&root).map_err(|e| e.to_string())?;
     let rust = kit.join("toolchain/rust");

@@ -11,101 +11,6 @@ use std::path::{Path, PathBuf};
 
 type Hash = [u8; 32];
 
-// Inserting a file before a module should not change its generated symbol
-// names. Use the whole project-relative path, including nested directories.
-pub(super) fn module_id(
-    root: &Path,
-    path: &Path,
-    used: &mut std::collections::BTreeSet<u64>,
-) -> u64 {
-    let relative = path.strip_prefix(root).unwrap_or(path);
-    let mut hash = Sha256::new();
-    for component in relative.components() {
-        field(&mut hash, component.as_os_str().as_encoded_bytes());
-    }
-    let mut id = u64::from_le_bytes(hash.finalize()[..8].try_into().unwrap());
-    while !used.insert(id) {
-        id = id.wrapping_add(1);
-    }
-    id
-}
-
-// rustc tracks source paths as well as their contents.
-// Reuse the name, never the contents. A busy or stale name belongs to
-// someone else, so that build can still use the normal private stage.
-pub(super) struct ModuleFile(pub(super) PathBuf);
-
-impl ModuleFile {
-    pub(super) fn claim(dir: &Path, module: &str) -> super::Result<Option<Self>> {
-        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let path = std::path::absolute(dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?
-            .join("rustv-module.rs");
-        let mut options = fs::OpenOptions::new();
-        options.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = match options.open(&path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(None),
-            Err(e) => return Err(format!("{}: {e}", path.display())),
-        };
-        let owned = Self(path);
-        let result = file.write_all(module.as_bytes());
-        drop(file);
-        result.map_err(|e| format!("{}: {e}", owned.0.display()))?;
-        Ok(Some(owned))
-    }
-}
-
-impl Drop for ModuleFile {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
-// Stdin has no persistent source identity. Changing even one literal can
-// therefore invalidate otherwise reusable work across the application.
-// Keep each program and target separate while sharing that stable name.
-pub(super) fn application(
-    backend: &mut std::process::Command,
-    root: &Path,
-    plan: &super::LinkPlan<'_>,
-    output: &Path,
-) -> super::Result<Option<ModuleFile>> {
-    let mut hash = Sha256::new();
-    name(&mut hash, &env::current_dir().map_err(|e| e.to_string())?);
-    if let Some(manifest) = &plan.portable.program_manifest {
-        field(&mut hash, b"program");
-        name(&mut hash, manifest);
-    } else {
-        name(&mut hash, plan.input);
-    }
-    field(
-        &mut hash,
-        output.file_name().unwrap_or_default().as_encoded_bytes(),
-    );
-    field(&mut hash, &[u8::from(plan.optimize)]);
-    let slot = format!("{:x}", hash.finalize());
-    let dir = root.join("rustv-app").join(&slot[..24]);
-    let mut option = std::ffi::OsString::from("incremental=");
-    option.push(&dir);
-    // Several targets can be in flight. Keep the number of intermediate
-    // files close to a non-incremental development build.
-    backend.arg("-C").arg(option).arg("-Ccodegen-units=16");
-    let owned = ModuleFile::claim(&dir, plan.code)?;
-    if let Some(file) = &owned {
-        let mut remap = std::ffi::OsString::from("--remap-path-prefix=");
-        remap.push(&file.0);
-        remap.push("=rustv/app.rs");
-        backend.arg(remap);
-    }
-    Ok(owned)
-}
-
 fn field(hash: &mut Sha256, bytes: &[u8]) {
     hash.update((bytes.len() as u64).to_le_bytes());
     hash.update(bytes);
@@ -216,7 +121,11 @@ impl Cache {
             return None;
         }
         let mut hash = Sha256::new();
-        let manifest = plan.portable.program_manifest.as_deref();
+        let manifest = plan
+            .portable
+            .program_manifest
+            .as_deref()
+            .or(plan.libraries.incremental_project.as_deref());
         if manifest.is_some() {
             field(&mut hash, b"RustV manifest link 1");
         } else {

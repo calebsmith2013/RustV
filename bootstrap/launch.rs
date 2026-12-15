@@ -143,6 +143,13 @@ pub(super) struct Work(pub(super) PathBuf);
 
 impl Work {
     pub(super) fn new(parent: &Path) -> Result<Self> {
+        Self::stage(parent, None)
+    }
+
+    // rustc tracks the entire output path in its incremental dependency
+    // graph. Prefer a repeatable directory when caching, but only if this
+    // invocation created it. A busy or stale name forces a private fallback.
+    pub(super) fn stage(parent: &Path, key: Option<&Path>) -> Result<Self> {
         let builder = fs::DirBuilder::new();
         #[cfg(unix)]
         let builder = {
@@ -151,6 +158,17 @@ impl Work {
             builder.mode(0o700);
             builder
         };
+        if let Some(key) = key {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut hasher = DefaultHasher::new();
+            key.hash(&mut hasher);
+            let dir = parent.join(format!(".rustv-build-{:016x}", hasher.finish()));
+            match builder.create(&dir) {
+                Ok(()) => return Ok(Self(dir)),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+                Err(e) => return Err(format!("cannot create {}: {e}", dir.display())),
+            }
+        }
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()

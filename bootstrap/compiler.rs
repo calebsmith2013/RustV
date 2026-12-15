@@ -13,6 +13,8 @@ mod launch;
 #[cfg(not(target_arch = "wasm32"))]
 mod workspace;
 #[cfg(not(target_arch = "wasm32"))]
+mod incremental;
+#[cfg(not(target_arch = "wasm32"))]
 mod lockfile;
 #[cfg(not(target_arch = "wasm32"))]
 mod format;
@@ -269,7 +271,7 @@ struct TestHarness {
 
 #[derive(Default)]
 struct Libraries {
-    #[cfg(portable_sdk)]
+    #[cfg(not(target_arch = "wasm32"))]
     incremental_project: Option<std::path::PathBuf>,
     #[cfg(browser_frontend)]
     browser_tokens: Vec<constants::Source>,
@@ -356,13 +358,13 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
         let source = source.as_ref();
         source_error(input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
     })?;
-    #[cfg(portable_sdk)]
+    #[cfg(not(target_arch = "wasm32"))]
     let mut used = std::collections::BTreeSet::new();
     for (index, ((input, source), file)) in sources.iter().zip(files).enumerate() {
         let unit = (sources.len() > 1).then_some(index as u64);
-        #[cfg(portable_sdk)]
+        #[cfg(not(target_arch = "wasm32"))]
         let unit = match (&libraries.incremental_project, unit) {
-            (Some(root), Some(_)) => Some(portable_reuse::module_id(root, input, &mut used)),
+            (Some(root), Some(_)) => Some(incremental::module_id(root, input, &mut used)),
             _ => unit,
         };
         declarations.namespace = std::mem::take(&mut namespaces[index]);
@@ -763,7 +765,7 @@ fn compile_command(
         launch::help();
         println!("\nWatch and share\n  {}\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]", watch::USAGE);
         println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]");
-        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv build [-O] [--locked] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
+        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -869,17 +871,38 @@ fn compile_command(
     // A metadata-only check should leave the tree alone even in a shell
     // configured for incremental builds. Only a check flag opts into writes.
     #[cfg(not(target_arch = "wasm32"))]
-    let check_cache = if checking {
-        let directory = launch::option(&mut args, "--incremental-dir")?;
-        if directory.as_ref().is_some_and(|s| s.is_empty() || s.as_encoded_bytes().starts_with(b"--")) {
-            return Err("expected a directory after --incremental-dir".into());
-        }
-        directory.map(std::path::PathBuf::from)
-    } else {
-        None
-    };
+    let explicit_cache =
+        if checking || (!cfg!(portable_sdk) && args.first().is_some_and(|s| s == "build")) {
+            let directory = launch::option(&mut args, "--incremental-dir")?;
+            if directory
+                .as_ref()
+                .is_some_and(|s| s.is_empty() || s.as_encoded_bytes().starts_with(b"--"))
+            {
+                return Err("expected a directory after --incremental-dir".into());
+            }
+            directory.map(std::path::PathBuf::from)
+        } else {
+            None
+        };
     #[cfg(target_arch = "wasm32")]
-    let check_cache: Option<std::path::PathBuf> = None;
+    let explicit_cache: Option<std::path::PathBuf> = None;
+    #[cfg(not(portable_sdk))]
+    let build_cache = explicit_cache.clone().or_else(|| {
+        env::var_os("RUSTV_INCREMENTAL_DIR")
+            .filter(|path| !path.is_empty())
+            .map(std::path::PathBuf::from)
+    });
+    #[cfg(portable_sdk)]
+    let build_cache = &options.incremental;
+    let cache_dir = if checking {
+        explicit_cache.as_deref()
+    } else if env::var_os("RUSTV_FORCE_REBUILD").is_some() {
+        None
+    } else {
+        build_cache.as_deref()
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut project = None;
     let module_only = checking && args.iter().skip(1).any(|arg| arg == "--lib");
     #[cfg(not(target_arch = "wasm32"))]
     let _scratch = if checking {
@@ -890,10 +913,10 @@ fn compile_command(
             return Err("usage: rustv1 check [--lib] [--locked] [--incremental-dir DIR] PROJECT".into());
         }
         let mut sources = args.split_off(1);
-        workspace::expand(&mut sources, None)?;
+        project = workspace::expand(&mut sources, None)?;
         args.extend(sources);
         // Keep metadata out of the source directory, even when rustc fails.
-        let scratch = launch::Work::new(&env::temp_dir())?;
+        let scratch = launch::Work::stage(&env::temp_dir(), cache_dir)?;
         args.push("-o".into());
         args.push(scratch.0.join("check.rmeta").into());
         Some(scratch)
@@ -935,7 +958,7 @@ fn compile_command(
     }
     #[cfg(not(target_arch = "wasm32"))]
     if application && !checking {
-        workspace::build(&mut args)?;
+        project = workspace::build(&mut args)?;
     }
     let (mut source_map, mut inline, mut slices) = (false, false, false);
     if args.first().is_some_and(|arg| arg == "emit-sync") {
@@ -972,11 +995,24 @@ fn compile_command(
         check_output(file, output)?;
     }
     let synchronous = native || host.is_some() || args[0] == "emit-sync";
-    let mut libraries = Libraries { sdk_only, synchronous, inline, abi: native.then(|| abi::Interface::new(slices)), ..Default::default() };
-    #[cfg(portable_sdk)]
-    if options.incremental.is_some() {
-        libraries.incremental_project = options.program_manifest.as_deref()
-            .and_then(Path::parent).map(Path::to_owned);
+    let mut libraries = Libraries {
+        sdk_only,
+        synchronous,
+        inline,
+        abi: native.then(|| abi::Interface::new(slices)),
+        ..Default::default()
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    if cache_dir.is_some() && application && host.is_none() {
+        #[cfg(portable_sdk)]
+        let project = project.or_else(|| {
+            options
+                .program_manifest
+                .as_deref()
+                .and_then(Path::parent)
+                .map(Path::to_owned)
+        });
+        libraries.incremental_project = project.map(|root| root.canonicalize().unwrap_or(root));
     }
     libraries.test_harness = harness.is_some();
     #[cfg(not(target_arch = "wasm32"))]
@@ -1010,7 +1046,7 @@ fn compile_command(
     // A native host can include arbitrarily many Rust modules and assets.
     // Never reuse a receipt that has only captured the RustV source files.
     let receipt = |assets: &assets::Assets| {
-        if args[0] == "build" && host.is_none() && harness.is_none() {
+        if args[0] == "build" && host.is_none() && harness.is_none() && cache_dir.is_none() {
             build_reuse::BuildKey::capture(&sources, output, optimize, assets)
         } else { None }
     };
@@ -1152,18 +1188,20 @@ fn compile_command(
         // The Cargo bridge has its own diagnostic protocol.
         libraries.origins = None;
     }
-    #[cfg(not(portable_sdk))]
-    let build_cache = env::var_os("RUSTV_INCREMENTAL_DIR").filter(|s| !s.is_empty()).map(std::path::PathBuf::from);
-    #[cfg(portable_sdk)]
-    let build_cache = &options.incremental;
     let plan = LinkPlan {
         input, code: &code, libraries: &libraries,
         #[cfg(portable_sdk)]
         portable: &options,
         partition: sources.len() > 1,
-        incremental: if checking { check_cache.as_deref() } else { build_cache.as_deref() },
-        checking, optimize, native, host: host.is_some(), host_tests, shared,
-        with_engine, interface,
+        incremental: cache_dir,
+        checking,
+        optimize,
+        native,
+        host: host.is_some(),
+        host_tests,
+        shared,
+        with_engine,
+        interface,
     };
     #[cfg(portable_sdk)]
     options.build(lib, output, &sources, &plan, |library, target, staged| {
@@ -1352,29 +1390,22 @@ fn link(
         arg.push(file);
         backend.arg("--extern").arg(arg);
     }
-    #[cfg(portable_sdk)]
+    #[cfg(not(target_arch = "wasm32"))]
     let mut generated = None;
     if checking {
         backend.arg("--emit=metadata");
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if !native && !libraries.external {
         if let Some(directory) = incremental {
             #[cfg(portable_sdk)]
-            {
-                let directory = directory.join(target);
-                if !checking && !host {
-                    generated = portable_reuse::application(&mut backend, &directory, plan, output)?;
-                } else {
-                    let mut option = std::ffi::OsString::from("incremental=");
-                    option.push(directory);
-                    backend.arg("-C").arg(option);
-                }
-            }
-            #[cfg(not(portable_sdk))]
-            {
-                let mut option = std::ffi::OsString::from("incremental=");
-                option.push(directory);
-                backend.arg("-C").arg(option);
+            let directory = &directory.join(target);
+            if !host {
+                generated = incremental::application(&mut backend, directory, plan, output)?;
+            } else {
+                let mut flag = std::ffi::OsString::from("incremental=");
+                flag.push(directory);
+                backend.arg("-C").arg(flag);
             }
         }
     }
@@ -1384,27 +1415,25 @@ fn link(
         .arg("-L")
         .arg(lib.join("stdlib-deps"));
     // A partial linker write must not replace a working executable. The staged
-    // basename stays stable so rustc can reuse its target-local incremental data.
+    // path stays stable so rustc can reuse its target-local incremental data.
     #[cfg(bundled_driver)]
-    let stage_without_key = !checking && (host || native
-        || env::var_os("RUSTV_INCREMENTAL_DIR").is_some_and(|dir| !dir.is_empty()))
+    let stage_without_key = !checking
+        && (host || native || incremental.is_some())
         && build_reuse::replaceable_output(output);
     #[cfg(bundled_driver)]
     let stage = if use_bundle && (key.is_some() || stage_without_key) {
-        use std::os::unix::fs::PermissionsExt;
         let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        Some(tempfile::Builder::new().prefix(".rustv-build-")
-            .permissions(fs::Permissions::from_mode(0o700)).tempdir_in(parent).map_err(|e| e.to_string())?)
+        Some(launch::Work::stage(parent, incremental.map(|_| output))?)
     } else { None };
     #[cfg(bundled_driver)]
-    let staged_output = stage.as_ref().and_then(|dir| output.file_name().map(|name| dir.path().join(name)));
+    let staged_output = stage.as_ref().and_then(|dir| output.file_name().map(|name| dir.0.join(name)));
     #[cfg(bundled_driver)]
     let backend_output = staged_output.as_deref().unwrap_or(output);
     #[cfg(not(bundled_driver))]
     let backend_output = output;
-    #[cfg(portable_sdk)]
+    #[cfg(not(target_arch = "wasm32"))]
     let source = generated.as_ref().map(|file| file.0.as_path());
-    #[cfg(not(portable_sdk))]
+    #[cfg(target_arch = "wasm32")]
     let source: Option<&Path> = None;
     if libraries.external {
         let mut cargo = Command::new(if cfg!(windows) { "python" } else { "python3" });

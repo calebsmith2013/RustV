@@ -14,7 +14,7 @@ pub(super) const NAME: &str = "RustV.lock";
 const FORMAT: &str = "# RustV dependency lock v1\n";
 const USAGE: &str = "usage: rustv lock [--check] [PROJECT]";
 
-fn relative(root: &Path, path: &Path) -> Result<String> {
+pub(super) fn relative(root: &Path, path: &Path) -> Result<String> {
     let common = root
         .ancestors()
         .find(|p| path.starts_with(p))

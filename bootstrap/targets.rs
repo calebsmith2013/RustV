@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native portable driver. Only the backend and library search path vary by target.
-use super::{check_output, portable_reuse::Cache, LinkPlan, Result};
+use super::{check_output, launch::Work, portable_reuse::Cache, LinkPlan, Result};
 use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsString;
@@ -16,7 +16,7 @@ mod programs;
 mod target_export;
 
 const DEFAULT: &str = env!("RUSTV_PORTABLE_TARGET");
-const USAGE: &str = "rustv1 build [--sdk-only] [-O] [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--out-dir DIR] [--cache-dir DIR [--incremental]] [--jobs N] SOURCE ... -o OUTPUT | targets [--sdk-root DIR]";
+const USAGE: &str = "rustv1 build [--sdk-only] [-O] [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--out-dir DIR] [--incremental-dir DIR | --cache-dir DIR [--incremental]] [--jobs N] SOURCE ... -o OUTPUT | targets [--sdk-root DIR]";
 
 pub(super) fn help() {
     println!("RustV {} (portable SDK)\n{USAGE}", include_str!("../VERSION").trim());
@@ -161,6 +161,7 @@ impl Options {
             return Ok((args, options));
         }
         let mut cache_intermediates = false;
+        let mut explicit = false;
         let mut rest = vec![args[0].clone()];
         let mut args = args.into_iter().skip(1);
         while let Some(flag) = args.next() {
@@ -210,6 +211,11 @@ impl Options {
                 Some("--cache-dir") if options.cache.is_none() => {
                     options.cache = Some(value()?.into())
                 }
+                Some("--incremental-dir") if !explicit => {
+                    options.incremental = Some(value()?.into());
+                    explicit = true;
+                }
+                Some("--incremental-dir") => return Err("duplicate --incremental-dir".into()),
                 Some("--incremental") if !cache_intermediates => cache_intermediates = true,
                 Some("--jobs") if options.jobs.is_none() => {
                     let jobs = value()?.to_string_lossy().parse::<usize>().unwrap_or(0);
@@ -228,14 +234,18 @@ impl Options {
                 }
             }
         }
+        if explicit && (cache_intermediates || options.cache.is_some()) {
+            return Err("use --incremental-dir or --cache-dir separately".into());
+        }
         if cache_intermediates {
             let root = options.cache.as_ref().ok_or("--incremental requires --cache-dir DIR")?;
             if options.incremental.is_some() {
                 return Err("use --incremental or RUSTV_INCREMENTAL_DIR separately".into());
             }
-            if env::var_os("RUSTV_FORCE_REBUILD").is_none() {
-                options.incremental = Some(root.join("rustv-incremental"));
-            }
+            options.incremental = Some(root.join("rustv-incremental"));
+        }
+        if env::var_os("RUSTV_FORCE_REBUILD").is_some() {
+            options.incremental = None;
         }
         if !options.selected.is_empty() && options.programs.is_none() {
             return Err(format!("--program requires --programs FILE.toml\n{}", programs::USAGE));
@@ -425,7 +435,7 @@ impl Options {
                 check_output(source, &path)?;
             }
             imports.assets.check_output(&path)?;
-            let job = Job::stage(pack, path)?;
+            let job = Job::stage(pack, path, plan.incremental.is_some())?;
             if !outputs.insert(job.output.clone()) {
                 return Err(format!("two targets would write {}", job.output.display()));
             }
@@ -612,10 +622,11 @@ struct Job {
     pack: Pack,
     output: PathBuf,
     staged: PathBuf,
+    _stage: Work,
 }
 
 impl Job {
-    fn stage(pack: Pack, path: PathBuf) -> Result<Self> {
+    fn stage(pack: Pack, path: PathBuf, incremental: bool) -> Result<Self> {
         let name = path.file_name().ok_or("missing output name")?;
         let parent = path
             .parent()
@@ -628,50 +639,12 @@ impl Job {
         if output.symlink_metadata().is_ok_and(|m| !m.is_file()) {
             return Err(format!("refusing to replace non-file {}", output.display()));
         }
-        let dir = staging_dir(&parent)?;
+        let stage = Work::stage(&parent, incremental.then_some(&output))?;
         Ok(Self {
             pack,
             output,
-            staged: dir.join(name),
+            staged: stage.0.join(name),
+            _stage: stage,
         })
-    }
-}
-
-struct Stage(PathBuf);
-
-impl Drop for Stage {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn staging_dir(parent: &Path) -> Result<PathBuf> {
-    let builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    let builder = {
-        use std::os::unix::fs::DirBuilderExt;
-        let mut builder = builder;
-        builder.mode(0o700);
-        builder
-    };
-    for i in 0..128 {
-        let dir = parent.join(format!(".rustv-{}-{i}", std::process::id()));
-        match builder.create(&dir) {
-            Ok(()) => return Ok(dir),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("{}: {e}", dir.display())),
-        }
-    }
-    Err(format!(
-        "cannot create staging directory in {}",
-        parent.display()
-    ))
-}
-
-impl Drop for Job {
-    fn drop(&mut self) {
-        if let Some(dir) = self.staged.parent() {
-            let _ = fs::remove_dir_all(dir);
-        }
     }
 }

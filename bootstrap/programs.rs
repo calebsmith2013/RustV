@@ -2,7 +2,7 @@
 //! Build several independent programs with one set of portable target packs.
 //! Keep compilation in this process and use a common staging directory.
 
-use super::{staging_dir, Options, Result, Stage};
+use super::{Options, Result, Work};
 use crate::{assets, check_output, compile_command, driver_path, rust_host, tokens};
 use std::{
     collections::BTreeSet,
@@ -19,7 +19,7 @@ use std::{
 };
 
 pub(super) const USAGE: &str =
-    "rustv1 build --programs FILE.toml [--program NAME ...] --out-dir DIR [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--cache-dir DIR [--incremental]] [--jobs N] [-O]";
+    "rustv1 build --programs FILE.toml [--program NAME ...] --out-dir DIR [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--incremental-dir DIR | --cache-dir DIR [--incremental]] [--jobs N] [-O]";
 
 #[derive(Default)]
 struct Program {
@@ -185,7 +185,8 @@ impl Options {
         }
         protect_omitted(&omitted, &existing)?;
         let existing: Arc<[PathBuf]> = existing.into();
-        let stage = Stage(staging_dir(&out)?);
+        let cached = self.incremental.is_some() || self.cache.is_some();
+        let stage = Work::stage(&out, cached.then_some(&canonical))?;
         let budget = self.jobs.unwrap_or_else(|| {
             thread::available_parallelism()
                 .map_or(1, usize::from)
@@ -224,7 +225,8 @@ impl Options {
                 if program.host.is_none() {
                     options.cache = self.cache.clone();
                     options.program_manifest = Some(canonical.clone());
-                } else if env::var_os("RUSTV_INCREMENTAL_DIR").is_none()
+                } else if self.cache.is_some()
+                    && env::var_os("RUSTV_INCREMENTAL_DIR").is_none()
                     && env::var_os("RUSTV_FORCE_REBUILD").is_none()
                 {
                     // Native hosts can include unlisted source files. Reuse

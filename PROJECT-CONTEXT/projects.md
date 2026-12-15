@@ -43,6 +43,22 @@ available target headers. Only the exact native binary runs.
 
 ## Project selection and commands
 
+### Incremental builds
+
+`bootstrap/workspace.rs` returns the project root to the driver during
+source expansion. `bootstrap/incremental.rs` uses that identity, the
+output basename and optimization mode for backend directories. Hashes
+here only name slots. Always resolve the complete project and check
+the current contents. Key modules by relative path to keep unaffected
+names stable across source-list edits, including sibling dependencies.
+An explicit `--incremental-dir` takes precedence over `RUSTV_INCREMENTAL_DIR`.
+Checks require the flag and use a separate directory from executable builds.
+
+Run `python3 tests/incremental.py` for the three stages or pass one
+portable driver. The Linux case compares objects in successive backend
+sessions after same-timestamp source and asset edits and a new first file.
+The portable case also checks whole-link validity and replacement.
+
 ### Portable program manifests
 
 The [multi-program command](../docs/portable-sdk.md#build-several-programs)

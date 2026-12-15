@@ -2,7 +2,7 @@ COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/jso
 COMPILER_SOURCES += bootstrap/declarations.rs bootstrap/literals.rs bootstrap/interpolation.rs bootstrap/patterns.rs bootstrap/list_patterns.rs bootstrap/pattern_matrix.rs bootstrap/coverage.rs bootstrap/inference.rs bootstrap/semantic_types.rs bootstrap/collection_literals.rs bootstrap/sets.rs stdlib/modules/seq.rs
 COMPILER_SOURCES += core/lantern_collision.rv core/lantern_rect.rv core/lantern_grid.rv core/lantern_mesh.rv core/lantern_movement.rv core/tween.rv
 COMPILER_SOURCES += core/lantern_camera.rv
-COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs bootstrap/lockfile.rs bootstrap/format.rs
+COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs bootstrap/incremental.rs bootstrap/lockfile.rs bootstrap/format.rs
 COMPILER_SOURCES += bootstrap/testing.rs bootstrap/benchmark.rs bootstrap/test_assertions.rs bootstrap/test_coverage.rs bootstrap/test_hits.rs bootstrap/named_arguments.rs
 COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests.rs web/preview.html $(wildcard bootstrap/starter_tests/*.rv)
@@ -105,7 +105,7 @@ $(STAGE2): $(COMPONENTS) build/rustv1
 build/rustv1: $(COMPILER_SOURCES) $(STAGE1)
 	$(call compile_stage,)
 
-DRIVER_LIBS = $(foreach name,sha2 rustix tempfile,--extern $(name)=build/$(filter stdlib-deps/lib$(name)-%.rlib,$(file <build/sdk-deps.list)))
+DRIVER_LIBS = $(foreach name,sha2 rustix,--extern $(name)=build/$(filter stdlib-deps/lib$(name)-%.rlib,$(file <build/sdk-deps.list)))
 build/rustv-linux-driver: $(COMPILER_SOURCES) bootstrap/build_reuse.rs $(STAGE1) build/sdk-deps.list
 	$(call compile_stage,, -C opt-level=2 -C target-feature=+crt-static --cfg bundled_driver -L dependency=build/stdlib-deps $(DRIVER_LIBS))
 
@@ -337,6 +337,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/symbols.py
 	python3 tests/staged_build.py
 	python3 tests/reproducible.py
+	python3 tests/incremental.py
 	python3 tests/value_calls.py
 	python3 tests/borrowed_reads.py
 	python3 tests/declarations.py

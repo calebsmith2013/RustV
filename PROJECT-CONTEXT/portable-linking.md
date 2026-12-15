@@ -132,11 +132,12 @@ backend reuse on cache misses. `bootstrap/targets.rs` validates the flag.
 link cache for arbitrary Rust hosts.
 
 For a plain `--programs` entry, `bootstrap/programs.rs` passes the
-canonical manifest through the child options. In `bootstrap/portable_reuse.rs`
+canonical manifest through the child options. Ordinary incremental projects
+supply their canonical package root. In `bootstrap/portable_reuse.rs`
 the slot uses that identity and the output name. The validity check
 includes every source path. The incremental directory
 also uses the manifest so a different first source keeps the same directory.
-For these incremental builds, `bootstrap/compiler.rs` gives each module in
+For these incremental builds, `bootstrap/incremental.rs` gives each module in
 a multi-file program an ID from its project-relative path. Directory
 components distinguish equal basenames, and collisions advance to the
 next free ID. Other builds retain source order numbering.
@@ -156,12 +157,20 @@ the Lantern exception. Both profiles check reordered imports, failed
 translations and recovery of the previous link.
 
 With a changing stdin payload, one small edit can invalidate backend work
-throughout a multi-file application. `bootstrap/portable_reuse.rs` gives
+throughout a multi-file application. `bootstrap/incremental.rs` gives
 the generated source a stable name in a target and application directory.
 The compiler remaps this name to `rustv/app.rs` and passes the same name
 to the diagnostic translator so errors point at the original source.
 The exclusive file guard is shared with Rust hosts. Only remove the
 current job's file. A busy application path falls back to stdin.
+
+The backend also tracks the entire output path. A random parent directory
+invalidated every object on the portable SDK even when the translation
+was identical. `launch::Work::stage` exclusively creates a repeatable
+staging directory for incremental jobs, including the enclosing program
+set. If occupied, use a fresh private path. Keep the final rename after
+all links succeed. Run `python3 tests/incremental.py KIT/rustv1` to check
+object reuse as well as executable correctness.
 
 Run `python3 tests/portable_reuse.py KIT` with at least two targets for
 cache mode changes, asset edits, output restoration, file collisions,

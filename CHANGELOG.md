@@ -35,11 +35,12 @@
 
 ### Changed
 
+- [Incremental builds](docs/toolchain.md#reuse-work-between-edits) accept `rustv build --incremental-dir DIR`. Multi-file projects keep module names stable through source-list edits. Portable SDKs can now reuse backend objects across staged links, including programs built together.
 - Portable SDK and Lantern component archives use stronger compression, sorted entries and fixed timestamps. Packaging the same files again with the same tools produces the same checksum.
 - Optimized SDK applications built with `rustv build -O` omit debug sections while retaining function symbols. Windows MSVC builds use a content-based linker timestamp in this mode.
 - Simple byte, list, map and set lookups read local values and fields directly. Computing a key can still mutate the input without changing the snapshot passed to the lookup. The compiler also avoids cloning known scalar locals and boxing calls to small functions without nested calls.
 - [Frontend benchmarks](docs/toolchain.md#compile-speed) can compare the current stages with a previous compiler using the same input files.
-- RustV now indexes declaration headers before reading function bodies. The compiler runs its eleven RustV components synchronously, avoiding task allocation in the frontend. The bootstrap report compares each component and the combined output across all three stages. SDK builders discover the same sources automatically.
+- RustV now indexes declaration headers before reading function bodies. The compiler runs its twelve RustV components synchronously, avoiding task allocation in the frontend. The bootstrap report compares each component and the combined output across all three stages. SDK builders discover the same sources automatically.
 
 ### Fixed
 

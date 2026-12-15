@@ -2,7 +2,7 @@
 //! Compile a trusted Rust crate root with an optional synchronous RustV
 //! module. Reuse the portable driver's validation, target jobs and linker.
 use super::{
-    compile_sources, driver_path, link, portable_reuse::ModuleFile, read_source, synchronous,
+    compile_sources, driver_path, link, incremental::ModuleFile, read_source, synchronous,
     targets, Libraries, LinkPlan, Result,
 };
 use sha2::{Digest, Sha256};
