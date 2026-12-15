@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Graph analysis](docs/api/graph.md#schedule-dependencies) adds 23 RustV operations. Schedule independent tasks together, find a concrete cycle, keep the longest dependency chain, remove redundant links and search from several starting points.
+
 - The [option](docs/api/option.md#locate-gaps-in-a-batch) and [result](docs/api/result.md#report-every-invalid-row) modules gain 31 operations in RustV. Track missing values, validate every row with its index, or use [`result.using`](docs/api/result.md#release-a-resource-on-either-outcome) to clean up a resource and keep both errors if the work and cleanup fail.
 
 - [Explicit type arguments](docs/language.md#explicit-type-arguments) now work on generic RustV library functions and constructors such as `graph.directed::<text>([])`. Mixed placeholders use each declaration’s actual parameter order, including iterators with multiple element types.

@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std graph as g;
+
+fn main() -> result<unit> {
+    let vacant = g.directed::<text>([]);
+    if g.node_count(vacant) != 0 || g.edge_count(vacant) != 0 || g.cycle(vacant) != none() ||
+       g.longest_path(vacant)? != [] || g.topological_layers(vacant)? != [] ||
+       g.bipartition(vacant) != some(([], [])) || g.reachable(vacant, "x", "x") {
+        return err("empty graph");
+    }
+    let mut links = map<text, set<text>>();
+    put(links, "A", set_from(["B", "D", "C"]));
+    put(links, "B", set_from(["D"]));
+    put(links, "C", set_from(["D"]));
+    put(links, "Z", set<text>());
+    let graph = g.Graph(links);
+    if g.node_count(graph) != 5 || g.edge_count(graph) != 5 ||
+       g.sources(graph) != ["A", "Z"] || g.sinks(graph) != ["D", "Z"] ||
+       g.isolated(graph) != ["Z"] || g.predecessors(graph, "D") != ["A", "B", "C"] ||
+       map_get(g.in_degrees(graph), "D") != some(3) ||
+       map_get(g.out_degrees(graph), "D") != some(0) { return err("degrees"); }
+    let routes = g.routes(graph, "A");
+    if g.layers(routes) != [["A"], ["B", "C", "D"]] || g.within(routes, 0) != ["A"] ||
+       g.within(routes, 9) != routes.order || g.layers(g.routes(graph, "?")) != [] ||
+       !g.reachable(graph, "D", "D") || g.reachable(graph, "D", "A") ||
+       g.reachable(graph, "A", "?") { return err("search"); }
+    let distances = g.distances_from(graph, ["?", "C", "B", "B"]);
+    if map_keys(distances) != ["B", "C", "D"] || map_get(distances, "D") != some(1) ||
+       map_get(distances, "B") != some(0) || map_len(g.distances_from(graph, [])) != 0 {
+        return err("multi-source");
+    }
+    let short = g.reduction(graph)?;
+    if !g.is_acyclic(graph) || g.has_edge(short, "A", "D") || g.edge_count(short) != 4 ||
+       g.nodes(short) != g.nodes(graph) || g.edges(g.closure(short)) != g.edges(graph) ||
+       g.topological_layers(graph)? != [["A", "Z"], ["B", "C"], ["D"]] ||
+       g.longest_path(graph)? != ["A", "B", "D"] { return err("dependency order"); }
+    if g.bipartition(short) != some((["A", "D", "Z"], ["B", "C"])) ||
+       g.bipartition(graph) != none() { return err("coloring"); }
+    let part = g.induced(graph, ["?", "D", "D", "A", "Z"]);
+    let other = g.directed([("D", "A"), ("A", "D"), ("1", "1")]);
+    let both = g.union(part, other);
+    if g.nodes(part) != ["A", "D", "Z"] || g.edges(part) != [("A", "D")] ||
+       g.nodes(both) != ["1", "A", "D", "Z"] || g.edge_count(both) != 3 ||
+       g.edges(g.intersection(part, other)) != [("A", "D")] ||
+       g.nodes(g.intersection(graph, other)) != ["A", "D"] { return err("sets"); }
+    if g.cycle(both) != some(["1", "1"]) || g.cycle(g.remove_node(both, "1")) != some(["A", "D", "A"]) ||
+       g.nodes(g.condensation(both)) != [["1"], ["A", "D"], ["Z"]] { return err("cycle"); }
+    if let ok(ignored) = g.longest_path(both) { return err("accepted cyclic path"); }
+    if let ok(ignored) = g.reduction(both) { return err("accepted cyclic reduction"); }
+    if let ok(ignored) = g.topological_layers(both) { return err("accepted cyclic order"); }
+    print("graph analysis ok");
+    ok(())
+}

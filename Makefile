@@ -511,6 +511,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/queue_values.py
 	python3 tests/ordered_collections.py
 	python3 tests/graph.py
+	python3 tests/graph_analysis.py
 	python3 tests/iter.py
 	python3 tests/iter_pipelines.py
 	python3 tests/validation.py

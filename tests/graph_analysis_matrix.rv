@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std graph as g;
+
+fn digits(list<int> values) -> text {
+    text_join([for value in values { int_text(value) }], "")
+}
+
+fn groups(list<list<int>> values) -> text {
+    text_join([for item in values { digits(item) }], ",")
+}
+
+fn pairs(g.Graph<int> graph) -> text {
+    text_join([for (a, b) in g.edges(graph) { f"{a}{b}" }], ",")
+}
+
+fn main() -> result<unit> {
+    for mask in 0..512 {
+        let mut links = list<(int, int)>();
+        for i in 0..9 {
+            if (mask & (1 << i)) != 0 { push(links, (i / 3, i % 3)); }
+        }
+        let mut network = g.directed(links);
+        for i in 0..3 { network = g.add_node(network, i); }
+        let mut fields = [int_text(g.node_count(network)), int_text(g.edge_count(network)),
+                          digits(g.sources(network)), digits(g.sinks(network)), digits(g.isolated(network)),
+                          digits(map_values(g.in_degrees(network))), digits(map_values(g.out_degrees(network))),
+                          pairs(g.closure(network)), pairs(g.induced(network, [2,0,2,3]))];
+        let cycle = g.cycle(network);
+        if is_some(cycle) == g.is_acyclic(network) { return err("cycle flag"); }
+        push(fields, if let some(path) = cycle { digits(path) } else { "-" });
+        push(fields, if let ok(batches) = g.topological_layers(network) { groups(batches) } else { "-" });
+        push(fields, if let ok(path) = g.longest_path(network) { digits(path) } else { "-" });
+        push(fields, if let ok(cut) = g.reduction(network) { pairs(cut) } else { "-" });
+        let colored = g.bipartition(network);
+        push(fields, if let some((a, b)) = colored { groups([a, b]) } else { "-" });
+        let compact = g.condensation(network);
+        if !g.is_acyclic(compact) { return err("cycle after contraction"); }
+        push(fields, groups(g.nodes(compact)));
+        push(fields, text_join([for (a, b) in g.edges(compact) { digits(a)+"-"+digits(b) }], ","));
+        for node in 0..3 {
+            let search = g.routes(network, node);
+            push(fields, digits(g.predecessors(network, node)));
+            push(fields, groups(g.layers(search)));
+            push(fields, digits(g.within(search, 1)));
+            let dist = g.distances_from(network, [node, 1, 4, node]);
+            for target in 0..3 {
+                push(fields, int_text(option_unwrap_or(map_get(dist, target), 9)));
+                push(fields, if g.reachable(network, node, target) { "y" } else { "n" });
+            }
+        }
+        print(text_join(fields, "|"));
+    }
+    let chain = g.directed([for i in 0..4096 { (i, i + 1) }]);
+    if list_len(g.longest_path(chain)?) != 4097 || g.edge_count(g.reduction(chain)?) != 4096 ||
+       list_len(g.topological_layers(chain)?) != 4097 { return err("chain"); }
+    let some(cycle) = g.cycle(g.connect(chain, 4096, 0)) else { return err("cycle"); };
+    if list_len(cycle) != 4098 { return err("cycle length"); }
+    ok(())
+}

@@ -50,9 +50,11 @@ When `std iter` is imported, `bootstrap/parser.rs` emits loops over `Advance` fr
 
 The manual derives collection exports from the RustV implementation. Keep the output blocks in `docs/api/collections.md` in sync with the three native stack and multimap examples in `tests/ordered_collections.py`. `tests/library_reference.py` accepts either runnable or native RustV fences and checks any documented output against the native expectation.
 
-`core/collections.rv` defines stacks and ordered multimaps. `core/graph.rv` uses ordered maps and sets with iterative traversal. Raw adjacency maps can omit destinations. Keep the RustV constructor aliases in `stdlib/modules/*_types.rs`, callback and arity tables in `bootstrap/operations.rs` and generators in the Makefile, `bootstrap/synchronous.rs` and `tools/build_portable_sdk.py` in step. Register every new guide in `docs/api.md` and `tools/docs_guides.py`.
+`core/collections.rv` defines stacks and ordered multimaps. `core/graph.rv` uses ordered maps and sets with iterative traversal. Raw adjacency maps can omit destinations. Keep the RustV constructor aliases in `stdlib/modules/*_types.rs`, generated signatures in `bootstrap/standard.api` and generators in the Makefile, `bootstrap/synchronous.rs` and `tools/build_portable_sdk.py` in step. Register every new guide in `docs/api.md` and `tools/docs_guides.py`.
 
-Run `python3 tests/ordered_collections.py` for 400 generated operations and `python3 tests/graph.py` for independent results on all 512 directed three-node graphs. Each also runs native manual examples. `tests/lantern_component.py` checks the installed WebAssembly runtime.
+Run `python3 tests/ordered_collections.py` for 400 generated operations and `python3 tests/graph.py` for independent results on all 512 directed three-node graphs. `python3 tests/graph_analysis.py` enumerates all simple paths, cycles and two-colorings on those graphs, then checks a 4,097-node chain. Each suite runs its native manual examples.
+
+In `core/graph.rv`, `reachable` includes zero steps. Transitive `closure` requires positive length, so self-edges denote cycles. DAG reduction searches only from branched vertices, avoiding quadratic storage on chains. Keep traversal iterative and preserve key order for ties. `tests/lantern_component.py` checks the installed WebAssembly runtime.
 
 ## Typed CSV
 

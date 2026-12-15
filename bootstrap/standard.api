@@ -649,25 +649,48 @@ glob	paths	result<list<path>>	text
 graph	Graph	<K:ord>	graph.Graph<K>	map<K, set<K>>
 graph	Routes	<K:ord>	graph.Routes<K>	K	list<K>	map<K, K>	map<K, int>
 graph	add_node	<K:ord>	graph.Graph<K>	graph.Graph<K>	K
+graph	bipartition	<K:ord>	option<(list<K>, list<K>)>	graph.Graph<K>
+graph	closure	<K:ord>	graph.Graph<K>	graph.Graph<K>
 graph	components	<K:ord>	list<list<K>>	graph.Graph<K>
+graph	condensation	<K:ord>	graph.Graph<list<K>>	graph.Graph<K>
 graph	connect	<K:ord>	graph.Graph<K>	graph.Graph<K>	K	K
+graph	cycle	<K:ord>	option<list<K>>	graph.Graph<K>
 graph	depth_first	<K:ord>	list<K>	graph.Graph<K>	K
 graph	directed	<K:ord>	graph.Graph<K>	list<(K, K)>
 graph	disconnect	<K:ord>	graph.Graph<K>	graph.Graph<K>	K	K
 graph	distance	<K:ord>	option<int>	graph.Routes<K>	K
+graph	distances_from	<K:ord>	map<K, int>	graph.Graph<K>	list<K>
+graph	edge_count	<K:ord>	int	graph.Graph<K>
 graph	edges	<K:ord>	list<(K, K)>	graph.Graph<K>
 graph	has_edge	<K:ord>	bool	graph.Graph<K>	K	K
 graph	has_node	<K:ord>	bool	graph.Graph<K>	K
+graph	in_degrees	<K:ord>	map<K, int>	graph.Graph<K>
+graph	induced	<K:ord>	graph.Graph<K>	graph.Graph<K>	list<K>
+graph	intersection	<K:ord>	graph.Graph<K>	graph.Graph<K>	graph.Graph<K>
+graph	is_acyclic	<K:ord>	bool	graph.Graph<K>
+graph	isolated	<K:ord>	list<K>	graph.Graph<K>
+graph	layers	<K:ord>	list<list<K>>	graph.Routes<K>
+graph	longest_path	<K:ord>	result<list<K>>	graph.Graph<K>
 graph	neighbors	<K:ord>	list<K>	graph.Graph<K>	K
+graph	node_count	<K:ord>	int	graph.Graph<K>
 graph	nodes	<K:ord>	list<K>	graph.Graph<K>
+graph	out_degrees	<K:ord>	map<K, int>	graph.Graph<K>
 graph	path	<K:ord>	option<list<K>>	graph.Routes<K>	K
+graph	predecessors	<K:ord>	list<K>	graph.Graph<K>	K
+graph	reachable	<K:ord>	bool	graph.Graph<K>	K	K
+graph	reduction	<K:ord>	result<graph.Graph<K>>	graph.Graph<K>
 graph	remove_node	<K:ord>	graph.Graph<K>	graph.Graph<K>	K
 graph	routes	<K:ord>	graph.Routes<K>	graph.Graph<K>	K
 graph	shortest_path	<K:ord>	option<list<K>>	graph.Graph<K>	K	K
+graph	sinks	<K:ord>	list<K>	graph.Graph<K>
+graph	sources	<K:ord>	list<K>	graph.Graph<K>
 graph	strong_components	<K:ord>	list<list<K>>	graph.Graph<K>
 graph	topological	<K:ord>	result<list<K>>	graph.Graph<K>
+graph	topological_layers	<K:ord>	result<list<list<K>>>	graph.Graph<K>
 graph	transpose	<K:ord>	graph.Graph<K>	graph.Graph<K>
 graph	undirected	<K:ord>	graph.Graph<K>	list<(K, K)>
+graph	union	<K:ord>	graph.Graph<K>	graph.Graph<K>	graph.Graph<K>
+graph	within	<K:ord>	list<K>	graph.Routes<K>	int
 grid	Cell	grid.Cell	int	int
 grid	Grid	<T>	grid.Grid<T>	int	int	list<T>
 grid	Routes	grid.Routes	grid.Cell	grid.Grid<int>

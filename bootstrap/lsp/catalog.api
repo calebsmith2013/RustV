@@ -541,25 +541,48 @@ args	glob.paths	pattern
 args	graph.Graph	links
 args	graph.Routes	start	order	previous	distances
 args	graph.add_node	graph	node
+args	graph.bipartition	graph
+args	graph.closure	graph
 args	graph.components	graph
+args	graph.condensation	graph
 args	graph.connect	graph	source	target
+args	graph.cycle	graph
 args	graph.depth_first	graph	start
 args	graph.directed	links
 args	graph.disconnect	graph	source	target
 args	graph.distance	search	target
+args	graph.distances_from	graph	starts
+args	graph.edge_count	graph
 args	graph.edges	graph
 args	graph.has_edge	graph	source	target
 args	graph.has_node	graph	node
+args	graph.in_degrees	graph
+args	graph.induced	graph	keys
+args	graph.intersection	left	right
+args	graph.is_acyclic	graph
+args	graph.isolated	graph
+args	graph.layers	search
+args	graph.longest_path	graph
 args	graph.neighbors	graph	source
+args	graph.node_count	graph
 args	graph.nodes	graph
+args	graph.out_degrees	graph
 args	graph.path	search	target
+args	graph.predecessors	graph	target
+args	graph.reachable	graph	start	target
+args	graph.reduction	graph
 args	graph.remove_node	graph	node
 args	graph.routes	graph	start
 args	graph.shortest_path	graph	start	target
+args	graph.sinks	graph
+args	graph.sources	graph
 args	graph.strong_components	graph
 args	graph.topological	graph
+args	graph.topological_layers	graph
 args	graph.transpose	graph
 args	graph.undirected	links
+args	graph.union	left	right
+args	graph.within	search	limit
 args	grid.Cell	x	y
 args	grid.Grid	width	height	cells
 args	grid.Routes	goal	distances

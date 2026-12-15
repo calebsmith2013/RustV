@@ -167,14 +167,7 @@ fn depth_first<K: ord>(Graph<K> graph, K start) -> list<K> {
 
 // Kahn's algorithm. Select the smallest available key at each step.
 fn topological<K: ord>(Graph<K> graph) -> result<list<K>> {
-    let mut incoming = map<K, int>();
-    for node in nodes(graph) { put(incoming, node, 0); }
-    for group in map_iter_values(graph.links) {
-        for target in group {
-            let count = option_unwrap_or(map_get(incoming, target), 0);
-            put(incoming, target, count + 1);
-        }
-    }
+    let mut incoming = in_degrees(graph);
     let mut ready = map<K, bool>();
     for node, count in incoming {
         if count == 0 { put(ready, node, true); }
@@ -249,4 +242,346 @@ fn strong_components<K: ord>(Graph<K> graph) -> list<list<K>> {
     }
     list_sort(groups);
     groups
+}
+
+fn in_degrees<K: ord>(Graph<K> graph) -> map<K, int> {
+    let mut incoming = map<K, int>();
+    for node in nodes(graph) { put(incoming, node, 0); }
+    for group in map_iter_values(graph.links) {
+        for target in group {
+            let count = option_unwrap_or(map_get(incoming, target), 0);
+            put(incoming, target, count + 1);
+        }
+    }
+    incoming
+}
+
+fn out_degrees<K: ord>(Graph<K> graph) -> map<K, int> {
+    let mut counts = map<K, int>();
+    for node in nodes(graph) { put(counts, node, 0); }
+    for source, group in graph.links { put(counts, source, set_len(group)); }
+    counts
+}
+
+fn node_count<K: ord>(Graph<K> graph) -> int {
+    list_len(nodes(graph))
+}
+
+fn edge_count<K: ord>(Graph<K> graph) -> int {
+    let mut count = 0;
+    for group in map_iter_values(graph.links) { count += set_len(group); }
+    count
+}
+
+fn sources<K: ord>(Graph<K> graph) -> list<K> {
+    let mut found = list<K>();
+    for node, count in in_degrees(graph) {
+        if count == 0 { push(found, node); }
+    }
+    found
+}
+
+fn sinks<K: ord>(Graph<K> graph) -> list<K> {
+    let mut found = list<K>();
+    for node, count in out_degrees(graph) {
+        if count == 0 { push(found, node); }
+    }
+    found
+}
+
+fn isolated<K: ord>(Graph<K> graph) -> list<K> {
+    let mut found = list<K>();
+    let incoming = in_degrees(graph);
+    for node, count in out_degrees(graph) {
+        if count == 0 && map_get(incoming, node) == some(0) { push(found, node); }
+    }
+    found
+}
+
+fn predecessors<K: ord>(Graph<K> graph, K target) -> list<K> {
+    let mut found = list<K>();
+    for key, group in graph.links {
+        if set_contains(group, target) { push(found, key); }
+    }
+    found
+}
+
+fn induced<K: ord>(Graph<K> graph, list<K> keys) -> Graph<K> {
+    let mut index = map<K, set<K>>();
+    let requested = set_from(keys);
+    for key in nodes(graph) {
+        if !set_contains(requested, key) { continue; }
+        let group = option_unwrap_or(map_get(graph.links, key), set<K>());
+        put(index, key, set_intersection(group, requested));
+    }
+    Graph(index)
+}
+
+fn union<K: ord>(Graph<K> left, Graph<K> right) -> Graph<K> {
+    let mut index = left.links;
+    for key, group in right.links {
+        let current = option_unwrap_or(map_take(index, key), set<K>());
+        put(index, key, set_union(current, group));
+    }
+    Graph(index)
+}
+
+fn intersection<K: ord>(Graph<K> left, Graph<K> right) -> Graph<K> {
+    let mut index = map<K, set<K>>();
+    let shared = set_intersection(set_from(nodes(left)), set_from(nodes(right)));
+    for key in shared {
+        let a = option_unwrap_or(map_get(left.links, key), set<K>());
+        let b = option_unwrap_or(map_get(right.links, key), set<K>());
+        put(index, key, set_intersection(a, b));
+    }
+    Graph(index)
+}
+
+// Preserve BFS discovery order within a layer. Build each layer once.
+fn layers<K: ord>(Routes<K> search) -> list<list<K>> {
+    let mut groups = list<list<K>>();
+    let mut layer = list<K>();
+    for node in search.order {
+        let some(d) = map_get(search.distances, node) else { continue; };
+        if d != list_len(groups) && list_len(layer) > 0 {
+            push(groups, layer);
+            layer = list<K>();
+        }
+        push(layer, node);
+    }
+    if list_len(layer) > 0 { push(groups, layer); }
+    groups
+}
+
+fn within<K: ord>(Routes<K> search, int limit) -> list<K> {
+    let mut found = list<K>();
+    for node in search.order {
+        let some(d) = map_get(search.distances, node) else { continue; };
+        if d > limit { break; }
+        push(found, node);
+    }
+    found
+}
+
+// Mark on insertion, including all valid seeds at distance zero.
+fn distances_from<K: ord>(Graph<K> graph, list<K> starts) -> map<K, int> {
+    let keys = set_from(nodes(graph));
+    let mut distances = map<K, int>();
+    let mut queue = list<K>();
+    for start in starts {
+        if !set_contains(keys, start) || map_contains(distances, start) { continue; }
+        put(distances, start, 0);
+        push(queue, start);
+    }
+    let mut head = 0;
+    while head < list_len(queue) {
+        let source = queue[head];
+        head += 1;
+        let next = option_unwrap_or(map_get(distances, source), 0) + 1;
+        for target in neighbors(graph, source) {
+            if map_contains(distances, target) { continue; }
+            put(distances, target, next);
+            push(queue, target);
+        }
+    }
+    distances
+}
+
+fn reachable<K: ord>(Graph<K> graph, K start, K target) -> bool {
+    if start == target { return has_node(graph, start); }
+    let mut seen = set_from([start]);
+    let mut pending = [start];
+    while let some(node) = list_pop(pending) {
+        for next in neighbors(graph, node) {
+            if next == target { return true; }
+            if set_insert(seen, next) { push(pending, next); }
+        }
+    }
+    false
+}
+
+// Positive-length reachability, including self-edges only on cycles.
+fn closure<K: ord>(Graph<K> graph) -> Graph<K> {
+    let mut index = map<K, set<K>>();
+    for source in nodes(graph) {
+        let mut seen = set<K>();
+        let mut pending = neighbors(graph, source);
+        while let some(node) = list_pop(pending) {
+            if set_insert(seen, node) { list_extend(pending, neighbors(graph, node)); }
+        }
+        put(index, source, seen);
+    }
+    Graph(index)
+}
+
+// Exit markers let the traversal keep the active path without recursion.
+// Only an edge to the active path closes a cycle.
+fn cycle<K: ord>(Graph<K> graph) -> option<list<K>> {
+    let mut visited = set<K>();
+    let mut active = map<K, int>();
+    let mut path = list<K>();
+    for node in nodes(graph) {
+        if set_contains(visited, node) { continue; }
+        let mut stack = [(node, false)];
+        while let some((current, exit)) = list_pop(stack) {
+            if exit {
+                map_take(active, current);
+                list_pop(path);
+                continue;
+            }
+            if let some(first) = map_get(active, current) {
+                let mut result = [for i in first..list_len(path) { path[i] }];
+                push(result, current);
+                return some(result);
+            }
+            if !set_insert(visited, current) { continue; }
+            put(active, current, list_len(path));
+            push(path, current);
+            push(stack, (current, true));
+            let mut group = neighbors(graph, current);
+            list_reverse(group);
+            for target in group { push(stack, (target, false)); }
+        }
+    }
+    none()
+}
+
+fn is_acyclic<K: ord>(Graph<K> graph) -> bool {
+    is_none(cycle(graph))
+}
+
+// A batch is the full sorted set of ready vertices at the start of a round.
+fn topological_layers<K: ord>(Graph<K> graph) -> result<list<list<K>>> {
+    let mut incoming = in_degrees(graph);
+    let mut groups = list<list<K>>();
+    let mut ready = list<K>();
+    let mut count = 0;
+    for node, degree in incoming {
+        if degree == 0 { push(ready, node); }
+    }
+    while list_len(ready) > 0 {
+        let mut next = list<K>();
+        for source in ready {
+            for target in neighbors(graph, source) {
+                let degree = option_unwrap_or(map_get(incoming, target), 0);
+                if degree == 1 { push(next, target); }
+                put(incoming, target, degree - 1);
+            }
+        }
+        count += list_len(ready);
+        push(groups, ready);
+        list_sort(next);
+        ready = next;
+    }
+    if count != map_len(incoming) { return err("graph contains a directed cycle"); }
+    ok(groups)
+}
+
+// Each vertex contributes one step. The smallest eligible key wins each tie.
+fn longest_path<K: ord>(Graph<K> graph) -> result<list<K>> {
+    let mut order = topological(graph)?;
+    list_reverse(order);
+    let mut heights = map<K, int>();
+    let mut links = map<K, K>();
+    let mut maximum = 0;
+    for source in order {
+        let mut best = 0;
+        for target in neighbors(graph, source) {
+            let height = option_unwrap_or(map_get(heights, target), 0);
+            if height > best {
+                best = height;
+                put(links, source, target);
+            }
+        }
+        put(heights, source, best + 1);
+        if best + 1 > maximum { maximum = best + 1; }
+    }
+    let mut result = list<K>();
+    for key, height in heights {
+        if height != maximum { continue; }
+        push(result, key);
+        let mut source = key;
+        while let some(target) = map_get(links, source) {
+            push(result, target);
+            source = target;
+        }
+        break;
+    }
+    ok(result)
+}
+
+// In a DAG a direct edge is redundant exactly when its target is also
+// reachable by taking one edge followed by a nonempty path.
+fn reduction<K: ord>(Graph<K> graph) -> result<Graph<K>> {
+    if !is_acyclic(graph) { return err("graph contains a directed cycle"); }
+    let mut index = map<K, set<K>>();
+    for source in nodes(graph) {
+        let direct = option_unwrap_or(map_get(graph.links, source), set<K>());
+        // An unbranched source has no redundant edges. Never allocate
+        // a full transitive closure just to reduce a sparse graph.
+        if set_len(direct) < 2 {
+            put(index, source, direct);
+            continue;
+        }
+        let mut remaining = direct;
+        let mut seen = set<K>();
+        let mut pending = list<K>();
+        for next in direct { list_extend(pending, neighbors(graph, next)); }
+        while let some(target) = list_pop(pending) {
+            if !set_insert(seen, target) { continue; }
+            set_remove(remaining, target);
+            if set_len(remaining) == 1 { break; }
+            list_extend(pending, neighbors(graph, target));
+        }
+        put(index, source, remaining);
+    }
+    ok(Graph(index))
+}
+
+// Contract mutually reachable nodes into sorted lists. Internal edges vanish.
+fn condensation<K: ord>(Graph<K> graph) -> Graph<list<K>> {
+    let mut owner = map<K, list<K>>();
+    let mut index = map<list<K>, set<list<K>>>();
+    for group in strong_components(graph) {
+        for node in group { put(owner, node, group); }
+        put(index, group, set<list<K>>());
+    }
+    for source, targets in graph.links {
+        let some(from) = map_get(owner, source) else { continue; };
+        let mut links = option_unwrap_or(map_take(index, from), set<list<K>>());
+        for target in targets {
+            let some(to) = map_get(owner, target) else { continue; };
+            if from != to { set_insert(links, to); }
+        }
+        put(index, from, links);
+    }
+    Graph(index)
+}
+
+// Ignore direction. Start each connected component in the first group.
+fn bipartition<K: ord>(Graph<K> graph) -> option<(list<K>, list<K>)> {
+    let both = undirected(edges(graph));
+    let mut colors = map<K, bool>();
+    for node in nodes(graph) {
+        if map_contains(colors, node) { continue; }
+        put(colors, node, false);
+        let mut stack = [node];
+        while let some(current) = list_pop(stack) {
+            let side = map_get(colors, current)?;
+            for target in neighbors(both, current) {
+                if let some(other) = map_get(colors, target) {
+                    if side == other { return none(); }
+                } else {
+                    put(colors, target, !side);
+                    push(stack, target);
+                }
+            }
+        }
+    }
+    let mut left = list<K>();
+    let mut right = list<K>();
+    for node, side in colors {
+        if side { push(right, node); } else { push(left, node); }
+    }
+    some((left, right))
 }
