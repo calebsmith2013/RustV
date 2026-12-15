@@ -66,6 +66,8 @@ installed compiler checks.
 
 If a hosted Apple Silicon job ends before obtaining a runner, check the job annotations. For a separate development run on macOS 26, use `targets=aarch64-apple-darwin`, `language_only=true` and `macos_26=true`. The default and release runs keep macOS 15. Check the selected target's installation and test output because jobs for unselected targets skip their build steps.
 
+The [six-host run at `edb1c6f`](https://github.com/ktheindifferent/RustV/actions/runs/49529769036) passed on 2026-12-15, including [Apple Silicon on macOS 15](https://github.com/ktheindifferent/RustV/actions/runs/49529769036/job/152521518453) after a runner retry. The [macOS 26 job at `51a6fed`](https://github.com/ktheindifferent/RustV/actions/runs/49538463146/job/152521007942) used identical compiler, library and test sources. Each installed SDK passed the offline upgrade from 0.0.4, checksum rejection, reinstall, editor checks, the 16 language and library programs on native and compiled WebAssembly, and the [Lantern component](../tests/lantern_component.py) replay and 2,048-pixel comparison.
+
 On Windows, `tests/installers.py` clears the inherited `PSModulePath`
 for the 0.0.4 update process. Its embedded script needs the Windows
 PowerShell `Get-FileHash` cmdlet. The current updater clears the variable

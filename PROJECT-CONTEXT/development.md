@@ -12,6 +12,10 @@ Keep the source preview in [the README](../README.md) separate from the stable i
 - [Project tools](../docs/toolchain.md) support linting, verified fixes, line coverage with LCOV, named benchmark comparisons, checked project-wide rename and an offline API reference. See [verification](verification.md) for source compatibility, upgrade tests and frontend measurements.
 - Keep the focus on language stability. Playground integration, new games and tutorials remain on hold. Use existing Lantern programs for native and compiled WebAssembly integration checks.
 
+### Verification on 2026-12-15
+
+[All six native SDKs](https://github.com/ktheindifferent/RustV/actions/runs/49529769036) passed on Linux, macOS and Windows for x86-64 and ARM64. The [additional macOS 26 check](https://github.com/ktheindifferent/RustV/actions/runs/49538463146/job/152521007942) exercised the same compiler on Apple Silicon. See [what the runs covered](verification.md#language-and-offline-upgrade-checks). These development checks leave the stable installers and published manual on 0.0.4.
+
 ## 0.0.4 verification
 
 - [v0.0.4](https://github.com/ktheindifferent/RustV/tree/v0.0.4) points to `3131df7`. The [six-host build](https://github.com/ktheindifferent/RustV/actions/runs/49411740116) tested the portable SDKs and their matching Lantern components. The [Pages deployment](https://github.com/ktheindifferent/RustV/actions/runs/49442934705) used the same 1,118 files as the release manual.
