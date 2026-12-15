@@ -38,12 +38,12 @@ fn builtin_type(text name) -> text {
 // Parse the arguments after a user type or an SDK type. This runs only in
 // type position, so an expression like value < limit stays a comparison.
 fn named_type(text base, list<text> tokens, int start, list<text> standard,
-              list<text> external, map<text, text> aliases, bool infer, int depth) -> ParsedType {
+              list<text> external, map<text, text> aliases, bool synchronous, bool infer, int depth) -> ParsedType {
     if type_token(tokens, start) != "<" { return ParsedType(base, start, ""); }
     let mut pos = start + 1;
     let mut args = list<text>();
     loop {
-        let arg = parse_type(tokens, pos, standard, external, aliases, infer, depth + 1);
+        let arg = parse_type(tokens, pos, standard, external, aliases, synchronous, infer, depth + 1);
         if arg.error != "" { return arg; }
         push(args, arg.code);
         pos = arg.next;
@@ -56,10 +56,34 @@ fn named_type(text base, list<text> tokens, int start, list<text> standard,
 }
 
 fn parse_type(list<text> tokens, int start, list<text> standard, list<text> external,
-              map<text, text> aliases, bool infer, int depth) -> ParsedType {
+              map<text, text> aliases, bool synchronous, bool infer, int depth) -> ParsedType {
     if depth > 96 {
         let next = if type_token(tokens, start) == "" { start } else { start + 1 };
         return ParsedType("", next, "type nesting exceeds 96 levels");
+    }
+    if type_token(tokens, start) == "fn" {
+        let mut cursor = start + 1;
+        if type_token(tokens, cursor) != "(" { return expected_type_token(tokens, cursor, "("); }
+        cursor += 1;
+        let mut args = list<text>();
+        while type_token(tokens, cursor) != ")" {
+            let arg = parse_type(tokens, cursor, standard, external, aliases, synchronous, infer, depth + 1);
+            if arg.error != "" { return arg; }
+            push(args, arg.code);
+            cursor = arg.next;
+            if type_token(tokens, cursor) != "," { break; }
+            cursor += 1;
+        }
+        if type_token(tokens, cursor) != ")" { return expected_type_token(tokens, cursor, ")"); }
+        if type_token(tokens, cursor + 1) != "-" { return expected_type_token(tokens, cursor + 1, "-"); }
+        if type_token(tokens, cursor + 2) != ">" { return expected_type_token(tokens, cursor + 2, ">"); }
+        let output = parse_type(tokens, cursor + 3, standard, external, aliases, synchronous, infer, depth + 1);
+        if output.error != "" { return output; }
+        let result = if synchronous { output.code } else {
+            text_join(["std::pin::Pin<Box<dyn std::future::Future<Output=", output.code, "> + Send>>"], "")
+        };
+        return ParsedType(text_join(["std::sync::Arc<dyn Fn(", text_join(args, ","), ") -> ", result,
+            " + Send + Sync>"], ""), output.next, "");
     }
     if type_token(tokens, start) == "_" {
         if infer { return ParsedType("_", start + 1, ""); }
@@ -69,7 +93,7 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         let mut cursor = start + 1;
         let mut fields = list<text>();
         while type_token(tokens, cursor) != ")" {
-            let field = parse_type(tokens, cursor, standard, external, aliases, infer, depth + 1);
+            let field = parse_type(tokens, cursor, standard, external, aliases, synchronous, infer, depth + 1);
             if field.error != "" { return field; }
             cursor = field.next;
             if type_token(tokens, cursor) != "," {
@@ -93,13 +117,13 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
     } else { first.code };
     let map_type = name == "map" || name == "map_key_view" || name == "map_value_view";
     if following == "<" && (name == "list" || name == "set" || map_type || name == "option" || name == "result") {
-        let value = parse_type(tokens, pos + 1, standard, external, aliases, infer, depth + 1);
+        let value = parse_type(tokens, pos + 1, standard, external, aliases, synchronous, infer, depth + 1);
         if value.error != "" { return value; }
         pos = value.next;
         let mut second = "String";
         if map_type || (name == "result" && type_token(tokens, pos) == ",") {
             if type_token(tokens, pos) != "," { return expected_type_token(tokens, pos, ","); }
-            let other = parse_type(tokens, pos + 1, standard, external, aliases, infer, depth + 1);
+            let other = parse_type(tokens, pos + 1, standard, external, aliases, synchronous, infer, depth + 1);
             if other.error != "" { return other; }
             second = other.code;
             pos = other.next;
@@ -122,14 +146,14 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         if item.error != "" { return item; }
         if name == "task" && (item.code == "Group" || item.code == "Cache" || item.code == "Slot" || item.code == "ReadSlot") {
             if type_token(tokens, item.next) != "<" { return expected_type_token(tokens, item.next, "<"); }
-            let output = parse_type(tokens, item.next + 1, standard, external, aliases, infer, depth + 1);
+            let output = parse_type(tokens, item.next + 1, standard, external, aliases, synchronous, infer, depth + 1);
             if output.error != "" { return output; }
             if type_token(tokens, output.next) != ">" { return expected_type_token(tokens, output.next, ">"); }
             return ParsedType(text_join(["rustv_modules::task::", item.code, "<", output.code, ">"], ""), output.next + 1, "");
         }
         if name == "parquet" {return ParsedType(text_join(["rustv_parquet::", item.code], ""), item.next, "");}
         let base = text_join(["rustv_modules::", name, "::", item.code], "");
-        return named_type(base, tokens, item.next, standard, external, aliases, infer, depth);
+        return named_type(base, tokens, item.next, standard, external, aliases, synchronous, infer, depth);
     }
     let builtin = builtin_type(name);
     if builtin != "" { return ParsedType(builtin, pos, ""); }
@@ -146,9 +170,9 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
     if following == "." && name == "lantern" {
         let item = type_name_at(tokens, pos + 1);
         if item.error != "" { return item; }
-        return named_type(text_join(["lantern::rv_", item.code], ""), tokens, item.next, standard, external, aliases, infer, depth);
+        return named_type(text_join(["lantern::rv_", item.code], ""), tokens, item.next, standard, external, aliases, synchronous, infer, depth);
     }
-    return named_type(text_join(["rv_", name], ""), tokens, pos, standard, external, aliases, infer, depth);
+    return named_type(text_join(["rv_", name], ""), tokens, pos, standard, external, aliases, synchronous, infer, depth);
 }
 
 // Bounds follow the colon of a type parameter. Keep each requirement on the
@@ -191,14 +215,14 @@ fn parse_bounds(list<text> tokens, int start, text parameter, bool freestanding)
 struct ParsedArguments(list<text> types, int next, text error);
 
 fn parse_type_arguments(list<text> tokens, int start, list<text> standard,
-                        list<text> external, map<text, text> aliases) -> ParsedArguments {
+                        list<text> external, map<text, text> aliases, bool synchronous) -> ParsedArguments {
     let mut types = list<text>();
     let mut pos = start;
     if type_token(tokens, start) == ">" {
         return ParsedArguments(types, pos, "expected at least one type argument");
     }
     while type_token(tokens, pos) != ">" {
-        let item = parse_type(tokens, pos, standard, external, aliases, true, 0);
+        let item = parse_type(tokens, pos, standard, external, aliases, synchronous, true, 0);
         if item.error != "" { return ParsedArguments(types, item.next, item.error); }
         push(types, item.code);
         pos = item.next;
@@ -281,9 +305,14 @@ fn default_end(list<text> tokens, int start) -> int {
     let mut pos = start;
     let mut depth = 0;
     let mut types = 0;
+    let mut parameters = false;
     while pos < list_len(tokens) {
         let word = tokens[pos];
-        if word == "(" || word == "[" || word == "{" {
+        if word == "|" && (pos == start || parameters) {
+            parameters = !parameters;
+        } else if parameters {
+            // Commas inside a closure header separate its arguments.
+        } else if word == "(" || word == "[" || word == "{" {
             depth += 1;
         } else if word == ")" || word == "]" || word == "}" {
             if depth == 0 { break; }
@@ -330,7 +359,7 @@ fn parse_signature(list<text> tokens, int start, list<text> standard, list<text>
             }
             pos += 1;
             while type_token(tokens, pos) != ")" {
-                let item = parse_type(tokens, pos, standard, external, aliases, false, 0);
+                let item = parse_type(tokens, pos, standard, external, aliases, synchronous, false, 0);
                 if item.error != "" { return ParsedSignature(params, item); }
                 push(inputs, item.code);
                 pos = item.next;
@@ -350,7 +379,7 @@ fn parse_signature(list<text> tokens, int start, list<text> standard, list<text>
             }
             pos += 1;
         }
-        let item = parse_type(tokens, pos, standard, external, aliases, false, 0);
+        let item = parse_type(tokens, pos, standard, external, aliases, synchronous, false, 0);
         if item.error != "" { return ParsedSignature(params, item); }
         let name = type_name_at(tokens, item.next);
         if name.error != "" { return ParsedSignature(params, name); }
@@ -378,7 +407,7 @@ fn parse_signature(list<text> tokens, int start, list<text> standard, list<text>
     if type_token(tokens, pos + 1) != ">" {
         return ParsedSignature(params, expected_type_token(tokens, pos + 1, ">"));
     }
-    return ParsedSignature(params, parse_type(tokens, pos + 2, standard, external, aliases, false, 0));
+    return ParsedSignature(params, parse_type(tokens, pos + 2, standard, external, aliases, synchronous, false, 0));
 }
 
 // Calls may precede declarations or live in another source file. Discover
@@ -403,6 +432,7 @@ fn signature_layout(list<text> tokens) -> SignatureLayout {
         pos += 1;
         if t == "{" || t == "}" || t == ";" { break; }
         if t == "<" { nested += 1; continue; }
+        if t == ">" && pos > 1 && tokens[pos - 2] == "-" { continue; }
         if (t == ">" || t == ")") && nested != 0 { nested -= 1; continue; }
         if t == "(" {
             nested += 1;

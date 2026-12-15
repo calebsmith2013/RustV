@@ -6,7 +6,7 @@ COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs bootst
 COMPILER_SOURCES += bootstrap/testing.rs bootstrap/test_assertions.rs bootstrap/named_arguments.rs
 COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests.rs web/preview.html $(wildcard bootstrap/starter_tests/*.rv)
-COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs bootstrap/methods.rs bootstrap/implementations.rs
+COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs bootstrap/methods.rs bootstrap/implementations.rs bootstrap/function_values.rs
 COMPILER_SOURCES += bootstrap/type_aliases.rs
 COMPILER_SOURCES += bootstrap/syntax_seed.rs
 COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs)
@@ -314,6 +314,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/named_arguments.py
 	python3 tests/default_arguments.py
 	python3 tests/methods.py
+	python3 tests/function_values.py
 	python3 tests/signatures.py
 	python3 tests/symbols.py
 	python3 tests/value_calls.py

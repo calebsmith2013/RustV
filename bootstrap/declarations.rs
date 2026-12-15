@@ -72,6 +72,7 @@ fn arity(words: &[String]) -> usize {
     let mut n = 1;
     for (i, word) in words.iter().enumerate().skip(1) {
         match word.as_str() {
+            ">" if words[i - 1] == "-" => (),
             ">" if depth == 0 => break,
             "(" | "<" => depth += 1,
             ")" | ">" => depth -= 1,
@@ -175,6 +176,11 @@ impl Declarations {
                 _ => (),
             }
         }
+    }
+
+    pub(super) fn has_field(&self, field: &str) -> bool {
+        let name = format!("p_{field}");
+        self.constructors.values().any(|fields| fields.contains(&name))
     }
 
     pub(super) fn constructor_fields(&self, target: &str) -> Option<&[String]> {

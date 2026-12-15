@@ -29,9 +29,15 @@ pub(super) fn with_setup(setup: String, call: String) -> String {
 
 // Ordinary positional calls do not allocate an order table.
 #[derive(Default)]
-pub(super) struct Order(Option<Vec<usize>>);
+pub(super) struct Order(Option<Vec<usize>>, Vec<usize>);
 
 impl Order {
+    // A callback made from an owned function expression can have side
+    // effects. Evaluate it alongside the other arguments in written order.
+    pub(super) fn evaluate(&mut self, position: usize) {
+        self.1.push(position);
+    }
+
     pub(super) fn parameter(
         &mut self,
         parser: &mut Parser,
@@ -113,7 +119,7 @@ impl Order {
             let argument = if parser
                 .declarations
                 .callback_slot(target, position)
-                .is_some()
+                .is_some() && !self.1.contains(&position)
             {
                 value
             } else {

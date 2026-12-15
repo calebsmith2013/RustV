@@ -24,6 +24,10 @@ pub(super) fn receiver_name(ty: &str) -> &str {
 }
 
 impl Methods {
+    pub fn named(&self, name: &str) -> bool {
+        self.owners.contains_key(name)
+    }
+
     pub fn enabled(&self) -> bool {
         !self.owners.is_empty()
     }

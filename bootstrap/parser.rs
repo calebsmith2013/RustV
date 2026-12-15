@@ -288,6 +288,9 @@ pub(super) struct Parser {
 mod collection_literals;
 use collection_literals::Collection;
 
+#[path = "function_values.rs"]
+mod function_values;
+
 #[path = "implementations.rs"]
 mod implementations;
 
@@ -529,7 +532,7 @@ impl Parser {
     #[cfg(rv_scanner)]
     fn type_imports(&self) -> &syntax::TypeImports {
         self.type_imports.get_or_init(|| syntax::TypeImports::new(
-            &self.standard, &self.external, &self.aliases,
+            &self.standard, &self.external, &self.aliases, self.synchronous,
         ))
     }
 
@@ -580,6 +583,24 @@ impl Parser {
         if depth > 96 {
             if !self.words.as_slice().is_empty() { self.take()?; }
             return Err("type nesting exceeds 96 levels".into());
+        }
+        if self.at("fn") {
+            self.take()?;
+            self.expect("(")?;
+            let mut args = Vec::new();
+            while !self.at(")") {
+                args.push(self.seed_type(infer, depth + 1)?);
+                if !self.at(",") { break; }
+                self.take()?;
+            }
+            self.expect(")")?;
+            self.expect("-")?;
+            self.expect(">")?;
+            let output = self.seed_type(infer, depth + 1)?;
+            let result = if self.synchronous { output } else {
+                format!("std::pin::Pin<Box<dyn std::future::Future<Output={output}> + Send>>")
+            };
+            return Ok(format!("std::sync::Arc<dyn Fn({}) -> {result} + Send + Sync>", args.join(",")));
         }
         if self.at("_") {
             let hole = self.take()?;
@@ -991,6 +1012,10 @@ impl Parser {
         if !inline {
             return Err("this call requires a named callback".into());
         }
+        self.closure(scope, Some(arity), writable)
+    }
+
+    fn closure(&mut self, scope: &Scope, expected: Option<usize>, writable: bool) -> Result<String> {
         let mut inner = scope.clone();
         inner.loop_kind = LoopKind::Outside;
         inner.loop_target = None;
@@ -1014,9 +1039,11 @@ impl Parser {
             }
             self.expect("|")?;
         }
-        if params.len() != arity {
-            let noun = if arity == 1 { "argument" } else { "arguments" };
-            return Err(format!("inline callback must take {arity} {noun}, got {}", params.len()));
+        if let Some(arity) = expected {
+            if params.len() != arity {
+                let noun = if arity == 1 { "argument" } else { "arguments" };
+                return Err(format!("inline callback must take {arity} {noun}, got {}", params.len()));
+            }
         }
         // A leading minus can also start an expression such as |n| -n.
         let result = if self.at("-") && self.words.as_slice().get(1).is_some_and(|word| word == ">") {
@@ -1030,12 +1057,17 @@ impl Parser {
         } else {
             None
         };
+        let body_start = self.words.pos;
         let body = if self.at("{") {
             self.callable_body(inner, result.as_deref())?
         } else {
             format!("{{ {} }}", self.expression(&inner, 0)?)
         };
         let body = if setup.is_empty() { body } else { format!("{{ {setup}{body} }}") };
+        if expected.is_none() {
+            let captures = self.snapshot(scope, body_start)?;
+            return Ok(self.owned_function(&params, &body, result.as_deref(), &captures));
+        }
         let prefix = if self.synchronous { "" } else { "async " };
         let annotation = result.map_or_else(String::new, |ty| format!(" -> {ty}"));
         Ok(format!("{prefix}|{}|{annotation} {body}", params.join(",")))
@@ -1104,7 +1136,12 @@ impl Parser {
                 }
                 let inline = standard.is_some() || lantern.is_some() || declared.is_some();
                 let start = self.words.pos;
-                let callback = self.callback_argument(scope, arity, inline, writable)?;
+                let callback = if self.stored_argument(scope) {
+                    order.evaluate(position);
+                    self.forward_value(scope, arity)?
+                } else {
+                    self.callback_argument(scope, arity, inline, writable)?
+                };
                 if declared.is_some() {
                     if let Some(trace) = &mut self.trace {
                         trace.record(start..self.words.pos, &callback);
@@ -1255,7 +1292,10 @@ impl Parser {
         self.expect("(")?;
         let values = self.expression(scope, 0)?;
         self.expect(",")?;
-        let key = self.callback_argument(scope, if comparator { 2 } else { 1 }, true, false)?;
+        let stored = self.stored_argument(scope);
+        let arity = if comparator { 2 } else { 1 };
+        let key = if stored { self.forward_value(scope, arity)? }
+            else { self.callback_argument(scope, arity, true, false)? };
         let wait = if self.synchronous { "" } else { ".await" };
         let call = if comparator {
             format!("rv_sort_with({values}, {key}){wait}")
@@ -1264,7 +1304,11 @@ impl Parser {
             let limit = self.expression(scope, 0)?;
             // The limit expression can change a local the key reads. Start
             // borrowing captures only after all argument values are ready.
-            format!("{{let items = {values}; let limit = {limit}; rv_sort_keys_limit(items, {key}, limit){wait}}}")
+            if stored {
+                format!("{{let items = {values}; let key = {key}; let limit = {limit}; rv_sort_keys_limit(items, key, limit){wait}}}")
+            } else {
+                format!("{{let items = {values}; let limit = {limit}; rv_sort_keys_limit(items, {key}, limit){wait}}}")
+            }
         } else {
             format!("rv_sort_keys({values}, {key}){wait}")
         };
@@ -1376,6 +1420,9 @@ impl Parser {
         if self.at("(") && matches!(scope.bindings.get(&token), Some(Binding::Callback { .. })) {
             let call = self.call(&format!("p_{token}"), scope)?;
             return Ok(if self.synchronous { call } else { format!("Box::pin({call}).await") });
+        }
+        if self.at("(") && scope.bindings.contains_key(&token) {
+            return self.invoke_value(&format!("p_{token}"), scope);
         }
         if self.at("(") {
             if matches!(token.as_str(), "sorted_by" | "sorted_with") {
@@ -1516,6 +1563,10 @@ impl Parser {
     fn expression_in(&mut self, scope: &Scope, minimum: u8, loop_source: bool) -> Result<String> {
         use syntax::rv_Primary::*;
         let first = self.words.pos;
+        if self.at("|") || self.at("||") {
+            let value = self.closure(scope, None, false)?;
+            return self.finish_expression(scope, first, minimum, value);
+        }
         let bound = self.words.as_slice().first()
             .is_some_and(|name| matches!(name.as_str(), "map" | "list" | "set")
                 && (scope.bindings.contains_key(name) || self.declarations.constants.contains_key(name)));
@@ -1621,6 +1672,11 @@ impl Parser {
             _ if self.at(".") && self.words.as_slice().get(2).is_some_and(|t| t == "(") => {
                 return Err(self.unknown_module(&token));
             }
+            _ if self.declarations.is_function(&format!("rv_{token}")) => {
+                let target = format!("rv_{token}");
+                let arity = self.declarations.parameter_names(&target).unwrap().len();
+                self.function_reference(&target, arity)
+            }
             _ => match self.declarations.constants.get(&token) {
                 Some(value) => value.reference(&token),
                 None => return Err(self.unknown_value(scope, &token)),
@@ -1640,6 +1696,8 @@ impl Parser {
                 } else {
                     lhs = format!("({lhs}).{field}");
                 }
+            } else if self.at("(") {
+                lhs = self.invoke_value(&lhs, scope)?;
             } else if self.at("[") {
                 lhs = self.subscript(&lhs, scope)?;
             } else if self.at("?") {
@@ -1670,7 +1728,7 @@ impl Parser {
         }
         #[cfg(not(rv_scanner))]
         {
-            let mut opens = 0;
+            let mut opens = Vec::new();
             while let Some(op) = binary_operator(self.words.as_slice()) {
                 let precedence = precedence(op);
                 if precedence == 0 || precedence < minimum {
@@ -1693,17 +1751,18 @@ impl Parser {
                     let value = if lhs == "Option::None" {
                         rhs
                     } else {
-                        lhs.insert_str(0, &"(".repeat(opens));
+                        lhs.insert_str(0, &opens.iter().rev().copied().collect::<String>());
                         lhs
                     };
                     lhs = format!("::core::option::Option::{method}(&({value}))");
-                    opens = 0;
+                    opens.clear();
                     continue;
                 }
-                opens += 1;
                 if op == "+" {
-                    lhs.push_str(").rv_plus(");
+                    opens.push("RvAdd::rv_plus(");
+                    lhs.push(',');
                 } else {
+                    opens.push("(");
                     lhs.push(' ');
                     lhs.push_str(&op);
                     lhs.push(' ');
@@ -1715,8 +1774,8 @@ impl Parser {
                 }
                 lhs.push(')');
             }
-            if opens > 0 {
-                lhs.insert_str(0, &"(".repeat(opens));
+            if !opens.is_empty() {
+                lhs.insert_str(0, &opens.iter().rev().copied().collect::<String>());
             }
         }
         if let Some(trace) = &mut self.trace {
@@ -2079,7 +2138,13 @@ impl Parser {
                 self.take()?;
                 let target = self.name()?;
                 let pos = self.words.pos - 1;
-                let target = self.qualified(target)?;
+                let target = match scope.bindings.get(&target) {
+                    Some(Binding::Immutable | Binding::Mutable) if self.at("(") => format!("p_{target}"),
+                    Some(Binding::Callback { .. } | Binding::FrozenCallback) => {
+                        return Err("spawn requires an owned function or a named function".into());
+                    }
+                    _ => self.qualified(target)?,
+                };
                 let call = self.call(&target, scope)?;
                 let call = self.test_call(pos, &target, call);
                 if target.starts_with("::") {

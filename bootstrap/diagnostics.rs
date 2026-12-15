@@ -331,7 +331,11 @@ impl Sources {
             title = "expected a JSON-compatible type. Use `json struct` for a record or `T: json` for a type parameter".into();
         } else if id == Some("E0277") && description.contains("RvNumber") {
             title = "the `number` bound requires int, i64, f32 or f64".into();
-        } else if id == Some("E0599") && description.contains("`rv_plus`") {
+        } else if id == Some("E0271") && description.contains("a future that resolves to")
+            && label.starts_with("expected `") {
+            title = pretty(label);
+        } else if id == Some("E0599") && description.contains("`rv_plus`")
+            || id == Some("E0277") && word == "RvAdd::rv_plus" {
             title = "`+` expects two text values or two numbers of the same type".into();
         } else if id == Some("E0277") && description.contains("RvAdd") {
             title = if message.field("children").ok()?.list().ok()?.iter().any(|child|

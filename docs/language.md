@@ -517,6 +517,40 @@ Inline callbacks work with [options](api/option.md), [results](api/result.md),
 and `lantern.run`. Pass them directly to the operation. Tasks that run
 in the background still take a named function.
 
+## Function values
+
+A native RustV program can store a function, pass it around or return
+one from another function. Write `fn(int) -> int` for a function taking
+one `int` and producing an `int`. Use `fn() -> unit` for an action
+without a parameter or a result.
+
+```rust
+type Change = fn(int) -> int;
+
+fn offset(int amount) -> Change { |value| value + amount }
+fn double(int value) -> int { value * 2 }
+
+fn main() {
+    let add_five = offset(5);
+    let operations: list<Change> = [add_five, double];
+    let answer = operations[1](operations[0](16));
+    print(f"{answer}");
+}
+```
+
+The first operation keeps `amount` after `offset` returns. It adds 5
+to 16 and the second doubles 21. A stored closure takes a read-only
+snapshot of the values it uses when you create it. Changing a local
+later leaves that snapshot intact. Calls can suspend, and each call
+can use the same captured data. A function in a record field can be
+called directly with `rule.apply(input)`.
+
+An inline `fn(int) -> int f` parameter is a borrowed callback. It can
+use caller data for the duration of a call. To keep a callback for
+later, use a type alias like `Change` and declare a `Change f` parameter.
+This also works in generic APIs and record fields. Type annotations help
+when a closure reads fields, as in `let key: fn(Item) -> int = |item| item.id;`.
+
 ## Callback parameters
 
 Use a function type for an operation the caller supplies. For example,

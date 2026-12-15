@@ -4,6 +4,7 @@
 
 ### Added
 
+- [Function values](docs/language.md#function-values) can be named, passed, returned, stored in records or lists and called later. Closures keep read-only snapshots. Local expressions such as `|n| n + 1` infer the operand type from the addition.
 - [Methods](docs/language.md#methods-on-records-and-enums) on records and enums support value receivers, generic types, named arguments and chaining. The language server shows method signatures, completions, references and definitions.
 - [Default arguments](docs/language.md#default-arguments) can use earlier parameters and calls in the declaring module. Supply overrides by name or position. Signature help and navigation follow parameter names through default expressions.
 

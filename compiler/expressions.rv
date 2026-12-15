@@ -14,7 +14,7 @@ fn precedence(text op) -> int {
 struct Expression(text code, int next);
 fn binary_expression(list<text> values, list<text> operators, int start, int minimum) -> Expression {
     let mut lhs = values[start];
-    let mut opens = "";
+    let mut opens = list<text>();
     let mut i = start;
     while i < list_len(operators) {
         let op = operators[i];
@@ -30,17 +30,20 @@ fn binary_expression(list<text> values, list<text> operators, int start, int min
                 continue;
             }
             let method = if op == "==" { "is_none" } else { "is_some" };
-            let value = if lhs == "Option::None" { rhs.code } else { text_join([opens, lhs], "") };
+            list_reverse(opens);
+            let value = if lhs == "Option::None" { rhs.code } else { text_join([text_join(opens, ""), lhs], "") };
             lhs = text_join(["::core::option::Option::", method, "(&(", value, "))"], "");
-            opens = "";
+            opens = list<text>();
             i = rhs.next;
             continue;
         }
         // Left-associative operators each wrap the entire prefix once.
-        text_append(opens, "(");
         if op == "+" {
-            text_append(lhs, ").rv_plus(");
+            // An associated call lets the RHS constrain the receiver type.
+            push(opens, "RvAdd::rv_plus(");
+            text_append(lhs, ",");
         } else {
+            push(opens, "(");
             text_append(lhs, " ");
             text_append(lhs, op);
             text_append(lhs, " ");
@@ -60,5 +63,6 @@ fn binary_expression(list<text> values, list<text> operators, int start, int min
         i = rhs.next;
     }
     if i == start { return Expression(lhs, i); }
-    return Expression(text_join([opens, lhs], ""), i);
+    list_reverse(opens);
+    return Expression(text_join([text_join(opens, ""), lhs], ""), i);
 }

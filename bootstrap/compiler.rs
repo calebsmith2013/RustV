@@ -1461,6 +1461,7 @@ mod scanner {
         standard: RvList<String>,
         external: RvList<String>,
         aliases: RvMap<String, String>,
+        synchronous: bool,
     }
 
     impl TypeImports {
@@ -1468,11 +1469,13 @@ mod scanner {
             standard: &std::collections::HashSet<String>,
             external: &std::collections::HashSet<String>,
             aliases: &std::collections::BTreeMap<String, String>,
+            synchronous: bool,
         ) -> Self {
             Self {
                 standard: RvList::new(standard.iter().cloned().collect()),
                 external: RvList::new(external.iter().cloned().collect()),
                 aliases: RvMap::from(aliases.clone()),
+                synchronous,
             }
         }
     }
@@ -1489,6 +1492,7 @@ mod scanner {
             imports.standard.clone(),
             imports.external.clone(),
             imports.aliases.clone(),
+            imports.synchronous,
             infer,
             0,
         ));
@@ -1507,7 +1511,7 @@ mod scanner {
     ) -> (usize, super::Result<Vec<String>>) {
         let parsed = block_on(rv_parse_type_arguments(
             RvList(words), start as u64,
-            imports.standard.clone(), imports.external.clone(), imports.aliases.clone(),
+            imports.standard.clone(), imports.external.clone(), imports.aliases.clone(), imports.synchronous,
         ));
         let result = if parsed.p_error.is_empty() {
             Ok(Arc::unwrap_or_clone(parsed.p_types.0))

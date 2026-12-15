@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+type Change = fn(int) -> int;
+type Combine = fn(int, int) -> int;
+struct Rule(text name, Change apply);
+struct Selector(fn(Rule) -> text title);
+
+fn main() -> result<unit> {
+    let twice = double;
+    let one: fn(int) -> int = |x| x + 1;
+    let also = |n| n + 1;
+    let add = offset(5);
+    let alias = add;
+    if twice(4) != 8 || one(2) != 3 || also(5) != 6 { return err("locals"); }
+    if alias(2) != 7 || add(1) != 6 || offset(2)(7) != 9 { return err("factory"); }
+    if apply(3, twice) != 6 || apply(7, offset(2)) != 9 { return err("callbacks"); }
+    let mut prefix = "start";
+    let greet: fn(text) -> text = |word| f"{prefix} {word}";
+    prefix = "now";
+    if greet("here") != "start here" || greet("again") != "start again" || prefix != "now" {
+        return err("capture");
+    }
+    let make_text = joiner("hello");
+    if make_text("there") != "hello there" || make_text("you") != "hello you" {
+        return err("returned text closure");
+    }
+    let mut changes: list<Change> = [twice, one, add, offset(10)];
+    push(changes, triple);
+    if changes[0](3) != 6 || changes[1](4) != 5 || changes[3](2) != 12 || changes[4](6) != 18 {
+        return err("collection");
+    }
+    let rule = Rule("increment", one);
+    if rule.apply(8) != 9 || (rule.apply)(8) != 9 || apply(9, rule.apply) != 10 { return err("field"); }
+    let title: fn(Rule) -> text = |rule_value| rule_value.name;
+    let selector = Selector(title);
+    if selector.title(rule) != rule.name || label()(rule) != rule.name { return err("type context"); }
+    let more: list<fn(int) -> int> = [|n| n + 1, |n| n * 3];
+    if more[1](6) != 18 { return err("list of functions"); }
+    let keep: Change = choose(true);
+    if keep(4) != 8 || choose(false)(7) != 12 { return err("conditional"); }
+    let select: fn(int, int) -> int = |a, b| -> int { if a > b { return a; } b };
+    if select(7, 5) != 7 || select(6, 8) != 8 { return err("pair"); }
+    if reduce() != 7 || reduce(|a, b| a * b) != 12 { return err("default callback value"); }
+    let keys = sorted_by([4, 1, 6], add, 2);
+    if keys != [1, 4] { return err("sort keys"); }
+    let get: fn() -> int = || 42;
+    print(f"{get()} {greet(rule.name)} {compose(twice, one)(3)}");
+    ok(())
+}
+
+fn double(int value) -> int { value * 2 }
+fn triple(int value) -> int { value * 3 }
+fn apply(int value, fn(int) -> int transform) -> int { transform(value) }
+fn offset(int amount) -> fn(int) -> int { |n| n + amount }
+fn joiner(text prefix) -> fn(text) -> text { |s| prefix + " " + s }
+fn choose(bool condition) -> Change { if condition { double } else { offset(5) } }
+fn compose(Change f, Change g) -> Change { |n| g(f(n)) }
+fn label() -> fn(Rule) -> text { |rule| rule.name }
+fn reduce(Combine f = |a, b| a + b) -> int { f(3, 4) }

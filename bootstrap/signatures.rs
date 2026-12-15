@@ -27,6 +27,7 @@ pub(super) fn record_names(record: &[String]) -> Vec<String> {
     for (i, token) in record.iter().enumerate().skip(start) {
         match token.as_str() {
             "<" | "(" => depth += 1,
+            ">" if record[i - 1] == "-" => (),
             ">" | ")" if depth > 0 => depth -= 1,
             "," | ")" if depth == 0 => {
                 if i > start {
@@ -70,8 +71,11 @@ pub(super) fn signature(header: &[String]) -> Layout {
 fn default_end(words: &[String], start: usize) -> usize {
     let mut depth = 0usize;
     let mut types = 0usize;
+    let mut parameters = false;
     for (pos, token) in words.iter().enumerate().skip(start) {
         match token.as_str() {
+            "|" if pos == start || parameters => parameters = !parameters,
+            _ if parameters => (),
             "(" | "[" | "{" => depth += 1,
             ")" | "]" | "}" if depth == 0 => return pos,
             ")" | "]" | "}" => depth -= 1,
@@ -150,6 +154,7 @@ fn layout(header: &[String]) -> Layout {
         match word {
             "<" => nested += 1,
             "(" if nested != 0 => nested += 1,
+            ">" if header.len() - words.len() > 1 && header[header.len() - words.len() - 2] == "-" => (),
             ">" | ")" if nested != 0 => nested -= 1,
             _ if nested != 0 => {}
             ")" => {

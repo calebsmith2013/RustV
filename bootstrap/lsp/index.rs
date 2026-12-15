@@ -284,7 +284,7 @@ impl Document {
                     blocks.pop();
                 }
                 "use" if blocks.is_empty() => self.import(i),
-                "|" | "||" if i > 0 && matches!(self.word(i - 1), "(" | "," | ":") => {
+                "|" | "||" if i > 0 && matches!(self.word(i - 1), "(" | "," | ":" | "=" | "return" | "{" | "[") => {
                     if let Some(body) = self.callback(i, &closing) {
                         i = body;
                         continue;

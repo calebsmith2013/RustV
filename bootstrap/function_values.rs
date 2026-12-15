@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! A function value owns snapshots. Existing callback parameters may still
+//! borrow a caller's locals, so they cannot escape into a stored closure.
+use super::{Binding, Parser, Result, Scope};
+use std::collections::BTreeSet;
+use std::fmt::Write;
+
+fn arguments(n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("arg{i}")).collect()
+}
+
+impl Parser {
+    pub(super) fn snapshot(&self, scope: &Scope, start: usize) -> Result<String> {
+        let mut captured = BTreeSet::new();
+        let words = &self.words.all;
+        for i in start..self.words.pos {
+            let name = &words[i];
+            let Some(binding) = scope.bindings.get(name) else { continue };
+            if i > start && words[i - 1] == "." || i >= 2 && words[i - 2] == ":" && words[i - 1] == ":" {
+                continue;
+            }
+            if words.get(i + 1).is_some_and(|s| s == ":") && words.get(i + 2).is_some_and(|s| s != ":") {
+                continue;
+            }
+            if matches!(binding, Binding::Callback { .. } | Binding::FrozenCallback) {
+                return Err(format!("stored function cannot capture borrowed callback {name}"));
+            }
+            captured.insert(name);
+        }
+        let mut setup = String::new();
+        for name in captured {
+            write!(setup, "let p_{name} = Clone::clone(&p_{name}); ").unwrap();
+        }
+        Ok(setup)
+    }
+
+    pub(super) fn owned_function(
+        &self, params: &[String], body: &str, output: Option<&str>, captures: &str,
+    ) -> String {
+        let args = params.join(",");
+        let result = output.unwrap_or("_");
+        let (result, inner) = if self.synchronous {
+            (result.to_owned(), body.to_owned())
+        } else {
+            // Clone snapshots into each future. Calling the same function
+            // twice must not move a capture out of its environment.
+            let future = format!("std::pin::Pin<Box<dyn std::future::Future<Output={result}> + Send>>");
+            (future, format!("{{ {captures}Box::pin(async move {body}) }}"))
+        };
+        // Leave coercion to the expected type so a record argument's
+        // fields can be resolved while checking the closure body.
+        format!("{{ {captures}std::sync::Arc::new(move |{args}| -> {result} {inner}) }}")
+    }
+
+    pub(super) fn function_reference(&self, target: &str, arity: usize) -> String {
+        let params = arguments(arity);
+        let wait = if self.synchronous { "" } else { ".await" };
+        let body = format!("{{ {target}({}){wait} }}", params.join(","));
+        let value = self.owned_function(&params, &body, None, "");
+        let inputs = vec!["_"; arity].join(",");
+        format!("({value} as std::sync::Arc<dyn Fn({inputs}) -> _ + Send + Sync>)")
+    }
+
+    pub(super) fn stored_argument(&self, scope: &Scope) -> bool {
+        let words = self.words.as_slice();
+        let Some(name) = words.first() else { return false };
+        matches!(scope.bindings.get(name), Some(Binding::Immutable | Binding::Mutable))
+            || matches!(name.as_str(), "if" | "match" | "(")
+            || words.get(1).is_some_and(|s| s == "(" || s == "[")
+                && !matches!(name.as_str(), "|" | "||")
+    }
+
+    pub(super) fn forward_value(&mut self, scope: &Scope, arity: usize) -> Result<String> {
+        let value = self.expression(scope, 0)?;
+        let args = arguments(arity).join(",");
+        Ok(format!("{{ let __stored = {value}; move |{args}| __stored({args}) }}"))
+    }
+
+    pub(super) fn invoke_value(&mut self, value: &str, scope: &Scope) -> Result<String> {
+        let call = self.call(&format!("({value})"), scope)?;
+        Ok(if self.synchronous { call } else { format!("{call}.await") })
+    }
+}

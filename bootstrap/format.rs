@@ -210,7 +210,7 @@ pub(super) fn format(source: &str) -> Result<String> {
             out.newline();
         }
         let open_generic = word == "<" && opening_generic(&words, before, adjacent);
-        let close_generic = word == ">" && generic > 0;
+        let close_generic = word == ">" && prev != "-" && generic > 0;
         if open_generic {
             generic += 1;
         }
@@ -240,7 +240,7 @@ pub(super) fn format(source: &str) -> Result<String> {
             );
         let close_pipe = parameters && word == "|";
         let open_pipe =
-            !parameters && word == "|" && matches!(prev, "(" | "=" | "," | ":" | "return" | "[");
+            !parameters && word == "|" && matches!(prev, "(" | "=" | "," | ":" | "return" | "[" | "{");
         if close_pipe || open_pipe {
             parameters = open_pipe;
         }

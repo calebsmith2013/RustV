@@ -36,6 +36,9 @@ impl Parser {
     ) -> Result<String> {
         let before = self.words.pos - 2;
         let methods = &self.declarations.methods;
+        if !methods.named(name) && self.at("(") && self.declarations.has_field(name) {
+            return self.invoke_value(&format!("({receiver}).p_{name}"), scope);
+        }
         let owner = methods.receiver(&self.words.all[first..before], &scope.receivers);
         let target = match methods.resolve(owner.as_deref(), name, &self.declarations.namespace) {
             Ok(key) => key,

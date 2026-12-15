@@ -32,6 +32,10 @@ The native compiler parses default expressions in the declaration scope. The Rus
 
 The symbol index identifies each method's enclosing type before code generation. `bootstrap/methods.rs` indexes method signatures separately from free functions. `bootstrap/implementations.rs` parses `impl` and evaluates the receiver before any named-argument temporaries. `self` is an owned RustV value and `mut self` changes the local copy. Keep generated method names, receiver types, module access checks and LSP keys in sync. Run `python3 tests/methods.py` and `python3 tests/lsp.py` after rebuilding all stages.
 
+## Stored functions
+
+`compiler/types.rv` and the seed distinguish inline callback parameters from owned `fn(...) -> T` values. `bootstrap/function_values.rs` snapshots captures at creation and again per async call. A type alias in parameter position requests an owned function, keeping ordinary `impl AsyncFn` and synchronous borrowing compatible. Forward a stored expression to a callback with a closure and preserve source order when labels move. `RvAdd::rv_plus` in both expression parsers lets an addition constrain an inferred argument. Verify with `python3 tests/function_values.py`, `python3 tests/binary_expressions.py` and `python3 tests/synchronous.py`.
+
 ## Callback patterns
 
 `bootstrap/patterns.rs` parses callback parameters at the same pattern depth as loop items. A parameter must always match. Plain tuples and records lower directly to closure parameters. A capture or list view needs extraction in the body so it can borrow the argument and clone bound values. `playground/runtime.js` uses the existing `bindPattern` for each invocation. Check `tests/callback_patterns.rv` with `python3 tests/tuples.py` and `node tests/tuples.cjs`. Both cover nested destructuring and mutable captures. `tests/lsp.py` checks parameter scope and signature commas, and `tests/completion.cjs` checks field inference.
