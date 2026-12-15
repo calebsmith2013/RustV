@@ -42,6 +42,8 @@ pub(super) struct Document {
     pub definitions: Vec<Definition>,
     // First token of the method name -> trait name in impl Trait for Type.
     pub contracts: BTreeMap<usize, usize>,
+    // Include empty implementations, which may inherit every method.
+    implementations: Vec<(String, usize)>,
     // Last token of a callback header -> opening pipe. Signature help
     // skips both the parameter commas and an optional result annotation.
     pub callback_headers: BTreeMap<usize, usize>,
@@ -92,6 +94,7 @@ impl Document {
             definitions: vec![],
             callback_headers: BTreeMap::new(),
             contracts: BTreeMap::new(),
+            implementations: vec![],
             visible_from: BTreeMap::new(),
         };
         doc.collect();
@@ -410,6 +413,9 @@ impl Document {
             for symbol in super::super::symbols::source_symbols(&mut self.names) {
                 if !symbol.variants.is_empty() {
                     variants.insert(symbol.first, symbol.variants);
+                }
+                if symbol.owner >= 2 && self.word(symbol.first) == "impl" && self.word(symbol.owner - 1) == "for" {
+                    self.implementations.push((self.word(symbol.owner).into(), symbol.owner - 2));
                 }
                 if symbol.owner > 0 && self.word(symbol.first) == "fn" {
                     methods.insert(symbol.first, self.word(symbol.owner).to_owned());
@@ -751,6 +757,37 @@ impl Index {
         (owner.kind == 10 && (ns == doc.namespace || owner.public)).then_some((ns, ty))
     }
 
+    // Return declarations from trait bodies that are actually inherited.
+    // Explicit overrides win. Leave ambiguous names without a definition.
+    pub fn inherited(&self, ns: &str, owner: &str) -> Vec<(&Document, &Definition)> {
+        let mut defaults = BTreeMap::new();
+        for file in self.files.values().filter(|f| f.namespace == ns) {
+            for (name, index) in &file.implementations {
+                if name != owner { continue; }
+                let Some(Key::Item(module, contract)) = file.key(*index) else { continue };
+                for source in self.files.values().filter(|f| f.namespace == module) {
+                    for def in &source.definitions {
+                        if !matches!(&def.key, Key::Method(_, ty, _) if ty == &contract)
+                            || source.word(def.limit) != "{"
+                            || self.find(&Key::Method(ns.into(), owner.into(), def.name.clone())).is_some()
+                        {
+                            continue;
+                        }
+                        defaults.entry(&def.name).and_modify(|old| *old = None).or_insert(Some((source, def)));
+                    }
+                }
+            }
+        }
+        defaults.into_values().flatten().collect()
+    }
+
+    fn method(&self, module: String, owner: String, name: &str) -> Key {
+        let key = Key::Method(module.clone(), owner.clone(), name.into());
+        if self.find(&key).is_some() { return key; }
+        self.inherited(&module, &owner).into_iter().find(|(_, def)| def.name == name)
+            .map(|(_, def)| def.key.clone()).unwrap_or(key)
+    }
+
     pub fn resolve(&self, doc: &Document, i: usize) -> Option<Key> {
         if i >= 2 && doc.word(i - 2) == ":" && doc.word(i - 1) == ":" {
             let (ns, ty) = self.variant_owner(doc, i)?;
@@ -763,7 +800,7 @@ impl Index {
                 .into_iter()
                 .filter_map(|(module, owner)| {
                     let field = Key::Field(module.clone(), owner.clone(), doc.word(i).to_owned());
-                    let method = Key::Method(module, owner, doc.word(i).to_owned());
+                    let method = self.method(module, owner, doc.word(i));
                     let key =
                         if matches!(doc.word(i + 1), "(" | ":") && self.find(&method).is_some() {
                             method
@@ -933,8 +970,11 @@ impl Index {
                     return self.declared_type(doc, end - 2, depth);
                 }
                 let (module, owner) = self.receiver(doc, end - 2, depth + 1)?;
-                let key = Key::Method(module, owner, doc.word(end).to_owned());
+                let key = self.method(module.clone(), owner.clone(), doc.word(end));
                 let (file, method) = self.find(&key)?;
+                if method.limit > 0 && file.word(method.limit - 1) == "Self" {
+                    return Some((module, owner));
+                }
                 return self.return_type(file, method, depth);
             }
         }

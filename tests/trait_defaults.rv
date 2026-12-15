@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn main() -> result<unit> {
+    let tea = Order(5);
+    let trip = Fare(3);
+    if tea.total(tax: 2) != 7 || trip.total(2) != 8 { return err("default"); }
+    if tea.roundtrip().amount() != 5 { return err("Self"); }
+    let wrapped = Wrapped(tea);
+    print(f"{describe(wrapped)} {describe(trip)} {tea.double()}");
+    ok(())
+}
+
+fn describe<T: Priced>(T item) -> text { item.receipt("£") }
+
+struct Order(int price);
+struct Fare(int rate);
+struct Wrapped<T>(T value);
+
+impl Priced for Order {
+    fn amount(self) -> int { self.price }
+}
+impl Priced for Fare {
+    fn amount(self) -> int { self.rate * 2 }
+    fn receipt(self, text tag) -> text { tag + "pass" }
+}
+impl<T: Priced> Priced for Wrapped<T> {
+    fn amount(self) -> int { self.value.amount() }
+}
+
+trait Priced {
+    fn amount(self) -> int;
+    fn total(self, int tax) -> int { self.amount() + tax }
+    fn receipt(self, text tag) -> text { tag + int_text(self.total(1)) }
+    fn roundtrip(self) -> Self { self }
+    fn double(self) -> int { self.amount() + self.amount() }
+}

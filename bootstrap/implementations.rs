@@ -80,7 +80,7 @@ impl Parser {
                 let key = super::super::methods::key(&owner, &name);
                 let labels = self.declarations.parameter_names(&key).unwrap_or_default().to_vec();
                 locations.push(start + 1);
-                provided.push(super::super::constraints::Requirement { name, labels });
+                provided.push(super::super::constraints::Requirement { name, labels, defaulted: false });
             }
             if let Some(trace) = &mut self.trace { trace.record(start..self.words.pos, &method); }
             code.push_str(&method);

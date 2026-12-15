@@ -859,6 +859,7 @@ bounds. An `impl Trait for Type` block supplies the methods.
 trait Scored {
     fn score(self, int bonus) -> int;
     fn bump(self) -> Self;
+    fn final_score(self) -> int { self.bump().score(bonus: 3) }
 }
 
 struct Order(int price);
@@ -869,7 +870,7 @@ impl Scored for Order {
 }
 
 fn total<T: Scored>(T item) -> int {
-    item.bump().score(bonus: 3)
+    item.final_score()
 }
 
 fn main() {
@@ -878,11 +879,21 @@ fn main() {
 ```
 
 `Self` is the implementing type. Here `bump` returns an updated `Order`
-and `total` prints 8. Each implementation must supply every declared
-method with the same argument names and types. This keeps calls with
-labels consistent. Trait methods have no parameter defaults. The type
-must explicitly implement the trait, even when it has an ordinary method
-with the same name.
+and the program prints 8.
+
+#### Default trait methods
+
+A method that ends with `;` is required. A body gives the method a
+default implementation. Here `Order` implements `bump` and `score` and
+inherits `final_score`. You can also call `Order(4).final_score()` directly.
+Override a default by defining the method inside `impl Scored for Order`.
+An empty `impl` is enough when every method has a default.
+
+Implementations must use the argument names and types from the trait so
+that labeled calls work for every type. Trait methods cannot have default
+argument values. A type must explicitly implement the trait even if it
+already has an ordinary method with the same name. Giving two inherited
+methods the same name makes a call ambiguous.
 
 Use `T: Scored + Labeled` to require two traits. A local module shares a
 trait with `pub trait`. Import the module and use its qualified name in

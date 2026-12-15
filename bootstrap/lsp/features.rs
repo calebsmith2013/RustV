@@ -166,6 +166,13 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             }
             let through_type = index.type_path(doc, end).is_some();
             for (ns, owner) in index.receivers(doc, end) {
+                if !through_type {
+                    for (file, def) in index.inherited(&ns, &owner) {
+                        if doc.namespace == file.namespace || index.public(file, def) {
+                            completion(&mut list, &def.name, 2, &def.detail, &def.docs);
+                        }
+                    }
+                }
                 for file in index.files.values().filter(|d| d.namespace == ns) {
                     for d in &file.definitions {
                         if matches!(&d.key, Key::Method(_, ty, _) | Key::Field(_, ty, _) if ty == &owner)

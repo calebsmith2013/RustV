@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Before lowering a trait implementation, verify the callable interface
 // used by both direct and generic calls. Labels are part of this interface.
-struct Requirement(text name, list<text> labels);
+struct Requirement(text name, list<text> labels, bool defaulted);
 struct ContractIssue(int index, text message);
 
 fn required_method(list<Requirement> items, text name) -> option<Requirement> {
@@ -32,7 +32,7 @@ fn check_contract(text contract, list<Requirement> required,
         }
     }
     for method in required {
-        if is_none(required_method(provided, method.name)) {
+        if !method.defaulted && is_none(required_method(provided, method.name)) {
             return ContractIssue(list_len(provided),
                 text_join(["missing method ", method.name, " for trait ", contract], ""));
         }

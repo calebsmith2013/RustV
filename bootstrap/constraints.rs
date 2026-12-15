@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub(super) struct Requirement {
     pub name: String,
     pub labels: Vec<String>,
+    pub defaulted: bool,
 }
 
 #[derive(Default)]
@@ -90,7 +91,7 @@ impl Contracts {
                     }
                 }
             }
-            required.iter().find(|m| !provided.iter().any(|p| p.name == m.name)).map(|r| {
+            required.iter().find(|m| !m.defaulted && !provided.iter().any(|p| p.name == m.name)).map(|r| {
                 (provided.len(), format!("missing method {} for trait {name}", r.name))
             })
         }

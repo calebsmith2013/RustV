@@ -51,6 +51,9 @@ fn select_method(known: bool, associated: bool, choices: Vec<Candidate>) -> Choi
 pub(super) struct Methods {
     types: BTreeMap<String, String>,
     traits: BTreeSet<String>,
+    implementations: Vec<(String, String)>,
+    inherited: BTreeMap<String, String>,
+    ambiguous: BTreeSet<String>,
     aliases: HashMap<String, String>,
     outputs: HashMap<String, String>,
     fields: HashMap<String, HashMap<String, String>>,
@@ -83,6 +86,42 @@ impl Methods {
 
     pub fn trait_name(&mut self, name: &str) {
         self.traits.insert(name.to_owned());
+    }
+
+    pub fn implements(&mut self, owner: &str, contract: &str) {
+        self.implementations.push((owner.into(), contract.into()));
+    }
+
+    // Keep one signature per trait method. A default is visible on the
+    // implementing type without copying its body into every implementation.
+    // Link after all files have supplied their headers, including overrides.
+    pub fn link_defaults(&mut self, contracts: &super::constraints::Contracts) {
+        for (owner, contract) in &self.implementations {
+            let Some(members) = contracts.members.get(contract) else { continue };
+            for member in members.iter().filter(|m| m.defaulted) {
+                let name = &member.name;
+                let target = key(owner, name);
+                let inherited = key(contract, name);
+                let owners = self.owners.entry(name.clone()).or_default();
+                if !owners.insert(owner.clone()) {
+                    if self.inherited.get(&target).is_some_and(|old| *old != inherited) {
+                        self.ambiguous.insert(target);
+                    }
+                    continue;
+                }
+                if contracts.exported.contains(contract) { self.public.insert(target.clone()); }
+                if let Some(output) = self.outputs.get(&inherited) {
+                    let ty = if output == contract { owner } else { output };
+                    self.outputs.insert(target.clone(), ty.clone());
+                }
+                self.inherited.insert(target, inherited);
+            }
+        }
+    }
+
+    fn signature(&self, owner: &str, name: &str) -> String {
+        let target = key(owner, name);
+        self.inherited.get(&target).cloned().unwrap_or(target)
     }
 
     pub fn enabled(&self) -> bool {
@@ -173,15 +212,17 @@ impl Methods {
             let equivalent = if receiver.is_some() || contract || associated {
                 true
             } else if let Some(first) = &initial {
-                equivalent(first, &target)
+                equivalent(first, &self.signature(owner, name))
             } else {
-                initial = Some(target);
+                initial = Some(self.signature(owner, name));
                 true
             };
             Candidate { matches: receiver == Some(owner.as_str()), contract, associated, visible, equivalent }
         }).collect();
         match select_method(receiver.is_some(), associated, choices) {
-            Choice::Use(i) => Ok(key(owners[i], name)),
+            Choice::Use(i) if self.ambiguous.contains(&key(owners[i], name)) =>
+                Err(format!("ambiguous method {name} on {}, provided by multiple traits", owners[i])),
+            Choice::Use(i) => Ok(self.signature(owners[i], name)),
             Choice::Hidden(i) => Err(format!("{}.{name} is private\n  = add `pub` to its declaration to share it", owners[i])),
             Choice::WrongReceiver(i) if associated => Err(format!("method {}.{name} needs a value as its receiver", owners[i])),
             Choice::WrongReceiver(i) => Err(format!("{name} is an associated function\n  = call `{}.{name}` on the type", owners[i])),

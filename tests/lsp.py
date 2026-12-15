@@ -825,6 +825,25 @@ fn main() {
         assert at_label("definition", "wrap(item:")["range"]["start"] == position(sample, "wrap(T")
         assert len(at_label("references", "wrap(item:", context=dict(includeDeclaration=True))) == 3
         assert at_label("signatureHelp", "4);")["signatures"][0]["parameters"] == [{"label": "T item"}]
+        sample = """trait Named {
+    fn copy(self) -> Self { self }
+    fn display(self, text tag) -> text { tag }
+}
+struct Ticket(int id);
+impl Named for Ticket {}
+impl Ticket { fn label(self) -> int { self.id } }
+fn main() {
+    let item = Ticket(4);
+    let text_value = item.display(tag: "ok");
+    let number = item.copy().label();
+}"""
+        edit(54, sample)
+        assert diagnostics(54) == []
+        assert at_label("definition", "display(tag:")["range"]["start"] == position(sample, "display(self")
+        assert at_label("definition", "label();")["range"]["start"] == position(sample, "label(self")
+        choices = at_label("completion", "display(tag:")
+        assert {item["label"] for item in choices} == {"copy", "display", "id", "label"}, choices
+        assert len(at_label("references", "display(tag:", context=dict(includeDeclaration=True))) == 2
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

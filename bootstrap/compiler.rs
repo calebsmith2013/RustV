@@ -361,6 +361,7 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
         declarations.typing.begin_file(&file.words);
         declarations.discover_calls(&mut file.words, namespace, methods, index, &file.starts);
     }
+    declarations.methods.link_defaults(&declarations.contracts);
     declarations.constants = constants::fold(&mut files).map_err(|(index, token, message)| {
         let (input, source) = &sources[index];
         let source = source.as_ref();
@@ -1651,6 +1652,7 @@ mod scanner {
             RvList::new(members.iter().map(|m| rv_Requirement {
                 p_name: m.name.clone(),
                 p_labels: RvList::new(m.labels.clone()),
+                p_defaulted: m.defaulted,
             }).collect())
         };
         let issue = rv_check_contract(name.to_owned(), convert(required), convert(provided));

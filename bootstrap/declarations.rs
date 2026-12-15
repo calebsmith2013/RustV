@@ -190,6 +190,7 @@ impl Declarations {
                     enclosing = (&words[symbol.first + 1..limit], &words[symbol.owner..symbol.end]);
                     if implemented {
                         self.typing.rules.implement(enclosing.0, enclosing.1, &words[limit]);
+                        self.methods.implements(&words[symbol.owner], &words[limit]);
                     }
                 }
                 "fn" => {
@@ -215,7 +216,10 @@ impl Declarations {
                     if symbol.owner > 0 && words[symbol.owner - 1] == "trait" {
                         let owner = &words[symbol.owner];
                         self.contracts.members.entry(owner.clone()).or_default().push(
-                            super::constraints::Requirement { name: name.clone(), labels: shape.names.clone() }
+                            super::constraints::Requirement {
+                                name: name.clone(), labels: shape.names.clone(),
+                                defaulted: words.get(symbol.end).is_some_and(|word| word == "{"),
+                            }
                         );
                     }
                     let leaf = symbol.owner == 0 && shape.defaults.is_empty() && shape.slots.is_empty()

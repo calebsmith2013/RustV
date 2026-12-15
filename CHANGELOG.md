@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Default trait methods](docs/language.md#default-trait-methods) can call required methods and return `Self`. Implementations can inherit or override them. The editor follows inherited methods to their definitions.
+
 - [Associated functions](docs/language.md#associated-functions-and-constructors) let a record or enum define named constructors such as `Player.new("Kal")`. Use `Self.new` within the implementation. Type parameters, defaults, named arguments and visibility follow the same rules as methods.
 
 - [`rustv check --fast`](docs/toolchain.md#check-rustv-without-a-rust-compiler) checks applications and libraries without starting rustc or Cargo. It supports multiple files, local modules, project discovery and dependency locks. Full checks still verify native code and host-specific types.

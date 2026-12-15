@@ -3105,7 +3105,7 @@ impl Parser {
         if member && !defaults.is_empty() {
             return Err("trait methods cannot have parameter defaults".into());
         }
-        if matches!(kind, FunctionKind::Required(_)) {
+        if matches!(kind, FunctionKind::Required(_)) && !self.at("{") {
             self.expect(";")?;
             return Ok(format!("{signature} {entry} -> {result};\n"));
         }
