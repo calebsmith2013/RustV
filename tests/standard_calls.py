@@ -51,6 +51,10 @@ with TemporaryDirectory(prefix="RustV library generics ") as tmp:
                "iter.zip expects 2 type arguments, got 1")
         reject(stage, work / "bad.rv", "use std graph; fn bad() { graph.directed::<f32>([]); }",
                "expected a totally ordered type, found `f32`")
+        reject(stage, work / "bad.rv", "use std seq as s; fn bad() { let op = s.map::<int>; }",
+               "seq.map expects 2 type arguments, got 1")
+        reject(stage, work / "bad.rv", "use std seq; fn bad() { let op = seq.unique::<f32>; }",
+               "expected a totally ordered type, found `f32`")
         reject(stage, work / "bad.rv", """use std task;
 fn retrieve() -> result<int> {
     task.retry(2, 0, 0, |attempt| {

@@ -3,6 +3,7 @@ use std iter as it;
 use std graph;
 use std collections as c;
 use std grid;
+use std seq as s;
 fn main() -> result<unit> {
     let pairs = it.zip::<_, text>(it.range(0, 2), it.from_list(["x", "y"]));
     if it.collect(pairs) != [(0, "x"), (1, "y")] { return err("zip"); }
@@ -10,6 +11,13 @@ fn main() -> result<unit> {
     let labels = c.multimap::<int, text>([]);
     let board = grid.filled::<text>(2, 2, "x")?;
     let names = c.multi_get(labels, 1);
+    let show = s.map::<int, text>;
+    let words = s.map::<_, text>([1, 2], int_text);
+    if words != show([1, 2], int_text) || words != ["1", "2"] { return err("map types"); }
+    if s.fold::<int, text>([1, 2], "", |text_so_far, n| text_so_far + int_text(n)) != "12" {
+        return err("fold order");
+    }
+    if s.unique::<int>([]) != [] { return err("empty"); }
     if names != [] || graph.nodes(graph_data) != [] || board.cells[0] != "x" { return err("bad"); }
     print("library arguments ok");
     ok(())

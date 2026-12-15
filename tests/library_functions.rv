@@ -85,7 +85,7 @@ fn main() -> result<unit> {
     let sum: fn(it.Iter<int>, fn(int, int) -> int) -> option<int> = it.reduce;
     let plus = m.saturating_add::<int>;
     if sum(it.from_list(board.cells), plus) != some(8) { return err("reduce"); }
-    let merge: fn(list<int>, list<int>, Change<int>) -> list<int> = seq.merge_by;
+    let merge = seq.merge_by::<int, int>;
     if merge([1, 2], [2, 3], keep::<int>) != [1, 2, 2, 3] { return err("merge"); }
     let create = boxed;
     let record = create(13);

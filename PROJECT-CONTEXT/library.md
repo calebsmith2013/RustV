@@ -18,6 +18,10 @@ Run `python3 tests/integer_math.py` for three-stage equality, 4,096 pairs on eac
 
 `text_byte_at` and `byte_at` in `bootstrap/pure.rs` share a checked index conversion. Keep values beyond `usize::MAX` out of bounds on compiled WebAssembly. The parser borrows a local or field only for a simple offset. A computed offset may change the original binding. `tests/borrowed_reads.py` and `tests/text_bytes.rv` cover both paths, callbacks and shadowing. The RustV syntax and type parsers use this public operation in place of a private host function.
 
+## Ordered sequence callbacks
+
+All 56 `std seq` exports declare type parameters. Use their declaration order for explicit calls and stored references. `seq.merge_by` stores the left and right keys in one vector, keeping one callback alive and evaluating it once per element from left to right. Check the native and synchronous forms with `python3 tests/library_functions.py` and `python3 tests/standard_calls.py`.
+
 ## Boxed values
 
 `bootstrap/value_types.rs` defines `RvBox<T>` as a newtype over an immutable `Arc<T>`. Share its definition and the value operations in `bootstrap/pure.rs` across native, synchronous and compiled web output. The dedicated wrapper keeps field access explicit. The scalar-only native ABI has no allocator. Use flat indices for unbounded chains because dropping the final references can recurse.

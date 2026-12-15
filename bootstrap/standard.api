@@ -1814,62 +1814,62 @@ sdl	write_bytes	result<int>	sdl.Stream	bytes
 sdl	write_int	result<unit>	sdl.Stream	text	i64
 sdl	write_uint	result<unit>	sdl.Stream	text	int
 sdl	writer	sdl.Stream
-seq	all	bool	list<T>	fn(T) -> bool
-seq	any	bool	list<T>	fn(T) -> bool
-seq	binary_search	option<int>	list<T>	T
-seq	chunk_by	list<list<T>>	list<T>	fn(T) -> K
-seq	chunks	result<list<list<T>>>	list<T>	int
-seq	count_by	map<K, int>	list<T>	fn(T) -> K
-seq	cycle_at	option<T>	list<T>	int
-seq	drop_while	list<T>	list<T>	fn(T) -> bool
-seq	enumerate	list<(int, T)>	list<T>
-seq	filter	list<T>	list<T>	fn(T) -> bool
-seq	filter_map	list<U>	list<T>	fn(T) -> option<U>
-seq	filter_map_indexed	list<U>	list<T>	fn(int, T) -> option<U>
-seq	find	option<T>	list<T>	fn(T) -> bool
-seq	find_map	option<U>	list<T>	fn(T) -> option<U>
-seq	flat_map	list<U>	list<T>	fn(T) -> list<U>
-seq	flatten	list<T>	list<list<T>>
-seq	fold	A	list<T>	A	fn(A, T) -> A
-seq	generate	result<list<T>>	int	fn(int) -> T
-seq	group_by	map<K, list<T>>	list<T>	fn(T) -> K
-seq	interleave	list<T>	list<T>	list<T>
-seq	intersperse	list<T>	list<T>	T
-seq	lower_bound	int	list<T>	T
-seq	map	list<U>	list<T>	fn(T) -> U
-seq	map_indexed	list<U>	list<T>	fn(int, T) -> U
-seq	max_by	option<T>	list<T>	fn(T) -> K
-seq	merge	list<T>	list<T>	list<T>
-seq	merge_by	list<T>	list<T>	list<T>	fn(T) -> K
-seq	min_by	option<T>	list<T>	fn(T) -> K
-seq	pairwise	list<U>	list<T>	fn(T, T) -> U
-seq	partition	seq.Partition<T>	list<T>	fn(T) -> bool
-seq	partition_point	int	list<T>	fn(T) -> bool
-seq	position	option<int>	list<T>	fn(T) -> bool
-seq	reduce	option<T>	list<T>	fn(T, T) -> T
-seq	rotated	list<T>	list<T>	i64
-seq	rposition	option<int>	list<T>	fn(T) -> bool
-seq	scan	list<A>	list<T>	A	fn(A, T) -> A
-seq	step_by	result<list<T>>	list<T>	int
-seq	take_while	list<T>	list<T>	fn(T) -> bool
-seq	try_filter	result<list<T>, E>	list<T>	fn(T) -> result<bool, E>
-seq	try_filter_map	result<list<U>, E>	list<T>	fn(T) -> result<option<U>, E>
-seq	try_filter_map_indexed	result<list<U>, E>	list<T>	fn(int, T) -> result<option<U>, E>
-seq	try_find	result<option<T>, E>	list<T>	fn(T) -> result<bool, E>
-seq	try_find_map	result<option<U>, E>	list<T>	fn(T) -> result<option<U>, E>
-seq	try_fold	result<A, E>	list<T>	A	fn(A, T) -> result<A, E>
-seq	try_for_each	result<unit, E>	list<T>	fn(T) -> result<unit, E>
-seq	try_map	result<list<U>, E>	list<T>	fn(T) -> result<U, E>
-seq	try_map_indexed	result<list<U>, E>	list<T>	fn(int, T) -> result<U, E>
-seq	unique	list<T>	list<T>
-seq	unique_by	list<T>	list<T>	fn(T) -> K
-seq	unzip	(list<T>, list<U>)	list<(T, U)>
-seq	upper_bound	int	list<T>	T
-seq	windows	result<list<list<T>>>	list<T>	int
-seq	zip	list<(T, U)>	list<T>	list<U>
-seq	zip_exact	result<list<(T, U)>>	list<T>	list<U>
-seq	zip_longest	list<V>	list<T>	list<U>	fn(option<T>, option<U>) -> V
-seq	zip_with	list<V>	list<T>	list<U>	fn(T, U) -> V
+seq	all	<T>	bool	list<T>	fn(T) -> bool
+seq	any	<T>	bool	list<T>	fn(T) -> bool
+seq	binary_search	<T:ord>	option<int>	list<T>	T
+seq	chunk_by	<T,K:eq>	list<list<T>>	list<T>	fn(T) -> K
+seq	chunks	<T>	result<list<list<T>>>	list<T>	int
+seq	count_by	<T,K:ord>	map<K, int>	list<T>	fn(T) -> K
+seq	cycle_at	<T>	option<T>	list<T>	int
+seq	drop_while	<T>	list<T>	list<T>	fn(T) -> bool
+seq	enumerate	<T>	list<(int, T)>	list<T>
+seq	filter	<T>	list<T>	list<T>	fn(T) -> bool
+seq	filter_map	<T,U>	list<U>	list<T>	fn(T) -> option<U>
+seq	filter_map_indexed	<T,U>	list<U>	list<T>	fn(int, T) -> option<U>
+seq	find	<T>	option<T>	list<T>	fn(T) -> bool
+seq	find_map	<T,U>	option<U>	list<T>	fn(T) -> option<U>
+seq	flat_map	<T,U>	list<U>	list<T>	fn(T) -> list<U>
+seq	flatten	<T>	list<T>	list<list<T>>
+seq	fold	<T,A>	A	list<T>	A	fn(A, T) -> A
+seq	generate	<T>	result<list<T>>	int	fn(int) -> T
+seq	group_by	<T,K:ord>	map<K, list<T>>	list<T>	fn(T) -> K
+seq	interleave	<T>	list<T>	list<T>	list<T>
+seq	intersperse	<T>	list<T>	list<T>	T
+seq	lower_bound	<T:ord>	int	list<T>	T
+seq	map	<T,U>	list<U>	list<T>	fn(T) -> U
+seq	map_indexed	<T,U>	list<U>	list<T>	fn(int, T) -> U
+seq	max_by	<T,K:ord>	option<T>	list<T>	fn(T) -> K
+seq	merge	<T:ord>	list<T>	list<T>	list<T>
+seq	merge_by	<T,K:ord>	list<T>	list<T>	list<T>	fn(T) -> K
+seq	min_by	<T,K:ord>	option<T>	list<T>	fn(T) -> K
+seq	pairwise	<T,U>	list<U>	list<T>	fn(T, T) -> U
+seq	partition	<T>	seq.Partition<T>	list<T>	fn(T) -> bool
+seq	partition_point	<T>	int	list<T>	fn(T) -> bool
+seq	position	<T>	option<int>	list<T>	fn(T) -> bool
+seq	reduce	<T>	option<T>	list<T>	fn(T, T) -> T
+seq	rotated	<T>	list<T>	list<T>	i64
+seq	rposition	<T>	option<int>	list<T>	fn(T) -> bool
+seq	scan	<T,A>	list<A>	list<T>	A	fn(A, T) -> A
+seq	step_by	<T>	result<list<T>>	list<T>	int
+seq	take_while	<T>	list<T>	list<T>	fn(T) -> bool
+seq	try_filter	<T,E>	result<list<T>, E>	list<T>	fn(T) -> result<bool, E>
+seq	try_filter_map	<T,U,E>	result<list<U>, E>	list<T>	fn(T) -> result<option<U>, E>
+seq	try_filter_map_indexed	<T,U,E>	result<list<U>, E>	list<T>	fn(int, T) -> result<option<U>, E>
+seq	try_find	<T,E>	result<option<T>, E>	list<T>	fn(T) -> result<bool, E>
+seq	try_find_map	<T,U,E>	result<option<U>, E>	list<T>	fn(T) -> result<option<U>, E>
+seq	try_fold	<T,A,E>	result<A, E>	list<T>	A	fn(A, T) -> result<A, E>
+seq	try_for_each	<T,E>	result<unit, E>	list<T>	fn(T) -> result<unit, E>
+seq	try_map	<T,U,E>	result<list<U>, E>	list<T>	fn(T) -> result<U, E>
+seq	try_map_indexed	<T,U,E>	result<list<U>, E>	list<T>	fn(int, T) -> result<U, E>
+seq	unique	<T:ord>	list<T>	list<T>
+seq	unique_by	<T,K:ord>	list<T>	list<T>	fn(T) -> K
+seq	unzip	<T,U>	(list<T>, list<U>)	list<(T, U)>
+seq	upper_bound	<T:ord>	int	list<T>	T
+seq	windows	<T>	result<list<list<T>>>	list<T>	int
+seq	zip	<T,U>	list<(T, U)>	list<T>	list<U>
+seq	zip_exact	<T,U>	result<list<(T, U)>>	list<T>	list<U>
+seq	zip_longest	<T,U,V>	list<V>	list<T>	list<U>	fn(option<T>, option<U>) -> V
+seq	zip_with	<T,U,V>	list<V>	list<T>	list<U>	fn(T, U) -> V
 service	install	result<unit>	text	text	list<path>	int	int
 service	install_on_login	result<unit>	text	text	list<path>	int	int	list<path>
 service	remove	result<unit>	text

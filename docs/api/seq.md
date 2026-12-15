@@ -2,6 +2,14 @@
 
 Pass a named function or an [inline callback](../language.md#inline-callbacks) such as `seq.map(items, |n| n + 1)`. Each call finishes before the next begins, even if it suspends. The operations read a snapshot and return new values. Use [tasks](task.md) to schedule independent work concurrently.
 
+RustV can infer the types from the input and callback. Use
+[explicit type arguments](../language.md#explicit-type-arguments) to specify
+an empty input's element type or store a function for later. For example,
+`seq.unique::<int>([])` produces an empty `list<int>`. In
+`seq.map::<int, text>` the first type is the input item and the second is
+the mapped value. Write `seq.map::<_, text>([1, 2], int_text)` to infer the
+input type. For `seq.fold::<int, text>` the second type is the accumulator.
+
 [Read a station log](../sequences.md) to combine parsing, grouping and running totals in a single program.
 
 ## Compare runs of three turns

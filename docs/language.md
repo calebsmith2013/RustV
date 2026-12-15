@@ -823,6 +823,7 @@ comes from the arguments and the second must be `int`. Provide a slot for every 
 | `Prize::<text>::Waiting` | `Prize<text>` |
 | `box::<list<int>>([])` | `box<list<int>>` |
 | `list_len::<text>` as a [function value](#function-values) | `fn(list<text>) -> int` |
+| `seq.map::<_, text>([1, 2], int_text)` | `list<text>` with the input type inferred as `int` |
 | `sorted_by::<_, int>(rows, priority, 10)` | The key must be an `int`. The list determines the row type. |
 | `map_get::<text, _>(scores, "Ada")` | An option with the value type of `scores` |
 | `none::<int>()` or `some::<int>(42)` | `option<int>` |
