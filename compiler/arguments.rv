@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The parser has already matched labels to distinct parameter slots. Plan
+// evaluation in source order, including any wrapper for the default entry.
+struct ArgumentStep(int slot, bool temporary, bool optional);
+
+fn argument_steps(int count, list<int> order, list<int> defaults, list<int> inline_slots) -> result<list<ArgumentStep>, int> {
+    let omitted = list_len(order) < count;
+    let mut reorder = omitted;
+    let mut filled = [for i in 0..count { false }];
+    let mut optional = filled;
+    let mut deferred = filled;
+    for slot in defaults { optional[slot] = true; }
+    for slot in inline_slots { deferred[slot] = true; }
+    for i, slot in order {
+        if i != slot { reorder = true; }
+        filled[slot] = true;
+    }
+    if omitted {
+        for slot in 0..count {
+            if !filled[slot] && !optional[slot] { return err(slot); }
+        }
+    }
+    let mut steps = list<ArgumentStep>();
+    if reorder {
+        for slot in order {
+            push(steps, ArgumentStep(slot, !deferred[slot], omitted && optional[slot]));
+        }
+    }
+    ok(steps)
+}

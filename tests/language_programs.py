@@ -27,6 +27,7 @@ FIXTURES = {
     "structured_errors": "explain\n[quantity] missing at items.csv:4:7\n",
     "validation": ("value 2\nvalue 5\nerror 9\nwork 5\nrelease 5\nwork 0\nrelease 0\n"
                    "work 5\nbroken 5\nwork 0\nbroken 0\nvalidation ok\n"),
+    "standard_labels": "read 5\nread 1\nstop\nrelease 9\nread 7\nread 6\nstandard labels ok\n",
     "standard_calls": "library arguments ok\n",
     "buffer_reads": "buffer reads agree\n",
     "ordered_collections": "stack and multimap ok\n",

@@ -53,7 +53,11 @@ def editor_metadata(api):
         if entry["platform"] in {"native", "sdk"}:
             rows.append(["call", name, entry["returns"], *[f"{kind} {arg}" for kind, arg in params]])
         else:
-            rows.append(["args", name, *entry["args"]])
+            labels = entry["args"]
+            if "." in name and (len(labels) != len(set(labels)) or not all(
+                    label.isascii() and label.isidentifier() for label in labels)):
+                raise ValueError(f"invalid argument labels for {name}")
+            rows.append(["args", name, *labels])
     for row in rows:
         if not all(s and s == s.strip() and not any(c in s for c in "\t\r\n") for s in row):
             raise ValueError(f"invalid editor metadata for {row[1]}")

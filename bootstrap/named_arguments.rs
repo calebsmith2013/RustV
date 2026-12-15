@@ -27,14 +27,37 @@ pub(super) fn with_setup(setup: String, call: String) -> String {
     }
 }
 
+#[cfg(rv_scanner)]
+use super::super::scanner::argument_steps;
+
+#[cfg(not(rv_scanner))]
+fn argument_steps(
+    count: usize, order: &[usize], defaults: &[usize], inline_slots: &[usize],
+) -> std::result::Result<Vec<(usize, bool, bool)>, usize> {
+    let omitted = order.len() < count;
+    if !omitted && order.iter().copied().eq(0..count) {
+        return Ok(Vec::new());
+    }
+    let mut filled = vec![false; count];
+    let mut optional = vec![false; count];
+    let mut deferred = vec![false; count];
+    for &slot in order { filled[slot] = true; }
+    for &slot in defaults { optional[slot] = true; }
+    for &slot in inline_slots { deferred[slot] = true; }
+    if let Some(missing) = (0..count).find(|&i| !filled[i] && !optional[i]) {
+        return Err(missing);
+    }
+    Ok(order.iter().map(|&slot| (slot, !deferred[slot], omitted && optional[slot])).collect())
+}
+
 // Ordinary positional calls do not allocate an order table.
 #[derive(Default)]
 pub(super) struct Order(Option<Vec<usize>>, Vec<usize>);
 
 impl Order {
-    // A callback made from an owned function expression can have side
-    // effects. Evaluate it alongside the other arguments in written order.
-    pub(super) fn evaluate(&mut self, position: usize) {
+    // Keep plain callback names and literals at the call site. A stored
+    // function expression, like any other argument, can have side effects.
+    pub(super) fn inline_callback(&mut self, position: usize) {
         self.1.push(position);
     }
 
@@ -58,7 +81,7 @@ impl Order {
             if parser.declarations.constructor_fields(target).is_some() {
                 return Err("use Record::{ field: value } for named record fields".into());
             }
-            return Err("named arguments need a function declared in RustV source".into());
+            return Err("named arguments need a function declared in RustV source or a standard module operation".into());
         };
         let Some(position) = names.iter().position(|item| item == &name) else {
             return Err(spelling::unknown(
@@ -103,31 +126,24 @@ impl Order {
         }
         let omitted = values.len() < names.len();
         let order = self.0.unwrap_or_else(|| (0..values.len()).collect());
-        for (index, name) in names.iter().enumerate() {
-            if !order.contains(&index) && !defaults.contains(&index) {
-                return Err(format!("missing argument {name}"));
-            }
-        }
-        if !omitted && order.iter().copied().eq(0..values.len()) {
+        let steps = argument_steps(names.len(), &order, defaults, &self.1)
+            .map_err(|index| format!("missing argument {}", names[index]))?;
+        if !omitted && steps.is_empty() {
             return Ok(Arguments { setup, values, omitted });
         }
         // Evaluate values in written order, including early exits via ?.
         // Callback expressions are function names or closures. Leave them
         // inline so their parameter types come from the callee.
         let mut sorted = vec!["None".to_owned(); names.len()];
-        for (&position, value) in order.iter().zip(values) {
-            let argument = if parser
-                .declarations
-                .callback_slot(target, position)
-                .is_some() && !self.1.contains(&position)
-            {
+        for ((position, temporary, optional), value) in steps.into_iter().zip(values) {
+            let argument = if !temporary {
                 value
             } else {
                 let local = format!("__arg_{position}");
                 write!(setup, "let {local} = {value}; ").unwrap();
                 local
             };
-            sorted[position] = if omitted && defaults.contains(&position) {
+            sorted[position] = if optional {
                 format!("Some({argument})")
             } else {
                 argument

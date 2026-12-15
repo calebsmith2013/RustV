@@ -4,6 +4,8 @@
 
 ### Added
 
+- Use [named arguments](docs/language.md#named-arguments) in standard module calls, including callbacks and explicit generic calls. The compiler evaluates values in written order. Signature help and completion use the library's parameter names.
+
 - [Graph analysis](docs/api/graph.md#schedule-dependencies) adds 23 RustV operations. Schedule independent tasks together, find a concrete cycle, keep the longest dependency chain, remove redundant links and search from several starting points.
 
 - The [option](docs/api/option.md#locate-gaps-in-a-batch) and [result](docs/api/result.md#report-every-invalid-row) modules gain 31 operations in RustV. Track missing values, validate every row with its index, or use [`result.using`](docs/api/result.md#release-a-resource-on-either-outcome) to clean up a resource and keep both errors if the work and cleanup fail.

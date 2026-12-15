@@ -9,9 +9,9 @@ use std::collections::{HashMap, HashSet};
 
 #[path = "standard_types.rs"]
 mod standard;
-pub(super) use standard::{explicit_parameters, operation_layout, operation_names};
+pub(super) use standard::{explicit_parameters, operation_labels, operation_layout, operation_names};
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) use standard::editor_signatures;
+pub(super) use standard::{editor_signatures, standard_labels};
 
 // Source qualifications are local to one file. The standard catalog
 // already spells its module paths in full.

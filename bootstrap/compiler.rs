@@ -1612,6 +1612,15 @@ mod scanner {
         }
     }
 
+    pub(super) fn argument_steps(count: usize, order: &[usize], defaults: &[usize], inline_slots: &[usize])
+        -> std::result::Result<Vec<(usize, bool, bool)>, usize>
+    {
+        let slots = |values: &[usize]| RvList::new(values.iter().map(|&x| x as u64).collect());
+        let steps = rv_argument_steps(count as u64, slots(order), slots(defaults), slots(inline_slots))
+            .map_err(|missing| missing as usize)?;
+        Ok(steps.0.iter().map(|s| (s.p_slot as usize, s.p_temporary, s.p_optional)).collect())
+    }
+
     pub(super) fn direct_calls(bodies: Vec<super::calls::Body>) -> Vec<u64> {
         let bodies = bodies.into_iter().map(|body| rv_CallBody {
             p_size: body.size,

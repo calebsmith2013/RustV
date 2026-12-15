@@ -1419,9 +1419,9 @@ impl Parser {
             // next. The draw/update callback can borrow mutable game locals.
             let writable = game || retry || declared.is_some_and(|slot| slot.writable);
             let arity = declared.map(|slot| slot.arity)
-                .or_else(|| lantern.and_then(|(count, n, _)| (args.len() + 1 == count).then_some(n)))
+                .or_else(|| lantern.and_then(|(count, n, _)| (position + 1 == count).then_some(n)))
                 .or_else(|| callback_args.iter()
-                    .find_map(|&(index, arity)| (index == args.len()).then_some(arity)));
+                    .find_map(|&(index, arity)| (index == position).then_some(arity)));
             let start = self.words.pos;
             let expected = self.declarations.typing.input(&signature, start, position);
             if let Some(arity) = arity {
@@ -1432,8 +1432,9 @@ impl Parser {
                     return Err("spawned tasks need an owned function or a named function".into());
                 }
                 let inline = standard.is_some() || lantern.is_some() || declared.is_some();
-                let callback = if self.stored_argument(scope) {
-                    order.evaluate(position);
+                let stored = self.stored_argument(scope);
+                if !stored { order.inline_callback(position); }
+                let callback = if stored {
                     self.forward_value(scope, arity)?
                 } else if job && (self.at("|") || self.at("||")) {
                     self.closure(scope, ClosureMode::Job(arity))?
@@ -1490,18 +1491,19 @@ impl Parser {
         if target == "rustv_modules::http::rv_serve" && args.len() != 3 {
             return Err("http.serve expects a listener, a connection limit and a named request handler".into());
         }
+        let count = args.len();
+        let arguments = order.finish(self, pos + 2, target, args)?;
         if let Some(op) = standard {
             let expected = op.arguments;
-            if args.len() != expected {
+            if count != expected {
                 let hint = if callback_args.is_empty() {
                     format!("{expected} argument{}", if expected == 1 { "" } else { "s" })
                 } else {
                     format!("{expected} arguments ending with a callback")
                 };
-                return Err(format!("{}.{} expects {hint}, got {}", op.module, op.name, args.len()));
+                return Err(format!("{}.{} expects {hint}, got {count}", op.module, op.name));
             }
         }
-        let arguments = order.finish(self, pos + 2, target, args)?;
         if let Err(error) = self.declarations.typing.check_call(target, arguments.values.len()) {
             self.words.pos = pos + 1;
             return Err(error);
@@ -1859,11 +1861,12 @@ impl Parser {
         if matches!(target.as_str(), "rustv_modules::error::rv_here" | "rustv_modules::error::rv_trace") {
             let site = format!("__RUSTV_ERROR_SITES[{}]", self.error_sites.len());
             self.error_sites.push(pos);
-            return Ok(if args.is_empty() {
+            let call = if args.is_empty() {
                 format!("rustv_modules::error::here({site})")
             } else {
                 format!("rustv_modules::error::trace({},{site})", args.join(","))
-            });
+            };
+            return Ok(named_arguments::with_setup(setup, call));
         }
         // A record can share a helper's name. Its constructor must take
         // precedence for a variable or field just as it does for a literal.

@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+use std iter as it;
+use std graph as g;
+use std error as issue;
+use std result as r;
+use std text;
+
+fn read(int n) -> int { print(f"read {n}"); n }
+
+fn stop() -> result<int> {
+    print("stop");
+    err("halt")
+}
+
+fn skip() -> result<list<int>> {
+    ok(it.collect(it.range(end: stop()?, start: read(9))))
+}
+
+fn release(int value) -> result<unit> { print(f"release {value}"); ok(()) }
+
+fn main() -> result<unit> {
+    let numbers = it.range(end: read(5), start: read(1));
+    let twice = it.map(transform: |n| n * 2, source: numbers);
+    let first = it.take::<int>(amount: 2, source: twice);
+    let mapped = seq.map(transform: |x| x + 1, items: it.collect(source: first));
+    let sum = seq.fold(mapped, step: |a,b| a + b, initial: 1);
+    if mapped != [3, 5] || sum != 9 { return err("mapping"); }
+    if skip() != err("halt") { return err("early return"); }
+    let result = r.using(release: release, body: |n| ok(n * 2), acquired: ok(sum));
+    if result != ok(18) { return err("resource"); }
+    let label = r.fold(failure: |errors| "bad", success: |x| int_text(x), value: result);
+    if label != "18" || !text.starts_with(prefix: "1", value: label) { return err("label"); }
+    let data = g.connect(target: read(7), graph: g.directed::<int>(links: []), source: read(6));
+    if !g.has_edge(data, target: 7, source: 6) { return err("graph"); }
+    let failed = issue.capture(parse_int("bad"));
+    let err(problem) = issue.trace(message: "reading", outcome: failed) else { return err("trace"); };
+    if issue.message(error: problem) != "reading" { return err("site"); }
+    print("standard labels ok");
+    ok(())
+}

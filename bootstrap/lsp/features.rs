@@ -236,7 +236,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             }
         }
         let at = doc.starts.partition_point(|&n| n < before.len());
-        argument_names(&mut list, index, doc, at);
+        argument_names(&mut list, index, api, doc, at);
     }
     array(
         list.into_iter()
@@ -247,7 +247,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
 
 // A named argument is useful at the start of an argument slot. Exclude
 // positional arguments already filled and labels already supplied.
-fn argument_names(list: &mut BTreeMap<String, String>, index: &Index, doc: &Document, at: usize) {
+fn argument_names(list: &mut BTreeMap<String, String>, index: &Index, api: &Catalog, doc: &Document, at: usize) {
     if at == 0 || !matches!(doc.word(at - 1), "(" | ",") {
         return;
     }
@@ -260,12 +260,18 @@ fn argument_names(list: &mut BTreeMap<String, String>, index: &Index, doc: &Docu
     let Some(key) = index.resolve(doc, callee) else {
         return;
     };
-    let Some((source, def)) = index.find(&key) else {
+    let params = if let Some((source, def)) = index.find(&key) {
+        if !matches!(def.kind, 6 | 12) || (source.uri == doc.uri && def.index == callee) {
+            return;
+        }
+        &def.params
+    } else if let Key::Api(name) = key {
+        if super::super::semantic_types::standard_labels(&name).is_none() { return; }
+        let Some(entry) = api.entries.get(&name) else { return; };
+        &entry.params
+    } else {
         return;
     };
-    if !matches!(def.kind, 6 | 12) || (source.uri == doc.uri && def.index == callee) {
-        return;
-    }
     let mut labels = Vec::new();
     let mut positional = count;
     // Ignore labels in nested calls. Include later arguments when
@@ -289,7 +295,7 @@ fn argument_names(list: &mut BTreeMap<String, String>, index: &Index, doc: &Docu
             _ => (),
         }
     }
-    for param in def.params.iter().skip(positional) {
+    for param in params.iter().skip(positional) {
         let Some(name) = param
             .split('=')
             .next()

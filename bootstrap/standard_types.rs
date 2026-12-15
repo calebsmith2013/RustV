@@ -166,6 +166,37 @@ fn standard_name(target: &str) -> Option<(&str, &str)> {
     Some((module, item))
 }
 
+struct Labels {
+    name: &'static str,
+    args: &'static str,
+    parsed: OnceLock<Vec<String>>,
+}
+
+// The same labels appear in completions, signature help and the reference.
+// Allocate parameter strings only when a call actually uses labels.
+pub(crate) fn standard_labels(name: &str) -> Option<&'static [String]> {
+    if !name.contains('.') { return None; }
+    static NAMES: OnceLock<Vec<Labels>> = OnceLock::new();
+    let table = NAMES.get_or_init(|| {
+        include_str!("lsp/catalog.api")
+            .lines()
+            .filter_map(|line| line.strip_prefix("args\t"))
+            .map(|line| {
+                let (name, args) = line.split_once('\t').unwrap_or((line, ""));
+                Labels { name, args, parsed: OnceLock::new() }
+            })
+            .collect()
+    });
+    let row = &table[table.binary_search_by_key(&name, |row| row.name).ok()?];
+    Some(row.parsed.get_or_init(|| row.args.split_whitespace().map(str::to_owned).collect()))
+}
+
+pub(crate) fn operation_labels(target: &str) -> Option<&'static [String]> {
+    let (module, item) = standard_name(target)?;
+    if module == "core" { return None; }
+    standard_labels(&format!("{module}.{item}"))
+}
+
 fn signature(target: &str) -> Option<&'static Signature> {
     let key = standard_name(target)?;
     let table = catalog();

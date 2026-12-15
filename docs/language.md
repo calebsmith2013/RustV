@@ -81,8 +81,8 @@ no `eq` declaration.
 
 ### Named arguments
 
-For a function declared in RustV source, write `parameter: expression`
-to supply a value by name. Positional arguments come first. Named
+Write `parameter: expression` to supply a value by name in a RustV
+function, method or standard module call. Positional arguments come first. Named
 arguments may follow in any order. Supply each required parameter once.
 
 ```rustv
@@ -102,9 +102,27 @@ In `within(read(), upper: high()?, lower: low()?)`, `high` runs before
 
 Local module functions, generic calls and parameters taking callbacks
 support labels. Renaming a public parameter affects callers that use
-its label. Positional calls keep working. Use positional arguments for
-SDK operations and calls through callback parameters. Use
-[record syntax](#enums-and-named-construction) for named fields.
+its label. Positional calls keep working.
+
+The [standard library](standard.md) uses the parameter names shown in the
+API reference and editor. A module alias preserves the same labels. Here the
+callback is written first and gets its element type from `source`.
+
+```rustv
+use std iter as it;
+
+fn main() {
+    let numbers = it.range(end: 5, start: 1);
+    let doubled = it.map(transform: |n| n * 2, source: numbers);
+    for value in it.take(amount: 2, source: doubled) { print(int_text(value)); }
+}
+```
+
+The output is `2` followed by `4`. Use positional arguments for unqualified
+built-ins like `print`, calls through callback parameters, native ABI calls
+and imported Cargo functions. Use [record syntax](#enums-and-named-construction)
+for named fields. The browser playground supports labels on source functions.
+Use the compiler for labels on standard module calls.
 
 ### Default arguments
 

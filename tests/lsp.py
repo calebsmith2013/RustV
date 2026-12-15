@@ -844,6 +844,28 @@ fn main() {
         choices = at_label("completion", "display(tag:")
         assert {item["label"] for item in choices} == {"copy", "display", "id", "label"}, choices
         assert len(at_label("references", "display(tag:", context=dict(includeDeclaration=True))) == 2
+        sample = """use std seq;
+use std iter as it;
+fn main() {
+    let nums = it.range(end: 4, start: 1);
+    let left = it.take::<int>(amount: 2, source: nums);
+    let sum = seq.fold(step: |a, b| a + b, initial: 0, items: it.collect(left));
+}"""
+        edit(55, sample)
+        assert diagnostics(55) == []
+        assert at_label("signatureHelp", "4, start")["activeParameter"] == 1
+        assert at_label("signatureHelp", "nums);")["activeParameter"] == 0
+        assert at_label("signatureHelp", "a + b")["activeParameter"] == 2
+        sample = sample.replace("source: nums", "here").replace("initial: 0", "other")
+        edit(56, sample)
+        for hole, wanted in [("here", "source:"), ("other", "initial:")]:
+            options = [item for item in at_label("completion", hole) if item["label"].endswith(":")]
+            assert [item["label"] for item in options] == [wanted], (hole, options)
+            assert options[0]["insertText"] == wanted + " "
+        sample = 'fn main() { print(value); }'
+        edit(57, sample)
+        assert not any(item["label"].endswith(":") for item in at_label("completion", "value"))
+
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module
