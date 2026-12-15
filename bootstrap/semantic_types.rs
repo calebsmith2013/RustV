@@ -9,6 +9,10 @@ use std::collections::{HashMap, HashSet};
 #[path = "standard_types.rs"]
 mod standard;
 
+// Source qualifications are local to one file. The standard catalog
+// already spells its module paths in full.
+type Imports = HashMap<String, String>;
+
 #[derive(Default)]
 enum Shape {
     #[default]
@@ -21,9 +25,9 @@ enum Shape {
 }
 
 impl Shape {
-    fn read(words: &[String], names: &[&str]) -> Self {
+    fn read(words: &[String], names: &[&str], imports: Option<&Imports>) -> Self {
         let mut pos = 0;
-        let result = Self::parse(words, &mut pos, names, 0);
+        let result = Self::parse(words, &mut pos, names, imports, 0);
         if pos == words.len() {
             result.unwrap_or_default()
         } else {
@@ -31,7 +35,13 @@ impl Shape {
         }
     }
 
-    fn parse(words: &[String], pos: &mut usize, names: &[&str], depth: usize) -> Option<Self> {
+    fn parse(
+        words: &[String],
+        pos: &mut usize,
+        names: &[&str],
+        imports: Option<&Imports>,
+        depth: usize,
+    ) -> Option<Self> {
         if depth > 96 {
             return None;
         }
@@ -46,10 +56,28 @@ impl Shape {
         let name = if words.get(*pos).is_some_and(|w| w == ".") {
             let member = words.get(*pos + 1)?;
             *pos += 2;
+            let module = match imports {
+                Some(modules) => modules.get(name).map(String::as_str),
+                None => Some(name),
+            };
+            let Some(name) = module else {
+                return Some(Self::Opaque);
+            };
             match (name, member.as_str()) {
                 ("json", "Value") => return Some(Self::Scalar("json.Value")),
                 ("iter", "Iter") => "iter.Iter",
-                _ => return Some(Self::Opaque),
+                ("iter", "Mapper") => "iter.Mapper",
+                ("iter", "Reducer") => "iter.Reducer",
+                _ => {
+                    let path = Some((name, member.as_str()));
+                    let view = super::inference::VIEWS
+                        .iter()
+                        .find(|(view, _)| view.split_once('.') == path);
+                    return Some(match view {
+                        Some(&(view, item)) => Self::Composite(view, vec![Self::Scalar(item)]),
+                        None => Self::Opaque,
+                    });
+                }
             }
         } else {
             name
@@ -76,6 +104,8 @@ impl Shape {
             (
                 match name {
                     "iter.Iter" => "iter.Iter",
+                    "iter.Mapper" => "iter.Mapper",
+                    "iter.Reducer" => "iter.Reducer",
                     "list" => "list",
                     "set" => "set",
                     "map" => "map",
@@ -91,7 +121,7 @@ impl Shape {
         let mut parts = Vec::new();
         let mut comma = false;
         while words.get(*pos)? != end {
-            parts.push(Self::parse(words, pos, names, depth + 1)?);
+            parts.push(Self::parse(words, pos, names, imports, depth + 1)?);
             if words.get(*pos)? != "," {
                 break;
             }
@@ -113,7 +143,7 @@ impl Shape {
                 return None;
             }
             *pos += 2;
-            parts.push(Self::parse(words, pos, names, depth + 1)?);
+            parts.push(Self::parse(words, pos, names, imports, depth + 1)?);
         }
         if kind == "result" && parts.len() == 1 {
             parts.push(Self::Scalar("text"));
@@ -174,11 +204,18 @@ impl Shape {
                 id
             }
             Self::Composite(name, fields) => {
-                let parts = fields
+                let parts: Vec<_> = fields
                     .iter()
                     .map(|f| f.expand(graph, model, parameters, depth + 1, budget))
                     .collect();
-                graph.term(name, parts)
+                // Use the same accumulator slot for the argument and return
+                // type of a reducer, even when its type is inferred.
+                match (*name, parts.as_slice()) {
+                    ("iter.Mapper", [_, _]) => graph.term("fn", parts),
+                    ("iter.Reducer", &[a, t]) => graph.term("fn", vec![a, t, a]),
+                    ("iter.Mapper" | "iter.Reducer", _) => UNKNOWN,
+                    _ => graph.term(name, parts),
+                }
             }
         }
     }
@@ -240,6 +277,7 @@ struct Header {
 #[derive(Default)]
 pub(super) struct Types {
     model: Model,
+    imports: Imports,
     pub graph: Graph,
 }
 
@@ -254,6 +292,32 @@ fn variables(words: &[String]) -> Vec<&str> {
 }
 
 impl Types {
+    // Called for both header discovery and body checking. Imports have
+    // already passed through modules::bind. Leave the syntax and duplicate
+    // name diagnostics to the parser and keep nonstandard paths opaque.
+    pub fn begin_file(&mut self, mut words: &[String]) {
+        self.imports.clear();
+        while words.first().is_some_and(|word| word == "use") {
+            let Some(end) = words.iter().position(|word| word == ";") else {
+                break;
+            };
+            let statement = &words[1..end];
+            words = &words[end + 1..];
+            let [kind, module, tail @ ..] = statement else {
+                continue;
+            };
+            if kind != "std" {
+                continue;
+            }
+            self.imports.insert(module.clone(), module.clone());
+            if let [mark, alias] = tail {
+                if mark == "as" {
+                    self.imports.insert(alias.clone(), module.clone());
+                }
+            }
+        }
+    }
+
     pub fn declare(
         &mut self,
         target: &str,
@@ -287,7 +351,7 @@ impl Types {
                 } else {
                     words
                 };
-                Shape::read(words, &variables)
+                Shape::read(words, &variables, Some(&self.imports))
             })
             .collect();
         let output = if item[0] == "struct" {
@@ -296,7 +360,7 @@ impl Types {
         } else {
             match &item[close + 1..] {
                 [dash, more, words @ ..] if dash == "-" && more == ">" => {
-                    Shape::read(words, &variables)
+                    Shape::read(words, &variables, Some(&self.imports))
                 }
                 [] => Shape::Scalar("unit"),
                 _ => Shape::Opaque,
@@ -325,9 +389,13 @@ impl Types {
 
     pub fn alias(&mut self, name: &str, parameters: &[String], target: &[String]) {
         let names: Vec<_> = parameters.iter().map(String::as_str).collect();
-        self.model
-            .aliases
-            .insert(name.to_owned(), (names.len(), Shape::read(target, &names)));
+        self.model.aliases.insert(
+            name.to_owned(),
+            (
+                names.len(),
+                Shape::read(target, &names, Some(&self.imports)),
+            ),
+        );
     }
 
     pub fn record(&mut self, item: &[String], fields: Vec<String>, definition: (usize, usize)) {
@@ -370,7 +438,11 @@ impl Types {
                     } else {
                         field.end
                     };
-                    params.push(Shape::read(&words[field.start..end], &variables));
+                    params.push(Shape::read(
+                        &words[field.start..end],
+                        &variables,
+                        Some(&self.imports),
+                    ));
                 }
             }
             let arguments = (0..variables.len()).map(Shape::Parameter).collect();
@@ -483,7 +555,7 @@ impl Types {
         parameters: &std::collections::BTreeSet<String>,
     ) -> Id {
         let names: Vec<_> = parameters.iter().map(String::as_str).collect();
-        Shape::read(words, &names).instance(&mut self.graph, &self.model, &[])
+        Shape::read(words, &names, Some(&self.imports)).instance(&mut self.graph, &self.model, &[])
     }
 
     pub fn interface(&mut self, target: &str, site: Option<usize>) -> Interface {

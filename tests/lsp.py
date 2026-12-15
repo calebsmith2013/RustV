@@ -676,6 +676,24 @@ fn main() {}"""
                        and message in error["message"] for error in errors), errors
         edit(50, sample.replace("try option", "try result").replace('"stop"', "7"))
         assert diagnostics(50) == []
+        sample = """use std bytes as data;
+use std iter as it;
+fn main() {
+    for k in 1..2i64 {}
+    for chunk in data.chunks(b"abc", 2) { let bad: int = chunk; }
+    let mapped: it.Mapper<int, text> = |n| false;
+}"""
+        edit(51, sample)
+        errors = diagnostics(51)
+        assert len(errors) == 3, errors
+        for fragment, message in [("2i64", "expected `int`, found `i64`"),
+                                  ("chunk;", "expected `int`, found `bytes`"),
+                                  ("false", "expected `text`, found `bool`")]:
+            assert any(error["range"]["start"] == position(sample, fragment)
+                       and message in error["message"] for error in errors), errors
+        edit(52, sample.replace("2i64", "2").replace("bad: int", "bad: bytes")
+                       .replace("false", "int_text(n)"))
+        assert diagnostics(52) == []
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

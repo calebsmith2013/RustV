@@ -2,6 +2,8 @@
 
 Use `std iter` when you only need a prefix, want to stop at the first match or have an unbounded source. A `for` loop requests one item at a time. A second loop over the same value starts at the same place and can repeat effects such as printing. For functions that work on complete lists, see [seq](seq.md).
 
+Use `iter.Mapper<T, U>` to name a stored `fn(T) -> U` and `iter.Reducer<A, T>` for a stored `fn(A, T) -> A`. For example, a scan that collects `int` values into a `text` summary takes `iter.Reducer<text, int>`. The first argument and the return value both have type `text`. The compiler checks these types even when the callback appears in a pipeline that never runs.
+
 ## Take the first few matches
 
 A transform stores a [function value](../language.md#function-values) and captures its inputs at creation. Here the loop stops at the third multiple of four. It never computes the rest of the squares. A second binding gives you the zero-based index and the value.

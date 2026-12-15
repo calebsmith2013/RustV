@@ -8,6 +8,30 @@ use std::collections::{HashMap, HashSet};
 pub(super) type Id = u64;
 pub(super) const UNKNOWN: Id = 0;
 
+// A view keeps its own type even when another view yields the same
+// items. The single internal argument is the element type, including
+// when a generic call produces the view.
+pub(super) const VIEWS: &[(&str, &str)] = &[
+    ("bytes.Chunks", "bytes"),
+    ("bytes.Windows", "bytes"),
+    ("bytes.Lines", "bytes"),
+    ("text.Lines", "text"),
+    ("text.TrimmedLines", "text"),
+    ("text.Split", "text"),
+    ("text.Words", "text"),
+    ("text.Codepoints", "int"),
+    ("text.Lowercase", "int"),
+    ("text.Uppercase", "int"),
+    ("unicode.Graphemes", "text"),
+];
+
+pub(super) fn view_index(name: &str) -> Option<usize> {
+    if !name.contains('.') {
+        return None;
+    }
+    VIEWS.iter().position(|&(view, _)| view == name)
+}
+
 pub(super) struct Term {
     pub name: String,
     pub args: Vec<Id>,
@@ -37,6 +61,8 @@ impl Projection {
                 "list" | "bytes" | "text" | "set" | "iter.Iter" | "map_key_view" | "map_value_view",
                 _,
             ) => index,
+            (Self::IterIndex(index), view, _) if view_index(view).is_some() => index,
+            (Self::IterValue(..), view, &[item]) if view_index(view).is_some() => item,
             (Self::IterValue(byte, _), "bytes", _) => byte,
             (Self::IterValue(_, ch), "text", _) => ch,
             (Self::IterValue(..), "list" | "set" | "iter.Iter", &[item]) => item,
@@ -150,6 +176,8 @@ enum Requirement {
     Number,
     Signed,
     Integer,
+    Range,
+    Iteration { paired: bool },
     Index,
     Slice,
     Tuple(usize),
@@ -172,6 +200,14 @@ impl Requirement {
             Self::Signed if !matches!(name, "i64" | "f32" | "f64") =>
                 Some("negation requires i64, f32 or f64"),
             Self::Integer if !integer => Some("bit operations require int or i64"),
+            Self::Range if !integer => Some("a range needs int or i64 endpoints"),
+            Self::Iteration { paired: false } if name == "map" => {
+                Some("a map loop needs both a key and a value binding")
+            }
+            Self::Iteration { .. } if !matches!(name,
+                "list" | "bytes" | "text" | "set" | "map" | "iter.Iter" |
+                "map_key_view" | "map_value_view"
+            ) && view_index(name).is_none() => Some("expected a collection or iterator after `in`"),
             Self::Index if !matches!(name, "list" | "bytes") => {
                 Some("an index needs a list or bytes")
             }
@@ -409,6 +445,12 @@ impl Graph {
         id
     }
 
+    pub fn range(&mut self, first: (usize, Id), last: (usize, Id)) {
+        let (pos, value) = if first.1 == UNKNOWN { last } else { first };
+        self.require(pos, value, Requirement::Range);
+        self.expect(last.0, first.1, last.1);
+    }
+
     // A map yields keys and values. Other paired forms yield a numeric
     // index and the same element as a single binding. Defer either lookup
     // for a generic source, just like indexing the result of a call.
@@ -416,6 +458,7 @@ impl Graph {
         if source == UNKNOWN {
             return (UNKNOWN, UNKNOWN);
         }
+        self.require(pos, source, Requirement::Iteration { paired });
         let integer = self.atom("int");
         let text = self.atom("text");
         let item = self.project(pos, source, Projection::IterValue(integer, text));
@@ -633,7 +676,7 @@ impl Graph {
         if term.name == "?" || id == UNKNOWN {
             return Some("_".into());
         }
-        if term.args.is_empty() {
+        if term.args.is_empty() || view_index(&term.name).is_some() {
             return Some(term.name.clone());
         }
         let args = term

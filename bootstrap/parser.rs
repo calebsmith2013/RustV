@@ -2435,7 +2435,10 @@ impl Parser {
                 return Err("integer range loop takes one binding".into());
             }
             let inclusive = self.take()? == "..=";
+            let at = self.words.pos;
             let end = self.expression(scope, 0)?;
+            let end_type = self.expression_type(scope, at);
+            self.declarations.typing.graph.range((start, source), (at, end_type));
             let range = if inclusive {
                 format!("std::ops::RangeInclusive::new(RvInteger::bits({collection}), {end})")
             } else {

@@ -3,7 +3,7 @@
 // A variable represents a type parameter at a single call. Keep distinct
 // names in a per-file table and use a small key when comparing terms.
 copy enum TypeKind {
-    Variable, Bytes, Text, List, Set, Map, Keys, Values, Iterator,
+    Variable, Bytes, Text, List, Set, Map, Keys, Values, Iterator(int),
     Tuple, Option, Result, Function, Named(int)
 }
 struct TypeTerm(TypeKind kind, list<int> args);
@@ -53,7 +53,7 @@ fn projected_type(TypeTerm source, Projection access) -> int {
             if source.kind == TypeKind::Map && list_len(source.args) == 2 { return source.args[0]; }
             match source.kind {
                 TypeKind::List | TypeKind::Bytes | TypeKind::Text | TypeKind::Set |
-                TypeKind::Keys | TypeKind::Values | TypeKind::Iterator { return index; }
+                TypeKind::Keys | TypeKind::Values | TypeKind::Iterator(_) { return index; }
                 _ {}
             }
         }
@@ -61,7 +61,7 @@ fn projected_type(TypeTerm source, Projection access) -> int {
             match source.kind {
                 TypeKind::Bytes { return byte_type; }
                 TypeKind::Text { return character; }
-                TypeKind::List | TypeKind::Set | TypeKind::Iterator {
+                TypeKind::List | TypeKind::Set | TypeKind::Iterator(_) {
                     if list_len(source.args) == 1 { return source.args[0]; }
                 }
                 TypeKind::Keys { if list_len(source.args) == 2 { return source.args[0]; } }

@@ -49,7 +49,7 @@ fn parse(types: &str) -> Header {
         let Ok(tokens) = super::super::lex(field, &mut Vec::new()) else {
             return Shape::Opaque;
         };
-        Shape::read(&tokens, &variables)
+        Shape::read(&tokens, &variables, None)
     });
     let output = fields.next().unwrap_or_default();
     Header {

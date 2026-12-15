@@ -353,6 +353,7 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
     })?;
     let methods = files.iter().any(|f| f.words.iter().any(|t| t == "impl" || t == "trait"));
     for (index, (file, namespace)) in files.iter_mut().zip(&namespaces).enumerate() {
+        declarations.typing.begin_file(&file.words);
         declarations.discover_calls(&mut file.words, namespace, methods, index, &file.starts);
     }
     declarations.constants = constants::fold(&mut files).map_err(|(index, token, message)| {
@@ -370,6 +371,7 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
             _ => unit,
         };
         declarations.namespace = std::mem::take(&mut namespaces[index]);
+        declarations.typing.begin_file(&file.words);
         let (code, pending, issues) = compile_file(input, source.as_ref(), file, libraries, unit, &mut declarations)?;
         items.push_str(&code);
         checks.push(pending);
@@ -1531,15 +1533,18 @@ mod scanner {
                 "map" => Kind::v_Map,
                 "map_key_view" => Kind::v_Keys,
                 "map_value_view" => Kind::v_Values,
-                "iter.Iter" => Kind::v_Iterator,
+                "iter.Iter" => Kind::v_Iterator(0),
                 "tuple" => Kind::v_Tuple,
                 "option" => Kind::v_Option,
                 "result" => Kind::v_Result,
                 "fn" => Kind::v_Function,
-                name => {
-                    let next = names.len() as u64;
-                    Kind::v_Named(*names.entry(name).or_insert(next))
-                }
+                name => match super::inference::view_index(name) {
+                    Some(view) => Kind::v_Iterator(view as u64 + 1),
+                    None => {
+                        let next = names.len() as u64;
+                        Kind::v_Named(*names.entry(name).or_insert(next))
+                    }
+                },
             },
             p_args: if ty.args.is_empty() { empty.clone() } else { RvList::new(ty.args.clone()) },
         }).collect());

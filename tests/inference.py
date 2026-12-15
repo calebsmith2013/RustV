@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from module_examples import STAGES, program
 
 
-def check(work, source, expected, extra=None):
+def check(work, source, expected, extra=None, *, sync=True):
     path = work / "input.rv"
     path.write_bytes(source.replace("\n", "\r\n").encode("utf-8"))
     sources = [path]
@@ -17,8 +17,9 @@ def check(work, source, expected, extra=None):
         other.write_text(extra, encoding="utf-8")
         sources.append(other)
     reports = []
+    operations = ("emit-module", "emit-sync", "check") if sync else ("emit-module", "check")
     for stage in STAGES:
-        for operation in ("emit-module", "emit-sync", "check"):
+        for operation in operations:
             target = work / "unchanged.rs"
             target.write_text("keep", encoding="utf-8")
             command = [stage, operation, *sources]
@@ -131,6 +132,61 @@ fn main() {}''',
          ("number;", "bool", "int"), ("value2;", "text", "int"), ("signed;", "int", "i64"),
          ("piece;", "bool", "text"), ("n }", "bool", "int"), ("word }", "int", "text"),
          ('(k2, "wrong")', "int", "text"), ("derived[0]", "text", "int")])
+    loops = check(work, '''use std iter as it;
+fn keep<T>(T value) -> T { value }
+fn unused() {
+    for bad in false..true {}
+    for bad in 1..=2i64 {}
+    for n in keep(5) {}
+    let keys = [for key in keep(map["a" => 1]) { key }];
+    let add: it.Reducer<int, text> = |acc, s| "oops";
+    let called: it.Mapper<bool, text> = |v| 42;
+    let filtered = it.filter(it.once(true), |flag| { let f: int = flag; "no" });
+    let wrong: list<bool> = it.collect(it.map(it.once("x"), |k| 10));
+    let scan = it.scan(it.once(1), "", |label, n| { let b: bool = n; let c: int = label; 22 });
+}
+fn main() {}''', [
+        ("2i64", "int", "i64"), ('"oops"', "int", "text"), ("42", "text", "int"),
+        ("flag;", "int", "bool"), ('"no"', "bool", "text"), ("it.collect", "bool", "int"),
+        ("n;", "bool", "int"), ("label;", "int", "text"), ("22", "text", "int"),
+    ])
+    assert loops.count("error[E0277]") == 3, loops
+    for location, title in [
+        ("4:16", "a range needs int or i64 endpoints, found `bool`"),
+        ("6:14", "expected a collection or iterator after `in`, found `int`"),
+        ("7:28", "a map loop needs both a key and a value binding"),
+    ]:
+        assert f"input.rv:{location}: error[E0277]: {title}" in loops, loops
+
+    check(work, '''use std text as t;
+use std bytes as b;
+type Lines = t.Lines;
+fn keep<T>(T value) -> T { value }
+fn inspect(Lines lines, b.Chunks blocks) {
+    for line in lines { let a: bool = line; }
+    for i, part in keep(blocks) { let b1: bool = i; let b2: text = part; }
+    let items = [for n in keep(t.iter_uppercase("x")) { n }];
+    let wrong: list<text> = items;
+    for word in t.iter_words("tea") { let c: int = word; }
+    let distinct = [t.iter_words("yes"), t.iter_lines("")];
+    for window in b.windows(b"abc", 2) { let d: int = window; }
+    for row in b.iter_first_lines(b"x", 1) { let e: text = row; }
+    for result in other() { let f: int = result; }
+}
+fn main() {}''', [
+        ("line;", "bool", "text"), ("i;", "bool", "int"), ("part;", "text", "bytes"),
+        ("items;", "text", "int"), ("word;", "int", "text"),
+        ('t.iter_lines("")', "text.Words", "text.Lines"), ("window;", "int", "bytes"),
+        ("row;", "text", "bytes"), ("result;", "int", "bytes"),
+    ], extra='use std bytes as t; fn other() -> t.Lines { t.iter_first_lines(b"", 1) }')
+    check(work, '''use std unicode as u;
+fn keep<T>(T value) -> T { value }
+fn main() {
+    for offset, unit_text in keep(u.iter_graphemes("é")) {
+        let wrong: text = offset;
+        let also_wrong: int = unit_text;
+    }
+}''', [("offset;", "text", "int"), ("unit_text;", "int", "text")], sync=False)
     exits = check(work, '''fn takes_option(option<int> n) -> result<int> { ok(n?) }
 fn takes_result() -> option<int> { some(parse_int("10")?) }
 fn missing() { let a = some(42)?; }
