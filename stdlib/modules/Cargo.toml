@@ -71,6 +71,7 @@ rustls = { version = "=0.23.49", default-features = false, features = ["std", "p
 webpki-roots = "=1.0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
+serde_path_to_error = "=0.1.20"
 toml = "1.1"
 toml_edit = "=0.25.13"
 csv = "1"

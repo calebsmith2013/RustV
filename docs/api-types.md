@@ -346,6 +346,10 @@ A named piece of a syntax tree. The index identifies this node in preorder and `
 
 `int index` · `int after` · `int start_line` · `int end_line` · `text kind` · `option<text> field`
 
+### `json.Stream`
+
+An immutable [cursor over JSON records](api/json.md). Read one value with `json.next` or `json.next_record` and keep the returned cursor to advance. A cursor created with `json.buffer` accepts chunks until you call `json.finish`. Positions count bytes from zero and clones share the input.
+
 ### `json.Value`
 
 A dynamic JSON value. Start with `json.parse` or convert a typed record using `json.value`. A present JSON null can be distinguished from a missing member by combining `json.get` with `json.is_null`.

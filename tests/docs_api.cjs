@@ -26,6 +26,10 @@ const renamed = [
     "}",
 ].join("\n");
 assert.deepEqual(usedCalls(renamed, calls), ["list", "archive.file"]);
+const typed = "use std json as data; fn main() { let rows = data.decode::<list<(text, option<int>)>>(raw); }";
+assert.deepEqual(usedCalls(typed, calls), ["json.decode"]);
+assert.deepEqual(usedCalls("fn main() { json.decode::<int>; }", calls), []);
+assert.deepEqual(usedCalls("fn main() { json.decode::<fn(int) -> list<int>>(raw); }", calls), ["json.decode"]);
 assert.deepEqual(usedCalls("use lantern as art; fn main() { let next = art.Tile::{value: x, ..old}; }", calls), ["lantern.Tile"]);
 assert.deepEqual(usedCalls("use std grid as g; fn main() { let g.Cell::{x, ..} = at; }", calls), ["grid.Cell"]);
 const callbacks = [

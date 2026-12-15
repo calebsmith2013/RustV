@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+use std bytes;
+use std encoding;
+use std text;
+
+json struct Line(text sku, int quantity);
+json struct Order(list<Line> items);
+
+fn check_paths() -> result<unit> {
+    let raw = "{\"items\":[{\"sku\":\"tea\",\"quantity\":2},{\"sku\":\"milk\",\"quantity\":\"oops\"}]}";
+    let err(message) = json.decode::<Order>(raw) else { return err("bad order accepted"); };
+    print(message);
+    let value = json.parse(raw)?;
+    let err(wrong) = json.from_value::<Order>(value) else { return err("bad value"); };
+    if !text.starts_with(wrong, "$.items[1].quantity: expected int") { return err(wrong); }
+    let err(missing) = json.decode::<Order>("{\"items\":[{\"sku\":\"tea\"}]}") else {
+        return err("missing field");
+    };
+    if !text.starts_with(missing, "$.items[0].quantity: missing field") { return err(missing); }
+    let pointer = json.pointer_text(["items", "1", "quantity"]);
+    let fixed = json.replace_at(value, pointer, json.value(3)?)?;
+    let item = json.decode_at::<Line>(fixed, "/items/1")?;
+    if item.quantity != 3 || item.sku != "milk" { return err("replace"); }
+    let err(bad) = json.decode_at::<Line>(value, "/items/1") else { return err("original changed"); };
+    if !text.starts_with(bad, "$.items[1].quantity: expected int") { return err(bad); }
+    let fewer = json.remove_at(fixed, "/items/0")?;
+    if json.decode_at::<text>(fewer, "/items/0/sku")? != "milk" { return err("remove"); }
+    let key = json.pointer_text(["a/b~", "0", ""]);
+    if key != "/a~1b~0/0/" || json.pointer_parts(key)? != ["a/b~", "0", ""] { return err("escape"); }
+    let encoded = json.parse("{\"a/b~\":[{\"\":false}]}")?;
+    let err(found) = json.decode_at::<int>(encoded, key) else { return err("bad key"); };
+    if !text.starts_with(found, "$[\"a/b~\"][0][\"\"]: expected int") { return err(found); }
+    if !is_err(json.pointer_parts("/oops~2")) || !is_err(json.pointer_parts("key")) ||
+        !is_err(json.remove_at(value, "")) || !is_err(json.replace_at(value, "/items/02", value)) ||
+        !is_err(json.decode::<int>("1 2")) { return err("invalid pointer or trailing input"); }
+    ok(())
+}
+
+fn read_row(json.Stream cursor) -> result<unit> {
+    let some((line, rest)) = json.next_record::<Line>(cursor)? else { return err("record missing"); };
+    if line.sku != "茶🍵" || line.quantity != 2 || json.buffered(rest) != 0 ||
+        is_some(json.next(rest)?) { return err("stream content"); }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    check_paths()?;
+    let raw = "{\"sku\":\"茶🍵\",\"quantity\":2}";
+    let data = encoding.bytes(raw);
+    let row = json.decode_bytes::<Line>(data)?;
+    let rows = json.encode_lines([row, row])?;
+    let parsed = json.decode_lines::<Line>("\r\n" + rows)?;
+    if list_len(parsed) != 2 || parsed[1].sku != "茶🍵" { return err("JSON lines"); }
+    let err(line) = json.decode_lines::<Line>(rows + "{}") else { return err("short record"); };
+    if !text.starts_with(line, "JSON line 3: $.sku: missing field") { return err(line); }
+    read_row(json.stream(raw))?;
+    read_row(json.stream_bytes(data))?;
+    for i in 0..bytes.len(data) {
+        let some(first) = bytes.get_range(data, 0, some(i), false) else { return err("left"); };
+        let some(last) = bytes.get_range(data, i, none(), false) else { return err("right"); };
+        let waiting = json.feed(json.buffer(), first)?;
+        if is_some(json.next(waiting)?) { return err(f"partial record at {i}"); }
+        read_row(json.feed(waiting, last)?)?;
+    }
+    let number = json.feed(json.buffer(), b"12")?;
+    if is_some(json.next(number)?) { return err("split number"); }
+    let some((n, more)) = json.next_record::<int>(json.feed(number, b"3 4")?)? else { return err("first"); };
+    let done = json.finish(more);
+    let some((m, tail)) = json.next_record::<int>(done)? else { return err("last"); };
+    if n != 123 || m != 4 || json.offset(more) != 3 || json.offset(tail) != 5 ||
+       !is_err(json.feed(done, b"5")) { return err("number boundary"); }
+    let partial = json.feed(json.buffer(), b"[1")?;
+    if is_some(json.next(partial)?) || !is_err(json.next(json.finish(partial))) ||
+       !is_err(json.next(json.stream("{bad}"))) { return err("truncated stream"); }
+    print(f"{row.sku} {n} {m}");
+    ok(())
+}

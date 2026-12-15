@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #[cfg(feature = "full")]
 pub use super::json_snapshot::{rv_read_zstd, rv_store_zstd};
+include!("json_typed.rs");
+include!("json_stream.rs");
+
 pub async fn rv_decode<T: serde::de::DeserializeOwned>(text: String) -> Result<T, String> {
-    serde_json::from_str(&text).map_err(|e| e.to_string())
+    decode_json(text.as_bytes(), "$")
 }
 pub async fn rv_from_value<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
-    serde_json::from_value(value).map_err(|e| e.to_string())
+    serde_path_to_error::deserialize(value).map_err(|e| typed_error("$", e))
 }
 pub async fn rv_encode_record<T: serde::Serialize>(value: T) -> Result<String, String> {
     serde_json::to_string(&value).map_err(|e| e.to_string())

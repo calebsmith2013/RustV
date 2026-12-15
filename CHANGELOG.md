@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Typed JSON and streaming](docs/api/json.md) report nested error paths and RustV types. Decode selected fields, update values by JSON Pointer, read JSON Lines or feed a stream of UTF-8 chunks. These calls work natively and in compiled WebAssembly.
+
 - [Type checks before code generation](docs/language.md#read-a-compiler-error) catch mismatches in function returns, defaults, arguments, local annotations, conditions and lists, including unused code. The CLI, editor, `emit-module` and `emit-sync` share these checks.
 
 - [Nested match checks](docs/language.md#missing-combinations) point to a specific uncovered pattern in tuples, records and variants before native code generation. RustV can now prove more matches over list lengths and captured fields complete.
@@ -18,6 +20,8 @@
 - RustV now indexes declaration headers before reading function bodies. The bootstrap report compares ten compiler components across all three stages. SDK builders discover the same compiler sources automatically.
 
 ### Fixed
+
+- The manual links generic calls such as `json.decode_at::<int>(doc, key)` to their API entries, including calls with nested type arguments.
 
 - A tuple or grouped expression can follow a standalone `if`, `match` or `loop` again. This keeps list comprehensions such as `collections.changes` working with first-class functions.
 

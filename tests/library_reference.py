@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Run selected native reference examples verbatim and compare their outputs."""
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run_reference(driver, work, module, examples):
+    guide = (ROOT / f"docs/api/{module}.md").read_text(encoding="utf-8")
+    sections = re.split(r"^## (.+)$", guide, flags=re.MULTILINE)
+    topics = dict(zip(sections[1::2], sections[2::2], strict=True))
+    for title, expected in examples.items():
+        programs = re.findall(r"^```rustv\n(.*?)^```$", topics[title], re.MULTILINE | re.DOTALL)
+        assert len(programs) == 1, (module, title)
+        path = work / "reference.rv"
+        path.write_text(programs[0], encoding="utf-8")
+        result = subprocess.run([driver, "run", path], text=True, encoding="utf-8",
+                                timeout=120, capture_output=True)
+        assert result.returncode == 0 and result.stdout == expected, (module, title, result)

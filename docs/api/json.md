@@ -159,7 +159,7 @@ Serialize a record directly as indented JSON, preserving field order. For sorted
 
 ## Decode a known shape
 
-Annotate the receiving binding to specify the target type. Parse directly when starting with text. When the data is already a JSON value, decode from it directly. A missing optional field becomes `none()`. Required fields must be present. In the playground, a bad field reports the path through the record or list.
+Annotate the receiving binding to specify the target type. Parse directly when starting with text. When the data is already a JSON value, decode from it directly. A missing optional field becomes `none()`. Required fields must be present. A bad field reports the path through the record or list. For example, `$.items[1].quantity: expected int` points to the second item. Decoding text or bytes also gives a line and column when available.
 
 ```rustv playground
 use std json;
@@ -188,6 +188,167 @@ Deserialize JSON text into the type inferred from the surrounding RustV code or 
 ### `json.from_value`
 
 Deserialize an existing JSON value into the expected typed record or collection. Use `json.from_value::<Config>(value)` to set the type on the call. A shape mismatch yields an error. No text serialization round trip is required.
+
+## Read and change a nested value
+
+Use a JSON Pointer when a key can contain punctuation. The empty pointer names the whole document. A leading slash selects a child. For example, `/items/0` selects the first element of `items`. Replacing or removing a value returns a new document.
+
+```rustv
+use std json;
+
+fn main() -> result<unit> {
+    let document = json.parse("{\"stock/box\":[4,9]}")?;
+    let key = json.pointer_text(["stock/box", "0"]);
+    let parts = json.pointer_parts(key)?;
+    let original = json.decode_at::<int>(document, key)?;
+    let changed = json.replace_at(document, key, json.value(original + 1)?)?;
+    let shorter = json.remove_at(changed, "/stock~1box/1")?;
+    print(f"{parts[0]} {json.encode(shorter)}");
+    ok(())
+}
+```
+
+This prints `stock/box {"stock/box":[5]}`. The original still contains both numbers.
+
+### `json.pointer_text`
+
+Join a list of unescaped keys and decimal array indexes into a JSON Pointer. Within a key, `~` becomes `~0` and `/` becomes `~1`. An empty list produces the empty pointer.
+
+### `json.pointer_parts`
+
+Split a pointer into unescaped parts. Reject missing initial slashes and invalid escape sequences. A lone slash selects an empty key.
+
+### `json.decode_at`
+
+Decode the selected subtree as a RustV type. Use `json.decode_at::<Line>(doc, "/items/0")` for a single record. Errors keep the full path from the root. Array indexes use decimal digits without a sign or leading zeros.
+
+### `json.replace_at`
+
+Replace an existing item, including the root. A missing target returns an error. Use `json.with_field` to add a key to an object.
+
+### `json.remove_at`
+
+Remove an existing field or array element. Later array items move down one index. Removing the root or an absent item returns an error.
+
+## Read records one at a time
+
+Use `json.stream` for a complete string or `json.stream_bytes` for complete UTF-8 bytes. Each read yields an item and a cursor for the next read. Keep a cursor to retry a record with another type. Use `json.decode_bytes` when exactly one value should be present.
+
+```rustv
+use std json;
+
+json struct Reading(int count);
+
+fn main() -> result<unit> {
+    let data = b"{\"count\":4}";
+    let reading = json.decode_bytes::<Reading>(data)?;
+    let stream = json.stream_bytes(data);
+    let some((first, rest)) = json.next_record::<Reading>(stream)? else {
+        return err("missing reading");
+    };
+    let mut cursor = json.stream("3\n5\n");
+    let mut total = 0;
+    while let some((item, after)) = json.next(cursor)? {
+        total += json.from_value::<int>(item)?;
+        cursor = after;
+    }
+    print(f"{reading.count} {first.count} {json.offset(rest)} {total}");
+    ok(())
+}
+```
+
+The output is `4 4 11 8`. The byte offset ends just after the first object. The cursor shares the original input and decodes one value per read.
+
+### `json.decode_bytes`
+
+Read exactly one JSON document from bytes. A malformed document, additional non-whitespace input or a type mismatch returns an error.
+
+### `json.stream`
+
+Start a finished stream of successive JSON values from text. Separate adjacent numbers with whitespace. The input may include blank lines.
+
+### `json.stream_bytes`
+
+Start a finished stream from bytes. Parsing and type checks happen when you read each value.
+
+### `json.next`
+
+Read one `json.Value` and return it with the next cursor. The result is `ok(none())` when the stream is exhausted or more input is needed. A malformed value returns an error with the record number and its starting byte.
+
+### `json.next_record`
+
+Read one typed record using the same cursor rules. For example, `json.next_record::<Reading>(cursor)` returns a result containing an optional pair of a `Reading` and the next `json.Stream`.
+
+### `json.offset`
+
+Return the number of bytes consumed through the last successfully read value, starting at zero. Leading whitespace counts when the next record is read.
+
+## Feed a stream in chunks
+
+Pass incoming bytes to `json.feed` and keep the returned stream. Drain complete records after each chunk. Call `json.finish` at the end of the input, then read until `none()`. This lets the parser distinguish a partial record from a truncated document.
+
+```rustv
+use std json;
+
+fn main() -> result<unit> {
+    let first = json.feed(json.buffer(), b"12")?;
+    let second = json.feed(first, b"3 4")?;
+    let some((n, rest)) = json.next_record::<int>(second)? else {
+        return err("missing first value");
+    };
+    let some((m, end)) = json.next_record::<int>(json.finish(rest))? else {
+        return err("missing last value");
+    };
+    print(f"{n} {m} {json.buffered(end)}");
+    ok(())
+}
+```
+
+This prints `123 4 0`. A trailing number waits for a delimiter or end of input. A chunk boundary may also fall inside a UTF-8 character.
+
+### `json.buffer`
+
+Create an empty stream that accepts chunks.
+
+### `json.feed`
+
+Append bytes to a stream that is still open. The returned stream retains only unread data and the new bytes. Reject feeds after finishing. Limit the unread bytes when reading untrusted input.
+
+### `json.buffered`
+
+Count bytes still held for reading, including any trailing whitespace.
+
+### `json.finish`
+
+Mark the input complete. A subsequent read reports unfinished JSON as an error. Finishing an already complete stream leaves it unchanged.
+
+## Exchange JSON Lines
+
+Each nonblank line contains one complete JSON value. This format works for record exports and line-oriented logs.
+
+```rustv
+use std json;
+
+json struct Entry(text name, int count);
+
+fn main() -> result<unit> {
+    let rows = [Entry("tea", 2), Entry("milk", 3)];
+    let lines = json.encode_lines(rows)?;
+    let records = json.decode_lines::<Entry>(lines)?;
+    print(records[1].name);
+    ok(())
+}
+```
+
+The second record prints `milk`.
+
+### `json.encode_lines`
+
+Write each list item as compact JSON followed by a newline. An empty list produces an empty string.
+
+### `json.decode_lines`
+
+Read a typed list from newline-separated JSON. Blank lines are skipped. An error includes the physical line number and the field path within that line.
 
 ## Check a measurement
 

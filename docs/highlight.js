@@ -75,6 +75,21 @@ function callResolver(source, entries, declarations = sourceDeclarations(source)
         if (alias) aliases.set(alias, prefix);
     }
     const qualified = (prefix, name) => (aliases.get(prefix) || prefix) + "." + name;
+    // Link calls with explicit type arguments, including nested containers
+    // and function types. The > in a return arrow closes no type list.
+    function typedCall(end) {
+        const opening = /^\s*::\s*</.exec(source.slice(end));
+        if (!opening) return false;
+        let depth = 1;
+        for (let i = end + opening[0].length; i < source.length; i++) {
+            const c = source[i];
+            if (c === "<") depth++;
+            else if (c === ">" && source[i - 1] !== "-" && --depth === 0) {
+                return /^\s*(?:\(|::\s*\{)/.test(source.slice(i + 1));
+            } else if (";{}[]\"".includes(c)) break;
+        }
+        return false;
+    }
     // In seq.map(values, text.lower) the callback has no parentheses of
     // its own. Count arguments in its enclosing call, skipping nested lists
     // and expressions. Check the signature so ordinary values stay plain.
@@ -106,7 +121,7 @@ function callResolver(source, entries, declarations = sourceDeclarations(source)
             start = previous.index;
         } else if (source[token.index - 1] === "." || local.has(word)) return;
         // Named record construction, updates and patterns use Type::{...}.
-        if (/^\s*(?:\(|::\s*\{)/.test(source.slice(end)) || (/^(list|map|set)$/.test(word) &&
+        if (/^\s*(?:\(|::\s*\{)/.test(source.slice(end)) || typedCall(end) || (/^(list|map|set)$/.test(word) &&
             /^\s*<[^();\n]+>\s*\(/.test(source.slice(end)))) return name;
         if (entries?.get?.(name) && callback(start, end)) return name;
     };
@@ -228,7 +243,7 @@ function highlight(source, selected, links) {
         else if (text.startsWith("//")) css = "comment";
         else if (text.startsWith('"')) css = "string";
         else if (/^\d/.test(text) || /^(true|false)$/.test(text)) css = "number";
-        else if (/^(fn|return|let|const|mut|if|else|match|copy|eq|struct|type|module|use|local|as|std|for|in|break|continue|spawn|while|loop|try|enum|pub|async|await)$/.test(text)) css = "keyword";
+        else if (/^(fn|return|let|const|mut|if|else|match|copy|eq|struct|type|impl|trait|self|Self|module|use|local|as|std|for|in|break|continue|spawn|while|loop|try|enum|pub|async|await)$/.test(text)) css = "keyword";
         else if (/^(int|i64|f32|f64|path|bytes|unit|bool|list|set|map|map_key_view|map_value_view|text|option|result|image)$/.test(text) || /^[A-Z]/.test(text)) css = "type";
         else if (source[end] === "(") css = "method";
         const name = resolve && resolve(token, previous);

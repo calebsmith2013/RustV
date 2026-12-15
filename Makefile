@@ -458,6 +458,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/standard.py
 	python3 tests/queue_values.py
 	python3 tests/outcomes.py
+	python3 tests/json_stream.py
 	python3 tests/frequency.py
 	python3 tests/raster_filters.py
 	python3 tests/storage.py

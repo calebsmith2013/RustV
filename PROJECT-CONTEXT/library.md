@@ -6,6 +6,12 @@
 - Add user-facing calls to `docs/api/<module>.md`. Each second-level heading has a paragraph and a complete RustV example, followed by a third-level heading per call. Mark browser examples `rustv playground` and include deterministic output where possible. Check `docs/standard.md`, `docs/api.md`, `tools/docs_guides.py` and `tools/docs_api.py` when adding a module.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/docs_api.cjs` and `python3 tests/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Typed JSON and streaming
+
+`stdlib/modules/json.rs` includes `json_typed.rs` and `json_stream.rs` for both native and compiled WebAssembly. Keep the exact `serde_path_to_error` version in `stdlib/modules/Cargo.toml` and `web/Cargo.toml`, both locks and the source mirror. Always check for trailing text on single-value reads. Open streams must wait when a chunk ends in a number. Cursors share input and retain their own byte offsets.
+
+Run `python3 tests/json_stream.py` after `make compiler build/rustv2`. `tests/lantern_component.py` runs the same program with the installed WebAssembly runtime. `tests/library_reference.py` runs examples extracted by heading from the native reference. `docs/highlight.js` resolves the example links, including `::<...>` calls.
+
 ## Option and result aggregation
 
 Keep the call arities and callback slots in `bootstrap/operations.rs` aligned with `stdlib/modules/option.rs`, `stdlib/modules/result.rs` and `playground/standard.js`. The synchronous host rewrites the same Rust sources. `result.zip` and `result.zip_with` choose the leftmost error even with typed errors. `collect` stops at the first missing item or error, while `partition` preserves order on both sides. Empty outputs still carry element types for browser equality checks. Run `python3 tests/outcomes.py` and `node tests/generic_bounds.cjs`.

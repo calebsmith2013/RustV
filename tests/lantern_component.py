@@ -89,6 +89,10 @@ require("assert").strictEqual(result.frame, undefined);
 process.stdout.write(result.stdout);'''
     assert subprocess.check_output(["node", "-e", run, ROOT / "web/worker.js"],
                                    input=report.read_bytes(), timeout=60) == b"milk 00->04, tea 02->05\n"
+    call("web", "--console", ROOT / "tests/json_stream.rv", "-o", report, env=env)
+    expected = "$.items[1].quantity: expected int, found text at line 1 column 68\n茶🍵 123 4\n"
+    assert subprocess.check_output(["node", "-e", run, ROOT / "web/worker.js"],
+                                   input=report.read_bytes(), timeout=60) == expected.encode("utf-8")
     call("new", "--lantern", "--template", "pearlight", "--with-demo", "lantern game")
     project = work / "lantern game"
     call("preview", "--replay", project / "demo.json", project, "-o", "replay.png")

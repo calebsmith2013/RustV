@@ -19,6 +19,7 @@ image = { version = "=0.25.2", default-features = false, features = ["png", "qoi
 pastel = "=0.12.0"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
+serde_path_to_error = "=0.1.20"
 
 [profile.release]
 codegen-units = 4
