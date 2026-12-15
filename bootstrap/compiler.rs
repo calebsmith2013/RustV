@@ -1734,7 +1734,12 @@ mod scanner {
     }
 
     pub fn precedence(op: &str) -> u8 {
-        rv_precedence(op.into()) as u8
+        // These frequent expression boundaries cannot introduce a binary
+        // operator. Avoid allocating a RustV text argument for each one.
+        match op {
+            ")" | "]" | "}" | "{" | ";" | "," => 0,
+            _ => rv_precedence(op.into()) as u8,
+        }
     }
 
     pub fn binary_expression(values: Vec<String>, ops: Vec<String>) -> (String, Vec<(u64, u64)>) {

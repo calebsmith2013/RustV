@@ -411,7 +411,9 @@ The tool warms each driver, rotates the order, and checks that the current
 stages produce identical Rust. It checks the previous version separately.
 `build/bench-frontend.json` includes input hashes, generated size, clone and
 pin counts, and median elapsed time for each workload. On systems with
-child process accounting it includes CPU time as well. Positive reductions
+child process accounting it includes CPU time as well. To compare short
+runs with an older compiler, run both drivers with the current tool.
+Earlier versions could include an extra polling delay on Unix. Positive reductions
 mean the new driver took less time. Totals add the three medians. They
 exclude the Rust backend and linker.
 

@@ -35,6 +35,7 @@
 
 ### Changed
 
+- The compiler avoids duplicate token copies when reading types and skips redundant precedence checks at expression boundaries.
 - SDK verification checks offline upgrades from 0.0.4, Windows ZIP permissions and matching outputs for native and compiled WebAssembly programs.
 - [Incremental builds](docs/toolchain.md#reuse-work-between-edits) accept `rustv build --incremental-dir DIR`. Multi-file projects keep module names stable through source-list edits. Portable SDKs can now reuse backend objects across staged links, including programs built together.
 - Portable SDK and Lantern component archives use stronger compression, sorted entries and fixed timestamps. Packaging the same files again with the same tools produces the same checksum.
@@ -45,6 +46,7 @@
 
 ### Fixed
 
+- Translation benchmarks wait directly for compiler exit. Short runs on Unix no longer include up to 50 milliseconds of polling delay.
 - Windows updates initialize PowerShell's own module path. The installer verifies SDK downloads with SHA-256 even when `Get-FileHash` is unavailable.
 - `rustv --modules` lists `iter` after `io` so tools can continue to rely on alphabetical output.
 - Passing a named callback with accidental parentheses reports how to pass it by name. A call that returns a function can still supply a callback, including through a module alias or an indexed collection.

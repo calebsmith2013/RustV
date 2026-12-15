@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Measure translation without native code generation, linking or package downloads."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 import hashlib
 import json
 from pathlib import Path
@@ -55,7 +56,20 @@ def generated_metrics(data):
                 clones=data.count(b"Clone::clone("), pins=data.count(b"Box::pin("))
 
 
-def measure(name, sources, drivers, repetitions, work, reference=None):
+def translate(command, waiter, timeout=120):
+    # On POSIX a timed subprocess wait can poll at 50 ms intervals. Block
+    # on process exit in a reusable worker and time out the future instead.
+    with subprocess.Popen(command) as child:
+        try:
+            code = waiter.submit(child.wait).result(timeout=timeout)
+        except TimeoutError:
+            child.kill()
+            raise subprocess.TimeoutExpired(command, timeout) from None
+        if code:
+            raise subprocess.CalledProcessError(code, command)
+
+
+def measure(name, sources, drivers, repetitions, work, waiter, reference=None):
     # Alternate the order and warm each output independently. A past release
     # may generate different Rust, but must agree with itself on every run.
     entries = [(d.name, d) for d in drivers]
@@ -70,7 +84,7 @@ def measure(name, sources, drivers, repetitions, work, reference=None):
             output = work / (label + ".rs")
             before = child_cpu()
             started = time.monotonic_ns()
-            subprocess.run([driver, "emit-module", *sources, "-o", output], check=True, timeout=120)
+            translate([driver, "emit-module", *sources, "-o", output], waiter)
             elapsed = time.monotonic_ns() - started
             used = child_cpu() - before
             generated = output.read_bytes()
@@ -127,9 +141,9 @@ def main():
         cli.error("choose distinct driver names other than 'reference'")
     reference = args.reference.resolve() if args.reference else None
     BUILD.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp, ThreadPoolExecutor(max_workers=1) as waiter:
         work = Path(tmp)
-        results = [measure(name, sources, drivers, args.repetitions, work, reference)
+        results = [measure(name, sources, drivers, args.repetitions, work, waiter, reference)
                    for name, sources in workloads(work, args.compiler_sources)]
     report = dict(version=(ROOT / "VERSION").read_text().strip(), repetitions=args.repetitions,
                   runs=results, totals=totals(results))

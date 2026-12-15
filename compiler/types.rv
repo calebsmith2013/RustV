@@ -3,7 +3,8 @@
 struct ParsedType(text code, int next, text error);
 
 fn type_token(list<text> tokens, int pos) -> text {
-    return if let some(token) = list_get(tokens, pos) { token } else { "" };
+    // Index after checking the bound so each token is copied only once.
+    return if pos < list_len(tokens) { tokens[pos] } else { "" };
 }
 
 fn type_name_at(list<text> tokens, int pos) -> ParsedType {
@@ -62,7 +63,8 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         let next = if type_token(tokens, start) == "" { start } else { start + 1 };
         return ParsedType("", next, "type nesting exceeds 96 levels");
     }
-    if type_token(tokens, start) == "fn" {
+    let word = type_token(tokens, start);
+    if word == "fn" {
         let mut cursor = start + 1;
         if type_token(tokens, cursor) != "(" { return expected_type_token(tokens, cursor, "("); }
         cursor += 1;
@@ -86,11 +88,11 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         return ParsedType(text_join(["std::sync::Arc<dyn Fn(", text_join(args, ","), ") -> ", result,
             " + Send + Sync>"], ""), output.next, "");
     }
-    if type_token(tokens, start) == "_" {
+    if word == "_" {
         if infer { return ParsedType("_", start + 1, ""); }
         return ParsedType("", start + 1, "a declaration needs a concrete type or a type parameter instead of _");
     }
-    if type_token(tokens, start) == "(" {
+    if word == "(" {
         let mut cursor = start + 1;
         let mut fields = list<text>();
         while type_token(tokens, cursor) != ")" {

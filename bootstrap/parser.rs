@@ -1934,6 +1934,9 @@ impl Parser {
                 break;
             }
         }
+        // A prefix operand stops before every binary operator. Its caller
+        // inspects the same token and decides whether to include it.
+        if minimum >= PREFIX { return Ok(lhs); }
         #[cfg(rv_scanner)]
         {
             let mut values = Vec::new();
