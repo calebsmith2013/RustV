@@ -52,6 +52,37 @@ pub(super) enum rv_Primary {
     v_Failure(String),
 }
 
+// Mirror compiler/transfers.rv. Only a single, unconditional argument may
+// consume the old binding before the assignment restores it.
+pub(super) fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<usize> {
+    let word = |i: usize| words.get(i).map_or("", String::as_str);
+    let identifier = |w: &str| w.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+    let name = word(first + 2);
+    let target = word(first);
+    if !identifier(name) { return None; }
+    let mut pos = first + 3;
+    let mut found = None;
+    if word(pos) == "." {
+        if !identifier(word(pos + 1)) { return None; }
+        if name == target { found = Some(first + 2); }
+        pos += 2;
+    } else if name == target { return None; }
+    if word(pos) != "(" { return None; }
+    pos += 1;
+    while word(pos) != ")" {
+        let arg = word(pos);
+        if !identifier(arg) && !arg.starts_with(|c: char| c.is_ascii_digit() || c == '"') { return None; }
+        if arg == target && found.replace(pos).is_some() { return None; }
+        pos += 1;
+        if word(pos) == ")" { break; }
+        if word(pos) != "," { return None; }
+        pos += 1;
+    }
+    pos += 1;
+    if word(pos) == "?" { pos += 1; }
+    found.filter(|_| word(pos) == ";")
+}
+
 fn assignment(words: &[String]) -> bool {
     let mut next = 1;
     loop {

@@ -587,6 +587,27 @@ current driver’s program took less time. The JSON includes both quartiles
 for each metric. A pair with a zero timer reading is excluded. Inspect the
 raw samples and repeat on an idle host before drawing wider conclusions.
 
+### Accumulating a list or text
+
+Run `make bench-updates` to compare direct `push`, a helper that takes and
+returns a list, a callback doing the same work, and a text builder.
+To measure the same source with an earlier RustV compiler, run
+
+```sh
+python3 tools/bench_native.py --updates --reference previous/build/rustv1 --count 24000 --seed 73
+```
+
+Each result is checked against the sum of the input sequence or the expected
+byte length. The default report is `build/bench-updates.json`. The workload
+includes program startup. Use modest counts when comparing against versions
+that copy the entire list on each call.
+
+With `rows = append(rows, item);`, RustV can transfer the old value to
+`append` when no other argument needs it. An earlier `let saved = rows;`
+still keeps its snapshot. Editing that shared list copies its contents once
+so `saved` stays intact. A call such as `rows = append(rows, list_len(rows));`
+keeps both reads because the second argument also uses `rows`.
+
 ### Local Linux measurements
 
 On the x86-64 Linux development host with rustc 1.99.0-nightly (8ab9fdff5), application build times included emitting Rust, compiling and linking the executable. Both columns use warm filesystem caches and an already-built compiler.

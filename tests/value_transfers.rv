@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct Log(list<int> rows);
+impl Log {
+    fn add(mut self, int n) -> Log {
+        push(self.rows, n);
+        self
+    }
+}
+
+fn append(mut list<int> items, int n) -> list<int> {
+    push(items, n);
+    items
+}
+
+fn last(int n, mut list<int> items) -> list<int> {
+    push(items, n);
+    return items;
+}
+
+fn repeat(mut list<int> items, list<int> other) -> list<int> {
+    for n in other { push(items, n); }
+    items
+}
+
+fn collect(fn(list<int>, int) -> list<int> add) -> list<int> {
+    let mut rows = list<int>();
+    for i in 1..4 { rows = add(rows, i); }
+    rows
+}
+
+fn twice(mut fn() -> unit visit) {
+    visit();
+    visit();
+}
+
+fn checked(mut list<int> items, bool fail) -> result<list<int>> {
+    push(items, 9);
+    if fail { return err("no"); }
+    ok(items)
+}
+
+fn maybe(list<int> items) -> option<list<int>> { none() }
+
+fn suffix(mut text label, text extra) -> text {
+    label += extra;
+    label
+}
+
+fn main() -> result<unit> {
+    let mut rows = [1, 2];
+    let saved = rows;
+    rows = append(rows, 3);
+    rows = last(4, rows);
+    if rows != [1, 2, 3, 4] || saved != [1, 2] { return err("copy on write"); }
+    rows = checked(rows, false)?;
+    let before_error = rows;
+    let refused = try result { rows = checked(rows, true)?; 1 };
+    let absent = try option { rows = maybe(rows)?; 2 };
+    if !is_err(refused) || is_some(absent) || rows != before_error { return err("exit"); }
+    rows = repeat(rows, rows);
+    rows = append(rows, list_len(rows));
+    if list_len(rows) != 11 || rows[10] != 10 { return err("second read"); }
+    let mut again = [7];
+    twice(|| { again = append(again, 8); });
+    if again != [7, 8, 8] || collect(append) != [1, 2, 3] { return err("captured"); }
+    let mut log = Log([3]);
+    let original = log;
+    log = log.add(6);
+    if log.rows != [3, 6] || original.rows != [3] { return err("method"); }
+    let mut line = "a";
+    let keep: fn() -> text = || line;
+    line = suffix(line, "b");
+    line = suffix(line, line);
+    if keep() != "a" || line != "abab" { return err("text"); }
+    print("transfers ok");
+    ok(())
+}

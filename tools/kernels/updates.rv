@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text;
+
+fn insert(mut list<int> rows, int value) -> list<int> {
+    push(rows, value);
+    rows
+}
+
+fn extend(mut text line, text suffix) -> text {
+    line += suffix;
+    line
+}
+
+fn through(int count, int seed, fn(list<int>, int) -> list<int> add) -> list<int> {
+    let mut rows = list<int>();
+    for i in 0..count {
+        let value = i + seed;
+        rows = add(rows, value);
+    }
+    rows
+}
+
+fn total(list<int> rows) -> int {
+    let mut sum = 0;
+    for value in rows { sum += value; }
+    sum
+}
+
+fn main() -> result<unit> {
+    let arguments = args();
+    let name = path_text(arguments[0])?;
+    let count = parse_int(path_text(arguments[1])?)?;
+    let seed = parse_int(path_text(arguments[2])?)?;
+    match name {
+        "push" {
+            let mut rows = list<int>();
+            for i in 0..count { push(rows, i + seed); }
+            print(int_text(total(rows)));
+        }
+        "list" {
+            let mut rows = list<int>();
+            for i in 0..count {
+                let value = i + seed;
+                rows = insert(rows, value);
+            }
+            print(int_text(total(rows)));
+        }
+        "callback" { print(int_text(total(through(count, seed, insert)))); }
+        "text" {
+            let mut line = "";
+            let suffix = int_text(seed);
+            for i in 0..count { line = extend(line, suffix); }
+            print(int_text(text.byte_len(line)));
+        }
+        _ { return err("unknown workload"); }
+    }
+    ok(())
+}

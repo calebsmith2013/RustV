@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from bench_native import paired_reduction
+from bench_native import oracle, paired_reduction
 
 
 def compare(current, reference):
@@ -12,6 +12,12 @@ def compare(current, reference):
                (("RustV", current), ("Reference", reference))}
     return paired_reduction(samples, "cpu_ms")
 
+
+for count in (1, 33, 487):
+    for seed in (1, 12, 707):
+        for case in ("list", "callback", "push"):
+            assert oracle(case, count, seed) == sum(range(seed, seed + count))
+        assert oracle("text", count, seed) == len(str(seed) * count)
 
 assert compare([5, 10, 15, 20, 25], [10, 10, 10, 10, 10]) == {
     "p25": -100, "median": -50, "p75": 0, "pairs": 5, "faster": 1}

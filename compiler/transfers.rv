@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// In x = append(x, item), the old x has exactly one use before it is
+// replaced. Only accept a complete call of simple arguments. A second read,
+// a nested expression or another operation after the call keeps the snapshot.
+// Zero means no transfer. Every candidate follows the assignment operator.
+fn rebind_argument(list<text> tokens, int first) -> int {
+    let target = type_token(tokens, first);
+    let mut pos = first + 2;
+    let name = type_token(tokens, pos);
+    if !identifier_token(name) { return 0; }
+    let mut found = 0;
+    if type_token(tokens, pos + 1) == "." {
+        if !identifier_token(type_token(tokens, pos + 2)) { return 0; }
+        if name == target { found = pos; }
+        pos += 2;
+    } else if name == target { return 0; }
+    if type_token(tokens, pos + 1) != "(" { return 0; }
+    pos += 2;
+    while type_token(tokens, pos) != ")" {
+        let word = type_token(tokens, pos);
+        let head = token_first_byte(word);
+        if !letter(head) && !digit(head) && head != 34 { return 0; }
+        if word == target {
+            if found != 0 { return 0; }
+            found = pos;
+        }
+        pos += 1;
+        if type_token(tokens, pos) == ")" { break; }
+        if type_token(tokens, pos) != "," { return 0; }
+        pos += 1;
+    }
+    pos += 1;
+    if type_token(tokens, pos) == "?" { pos += 1; }
+    if type_token(tokens, pos) != ";" { return 0; }
+    found
+}

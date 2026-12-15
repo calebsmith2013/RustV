@@ -20,6 +20,7 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[1]
 KERNEL = ROOT / "tools/kernels/native"
 CASES = ("arithmetic", "calls", "indexed", "records")
+UPDATES = ("push", "list", "callback", "text")
 
 
 def advance(value):
@@ -29,6 +30,10 @@ def advance(value):
 
 
 def oracle(name, count, seed):
+    if name == "text":
+        return count * len(str(seed))
+    if name in UPDATES:
+        return count * seed + count * (count - 1) // 2
     if name in {"arithmetic", "calls"}:
         for _ in range(count):
             seed = advance(seed)
@@ -89,6 +94,8 @@ def measure(options, work):
                  "-Cstrip=debuginfo", KERNEL.with_suffix(".rs")],
         "C": [os.environ.get("CC", "cc"), "-std=c11", "-O3", KERNEL.with_suffix(".c")],
     }
+    if options.updates:
+        compilers = {"RustV": [options.driver, "build", "-O", KERNEL.with_name("updates.rv")]}
     if options.reference:
         compilers["Reference"] = [options.reference, *compilers["RustV"][1:]]
     report = {
@@ -115,7 +122,7 @@ def measure(options, work):
     print(f"Median {metric}, {options.rounds} rounds of {options.count:,} iterations, including startup")
     heading = f"{'case':14}" + "".join(f"{label:>13}" for label in labels)
     print(heading + ("    paired reduction      faster" if options.reference else ""))
-    for case in CASES:
+    for case in UPDATES if options.updates else CASES:
         # Check all targets against Python independently, even when a timed run
         # would require hundreds of millions of Python operations.
         expected = oracle(case, 113, options.seed)
@@ -124,7 +131,7 @@ def measure(options, work):
             if short != expected:
                 raise ValueError(f"{case} {label} gave {short}, expected {expected}")
         samples = {label: [] for label in labels}
-        checksum = None
+        checksum = oracle(case, options.count, options.seed) if options.updates else None
         for turn in range(-1, options.rounds):
             offset = turn % len(labels)
             for label in labels[offset:] + labels[:offset]:
@@ -148,7 +155,7 @@ def measure(options, work):
                 line += "    below timer resolution"
         report["cases"][case] = row
         print(line, flush=True)
-    if report["cases"]["arithmetic"]["checksum"] != report["cases"]["calls"]["checksum"]:
+    if not options.updates and report["cases"]["arithmetic"]["checksum"] != report["cases"]["calls"]["checksum"]:
         raise ValueError("helper and inline computations differ")
     return report
 
@@ -158,10 +165,16 @@ def main():
     parser.add_argument("driver", type=Path, nargs="?", default=ROOT / "build/rustv1")
     parser.add_argument("--reference", type=Path, help="second RustV driver using its adjacent libraries")
     parser.add_argument("--rounds", type=int, default=9)
-    parser.add_argument("--count", type=int, default=5_000_000)
+    parser.add_argument("--updates", action="store_true",
+                        help="measure RustV list and text accumulation, including callback handoffs")
+    parser.add_argument("--count", type=int)
     parser.add_argument("--seed", type=int, default=314159)
-    parser.add_argument("--output", type=Path, default=ROOT / "build/bench-native.json")
+    parser.add_argument("--output", type=Path)
     options = parser.parse_args()
+    if options.count is None:
+        options.count = 16_000 if options.updates else 5_000_000
+    if options.output is None:
+        options.output = ROOT / ("build/bench-updates.json" if options.updates else "build/bench-native.json")
     if not (1 <= options.count <= 1_000_000_000 and 1 <= options.seed < 2**32 and options.rounds > 0):
         parser.error("use 1..10^9 iterations, a nonzero 32-bit seed and positive rounds")
     options.output.parent.mkdir(parents=True, exist_ok=True)

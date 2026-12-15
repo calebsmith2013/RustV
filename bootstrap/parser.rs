@@ -86,6 +86,8 @@ struct Scope {
     types: HashMap<String, super::inference::Id>,
     return_type: super::inference::Id,
     stored_body: bool,
+    in_callback: bool,
+    transfer: Option<usize>,
     output_hint: Option<std::rc::Rc<str>>,
     tail_type: super::inference::Id,
     receivers: HashMap<String, String>,
@@ -1272,6 +1274,7 @@ impl Parser {
         inner.try_target = None;
         inner.output_hint = None;
         inner.stored_body |= !matches!(mode, ClosureMode::Borrowed { .. });
+        inner.in_callback = true;
         if !writable {
             for binding in inner.bindings.values_mut() {
                 *binding = match *binding {
@@ -2202,7 +2205,8 @@ impl Parser {
                     self.declarations.typing.graph.remember(start, self.words.pos, ty);
                 }
                 let scalar = self.declarations.typing.graph.is_copy_scalar(ty);
-                if scalar || (self.at(".") && !self.external.is_empty() && !self.declarations.methods.enabled()) || self.simple_index()
+                if scalar || scope.transfer == Some(start)
+                    || (self.at(".") && !self.external.is_empty() && !self.declarations.methods.enabled()) || self.simple_index()
                     || scope.comparison_operand(&self.words.all[..start], self.words.as_slice())
                 {
                     place
@@ -2478,8 +2482,13 @@ impl Parser {
         self.block_with_prefix(scope, code, "", unit)
     }
 
-    fn block_with_prefix(&mut self, mut scope: Scope, code: &mut String, prefix: &str,
+    fn block_with_prefix(&mut self, scope: Scope, code: &mut String, prefix: &str,
                          tail_type: super::inference::Id) -> Result<()> {
+        self.write_block(scope, code, prefix, tail_type, false)
+    }
+
+    fn write_block(&mut self, mut scope: Scope, code: &mut String, prefix: &str,
+                   tail_type: super::inference::Id, function: bool) -> Result<()> {
         // An arm supplies the value of its branch. An explicit return
         // still targets the enclosing function or closure.
         scope.tail_type = tail_type;
@@ -2491,7 +2500,7 @@ impl Parser {
         } else {
             self.flow.push(FlowOp::v_Block);
             while !self.at("}") {
-                self.statement(&mut scope, code)?;
+                self.statement(&mut scope, code, function)?;
             }
             self.flow.block(self.words.pos, tail_type);
         }
@@ -2513,7 +2522,7 @@ impl Parser {
     fn body_with_prefix(&mut self, scope: Scope, result: Option<&str>, prefix: &str) -> Result<String> {
         let mut body = String::new();
         let output = scope.return_type;
-        self.block_with_prefix(scope, &mut body, prefix, output)?;
+        self.write_block(scope, &mut body, prefix, output, true)?;
         if std::mem::take(&mut self.spawned) {
             let ty = result.map_or_else(String::new, |ty| format!(": {ty}"));
             body = format!("{{ let mut tasks = Vec::new(); let result{ty} = async {body}.await; join_tasks(tasks).await; result }}\n");
@@ -2676,11 +2685,29 @@ impl Parser {
         }
     }
 
-    fn statement(&mut self, scope: &mut Scope, code: &mut String) -> Result<()> {
+    fn statement(&mut self, scope: &mut Scope, code: &mut String, function: bool) -> Result<()> {
         self.probe(code);
         let first = self.words.pos;
         let offset = code.len();
+        // A bare value at the end of a function can leave by value. A
+        // branch, loop body or borrowed closure may still need the original.
+        if function && !scope.in_callback {
+            let words = self.words.as_slice();
+            let explicit = words.first().is_some_and(|w| w == "return");
+            let start = usize::from(explicit);
+            let input = &words[start..];
+            let wrapped = matches!(input, [name, open, _, close, ..]
+                if matches!(name.as_str(), "some" | "ok" | "err") && open == "(" && close == ")");
+            let end = if wrapped { 4 } else { 1 };
+            let tail = input.get(end..).unwrap_or_default();
+            if !explicit && tail.first().is_some_and(|w| w == "}")
+                || explicit && matches!(tail, [semi, close, ..] if semi == ";" && close == "}")
+            {
+                scope.transfer = Some(first + start + if wrapped { 2 } else { 0 });
+            }
+        }
         self.statement_inner(scope, code)?;
+        scope.transfer = None;
         if let Some(trace) = &mut self.trace {
             trace.record(first..self.words.pos, &code[offset..]);
         }
@@ -2859,6 +2886,13 @@ impl Parser {
                 let position = self.words.pos;
                 let op = self.take()?;
                 let start = self.words.pos;
+                // A local try block can observe the old binding after a
+                // failed call. A callback can borrow it across invocations.
+                if op == "=" && position == first + 1 && !scope.in_callback && scope.try_target.is_none()
+                    && !self.declarations.typing.graph.is_copy_scalar(ty)
+                {
+                    scope.transfer = syntax::rebind_argument(self.words.all.clone(), first);
+                }
                 let value = self.expression(scope, 0)?;
                 if ty != 0 {
                     let right = self.expression_type(scope, start);

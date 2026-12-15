@@ -46,6 +46,8 @@
 
 ### Changed
 
+- Simple updates such as `rows = append(rows, item);` can reuse storage across helper calls, callbacks and methods. Returning a final local can also avoid a copy. Saved snapshots still see their original values. `make bench-updates` measures these patterns.
+
 - Standalone checks now report `E0282` when a value or generic call still needs type information after all uses are known. Annotate empty values such as `let rows: list<int> = [];` or specify an argument such as `none::<text>()`.
 
 - Calls through small, non-suspending scalar functions can run directly while callbacks and `spawn` retain the async interface. [Native benchmark comparisons](docs/toolchain.md#native-execution-speed) report the median change within rounds and how often the current compiler was faster.

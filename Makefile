@@ -207,9 +207,12 @@ sdk: compiler build/sdk-deps.list
 bench: compiler
 	python3 tools/bench.py
 
-.PHONY: bench-native
+.PHONY: bench-native bench-updates
 bench-native: compiler
 	python3 tools/bench_native.py
+
+bench-updates: compiler
+	python3 tools/bench_native.py --updates
 
 .PHONY: bench-frontend
 bench-frontend: build/rustv2
@@ -390,6 +393,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/direct_calls.py
 	python3 tests/native_measurements.py
 	python3 tests/borrowed_reads.py
+	python3 tests/value_transfers.py
 	python3 tests/buffer_reads.py
 	python3 tests/declarations.py
 	python3 tests/binary_expressions.py

@@ -1816,6 +1816,11 @@ mod scanner {
         word.as_bytes().first().map_or(256, |b| u64::from(*b))
     }
 
+    pub fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<usize> {
+        let pos = rv_rebind_argument(RvList(words), first as u64) as usize;
+        (pos != 0).then_some(pos)
+    }
+
     pub fn statement(words: Arc<Vec<String>>, pos: usize, in_loop: bool) -> (rv_Statement, usize) {
         let parsed = rv_parse_statement(RvList(words), pos as u64, in_loop);
         (parsed.p_form, parsed.p_next as usize)
