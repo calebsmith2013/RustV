@@ -1,6 +1,12 @@
 # RustV changelog
 
-## Unreleased — 0.0.5-dev
+## Unreleased — 0.0.6-dev
+
+### Changed
+
+- The source compiler and Cargo project tool identify this development series as 0.0.6-dev. Pre-1.0 language and library interfaces can change between versions.
+
+## 0.0.5-dev — development snapshot (unreleased)
 
 ### Added
 

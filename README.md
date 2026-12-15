@@ -4,7 +4,7 @@ RustV is an experimental async-first programming language with a first-party cor
 
 [RustV 0.0.4](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.4) is available for Linux, macOS and Windows on x86-64 and ARM64. [Install the SDK](#install-rustv-with-one-command), [try the playground](https://ktheindifferent.github.io/RustV/) or [read the changelog](CHANGELOG.md). RustV’s compiler and original SDK code are [GPL-3.0-only](LICENSE). Bundled third-party components retain their own licenses.
 
-[Build the `main` branch from source](#build-and-run) to try **0.0.5-dev**, including [methods](docs/language.md#methods-on-records-and-enums), [function values](docs/language.md#function-values), [lazy iterators](docs/api/iter.md) and [project API documentation](docs/toolchain.md#generate-a-project-api-reference). The one-line installers still use the stable 0.0.4 SDK.
+[Build the `main` branch from source](#build-and-run) to try **0.0.6-dev**, including [methods](docs/language.md#methods-on-records-and-enums), [function values](docs/language.md#function-values), [lazy iterators](docs/api/iter.md) and [project API documentation](docs/toolchain.md#generate-a-project-api-reference). The one-line installers still use the stable 0.0.4 SDK.
 
 ## New in 0.0.4
 

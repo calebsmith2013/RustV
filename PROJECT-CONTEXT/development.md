@@ -1,8 +1,14 @@
 # Development status
 
-RustV 0.0.5-dev is in development on public main. RustV 0.0.4 is the stable release. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
+RustV 0.0.6-dev is in development on public main. RustV 0.0.4 is the stable release. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
 
 Keep the source preview in [the README](../README.md) separate from the stable install commands. At release time, move the tested features into the release overview and update the installer links and pins together.
+
+## 0.0.6 development
+
+The [0.0.5 development snapshot](https://github.com/ktheindifferent/RustV/commit/511e65c) is part of main and has no release tag. Use it as a performance baseline. Backward compatibility becomes a goal at 1.0. Until then prioritize language semantics, the compiler architecture, library design and speed. Record intentional source changes in the changelog. Keep the three compiler stages in agreement and verify current programs on native and compiled WebAssembly. Leave playground changes, new games and tutorials on hold.
+
+Planned work includes RustV type checking without a host compiler, generic and trait checking, associated functions, default trait methods, user iterables, more compiler passes in RustV, incremental checks, streaming and collection APIs, diagnostics and editor tools, multi-package workspaces and a current reference. Verify with the six native SDK builds.
 
 ## 0.0.5 development
 
