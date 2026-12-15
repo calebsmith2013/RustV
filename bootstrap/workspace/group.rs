@@ -79,6 +79,25 @@ fn member(root: &Path, relative: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
+impl Project {
+    fn library_entry(&self) -> bool {
+        self.entry.file_name().is_some_and(|name| name == "lib.rv")
+    }
+
+    pub fn source_check(
+        &self,
+        library: bool,
+        report: Option<&super::super::source_diagnostics::Report>,
+    ) -> Result<()> {
+        let files: Vec<_> = self
+            .files
+            .iter()
+            .map(|p| p.as_os_str().to_owned())
+            .collect();
+        super::super::frontend::source_check(&files, library || self.library_entry(), None, report)
+    }
+}
+
 impl Group {
     pub fn requested(args: &[OsString]) -> bool {
         args.iter().any(|arg| arg == "--workspace")
@@ -179,19 +198,10 @@ impl Group {
             return Err("--incremental-dir applies to full checks. Omit it for --fast".into());
         }
         self.each("Checking", |project| {
-            let library = library
-                || project
-                    .entry
-                    .file_name()
-                    .is_some_and(|name| name == "lib.rv");
             if fast {
-                let files: Vec<_> = project
-                    .files
-                    .iter()
-                    .map(|p| p.as_os_str().to_owned())
-                    .collect();
-                return super::super::frontend::check(&files, library, None);
+                return project.source_check(library, None);
             }
+            let library = library || project.library_entry();
             let mut args = vec![OsString::from("check")];
             if library {
                 args.push("--lib".into());

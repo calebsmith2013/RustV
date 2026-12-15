@@ -235,7 +235,7 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
                 sources.push("--locked".into());
             }
             match workspace::expand(&mut sources, None)
-                .and_then(|_| session.check(&sources, library, None))
+                .and_then(|_| session.check(&sources, library, None, None))
             {
                 Ok(()) => true,
                 Err(message) => {

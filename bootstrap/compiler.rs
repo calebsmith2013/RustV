@@ -8,6 +8,7 @@ mod modules;
 mod interpolation;
 include!("json.rs");
 mod diagnostics;
+mod source_diagnostics;
 #[cfg(not(target_arch = "wasm32"))]
 mod launch;
 #[cfg(not(target_arch = "wasm32"))]
@@ -325,29 +326,37 @@ impl Libraries {
     }
 }
 
-fn source_error(input: &Path, source: &str, offset: usize, message: String) -> String {
+fn source_error(report: Option<&source_diagnostics::Report>, input: &Path, source: &str, offset: usize, message: String) -> String {
     let message = modules::display(message);
+    if let Some(report) = report { report.source(input, source, offset, &message); }
     let prefix = &source[..offset];
     let line = 1 + prefix.bytes().filter(|&b| b == b'\n').count();
     let column = 1 + prefix.rsplit('\n').next().unwrap().chars().count();
     format!("{}:{line}:{column}: {message}", input.display())
 }
 
-fn tokenize_file(input: &Path, source: &str) -> Result<constants::Source> {
+fn tokenize_file(input: &Path, source: &str, report: Option<&source_diagnostics::Report>) -> Result<constants::Source> {
     let mut starts = Vec::new();
     let words = tokens(source, &mut starts)
-        .map_err(|message| source_error(input, source, starts.last().copied().unwrap_or(0), message))?;
+        .map_err(|message| source_error(report, input, source, starts.last().copied().unwrap_or(0), message))?;
     Ok(constants::Source { words, starts })
 }
 
 fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Libraries) -> Result<String> {
-    let files = sources.iter().map(|(input, source)| tokenize_file(input, source.as_ref()))
+    compile_with_report(sources, libraries, None)
+}
+
+fn compile_with_report<S: AsRef<str>>(
+    sources: &[(&Path, S)], libraries: &mut Libraries, report: Option<&source_diagnostics::Report>,
+) -> Result<String> {
+    let files = sources.iter().map(|(input, source)| tokenize_file(input, source.as_ref(), report))
         .collect::<Result<Vec<_>>>()?;
-    compile_tokens(sources, libraries, files)
+    compile_tokens(sources, libraries, files, report)
 }
 
 fn compile_tokens<S: AsRef<str>>(
     sources: &[(&Path, S)], libraries: &mut Libraries, mut files: Vec<constants::Source>,
+    report: Option<&source_diagnostics::Report>,
 ) -> Result<String> {
     let mut declarations = declarations::Declarations::default();
     declarations.complete_types = libraries.complete_types;
@@ -369,7 +378,7 @@ fn compile_tokens<S: AsRef<str>>(
     modules::bind(&mut files).map_err(|(index, token, message)| {
         let (input, source) = &sources[index];
         let source = source.as_ref();
-        source_error(input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
+        source_error(report, input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
     })?;
     let methods = files.iter().any(|f| f.words.iter().any(|t| t == "impl" || t == "trait"));
     for (index, (file, namespace)) in files.iter_mut().zip(&namespaces).enumerate() {
@@ -383,7 +392,7 @@ fn compile_tokens<S: AsRef<str>>(
     declarations.constants = constants::fold(&mut files).map_err(|(index, token, message)| {
         let (input, source) = &sources[index];
         let source = source.as_ref();
-        source_error(input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
+        source_error(report, input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
     })?;
     #[cfg(not(target_arch = "wasm32"))]
     let mut used = std::collections::BTreeSet::new();
@@ -396,7 +405,7 @@ fn compile_tokens<S: AsRef<str>>(
         };
         declarations.namespace = std::mem::take(&mut namespaces[index]);
         declarations.typing.begin_file(&file.words);
-        let (code, pending, issues) = compile_file(input, source.as_ref(), file, libraries, unit, &mut declarations)?;
+        let (code, pending, issues) = compile_file(input, source.as_ref(), file, libraries, unit, &mut declarations, report)?;
         items.push_str(&code);
         checks.push(pending);
         conflicts.push(issues);
@@ -408,7 +417,7 @@ fn compile_tokens<S: AsRef<str>>(
     let mut errors = Vec::new();
     for ((input, source), pending) in sources.iter().zip(checks) {
         declarations.validate(pending, native, |offset, message| {
-            errors.push(source_error(input, source.as_ref(), offset, message));
+            errors.push(source_error(report, input, source.as_ref(), offset, message));
             errors.len() < limit
         });
         if errors.len() >= limit { break; }
@@ -418,6 +427,11 @@ fn compile_tokens<S: AsRef<str>>(
     // errors have priority over type conflicts that might depend on them.
     if !libraries.for_cargo && (libraries.frontend_only || !libraries.complete_types || libraries.origins.is_some()) {
         for ((input, source), issues) in sources.iter().zip(conflicts) {
+            if let Some(report) = report {
+                for issue in issues.iter().take(64 - errors.len()) {
+                    report.conflict(input, source.as_ref(), issue, sources);
+                }
+            }
             diagnostics::conflicts(&mut errors, input, source.as_ref(), issues, sources);
             if errors.len() >= 64 { break; }
         }
@@ -434,8 +448,9 @@ fn compile_file(
     libraries: &mut Libraries,
     unit: Option<u64>,
     declarations: &mut declarations::Declarations,
+    report: Option<&source_diagnostics::Report>,
 ) -> Result<(String, declarations::Checks, Vec<inference::Issue>)> {
-    let diagnostic = |offset, message| source_error(input, source, offset, message);
+    let diagnostic = |offset, message| source_error(report, input, source, offset, message);
     let constants::Source { words, starts } = file;
     if libraries.local_types.is_some() {
         declarations.typing.graph.locals = Some(Default::default());
@@ -758,6 +773,10 @@ fn read_source(file: &Path, import_rust: bool) -> Result<String> {
 
 fn run() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    if args.first().is_some_and(|a| a == "check") && args.iter().any(|a| a == "--json") {
+        return source_diagnostics::run(&args[1..]);
+    }
     run_args(args, None)
 }
 
@@ -806,7 +825,7 @@ fn compile_command(
         launch::help();
         println!("\nWatch and share\n  {}\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]", watch::USAGE);
         println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]");
-        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv types [--json] [--locked] [PROJECT | SOURCE...]\n  rustv tree [--json] [--locked] [PROJECT]\n  rustv check | test | lock | tree | sources --workspace [--package NAME] [DIRECTORY]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv check --fast [--lib] [--locked] [PROJECT]\n    Run RustV source checks without rustc or Cargo.\n  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
+        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv types [--json] [--locked] [PROJECT | SOURCE...]\n  rustv tree [--json] [--locked] [PROJECT]\n  rustv check | test | lock | tree | sources --workspace [--package NAME] [DIRECTORY]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv check --fast [--json] [--lib] [--locked] [PROJECT]\n    Run RustV source checks without rustc or Cargo.\n  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
     }
     #[cfg(not(target_arch = "wasm32"))]

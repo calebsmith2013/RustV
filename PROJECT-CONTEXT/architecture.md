@@ -29,6 +29,8 @@ During declaration discovery, `json sparse struct` has the same JSON capabilitie
 
 ## Source locations
 
+`bootstrap/source_diagnostics.rs` collects original offsets for `check --fast --json` and incremental editor checks. The CLI emits a structured entry per bad argument. Preserve human-readable grouping in `bootstrap/diagnostics.rs`. The source scanner normalizes floats, so `token_end` uses the next original token boundary when recovering their spelling. Run `python3 tests/source_diagnostics.py` and `python3 tests/edit_sessions.py` for cold and incremental comparisons.
+
 The parser records the start of a qualified `error.here()` or `error.trace(...)` call before resolving the module alias. `bootstrap/source_sites.rs` sorts nested calls by source offset and maps their original indices to one-based line and Unicode scalar columns. Each source unit gets a constant array only if it uses these operations. Store only the filename. The host and synchronous implementations both turn a borrowed site into an owned location on demand. Assertion reports reuse the coordinate calculation and keep their full test paths.
 
 ## Local propagation

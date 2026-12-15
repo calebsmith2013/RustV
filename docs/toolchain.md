@@ -24,6 +24,18 @@ safety, target restrictions and remaining type obligations. Inputs
 using `use rust`, `use sdk` or native Rust source files require the full
 check. The `--incremental-dir` option controls the native compiler cache.
 
+### Read source diagnostics as JSON
+
+Use `rustv check --fast --json` to check sources in an editor script or a continuous integration job. It accepts the same project, `--lib`, `--workspace`, `--package` and `--locked` options as a fast check. The exit status is 0 for success and 1 for failure. Read one JSON object from standard output on either outcome.
+
+```json
+{"format":"rustv-check-v1","ok":true,"diagnostics":[]}
+```
+
+A diagnostic includes `severity`, an optional error `code`, `message`, a list of `help` strings and a `location`. When a function call has several invalid arguments, each one gets its own entry. Follow `related` to find other locations such as the function declaration. Workspace errors for a particular member include `package`.
+
+A location has a `path`, one-based `line` and Unicode character `column`, and zero-based UTF-8 byte offsets `start` and `end`. The end is exclusive. The location is `null` for errors that do not belong to a particular source token. The code is `null` for errors without a compiler code. This format covers the RustV source checker. Use the regular full check for backend diagnostics.
+
 ### Inspect inferred types
 
 Run `rustv types` to see what the source checker knows about unannotated local variables, callback and loop parameters, and names inside patterns. No entry point, native build or temporary directory is required.

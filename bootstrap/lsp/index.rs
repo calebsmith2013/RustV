@@ -114,7 +114,9 @@ impl Document {
         self.starts.get(i).copied().unwrap_or(self.text.len())
     }
     pub fn end(&self, i: usize) -> usize {
-        self.offset(i) + self.word(i).len()
+        super::super::source_diagnostics::token_end(
+            &self.text, self.offset(i), self.offset(i + 1), self.word(i),
+        )
     }
     pub fn gap(&self, i: usize) -> Option<&str> {
         self.text.get(self.end(i)..self.offset(i + 1))

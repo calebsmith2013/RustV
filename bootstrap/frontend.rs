@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! A source-only check for applications, libraries and editor snapshots.
 //! Only watch and editor processes retain a last successful interface.
-use super::{compile_sources, compile_tokens, constants::Source, tokenize_file, Libraries, Result};
+use super::{
+    compile_tokens, compile_with_report, constants::Source, source_diagnostics::Report,
+    tokenize_file, Libraries, Result,
+};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::ops::Range;
@@ -9,7 +12,10 @@ use std::path::{Path, PathBuf};
 
 pub(super) type Buffers = BTreeMap<PathBuf, String>;
 
-pub(super) fn load<'a>(args: &'a [OsString], buffers: Option<&Buffers>) -> Result<Vec<(&'a Path, String)>> {
+pub(super) fn load<'a>(
+    args: &'a [OsString],
+    buffers: Option<&Buffers>,
+) -> Result<Vec<(&'a Path, String)>> {
     let mut paths: Vec<_> = args.iter().map(Path::new).collect();
     paths.sort_by(|a, b| a.file_name().cmp(&b.file_name()).then_with(|| a.cmp(b)));
     if paths.is_empty() {
@@ -53,8 +59,17 @@ fn entry_point(library: bool, libraries: &Libraries) -> Result<()> {
 }
 
 pub(super) fn check(args: &[OsString], library: bool, buffers: Option<&Buffers>) -> Result<()> {
+    source_check(args, library, buffers, None)
+}
+
+pub(super) fn source_check(
+    args: &[OsString],
+    library: bool,
+    buffers: Option<&Buffers>,
+    report: Option<&Report>,
+) -> Result<()> {
     let mut libraries = options();
-    compile_sources(&load(args, buffers)?, &mut libraries)?;
+    compile_with_report(&load(args, buffers)?, &mut libraries, report)?;
     entry_point(library, &libraries)
 }
 
@@ -117,8 +132,8 @@ struct Edit {
 }
 
 impl Edit {
-    fn read(path: &Path, text: &str) -> Result<Self> {
-        let mut file = tokenize_file(path, text)?;
+    fn read(path: &Path, text: &str, report: Option<&Report>) -> Result<Self> {
+        let mut file = tokenize_file(path, text, report)?;
         let openings = super::symbols::source_symbols(&mut file.words)
             .into_iter()
             .filter(|item| {
@@ -199,6 +214,7 @@ impl Session {
         args: &[OsString],
         library: bool,
         buffers: Option<&Buffers>,
+        report: Option<&Report>,
     ) -> Result<()> {
         self.reused = 0;
         let files = load(args, buffers)?;
@@ -210,7 +226,7 @@ impl Session {
                 edits.push(None);
                 continue;
             }
-            let edit = Edit::read(path, text)?;
+            let edit = Edit::read(path, text, report)?;
             same &= old.is_some_and(|o| {
                 o.interface.words == edit.snapshot.interface.words
                     && o.bodies.len() == edit.bodies.len()
@@ -233,12 +249,12 @@ impl Session {
                     self.reused += old.bodies.len();
                     old.interface.clone()
                 }
-                None => tokenize_file(path, text)?,
+                None => tokenize_file(path, text, report)?,
             };
             tokens.push(file);
         }
         let mut libraries = options();
-        compile_tokens(&files, &mut libraries, tokens)?;
+        compile_tokens(&files, &mut libraries, tokens, report)?;
         entry_point(library, &libraries)?;
         // Failed edits never replace the last valid project.
         self.clean = files

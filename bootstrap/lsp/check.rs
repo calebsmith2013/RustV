@@ -109,12 +109,14 @@ pub(super) fn stream() -> Result<()> {
             .keys()
             .map(|path| path.as_os_str().to_owned())
             .collect();
+        let report = super::super::source_diagnostics::Report::default();
         let errors = session
-            .check(&args, true, Some(&files))
+            .check(&args, true, Some(&files), Some(&report))
             .err()
             .unwrap_or_default();
+        let diagnostics = report.take((!errors.is_empty()).then_some(errors.as_str()));
         protocol::send(&format!(
-            r#"{{"errors":{},"reused":{}}}"#,
+            r#"{{"errors":{},"reused":{},"diagnostics":[{diagnostics}]}}"#,
             quote(&errors),
             session.reused
         ))?;
@@ -139,10 +141,10 @@ impl Frontend {
         Ok(Self { child, output })
     }
 
-    fn request(&mut self, body: &str) -> Result<String> {
+    fn request(&mut self, body: &str) -> Result<json::Value> {
         protocol::write_message(self.child.stdin.as_mut().unwrap(), body)?;
         let reply = protocol::read_limit(&mut self.output, LIMIT)?.ok_or("frontend stopped")?;
-        Ok(json::parse(&reply)?.field("errors")?.text()?.to_owned())
+        json::parse(&reply)
     }
 }
 
@@ -153,7 +155,7 @@ impl Drop for Frontend {
     }
 }
 
-fn check(index: &Index, frontend: &mut Option<Frontend>) -> Result<String> {
+fn check(index: &Index, frontend: &mut Option<Frontend>, reports: &mut Reports) -> Result<()> {
     // The SDK can supply types beyond the source checker's catalog. Never
     // start Cargo from an editor request, including in a mixed project.
     if index.files.values().any(|doc| {
@@ -161,7 +163,12 @@ fn check(index: &Index, frontend: &mut Option<Frontend>) -> Result<String> {
             .windows(2)
             .any(|pair| pair[0] == "use" && matches!(pair[1].as_str(), "sdk" | "rust"))
     }) {
-        return Ok(String::from_utf8_lossy(&compiler(index)?.stderr).into_owned());
+        collect(
+            index,
+            &String::from_utf8_lossy(&compiler(index)?.stderr),
+            reports,
+        );
+        return Ok(());
     }
     let body = encode(index)?;
     if frontend.is_none() {
@@ -173,7 +180,63 @@ fn check(index: &Index, frontend: &mut Option<Frontend>) -> Result<String> {
         let _ = frontend.as_mut().unwrap().child.kill();
         *frontend = None;
     }
-    reply
+    collect_source(index, &reply?, reports)
+}
+
+// Convert offsets only at the protocol boundary. A filename (or the source
+// line in a diagnostic) may itself contain colons, spaces or Unicode.
+fn source_location<'a>(
+    index: &'a Index,
+    location: &json::Value,
+) -> Result<Option<(&'a Document, String)>> {
+    if matches!(location, json::Value::Null) {
+        return Ok(None);
+    }
+    let path = std::path::Path::new(location.field("path")?.text()?);
+    let Some(doc) = index.files.get(path) else {
+        return Ok(None);
+    };
+    let start = location.field("start")?.uint()?;
+    let end = location.field("end")?.uint()?;
+    if doc.text.get(start..end).is_none() {
+        return Ok(None);
+    }
+    Ok(Some((doc, doc.lines.range(&doc.text, start, end))))
+}
+
+fn collect_source(index: &Index, result: &json::Value, reports: &mut Reports) -> Result<()> {
+    for row in result.field("diagnostics")?.list()? {
+        let Some((doc, range)) = source_location(index, row.field("location")?)? else {
+            continue;
+        };
+        let mut message = row.field("message")?.text()?.to_owned();
+        for hint in row.field("help")?.list()? {
+            message.push('\n');
+            message.push_str(hint.text()?);
+        }
+        let code = match row.field("code")? {
+            json::Value::Text(value) => format!(r#","code":{}"#, quote(value)),
+            _ => String::new(),
+        };
+        let mut related = vec![];
+        for note in row.field("related")?.list()? {
+            let Some((file, site)) = source_location(index, note.field("location")?)? else {
+                continue;
+            };
+            related.push(format!(
+                r#"{{"location":{{"uri":{},"range":{site}}},"message":{}}}"#,
+                quote(&file.uri),
+                quote(note.field("message")?.text()?)
+            ));
+        }
+        let item = format!(
+            r#"{{"range":{range},"severity":1,"source":"RustV","message":{}{code},"relatedInformation":[{}]}}"#,
+            quote(&message),
+            related.join(",")
+        );
+        reports.entry(doc.uri.clone()).or_default().1.insert(item);
+    }
+    Ok(())
 }
 
 fn diagnostic(doc: &Document, line: usize, col: usize, message: &str) -> String {
@@ -289,9 +352,8 @@ impl Checker {
                         }
                         let index = Index::refresh(path, &open, &mut documents);
                         seen.extend(index.paths.iter().cloned());
-                        match check(&index, &mut frontend) {
-                            Ok(output) => collect(&index, &output, &mut reports),
-                            Err(e) => eprintln!("rustv lsp: {e}"),
+                        if let Err(e) = check(&index, &mut frontend, &mut reports) {
+                            eprintln!("rustv lsp: {e}");
                         }
                         refreshed.extend(index.files);
                     }

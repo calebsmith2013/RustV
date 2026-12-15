@@ -286,6 +286,10 @@ fn main() -> result<unit> {
         edit(2, "invalid")  # Out-of-order changes must not overwrite newer text.
         errors = diagnostics(3)
         assert len(errors) == 1 and "expected " in errors[0]["message"] and "bool" in errors[0]["message"], errors
+        assert errors[0]["code"] == "E0308"
+        related, = errors[0]["relatedInformation"]
+        assert related["location"]["uri"] == day.as_uri() and "defined" in related["message"], related
+        assert related["location"]["range"]["start"]["line"] == position(module, "score")["line"]
         assert errors[0]["range"]["start"] == position(src, "day.score(total)", 10), errors
         edit(4, "total", range=dict(start=position(src, "day.score(total)", 10), end=position(src, "day.score(total)", 15)))
         assert diagnostics(4) == []

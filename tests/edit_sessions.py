@@ -54,6 +54,10 @@ pub fn rate(int n = if true { 1 } else { 4 }) -> int { n }
         assert proc.stdout.readline() == b"\r\n"
         reply = json.loads(proc.stdout.read(int(line.split(b":")[1])))
         assert cold.stderr.removeprefix("rustv: ").rstrip() == reply["errors"].rstrip(), (cold, reply)
+        structured = subprocess.run([driver, "check", "--fast", "--json", "--lib", *files],
+                                    cwd=root, env=env, capture_output=True, text=True, timeout=15)
+        assert structured.returncode == cold.returncode and not structured.stderr, structured
+        assert json.loads(structured.stdout)["diagnostics"] == reply["diagnostics"], (structured, reply)
         if error:
             assert cold.returncode and error in reply["errors"], reply
         else:
