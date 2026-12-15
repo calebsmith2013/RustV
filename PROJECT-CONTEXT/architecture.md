@@ -51,6 +51,8 @@ The symbol index identifies each method's enclosing type before code generation.
 
 ## User-defined bounds
 
+In a generic declaration, `Types::specialize` creates a distinct rigid type for each parameter and for a trait's `Self`. Local annotations use the same slots. Calls still get fresh inference variables. `compiler/parameters.rv` and the seed in `bootstrap/obligations.rs` check bound implications, including the difference between numeric comparisons and total order. Format errors with the parameter's source name. Run `python3 tests/generic_bodies.py` and `python3 tests/generic_bounds.py`.
+
 For default methods, discovery records whether a trait declaration has a body. After all signatures are known, `Methods::link_defaults` links each inherited name to the original trait signature unless the implementation supplies an override. Keep an empty `impl` in this pass. The seed and `compiler/constraints.rv` require only bodyless methods. Run `python3 tests/trait_defaults.py` to compare native and synchronous execution, across-module visibility and diagnostics.
 
 `compiler/obligations.rv` classifies resolved generic requirements. `bootstrap/obligations.rs` contains the independent seed and the evidence from declarations and implementations. Store bounds with the header slot they constrain. Instantiate obligations with the same fresh variables as the call and visit resolved element types only after the inference graph settles. Skip opaque native terms. The backend still checks sendability, nontrivial specialized implementations and host obligations. `python3 tests/obligations.py` compares check, snapshot, sync and module diagnostics with no backend on PATH.

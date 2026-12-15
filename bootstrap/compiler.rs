@@ -1642,6 +1642,11 @@ mod scanner {
         }
     }
 
+    pub(super) fn parameter_problem(name: &str, declared: &[String], needed: &str) -> Option<String> {
+        let problem = rv_parameter_problem(name.to_owned(), RvList::new(declared.to_vec()), needed.to_owned());
+        (!problem.is_empty()).then_some(problem)
+    }
+
     pub(super) fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> super::obligations::Rule {
         use super::obligations::Rule;
         match rv_bound_rule(name.into(), bound.into(), declared, implemented) {

@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A generic body must hold for every caller. Its declaration proves only
+// the named bounds and implications guaranteed by the language. Number
+// admits floats, so comparisons are valid but total ordering is not.
+fn parameter_problem(text name, list<text> declared, text needed) -> text {
+    for bound in declared {
+        if bound == needed { return ""; }
+        if bound == "number" && needed == "add" { return ""; }
+        if (bound == "ord" || bound == "number") && (needed == "eq" || needed == "compare") {
+            return "";
+        }
+    }
+    let required = if needed == "compare" { "ord" } else { needed };
+    if name == "Self" {
+        return "default method requires `Self: " + required + "`, which the trait does not guarantee";
+    }
+    if list_len(declared) == 0 {
+        return "declare `" + name + ": " + required + "` in the type parameters";
+    }
+    let mut bounds = "";
+    for bound in declared { bounds += bound + " + "; }
+    "declare `" + name + ": " + bounds + required + "` in the type parameters"
+}

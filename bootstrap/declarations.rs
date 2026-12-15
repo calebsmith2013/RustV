@@ -121,11 +121,16 @@ pub(super) struct Checks(Vec<(usize, Usage)>);
 impl Declarations {
     pub(super) fn begin_item(&mut self) {
         self.parameters.clear();
+        self.typing.clear_parameters();
         self.contracts.clear();
     }
 
     pub(super) fn annotation(&mut self, words: &[String]) -> super::inference::Id {
         self.typing.annotation(words, &self.parameters)
+    }
+
+    pub(super) fn is_parameter(&self, name: &str) -> bool {
+        self.parameters.contains(name)
     }
 
     pub(super) fn bind_parameters(&mut self, owner: Option<&str>, names: &[String]) {

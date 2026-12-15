@@ -72,6 +72,7 @@ fn parse(types: &str) -> Header {
     });
     let output = fields.next().unwrap_or_default();
     Header {
+        parameter_names: vec![],
         definition: None,
         variables: variables.len(),
         bounds: vec![],
@@ -102,7 +103,13 @@ pub(super) fn header(target: &str) -> Option<&'static Header> {
         .binary_search_by(|item| (item.module, item.name).cmp(&key))
         .ok()?;
     let signature = &table[i];
-    Some(signature.parsed.get_or_init(|| parse(signature.types)))
+    Some(signature.parsed.get_or_init(|| {
+        let mut header = parse(signature.types);
+        if signature.module == "json" && header.variables == 1 {
+            header.bounds.push((0, "json".into()));
+        }
+        header
+    }))
 }
 
 pub(super) fn misspelling(target: &str) -> Option<String> {

@@ -812,6 +812,18 @@ known. A record with a method called `score` still needs an explicit
 for the argument location and the declaration named in the diagnostic.
 The native backend checks thread safety and host-specific requirements.
 
+RustV also checks the body of a generic function before anyone calls it.
+For example, `fn keep<T>(T value) -> T { 7 }` fails because a caller
+could choose `text` for `T`. Returning `value` works for every choice.
+Distinct parameters such as `T` and `U` stay distinct even if a particular
+call supplies `int` for both.
+
+If one generic function calls another, the caller needs enough bounds
+to satisfy the callee. A function with `T: number` can pass a `T` to a
+function requiring `add` or `eq`. It cannot promise `ord` because
+floating-point values are allowed. Use `rustv check --fast` to see which
+bound is missing and where it is needed.
+
 Use a binding annotation if the call has no other clue about the type.
 For example, `fn blank<T>() -> list<T> { return list<T>(); }` can be
 called with `let scores: list<int> = blank();`. The playground checks

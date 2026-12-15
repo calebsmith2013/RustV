@@ -146,9 +146,12 @@ impl Parser {
         let methods = &self.declarations.methods;
         if !methods.named("iter") { return Ok(ty); }
         let source = self.declarations.typing.resolved(ty);
-        let owner = match self.declarations.typing.graph.parts(source) {
-            Some((name, _)) if methods.declared(name) => name.to_owned(),
-            Some((name, _)) if name != "?" => return Ok(ty),
+        let graph = &self.declarations.typing.graph;
+        let parameter = graph.parameter_name(source);
+        let owner = match (parameter, graph.parts(source)) {
+            (Some(name), _) if name != "Self" => name.to_owned(),
+            (None, Some((name, _))) if methods.declared(name) => name.to_owned(),
+            (None, Some((name, _))) if name != "?" => return Ok(ty),
             _ => {
                 let Some(owner) = methods.receiver(&self.words.all[first..self.words.pos], &scope.receivers)
                     else { return Ok(ty) };
@@ -156,7 +159,12 @@ impl Parser {
             }
         };
         let resolved = self.declarations.contracts.receiver(&owner, "iter")?;
-        if !methods.known(resolved) { return Ok(ty); }
+        if !methods.known(resolved) {
+            if parameter.is_some() {
+                return Err(format!("no bound on {owner} provides method iter"));
+            }
+            return Ok(ty);
+        }
         let target = methods.resolve(Some(resolved), "iter", &self.declarations.namespace, false, |_, _| false)?;
         let output = self.declarations.typing.iterator_method(&target, first, source)?;
         if scope.stored_body { self.deferred_calls.insert(target); }
@@ -180,11 +188,17 @@ impl Parser {
         }
         // Pattern bindings and callback arguments can have a precise type
         // without a named local or a constructor in the expression.
-        let owner = self.declarations.typing.graph.parts(ty)
+        let parameter = self.declarations.typing.graph.parameter_name(ty).filter(|&n| n != "Self");
+        let owner = parameter.map(str::to_owned).or_else(|| self.declarations.typing.graph.parts(ty)
             .filter(|(name, _)| methods.declared(name))
-            .map(|(name, _)| name.to_owned())
+            .map(|(name, _)| name.to_owned()))
             .or_else(|| methods.receiver(&self.words.all[first..before], &scope.receivers));
         let resolved = owner.as_deref().map(|ty| self.declarations.contracts.receiver(ty, name)).transpose()?;
+        if let Some(parameter) = parameter {
+            if resolved == Some(parameter) {
+                return Err(format!("no bound on {parameter} provides method {name}"));
+            }
+        }
         let target = match methods.resolve(resolved, name, &self.declarations.namespace, false, |a, b| self.declarations.same_parameters(a, b)) {
             Ok(key) => key,
             Err(_) if !self.external.is_empty() && owner.is_none() => {

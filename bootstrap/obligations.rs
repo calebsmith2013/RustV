@@ -4,6 +4,34 @@
 use super::inference::{root, Id, Term, UNKNOWN};
 use std::collections::{HashMap, HashSet};
 
+// Unlike a fresh call slot, a declaration parameter cannot be bound to
+// a concrete value. Keep its source name and the assumptions in scope.
+pub(super) struct Parameter {
+    pub name: String,
+    pub bounds: Vec<String>,
+}
+
+impl Parameter {
+    pub fn problem(&self, needed: &str) -> Option<String> {
+        #[cfg(rv_scanner)]
+        { super::scanner::parameter_problem(&self.name, &self.bounds, needed) }
+        #[cfg(not(rv_scanner))]
+        {
+            if self.bounds.iter().any(|bound| bound == needed
+                || bound == "number" && needed == "add"
+                || matches!(bound.as_str(), "ord" | "number") && matches!(needed, "eq" | "compare")
+            ) { return None; }
+            let required = if needed == "compare" { "ord" } else { needed };
+            if self.name == "Self" {
+                return Some(format!("default method requires `Self: {required}`, which the trait does not guarantee"));
+            }
+            let mut all = self.bounds.clone();
+            all.push(required.into());
+            Some(format!("declare `{}: {}` in the type parameters", self.name, all.join(" + ")))
+        }
+    }
+}
+
 pub(super) enum Rule {
     Accept,
     Elements,
@@ -117,6 +145,7 @@ impl Rules {
         &'a self,
         terms: &[Term],
         links: &[Id],
+        parameters: &HashMap<Id, Parameter>,
         id: Id,
         bound: &'a str,
     ) -> Option<(Id, &'a str, String)> {
@@ -129,6 +158,12 @@ impl Rules {
             }
             let term = &terms[id as usize];
             if term.name == "?" {
+                continue;
+            }
+            if let Some(parameter) = parameters.get(&id) {
+                if let Some(problem) = parameter.problem(bound) {
+                    return Some((id, bound, problem));
+                }
                 continue;
             }
             let facts = self.declarations.get(&term.name);

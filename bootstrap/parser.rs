@@ -2924,6 +2924,12 @@ impl Parser {
     // and bodies, including local annotations and callback types.
     fn type_parameters(&mut self, owner: Option<&str>) -> Result<TypeParameters> {
         let parameters = self.parse_parameters(owner)?;
+        for parameter in &parameters.names {
+            let name = parameter.strip_prefix("rv_").unwrap_or(parameter);
+            if self.declarations.is_parameter(name) {
+                return Err(format!("type parameter {name} hides an enclosing type parameter"));
+            }
+        }
         self.declarations.bind_parameters(owner, &parameters.names);
         self.declarations.contracts.bind(&parameters.names, &parameters.bounds);
         Ok(parameters)

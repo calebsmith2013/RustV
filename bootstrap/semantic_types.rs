@@ -236,6 +236,10 @@ struct Model {
 impl Model {
     fn record_field(&self, graph: &mut Graph, pos: usize, id: Id, field: &str) -> Id {
         let short = field.strip_prefix("p_").unwrap_or(field);
+        if let Some(parameter) = graph.parameter_name(id) {
+            graph.note(pos, "E0609", format!("type parameter {parameter} has no field {short}"));
+            return UNKNOWN;
+        }
         let Some((name, parameters)) = graph.parts(id) else {
             return UNKNOWN;
         };
@@ -279,6 +283,7 @@ struct Member {
 }
 
 struct Header {
+    parameter_names: Vec<String>,
     member: Option<Box<Member>>,
     definition: Option<Definition>,
     variables: usize,
@@ -291,6 +296,7 @@ struct Header {
 pub(super) struct Types {
     model: Model,
     imports: Imports,
+    active: HashMap<String, Id>,
     pub graph: Graph,
     pub rules: Rules,
     pub standalone: bool,
@@ -394,6 +400,7 @@ impl Types {
         self.model.functions.insert(
             target.into(),
             Header {
+                parameter_names: names.into_iter().take_while(|&name| name != "Self").map(str::to_owned).collect(),
                 definition: Some(Definition {
                     file: definition.0,
                     offset: definition.1,
@@ -477,6 +484,7 @@ impl Types {
             self.model.functions.insert(
                 target,
                 Header {
+                    parameter_names: vec![],
                     definition: Some(Definition {
                         file,
                         offset: starts[span.name],
@@ -534,6 +542,7 @@ impl Types {
         let output = self.resolved(instance.output);
         if let Some((name, _)) = self.graph.parts(output) {
             if !super::inference::iterable(name) {
+                let name = self.graph.parameter_name(output).unwrap_or(name);
                 return Err(format!("iter(self) must return a collection or iterator, found `{name}`"));
             }
         } else {
@@ -543,6 +552,7 @@ impl Types {
     }
 
     pub fn finish(&mut self, starts: &[usize]) -> Vec<super::inference::Issue> {
+        self.active.clear();
         let graph = std::mem::take(&mut self.graph);
         graph.finish(starts, &self.rules, |graph, pos, id, field| {
             self.model.record_field(graph, pos, id, field)
@@ -601,13 +611,18 @@ impl Types {
         signature.inputs.get(index).copied().unwrap_or(UNKNOWN)
     }
 
+    pub fn clear_parameters(&mut self) {
+        self.active.clear();
+    }
+
     pub fn annotation(
         &mut self,
         words: &[String],
         parameters: &std::collections::BTreeSet<String>,
     ) -> Id {
         let names: Vec<_> = parameters.iter().map(String::as_str).collect();
-        Shape::read(words, &names, Some(&self.imports)).instance(&mut self.graph, &self.model, &[])
+        let slots: Vec<_> = names.iter().map(|name| self.active.get(*name).copied().unwrap_or(UNKNOWN)).collect();
+        Shape::read(words, &names, Some(&self.imports)).instance(&mut self.graph, &self.model, &slots)
     }
 
     pub fn signature_problem(
@@ -696,7 +711,13 @@ impl Types {
                 })
                 .collect::<Vec<_>>()
         } else {
-            vec![]
+            header.parameter_names.iter().enumerate().map(|(index, name)| {
+                let bounds = header.bounds.iter().filter(|(i, _)| *i == index)
+                    .map(|(_, bound)| bound.clone()).collect();
+                let id = self.graph.parameter(name, bounds);
+                self.active.insert(name.clone(), id);
+                id
+            }).collect()
         };
         let mut this = UNKNOWN;
         if let Some(member) = &header.member {
@@ -706,14 +727,20 @@ impl Types {
                     self.graph.note(pos, "E0107", format!("method {name} expects {} type arguments, got {}", header.variables, slots.len()));
                 }
                 variables.extend((0..member.parameters).map(|_| self.graph.fresh()));
-            } else {
-                variables.resize(header.variables + member.parameters, UNKNOWN);
             }
             let expected = member.receiver.instance(&mut self.graph, &self.model, &variables);
             if let Some(pos) = site {
                 self.graph.expect(pos, expected, receiver);
             }
             this = if expected == UNKNOWN { receiver } else { expected };
+            if site.is_none() {
+                if this == UNKNOWN && matches!(member.receiver, Shape::Opaque) {
+                    if let Some((contract, _)) = target.strip_prefix('@').and_then(|s| s.split_once('.')) {
+                        this = self.graph.parameter("Self", vec![contract.into()]);
+                    }
+                }
+                self.active.insert("Self".into(), this);
+            }
             variables.push(this);
         }
         if let Some(site) = site {

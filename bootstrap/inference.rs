@@ -184,6 +184,8 @@ fn solve_types(terms: &[Term], edges: &[Edge]) -> Solution {
 #[derive(Clone, Copy)]
 enum Requirement {
     Field(Field),
+    Equality,
+    Comparison,
     Add,
     Append,
     Number,
@@ -199,6 +201,17 @@ enum Requirement {
 }
 
 impl Requirement {
+    fn bound(self) -> Option<&'static str> {
+        match self {
+            Self::Field(Field::Display) => Some("show"),
+            Self::Add | Self::Append => Some("add"),
+            Self::Number | Self::Field(Field::Signed) => Some("number"),
+            Self::Equality => Some("eq"),
+            Self::Comparison => Some("compare"),
+            _ => None,
+        }
+    }
+
     fn problem(self, term: &Term) -> Option<&'static str> {
         let name = term.name.as_str();
         let integer = matches!(name, "int" | "i64");
@@ -238,6 +251,7 @@ impl Requirement {
 #[derive(Default)]
 pub(super) struct Graph {
     terms: Vec<Term>,
+    parameters: HashMap<Id, super::obligations::Parameter>,
     scalars: [Id; 10],
     atoms: HashMap<String, Id>,
     pub(super) expanded: HashMap<(String, Vec<Id>), Id>,
@@ -318,6 +332,18 @@ impl Graph {
         self.terms.get(id as usize).is_some_and(|term| {
             matches!(term.name.as_str(), "int" | "i64" | "f32" | "f64" | "bool" | "unit")
         })
+    }
+
+    pub fn parameter(&mut self, name: &str, bounds: Vec<String>) -> Id {
+        // A separate nominal identity prevents one declaration's T from
+        // acquiring constraints from an unrelated declaration or record.
+        let id = self.term(&format!("$param{}", self.parameters.len()), vec![]);
+        self.parameters.insert(id, super::obligations::Parameter { name: name.into(), bounds });
+        id
+    }
+
+    pub fn parameter_name(&self, id: Id) -> Option<&str> {
+        self.parameters.get(&id).map(|p| p.name.as_str())
     }
 
     pub fn fresh(&mut self) -> Id {
@@ -601,7 +627,13 @@ impl Graph {
             _ => {
                 self.expect(start, lhs, rhs);
                 let requirement = match op {
-                    "==" | "!=" | "<" | "<=" | ">" | ">=" => return self.atom("bool"),
+                    "==" | "!=" | "<" | "<=" | ">" | ">=" => {
+                        let check = if op == "==" || op == "!=" {
+                            Requirement::Equality
+                        } else { Requirement::Comparison };
+                        self.require(pos, lhs, check);
+                        return self.atom("bool");
+                    }
                     "=" => return lhs,
                     "+" => Requirement::Add,
                     "+=" => Requirement::Append,
@@ -619,7 +651,7 @@ impl Graph {
         // Keep unknown host types opaque and skip known compatible values.
         if id != UNKNOWN {
             let term = &self.terms[id as usize];
-            if term.name == "?" || requirement.problem(term).is_some() {
+            if term.name == "?" || self.parameters.contains_key(&id) || requirement.problem(term).is_some() {
                 self.requirements.push((pos, id, requirement));
             }
         }
@@ -691,6 +723,7 @@ impl Graph {
         if term.name == "?" || id == UNKNOWN {
             return Some("_".into());
         }
+        if let Some(parameter) = self.parameters.get(&id) { return Some(parameter.name.clone()); }
         if term.args.is_empty() || view_index(&term.name).is_some() {
             return Some(term.name.clone());
         }
@@ -857,6 +890,19 @@ impl Graph {
                 continue;
             }
             let term = &self.terms[actual as usize];
+            if let (Some(parameter), Some(needed)) = (self.parameters.get(&actual), requirement.bound()) {
+                let problem = parameter.problem(needed).or_else(|| match requirement {
+                    Requirement::Field(Field::Signed) => parameter.problem("show"),
+                    _ => None,
+                });
+                if let Some(title) = problem {
+                    issues.push(Issue {
+                        offset: starts[pos], call: None, result_matches: false,
+                        code: "E0277", title,
+                    });
+                }
+                continue;
+            }
             let mut problem = requirement.problem(term);
             let mut culprit = actual;
             if let Requirement::Payload { exit, local } = requirement {
@@ -902,11 +948,13 @@ impl Graph {
         }
         for (site, id, bound, definition) in &self.bounds {
             if issues.len() >= 64 { break; }
-            let Some((part, bound, reason)) = rules.failure(&self.terms, &links, *id, bound) else {
+            let Some((part, bound, reason)) = rules.failure(&self.terms, &links, &self.parameters, *id, bound) else {
                 continue;
             };
             let Some(found) = self.show(&links, part, &mut 192) else { continue };
-            let title = if reason == "the trait bound" {
+            let title = if self.parameters.contains_key(&part) {
+                reason
+            } else if reason == "the trait bound" {
                 format!("the trait bound `{found}: {bound}` is not satisfied")
             } else {
                 format!("{reason}, found `{found}`")

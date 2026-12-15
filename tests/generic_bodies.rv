@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct Cell<T>(T value);
+impl<T> Cell<T> {
+    fn map<U>(self, fn(T) -> U transform) -> Cell<U> {
+        Cell(transform(self.value))
+    }
+    fn original(self) -> T { self.value }
+}
+trait Named {
+    fn name(self) -> text;
+    fn same(self) -> Self { self }
+    fn label(self) -> text { self.same().name() }
+}
+struct Row(text title);
+impl Named for Row { fn name(self) -> text { self.title } }
+
+type Pair<T> = (T, T);
+fn copy_pair<T>(T first, T second = first) -> Pair<T> {
+    let pair: Pair<T> = (first, second);
+    pair
+}
+fn keep<T>(T item) -> T { item }
+fn describe<T: Named>(T item) -> text { item.label() }
+fn equal<T: eq>(T a, T b) -> bool { a == b }
+fn combine<T: add>(T a, T b) -> T { a + b }
+fn secure<T: ord>(T a, T b) -> bool { equal(a, b) }
+fn larger<T: number>(T x, T y) -> T {
+    if x >= y && !equal(x, y) { combine(x, x) } else { y }
+}
+fn apply<T, U>(T item, fn(T) -> U callback) -> U {
+    let box = Cell(item);
+    box.map(callback).original()
+}
+fn main() -> result<unit> {
+    if larger(5, 2) != 10 || larger(2.0, 4.0) != 4.0 { return err("number"); }
+    if !secure("yes", "yes") || secure(1, 2) { return err("ord"); }
+    let pair = copy_pair("same");
+    if pair.0 != pair.1 { return err("alias"); }
+    let msg = apply(keep(Row("names")), |item| describe(item));
+    if msg != "names" || keep(false) { return err("inference"); }
+    print("generic bodies ok");
+    ok(())
+}

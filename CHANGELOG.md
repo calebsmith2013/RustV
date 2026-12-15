@@ -22,6 +22,8 @@
 
 ### Fixed
 
+- RustV checks generic function and method bodies against their declared parameters, even when unused. It diagnoses concrete defaults and return values that cannot work for every caller, mixed-up parameters and missing bounds on forwarded calls.
+
 - The offline manual builds again with the stack and multimap reference. The three examples now show their expected output.
 
 - Generic method calls preserve the receiver’s type arguments through callbacks, field reads and methods returning `Self`. RustV checks the types and generic bounds of trait methods at their implementation, including when the trait is declared later.
