@@ -311,11 +311,17 @@ def locations(work, driver):
     source.write_text('// 🎨\nfn plus(int n) -> int {\n'
                       '    let label = "猫";\n    return n + false;\n}\n')
     args = [source, "-o", output]
-    subprocess.run([driver, "emit-sync", *args], check=True)
+    # Ordinary emission must reject this program before writing a module.
+    for extra in ([], ["--source-map"]):
+        reject([driver, "emit-sync", *extra, *args], "origin.rv:4:16: error[E0308]")
+    assert not output.exists()
+    # Cargo staging also needs mappings for expressions rejected by the host.
+    emit = [driver, "emit-sync", "--for-cargo"]
+    subprocess.run([*emit, *args], check=True)
     generated = output.read_bytes()
     original = source.read_bytes()
     modified = output.stat().st_mtime_ns
-    command = [driver, "emit-sync", "--source-map"]
+    command = [*emit, "--source-map"]
     spans = subprocess.check_output([*command, *args])
     assert spans == subprocess.check_output([*command, *args])
     assert output.read_bytes() == generated and output.stat().st_mtime_ns == modified
@@ -332,6 +338,7 @@ def locations(work, driver):
     assert matches[0] == "false" and "n + false" in matches, matches
     reject([*command, source, *args], "expects one .rv source")
     assert output.read_bytes() == generated
+    output.unlink()
 
 
 def byte_buffers(work, driver):

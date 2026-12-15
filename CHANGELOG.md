@@ -46,6 +46,7 @@
 
 ### Fixed
 
+- In mixed Cargo projects, type errors in ordinary RustV modules no longer hide errors in native siblings. Short diagnostics point to both original files.
 - Translation benchmarks wait directly for compiler exit. Short runs on Unix no longer include up to 50 milliseconds of polling delay.
 - Windows updates initialize PowerShell's own module path. The installer verifies SDK downloads with SHA-256 even when `Get-FileHash` is unavailable.
 - `rustv --modules` lists `iter` after `io` so tools can continue to rely on alphabetical output.

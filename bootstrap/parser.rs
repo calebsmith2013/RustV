@@ -1966,7 +1966,13 @@ impl Parser {
         }
         // A prefix operand stops before every binary operator. Its caller
         // inspects the same token and decides whether to include it.
-        if minimum >= PREFIX { return Ok(lhs); }
+        if minimum >= PREFIX {
+            // Keep the span of a right operand even on this fast path.
+            if let Some(trace) = &mut self.trace {
+                trace.record(first..self.words.pos, &lhs);
+            }
+            return Ok(lhs);
+        }
         #[cfg(rv_scanner)]
         {
             let mut values = Vec::new();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Explicit sibling projects for Cargo-backed RustV workspaces.
-use super::{convert_from, private_dir, read};
+use super::{convert, private_dir, read, Conversion};
 use std::{
     collections::BTreeSet,
     fs::{self, File},
@@ -309,12 +309,11 @@ impl Stage {
             for (source, relative) in &layout {
                 let last = live.join(relative);
                 let output = fresh.join(relative);
-                convert_from(
+                convert(
                     source,
                     Some(&output),
+                    Conversion::Stage(exists.then_some(last.as_path())),
                     false,
-                    false,
-                    exists.then_some(last.as_path()),
                 )?;
                 // Stop Cargo before it tries to parse the .rv-only ancestor
                 // package as a Rust workspace. Never modify the input manifest.

@@ -279,6 +279,8 @@ struct Libraries {
     // Standalone programs own the full set of unqualified type names.
     // Emitted modules can refer to types supplied later by their host.
     complete_types: bool,
+    // Cargo checks all sibling modules together and reports errors in native files too.
+    for_cargo: bool,
     test_harness: bool,
     #[cfg(not(target_arch = "wasm32"))]
     coverage: Option<test_coverage::Coverage>,
@@ -388,7 +390,7 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
     if !errors.is_empty() { return Err(errors.join("\n")); }
     // Preserve the raw backend stream when explicitly requested. Declaration
     // errors have priority over type conflicts that might depend on them.
-    if !libraries.complete_types || libraries.origins.is_some() {
+    if !libraries.for_cargo && (!libraries.complete_types || libraries.origins.is_some()) {
         for ((input, source), issues) in sources.iter().zip(conflicts) {
             diagnostics::conflicts(&mut errors, input, source.as_ref(), issues, sources);
             if errors.len() >= 64 { break; }
@@ -960,11 +962,13 @@ fn compile_command(
     if application && !checking {
         project = workspace::build(&mut args)?;
     }
+    let mut for_cargo = false;
     let (mut source_map, mut inline, mut slices) = (false, false, false);
     if args.first().is_some_and(|arg| arg == "emit-sync") {
         while let Some(flag) = args.get(1) {
             let selected = match flag.to_str().unwrap_or_default() {
                 "--source-map" => &mut source_map,
+                "--for-cargo" => &mut for_cargo,
                 "--inline" => &mut inline,
                 "--slices" => &mut slices,
                 _ => break,
@@ -999,6 +1003,7 @@ fn compile_command(
         sdk_only,
         synchronous,
         inline,
+        for_cargo,
         abi: native.then(|| abi::Interface::new(slices)),
         ..Default::default()
     };

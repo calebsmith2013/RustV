@@ -35,7 +35,7 @@ pub fn run(args: Vec<OsString>) -> Result<(), String> {
             let result = if action == "translate" {
                 syntax::import(&code)
             } else {
-                lower(root, &code)
+                lower(root, &code, false)
             };
             print!(
                 "{}",
@@ -44,12 +44,17 @@ pub fn run(args: Vec<OsString>) -> Result<(), String> {
             Ok(())
         }
         "import" | "emit" if args.len() == 4 && args[2] == "-o" => {
-            convert(root, Some(Path::new(&args[3])), action == "import", false)
+            let mode = if action == "import" {
+                Conversion::Import
+            } else {
+                Conversion::Emit
+            };
+            convert(root, Some(Path::new(&args[3])), mode, false)
         }
         "emit" if args.len() == 5 && args[2] == "-o" && args[4] == "--modules-only" => {
-            convert(root, Some(Path::new(&args[3])), false, true)
+            convert(root, Some(Path::new(&args[3])), Conversion::Emit, true)
         }
-        "verify" if args.len() == 2 => convert(root, None, false, true),
+        "verify" if args.len() == 2 => convert(root, None, Conversion::Emit, true),
         "stage" if args.len() == 2 => {
             let project = root
                 .canonicalize()
@@ -104,14 +109,19 @@ fn slice_module(source: &str) -> bool {
 // A Cargo module can be written entirely in regular, synchronous RustV.
 // Compile it with the invoking stage of the compiler. Never interpret an
 // arbitrary unmarked file as native code or quietly pass it through.
-fn lower(path: &Path, source: &str) -> Result<String, String> {
+fn lower(path: &Path, source: &str, for_cargo: bool) -> Result<String, String> {
     if source.starts_with(syntax::HEADER) {
         return syntax::lower(source);
     }
-    synchronous(path, source, None)
+    synchronous(path, source, for_cargo, None)
 }
 
-fn synchronous(path: &Path, source: &str, map: Option<&mut Vec<u8>>) -> Result<String, String> {
+fn synchronous(
+    path: &Path,
+    source: &str,
+    for_cargo: bool,
+    map: Option<&mut Vec<u8>>,
+) -> Result<String, String> {
     let compiler = match env::var_os("RUSTV_PROJECT_COMPILER") {
         Some(file) => PathBuf::from(file),
         None => env::current_exe()
@@ -123,6 +133,9 @@ fn synchronous(path: &Path, source: &str, map: Option<&mut Vec<u8>>) -> Result<S
     let output = scratch.join("module.rs");
     let mut command = Command::new(&compiler);
     command.arg("emit-sync");
+    if for_cargo {
+        command.arg("--for-cargo");
+    }
     if map.is_some() {
         command.arg("--source-map");
     }
@@ -177,22 +190,25 @@ fn files(root: &Path, sub: &Path, output: &mut Vec<PathBuf>) -> Result<(), Strin
     Ok(())
 }
 
+enum Conversion<'a> {
+    Import,
+    Emit,
+    // The previous tree, if any, supplies unchanged generated files.
+    Stage(Option<&'a Path>),
+}
+
 fn convert(
     root: &Path,
     destination: Option<&Path>,
-    importing: bool,
+    mode: Conversion<'_>,
     modules_only: bool,
 ) -> Result<(), String> {
-    convert_from(root, destination, importing, modules_only, None)
-}
-
-fn convert_from(
-    root: &Path,
-    destination: Option<&Path>,
-    importing: bool,
-    modules_only: bool,
-    previous: Option<&Path>,
-) -> Result<(), String> {
+    let importing = matches!(mode, Conversion::Import);
+    let for_cargo = matches!(mode, Conversion::Stage(_));
+    let previous = match mode {
+        Conversion::Stage(previous) => previous,
+        _ => None,
+    };
     let mut paths = Vec::new();
     files(root, Path::new(""), &mut paths)?;
     paths.sort();
@@ -222,7 +238,7 @@ fn convert_from(
             if !source.starts_with(syntax::HEADER) {
                 portable += 1;
             }
-            lower(&input, &source)
+            lower(&input, &source, for_cargo)
         };
         match result {
             Ok(code) => {
@@ -318,7 +334,7 @@ fn cargo(action: &str, project: &Path, args: &[OsString]) -> Result<(), String> 
         stage.root.clone()
     } else {
         let work = env::temp_dir().join(format!("rustv-cargo-{}", std::process::id()));
-        convert(&project, Some(&work), false, false)?;
+        convert(&project, Some(&work), Conversion::Stage(None), false)?;
         work
     };
     let mut cargo = Command::new("cargo");

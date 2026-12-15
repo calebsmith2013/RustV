@@ -144,6 +144,11 @@ def diagnostics(root, project):
     rules = port / "src/rules.rv"
     rules.write_text('// ordinary RustV\nfn plus(int n) -> int {\n'
                      '    let x = "🐡";\n    return n + false;\n}\n')
+    # Without Cargo, the RustV checker must still reject a bad operand.
+    for args in [("lower", rules), ("verify", port), ("emit", port, "-o", root / "bad")]:
+        output = project(*args, fail=True)
+        assert b"rules.rv:4:16: error[E0308]" in output, output
+    assert not (root / "bad").exists()
     command = ("check", port, "--", "--offline", "--color=never")
     for options in [("--message-format=short",), ("--message-format", "short")]:
         output = project(*command, *options, fail=True).replace(b"\\", b"/")
@@ -157,6 +162,8 @@ def diagnostics(root, project):
     assert b"rules.rs:" in human and b"lib.rs:3:" in human, human
     # Check a reordered parameter in a temporary workspace as well.
     (port / "RustV.toml").unlink()
+    output = project(*command, "--message-format=short", fail=True)
+    assert b"lib.rv:4:" in output and b"rules.rv:4:16: error[E0308]" in output, output
     rules.write_text("fn plus(int n) -> int { return n + 1; }")
     source.write_text('use rust native;\nmod rules;\npub fn demo(text e, int i) -> int { 5 }')
     warnings = project(*command, "--message-format=short", stderr=True)

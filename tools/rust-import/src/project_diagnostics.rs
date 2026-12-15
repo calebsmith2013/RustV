@@ -64,7 +64,7 @@ impl Module {
             (text, Origins::Native(map))
         } else {
             let mut bytes = Vec::new();
-            let text = synchronous(&source, &input, Some(&mut bytes)).ok()?;
+            let text = synchronous(&source, &input, true, Some(&mut bytes)).ok()?;
             let mut spans = Vec::new();
             for line in std::str::from_utf8(&bytes).ok()?.lines() {
                 let mut fields = line.split_ascii_whitespace();
