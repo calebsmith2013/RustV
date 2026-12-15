@@ -467,7 +467,9 @@ fn compile_file(
     if libraries.local_types.is_some() {
         declarations.typing.graph.locals = Some(Default::default());
     }
-    if libraries.complete_types && !libraries.for_cargo {
+    // Only the native checker can finish inference for opaque Cargo or
+    // custom package signatures. Public SDK signatures travel in the driver.
+    if libraries.complete_types && !libraries.for_cargo && !declarations.typing.opaque_imports {
         declarations.typing.graph.require_types();
     }
     let mut parser = Parser {
@@ -568,7 +570,7 @@ fn compile_file(
                     ));
                 }
                 if kind == "sdk" || kind == "rust" {
-                    if libraries.frontend_only {
+                    if libraries.frontend_only && !(kind == "sdk" && parser.declarations.typing.sdk_package(&module)) {
                         return Err(parse_error(&parser, format!(
                             "use {kind} {module} requires a full check. Run `rustv check` with its host dependencies"
                         )));
@@ -633,7 +635,7 @@ fn compile_file(
         Some(sites) if !sites.is_empty() => testing::with_sites(items, input, source, &starts, sites),
         _ => items,
     };
-    if parser.external.is_empty() && !libraries.for_cargo {
+    if !parser.declarations.typing.opaque_imports && !libraries.for_cargo {
         parser.flow.validate(&mut parser.declarations.typing.graph);
     }
     *declarations = parser.declarations;

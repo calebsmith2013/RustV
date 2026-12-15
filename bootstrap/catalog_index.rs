@@ -76,14 +76,23 @@ impl<T> Index<T> {
         name: &str,
         parse: impl FnOnce(Columns) -> T,
     ) -> Option<&T> {
+        let entry = self.search(module, Some(name))?;
+        Some(entry.value.get_or_init(|| parse(entry.columns)))
+    }
+
+    pub(super) fn contains_module(&self, module: &str) -> bool {
+        self.search(module, None).is_some()
+    }
+
+    fn search(&self, module: &str, name: Option<&str>) -> Option<&Entry<T>> {
         let mut section = self;
         loop {
             let entry = section.root.get_or_init(|| section.split()).as_ref()?;
             let (owner, item, _) = entry.columns;
-            match (module, name).cmp(&(owner, item)) {
+            match module.cmp(owner).then_with(|| name.map_or(Ordering::Equal, |s| s.cmp(item))) {
                 Ordering::Less => section = &entry.before,
                 Ordering::Greater => section = &entry.after,
-                Ordering::Equal => return Some(entry.value.get_or_init(|| parse(entry.columns))),
+                Ordering::Equal => return Some(entry),
             }
         }
     }

@@ -2149,6 +2149,12 @@ impl Parser {
                         "some" => graph.term("option", vec![item]),
                         "ok" => graph.result(first, item, true),
                         "err" => graph.result(first, item, false),
+                        "await_rust" if item != 0 => {
+                            let output = graph.fresh();
+                            let future = graph.term("sdk.Future", vec![output]);
+                            graph.expect(start, future, item);
+                            output
+                        }
                         _ => 0,
                     };
                     graph.remember(first, self.words.pos, wrapped);
@@ -2328,7 +2334,7 @@ impl Parser {
                 let graph = &mut self.declarations.typing.graph;
                 let exit = match scope.try_target {
                     Some((_, ty)) => ty,
-                    None if self.external.is_empty() => scope.return_type,
+                    None if !self.declarations.typing.opaque_imports => scope.return_type,
                     None => 0, // The host can convert foreign errors.
                 };
                 if scope.try_target.is_some() { self.flow.push(FlowOp::v_Propagate); }

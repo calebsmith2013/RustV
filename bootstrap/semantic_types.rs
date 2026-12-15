@@ -14,9 +14,9 @@ mod type_requirements;
 pub(super) use type_requirements::ordered_key;
 #[path = "layout.rs"]
 pub(super) mod layout;
-pub(super) use standard::{explicit_parameters, operation_labels, operation_layout, operation_names};
+pub(super) use standard::{explicit_parameters, operation_layout, operation_names};
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) use standard::{editor_signatures, editor_types, standard_labels};
+pub(super) use standard::{editor_signatures, editor_types, sdk_package, standard_labels};
 
 // Source qualifications are local to one file. The standard catalog
 // already spells its module paths in full.
@@ -123,6 +123,9 @@ impl Shape {
                     "iter.Iter" => "iter.Iter",
                     "iter.Mapper" => "iter.Mapper",
                     "iter.Reducer" => "iter.Reducer",
+                    // Only the catalog uses this type. Preserve a user's
+                    // declarations named Future in ordinary source files.
+                    "Future" if imports.is_none() => "sdk.Future",
                     "list" => "list",
                     "box" => "box",
                     "set" => "set",
@@ -396,6 +399,8 @@ struct Header {
 pub(super) struct Types {
     model: Model,
     imports: Imports,
+    sdk: HashSet<String>,
+    pub opaque_imports: bool,
     active: HashMap<String, Id>,
     pub graph: Graph,
     pub rules: Rules,
@@ -418,6 +423,8 @@ impl Types {
     // name diagnostics to the parser and keep nonstandard paths opaque.
     pub fn begin_file(&mut self, mut words: &[String]) {
         self.imports.clear();
+        self.sdk.clear();
+        self.opaque_imports = false;
         while words.first().is_some_and(|word| word == "use") {
             let Some(end) = words.iter().position(|word| word == ";") else {
                 break;
@@ -432,6 +439,14 @@ impl Types {
                 [kind, tail @ ..] if kind == "native" => ("native", tail),
                 [kind, tail @ ..] if kind == "lantern" => ("lantern", tail),
                 [kind, module, tail @ ..] if kind == "std" => (module.as_str(), tail),
+                [kind, module, tail @ ..] if kind == "sdk" && standard::sdk_package(module) => {
+                    self.sdk.insert(module.clone());
+                    (module.as_str(), tail)
+                }
+                [kind, ..] if kind == "rust" || kind == "sdk" => {
+                    self.opaque_imports = true;
+                    continue;
+                }
                 _ => continue,
             };
             self.imports.insert(module.into(), module.into());
@@ -790,7 +805,26 @@ impl Types {
         None
     }
 
+    pub fn sdk_package(&self, name: &str) -> bool {
+        self.sdk.contains(name)
+    }
+
+    fn sdk_call<'a>(&self, target: &'a str) -> Option<(&'a str, &'a str)> {
+        let (module, item) = target.strip_prefix("::")?.split_once("::")?;
+        self.sdk_package(module).then_some((module, item))
+    }
+
+    pub fn operation_labels(&self, target: &str) -> Option<&'static [String]> {
+        if let Some((module, item)) = self.sdk_call(target) {
+            return standard::standard_labels(&format!("{module}.{item}"));
+        }
+        standard::operation_labels(target)
+    }
+
     pub fn check_call(&self, target: &str, count: usize) -> super::Result<()> {
+        if let Some((module, item)) = self.sdk_call(target) {
+            return standard::check_sdk_call(module, item, count);
+        }
         if !self.standalone || self.model.functions.contains_key(target) {
             return Ok(());
         }
@@ -810,7 +844,10 @@ impl Types {
             .model
             .functions
             .get(target)
-            .or_else(|| site.and_then(|_| standard::header(target)));
+            .or_else(|| site.and_then(|_| match self.sdk_call(target) {
+                Some((module, item)) => standard::sdk_header(module, item),
+                None => standard::header(target),
+            }));
         let Some(header) = header else {
             if let Some(pos) = site {
                 if let Some(message) = standard::misspelling(target) {

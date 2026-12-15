@@ -438,8 +438,8 @@ Hovering over `s.Line(...)` shows the constructor parameters.
 A type such as [`graph.Graph<int>`](api/graph.md) needs a key type. In the
 [task module](api/task.md), `task.Channel`, `task.Sender` and `task.Receiver`
 default to `text`. Use `task.Channel<int>` for integers. The fast checker
-points to unknown standard and Lantern type names and reports missing or
-extra type arguments. In a synchronous module, `use lantern engine;`
+checks type names and argument counts in standard modules, Lantern and
+[documented SDK packages](toolchain.md#precompiled-sdk-packages). In a synchronous module, `use lantern engine;`
 makes both `engine.Camera` and `lantern.Vec3` available. Rust and host bindings supply their own types.
 
 ## Local modules

@@ -316,7 +316,7 @@ impl Declarations {
 
     pub(super) fn parameter_names(&self, target: &str) -> Option<&[String]> {
         self.signatures.get(target).map(|s| s.layout.names.as_slice())
-            .or_else(|| super::semantic_types::operation_labels(target))
+            .or_else(|| self.typing.operation_labels(target))
     }
 
     fn declare(&mut self, name: &str, decl: Declaration) -> Result<()> {

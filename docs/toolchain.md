@@ -4,8 +4,8 @@
 
 Use `rustv check --fast` for quick feedback while editing. It checks the
 selected RustV sources, names, generic bounds, arguments, patterns,
-control flow and inferred types. It reads standard signatures from the
-compiler itself. It creates no build or temporary files and never invokes
+control flow and inferred types. The compiler includes signatures for
+standard modules and the [public SDK packages](#precompiled-sdk-packages). It creates no build or temporary files and never invokes
 Cargo or rustc.
 
 ```sh
@@ -20,9 +20,9 @@ A single driver can check loose RustV files or discover siblings beside
 `main.rv`. For manifest and dependency lock support, keep the SDK's
 `rustv-import` tool next to the compiler. Use a full `rustv check`
 before building. That adds backend validation of host types, thread
-safety, target restrictions and remaining type obligations. Inputs
-using `use rust`, `use sdk` or native Rust source files require the full
-check. The `--incremental-dir` option controls the native compiler cache.
+safety, installed packages, target restrictions and remaining type
+obligations. Inputs using `use rust`, custom SDK packages outside the
+catalog or native Rust source files require the full check. The `--incremental-dir` option controls the native compiler cache.
 
 ### Read source diagnostics as JSON
 
@@ -449,6 +449,28 @@ RustV `int`, `text`, `bytes`, `option<T>` and `result<T,E>` lower to `u64`, `Str
 Run `make check-interop` for an executable test of successful and failed URL parsing. The example is under [examples/rust_url](../examples/rust_url/).
 
 ## Precompiled SDK packages
+
+You can check code using the twelve documented SDK packages before
+installing them. Run `rustv check --fast` for call and argument checks or
+`rustv types` to inspect inferred values. The editor shows which calls need
+`await_rust`. Wrap the call first and then apply `?` to propagate errors.
+
+```rustv
+use sdk directory_reader as files;
+
+fn main() -> result<unit> {
+    let reader = await_rust(files.open(path(".")))?;
+    let page = await_rust(files.next(limit: 10, reader: reader))?;
+    print(int_text(list_len(page.entries)));
+    ok(())
+}
+```
+
+Here `page` is a `directory_reader.Batch`. The compiler checks
+`page.entries` as a `list<directory_reader.Entry>` and checks the labels
+`reader` and `limit` in either order. Use `rustv check` with the installed
+package before shipping. A fast check cannot tell whether the target SDK
+contains the package.
 
 [SQLite snapshots](sqlite.md) provide parameterized, read-only queries on
 existing local databases through `use sdk sqlite;`. The SDK builds the

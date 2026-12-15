@@ -38,7 +38,7 @@ def compile_example(example, *, check_only=False, fast=False):
                 raise RuntimeError(f"{key} failed\n{result.stdout}{result.stderr}")
 
         if fast:
-            if any(token in source for token in ("use lantern engine;", "use native;", "use sdk ", "use rust ", "use host;")):
+            if any(token in source for token in ("use lantern engine;", "use native;", "use rust ", "use host;")):
                 return "require a host"
             run(DRIVER, "check", "--fast", path)
             return "passed RustV checks"

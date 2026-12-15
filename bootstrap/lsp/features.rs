@@ -370,26 +370,34 @@ fn standard_fields<'a>(
     if unwrap {
         last = last.checked_sub(1)?;
     }
-    if doc.word(last) != ")" {
-        return None;
-    }
-    let mut depth = 1;
-    while depth > 0 {
-        last = last.checked_sub(1)?;
-        match doc.word(last) {
-            ")" => depth += 1,
-            "(" => depth -= 1,
-            _ => (),
+    let callee = |mut end: usize| -> Option<usize> {
+        if doc.word(end) != ")" { return None; }
+        let mut depth = 1;
+        while depth > 0 {
+            end = end.checked_sub(1)?;
+            match doc.word(end) {
+                ")" => depth += 1,
+                "(" => depth -= 1,
+                _ => (),
+            }
         }
-    }
-    let before_args = last.checked_sub(1)?;
-    let callee = if doc.word(before_args) == ">" {
-        type_arguments_start(doc, before_args)?.checked_sub(1)?
-    } else {
-        before_args
+        let before_args = end.checked_sub(1)?;
+        if doc.word(before_args) == ">" {
+            type_arguments_start(doc, before_args)?.checked_sub(1)
+        } else {
+            Some(before_args)
+        }
     };
-    let name = standard(callee)?;
-    let mut ty = api.entries.get(&name)?.output.as_str();
+    let mut call = callee(last)?;
+    let awaited = doc.word(call) == "await_rust";
+    if awaited {
+        last = last.checked_sub(1)?;
+        if doc.word(last) == "," { last = last.checked_sub(1)?; }
+        call = callee(last)?;
+    }
+    let item = api.entries.get(&standard(call)?)?;
+    if item.needs_await != awaited { return None; }
+    let mut ty = item.output.as_str();
     if unwrap {
         ty = ty
             .strip_prefix("result<")

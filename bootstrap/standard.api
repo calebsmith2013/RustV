@@ -1670,6 +1670,37 @@ result	validate	<T,U,E>	result<list<U>, list<(int, E)>>	list<T>	fn(T) -> result<
 result	zip	result<(T, U), E>	result<T, E>	result<U, E>
 result	zip3	<A,B,C,E>	result<(A, B, C), E>	result<A, E>	result<B, E>	result<C, E>
 result	zip_with	result<V, E>	result<T, E>	result<U, E>	fn(T, U) -> V
+sdk/clock_metrics	linux_discipline	option<clock_metrics.Discipline>
+sdk/directory_reader	next	Future<result<directory_reader.Batch>>	directory_reader.Reader	int
+sdk/directory_reader	next_paths	Future<result<directory_reader.Paths>>	directory_reader.Reader	int
+sdk/directory_reader	open	Future<result<directory_reader.Reader>>	path
+sdk/directory_reader	open_if_present	Future<result<option<directory_reader.Reader>>>	path
+sdk/directory_reader	read_regular	Future<result<directory_reader.Sample>>	path	int
+sdk/file_metadata	inspect	Future<result<option<file_metadata.Entry>>>	path
+sdk/gzip	compress	Future<result<bytes>>	bytes	int
+sdk/gzip	decompress	Future<result<bytes>>	bytes	int
+sdk/host_metrics	cpu	option<host_metrics.Ticks>
+sdk/host_metrics	load	option<host_metrics.Load>
+sdk/host_metrics	logical_processors	option<int>
+sdk/host_metrics	memory	option<host_metrics.Memory>
+sdk/host_metrics	parallelism	option<int>
+sdk/host_metrics	topology	host_metrics.Topology
+sdk/host_metrics	uptime	option<int>
+sdk/local_http	listen	Future<result<local_http.Listener>>	int
+sdk/local_http	next	Future<result<option<local_http.Request>>>	local_http.Listener	int
+sdk/local_http	page	result<local_http.Page>	int	text	text
+sdk/local_http	reply	result<unit>	local_http.Request	local_http.Page
+sdk/local_http	shutdown	Future<result<unit>>	local_http.Listener
+sdk/pressure_metrics	current_group	Future<option<pressure_metrics.Group>>
+sdk/pressure_metrics	system	Future<pressure_metrics.Pressure>	bool	bool	bool
+sdk/sqlite	read_snapshot	Future<result<sqlite.Snapshot>>	path	text	list<json.Value>	int	int
+sdk/sqlite_store	apply	Future<result<sqlite_store.Receipt>>	path	int	int	list<sqlite_store.Change>
+sdk/sqlite_store	change	sqlite_store.Change	text	list<json.Value>	int
+sdk/sqlite_store	create	Future<result<sqlite_store.Receipt>>	path	int	int	list<text>	list<sqlite_store.Change>
+sdk/volume_metrics	local	Future<result<volume_metrics.Listing>>
+sdk/windows_metrics	performance	Future<option<windows_metrics.Performance>>	bool	bool	bool
+sdk/zip_writer	create	Future<result<bytes>>	list<zip_writer.Entry>	int
+sdk/zip_writer	entry	zip_writer.Entry	text	bytes
 sdl	audio_frames	result<int>	bytes	sdl.AudioSpec
 sdl	audio_spec	result<sdl.AudioSpec>	text	int	int
 sdl	audio_stream	result<sdl.AudioStream>	sdl.AudioSpec	sdl.AudioSpec

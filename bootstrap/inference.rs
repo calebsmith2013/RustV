@@ -1085,6 +1085,10 @@ impl Graph {
                             }),
                     title: if recursive {
                         "cannot infer a finite type because this type would contain itself".into()
+                    } else if self.terms[left as usize].name == "sdk.Future" {
+                        format!("`await_rust` expects a future, found `{found}`")
+                    } else if self.terms[right as usize].name == "sdk.Future" {
+                        format!("expected `{expected}`, found `{found}`\n  = wrap the SDK call in `await_rust(...)`")
                     } else if self.map_pairs.contains(&left) {
                         format!("a map comprehension needs a (key, value) pair, found `{found}`")
                     } else if self.implicit_units.contains(&edge) {
@@ -1181,6 +1185,9 @@ impl Graph {
                             format!("{problem} expects {expected}, got {n}")
                         }
                         Requirement::Tuple(index) => format!("{problem} `.{index}` on `{found}`"),
+                        Requirement::Payload { .. } if term.name == "sdk.Future" => {
+                            format!("{problem}, found `{found}`\n  = wrap the SDK call in `await_rust(...)` before `?`")
+                        }
                         _ => format!("{problem}, found `{found}`"),
                     },
                 });

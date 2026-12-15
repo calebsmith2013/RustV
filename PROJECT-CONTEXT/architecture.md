@@ -25,6 +25,12 @@ Run `python3 tests/ordered_types.py` for 5,776 pair comparisons against a Python
 
 Run `python3 tests/layouts.py` for all 343 three-record layouts with one field per record, 1,024 forwarding parameters, namespace resolution and a native and synchronous tree traversal.
 
+## SDK package checking
+
+`tools/standard_signatures.py` extracts package functions under `sdk/<package>` in `bootstrap/standard.api`. The same rows drive parameter labels, signature help, fast checks and full builds. `Future<T>` in the catalog becomes an internal `sdk.Future<T>` in the solver. The wrapper expression `await_rust` supplies its result to `?`, matches and field projections. Keep the catalog separate from ordinary Cargo imports with identical names. Unknown host signatures can determine otherwise unresolved type arguments, so full checks leave those inference errors to Rust.
+
+Run `python3 tests/sdk_signatures.py` for the standalone driver, `python3 tests/lsp.py --catalog` for editor behavior and `tests/portable_sdk.py` on an installed kit. The directory reader exercises nested options, awaited records and field types in a streamed loop.
+
 ## Incremental source checks
 
 `bootstrap/frontend.rs` keeps only the last successful source snapshot per session. `compiler/interfaces.rv` and its seed use the declaration scanner's opening braces to identify function bodies and embedded inputs. Retain everything outside function interiors with original offsets. Replay name binding, signatures, defaults and type checking against those headers plus changed bodies. Reuse requires identical file sets, identical interface tokens across all files, and byte-identical body text. Changing a constant, import, signature or default invalidates the project. Keep body elision out of translation, native metadata and verified rewrite paths.

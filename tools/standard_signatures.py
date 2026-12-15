@@ -44,18 +44,24 @@ def render(api):
     rows = []
     names = set()
     for entry in api:
-        # Cargo bindings and the native ABI have additional calling conventions.
-        if entry["platform"] in {"native", "sdk"}:
+        # Keep SDK packages separate from standard modules and from Cargo
+        # imports with the same name. Native calls have their own ABI.
+        if entry["platform"] == "native":
             continue
         group, _, name = entry["name"].rpartition(".")
         group = group or "core"
+        if entry["platform"] == "sdk":
+            group = "sdk/" + group
         if (group, name) in names:
             raise ValueError(f"duplicate compiler signature for {entry['name']}")
         names.add((group, name))
         columns = [group, name]
         if params := parameters.get((group, name)):
             columns.append(f"<{params}>")
-        columns.extend([entry["returns"], *entry["types"]])
+        output = entry["returns"]
+        if entry["platform"] == "sdk" and entry.get("awaitRust"):
+            output = f"Future<{output}>"
+        columns.extend([output, *entry["types"]])
         if not all(s and s == s.strip() and not any(c in s for c in "\t\r\n") for s in columns):
             raise ValueError(f"invalid signature for {entry['name']}")
         rows.append("\t".join(columns))
@@ -67,12 +73,12 @@ def render(api):
 
 def editor_metadata(api):
     # The compiler already embeds standard argument and return types.
-    # Only native and SDK calls need separate type information here.
+    # Only native calls need separate type information here.
     rows = []
     for entry in api:
         params = list(zip(entry["types"], entry["args"], strict=True))
         name = entry["name"]
-        if entry["platform"] in {"native", "sdk"}:
+        if entry["platform"] == "native":
             rows.append(["call", name, entry["returns"], *[f"{kind} {arg}" for kind, arg in params]])
         else:
             labels = entry["args"]

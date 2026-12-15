@@ -404,6 +404,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/type_requirements.py
 	python3 tests/obligations.py
 	python3 tests/fast_check.py
+	python3 tests/sdk_signatures.py
 	python3 tests/type_report.py
 	python3 tests/source_diagnostics.py
 	python3 tests/standard_records.py

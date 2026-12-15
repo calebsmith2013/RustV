@@ -46,7 +46,10 @@ def check_catalog(complete):
     for entry in api:
         group, _, name = entry["name"].rpartition(".")
         params = ", ".join(f"{ty} {key}" for ty, key in zip(entry["types"], entry["args"], strict=True))
-        modules.setdefault(group, {})[name] = f"{entry['name']}({params}) -> {entry['returns']}"
+        call = f"{entry['name']}({params})"
+        if entry.get("awaitRust"):
+            call = f"await_rust({call})"
+        modules.setdefault(group, {})[name] = f"{call} -> {entry['returns']}"
     for group, calls in modules.items():
         statement = import_line(group, "") if group else ""
         prefix = group + "." if group else ""
@@ -973,6 +976,24 @@ fn main() {
         send("textDocument/didClose", dict(textDocument=dict(uri=dependency)))
         assert hints() == [dict(position=start, label=": int", kind=1)]
         assert (dep / "lib.rv").read_text() == "fn double(int n) -> int { n * 2 }"
+        sample = """use sdk directory_reader as dr;
+fn main() -> result<unit> {
+    let stream = await_rust(dr.open(path(".")))?;
+    let page = await_rust(dr.next(limit: 1, reader: stream))?;
+    let count = list_len(page.entries);
+    ok(())
+}"""
+        edit(40, sample)
+        assert diagnostics(40) == []
+        labels = [h["label"] for h in hints(position(sample, "fn main"), position(sample, "ok("))]
+        assert labels == [": directory_reader.Reader", ": directory_reader.Batch", ": int"], labels
+        hover = at_label("hover", "next(")
+        assert "await_rust(directory_reader.next(" in hover["contents"]["value"], hover
+        fields = at_label("completion", "entries")
+        assert any(item["detail"] == "list<directory_reader.Entry> entries" for item in fields), fields[:3]
+        edit(41, sample.replace("limit: 1", "limit: true"))
+        issues = diagnostics(41)
+        assert len(issues) == 1 and "expected `int`, found `bool`" in issues[0]["message"], issues
         shutdown()
     finally:
         if proc.poll() is None:

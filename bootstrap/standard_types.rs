@@ -130,6 +130,7 @@ fn columns(types: &str) -> (Option<&str>, &str) {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn editor_signatures() -> impl Iterator<Item = (String, &'static str)> {
     SIGNATURES.iter().map(|(module, name, types)| {
+        let module = module.strip_prefix("sdk/").unwrap_or(module);
         let name = if module == "core" {
             name.to_owned()
         } else {
@@ -208,14 +209,39 @@ pub(crate) fn standard_labels(name: &str) -> Option<&'static [String]> {
     }).map(Vec::as_slice)
 }
 
-pub(crate) fn operation_labels(target: &str) -> Option<&'static [String]> {
+pub(super) fn operation_labels(target: &str) -> Option<&'static [String]> {
     let (module, item) = standard_name(target)?;
     if module == "core" { return None; }
     standard_labels(&format!("{module}.{item}"))
 }
 
+pub(crate) fn sdk_package(name: &str) -> bool {
+    SIGNATURES.contains_module(&format!("sdk/{name}"))
+}
+
+pub(super) fn sdk_header(package: &str, item: &str) -> Option<&'static Header> {
+    Some(find_signature(&format!("sdk/{package}"), item)?.header())
+}
+
+pub(super) fn check_sdk_call(package: &str, item: &str, count: usize) -> super::super::Result<()> {
+    let label = format!("{package}.{item}");
+    if let Some(header) = sdk_header(package, item) {
+        return check_count(&label, header, count);
+    }
+    let group = format!("sdk/{package}");
+    let mut message = format!("unknown SDK call `{label}`");
+    if let Some(best) = super::super::spelling::closest(item, operation_names(&group)) {
+        message.push_str(&format!("\n  = did you mean `{package}.{best}`?"));
+    }
+    Err(message)
+}
+
 fn signature(target: &str) -> Option<&'static Signature> {
     let (module, name) = standard_name(target)?;
+    find_signature(module, name)
+}
+
+fn find_signature(module: &str, name: &str) -> Option<&'static Signature> {
     SIGNATURES.find(module, name, |(module, name, types)| Signature {
         module, name, types, parsed: OnceLock::new(), callbacks: OnceLock::new(),
     })
@@ -284,6 +310,15 @@ pub(super) fn misspelling(target: &str) -> Option<String> {
     ))
 }
 
+fn check_count(label: &str, header: &Header, count: usize) -> super::super::Result<()> {
+    let expected = header.params.len();
+    if count != expected {
+        let wanted = super::super::declarations::arguments(expected);
+        return Err(format!("{label} expects {wanted}, got {count}"));
+    }
+    Ok(())
+}
+
 // Host modules may supply arbitrary functions to emit-module. A standalone
 // project has the complete set of declarations plus the embedded catalog.
 pub(super) fn check_call<'a>(
@@ -304,12 +339,7 @@ pub(super) fn check_call<'a>(
         format!("{module}.{name}")
     };
     if let Some(header) = header(target) {
-        let expected = header.params.len();
-        if count != expected {
-            let wanted = super::super::declarations::arguments(expected);
-            return Err(format!("{label} expects {wanted}, got {count}"));
-        }
-        return Ok(());
+        return check_count(&label, header, count);
     }
     let choices = operation_names(module);
     if core {

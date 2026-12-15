@@ -9,6 +9,7 @@ pub(super) struct Entry {
     pub summary: String,
     pub params: Vec<String>,
     pub output: String,
+    pub needs_await: bool,
     pub browser: Option<bool>,
 }
 
@@ -56,10 +57,18 @@ fn builtins() -> Catalog {
             }
             _ => unreachable!("invalid generated editor catalog"),
         };
+        // The reference describes the value returned by await_rust.
+        let awaited = output.strip_prefix("Future<").and_then(|s| s.strip_suffix('>'));
+        let output = awaited.unwrap_or(output);
+        let mut call = format!("{name}({})", params.join(", "));
+        if awaited.is_some() {
+            call = format!("await_rust({call})");
+        }
         api.entries.insert(
             name.to_owned(),
             Entry {
-                signature: format!("{name}({}) -> {output}", params.join(", ")),
+                signature: format!("{call} -> {output}"),
+                needs_await: awaited.is_some(),
                 params,
                 output: output.to_owned(),
                 summary: String::new(),

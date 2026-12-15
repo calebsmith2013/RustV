@@ -78,6 +78,8 @@
 
 ### Fixed
 
+- Inference now follows `await_rust` into [SDK package results](docs/toolchain.md#precompiled-sdk-packages). This fixes spurious `E0282` errors on directory entries, metrics and database rows. Fast checks, type reports and editor diagnostics work on all twelve documented packages without installing them. Package calls accept named arguments.
+
 - RustV checks [type arguments](docs/language.md#generic-constraints) against declared bounds even without a constructor call. Missing bounds now point to the type argument in signatures, fields, implementations and nested aliases. Add `K: ord` when declaring a generic key for a map, map view or set.
 - The compiler and editor resolve both `engine` and `lantern` with `use lantern engine;`. RustV reports a missing import on Lantern type paths and checks the type names of native views in embedded modules.
 

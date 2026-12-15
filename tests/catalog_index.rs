@@ -19,6 +19,7 @@ fn compare(source: &'static str) {
         .collect::<Vec<_>>();
     assert_eq!(rows, table.iter().collect::<Vec<_>>());
     for (i, &(module, name, _)) in rows.iter().enumerate() {
+        assert!(table.contains_module(module));
         assert_eq!(table.find(module, name, |row| row), Some(&rows[i]));
         assert_eq!(
             table.find(module, name, |_| panic!("duplicate parse")),
@@ -30,6 +31,7 @@ fn compare(source: &'static str) {
         }
     }
     for (module, name) in [("", ""), ("zzz", "zzz")] {
+        assert!(!table.contains_module(module));
         assert_eq!(table.find(module, name, |_| panic!("missing key")), None);
     }
 }

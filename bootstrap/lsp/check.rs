@@ -156,12 +156,13 @@ impl Drop for Frontend {
 }
 
 fn check(index: &Index, frontend: &mut Option<Frontend>, reports: &mut Reports) -> Result<()> {
-    // The SDK can supply types beyond the source checker's catalog. Never
-    // start Cargo from an editor request, including in a mixed project.
+    // Standard packages travel in the same catalog as the editor. Keep
+    // custom packages on the full check path and never start Cargo here.
     if index.files.values().any(|doc| {
-        doc.names
-            .windows(2)
-            .any(|pair| pair[0] == "use" && matches!(pair[1].as_str(), "sdk" | "rust"))
+        doc.names.windows(3).any(|words| {
+            words[0] == "use" && (words[1] == "rust"
+                || words[1] == "sdk" && !super::super::semantic_types::sdk_package(&words[2]))
+        })
     }) {
         collect(
             index,

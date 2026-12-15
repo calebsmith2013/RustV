@@ -109,6 +109,7 @@ args	cli.summary	arg	text
 args	cli.value	name	short	label	help
 args	cli.values	matches	name
 args	cli.visible_alias	arg	long	short
+args	clock_metrics.linux_discipline
 args	collections.Deque	left	right
 args	collections.Job	priority	value	rest
 args	collections.MultiMap	groups
@@ -248,6 +249,11 @@ args	desktop.resume_virtual	sdk	layout	dir
 args	desktop.snapshot	sdk	layout	file
 args	desktop.update	session	kind	first	second
 args	desktop.virtual	sdk	layout	dir
+args	directory_reader.next	reader	limit
+args	directory_reader.next_paths	reader	limit
+args	directory_reader.open	path
+args	directory_reader.open_if_present	path
+args	directory_reader.read_regular	path	maximum
 args	docopt.count	args	key
 args	docopt.flag	args	key
 args	docopt.number	args	key
@@ -408,6 +414,7 @@ args	error.trace	outcome	message
 args	error.with_code	error	code
 args	error.with_context	outcome	describe
 args	f32_text	value
+args	file_metadata.inspect	path
 args	fs.append_os	value	suffix
 args	fs.build_dir	path	build
 args	fs.canonical	path
@@ -624,6 +631,8 @@ args	grid.valid	board
 args	grid.with_cell	board	x	y	value
 args	grid.with_cells	board	cells	value
 args	grid.zip_with	left	right	combine
+args	gzip.compress	data	level
+args	gzip.decompress	data	limit
 args	has_base_image	asset	mesh	primitive
 args	hash.adler32	data
 args	hash.adler32_append	previous	data
@@ -650,6 +659,13 @@ args	history.redo	line
 args	history.start	value	limit
 args	history.try_edit	line	change
 args	history.undo	line
+args	host_metrics.cpu
+args	host_metrics.load
+args	host_metrics.logical_processors
+args	host_metrics.memory
+args	host_metrics.parallelism
+args	host_metrics.topology
+args	host_metrics.uptime
 args	http.bytes_body	call	body
 args	http.client	maximum_active	timeout_ms
 args	http.close	stream
@@ -1239,6 +1255,11 @@ args	list_truncate	items	length
 args	load_glb	path
 args	load_png	path
 args	load_ppm	path
+args	local_http.listen	port
+args	local_http.next	listener	milliseconds
+args	local_http.page	status	kind	body
+args	local_http.reply	request	page
+args	local_http.shutdown	listener
 args	log.debug	message
 args	log.error	message
 args	log.info	message
@@ -1489,6 +1510,8 @@ args	pcm.tone	hz	sample_rate	count
 args	pcm.transform	values	inverse
 args	position_axis	model	mesh	primitive	vertex	axis
 args	position_count	model	mesh	primitive
+args	pressure_metrics.current_group
+args	pressure_metrics.system	cpu	memory	io
 args	print	message
 args	process.background_self	arguments	log	rotate_bytes
 args	process.capture_command	program	args
@@ -1785,6 +1808,10 @@ args	sorted_by	items	key	limit?
 args	sorted_with	items	before
 args	space	path
 args	space_with_timeout	path	ms
+args	sqlite.read_snapshot	path	sql	parameters	max_rows	max_bytes
+args	sqlite_store.apply	path	application_id	user_version	changes
+args	sqlite_store.change	sql	parameters	expected
+args	sqlite_store.create	path	application_id	user_version	schema	changes
 args	sqrt	value
 args	stats.Line	intercept	slope	r_squared
 args	stats.accumulate	table	rows
@@ -2108,35 +2135,18 @@ args	vault.names	dir
 args	vault.set	dir	name	value
 args	vertex_channel	model	mesh	primitive	vertex	set	axis
 args	vertex_index	model	mesh	primitive	i
+args	volume_metrics.local
 args	wav.encode_pcm16	rate	channels	samples
 args	wav.info	path
 args	wav.read_pcm16	path
 args	whitespace_width	data	index
+args	windows_metrics.performance	cpu	memory	disk
 args	write_bytes	path	data
 args	xml.elements	input
 args	xml.next	stream
 args	xml.open	path
-call	clock_metrics.linux_discipline	option<clock_metrics.Discipline>
-call	directory_reader.next	result<directory_reader.Batch>	directory_reader.Reader reader	int limit
-call	directory_reader.next_paths	result<directory_reader.Paths>	directory_reader.Reader reader	int limit
-call	directory_reader.open	result<directory_reader.Reader>	path path
-call	directory_reader.open_if_present	result<option<directory_reader.Reader>>	path path
-call	directory_reader.read_regular	result<directory_reader.Sample>	path path	int maximum
-call	file_metadata.inspect	result<option<file_metadata.Entry>>	path path
-call	gzip.compress	result<bytes>	bytes data	int level
-call	gzip.decompress	result<bytes>	bytes data	int limit
-call	host_metrics.cpu	option<host_metrics.Ticks>
-call	host_metrics.load	option<host_metrics.Load>
-call	host_metrics.logical_processors	option<int>
-call	host_metrics.memory	option<host_metrics.Memory>
-call	host_metrics.parallelism	option<int>
-call	host_metrics.topology	host_metrics.Topology
-call	host_metrics.uptime	option<int>
-call	local_http.listen	result<local_http.Listener>	int port
-call	local_http.next	result<option<local_http.Request>>	local_http.Listener listener	int milliseconds
-call	local_http.page	result<local_http.Page>	int status	text kind	text body
-call	local_http.reply	result<unit>	local_http.Request request	local_http.Page page
-call	local_http.shutdown	result<unit>	local_http.Listener listener
+args	zip_writer.create	entries	limit
+args	zip_writer.entry	name	data
 call	native.capacity	int	native.Buffer output
 call	native.combine_words	bool	native.View src	int read	native.Buffer dst	int write	C state	fn(int, int, C) -> R convert
 call	native.copy	bool	native.Buffer dst	int to	native.View src	int from	int size
@@ -2208,13 +2218,3 @@ call	native.utf8_previous	option<int>	native.View input	int offset
 call	native.utf8_to_utf16_index	option<int>	native.View input	int offset
 call	native.utf8_width	int	native.View input	int offset
 call	native.view	native.View	native.Buffer b
-call	pressure_metrics.current_group	option<pressure_metrics.Group>
-call	pressure_metrics.system	pressure_metrics.Pressure	bool cpu	bool memory	bool io
-call	sqlite.read_snapshot	result<sqlite.Snapshot>	path path	text sql	list<json.Value> parameters	int max_rows	int max_bytes
-call	sqlite_store.apply	result<sqlite_store.Receipt>	path path	int application_id	int user_version	list<sqlite_store.Change> changes
-call	sqlite_store.change	sqlite_store.Change	text sql	list<json.Value> parameters	int expected
-call	sqlite_store.create	result<sqlite_store.Receipt>	path path	int application_id	int user_version	list<text> schema	list<sqlite_store.Change> changes
-call	volume_metrics.local	result<volume_metrics.Listing>
-call	windows_metrics.performance	option<windows_metrics.Performance>	bool cpu	bool memory	bool disk
-call	zip_writer.create	result<bytes>	list<zip_writer.Entry> entries	int limit
-call	zip_writer.entry	zip_writer.Entry	text name	bytes data
