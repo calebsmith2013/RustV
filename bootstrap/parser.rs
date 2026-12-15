@@ -589,12 +589,12 @@ impl Parser {
         }
         name
     }
-    fn unknown_module(&self, name: &str) -> String {
+    fn unknown_module(&self, kind: &str, name: &str) -> String {
         if super::is_standard_module(name) {
-            return format!("unknown value {name}\n  = add `use std {name};` at the top of this file");
+            return format!("unknown {kind} {name}\n  = add `use std {name};` at the top of this file");
         }
         let imports = self.standard.iter().chain(&self.external).chain(self.aliases.keys());
-        super::spelling::unknown("value", name, imports.map(String::as_str))
+        super::spelling::unknown(kind, name, imports.map(String::as_str))
     }
     // Use the selected manual's actual worker operations. Resolve first
     // so a module alias or named callback gets exactly the same check.
@@ -638,7 +638,7 @@ impl Parser {
         } else if first == "lantern" && self.at(".") {
             Ok(format!("lantern::rv_{}", self.module_item(&first)?))
         } else if self.at(".") {
-            Err(self.unknown_module(&first))
+            Err(self.unknown_module("value", &first))
         } else {
             Ok(format!("rv_{first}"))
         }
@@ -663,6 +663,19 @@ impl Parser {
     }
 
     #[cfg(rv_scanner)]
+    fn type_result<T>(&mut self, next: usize, result: Result<T>) -> Result<T> {
+        self.words.pos = next;
+        result.map_err(|message| {
+            if message == "unknown type module" {
+                if let Some(name) = self.words.all.get(next.saturating_sub(1)) {
+                    return self.unknown_module("type module", name);
+                }
+            }
+            message
+        })
+    }
+
+    #[cfg(rv_scanner)]
     fn parse_type(&mut self, infer: bool) -> Result<String> {
         let (next, result) = super::scanner::parse_type(
             self.words.all.clone(),
@@ -670,8 +683,7 @@ impl Parser {
             self.type_imports(),
             infer,
         );
-        self.words.pos = next;
-        result
+        self.type_result(next, result)
     }
 
     #[cfg(not(rv_scanner))]
@@ -798,6 +810,9 @@ impl Parser {
                 self.named_type(format!("lantern::rv_{item}"), infer, depth)?
             }
             _ if self.at("<") => self.named_type(format!("rv_{name}"), infer, depth)?,
+            _ if self.at(".") && !self.external.contains(&name) => {
+                return Err(self.unknown_module("type module", &name));
+            }
             _ => self.qualified(name)?,
         })
     }
@@ -1602,8 +1617,7 @@ impl Parser {
         if result.is_ok() {
             self.declarations.reference_types(&self.words.all, self.words.pos..next);
         }
-        self.words.pos = next;
-        result
+        self.type_result(next, result)
     }
 
     #[cfg(not(rv_scanner))]
@@ -2044,7 +2058,7 @@ impl Parser {
                 self.named_call(token, scope, loop_source)?
             }
             _ if self.at(".") && self.words.as_slice().get(2).is_some_and(|t| t == "(") => {
-                return Err(self.unknown_module(&token));
+                return Err(self.unknown_module("value", &token));
             }
             _ if self.declarations.is_function(&format!("rv_{token}")) => {
                 let target = format!("rv_{token}");
@@ -2801,8 +2815,7 @@ impl Parser {
         if result.is_ok() {
             self.declarations.reference_types(&self.words.all, self.words.pos..next);
         }
-        self.words.pos = next;
-        result
+        self.type_result(next, result)
     }
 
     #[cfg(rv_scanner)]

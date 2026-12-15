@@ -176,6 +176,11 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         if item.error != "" { return item; }
         return named_type(text_join(["lantern::rv_", item.code], ""), tokens, item.next, standard, external, aliases, synchronous, infer, depth);
     }
+    if following == "." {
+        // Stop on the qualifier so the driver can suggest a visible alias
+        // or the missing standard import at its original position.
+        return ParsedType("", pos, "unknown type module");
+    }
     return named_type(text_join(["rv_", name], ""), tokens, pos, standard, external, aliases, synchronous, infer, depth);
 }
 

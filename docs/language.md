@@ -354,6 +354,10 @@ imported module name or alias in that file. A field such as `sprite.art`
 keeps its name. The same syntax works with `use rust` and `use sdk` in
 [native programs](toolchain.md). An alias selects no additional dependencies.
 
+A type path needs an imported module or alias. For example, `json.Value`
+requires `use std json;` in the same file. RustV points to a missing
+import and suggests a nearby name for a misspelled alias.
+
 ## Local modules
 
 In 0.0.4, put `module deliveries;` at the start of a file to give
