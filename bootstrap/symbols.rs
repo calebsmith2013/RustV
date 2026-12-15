@@ -39,7 +39,9 @@ fn implementation_owner(words: &[String], mut pos: usize, end: usize) -> usize {
             pos += 1;
         }
     }
-    if pos + 2 < end && words[pos + 1] == "for" {
+    if pos + 4 < end && words[pos + 1] == "." && words[pos + 3] == "for" {
+        pos + 4
+    } else if pos + 2 < end && words[pos + 1] == "for" {
         pos + 2
     } else if pos < end {
         pos

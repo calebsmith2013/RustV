@@ -13,7 +13,6 @@ use std::path::PathBuf;
 
 pub(super) struct Project {
     pub index: Index,
-    pub owned: BTreeSet<PathBuf>,
     pub original: BTreeMap<PathBuf, String>,
 }
 
@@ -57,10 +56,10 @@ impl Project {
         Ok(Self {
             index: Index {
                 files: documents,
+                owned,
                 paths,
             },
             original,
-            owned,
         })
     }
 

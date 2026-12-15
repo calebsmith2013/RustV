@@ -24,6 +24,9 @@ fn main() -> result<unit> {
         "impl", "Read", "for", "Point", "{",
             "fn", "get", "(", "self", ")", "{", "}",
         "}",
+        "impl", "other", ".", "Show", "for", "Tag", "{",
+            "fn", "show", "(", "self", ")", "{", "}",
+        "}",
         "fn", "unfinished", "(",
     ];
     for item in source_symbols(words) {
@@ -50,6 +53,8 @@ Read trait Read {
 Read fn get ;
 Point impl Read {
 Point fn get {
+Tag impl other {
+Tag fn show {
 - fn unfinished EOF
 """)
     print("Header owners, nested defaults, partial source and body boundaries passed")

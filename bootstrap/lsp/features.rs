@@ -157,7 +157,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                 for file in index.files.values().filter(|d| d.namespace == ns) {
                     for d in &file.definitions {
                         if matches!(&d.key, Key::Method(_, ty, _) | Key::Field(_, ty, _) if ty == &owner)
-                            && (d.public || doc.namespace == ns)
+                            && (doc.namespace == ns || index.public(file, d))
                         {
                             let kind = if d.kind == 8 { 5 } else { 2 };
                             completion(&mut list, &d.name, kind, &d.detail, &d.docs);
@@ -453,7 +453,7 @@ fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Str
     format!("{{\"activeSignature\":0,\"activeParameter\":{active},\"signatures\":[{{\"label\":{},\"documentation\":{},\"parameters\":{items}}}]}}",quote(label),quote(docs))
 }
 
-fn reference_matches(index: &Index, doc: &Document, key: &Key, declare: bool) -> Vec<String> {
+pub(super) fn references(index: &Index, doc: &Document, key: &Key, declare: bool) -> Vec<usize> {
     let mut found = vec![];
     let spelling = match key {
         Key::Item(_, name) | Key::Method(_, _, name) | Key::Field(_, _, name) => {
@@ -472,7 +472,7 @@ fn reference_matches(index: &Index, doc: &Document, key: &Key, declare: bool) ->
             continue;
         }
         if reference_key(index, doc, i).as_ref() == Some(key) {
-            found.push(doc.location(i));
+            found.push(i);
         }
     }
     found
@@ -560,6 +560,15 @@ pub(super) fn request(
     };
     let definition = index.find(&key);
     match method {
+        "textDocument/prepareRename" => Ok(super::rename::prepare(index, doc, i, &key)),
+        "textDocument/rename" => {
+            super::rename::rename(index, &key, params.field("newName")?.text()?)
+        }
+        "textDocument/documentHighlight" => Ok(array(
+            references(index, doc, &key, true)
+                .into_iter()
+                .map(|i| format!(r#"{{"range":{}}}"#, doc.range(i))),
+        )),
         "textDocument/definition" => {
             Ok(definition.map_or("null".into(), |(file, d)| file.location(d.index)))
         }
@@ -570,12 +579,11 @@ pub(super) fn request(
                     .and_then(|c| c.field("includeDeclaration")),
                 Ok(Value::Bool(true))
             );
-            Ok(array(
-                index
-                    .files
-                    .values()
-                    .flat_map(|d| reference_matches(index, d, &key, declare)),
-            ))
+            Ok(array(index.files.values().flat_map(|d| {
+                references(index, d, &key, declare)
+                    .into_iter()
+                    .map(|i| d.location(i))
+            })))
         }
         "textDocument/hover" => {
             let text = if let Some((_, d)) = definition {

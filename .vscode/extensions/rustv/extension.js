@@ -104,7 +104,9 @@ async function activate(context) {
             next = new Client(config.get('server.path'), text => output.append(text), (method, params) => {
                 if (id === serial) publish(method, params);
             });
-            await next.start(workspace.workspaceFolders?.[0]?.uri.toString() ?? null);
+            const folders = workspace.workspaceFolders?.filter(f => f.uri.scheme === 'file')
+                .map(f => ({ name: f.name, uri: f.uri.toString() }));
+            await next.start(folders?.[0]?.uri ?? null, folders);
             if (id !== serial) return next.stop();
             server = next;
             workspace.textDocuments.forEach(open);
@@ -124,6 +126,7 @@ async function activate(context) {
     subscriptions.push(
         commands.registerCommand('rustv.restart', restart),
         workspace.onDidGrantWorkspaceTrust(restart),
+        workspace.onDidChangeWorkspaceFolders(restart),
         workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('rustv.server')) restart(); }),
         workspace.onDidOpenTextDocument(open),
         workspace.onDidChangeTextDocument(({ document: d, contentChanges }) => {
@@ -153,7 +156,10 @@ async function activate(context) {
                 textDocument: textDocument(doc), ...params,
             }, token);
             if (current === server && doc.version === version && !token.isCancellationRequested) return result;
-        } catch (error) { output.appendLine(error.message); }
+        } catch (error) {
+            if (method === 'rename' && !token.isCancellationRequested) throw error;
+            output.appendLine(error.message);
+        }
     }
 
     subscriptions.push(
@@ -208,6 +214,51 @@ async function activate(context) {
             async provideReferences(d, p, context, token) {
                 const refs = await request('references', d, { position: position(p), context }, token);
                 return refs?.map(location);
+            }
+        }),
+        languages.registerDocumentHighlightProvider(selector, {
+            async provideDocumentHighlights(d, p, token) {
+                if (!server) await starting;
+                if (!server?.capabilities.documentHighlightProvider) return;
+                const rows = await request('documentHighlight', d, { position: position(p) }, token);
+                return rows?.map(h => new vscode.DocumentHighlight(range(h.range)));
+            }
+        }),
+        languages.registerWorkspaceSymbolProvider({
+            async provideWorkspaceSymbols(query, token) {
+                if (!server) await starting;
+                const current = server;
+                if (!current?.capabilities.workspaceSymbolProvider || current.dead) return;
+                try {
+                    const rows = await current.request('workspace/symbol', { query }, token);
+                    if (current !== server || token.isCancellationRequested) return;
+                    return rows?.map(s => new vscode.SymbolInformation(
+                        s.name, s.kind - 1, s.containerName, location(s.location)));
+                } catch (error) { output.appendLine(error.message); }
+            }
+        }),
+        languages.registerRenameProvider(selector, {
+            async prepareRename(d, p, token) {
+                if (!server) await starting;
+                if (!server?.capabilities.renameProvider) return;
+                const target = await request('prepareRename', d, { position: position(p) }, token);
+                return target && { range: range(target.range), placeholder: target.placeholder };
+            },
+            async provideRenameEdits(d, p, newName, token) {
+                if (!server) await starting;
+                if (!server?.capabilities.renameProvider) return;
+                const versions = new Map(workspace.textDocuments.filter(active).map(doc => [doc, doc.version]));
+                const result = await request('rename', d, { position: position(p), newName }, token);
+                if (!result?.changes) return;
+                const edit = new vscode.WorkspaceEdit();
+                for (const [uri, changes] of Object.entries(result.changes)) {
+                    edit.set(vscode.Uri.parse(uri), changes.map(e =>
+                        vscode.TextEdit.replace(range(e.range), e.newText)));
+                }
+                for (const [doc, version] of versions) {
+                    if (doc.isClosed || version !== doc.version) throw new Error('The project changed. Try Rename again.');
+                }
+                return edit;
             }
         }),
         languages.registerDocumentSymbolProvider(selector, {

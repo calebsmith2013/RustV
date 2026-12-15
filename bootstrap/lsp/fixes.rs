@@ -79,7 +79,7 @@ pub(super) fn import(doc: &Document, name: &str) -> Option<Edit> {
 }
 
 fn compiler_hint(project: &Project, error: &str) -> Option<(PathBuf, String, Edit)> {
-    for path in &project.owned {
+    for path in &project.index.owned {
         let Some(details) = error
             .strip_prefix(path.to_str()?)
             .and_then(|s| s.strip_prefix(':'))
@@ -159,7 +159,7 @@ pub(super) fn run(mut project: Project, check_only: bool, dry: bool) -> Result<(
     }
 
     let mut changes = vec![];
-    for path in &project.owned {
+    for path in &project.index.owned {
         let doc = &project.index.files[path];
         let mut edits = vec![];
         for issue in lint::warnings(&project.index, doc) {
@@ -187,6 +187,7 @@ pub(super) fn run(mut project: Project, check_only: bool, dry: bool) -> Result<(
         update(&mut project, &path, edits)?;
     }
     let changed: Vec<_> = project
+        .index
         .owned
         .iter()
         .filter(|path| project.index.files[*path].text != project.original[*path])

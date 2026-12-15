@@ -8,7 +8,7 @@ use super::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Key {
     Module(String),
     Item(String, String),
@@ -39,6 +39,8 @@ pub(super) struct Document {
     pub namespace: String,
     pub imports: BTreeMap<String, (bool, String)>,
     pub definitions: Vec<Definition>,
+    // First token of the method name -> trait name in impl Trait for Type.
+    pub contracts: BTreeMap<usize, usize>,
     // Last token of a callback header -> opening pipe. Signature help
     // skips both the parameter commas and an optional result annotation.
     pub callback_headers: BTreeMap<usize, usize>,
@@ -51,6 +53,17 @@ fn identifier(s: &str) -> bool {
 }
 
 impl Document {
+    pub fn read(path: &Path, open: &super::Buffers) -> Option<Self> {
+        if let Some(doc) = open.get(path) {
+            Some(Self::new(doc.uri.clone(), doc.text.clone()))
+        } else {
+            Some(Self::new(
+                sdk::file_url(path).ok()?,
+                std::fs::read_to_string(path).ok()?,
+            ))
+        }
+    }
+
     pub fn new(uri: String, text: String) -> Self {
         let lines = Lines::new(&text);
         let mut starts = vec![];
@@ -77,6 +90,7 @@ impl Document {
             imports: BTreeMap::new(),
             definitions: vec![],
             callback_headers: BTreeMap::new(),
+            contracts: BTreeMap::new(),
             visible_from: BTreeMap::new(),
         };
         doc.collect();
@@ -280,9 +294,7 @@ impl Document {
 
     pub fn initializer_last(&self, i: usize) -> Option<usize> {
         let end = self.visible_from.get(&i)?.checked_sub(1)?;
-        (self.word(end) == ";")
-            .then(|| end.checked_sub(1))
-            .flatten()
+        if self.word(end) == ";" { end.checked_sub(1) } else { None }
     }
 
     pub fn visible(&self, def: &Definition, at: usize) -> bool {
@@ -316,6 +328,9 @@ impl Document {
             for symbol in super::super::symbols::source_symbols(&mut self.names) {
                 if symbol.owner > 0 && self.word(symbol.first) == "fn" {
                     methods.insert(symbol.first, self.word(symbol.owner).to_owned());
+                    if symbol.owner > 1 && self.word(symbol.owner - 1) == "for" {
+                        self.contracts.insert(symbol.first + 1, symbol.owner - 2);
+                    }
                 }
             }
         }
@@ -540,20 +555,34 @@ impl Document {
 pub(super) struct Index {
     pub files: BTreeMap<PathBuf, Document>,
     pub paths: Vec<PathBuf>,
+    // Only complete, project-owned snapshots can be rewritten.
+    pub owned: BTreeSet<PathBuf>,
 }
 
 impl Index {
     pub fn new(path: &Path, open: &BTreeMap<PathBuf, Open>) -> Self {
         let mut selected = BTreeSet::new();
         let mut paths = vec![];
+        let mut owned = BTreeSet::new();
+        let mut complete = true;
         if let Some(folder) = path.parent().and_then(workspace::root) {
             if let Ok(project) = workspace::Project::load(folder) {
                 let tests = project
                     .tests()
-                    .unwrap_or_default()
+                    .unwrap_or_else(|_| {
+                        complete = false;
+                        vec![]
+                    })
                     .into_iter()
                     .map(normalize)
                     .collect::<Vec<_>>();
+                owned.extend(
+                    project.files[..project.owned]
+                        .iter()
+                        .cloned()
+                        .map(normalize),
+                );
+                owned.extend(tests.iter().cloned());
                 selected.extend(project.files.into_iter().map(normalize));
                 // Keep test references navigable without compiling test-only
                 // declarations into an application unless a test is open.
@@ -569,22 +598,34 @@ impl Index {
                 } else {
                     paths.clear();
                     selected.clear();
+                    owned.clear();
+                    complete = false;
                 }
+            } else {
+                complete = false;
             }
         }
         if paths.is_empty() {
             paths.push(path.to_owned());
+            owned.insert(path.to_owned());
         }
         selected.insert(path.to_owned());
         let mut files = BTreeMap::new();
         for p in selected {
-            if let Some(doc) = open.get(&p) {
-                files.insert(p, Document::new(doc.uri.clone(), doc.text.clone()));
-            } else if let (Ok(uri), Ok(src)) = (sdk::file_url(&p), std::fs::read_to_string(&p)) {
-                files.insert(p, Document::new(uri, src));
+            if let Some(doc) = Document::read(&p, open) {
+                files.insert(p, doc);
+            } else {
+                complete = false;
             }
         }
-        Self { files, paths }
+        if !complete {
+            owned.clear();
+        }
+        Self {
+            files,
+            paths,
+            owned,
+        }
     }
     pub fn find(&self, key: &Key) -> Option<(&Document, &Definition)> {
         self.files.values().find_map(|doc| {
@@ -593,6 +634,21 @@ impl Index {
                 .find(|d| &d.key == key)
                 .map(|d| (doc, d))
         })
+    }
+    // Implementations of exported traits are public without a second pub.
+    pub fn public(&self, doc: &Document, def: &Definition) -> bool {
+        if def.public {
+            return true;
+        }
+        let Key::Method(ns, owner, _) = &def.key else {
+            return false;
+        };
+        let key = match doc.contracts.get(&def.index) {
+            Some(pos) => doc.key(*pos),
+            None => Some(Key::Item(ns.clone(), owner.clone())),
+        };
+        key.and_then(|key| self.find(&key))
+            .is_some_and(|(_, item)| item.public && item.kind == 11)
     }
     pub fn resolve(&self, doc: &Document, i: usize) -> Option<Key> {
         if i >= 2 && doc.word(i - 1) == "." && !doc.imports.contains_key(doc.word(i - 2)) {
@@ -611,7 +667,7 @@ impl Index {
                             method
                         };
                     let (file, def) = self.find(&key)?;
-                    (def.public || file.namespace == doc.namespace).then_some(key)
+                    (file.namespace == doc.namespace || self.public(file, def)).then_some(key)
                 });
             let first = found.next()?;
             return found.next().is_none().then_some(first);

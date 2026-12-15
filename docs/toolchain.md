@@ -206,6 +206,10 @@ Type a dot after a module name, a record or one of its fields to see available m
 
 Use **Go to Definition**, **Find All References** and the outline to explore functions, methods, variables, record fields and local modules. For a field, references include labels in record literals and accesses through nested records. The server checks unsaved buffers together, reports source errors and offers quick fixes for suggested spellings and missing standard imports. **Format Document** returns the same edits as `rustv fmt`.
 
+Use **Go to Symbol in Workspace** to search the project's source files, local libraries, tests and open files. A qualified search such as `deliveries.score` narrows the results to one module.
+
+**Rename Symbol** (F2 in VS Code) updates a declaration and its uses, including named arguments, interpolated expressions and matching trait implementations. The server checks for changes in name resolution and asks the compiler to verify the edited project, including test files. Review the proposed edits in the editor. Other projects that import a public name need a separate update. The entry point, module names, standard APIs and dependencies are outside the rename scope.
+
 Background checks never run the application or an external Cargo build. Run `rustv check` explicitly for projects using `use rust`. In VS Code, **RustV Language Tools** starts the server in trusted workspaces. Set `rustv.server.path` to the absolute path of a development compiler if it isn't on PATH. Set `rustv.server.enabled` to false for highlighting alone.
 
 To make a game in VS Code, open a trusted workspace folder and choose **RustV: New Lantern Game** from the Command Palette. The picker searches the installed compiler's starters. Pick **Pearlight**, enter a new folder name and choose **Play with Tests**. Open `harvest_test.rv` to [try changing the score](lantern-web.md#check-the-harvest-in-pearlight). The command works from an empty folder and leaves existing folders alone.

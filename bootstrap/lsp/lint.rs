@@ -304,7 +304,7 @@ pub(super) fn run(args: &[OsString], fix: bool) -> Result<()> {
     }
     project.analyze()?;
     let mut messages = vec![];
-    for path in &project.owned {
+    for path in &project.index.owned {
         let doc = &project.index.files[path];
         messages.extend(
             warnings(&project.index, doc)

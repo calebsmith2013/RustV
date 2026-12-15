@@ -98,6 +98,14 @@ exports.run = async () => {
     assert.ok(symbols.some(s => s.name === 'main'));
     const refs = await execute('Reference', at('day.score', 5));
     assert.ok(refs.some(ref => ref.uri.fsPath === doc.fileName));
+    const matches = await commands.executeCommand('vscode.executeWorkspaceSymbolProvider', 'deliveries.score');
+    assert.ok(matches.some(s => s.name === 'score' && path.basename(s.location.uri.fsPath) === 'day.rv'));
+    const highlights = await commands.executeCommand('vscode.executeDocumentHighlights', uri, at('day.score', 5));
+    assert.ok(highlights.some(h => doc.getText(h.range) === 'score'));
+    const rename = await execute('DocumentRename', at('day.score', 5), 'points');
+    assert.deepEqual(rename.entries().map(([file, edits]) => [path.basename(file.fsPath), edits.length]).sort(),
+        [['day.rv', 1], ['main.rv', 1]]);
+    assert.ok(rename.get(uri).every(e => doc.getText(e.range) === 'score' && e.newText === 'points'));
     const items = await execute('CompletionItem', at('day.score', 4), '.');
     assert.ok(items.items.some(s => s.label === 'score'));
     assert.ok(items.items.every(s => s.label !== 'bonus'));
@@ -129,7 +137,7 @@ exports.run = async () => {
     assert.ok((await execute('Definition', at('day.score', 5))).length);
     await commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
     await window.showTextDocument(await workspace.openTextDocument(uri));
-    await projectCommands(folder);
+    if (!process.env.RUSTV_EDITOR_ONLY) await projectCommands(folder);
     fs.writeFileSync(path.join(folder, 'tested'), 'passed\n');
-    console.log('RustV editor providers, unsaved diagnostics, quick fix, formatting, restart, tests and previews passed');
+    console.log('RustV editor providers, verified rename, search, unsaved diagnostics, quick fix, formatting and restart passed');
 };

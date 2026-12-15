@@ -87,14 +87,15 @@ class Client {
         }).finally(() => cancel?.dispose());
     }
 
-    async start(rootUri) {
+    async start(rootUri, workspaceFolders) {
         const timer = setTimeout(() => this.fail(new Error('RustV startup timed out')), 15000);
         try {
             const result = await this.request('initialize', {
-                processId: process.pid, rootUri,
+                processId: process.pid, rootUri, workspaceFolders,
                 capabilities: {general: {positionEncodings: ['utf-16']}},
             });
             if (!result?.capabilities) throw new Error('Compiler did not start a language server');
+            this.capabilities = result.capabilities;
             this.send('initialized', {});
         } finally { clearTimeout(timer); }
     }

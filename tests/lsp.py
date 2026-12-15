@@ -112,7 +112,13 @@ fn bonus() -> int { return 2; }
         ask("textDocument/hover", error=-32002)
         caps = ask("initialize", dict(processId=os.getpid(), rootUri=folder.as_uri(), capabilities={}))["capabilities"]
         assert caps["positionEncoding"] == "utf-16" and caps["documentFormattingProvider"]
+        assert caps["renameProvider"]["prepareProvider"] and caps["workspaceSymbolProvider"]
         send("initialized", {})
+        # Even before opening a document the initialized project is searchable.
+        matches = ask("workspace/symbol", dict(query="sUnRiSe.Sco"))
+        assert [(m["name"], m["containerName"], m["location"]["uri"]) for m in matches] == [
+            ("score", "sunrise", day.as_uri())], matches
+        ask("workspace/symbol", dict(query=2), error=-32602)
         ask("unknown", error=-32601)
         ask("textDocument/hover", dict(textDocument=dict(uri="file://remote/a.rv")), error=-32602)
         send("textDocument/didOpen", dict(textDocument=dict(uri=uri, version=1, languageId="rustv", text=src)))
@@ -132,6 +138,19 @@ fn bonus() -> int { return 2; }
         assert any(c["label"] == "total" for c in feature("completion", "score(total", 7))
         assert feature("signatureHelp", "score(total", 7)["signatures"][0]["parameters"] == [{"label": "int n"}]
         assert [s["name"] for s in feature("documentSymbol")] == ["main"]
+        assert feature("prepareRename", "fn main", 4) is None
+        assert feature("prepareRename", "lists.map", 7) is None
+        prepared = feature("prepareRename", "day.score", 7)
+        assert prepared["placeholder"] == "score" and prepared["range"] == refs[0]["range"], prepared
+        highlights = feature("documentHighlight", "day.score", 6)
+        assert [h["range"] for h in highlights] == [r["range"] for r in refs], highlights
+        changes = feature("rename", "day.score", 6, newName="points")["changes"]
+        assert set(changes) == {day.as_uri(), uri}, changes
+        assert changes[uri] == [dict(range=r["range"], newText="points") for r in refs], changes
+        assert changes[day.as_uri()] == [dict(range=found["range"], newText="points")], changes
+        for name in ["3bad", "not valid", "fn", "_", "bonus", "bad🌱", "new.name"]:
+            ask("textDocument/rename", dict(textDocument=doc, position=position(src, "day.score", 7),
+                                            newName=name), error=-32602)
         if catalog.exists():
             entries = feature("completion", "lists.map", 6)
             assert any(c["label"] == "map" and "list<U>" in c["detail"] for c in entries), entries[:3]
@@ -145,6 +164,8 @@ fn bonus() -> int { return 2; }
         changed = module.replace("fn score", "fn points")
         send("textDocument/didOpen", dict(textDocument=dict(uri=day.as_uri(), version=1, text=changed)))
         assert diagnostics(1, day.as_uri()) == []
+        assert len(ask("workspace/symbol", dict(query="POINTS"))) == 1
+        assert len(ask("workspace/symbol", dict(query="score"))) == 1
         errors = diagnostics(1)
         assert errors and "score" in errors[0]["message"], errors
         assert [c["label"] for c in feature("completion", "day.score", 4)] == ["points"]
@@ -403,6 +424,12 @@ fn main() {
         assert {item["label"]: item["kind"] for item in members} == {"name": 5, "size": 5, "upper": 2}, members
         refs = at_label("references", "name: ", context=dict(includeDeclaration=True))
         assert len(refs) == 4, refs
+        renamed = at_label("rename", "name: ", newName="title")["changes"]
+        assert list(renamed) == [uri] and len(renamed[uri]) == 4, renamed
+        assert [r["range"] for r in renamed[uri]] == [r["range"] for r in refs], renamed
+        matches = ask("workspace/symbol", dict(query="label.nam"))
+        assert len(matches) == 1 and matches[0]["kind"] == 8, matches
+        assert not ask("workspace/symbol", dict(query="value")), "local variable in workspace search"
         sample = """fn combine(int first, int second = 2, int third = 3) -> int { first + second + third }
 fn main() {
     let output = combine(combine(first: 4, second: 2), third: 8, second: 1);
@@ -436,6 +463,59 @@ fn main() {}"""
 fn main() { let text = Label("hello"); print(text.name); }"""
             edit(33, sample)
             assert [i["label"] for i in at_label("completion", "name); }")] == ["name"]
+        sample = """use local sunrise as day;
+fn total(int amount) -> int { amount + 1 }
+fn main() {
+    let amount = 3;
+    let tip = 1;
+    print(f"🌊 {day.score(n: amount)} {total(amount: tip)}");
+    print("amount"); // amount
+}"""
+        edit(34, sample)
+        assert diagnostics(34) == []
+        assert len(at_label("rename", "amount = 3", newName="cost")["changes"][uri]) == 2
+        assert len(at_label("rename", "amount: tip", newName="base")["changes"][uri]) == 3
+        edits = at_label("rename", "n: amount", newName="count")["changes"]
+        assert len(edits[day.as_uri()]) == 2 and len(edits[uri]) == 1, edits
+        for name in ["tip", "total"]:
+            ask("textDocument/rename", dict(textDocument=doc, position=position(sample, "amount ="),
+                                            newName=name), error=-32602)
+        sample = """trait Score { fn rank(self, int n) -> int; }
+struct Mark(int v);
+impl Score for Mark { fn rank(self, int n) -> int { self.v + n } }
+struct Other(int v);
+impl Other { fn rank(self, int n) -> int { self.v - n } }
+fn rating<T: Score>(T item) -> int { item.rank(n: 1) }
+fn main() { let m = Mark(3); let few = m.rank(n: 2); }"""
+        edit(35, sample)
+        assert diagnostics(35) == []
+        for use, name, count in [("rank(self", "evaluate", 4), ("n: 2", "extra", 5)]:
+            edits = at_label("rename", use, newName=name)["changes"][uri]
+            assert len(edits) == count and all(e["newText"] == name for e in edits), edits
+        # Both trait names and receiver types come from aliased local modules.
+        contract = folder / "labels.rv"
+        contract.write_text("module labels;\npub trait Labeled { fn label(self, text prefix) -> text; }")
+        implementation = folder / "orders.rv"
+        implementation.write_text("""module orders;
+use local labels as tags;
+pub struct Order(text name);
+impl tags.Labeled for Order {
+    fn label(self, text prefix) -> text { prefix + self.name }
+}""")
+        sample = """use local orders as shop;
+use local labels as tags;
+fn describe<T: tags.Labeled>(T item) -> text { item.label(prefix: "order ") }
+fn main() {
+    let tea = shop.Order("tea");
+    print(describe(tea));
+    print(tea.label(prefix: "hot "));
+}"""
+        edit(36, sample)
+        assert diagnostics(36) == []
+        assert at_label("definition", 'label(prefix: "order')["uri"] == contract.as_uri()
+        assert at_label("definition", 'label(prefix: "hot')["uri"] == implementation.as_uri()
+        edits = at_label("rename", 'label(prefix: "hot', newName="display")["changes"]
+        assert set(edits) == {uri, contract.as_uri(), implementation.as_uri()} and len(edits[uri]) == 2, edits
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module
@@ -456,8 +536,22 @@ fn main() { let text = Label("hello"); print(text.name); }"""
         assert diagnostics(1, target) == []
         found = ask("textDocument/definition", dict(textDocument=dict(uri=target), position=position(body, "score(3)", 1)))
         assert found["uri"] == lib.as_uri(), found
+        changes = ask("textDocument/rename", dict(textDocument=dict(uri=lib.as_uri()),
+                      position=position(lib.read_text(), "score"), newName="count"))["changes"]
+        assert set(changes) == {target, lib.as_uri()}, changes
         send("textDocument/didClose", dict(textDocument=dict(uri=target)))
         assert diagnostics(None, target) == []
+        dep = folder / "dependency"
+        dep.mkdir()
+        (dep / "lib.rv").write_text("fn double(int n) -> int { n * 2 }")
+        (folder / "RustV.toml").write_text('[dependencies]\nhelper = "dependency"\n')
+        sample = "fn main() { let value = double(5); }"
+        send("textDocument/didOpen", dict(textDocument=dict(uri=uri, version=37, text=sample)))
+        assert diagnostics(37) == []
+        assert at_label("prepareRename", "double") is None
+        assert at_label("definition", "double")["uri"] == (dep / "lib.rv").as_uri()
+        ask("textDocument/rename", dict(textDocument=doc, position=position(sample, "double"),
+                                         newName="twice"), error=-32602)
         assert ask("shutdown") is None
         send("exit")
         assert proc.wait(timeout=10) == 0, proc.stderr.read().decode()
@@ -469,5 +563,5 @@ fn main() { let text = Label("hello"); print(text.name); }"""
 
 with tempfile.TemporaryDirectory(prefix="RustV editor # 🌙 ") as tmp:
     exercise(Path(tmp).resolve())
-print("LSP framing, symbols, UTF-16 navigation, unsaved multi-file diagnostics and formatting passed",
+print("LSP search, verified project renames, UTF-16 navigation, unsaved diagnostics and formatting passed",
       "with the offline API catalog" if catalog.exists() else "without the optional manual")

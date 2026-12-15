@@ -501,7 +501,7 @@ impl Parser {
         }
         Ok(format!("p_{}", self.name()?))
     }
-    fn reserved_name(name: &str) -> bool {
+    pub(super) fn reserved_name(name: &str) -> bool {
         matches!(name, "_" | "lantern" | "as" | "use" | "fn" | "mut" | "let" | "const"
             | "struct" | "enum" | "copy" | "return" | "spawn" | "if" | "else" | "match"
             | "for" | "in" | "while" | "break" | "continue" | "true" | "false" | "unit")

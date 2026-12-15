@@ -14,11 +14,13 @@ use std::path::PathBuf;
 mod catalog;
 mod check;
 mod features;
-mod index;
-mod protocol;
-mod project;
-mod lint;
 mod fixes;
+mod index;
+mod lint;
+mod project;
+mod protocol;
+mod rename;
+mod search;
 
 pub(super) fn inspect(args: &[OsString], fix: bool) -> Result<()> {
     lint::run(args, fix)
@@ -37,6 +39,8 @@ const CAPABILITIES: &str = r#"{"capabilities":{
     "positionEncoding":"utf-16",
     "textDocumentSync":{"openClose":true,"change":1,"save":{"includeText":true}},
     "hoverProvider":true,"definitionProvider":true,"referencesProvider":true,
+    "renameProvider":{"prepareProvider":true},"workspaceSymbolProvider":true,
+    "documentHighlightProvider":true,
     "codeActionProvider":{"codeActionKinds":["quickfix"]},
     "documentSymbolProvider":true,"documentFormattingProvider":true,
     "completionProvider":{"triggerCharacters":["."]},
@@ -121,6 +125,7 @@ fn serve() -> Result<()> {
     let mut input = std::io::stdin().lock();
     let mut open = Buffers::new();
     let mut initialized = false;
+    let mut roots = Default::default();
     let mut shutdown = false;
     let mut catalog = None;
     let checker = check::Checker::start()?;
@@ -172,6 +177,7 @@ fn serve() -> Result<()> {
         let result = match method {
             "initialize" if !initialized => {
                 initialized = true;
+                roots = search::roots(params);
                 Ok(CAPABILITIES.to_owned())
             }
             _ if !initialized => {
@@ -187,7 +193,11 @@ fn serve() -> Result<()> {
                 checker.stop();
                 Ok("null".into())
             }
-            "textDocument/codeAction"
+            "workspace/symbol" => search::symbols(params, &roots, &open),
+            "textDocument/prepareRename"
+            | "textDocument/rename"
+            | "textDocument/documentHighlight"
+            | "textDocument/codeAction"
             | "textDocument/hover"
             | "textDocument/definition"
             | "textDocument/references"

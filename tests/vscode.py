@@ -35,10 +35,11 @@ with tempfile.TemporaryDirectory(prefix="rustv-editor-") as tmp:
     }))
     folder = temp / "Score board"
     shutil.copytree(root / "examples/modules", folder, ignore=shutil.ignore_patterns(".rustv"))
-    game = folder / "Cloud & Moon"
-    subprocess.run([driver, "new", "--lantern", game], check=True, stdout=subprocess.PIPE, timeout=20)
-    (game / "tests").mkdir(exist_ok=True)
-    (game / "tests/flight.rv").write_text("fn test_score() -> bool { true }\n")
+    if not os.environ.get('RUSTV_EDITOR_ONLY'):
+        game = folder / "Cloud & Moon"
+        subprocess.run([driver, "new", "--lantern", game], check=True, stdout=subprocess.PIPE, timeout=20)
+        (game / "tests").mkdir(exist_ok=True)
+        (game / "tests/flight.rv").write_text("fn test_score() -> bool { true }\n")
     if len(sys.argv) > 2:
         with zipfile.ZipFile(sys.argv[2]) as package:
             package.extractall(temp / "unpacked")
