@@ -57,6 +57,14 @@ fn main() -> result<unit> {
     text_append(title, title);
     text_append(title, key);
     if title != "ccblue" || sections[1] != "edc" { return err("append snapshot"); }
+    if text_join([key, "雪", row.0,], ":",) != "blue:雪:b" { return err("join parts"); }
+    if text_join(page.names, row.0) != "redbblue" { return err("join list"); }
+    if text_join([], ",") != "" { return err("join empty"); }
+    let mut prefix = "old";
+    let joined = text_join([prefix, select_key(|| { prefix = "new"; "tail" })], "-");
+    if joined != "old-tail" || prefix != "new" { return err("join part changed"); }
+    let glue = text_join(names, select_key(|| { names[0] = "plum"; "+" }));
+    if glue != "red+green" || names[0] != "plum" { return err("join separator changed"); }
     print(int_text(fixed(11, 12, true)));
     ok(())
 }

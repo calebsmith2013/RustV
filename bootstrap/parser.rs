@@ -175,11 +175,53 @@ impl Scope {
         Some(format!("{VALUE}::{operation}(&{place}, {key}).cloned()"))
     }
 
+    fn text_piece(&self, words: &[String]) -> Option<String> {
+        if let [word] = words {
+            if word.starts_with('"') { return Some(word.clone()); }
+        }
+        Some(format!("String::as_str(&{})", self.simple_place(words)?))
+    }
+
+    // The runtime joins a slice. A literal list of simple reads can form
+    // a slice of borrowed strings directly. Keep large lists on the heap.
+    fn text_join(&self, words: &[String]) -> Option<String> {
+        let words = match words {
+            [body @ .., comma] if comma == "," => body,
+            _ => words,
+        };
+        let inline = words.first()? == "[";
+        let offset = if inline {
+            words.iter().position(|w| w == "]")? + 1
+        } else {
+            words.iter().position(|w| w == ",")?
+        };
+        let (items, rest) = words.split_at(offset);
+        let (comma, separator) = rest.split_first()?;
+        if comma != "," { return None; }
+        let separator = self.text_piece(separator)?;
+        if !inline {
+            let list = self.simple_place(items)?;
+            return Some(format!("RvList::<String>::as_slice(&{list}).join({separator})"));
+        }
+        let inner = match items {
+            [_, body @ .., comma, _] if comma == "," => body,
+            [_, body @ .., _] => body,
+            _ => return None,
+        };
+        let mut pieces = Vec::new();
+        for piece in inner.split(|word| word == ",") {
+            if pieces.len() >= 64 { return None; }
+            pieces.push(self.text_piece(piece)?);
+        }
+        Some(format!("[{}].join({separator})", pieces.join(",")))
+    }
+
     // Borrow an SDK input only if the other argument cannot mutate it.
     // A call or block may change the binding before the read takes place,
     // and must still receive an independent snapshot in source order.
     fn value_read(&self, target: &str, words: &[String], args: &[String]) -> Option<String> {
         let by_index = match (target, args.len()) {
+            ("rv_text_join", 2) => return self.text_join(words),
             ("rv_list_first" | "rv_list_last" | "rv_map_len" | "rv_set_len", 1) => {
                 let first = self.simple_place(words)?;
                 return Some(format!("RvRead::{target}(&{first})"));

@@ -27,6 +27,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert module.count("RvList::element_ref(&p_words,") == 3
         assert "(p_words).element(0u64)" in module
         assert "(Clone::clone(&p_words)).element(" in module
+        assert '[String::as_str(&p_key),"雪",String::as_str(&p_row.0)].join(":")' in module
+        assert "RvList::<String>::as_slice(&p_page.p_names).join(String::as_str(&p_row.0))" in module
+        assert "rv_text_join(Clone::clone(&p_names)," in module
         assert "Box::pin(rv_fixed(" not in module
         assert "Box::pin(rv_index(" in module
         assert "Clone::clone(&p_pick)" not in module
@@ -42,11 +45,13 @@ with tempfile.TemporaryDirectory() as tmp:
 fn byte_at(int i, int n) -> int { if i == 0 { n } else { byte_at(i - 1, n + 1) } }
 fn map_len(text s) -> int { 3 }
 fn set_len(int n) -> bool { n == 5 }
+fn text_join(list<text> parts, text sep) -> text { "user" }
 fn main() -> result<unit> {
     let i = 2;
     let s = "word";
     let n = byte_at(i, 3);
     if !set_len(n) || map_len(s) != 3 { return err("shadowed"); }
+    if text_join([s, s], "-") != "user" { return err("join shadowed"); }
     ok(())
 }
 """, encoding="utf-8")
