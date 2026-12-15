@@ -776,8 +776,8 @@ impl Parser {
         Ok(format!("pub type rv_{name}{} = {target};\n", params.arguments()))
     }
 
-    fn record(&mut self, json: bool, abi: Option<&mut Interface>) -> Result<String> {
-        let sparse = json && self.at("sparse");
+    fn record(&mut self, format: Option<&str>, abi: Option<&mut Interface>) -> Result<String> {
+        let sparse = format == Some("json") && self.at("sparse");
         if sparse {
             self.discard()?;
         }
@@ -796,6 +796,8 @@ impl Parser {
         let mut args = Vec::new();
         let mut init = Vec::new();
         let mut layout_fields = Vec::new();
+        let mut columns = Vec::new();
+        let mut cells = BTreeSet::new();
         let mut names = BTreeSet::new();
         while !self.at(")") {
             let start = self.words.pos;
@@ -805,12 +807,21 @@ impl Parser {
             if !names.insert(field.clone()) {
                 return Err(format!("duplicate field {field} in {name}"));
             }
+            if format == Some("csv") {
+                if ty.starts_with("RvList<") || ty.starts_with("RvSet<") || ty.starts_with("RvMap<")
+                    || ty.starts_with("Option<Option<") || ty.starts_with('(')
+                {
+                    return Err(format!("CSV field {field} must be a scalar or optional scalar"));
+                }
+                cells.insert(format!("{ty}: rustv_modules::csv::Cell"));
+                columns.push(format!("({field:?}, <{ty} as rustv_modules::csv::Cell>::OPTIONAL)"));
+            }
             let field = format!("p_{field}");
             if abi.is_some() {
                 layout_fields.push((field.clone(), ty.clone()));
             }
             args.push(format!("{field}: {ty}"));
-            let rename = if json {
+            let rename = if format.is_some() {
                 let skip = if omit { ", skip_serializing_if = \"Option::is_none\"" } else { "" };
                 format!("#[serde(rename = {:?}{skip})] ", &field[2..])
             } else {
@@ -828,7 +839,7 @@ impl Parser {
         let attrs = if let Some(abi) = abi {
             abi.record(&name, layout_fields)?;
             String::from("#[repr(C)] ")
-        } else if json {
+        } else if format.is_some() {
             // DeserializeOwned already covers every input lifetime. Asking
             // Serde to infer a second bound on the same parameter is ambiguous.
             let extra = if declaration.contains("::DeserializeOwned") {
@@ -850,8 +861,18 @@ impl Parser {
                 return Err(format!("invalid record field order in {name}"));
             }
         }
+        // Typed CSV keeps a schema even if there are no records to
+        // serialize. Use the declared order and resolve aliases via Cell.
+        let schema = if format == Some("csv") {
+            if columns.is_empty() { return Err("a CSV record needs at least one column".into()); }
+            let bounds = cells.into_iter().collect::<Vec<_>>().join(",");
+            let columns = columns.join(",");
+            format!("impl{declaration} rustv_modules::csv::Record for rv_{name}{applied} where {bounds} {{ const COLUMNS: &'static [(&'static str,bool)] = &[{columns}]; }}\n")
+        } else {
+            String::new()
+        };
         #[cfg(rv_scanner)]
-        return Ok(super::scanner::render_record(
+        let record = super::scanner::render_record(
             name,
             attrs,
             declaration,
@@ -859,10 +880,11 @@ impl Parser {
             fields,
             args,
             init,
-        ));
+        );
         #[cfg(not(rv_scanner))]
-        Ok(format!("{attrs}#[derive(Clone)] pub struct rv_{name}{declaration} {{ {} }}\n pub async fn rv_{name}{declaration}({}) -> rv_{name}{applied} {{ rv_{name} {{ {} }} }}\n",
-            fields.join(","), args.join(","), init.join(",")))
+        let record = format!("{attrs}#[derive(Clone)] pub struct rv_{name}{declaration} {{ {} }}\n pub async fn rv_{name}{declaration}({}) -> rv_{name}{applied} {{ rv_{name} {{ {} }} }}\n",
+            fields.join(","), args.join(","), init.join(","));
+        Ok(record + &schema)
     }
 
     fn enumeration(&mut self) -> Result<String> {
@@ -1479,6 +1501,12 @@ impl Parser {
                     return Err(format!("iter.{name} expects {expected} type argument(s), got {n}"));
                 }
             }
+            "rustv_modules::csv::rv_decode" | "rustv_modules::csv::rv_decode_with"
+            | "rustv_modules::csv::rv_encode" | "rustv_modules::csv::rv_encode_with"
+            | "rustv_modules::csv::rv_columns" | "rustv_modules::csv::rv_read_record"
+            | "rustv_modules::csv::rv_write_record" => {
+                if n != 1 { return Err(format!("typed CSV expects 1 type argument, got {n}")); }
+            }
             "rustv_modules::json::rv_decode" | "rustv_modules::json::rv_from_value"
             | "rustv_modules::json::rv_decode_bytes" | "rustv_modules::json::rv_decode_at"
             | "rustv_modules::json::rv_decode_lines" | "rustv_modules::json::rv_next_record" => {
@@ -1965,7 +1993,7 @@ impl Parser {
                 let mut decl = if self.at("enum") {
                     self.enumeration()?
                 } else {
-                    self.record(false, abi.as_deref_mut().filter(|_| copy))?
+                    self.record(None, abi.as_deref_mut().filter(|_| copy))?
                 };
                 if self.synchronous {
                     decl = decl.replacen("pub async fn ", "pub fn ", 1);
@@ -1976,9 +2004,11 @@ impl Parser {
                     decl = decl.replacen("#[derive(Clone)]", "#[derive(Clone, PartialEq)]", 1);
                 }
                 out.push_str(&decl);
-            } else if self.at("json") && self.standard.contains("json") {
-                self.discard()?;
-                out.push_str(&self.record(true, None)?);
+            } else if (self.at("json") && self.standard.contains("json"))
+                || (self.at("csv") && self.standard.contains("csv"))
+            {
+                let format = self.take()?;
+                out.push_str(&self.record(Some(&format), None)?);
             } else {
                 let export = self.at("export");
                 if export {

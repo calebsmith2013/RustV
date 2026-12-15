@@ -167,7 +167,9 @@ pub mod url {
 pub mod http;
 mod csv_format;
 mod csv_stream;
+mod csv_typed;
 pub mod csv {
+    pub use super::csv_typed::*;
     pub use super::csv_format::*;
     pub use super::csv_stream::*;
     pub type Reader = Arc<std::sync::Mutex<::csv::Reader<std::fs::File>>>;
@@ -209,24 +211,6 @@ pub mod csv {
         include!(env!("RUSTV_CSV_RS"));
     }
     pub use writer::rv_row;
-    pub fn rv_parse(input: String) -> TaskFuture<Result<RvList<RvList<String>>, String>> {
-        Box::pin(async move {
-            let mut rows = Vec::new();
-            for row in ::csv::ReaderBuilder::new()
-                .has_headers(false)
-                .from_reader(input.as_bytes())
-                .records()
-            {
-                rows.push(RvList::new(
-                    row.map_err(|e| e.to_string())?
-                        .iter()
-                        .map(str::to_owned)
-                        .collect(),
-                ));
-            }
-            Ok(RvList::new(rows))
-        })
-    }
 }
 pub mod glob {
     pub use super::path_pattern::rv_matches_segments;

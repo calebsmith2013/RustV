@@ -33,6 +33,20 @@ include!("../bootstrap/texture.rs");
 
 #[path = "../stdlib/modules/bytes.rs"]
 pub mod bytes;
+#[path = "../stdlib/modules/csv_format.rs"]
+mod csv_format;
+#[path = "../stdlib/modules/csv_typed.rs"]
+mod csv_typed;
+pub mod csv {
+    pub use super::csv_format::*;
+    pub use super::csv_typed::*;
+    #[allow(unused)]
+    mod writer {
+        use rustv_std::prelude::*;
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/csv.rs"));
+    }
+    pub use writer::rv_row;
+}
 #[path = "../stdlib/modules/encoding.rs"]
 pub mod encoding;
 #[path = "../stdlib/modules/collections.rs"]

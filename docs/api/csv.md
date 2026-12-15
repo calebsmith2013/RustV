@@ -2,6 +2,97 @@
 
 Choose text records for small UTF-8 inputs or a byte dialect for files with headers, other separators or arbitrary bytes. The [data processing guide](../data.md) explains the dialect fields and how to combine CSV streams with [column statistics](stats.md).
 
+## Decode named columns
+
+Declare one field per column in a [CSV record](../language.md#csv-records). The header can list them in any order. Serializing the values again puts the columns back in declaration order. In-memory CSV functions work in native and compiled WebAssembly programs.
+
+```rustv
+use std csv;
+
+csv struct Sale(text item, int count, option<text> region);
+
+fn main() -> result<unit> {
+    let rows = csv.decode::<Sale>("count,item\n3,tea\n7,milk\n")?;
+    print(text_join(csv.columns::<Sale>(), " "));
+    for row in rows { print(f"{row.item} {row.count}"); }
+    let exported = csv.encode(rows)?;
+    if exported == "item,count,region\ntea,3,\nmilk,7,\n" { print("saved"); }
+    ok(())
+}
+```
+
+### `csv.columns`
+
+Return the field names of a `csv struct` in order. Specify the type as in `csv.columns::<Sale>()`.
+
+### `csv.decode`
+
+Decode UTF-8 text into a list. Match column names exactly and ignore extra columns. The header must contain every required column and no duplicates. An optional field becomes `none()` for a missing column or an empty cell. A present empty string in an optional column therefore reads back as `none()`. Record numbers start at 1 and include the header. A newline inside a quoted cell stays in the same record.
+
+### `csv.encode`
+
+Write a header followed by one line per record, including a final newline. An empty typed list produces just its header. Each absent optional value leaves an empty cell. The usual CSV quoting rules apply.
+
+## Use a different delimiter
+
+Supply a dialect for byte input or output. With headers disabled, every field takes its declared position. Include a cell even when the value is absent.
+
+```rustv
+use std csv;
+
+csv struct Size(text name, int width);
+
+fn main() -> result<unit> {
+    let mut format = csv.dialect();
+    format.delimiter = 59;
+    format.headers = false;
+    let sizes = csv.decode_with::<Size>(b"small;14\nlarge;30\n", format)?;
+    let data = csv.encode_with(sizes, format)?;
+    if data == b"small;14\nlarge;30\n" { print(f"{sizes[1].width}"); }
+    ok(())
+}
+```
+
+### `csv.decode_with`
+
+Read typed records from bytes using a dialect. Typed rows must match the header width, or the number of declared fields for headerless input. This applies even when `flexible` is enabled for raw rows.
+
+### `csv.encode_with`
+
+Write typed records to bytes using the chosen delimiter, header, terminator and quote settings.
+
+## Stream typed records
+
+Write a native file with one header, then read one record per call. Use a dedicated output path. Finishing the writer replaces that file.
+
+```rustv
+use std csv;
+
+csv struct Sale(text item, int count);
+
+fn main() -> result<unit> {
+    let file = path("sales.csv");
+    let format = csv.dialect();
+    let output = csv.writer(some(file), format)?;
+    csv.write_record(output, Sale("tea", 3))?;
+    csv.write_record(output, Sale("milk", 7))?;
+    csv.finish(output)?;
+    let input = csv.reader(some(file), format)?;
+    let mut total = 0;
+    while let some(sale) = csv.read_record::<Sale>(input)? { total += sale.count; }
+    print(f"{total} sold");
+    ok(())
+}
+```
+
+### `csv.read_record`
+
+Read one typed record from a `csv.Input`. Return `ok(none())` at the end. A failed field conversion consumes that record, so the next call can continue. A bad header fails before reading data. Indexed inputs support the same operation.
+
+### `csv.write_record`
+
+Write one typed record to a `csv.Output`. When enabled, the first call writes a header. Keep one record type per output. Mixing types or switching between typed and raw writes closes the output with an error. A failed staged write preserves the original file. Finish a successful output with `csv.finish`.
+
 ## Quote a row of text
 
 Print a place name containing a comma, then parse it back into two fields. The encoder leaves line endings to the caller. The parser includes the first record.

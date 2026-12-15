@@ -94,6 +94,7 @@ process.stdout.write(result.stdout);'''
     assert subprocess.check_output(["node", "-e", run, ROOT / "web/worker.js"],
                                    input=report.read_bytes(), timeout=60) == expected.encode("utf-8")
     for fixture, expected in (
+        ("csv_typed", b'CSV record 3 field "count": expected an integer\ntyped CSV ok\n'),
         ("borrowed_reads", b"11\n"),
         ("ordered_collections", b"stack and multimap ok\n"),
         ("graph", b"graph ok\n"),

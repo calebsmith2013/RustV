@@ -4,6 +4,8 @@ Use `std csv` to read tables, `std stats` to summarize measurements and `std doc
 
 ## Read fields as bytes
 
+For fixed columns, [declare a CSV record](api/csv.md#decode-named-columns) and let the reader match fields by name. Use byte rows when the shape varies or cells contain binary data.
+
 A single CSV record can span several lines. Decode records before converting individual fields to text. Try [reading a quoted city name](index.html#play/csv-columns).
 
 ```rustv playground id=read-csv

@@ -58,6 +58,9 @@ assert manual["apiFields"]["collections.Deque"]["left"] == "list<T>"
 assert api["collections.dequeue"]["returns"] == "option<collections.Job<T>>"
 assert api["collections.stack_pop_many"]["returns"] == "option<(list<T>, collections.Stack<T>)>"
 assert manual["apiFields"]["collections.MultiMap"]["groups"] == "map<K, list<V>>"
+assert api["csv.decode"]["returns"] == "result<list<T>>"
+assert api["csv.write_record"]["types"] == ["csv.Output", "T"]
+assert api["csv.columns"]["returns"] == "list<text>"
 assert api["iter.map"]["types"] == ["iter.Iter<T>", "iter.Mapper<T, U>"]
 assert api["iter.next"]["returns"] == "option<(T, iter.Iter<T>)>"
 assert manual["apiFields"]["iter.Iter"]["next"] == "fn() -> option<(T, iter.Iter<T>)>"

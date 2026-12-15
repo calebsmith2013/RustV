@@ -4,6 +4,7 @@
 
 ### Added
 
+- [CSV records](docs/api/csv.md#decode-named-columns) use `csv struct` to match columns by name or position. Read optional fields, write a header even for an empty typed list and locate bad values by record and column. In-memory conversion works in compiled WebAssembly too. Native streams can read and write typed records one at a time.
 - [Lazy iterators](docs/api/iter.md) work in `for` loops and comprehensions. Map, filter, batch and combine streams, save a tail for later or stop early on an infinite source. The 31 new calls work natively, in embedded modules and in compiled WebAssembly.
 - [Graphs](docs/api/graph.md) support ordered traversal, reusable shortest paths, dependency ordering and weak and strong components. [Stacks and ordered multimaps](docs/api/collections.md) preserve earlier versions and repeated values. These APIs are written in RustV and work natively, in embedded modules and in compiled WebAssembly.
 - [`emit-sync --inline`](docs/embedded.md#existing-rust-or-webassembly-application) emits RustV functions directly into a Rust module you name. It works with source maps.

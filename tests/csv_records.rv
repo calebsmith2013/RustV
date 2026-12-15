@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std csv;
+use std fs;
+
+csv struct Stock(text name, int count);
+csv struct Label(text name);
+csv struct Other(text label, int count);
+
+fn main() -> result<unit> {
+    let dialect = csv.dialect();
+    let file = path("typed.csv");
+    let output = csv.writer(some(file), dialect)?;
+    let other = output;
+    csv.write_record(output, Stock("green\ntea", 3))?;
+    csv.write_record(other, Stock("milk", 4))?;
+    csv.finish(other)?;
+    if let ok(_) = csv.write_record(other, Stock("closed", 0)) { return err("closed"); }
+    let input = csv.index_memory(file, dialect)?;
+    if csv.index_count(input)? != some(2) { return err("header written twice"); }
+    let some(first) = csv.read_record::<Stock>(input)? else { return err("first"); };
+    let alias = input;
+    if first.name != "green\ntea" || first.count != 3 { return err("first stock"); }
+    let some(second) = csv.read_record::<Label>(alias)? else { return err("second"); };
+    if second.name != "milk" { return err("ignored extra column"); }
+    if let some(_) = csv.read_record::<Stock>(input)? { return err("end"); }
+    csv.seek(input, 1)?;
+    if let ok(_) = csv.read_record::<Other>(input) { return err("unexpected schema"); }
+    let some(seeked) = csv.read_record::<Stock>(input)? else { return err("seek"); };
+    if seeked.count != 4 { return err("wrong position"); }
+    csv.seek(input, 0)?;
+    if csv.read(input)? != some([b"green\ntea", b"3"]) { return err("raw read"); }
+    let staged = csv.writer(some(file), dialect)?;
+    csv.write_record(staged, Stock("first", 1))?;
+    if let ok(_) = csv.write_record(staged, Other("wrong", 1)) { return err("changed columns"); }
+    if let ok(_) = csv.finish(staged) { return err("changed file"); }
+    let mixed = csv.writer(some(file), dialect)?;
+    csv.write(mixed, [b"wrong", b"header"])?;
+    if let ok(_) = csv.write_record(mixed, Stock("wrong", 1)) { return err("mixed modes"); }
+    if let ok(_) = csv.finish(mixed) { return err("changed file"); }
+    if fs.read_text_bounded(file, 128)? != "name,count\n\"green\ntea\",3\nmilk,4\n" { return err("partial"); }
+
+    let mut plain = dialect;
+    plain.headers = false;
+    let raw = path("plain.csv");
+    let writer = csv.writer(some(raw), plain)?;
+    csv.write_record(writer, Stock("pear", 12))?;
+    csv.finish(writer)?;
+    let reader = csv.reader(some(raw), plain)?;
+    let some(value) = csv.read_record::<Stock>(reader)? else { return err("no data"); };
+    if value.count != 12 { return err("headerless"); }
+    let invalid = csv.reader(some(path("bad.csv")), dialect)?;
+    let err(reason) = csv.read_record::<Stock>(invalid) else { return err("invalid field"); };
+    print(reason);
+    let some(recovered) = csv.read_record::<Stock>(invalid)? else { return err("recovery"); };
+    if recovered.name != "after" || recovered.count != 7 { return err("second row"); }
+    ok(())
+}

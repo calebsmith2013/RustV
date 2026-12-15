@@ -2121,6 +2121,10 @@ fn main() {
 7
 ```
 
+## CSV records
+
+After `use std csv;`, declare a flat record such as `csv struct Item(text label, int count, option<text> note);`. Each field occupies one column. Fields can use `text`, `int`, `i64`, `bool`, `f32`, `f64` or an `option` of one of those types. Aliases and generic arguments must resolve to one of those choices. Use [typed CSV](api/csv.md#decode-named-columns) to decode rows by name or position, write the header for an empty table and stream large files. CSV records also work with [typed JSON](api/json.md#decode-a-known-shape).
+
 ## Optional JSON fields
 
 Import `std json` to define a JSON record. In a `json struct`, an absent optional field encodes as `null`. Use `json sparse struct` to omit fields whose outer type is `option` and whose value is `none()`. Present values such as `some(false)` and `some(0)` remain visible. The choice applies to each record definition independently.

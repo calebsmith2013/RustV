@@ -241,7 +241,7 @@ fn collect(words: &[String], file: usize, h: &mut Header, members: &mut Members)
                 public = true;
                 h.omit.insert(i);
             }
-            "copy" | "eq" | "json" | "sparse" => (),
+            "copy" | "eq" | "json" | "csv" | "sparse" => (),
             "type" if !matches!(word(words, i + 2), "=" | "<") => (),
             "fn" if word(words, i + 1) == "(" => (),
             "fn" | "const" | "struct" | "enum" | "type" | "trait" => {

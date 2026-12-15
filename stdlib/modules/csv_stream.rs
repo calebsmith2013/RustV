@@ -2,11 +2,13 @@
 //! Buffered binary-safe CSV I/O and csv-index random access. The shared
 //! handles serialize operations, and all device access runs off the executor.
 use crate::csv_format::{fields, Dialect, Row, Rows};
+use crate::csv_typed::{check_header, decode_record, write_header, Record};
 use crate::io::{rv_commit, rv_stage, rv_stdout, Writer};
 use ::csv::{ByteRecord, Reader};
 use csv_index::RandomAccessSimple;
 use filetime::FileTime;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
+use std::any::TypeId;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -39,6 +41,7 @@ struct Cursor {
     reader: Reader<Source>,
     index: Option<RandomAccessSimple<Box<dyn Seekable>>>,
     pending: Option<String>,
+    checked: Option<TypeId>,
 }
 
 impl Cursor {
@@ -142,6 +145,7 @@ fn open(file: Option<PathBuf>, dialect: Dialect, index: Option<PathBuf>) -> Resu
         reader,
         index,
         pending: None,
+        checked: None,
     }))))
 }
 
@@ -174,6 +178,7 @@ pub fn rv_index_memory(file: PathBuf, dialect: Dialect) -> TaskFuture<Result<Inp
             reader: dialect.reader()?.from_reader(Source(Some(source))),
             index: Some(index),
             pending: None,
+            checked: None,
         }))))
     }))
 }
@@ -218,6 +223,27 @@ pub fn rv_index_count(input: Input) -> TaskFuture<Result<Option<u64>, String>> {
 
 pub fn rv_seek(input: Input, row: u64) -> TaskFuture<Result<(), String>> {
     input.with(move |c| c.seek(row))
+}
+
+pub fn rv_read_record<T: Record + serde::de::DeserializeOwned + Send + 'static>(
+    input: Input,
+) -> TaskFuture<Result<Option<T>, String>> {
+    input.with(|c| {
+        let headers = c.reader.has_headers();
+        if headers && c.checked != Some(TypeId::of::<T>()) {
+            check_header::<T>(c.reader.byte_headers().map_err(|e| e.to_string())?)?;
+            c.checked = Some(TypeId::of::<T>());
+        }
+        let mut record = ByteRecord::new();
+        if !c.advance(&mut record)? {
+            return Ok(None);
+        }
+        let header = headers
+            .then(|| c.reader.byte_headers())
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        decode_record(&record, header).map(Some)
+    })
 }
 
 pub fn rv_read(input: Input) -> TaskFuture<Result<Option<Row>, String>> {
@@ -312,38 +338,83 @@ impl Write for Sink {
     }
 }
 
-type Encoder = ::csv::Writer<Sink>;
+#[derive(Clone, Copy, PartialEq)]
+enum Layout {
+    Raw,
+    Typed(TypeId),
+}
+
+struct Encoder {
+    writer: ::csv::Writer<Sink>,
+    headers: bool,
+    layout: Option<Layout>,
+}
 
 #[derive(Clone)]
 pub struct Output(Arc<Mutex<Option<Encoder>>>);
 
 pub fn rv_writer(file: Option<PathBuf>, dialect: Dialect) -> TaskFuture<Result<Output, String>> {
     Box::pin(async move {
-        let spec = dialect.writer()?;
+        let mut spec = dialect.writer()?;
+        spec.has_headers(false);
         let writer = match file {
             Some(p) => rv_stage(p).await?,
             None => rv_stdout().await,
         };
-        Ok(Output(Arc::new(Mutex::new(Some(
-            spec.from_writer(Sink(writer)),
-        )))))
+        Ok(Output(Arc::new(Mutex::new(Some(Encoder {
+            writer: spec.from_writer(Sink(writer)),
+            headers: dialect.p_headers,
+            layout: None,
+        })))))
     })
 }
 
-fn write_rows(output: Output, rows: Rows) -> TaskFuture<Result<(), String>> {
-    Box::pin(worker(move || {
-        let mut state = output.0.lock().map_err(|e| e.to_string())?;
-        let writer = state.as_mut().ok_or("CSV output is closed")?;
-        for row in rows.elements() {
-            if let Err(err) = writer.write_record(row.elements()) {
+impl Output {
+    fn with(
+        self,
+        layout: Layout,
+        write: impl FnOnce(&mut ::csv::Writer<Sink>, bool) -> Result<(), String> + Send + 'static,
+    ) -> TaskFuture<Result<(), String>> {
+        Box::pin(worker(move || {
+            let mut state = self.0.lock().map_err(|e| e.to_string())?;
+            let encoder = state.as_mut().ok_or("CSV output is closed")?;
+            let result = match encoder.layout.replace(layout) {
+                Some(existing) if existing != layout => {
+                    Err("cannot change the CSV output schema".into())
+                }
+                previous => write(&mut encoder.writer, previous.is_none() && encoder.headers),
+            };
+            if result.is_err() {
                 // Retire every alias after a failed write. No partial staged
                 // file can be published by a subsequent finish().
                 state.take();
-                return Err(err.to_string());
             }
+            result
+        }))
+    }
+}
+
+fn write_rows(output: Output, rows: Rows) -> TaskFuture<Result<(), String>> {
+    output.with(Layout::Raw, move |writer, _| {
+        for row in rows.elements() {
+            writer
+                .write_record(row.elements())
+                .map_err(|e| e.to_string())?;
         }
         Ok(())
-    }))
+    })
+}
+
+pub fn rv_write_record<T: Record + serde::Serialize + Send + 'static>(
+    output: Output,
+    record: T,
+) -> TaskFuture<Result<(), String>> {
+    output.with(Layout::Typed(TypeId::of::<T>()), move |writer, header| {
+        if header {
+            write_header::<T, _>(writer)?;
+        }
+        writer.serialize(record).map_err(|e| e.to_string())
+    })
 }
 
 pub fn rv_write(output: Output, row: Row) -> TaskFuture<Result<(), String>> {
@@ -363,7 +434,7 @@ pub fn rv_finish(output: Output) -> TaskFuture<Result<(), String>> {
                 .map_err(|e| e.to_string())?
                 .take()
                 .ok_or("CSV output is closed")?;
-            writer.into_inner().map_err(|e| e.to_string())
+            writer.writer.into_inner().map_err(|e| e.to_string())
         })
         .await?;
         rv_commit(sink.0).await

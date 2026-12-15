@@ -17,5 +17,5 @@ def run_reference(driver, work, module, examples):
         path = work / "reference.rv"
         path.write_text(programs[0], encoding="utf-8")
         result = subprocess.run([driver, "run", path], text=True, encoding="utf-8",
-                                timeout=120, capture_output=True)
+                                cwd=work, timeout=120, capture_output=True)
         assert result.returncode == 0 and result.stdout == expected, (module, title, result)

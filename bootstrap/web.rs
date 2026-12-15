@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const USAGE: &str = "usage: rustv1 web [--playground] [--console | --controls TEXT] [--replay FILE.json] PROJECT -o APP.html [-- ARG...] | rustv1 web [--console] PROJECT -o APP.wasm";
-const MODULES: &[&str] = &["bytes", "collections", "color", "editing", "encoding", "geo", "graph", "grid", "history", "io", "iter", "json", "math", "music", "option", "pcm", "random", "raster",
+const MODULES: &[&str] = &["bytes", "collections", "color", "csv", "editing", "encoding", "geo", "graph", "grid", "history", "io", "iter", "json", "math", "music", "option", "pcm", "random", "raster",
                            "resample", "result", "sdl", "seq", "storage", "text", "tween", "url"];
 const ENTRY: &str = include_str!("../web/entry.rs");
 

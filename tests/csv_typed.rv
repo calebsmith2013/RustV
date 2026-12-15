@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std csv as c;
+use std json;
+use std text;
+
+type Note = option<text>;
+csv struct Item(text label, int count, bool ready, Note note);
+csv struct Pair<T>(T left, T right);
+csv struct Measure(i64 delta, f64 mean);
+
+fn main() -> result<unit> {
+    if c.columns::<Item>() != ["label", "count", "ready", "note"] { return err("column order"); }
+    let header = "label,count,ready,note\n";
+    if c.encode(list<Item>())? != header { return err("empty schema"); }
+    let saved = Item("tea, \"hot\"\n茶", 18446744073709551615, true, none());
+    let changed = Item("milk", 4, false, some("cold"));
+    let raw = c.encode([saved, changed])?;
+    if raw != f"{header}\"tea, \"\"hot\"\"\n茶\",18446744073709551615,true,\nmilk,4,false,cold\n" {
+        return err("csv spelling");
+    }
+    let round_trip: list<Item> = c.decode(raw)?;
+    if list_len(round_trip) != 2 || round_trip[0].label != saved.label ||
+       round_trip[0].count != saved.count || round_trip[0].note != none() ||
+       round_trip[1].ready || round_trip[1].note != some("cold") { return err("round trip"); }
+    if json.decode::<Item>(json.encode_record(saved)?)?.label != saved.label { return err("JSON"); }
+    let reordered = c.decode::<Item>("count,x,ready,label\r\n4,extra,true,pear\r\n")?;
+    if reordered[0].note != none() || reordered[0].count != 4 || reordered[0].label != "pear" {
+        return err("header map");
+    }
+    if list_len(c.decode::<Item>(header)?) != 0 { return err("header only"); }
+    let mut dialect = c.dialect();
+    dialect.headers = false;
+    dialect.delimiter = 59;
+    dialect.crlf = true;
+    let bytes = c.encode_with([Pair(1, 2), Pair(3, 4)], dialect)?;
+    if bytes != b"1;2\r\n3;4\r\n" || c.decode_with::<Pair<int>>(bytes, dialect)?[1].left != 3 {
+        return err("headerless");
+    }
+    let numbers = c.decode_with::<Measure>(b"-7;3.25\n", dialect)?;
+    if numbers[0].mean != 3.25f64 || c.encode_with(numbers, dialect)? != b"-7;3.25\r\n" {
+        return err("signed or decimal");
+    }
+    let err(invalid) = c.decode::<Item>("ready,label,count\ntrue,\"a\nb\",3\nfalse,tea,x\n")
+        else { return err("bad count accepted"); };
+    print(invalid);
+    if invalid != "CSV record 3 field \"count\": expected an integer" { return err("record error"); }
+    let err(duplicate) = c.decode::<Item>("label,label,count,ready\n") else { return err("duplicate"); };
+    if duplicate != "CSV header: duplicate column \"label\"" { return err("header error"); }
+    let err(missing) = c.decode::<Item>("label,count\n") else { return err("missing"); };
+    if !text_contains(missing, "ready") { return err("missing column"); }
+    let err(width) = c.decode_with::<Pair<int>>(b"1;2;3\n", dialect) else { return err("width"); };
+    if !text_contains(width, "expected 2 columns") { return err("width error"); }
+    let err(bad) = c.decode_with::<Pair<text>>(hex"ff3b620a", dialect) else { return err("UTF-8"); };
+    if !text_contains(bad, "left") { return err("UTF-8 column"); }
+    dialect.delimiter = 256;
+    if let ok(values) = c.decode_with::<Item>(b"", dialect) { return err("bad dialect"); }
+    if c.row(["a","b,b"]) != "a,\"b,b\"" || c.parse("x,y")? != [["x","y"]] { return err("raw"); }
+    print("typed CSV ok");
+    ok(())
+}
