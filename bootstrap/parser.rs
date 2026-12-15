@@ -1467,6 +1467,18 @@ impl Parser {
                     _ => format!("Result::<{path}>::Err({value})"),
                 });
             }
+            _ if target.starts_with("rustv_modules::iter::rv_") => {
+                let name = target.rsplit_once("::rv_").unwrap().1;
+                let expected = match name {
+                    "range" => 0,
+                    "unfold" | "map" | "filter_map" | "zip" | "flat_map" | "scan" | "fold" => 2,
+                    "try_fold" => 3,
+                    _ => 1,
+                };
+                if n != expected {
+                    return Err(format!("iter.{name} expects {expected} type argument(s), got {n}"));
+                }
+            }
             "rustv_modules::json::rv_decode" | "rustv_modules::json::rv_from_value"
             | "rustv_modules::json::rv_decode_bytes" | "rustv_modules::json::rv_decode_at"
             | "rustv_modules::json::rv_decode_lines" | "rustv_modules::json::rv_next_record" => {
@@ -2069,6 +2081,7 @@ impl Parser {
         }
         let mut prefix = String::new();
         let mut inner = scope.clone();
+        let label_start = code.len();
         self.enter_loop(&mut inner, LoopKind::Iteration, code);
         let first = self.loop_pattern(&mut inner, filter, "loop_first", &mut prefix)?;
         let second = if self.at(",") {
@@ -2079,6 +2092,7 @@ impl Parser {
         };
         self.expect("in")?;
         let collection = self.expression_in(scope, 0, true)?;
+        let lazy = !self.at_range() && self.standard.contains("iter");
         if self.at_range() {
             if second.is_some() {
                 return Err("integer range loop takes one binding".into());
@@ -2091,6 +2105,20 @@ impl Parser {
                 format!("(std::ops::Range {{start: RvInteger::bits({collection}), end: {end}}})")
             };
             code.push_str(&format!("for {first} in {range} "));
+        } else if lazy {
+            // Keep the source alive for borrowing collection iterators.
+            // Put the label on the loop so continue inside try still works.
+            let label = code.split_off(label_start);
+            let (binding, method) = match second {
+                Some(value) => (format!("({first},{value})"), "pairs"),
+                None => (first, "elements"),
+            };
+            let wait = if self.synchronous { "" } else { ".await" };
+            code.push_str(&format!(
+                "{{ use rustv_modules::iter::Advance as _; let __rv_source = {collection}; \
+                 let mut __rv_cursor = __rv_source.{method}();\n\
+                 {label}while let Some({binding}) = __rv_cursor.rustv_next(){wait} "
+            ));
         } else if let Some(value) = second {
             code.push_str(&format!(
                 "for ({first},{value}) in ({collection}).pairs() "
@@ -2103,7 +2131,9 @@ impl Parser {
         // continue keep their ordinary meaning inside the collected value.
         let guarded = self.at("if");
         if !guarded && collect.is_none() {
-            return self.block_with_prefix(inner, code, &prefix);
+            self.block_with_prefix(inner, code, &prefix)?;
+            if lazy { code.push_str("}\n"); }
+            return Ok(());
         }
         code.push_str("{\n");
         code.push_str(&prefix);
@@ -2123,6 +2153,7 @@ impl Parser {
             self.block(inner, code)?;
         }
         code.push_str("}\n");
+        if lazy { code.push_str("}\n"); }
         Ok(())
     }
 

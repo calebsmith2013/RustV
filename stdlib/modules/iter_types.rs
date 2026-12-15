@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-only
+pub type Iter<T> = rv_Iter<T>;
+pub type Mapper<T, U> = rv_Mapper<T, U>;
+pub type Reducer<A, T> = rv_Reducer<A, T>;
+
+// In a file that imports std iter, for loops may advance a lazy stream or
+// any of the ordinary collection iterators. The latter never suspend.
+#[allow(async_fn_in_trait)]
+pub trait Advance {
+    type Item;
+    async fn rustv_next(&mut self) -> Option<Self::Item>;
+}
+
+impl<I: Iterator> Advance for I {
+    type Item = I::Item;
+    #[inline]
+    async fn rustv_next(&mut self) -> Option<Self::Item> {
+        self.next()
+    }
+}
+
+pub struct Cursor<T: Clone + Send + Sync + 'static> {
+    rest: Option<Iter<T>>,
+}
+
+pub struct Indexed<T: Clone + Send + Sync + 'static> {
+    values: Cursor<T>,
+    index: u64,
+}
+
+impl<T: Clone + Send + Sync + 'static> Iter<T> {
+    pub fn elements(&self) -> Cursor<T> {
+        Cursor {
+            rest: Some(self.clone()),
+        }
+    }
+
+    pub fn pairs(&self) -> Indexed<T> {
+        Indexed {
+            values: self.elements(),
+            index: 0,
+        }
+    }
+}
+
+impl<T: Clone + Send + Sync + 'static> Advance for Cursor<T> {
+    type Item = T;
+
+    async fn rustv_next(&mut self) -> Option<Self::Item> {
+        let source = self.rest.take()?;
+        let (value, tail) = (source.p_next)().await?;
+        self.rest = Some(tail);
+        Some(value)
+    }
+}
+
+impl<T: Clone + Send + Sync + 'static> Advance for Indexed<T> {
+    type Item = (u64, T);
+
+    async fn rustv_next(&mut self) -> Option<Self::Item> {
+        let value = self.values.rustv_next().await?;
+        let index = self.index;
+        self.index = self.index.wrapping_add(1);
+        Some((index, value))
+    }
+}

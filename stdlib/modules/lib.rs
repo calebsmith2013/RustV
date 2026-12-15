@@ -37,6 +37,7 @@ pub mod toml;
 pub mod tween;
 pub mod editing;
 pub mod history;
+pub mod iter;
 pub mod uuid;
 pub mod math;
 #[cfg(feature = "full")]

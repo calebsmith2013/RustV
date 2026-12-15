@@ -77,6 +77,8 @@ pub mod graph;
 pub mod grid;
 #[path = "../stdlib/modules/history.rs"]
 pub mod history;
+#[path = "../stdlib/modules/iter.rs"]
+pub mod iter;
 #[path = "../stdlib/modules/music.rs"]
 pub mod music;
 

@@ -58,6 +58,9 @@ assert manual["apiFields"]["collections.Deque"]["left"] == "list<T>"
 assert api["collections.dequeue"]["returns"] == "option<collections.Job<T>>"
 assert api["collections.stack_pop_many"]["returns"] == "option<(list<T>, collections.Stack<T>)>"
 assert manual["apiFields"]["collections.MultiMap"]["groups"] == "map<K, list<V>>"
+assert api["iter.map"]["types"] == ["iter.Iter<T>", "iter.Mapper<T, U>"]
+assert api["iter.next"]["returns"] == "option<(T, iter.Iter<T>)>"
+assert manual["apiFields"]["iter.Iter"]["next"] == "fn() -> option<(T, iter.Iter<T>)>"
 assert api["graph.path"]["returns"] == "option<list<K>>"
 assert api["graph.directed"]["types"] == ["list<(K, K)>"]
 assert manual["apiFields"]["graph.Routes"]["distances"] == "map<K, int>"

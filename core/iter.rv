@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A value is a suspended step. The tail is a new value, so another reader
+// can start from the same snapshot. A step may run again on a second walk.
+struct Iter<T: send>(fn() -> option<(T, Iter<T>)> next);
+type Mapper<T, U> = fn(T) -> U;
+type Reducer<A, T> = fn(A, T) -> A;
+
+fn next<T: send>(Iter<T> source) -> option<(T, Iter<T>)> {
+    source.next()
+}
+
+fn empty<T: send>() -> Iter<T> { Iter(|| none()) }
+
+fn once<T: send>(T value) -> Iter<T> {
+    Iter(|| some((value, empty::<T>())))
+}
+
+fn from_list<T: send>(list<T> values) -> Iter<T> {
+    from_index(values, 0)
+}
+
+fn from_index<T: send>(list<T> values, int index) -> Iter<T> {
+    Iter(|| {
+        let some(item) = list_get(values, index) else { return none(); };
+        some((item, from_index(values, index + 1)))
+    })
+}
+
+fn range(int start, int end) -> Iter<int> {
+    Iter(|| {
+        if start >= end { return none(); }
+        some((start, range(start + 1, end)))
+    })
+}
+
+fn repeat<T: send>(T value) -> Iter<T> {
+    Iter(|| some((value, repeat(value))))
+}
+
+fn unfold<S: send, T: send>(S state, Mapper<S, option<(T, S)>> advance) -> Iter<T> {
+    Iter(|| {
+        let some((item, later)) = advance(state) else { return none(); };
+        some((item, unfold(later, advance)))
+    })
+}
+
+fn map<T: send, U: send>(Iter<T> source, Mapper<T, U> transform) -> Iter<U> {
+    Iter(|| {
+        let some((value, rest)) = source.next() else { return none(); };
+        some((transform(value), map(rest, transform)))
+    })
+}
+
+fn filter<T: send>(Iter<T> source, Mapper<T, bool> keep) -> Iter<T> {
+    Iter(|| {
+        let mut cursor = source;
+        while let some((value, tail)) = cursor.next() {
+            if keep(value) { return some((value, filter(tail, keep))); }
+            cursor = tail;
+        }
+        none()
+    })
+}
+
+fn filter_map<T: send, U: send>(Iter<T> source, Mapper<T, option<U>> choose) -> Iter<U> {
+    Iter(|| {
+        let mut cursor = source;
+        while let some((value, tail)) = cursor.next() {
+            if let some(item) = choose(value) { return some((item, filter_map(tail, choose))); }
+            cursor = tail;
+        }
+        none()
+    })
+}
+
+fn take<T: send>(Iter<T> source, int amount) -> Iter<T> {
+    Iter(|| {
+        if amount == 0 { return none(); }
+        let some((value, tail)) = source.next() else { return none(); };
+        some((value, take(tail, amount - 1)))
+    })
+}
+
+fn skip<T: send>(Iter<T> source, int amount) -> Iter<T> {
+    Iter(|| {
+        let mut cursor = source;
+        let mut left = amount;
+        while left > 0 {
+            let some((_, tail)) = cursor.next() else { return none(); };
+            cursor = tail;
+            left -= 1;
+        }
+        cursor.next()
+    })
+}
+
+fn take_while<T: send>(Iter<T> source, Mapper<T, bool> keep) -> Iter<T> {
+    Iter(|| {
+        let some((value, tail)) = source.next() else { return none(); };
+        if !keep(value) { return none(); }
+        some((value, take_while(tail, keep)))
+    })
+}
+
+fn skip_while<T: send>(Iter<T> source, Mapper<T, bool> skip_item) -> Iter<T> {
+    Iter(|| {
+        let mut cursor = source;
+        while let some((value, tail)) = cursor.next() {
+            if !skip_item(value) { return some((value, tail)); }
+            cursor = tail;
+        }
+        none()
+    })
+}
+
+fn chain<T: send>(Iter<T> first, Iter<T> second) -> Iter<T> {
+    Iter(|| {
+        let some((value, tail)) = first.next() else { return second.next(); };
+        some((value, chain(tail, second)))
+    })
+}
+
+fn zip<T: send, U: send>(Iter<T> left, Iter<U> right) -> Iter<(T, U)> {
+    Iter(|| {
+        let some((a, more_a)) = left.next() else { return none(); };
+        let some((b, more_b)) = right.next() else { return none(); };
+        some(((a, b), zip(more_a, more_b)))
+    })
+}
+
+fn flatten<T: send>(Iter<list<T>> source) -> Iter<T> {
+    Iter(|| {
+        let mut cursor = source;
+        while let some((batch, tail)) = cursor.next() {
+            if let some(head) = list_first(batch) {
+                return some((head, chain(from_index(batch, 1), flatten(tail))));
+            }
+            cursor = tail;
+        }
+        none()
+    })
+}
+
+fn flat_map<T: send, U: send>(Iter<T> source, Mapper<T, list<U>> expand) -> Iter<U> {
+    flatten(map(source, expand))
+}
+
+fn chunks<T: send>(Iter<T> source, int size) -> Iter<list<T>> {
+    Iter(|| {
+        let mut batch = list<T>();
+        let mut cursor = source;
+        while list_len(batch) < size {
+            let some((value, tail)) = cursor.next() else {
+                if list_len(batch) == 0 { return none(); }
+                return some((batch, empty::<list<T>>()));
+            };
+            push(batch, value);
+            cursor = tail;
+        }
+        if size == 0 { return none(); }
+        some((batch, chunks(cursor, size)))
+    })
+}
+
+fn scan<A: send, T: send>(Iter<T> source, A initial, Reducer<A, T> combine) -> Iter<A> {
+    Iter(|| {
+        let some((value, tail)) = source.next() else { return none(); };
+        let state = combine(initial, value);
+        some((state, scan(tail, state, combine)))
+    })
+}
+
+fn first<T: send>(Iter<T> source) -> option<T> {
+    let (item, _) = source.next()?;
+    some(item)
+}
+
+fn nth<T: send>(Iter<T> source, int index) -> option<T> {
+    first(skip(source, index))
+}
+
+fn find<T: send>(Iter<T> source, Mapper<T, bool> test) -> option<T> {
+    first(filter(source, test))
+}
+
+fn any<T: send>(mut Iter<T> source, Mapper<T, bool> test) -> bool {
+    while let some((item, tail)) = source.next() {
+        if test(item) { return true; }
+        source = tail;
+    }
+    false
+}
+
+fn all<T: send>(mut Iter<T> source, Mapper<T, bool> test) -> bool {
+    while let some((item, tail)) = source.next() {
+        if !test(item) { return false; }
+        source = tail;
+    }
+    true
+}
+
+fn fold<A, T: send>(mut Iter<T> source, mut A total, fn(A, T) -> A combine) -> A {
+    while let some((value, tail)) = source.next() {
+        total = combine(total, value);
+        source = tail;
+    }
+    total
+}
+
+fn try_fold<A, T: send, E>(mut Iter<T> source, mut A total, fn(A, T) -> result<A, E> combine) -> result<A, E> {
+    while let some((value, tail)) = source.next() {
+        total = combine(total, value)?;
+        source = tail;
+    }
+    ok(total)
+}
+
+fn count<T: send>(mut Iter<T> source) -> int {
+    let mut n = 0;
+    while let some((_, tail)) = source.next() {
+        n += 1;
+        source = tail;
+    }
+    n
+}
+
+fn collect<T: send>(mut Iter<T> source) -> list<T> {
+    let mut items = list<T>();
+    while let some((value, tail)) = source.next() {
+        push(items, value);
+        source = tail;
+    }
+    items
+}

@@ -97,6 +97,7 @@ process.stdout.write(result.stdout);'''
         ("borrowed_reads", b"11\n"),
         ("ordered_collections", b"stack and multimap ok\n"),
         ("graph", b"graph ok\n"),
+        ("iter", b"start\npull 1\npull 2\npull 3\nstop\nlazy iterators ok\n"),
     ):
         call("web", "--console", ROOT / f"tests/{fixture}.rv", "-o", report, env=env)
         actual = subprocess.check_output(["node", "-e", run, ROOT / "web/worker.js"],

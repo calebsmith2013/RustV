@@ -190,6 +190,20 @@ saved states in addition to the current value.
 
 `list<T> past` · `T current` · `list<T> future` · `int limit`
 
+### `iter.Iter`
+
+A [lazy source](api/iter.md) of values of type `T`. A step produces either an item and a new source, or `none()`. Copies can be traversed independently.
+
+`fn() -> option<(T, iter.Iter<T>)> next`
+
+### `iter.Mapper`
+
+An [owned function](language.md#function-values) of type `fn(T) -> U`. A lazy transform keeps this function between steps.
+
+### `iter.Reducer`
+
+An owned function of type `fn(A, T) -> A`. A [running calculation](api/iter.md#accumulate-results) combines the previous state with one item.
+
 ### `editing.Line`
 
 The contents of a [single-line field](api/editing.md) and its selection. The anchor stays in place when the caret extends the selection.

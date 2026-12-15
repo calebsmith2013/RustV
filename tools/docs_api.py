@@ -286,7 +286,7 @@ def collect(*, records=None):
         if group in ("glob", "csv", "time"):
             selected = {"glob": "paths", "csv": "row", "time": "now_rfc3339"}[group]
             add(group, (entry for entry in rustv_exports(ROOT / "core" / f"{group}.rv") if entry[0] == selected))
-        if group in ("collections", "editing", "geo", "graph", "grid", "history", "music", "pcm", "resample", "tween"):
+        if group in ("collections", "editing", "geo", "graph", "grid", "history", "iter", "music", "pcm", "resample", "tween"):
             add(group, rustv_exports(ROOT / "core" / f"{group}.rv"))
         if group == "time":
             add(group, [("sleep", ["ms"], ["int"], "unit")])

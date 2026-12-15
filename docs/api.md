@@ -102,6 +102,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`graph` · Search and order graphs](api/graph.md)
 - [`grid` · Work with a rectangular grid](api/grid.md)
 - [`history` · Give an edit an undo button](api/history.md)
+- [`iter` · Read values on demand](api/iter.md)
 - [`log` · Write task diagnostics](api/log.md)
 - [`math` · Calculate with integers and floats](api/math.md)
 - [`option` · Work with optional values](api/option.md)

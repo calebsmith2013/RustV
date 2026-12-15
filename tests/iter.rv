@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std iter as it;
+use std seq;
+
+fn observe(int n) -> int {
+    print(f"pull {n}");
+    n * 2
+}
+
+fn squares(int n) -> option<(int, int)> {
+    if n > 4 { return none(); }
+    some((n * n, n + 1))
+}
+
+fn add(int sum, int n) -> int { sum + n }
+fn checked(int sum, int n) -> result<int> {
+    if n >= 4 { return err("limit"); }
+    ok(sum + n)
+}
+
+fn maybe_odd(int n) -> option<int> {
+    if n % 2 == 1 { some(n * n) } else { none() }
+}
+
+fn main() -> result<unit> {
+    let source = it.map(it.range(1, 100), observe);
+    if it.collect(it.take(source, 0)) != list<int>() { return err("zero pull"); }
+    print("start");
+    let mut sum = 0;
+    for index, value in source {
+        if index == 2 { break; }
+        sum += value;
+    }
+    if sum != 6 { return err("indexed"); }
+    print("stop");
+
+    let finite = it.range(1, 6);
+    let mut factor = 3;
+    let bigger = it.map(finite, |x| x * factor);
+    factor = 9;
+    if it.collect(bigger) != [3, 6, 9, 12, 15] || it.first(bigger) != some(3) ||
+       it.nth(bigger, 2) != some(9) || it.nth(finite, 5) != none() || factor != 9 {
+        return err("snapshot");
+    }
+    let folded = it.fold(finite, 0, add);
+    if folded != 15 || it.try_fold(finite, 0, checked) != err("limit") ||
+       it.collect(it.scan(finite, 0, add)) != [1,3,6,10,15] { return err("fold"); }
+    let some((head, tail)) = it.next(finite) else { return err("next"); };
+    if head != 1 || it.first(tail) != some(2) || it.count(finite) != 5 { return err("tail"); }
+    let empty = it.empty::<int>();
+    if it.first(empty) != none() || it.count(it.range(6, 2)) != 0 ||
+       it.count(it.range(18446744073709551614, 18446744073709551615)) != 1 ||
+       it.any(empty, |n| n == 3) || !it.all(empty, |n| n == 3) { return err("empty"); }
+    let special = it.filter_map(finite, maybe_odd);
+    if it.collect(special) != [1, 9, 25] || it.find(special, |n| n > 3) != some(9) ||
+       !it.any(it.repeat(9), |n| n == 9) || it.all(it.repeat(9), |n| n == 3) {
+        return err("selection");
+    }
+    if it.collect(it.take(it.repeat("a"), 2)) != ["a", "a"] ||
+       it.collect(it.skip_while(finite, |n| n < 3)) != [3,4,5] ||
+       it.collect(it.take_while(finite, |n| n < 3)) != [1,2] ||
+       it.collect(it.skip(finite, 18446744073709551615)) != list<int>() { return err("limits"); }
+    let zipped = it.zip(it.from_list(["x", "y"]), it.repeat(5));
+    if it.collect(zipped) != [("x", 5), ("y", 5)] { return err("zip"); }
+    if it.collect(it.chain(it.once(0), finite)) != [0,1,2,3,4,5] ||
+       it.collect(it.from_index([3,4,5], 1)) != [4,5] ||
+       it.collect(it.from_index([3], 18446744073709551615)) != list<int>() {
+        return err("sources");
+    }
+    if it.collect(it.unfold(1, squares)) != [1,4,9,16] ||
+       it.collect(it.chunks(finite, 2)) != [[1,2],[3,4],[5]] ||
+       it.count(it.chunks(it.repeat(5), 0)) != 0 { return err("batches"); }
+    let flattened = it.flatten(it.from_list([[1], list<int>(), [2,3]]));
+    if it.collect(flattened) != [1,2,3] || it.collect(it.flat_map(it.range(1,3), |n| [n,n])) != [1,1,2,2] {
+        return err("flatten");
+    }
+
+    let matched = [for item in it.filter(it.range(0, 30), |n| n % 2 == 0) if item < 6 { item }];
+    if matched != [0, 2, 4] { return err("comprehension"); }
+    let pairs = [for (key, value) in zipped { f"{key}{value}" }];
+    if pairs != ["x5", "y5"] { return err("destructuring"); }
+    let filtered = [for let some(n) in it.from_list([some(2), none(), some(7)]) { n }];
+    if filtered != [2,7] { return err("pattern"); }
+    let mut count = 0;
+    for n in it.repeat(1) {
+        count += n;
+        let stopped = try option {
+            if count < 9 { continue; }
+            if count == 9 { break; }
+            0
+        };
+        if stopped != none() { return err("loop boundary"); }
+    }
+    if count != 9 { return err("infinite stream"); }
+
+    let mut table = map<text,int>();
+    put(table, "x", 5);
+    for key, value in table { if key != "x" || value != 5 { return err("map"); } }
+    if [for i, n in [3,4] { i + n }] != [3,5] || [for c in "ab" { c }] != ["a","b"] ||
+       [for b in b"ab" { b }] != [97,98] || [for item in 1..4 { item }] != [1,2,3] ||
+       [for n in set_from([3,1]) { n }] != [1,3] || seq.map([1,2], |n| n + 5) != [6,7] {
+        return err("ordinary loops");
+    }
+    print("lazy iterators ok");
+    ok(())
+}

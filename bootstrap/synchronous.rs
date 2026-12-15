@@ -154,6 +154,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         ("grid", include_str!("../core/grid.rv"), include_str!("../stdlib/modules/grid_types.rs")),
         ("collections", include_str!("../core/collections.rv"), include_str!("../stdlib/modules/collections_types.rs")),
         ("history", include_str!("../core/history.rv"), include_str!("../stdlib/modules/history_types.rs")),
+        ("iter", include_str!("../core/iter.rv"), include_str!("../stdlib/modules/iter_types.rs")),
         ("music", include_str!("../core/music.rv"), include_str!("../stdlib/modules/music_types.rs")),
         ("pcm", include_str!("../core/pcm.rv"), include_str!("../stdlib/modules/pcm_types.rs")),
         ("resample", include_str!("../core/resample.rv"), include_str!("../stdlib/modules/resample_types.rs")),
@@ -175,7 +176,11 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
             "pub mod {name} {{ use super::super::{{__rustv_prelude::*, rustv_modules}};\n"
         ));
         code.push_str(&items);
-        code.push_str(types);
+        if name == "iter" {
+            code.push_str(&types.replace("async fn ", "fn ").replace(".await", ""));
+        } else {
+            code.push_str(types);
+        }
         code.push_str("\n}\n");
     }
     if needs_math {

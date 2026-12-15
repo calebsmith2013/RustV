@@ -76,6 +76,17 @@ const GRAPH: &[Group] = &[
     (&["Routes"], 4, &[]),
 ];
 
+// Mapper and Reducer are owned function values. Only the terminal folds
+// borrow their callbacks for the duration of the call.
+const ITER: &[Group] = &[
+    (&["empty"], 0, &[]),
+    (&["Iter", "next", "once", "from_list", "repeat", "flatten", "first", "count", "collect"], 1, &[]),
+    (&["range", "from_index", "unfold", "map", "filter", "filter_map", "take", "skip",
+       "take_while", "skip_while", "chain", "zip", "flat_map", "chunks", "nth", "find", "any", "all"], 2, &[]),
+    (&["scan"], 3, &[]),
+    (&["fold", "try_fold"], 3, &[(2, 2)]),
+];
+
 const GRID: &[Group] = &[
     (&["valid", "from_rows", "rows", "columns", "transpose", "regions"], 1, &[]),
     (&["Cell", "from_cells", "cell", "row", "column", "rotated", "neighbor_counts"], 2, &[]),
@@ -224,6 +235,7 @@ pub(super) fn lookup(target: &str) -> Result<Option<Operation<'_>>> {
         "grid" => ("grid", GRID),
         "music" => ("music", MUSIC),
         "history" => ("history", HISTORY),
+        "iter" => ("iter", ITER),
         "seq" => ("sequence", SEQ),
         "option" => ("option", OPTION),
         "result" => ("result", RESULT),

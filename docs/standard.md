@@ -15,6 +15,7 @@ The compatibility boundary is the RustV spelling, value types, error behavior an
 | [`graph`](api/graph.md) | Construct directed or undirected graphs. Find shortest paths, order dependencies and group strongly connected nodes. |
 | [`grid`](api/grid.md) | Build a [rectangular board](api/grid.md), [route around walls](api/grid.md#find-a-path-around-walls), visit adjacent cells, fill a connected region or [stamp a design](api/grid.md#print-a-border-with-one-stamp). |
 | [`collections`](api/collections.md) | Work with stacks, deques, priority queues, ordered maps and multimaps. Compare snapshots or combine groups of values. |
+| [`iter`](api/iter.md) | Pull values on demand. Transform a stream, stop early or collect a finite result. |
 | [`history`](api/history.md) | [Undo and redo edits](api/history.md) to text, collections or a complete game state. Set a limit on saved versions. |
 | [`docopt`](api/docopt.md) | [Parse usage strings](data.md#parse-a-usage-string), repeatable flags and positional arguments. |
 | [`stats`](api/stats.md) | Compute [population statistics, column summaries and frequency tables](data.md#summarize-observations). |
