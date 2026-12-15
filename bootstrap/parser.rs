@@ -1102,6 +1102,7 @@ impl Parser {
                 return Ok(format!("&p_{name}"));
             }
             let callback = self.qualified(name)?;
+            self.declarations.typing.function_reference(&callback, pos, self.words.pos);
             self.declarations.callback(pos, &callback, arity);
             return Ok(callback);
         }
@@ -1112,6 +1113,7 @@ impl Parser {
     }
 
     fn closure(&mut self, scope: &Scope, mode: ClosureMode) -> Result<String> {
+        let first = self.words.pos;
         let (expected, writable) = match mode {
             ClosureMode::Stored => (None, false),
             ClosureMode::Borrowed { arity, writable } => (Some(arity), writable),
@@ -1121,9 +1123,7 @@ impl Parser {
         inner.loop_kind = LoopKind::Outside;
         inner.loop_target = None;
         inner.try_target = None;
-        inner.return_type = 0;
         inner.output_hint = None;
-        inner.function_start = None;
         inner.stored_body |= !matches!(mode, ClosureMode::Borrowed { .. });
         if !writable {
             for binding in inner.bindings.values_mut() {
@@ -1135,10 +1135,18 @@ impl Parser {
             }
         }
         let mut params = Vec::new();
+        let mut parts = Vec::new();
         let mut setup = String::new();
         if self.take()? == "|" {
             while !self.at("|") {
+                let start = self.words.pos;
                 params.push(self.callback_pattern(&mut inner, params.len(), &mut setup)?);
+                let ty = self.declarations.typing.graph.fresh();
+                parts.push(ty);
+                // A destructured name describes only part of the argument.
+                if let [name] = &self.words.all[start..self.words.pos] {
+                    if name != "_" { inner.types.insert(name.clone(), ty); }
+                }
                 if !self.at(",") { break; }
                 self.discard()?;
             }
@@ -1154,21 +1162,30 @@ impl Parser {
         let result = if self.at("-") && self.words.as_slice().get(1).is_some_and(|word| word == ">") {
             self.discard()?;
             self.expect(">")?;
+            let start = self.words.pos;
             let result = self.read_type(true)?;
+            inner.return_type = self.declarations.annotation(&self.words.all[start..self.words.pos]);
             if !self.at("{") {
                 return Err("inline callback with a return type needs a block".into());
             }
             Some(result)
         } else {
+            inner.return_type = self.declarations.typing.graph.fresh();
             None
         };
+        parts.push(inner.return_type);
+        let id = self.declarations.typing.graph.closure(first, parts);
         let body_start = self.words.pos;
+        inner.function_start = Some(body_start);
         let body = if self.at("{") {
             self.callable_body(inner, result.as_deref())?
         } else {
             self.probe(&mut setup);
-            format!("{{ {} }}", self.expression(&inner, 0)?)
+            let value = self.expression(&inner, 0)?;
+            self.expect_expression(&inner, body_start, inner.return_type);
+            format!("{{ {value} }}")
         };
+        self.declarations.typing.graph.remember(first, self.words.pos, id);
         let body = if setup.is_empty() { body } else { format!("{{ {setup}{body} }}") };
         if !matches!(mode, ClosureMode::Borrowed { .. }) {
             let captures = self.snapshot(scope, body_start)?;
@@ -1201,6 +1218,18 @@ impl Parser {
     }
 
     fn call_arguments(&mut self, target: &str, scope: &Scope, first: usize, types: &[super::inference::Id]) -> Result<Arguments> {
+        let signature = if let Some(name) = target.strip_prefix("p_") {
+            let ty = scope.types.get(name).copied().unwrap_or_default();
+            self.declarations.typing.callable(first, ty)
+        } else {
+            self.declarations.typing.instantiate(target, Some(self.words.pos - 1), types)
+        };
+        self.arguments_for(target, scope, first, signature)
+    }
+
+    fn arguments_for(
+        &mut self, target: &str, scope: &Scope, first: usize, signature: super::semantic_types::Interface,
+    ) -> Result<Arguments> {
         let pos = self.words.pos - 1;
         let game = matches!(target, "lantern::rv_run" | "lantern::rv_sketch");
         self.game_loop |= game;
@@ -1245,7 +1274,6 @@ impl Parser {
         self.expect("(")?;
         let mut args = Vec::new();
         let mut order = Order::default();
-        let signature = self.declarations.typing.instantiate(target, Some(pos), types);
         if signature.output != 0 && self.declarations.constructor_fields(target).is_some() {
             self.declarations.typing.graph.constructor(first, signature.output);
         }
@@ -1259,6 +1287,8 @@ impl Parser {
                 .or_else(|| lantern.and_then(|(count, n, _)| (args.len() + 1 == count).then_some(n)))
                 .or_else(|| callback_args.iter()
                     .find_map(|&(index, arity)| (index == args.len()).then_some(arity)));
+            let start = self.words.pos;
+            let expected = self.declarations.typing.input(&signature, start, position);
             if let Some(arity) = arity {
                 if job
                     && matches!(self.words.as_slice().first().and_then(|name| scope.bindings.get(name)), Some(Binding::Callback { .. } | Binding::FrozenCallback))
@@ -1267,7 +1297,6 @@ impl Parser {
                     return Err("spawned tasks need an owned function or a named function".into());
                 }
                 let inline = standard.is_some() || lantern.is_some() || declared.is_some();
-                let start = self.words.pos;
                 let callback = if self.stored_argument(scope) {
                     order.evaluate(position);
                     self.forward_value(scope, arity)?
@@ -1294,12 +1323,11 @@ impl Parser {
                 }
                 args.push(callback);
             } else {
-                let start = self.words.pos;
                 args.push(self.expression(scope, 0)?);
-                if let Some(&expected) = signature.inputs.get(position).filter(|&&ty| ty != 0) {
-                    let found = self.expression_type(scope, start);
-                    self.declarations.typing.graph.argument(start, expected, found, pos, signature.definition);
-                }
+            }
+            if expected != 0 {
+                let found = self.expression_type(scope, start);
+                self.declarations.typing.graph.argument(start, expected, found, pos, signature.definition);
             }
             if !self.at(",") {
                 break;
@@ -1630,7 +1658,7 @@ impl Parser {
         if self.at("(") && scope.bindings.contains_key(&token)
             && !self.declarations.is_function(&format!("rv_{token}"))
         {
-            return self.invoke_value(&format!("p_{token}"), scope);
+            return self.invoke_value(self.words.pos - 1, &format!("p_{token}"), scope);
         }
         if self.at("(") {
             if matches!(token.as_str(), "sorted_by" | "sorted_with") {
@@ -1959,6 +1987,7 @@ impl Parser {
                 let target = format!("rv_{token}");
                 let arity = self.declarations.parameter_names(&target).unwrap().len();
                 self.deferred_calls.insert(target.clone());
+                self.declarations.typing.function_reference(&target, self.words.pos - 1, self.words.pos);
                 self.function_reference(&target, arity)
             }
             _ => match self.declarations.constants.get(&token) {
@@ -1977,14 +2006,14 @@ impl Parser {
                 self.discard()?;
                 let field = self.projection()?;
                 if let Some(name) = field.strip_prefix("p_").filter(|_| self.at("(") || self.has_type_arguments()) {
-                    lhs = self.method_call(scope, first, lhs, name)?;
+                    lhs = self.method_call(scope, first, lhs, name, receiver)?;
                 } else {
                     let ty = self.declarations.typing.field(self.words.pos - 1, receiver, &field);
                     self.declarations.typing.graph.remember(first, self.words.pos, ty);
                     lhs = format!("({lhs}).{field}");
                 }
             } else if self.at("(") {
-                lhs = self.invoke_value(&lhs, scope)?;
+                lhs = self.invoke_value(first, &lhs, scope)?;
             } else if self.at("[") {
                 lhs = self.subscript(first, &lhs, scope)?;
             } else if self.at("?") {

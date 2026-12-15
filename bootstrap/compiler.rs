@@ -1529,6 +1529,8 @@ mod scanner {
                 Projection::Item(id) => rv_Projection::v_Item(id),
                 Projection::Tuple(index) => rv_Projection::v_Tuple(index as u64),
                 Projection::Payload => rv_Projection::v_Payload,
+                Projection::Input(index) => rv_Projection::v_Input(index as u64),
+                Projection::Output => rv_Projection::v_Output,
             },
         }).collect());
         let result = rv_infer_types(terms, edges);

@@ -30,7 +30,7 @@
 - [Nested match checks](docs/language.md#missing-combinations) point to a specific uncovered pattern in tuples, records and variants before native code generation. RustV can now prove more matches over list lengths and captured fields complete.
 
 - [User-defined bounds](docs/language.md#user-defined-bounds) let generic functions, records and enums require traits. Implement methods with `impl Trait for Type` and refer to the implementing type with `Self`. The editor suggests trait names and their methods.
-- [Function values](docs/language.md#function-values) can be named, passed, returned, stored in records or lists and called later. Closures keep read-only snapshots. Local expressions such as `|n| n + 1` infer the operand type from the addition.
+- [Function values](docs/language.md#function-values) can be named, passed, returned, stored in records or lists and called later. Closures keep read-only snapshots. Local expressions such as `|n| n + 1` infer the operand type from the addition. The compiler and editor check callback inputs, results and argument counts through aliases, generic calls, fields and list indexes.
 - [Methods](docs/language.md#methods-on-records-and-enums) on records and enums support value receivers, generic types, named arguments and chaining. The language server shows method signatures, completions, references and definitions.
 - [Default arguments](docs/language.md#default-arguments) can use earlier parameters and calls in the declaring module. Supply overrides by name or position. Signature help and navigation follow parameter names through default expressions.
 

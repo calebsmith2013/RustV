@@ -97,12 +97,14 @@ impl Parser {
     }
 
     pub(super) fn method_call(
-        &mut self, scope: &Scope, first: usize, receiver: String, name: &str,
+        &mut self, scope: &Scope, first: usize, receiver: String, name: &str, ty: super::super::inference::Id,
     ) -> Result<String> {
         let before = self.words.pos - 2;
         let methods = &self.declarations.methods;
         if !methods.named(name) && self.at("(") && self.declarations.has_field(name) {
-            return self.invoke_value(&format!("({receiver}).p_{name}"), scope);
+            let field = self.declarations.typing.field(self.words.pos - 1, ty, &format!("p_{name}"));
+            self.declarations.typing.graph.remember(first, self.words.pos, field);
+            return self.invoke_value(first, &format!("({receiver}).p_{name}"), scope);
         }
         let owner = methods.receiver(&self.words.all[first..before], &scope.receivers);
         let resolved = owner.as_deref().map(|ty| self.declarations.contracts.receiver(ty, name)).transpose()?;

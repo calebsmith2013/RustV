@@ -582,6 +582,25 @@ fn main() -> result<unit> {
                                   ("false", "expected `json.Value`, found `bool`")]:
             assert any(error["range"]["start"] == position(sample, fragment)
                        and message in error["message"] for error in errors), errors
+        sample = """type Mapper = fn(int) -> int;
+fn double(int n) -> int { n * 2 }
+fn make() -> Mapper { double }
+fn main() {
+    let step = make();
+    print("🌱"); let invalid = step("value");
+    let flag: bool = make()(1);
+    let unused = step();
+}"""
+        edit(39, sample)
+        errors = diagnostics(39)
+        assert len(errors) == 3, errors
+        for fragment, message in [('"value"', "expected `int`, found `text`"),
+                                  ("make()(1)", "expected `bool`, found `int`"),
+                                  ("step()", "expects 1 argument, got 0")]:
+            assert any(error["range"]["start"] == position(sample, fragment)
+                       and message in error["message"] for error in errors), errors
+        edit(40, sample.replace('"value"', '2').replace('flag: bool', 'flag: int').replace('step()', 'step(3)'))
+        assert diagnostics(40) == []
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

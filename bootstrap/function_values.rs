@@ -136,8 +136,13 @@ impl Parser {
         Ok(format!("{{ let __stored = {value}; move |{args}| __stored({args}) }}"))
     }
 
-    pub(super) fn invoke_value(&mut self, value: &str, scope: &Scope) -> Result<String> {
-        let call = self.call(&format!("({value})"), scope)?;
+    pub(super) fn invoke_value(&mut self, first: usize, value: &str, scope: &Scope) -> Result<String> {
+        let ty = self.expression_type(scope, first);
+        let signature = self.declarations.typing.callable(first, ty);
+        let target = format!("({value})");
+        let arguments = self.arguments_for(&target, scope, first, signature)?;
+        self.declarations.typing.graph.call(first, ty, arguments.values.len());
+        let call = arguments.render(&target);
         Ok(if self.synchronous { call } else { format!("{call}.await") })
     }
 }

@@ -2,7 +2,7 @@
 //! Collect structural types directly from declaration tokens. The full
 //! parser owns syntax diagnostics. Resolve local records and aliases after
 //! discovering all declaration headers. Leave unknown host types opaque.
-use super::inference::{Graph, Id, UNKNOWN};
+use super::inference::{Graph, Id, Projection, UNKNOWN};
 use super::signatures;
 use std::collections::HashMap;
 
@@ -62,6 +62,12 @@ impl Shape {
         }
         let (kind, end) = if name == "(" {
             ("tuple", ")")
+        } else if name == "fn" {
+            if words.get(*pos)? != "(" {
+                return None;
+            }
+            *pos += 1;
+            ("fn", ")")
         } else {
             if words.get(*pos).is_none_or(|w| w != "<") {
                 return Some(Self::Named(name.into(), vec![]));
@@ -99,6 +105,13 @@ impl Shape {
         }
         if kind == "tuple" && !comma {
             return Some(parts.pop().unwrap_or(Self::Scalar("unit")));
+        }
+        if kind == "fn" {
+            if words.get(*pos)? != "-" || words.get(*pos + 1)? != ">" {
+                return None;
+            }
+            *pos += 2;
+            parts.push(Self::parse(words, pos, names, depth + 1)?);
         }
         if kind == "result" && parts.len() == 1 {
             parts.push(Self::Scalar("text"));
@@ -174,6 +187,9 @@ struct Model {
 
 #[derive(Default)]
 pub(super) struct Interface {
+    // A generic identity or subscript can yield a function. Its slots
+    // become known only after earlier constraints have been solved.
+    pending: Id,
     pub inputs: Vec<Id>,
     pub output: Id,
     pub definition: Option<(usize, usize)>,
@@ -308,16 +324,53 @@ impl Types {
         shape.instance(&mut self.graph, &self.model, &parameters)
     }
 
-    // Function types, including aliases, are opaque to the structural
-    // checker. A generic result can also be instantiated with a function.
+    // A generic result or an alias can also be instantiated with a function.
     pub fn may_return_function(&self, target: &str) -> bool {
         self.functions
             .get(target)
             .is_some_and(|header| match &header.output {
                 Shape::Named(name, _) => !self.model.records.contains_key(name),
-                Shape::Opaque | Shape::Parameter(_) => true,
+                Shape::Opaque | Shape::Parameter(_) | Shape::Composite("fn", _) => true,
                 _ => false,
             })
+    }
+
+    // The final argument of a function term is its result, even when
+    // the parameter list is empty. Each reference gets fresh generics.
+    pub fn function_reference(&mut self, target: &str, first: usize, end: usize) {
+        if !self.functions.contains_key(target) && standard::header(target).is_none() {
+            return;
+        }
+        let signature = self.interface(target, Some(first));
+        let mut parts = signature.inputs;
+        parts.push(signature.output);
+        let id = self.graph.term("fn", parts);
+        self.graph.remember(first, end, id);
+    }
+
+    pub fn callable(&mut self, pos: usize, id: Id) -> Interface {
+        match self.graph.parts(id) {
+            Some(("fn", [inputs @ .., output])) => Interface {
+                inputs: inputs.to_vec(),
+                output: *output,
+                ..Interface::default()
+            },
+            Some(("?", _)) => Interface {
+                pending: id,
+                output: self.graph.project(pos, id, Projection::Output),
+                ..Interface::default()
+            },
+            _ => Interface::default(),
+        }
+    }
+
+    pub fn input(&mut self, signature: &Interface, pos: usize, index: usize) -> Id {
+        if signature.pending != UNKNOWN {
+            return self
+                .graph
+                .project(pos, signature.pending, Projection::Input(index));
+        }
+        signature.inputs.get(index).copied().unwrap_or(UNKNOWN)
     }
 
     pub fn annotation(
@@ -370,6 +423,7 @@ impl Types {
             .output
             .instance(&mut self.graph, &self.model, &variables);
         Interface {
+            pending: UNKNOWN,
             inputs,
             output,
             definition: header.definition,

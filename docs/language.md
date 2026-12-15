@@ -566,6 +566,13 @@ later leaves that snapshot intact. Calls can suspend, and each call
 can use the same captured data. A function in a record field can be
 called directly with `rule.apply(input)`.
 
+RustV checks the arguments and result of a function value wherever its
+signature is known. For example, if `step` has type `fn(int) -> int`,
+`step("2")` points to the text argument and `step()` reports the missing
+argument. In `let step: fn(int) -> bool = |n| n;` the final `n` is an
+`int`. Use a comparison such as `|n| n > 0` to return a `bool` instead.
+The editor shows the same errors while you type.
+
 An inline `fn(int) -> int f` parameter is a borrowed callback. It can
 use caller data for the duration of a call. To keep a callback for
 later, use a type alias like `Change` and declare a `Change f` parameter.

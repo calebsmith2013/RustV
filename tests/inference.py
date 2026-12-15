@@ -113,6 +113,72 @@ fn main() {}
         ("99;", "text", "int"), ("rows[0]", "bool", "int"), ("hidden;", "text", "int"),
         ("[1, 4]", "set<int>", "list<int>"), ("true,];", "int", "bool"),
     ])
+    check(work, """type Step<T> = fn(T) -> T;
+struct Rule(Step<int> change);
+fn increment(int n) -> int { n + 1 }
+fn length(text s) -> int { 1 }
+fn create() -> fn(int) -> int { increment }
+fn via(fn(int) -> int step) -> int { step(false) }
+fn returned() -> fn(int) -> int { |n| "bad output" }
+fn invoke(fn(int) -> text label) -> text { label(2) }
+fn call_inner(int item, fn(int) -> int step) -> int { step(item) }
+fn main() {
+    let op: Step<int> = increment;
+    let x: bool = op(2);
+    let y = op("bad input");
+    let z: int = create()(true);
+    let rule = Rule(increment);
+    let wrong = rule.change("field");
+    let take = invoke(increment);
+    let skip = call_inner(1, length);
+    let typed: Step<int> = |value| false;
+    let ops: list<Step<int>> = [increment];
+    let a = ops[0]("nested");
+    let b: text = create()(42);
+    let c: int = op;
+    let d: bool = increment;
+}
+""", [
+        ("false)", "int", "bool"), ('"bad output"', "int", "text"),
+        ("op(2)", "bool", "int"), ('"bad input"', "int", "text"), ("true)", "int", "bool"),
+        ('"field"', "int", "text"), ("increment);\n    let skip", "text", "int"),
+        ("length);", "int", "text"), ("false;", "int", "bool"),
+        ('"nested"', "int", "text"), ("create()(42)", "text", "int"),
+        ("op;", "int", "fn(int) -> int"), ("increment;\n}", "bool", "fn(int) -> int"),
+    ])
+    problems = check(work, """type Rule = fn(int) -> bool;
+fn id<T>(T value) -> T { value }
+fn ready(int count) -> bool { count > 0 }
+fn main() {
+    let pred: Rule = ready;
+    let a = id(pred)("bad");
+    let b: text = id(pred)(3);
+    let items = [pred];
+    let c = id(items)[0](false);
+    let d = id(pred)();
+    let e = id(7)(1);
+    let f: fn(Rule) -> bool = |check| check("bad body");
+}""", [
+        ('"bad"', "int", "text"), ("id(pred)(3)", "text", "bool"),
+        ("false", "int", "bool"), ('"bad body"', "int", "text"),
+    ])
+    assert "error[E0057]: function value expects 1 argument, got 0" in problems, problems
+    assert "error[E0618]: expected a function, found `int`" in problems, problems
+    check(work, """use std seq;
+fn upper(text value) -> text { value }
+fn typed() -> fn(int) -> bool { |v| -> bool { return v; } }
+fn main() {
+    let rows: list<text> = seq.map([1, 2], |n| n + 2);
+    let mismatch = seq.map([1], upper);
+    let found = seq.all(["x"], |s| s);
+    let callable = |s| s;
+    let t: text = callable(true);
+    let invalid: fn(int) -> text = |key| { key };
+}""", [
+        ("v;", "bool", "int"), ("seq.map([1, 2]", "text", "int"),
+        ("upper);", "int", "text"), ("s);", "bool", "text"),
+        ("callable(true)", "text", "bool"), ("key }", "text", "int"),
+    ])
     check(work, """use std math as numbers;
 use std seq;
 fn mistakes() {

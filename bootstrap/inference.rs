@@ -3,7 +3,7 @@
 //! by the host, unrecognized signatures and incomplete expressions. A "?" is
 //! a fresh inference variable, never shared between different calls.
 use super::interpolation::Field;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub(super) type Id = u64;
 pub(super) const UNKNOWN: Id = 0;
@@ -19,6 +19,8 @@ pub(super) enum Projection {
     Item(Id),
     Tuple(usize),
     Payload,
+    Input(usize),
+    Output,
 }
 
 impl Projection {
@@ -28,6 +30,10 @@ impl Projection {
             (Self::Item(_), "list", &[first]) => first,
             (Self::Tuple(index), "tuple", args) => args.get(index).copied().unwrap_or(UNKNOWN),
             (Self::Payload, "option" | "result", &[first, ..]) => first,
+            (Self::Input(index), "fn", [inputs @ .., _]) => {
+                inputs.get(index).copied().unwrap_or(UNKNOWN)
+            }
+            (Self::Output, "fn", [.., output]) => *output,
             _ => UNKNOWN,
         }
     }
@@ -133,6 +139,7 @@ enum Requirement {
     Slice,
     Tuple(usize),
     Payload,
+    Call(usize),
 }
 
 impl Requirement {
@@ -156,6 +163,8 @@ impl Requirement {
             Self::Slice if !matches!(name, "list" | "bytes" | "text") => {
                 Some("a slice needs a list, bytes or text")
             }
+            Self::Call(_) if name != "fn" => Some("expected a function"),
+            Self::Call(n) if n + 1 != term.args.len() => Some("function value"),
             Self::Tuple(index) if name != "tuple" || index >= term.args.len() => Some("no field"),
             Self::Payload if !matches!(name, "option" | "result") => {
                 Some("`?` expects an option or result")
@@ -171,7 +180,8 @@ pub(super) struct Graph {
     scalars: [Id; 10],
     atoms: HashMap<String, Id>,
     pub(super) expanded: HashMap<(String, Vec<Id>), Id>,
-    records: HashMap<Id, Option<(usize, usize)>>,
+    records: HashSet<Id>,
+    initializers: HashMap<Id, (usize, usize)>,
     // Edges preserve source order, independently of reordered named arguments.
     edges: Vec<Edge>,
     positions: Vec<usize>,
@@ -262,7 +272,7 @@ impl Graph {
             return self.atom(name);
         }
         let id = self.term(name, args);
-        self.records.insert(id, None);
+        self.records.insert(id);
         id
     }
 
@@ -270,22 +280,34 @@ impl Graph {
     // reach the innermost argument of Cell(Cell(value)) before binding
     // either type parameter. A later read must keep its original type.
     pub fn constructor(&mut self, pos: usize, output: Id) {
-        if let Some(place) = self.records.get_mut(&output) {
-            *place = Some((pos, self.edges.len()));
-            self.edges.push(Edge {
-                expected: UNKNOWN,
-                actual: output,
-                access: Projection::Direct,
-            });
-            self.positions.push(pos);
+        if self.records.contains(&output) {
+            self.reserve(pos, output);
         }
+    }
+
+    // Apply the contextual type of a closure before checking its body.
+    // Otherwise, a wrong return value could decide a parameter's type.
+    pub fn closure(&mut self, pos: usize, parts: Vec<Id>) -> Id {
+        let id = self.term("fn", parts);
+        self.reserve(pos, id);
+        id
+    }
+
+    fn reserve(&mut self, pos: usize, output: Id) {
+        self.initializers.insert(output, (pos, self.edges.len()));
+        self.edges.push(Edge {
+            expected: UNKNOWN,
+            actual: output,
+            access: Projection::Direct,
+        });
+        self.positions.push(pos);
     }
 
     fn constrain(&mut self, pos: usize, expected: Id, actual: Id) -> Option<usize> {
         if expected == actual || expected == UNKNOWN || actual == UNKNOWN {
             return None;
         }
-        if let Some(Some((start, edge))) = self.records.get(&actual) {
+        if let Some((start, edge)) = self.initializers.get(&actual) {
             if pos == *start && self.edges[*edge].expected == UNKNOWN {
                 self.edges[*edge].expected = expected;
                 return Some(*edge);
@@ -324,7 +346,11 @@ impl Graph {
         self.require(pos, id, Requirement::Field(format));
     }
 
-    fn project(&mut self, pos: usize, id: Id, access: Projection) -> Id {
+    pub fn call(&mut self, pos: usize, ty: Id, arity: usize) {
+        self.require(pos, ty, Requirement::Call(arity));
+    }
+
+    pub fn project(&mut self, pos: usize, id: Id, access: Projection) -> Id {
         if id == UNKNOWN {
             return UNKNOWN;
         }
@@ -518,6 +544,10 @@ impl Graph {
         if term.name == "result" && args.len() == 2 && args[1] == "text" {
             return Some(format!("result<{}>", args[0]));
         }
+        if term.name == "fn" {
+            let (output, inputs) = args.split_last()?;
+            return Some(format!("fn({}) -> {output}", inputs.join(", ")));
+        }
         if term.name == "tuple" {
             let suffix = if args.len() == 1 { "," } else { "" };
             return Some(format!("({}{suffix})", args.join(", ")));
@@ -538,8 +568,8 @@ impl Graph {
                 let a = root(&links, constraint.expected);
                 let b = root(&links, constraint.actual);
                 let (left, right) = if matches!(constraint.access, Projection::Direct)
-                    && self.records.contains_key(&a)
-                    && self.records.contains_key(&b)
+                    && self.records.contains(&a)
+                    && self.records.contains(&b)
                 {
                     (a, b)
                 } else {
@@ -574,7 +604,8 @@ impl Graph {
             if actual == UNKNOWN || self.terms[actual as usize].name == "?" {
                 continue;
             }
-            if let Some(problem) = requirement.problem(&self.terms[actual as usize]) {
+            let term = &self.terms[actual as usize];
+            if let Some(problem) = requirement.problem(term) {
                 let Some(found) = self.show(&links, actual, &mut 192) else {
                     continue;
                 };
@@ -583,11 +614,17 @@ impl Graph {
                     call: None,
                     result_matches: false,
                     code: match requirement {
+                        Requirement::Call(_) if term.name == "fn" => "E0057",
+                        Requirement::Call(_) => "E0618",
                         Requirement::Tuple(_) => "E0609",
                         Requirement::Index | Requirement::Slice => "E0608",
                         _ => "E0277",
                     },
                     title: match requirement {
+                        Requirement::Call(n) if term.name == "fn" => {
+                            let expected = super::declarations::arguments(term.args.len() - 1);
+                            format!("{problem} expects {expected}, got {n}")
+                        }
                         Requirement::Tuple(index) => format!("{problem} `.{index}` on `{found}`"),
                         _ => format!("{problem}, found `{found}`"),
                     },
