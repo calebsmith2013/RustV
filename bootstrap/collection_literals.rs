@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Literal construction and comprehension sinks share ordinary loop lowering.
+use super::super::inference::{Id, UNKNOWN};
 use super::{Parser, Result, Scope};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -23,6 +24,13 @@ impl Collection {
 
 impl Parser {
     pub(super) fn list_literal(&mut self, scope: &Scope) -> Result<String> {
+        let first = self.words.pos - 1;
+        let item = self.declarations.typing.graph.fresh();
+        self.list_items(scope, first, item)
+    }
+
+    fn list_items(&mut self, scope: &Scope, first: usize, element: Id) -> Result<String> {
+        let list = self.declarations.typing.graph.term("list", vec![element]);
         if self.at("for") {
             let mut code = String::from("{ let mut __items = RvList::new(Vec::new());\n");
             self.for_loop(scope, &mut code, Some(Collection::List))?;
@@ -33,11 +41,12 @@ impl Parser {
             }
             self.take()?;
             code.push_str("__items }");
+            self.declarations
+                .typing
+                .graph
+                .remember(first, self.words.pos, list);
             return Ok(code);
         }
-        let first = self.words.pos - 1;
-        let element = self.declarations.typing.graph.fresh();
-        let list = self.declarations.typing.graph.term("list", vec![element]);
         let mut values = Vec::new();
         while !self.at("]") {
             let spread = self.at("..");
@@ -88,34 +97,54 @@ impl Parser {
         Ok(code)
     }
 
-    pub(super) fn collection(
-        &mut self,
-        scope: &Scope,
-        name: &str,
-        _first: usize,
-    ) -> Result<String> {
-        let (kind, ty) = if name == "map" {
-            let (key, value) = if self.at("<") {
-                self.map_types()?
-            } else {
-                ("_".to_owned(), "_".to_owned())
-            };
-            (Collection::Map, format!("RvMap<{key},{value}>"))
-        } else {
-            let element = if self.at("<") {
-                self.take()?;
-                let element = self.read_type(true)?;
-                self.expect(">")?;
-                element
-            } else {
-                "_".to_owned()
-            };
-            if name == "set" {
-                (Collection::Set, format!("RvSet<{element}>"))
-            } else {
-                (Collection::List, format!("RvList<{element}>"))
+    fn collection_argument(&mut self, explicit: bool) -> Result<(String, Id)> {
+        if !explicit {
+            return Ok(("_".into(), self.declarations.typing.graph.fresh()));
+        }
+        let first = self.words.pos;
+        let code = self.read_type(true)?;
+        let ty = self
+            .declarations
+            .typing
+            .annotation(&self.words.all[first..self.words.pos]);
+        Ok((code, ty))
+    }
+
+    pub(super) fn collection(&mut self, scope: &Scope, name: &str, start: usize) -> Result<String> {
+        let explicit = self.at("<");
+        if explicit {
+            self.take()?;
+        }
+        let (arg, key) = self.collection_argument(explicit)?;
+        let (kind, ty, value) = match name {
+            "map" => {
+                if explicit {
+                    self.expect(",")?;
+                }
+                let (item, value) = self.collection_argument(explicit)?;
+                (Collection::Map, format!("RvMap<{arg},{item}>"), value)
             }
+            "set" => (Collection::Set, format!("RvSet<{arg}>"), UNKNOWN),
+            _ => (Collection::List, format!("RvList<{arg}>"), UNKNOWN),
         };
+        if explicit {
+            self.expect(">")?;
+        }
+        if self.at("[") {
+            #[cfg(browser_frontend)]
+            self.words.literals.push(start);
+            if kind == Collection::List {
+                self.take()?;
+                let items = self.list_items(scope, start, key)?;
+                return Ok(format!("{{ let __typed: {ty} = {items}; __typed }}"));
+            }
+        }
+        let args = if kind == Collection::Map {
+            vec![key, value]
+        } else {
+            vec![key]
+        };
+        let whole = self.declarations.typing.graph.term(name, args);
         if !self.at("[") {
             self.expect("(")?;
             self.expect(")")?;
@@ -124,15 +153,13 @@ impl Parser {
             } else {
                 ""
             };
+            self.declarations
+                .typing
+                .graph
+                .remember(start, self.words.pos, whole);
             return Ok(format!("{}::new({empty})", ty.replacen('<', "::<", 1)));
         }
-        #[cfg(browser_frontend)]
-        self.words.literals.push(_first);
         self.take()?;
-        if kind == Collection::List {
-            let items = self.list_literal(scope)?;
-            return Ok(format!("{{ let __typed: {ty} = {items}; __typed }}"));
-        }
         let mut code = format!("{{ let mut __items: {ty} = ");
         let empty = if kind == Collection::Set {
             "RvSet::new()"
@@ -159,7 +186,9 @@ impl Parser {
                     if self.at(",") || self.at("]") {
                         return Err(format!("expected a {name} expression after .."));
                     }
+                    let at = self.words.pos;
                     let source = self.expression(scope, 0)?;
+                    self.expect_expression(scope, at, whole);
                     if first {
                         code.push_str(&format!("{source}; "));
                     } else {
@@ -174,16 +203,22 @@ impl Parser {
                         ));
                     }
                 } else {
-                    let key = self.expression(scope, 0)?;
+                    let at = self.words.pos;
+                    let key_code = self.expression(scope, 0)?;
+                    self.expect_expression(scope, at, key);
                     if kind == Collection::Map {
                         if !self.at("=") || self.words.as_slice().get(1).is_none_or(|s| s != ">") {
                             return Err("expected => between a map key and its value".into());
                         }
                         self.words.pos += 2;
-                        let value = self.expression(scope, 0)?;
-                        code.push_str(&format!("RvMap::insert(&mut __items, {key}, {value}); "));
+                        let at = self.words.pos;
+                        let value_code = self.expression(scope, 0)?;
+                        self.expect_expression(scope, at, value);
+                        code.push_str(&format!(
+                            "RvMap::insert(&mut __items, {key_code}, {value_code}); "
+                        ));
                     } else {
-                        code.push_str(&format!("RvSet::insert(&mut __items, {key}); "));
+                        code.push_str(&format!("RvSet::insert(&mut __items, {key_code}); "));
                     }
                 }
                 first = false;
@@ -194,6 +229,10 @@ impl Parser {
             }
         }
         self.expect("]")?;
+        self.declarations
+            .typing
+            .graph
+            .remember(start, self.words.pos, whole);
         code.push_str("__items }");
         Ok(code)
     }

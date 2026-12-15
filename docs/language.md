@@ -714,6 +714,11 @@ then `Twice<_>` requires both elements to have the same type.
 | `keep::<list<Row<_>>>(rows)` | Infer the parameter of `Row` from `rows`. |
 | `\|value\| -> option<_> { some(value) }` | Infer the payload from the callback body. |
 
+Each `_` gets a separate type. In `map<text, _>["first" => 3, "next" => false]`
+the first value fixes the missing type to `int`. RustV reports the mismatch
+at `false`. A spread must have the same collection type as its destination,
+including the key and value types for maps.
+
 Function signatures, record and enum fields, and alias definitions require
 named types or declared type parameters. If a local type remains ambiguous,
 replace `_` with the intended type. Nested type annotations have a depth

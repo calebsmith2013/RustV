@@ -596,15 +596,6 @@ impl Parser {
         }
     }
 
-    fn map_types(&mut self) -> Result<(String, String)> {
-        self.expect("<")?;
-        let key = self.read_type(true)?;
-        self.expect(",")?;
-        let value = self.read_type(true)?;
-        self.expect(">")?;
-        Ok((key, value))
-    }
-
     #[cfg(rv_scanner)]
     fn type_imports(&self) -> &syntax::TypeImports {
         self.type_imports.get_or_init(|| syntax::TypeImports::new(

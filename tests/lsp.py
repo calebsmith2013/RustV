@@ -376,11 +376,14 @@ fn main() {
     let mut pairs = [("a", 2)];
     print("📦"); pairs[false].1 += "x";
     let missing = pairs[0].2;
+    let tags = map<text, _>["🌱" => 1, 42 => false];
 }"""
         edit(26, sample)
         errors = diagnostics(26)
-        assert len(errors) == 7, errors
+        assert len(errors) == 9, errors
         for fragment, message in [('false]', "expected `int`, found `bool`"),
+                                  ('42 =>', "expected `text`, found `int`"),
+                                  ('false];', "expected `int`, found `bool`"),
                                   ('"x"', "expected `int`, found `text`"),
                                   ('2;', "no field `.2` on `(text, int)`")]:
             assert any(error["range"]["start"] == position(sample, fragment)

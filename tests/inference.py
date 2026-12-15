@@ -90,6 +90,29 @@ fn main() {
 }''', [("4 + 3", "bool", "int"), ("false;", "int", "bool"), ('"three"', "int", "text"),
        ("7 {", "bool", "int"), ("1 + 2", "text", "bool"), ("3; }", "text", "int"),
        ("2i64;", "int", "i64"), ("19", "bool", "int"), ('"x"', "int", "text")])
+    check(work, """fn bad() {
+    let sparse = list<int>[1, false, 3];
+    let flags = set<_>[true, 5];
+    let lookup = map<text, int>[42 => "wrong", ..set[true]];
+    let pairs = map[1 => "x", 2 => false];
+    let swapped: map<int, text> = map<text, int>();
+    let mut labels = list<text>();
+    labels[0] = 99;
+    let rows: list<_> = [("pear", 3)];
+    let ripe: bool = rows[0].1;
+    let hidden: _ = 3;
+    let name: text = hidden;
+    let wrong = set[2, ..[1, 4]];
+    let updates = map<text, _>["n" => 2, "active" => true,];
+}
+fn main() {}
+""", [
+        ("false, 3", "int", "bool"), ("5]", "bool", "int"), ("42 =>", "text", "int"),
+        ('"wrong"', "int", "text"), ("set[true]", "map<text, int>", "set<bool>"),
+        ("false];", "text", "bool"), ("map<text, int>()", "int", "text"),
+        ("99;", "text", "int"), ("rows[0]", "bool", "int"), ("hidden;", "text", "int"),
+        ("[1, 4]", "set<int>", "list<int>"), ("true,];", "int", "bool"),
+    ])
     reads = check(work, """fn passthrough<T>(T x) -> T { x }
 fn bad() -> result<int> {
     let mut rows = [[("pear", 9), ("berry", 2)]];
@@ -197,7 +220,11 @@ fn main() -> result<unit> {
     let count: int = identity(5);
     let empty: list<bool> = [];
     let yes: bool = choose(empty, true);
+    let more: list<(_, int)> = [("oak", 2), row];
+    let first: text = more[0].0;
     let ids: list<int> = [1, ..[2, 3], count];
+    let table: map<text, _> = map[..map["oak" => 1], name => count];
+    let labels = set<text>[name, ..set["oak"]];
     let words: option<(text, int)> = some((name, count));
     let action: fn(int) -> text = |n| { return f"{name} {n}"; };
     let copy = match some(true) { some(name) { name } none() { false } };

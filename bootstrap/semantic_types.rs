@@ -10,6 +10,7 @@ use std::collections::HashMap;
 enum Shape {
     #[default]
     Opaque,
+    Inferred,
     Scalar(&'static str),
     Parameter(usize),
     Composite(&'static str, Vec<Shape>),
@@ -32,6 +33,9 @@ impl Shape {
         }
         let name = words.get(*pos)?.as_str();
         *pos += 1;
+        if name == "_" {
+            return Some(Self::Inferred);
+        }
         if let Some(index) = names.iter().position(|&n| n == name) {
             return Some(Self::Parameter(index));
         }
@@ -86,6 +90,7 @@ impl Shape {
     fn instance(&self, graph: &mut Graph, parameters: &[Id]) -> Id {
         match self {
             Self::Opaque => UNKNOWN,
+            Self::Inferred => graph.fresh(),
             Self::Parameter(n) => parameters.get(*n).copied().unwrap_or(UNKNOWN),
             Self::Scalar(name) => graph.atom(name),
             Self::Composite(name, fields) => {
