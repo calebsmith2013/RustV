@@ -127,7 +127,11 @@ impl Report {
         let mut message = issue.title.clone();
         super::diagnostics::suggest(&mut message, issue);
         let mut related = String::new();
-        if let Some((_, definition)) = issue.call {
+        if let Some(super::inference::Hint::RemoveSemicolon(pos)) = issue.hint {
+            let site = self.location(path, source, pos);
+            let label = quote(super::diagnostics::REMOVE_SEMICOLON);
+            related = format!(r#"{{"location":{site},"message":{label}}}"#);
+        } else if let Some((_, definition)) = issue.call {
             let (file, text) = &files[definition.file];
             let site = self.location(file, text.as_ref(), definition.offset);
             let label = quote(&format!("{} defined here", definition.kind));

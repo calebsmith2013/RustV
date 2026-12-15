@@ -101,7 +101,7 @@ fn flow_fallthrough(actions: Vec<Action>) -> Vec<u64> {
 }
 
 enum Check {
-    Tail(usize, Id),
+    Tail(usize, Id, Id),
     Fallback(usize),
 }
 
@@ -109,6 +109,7 @@ enum Check {
 pub(super) struct Flow {
     actions: Vec<Action>,
     checks: Vec<(usize, Check)>,
+    discarded: Option<(usize, Id)>,
 }
 
 impl Flow {
@@ -119,10 +120,17 @@ impl Flow {
         self.push(Action::v_Close);
     }
 
+    pub fn discard(&mut self, semicolon: usize, value: Id) {
+        self.discarded = Some((semicolon, value));
+    }
+
     pub fn block(&mut self, pos: usize, output: Id) {
+        let discarded = self.discarded.take()
+            .filter(|(end, _)| end + 1 == pos)
+            .map_or(0, |(_, value)| value);
         if output != 0 {
             self.checks
-                .push((self.actions.len(), Check::Tail(pos, output)));
+                .push((self.actions.len(), Check::Tail(pos, output, discarded)));
         }
         self.close();
     }
@@ -143,7 +151,7 @@ impl Flow {
                 continue;
             }
             match check {
-                Check::Tail(pos, output) => graph.implicit_unit(pos, output),
+                Check::Tail(pos, output, discarded) => graph.implicit_unit(pos, output, discarded),
                 Check::Fallback(pos) => graph.note(pos, "E0308",
                     "the else block of a let binding must exit with return, break, continue or a diverging expression".into()),
             }

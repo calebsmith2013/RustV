@@ -291,6 +291,11 @@ off the semicolon to keep the value. A semicolon discards it, so a block
 that ends in a statement produces `unit`. Use `return value;` to finish
 the whole function or callback early.
 
+For `fn next(int n) -> int { n + 1; }`, RustV points to the extra
+semicolon. Removing it returns `n + 1`. If the last expression has a
+different type from the promised result, the compiler leaves out that
+suggestion.
+
 The source checker follows the exits of each block. If a function promises `int`, every path that reaches the end needs to produce an integer. A branch that returns early or loops forever already leaves that path. A final `if` without `else` can finish with `unit`. For instance, `if ready { return 3; }` still needs a result for the case where `ready` is false.
 
 The body of a `for`, `while` or `loop` finishes an iteration with `unit`. Use `break value;` in a [loop expression](#loop-expressions) to supply its result. Put a semicolon after a value you want to discard. A [`let … else` block](#early-exits-and-literal-matches) must leave its path, for example with `continue;` in a loop.
@@ -839,6 +844,9 @@ RustV waits for later uses before reporting `E0282`. For example,
 `let mut rows = [];` followed by `push(rows, 42);` gives `rows` the type
 `list<int>`. Calling only `list_len(rows)` leaves the element type open.
 In that case write `let rows: list<int> = [];` or `let rows = list<int>();`.
+The diagnostic names the binding when its type would resolve the missing
+argument. For `let count = list_len([]);`, `count` already has type `int`.
+Choose the element type at the call, for example `list_len(list<text>())`.
 
 This also applies to unused values. Write `none::<text>()` when no use
 determines the payload or `ok::<int>(42)` to select the default text error.

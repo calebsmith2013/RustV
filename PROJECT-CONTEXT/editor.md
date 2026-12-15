@@ -151,6 +151,8 @@ Run `python3 tests/project_docs.py` across all three stages. With Playwright ins
 
 ## Native language server
 
+For a discarded block result the primary diagnostic stays on the closing brace. The related location identifies the exact semicolon. `fixes::semicolon` matches both positions and the current document URI before offering a one-character deletion. `tests/lsp.py` exercises UTF-16, CRLF, comments and stale requests.
+
 Generic bound fixes in `bootstrap/lsp/fixes.rs` use source symbols, the type parameter list and the compiler's existing bound implications. Locate a method's own parameter before checking its enclosing implementation. Preserve trait aliases and comments. Leave changes to an API's constraints out of the automatic CLI fixer. Run `python3 tests/lsp.py build/rustv1` for stale diagnostics, unsaved edits and a round trip through the checker.
 
 Keep the built-in bound names and completion descriptions in `bootstrap/constraints.rs::BOUNDS`. The parser uses this list for trait name reservations and `bound_hint`. For a misspelled bound, filter out duplicates, implied bounds and conflicts on either side, then use the ordinary spelling edit in the editor. `tests/lsp.py` also checks the edited source.

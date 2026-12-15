@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Plan all edits in memory. Recheck the combined sources and verify every
 //! destination before applying any edits. Keep user code out of the driver.
-use super::{check, index::Document, lint, project::Project, Result, STANDARD_MODULES};
+use super::{
+    check, index::Document, lint, project::Project, protocol::Position, Result, Value,
+    STANDARD_MODULES,
+};
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -18,6 +21,36 @@ impl Edit {
             text: text.into(),
         }
     }
+}
+
+// The primary location is the closing brace. The compiler attaches
+// a second location only for a matching, discarded final expression.
+pub(super) fn semicolon(doc: &Document, i: usize, d: &Value) -> Option<(String, Edit)> {
+    let previous = i.checked_sub(1)?;
+    if doc.word(i) != "}" || doc.word(previous) != ";" {
+        return None;
+    }
+    let [note] = d.field("relatedInformation").ok()?.list().ok()? else {
+        return None;
+    };
+    let location = note.field("location").ok()?;
+    let range = location.field("range").ok()?;
+    let pos = |key| {
+        let value = Position::read(range.field(key).ok()?).ok()?;
+        Some(doc.lines.offset(&doc.text, value))
+    };
+    if note.field("message").ok()?.text().ok()? != super::super::diagnostics::REMOVE_SEMICOLON
+        || location.field("uri").ok()?.text().ok()? != doc.uri
+        || pos("start")? != doc.offset(previous)
+        || pos("end")? != doc.end(previous)
+    {
+        return None;
+    }
+    let remove = doc.offset(previous)..doc.end(previous);
+    Some((
+        "Remove the semicolon to return the value".into(),
+        Edit::new(remove, ""),
+    ))
 }
 
 // Only offer a compiler hint for the exact token named by the diagnostic.

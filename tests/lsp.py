@@ -1102,6 +1102,25 @@ fn main() {}"""
         edit(51, "fn mask<T: float + integre>(T x) -> T { x & x } fn main() {}")
         errors = diagnostics(51)
         assert len(errors) == 1 and not actions(errors), errors
+
+        sample = 'fn greeting() -> text { "🌱"; // keep this comment\r\n} fn main() {}'
+        edit(52, sample)
+        errors = diagnostics(52)
+        error, = errors
+        assert error["code"] == "E0308" and "without a value" in error["message"], error
+        note, = error["relatedInformation"]
+        action, = actions(errors)
+        assert action["isPreferred"]
+        change, = action["edit"]["changes"][uri]
+        span = dict(start=position(sample, ";"), end=position(sample, ";", 1))
+        assert note["location"] == dict(uri=uri, range=span), note
+        assert change == dict(range=span, newText=""), change
+        edit(53, "", range=span)
+        assert diagnostics(53) == []
+        assert not actions(errors)
+        edit(54, 'fn greeting() -> text { 7; } fn main() {}')
+        errors = diagnostics(54)
+        assert len(errors) == 1 and not actions(errors), errors
         shutdown()
     finally:
         if proc.poll() is None:

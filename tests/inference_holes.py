@@ -59,7 +59,15 @@ with TemporaryDirectory(prefix="RustV inference ") as tmp:
     assert span["start"] == code.encode().index(b"none") and span["end"] - span["start"] == 4
     for call in ["size()", "size::<_>()", "size::<list<_>>()"]:
         issue, = check(f"fn size<T>() -> int {{ 4 }} fn example() {{ let n = {call}; }}", "type argument 1")
-        assert "::<" in issue["help"][0]
+        assert "::<" in issue["help"][0] and "`n`" not in issue["help"][0]
+    blank = "fn blank<T>() -> list<T> { list<T>() } "
+    issue, = check(blank + "fn f(){ let mut xs = blank(); }", "type argument 1")
+    assert "give `xs` a concrete type" in issue["help"][0], issue
+    issue, = check(blank + "fn f(){ let count = list_len(blank()); }", "type argument 1")
+    assert "`count`" not in issue["help"][0], issue
+    issue, = check("fn f(){ let pairs = [(1, none())]; }", "option<_>")
+    assert "give `pairs` a concrete type" in issue["help"][0], issue
+    check(blank + "fn f(){ let xs: list<text> = blank(); }")
     check("enum Item<T> { Empty, Full(T) } fn f(){ let item=Item::Empty; }", "type argument 1")
     check("fn f(){ let sorted = sorted_by([1], |x| x, true); }", "expected `int`", "E0308")
     check("fn f(){ let sorted = sorted_with([1], |x, y| 0); }", "expected `bool`", "E0308")

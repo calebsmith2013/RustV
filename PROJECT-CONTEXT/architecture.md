@@ -59,6 +59,8 @@ The parser records the start of a qualified `error.here()` or `error.trace(...)`
 
 `bootstrap/parser.rs` and `bootstrap/patterns.rs` record structured events in evaluation order. `compiler/flow.rv` and the independent seed in `bootstrap/flow.rs` track normal completion, breaks and propagation with an explicit stack. Merge alternative arms, keep short-circuit operands optional, consume breaks at their loop and isolate callbacks. Add implicit `unit` constraints at reachable closing braces and reject a `let … else` that can continue. `bootstrap/frontend.rs` marks previously checked bodies with the internal `@elided` token. An empty edited function still needs checking.
 
+`Flow::discard` keeps a possible semicolon separate from the block result. Only a reachable implicit unit mismatch can refer to it. In `bootstrap/inference.rs` compare complete solved types before offering removal or propagation. `Graph::binding_for` follows unresolved slots into the actual initializer type before recommending a local annotation. Run `python3 tests/diagnostics.py`, `python3 tests/source_diagnostics.py` and `python3 tests/inference_holes.py`.
+
 Run `python3 tests/control_paths.py` for branch combinations and backend comparisons. `python3 tests/edit_sessions.py` checks deletion and restoration of a function body.
 
 ## Local propagation

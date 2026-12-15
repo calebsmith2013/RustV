@@ -642,6 +642,8 @@ fn quick_fix(
     let preferred = string("code") != Some("E0277");
     let (title, edit) = if !preferred {
         super::fixes::bound(doc, symbols, i, message)?
+    } else if string("code") == Some("E0308") {
+        super::fixes::semicolon(doc, i, d)?
     } else {
         super::fixes::suggestion(doc, i, message)?
     };

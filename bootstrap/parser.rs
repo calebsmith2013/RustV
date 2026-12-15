@@ -2855,7 +2855,9 @@ impl Parser {
                 let found = self.expression_type(scope, start);
                 self.declarations.typing.graph.expect(start, expected, found);
                 let ty = if expected == 0 { found } else { expected };
-                if annotation.is_empty() && local != "_" { self.declarations.typing.graph.local(token, ty); }
+                if annotation.is_empty() && local != "_" {
+                    self.declarations.typing.graph.binding(token, self.words.pos, ty);
+                }
                 if ty != 0 { scope.types.insert(local.clone(), ty); }
                 if self.declarations.methods.enabled() {
                     let owner = annotation.strip_prefix(": ").filter(|ty| *ty != "_")
@@ -3005,6 +3007,14 @@ impl Parser {
                     code.push_str(&value);
                     code.push('\n');
                     return Ok(());
+                }
+                // Save the discarded type separately. It must never constrain
+                // a call or turn this statement into a value during inference.
+                if self.at(";") && self.words.as_slice().get(1).is_some_and(|s| s == "}")
+                    && scope.tail_type != 0 && scope.tail_type != self.declarations.typing.graph.atom("unit")
+                {
+                    let ty = self.expression_type(scope, first);
+                    self.flow.discard(self.words.pos, ty);
                 }
                 if mutation { code.push_str("let _ = "); }
                 code.push_str(&value);

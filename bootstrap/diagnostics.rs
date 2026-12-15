@@ -415,7 +415,7 @@ impl Sources {
                     if let Some((file, span, ";")) = lookup(action) {
                         if let Some((position, _)) = file.excerpt(span, ";") {
                             output.push_str(&format!(
-                                "\n  = {position}: remove this semicolon to return the value"
+                                "\n  = {position}: {REMOVE_SEMICOLON}"
                             ));
                         }
                     }
@@ -512,10 +512,12 @@ fn numeric_hint(output: &mut String, title: &str) {
     }
 }
 
+pub(super) const REMOVE_SEMICOLON: &str = "remove this semicolon to return the value";
+
 pub(super) fn suggest(output: &mut String, issue: &super::inference::Issue) {
     if issue.code == "E0308" {
         numeric_hint(output, &issue.title);
-        if issue.result_matches {
+        if matches!(issue.hint, Some(super::inference::Hint::Propagate)) {
             output.push_str("\n  = add `?` to propagate the error if the caller permits it, or handle both outcomes with `match`");
         }
     }
@@ -544,6 +546,11 @@ pub(super) fn conflicts<S: AsRef<str>>(
             let Some((at, line)) = excerpt(path, source, issue.offset) else { continue };
             let mut out = format!("{at}: error[{}]: {}\n{line}", issue.code, issue.title);
             suggest(&mut out, &issue);
+            if let Some(super::inference::Hint::RemoveSemicolon(pos)) = issue.hint {
+                if let Some((at, _)) = excerpt(path, source, pos) {
+                    out.push_str(&format!("\n  = {at}: {REMOVE_SEMICOLON}"));
+                }
+            }
             out
         };
         if let Some((_, definition)) = call {

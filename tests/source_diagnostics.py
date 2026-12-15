@@ -50,6 +50,48 @@ with TemporaryDirectory(prefix="RustV source diagnostics ") as tmp:
         if first is None:
             first = rows
         assert rows == first
+        # The primary error stays on the closing brace. Recommend removing
+        # a final semicolon only for a complete expression of the right type.
+        for signature, body in [
+            ("fn total(int n) -> int", "n + 1"),
+            ("fn word() -> text", '"🌱"'),
+            ("fn ids() -> list<int>", "[1, 2]"),
+            ("fn id<T>(T value) -> T", "value"),
+            ("fn test(bool b) -> int", "if b { 1 } else { 2 }"),
+            ("fn find() -> option<int>", "some(2)"),
+            ("fn counter() -> int", "loop { break 1; }"),
+        ]:
+            text = signature + " { " + body + "; // keep me\r\n} fn main() {}"
+            main.write_bytes(text.encode())
+            error, = run(main)
+            assert error["code"] == "E0308" and token(error) == "}", error
+            note, = error["related"]
+            assert token(note) == ";" and "remove this semicolon" in note["message"], note
+            at = note["location"]["start"]
+            data = text.encode()
+            main.write_bytes(data[:at] + data[at+1:])
+            run(main, ok=True)
+        for body in ["let x = 1;", "false;", "print(1);", "let mut n = 0; n = 1;",
+                     "if true { return 1; };", "1; let x = 3;"]:
+            main.write_text("fn total() -> int { " + body + " } fn main() {}")
+            errors = run(main)
+            assert all(not e["related"] for e in errors), (body, errors)
+        main.write_text("fn ids() -> list<int> { [true]; } fn main() {}")
+        error, = run(main)
+        assert token(error) == "}" and not error["related"], error
+        # Propagation acts on the whole expression, never on a nested leaf.
+        main.write_text("""
+fn read() -> result<int> { ok(1) }
+fn more() -> list<result<int>> { [read()] }
+fn main() {
+    let n: int = read();
+    let ns: list<int> = more();
+}
+""")
+        direct, nested = run(main)
+        assert token(direct) == "read" and "add `?`" in direct["help"][0], direct
+        assert token(nested) == "more" and not nested["help"], nested
+        assert "list<result<int>>" in nested["message"], nested
         main.write_text("fn main() { chose(1, 2); }")
         unknown, = run(main, lib)
         assert token(unknown) == "chose" and "choose" in unknown["help"][0]

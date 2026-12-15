@@ -314,7 +314,8 @@ pub(super) struct Graph {
     // Edges preserve source order, independently of reordered named arguments.
     edges: Vec<Edge>,
     positions: Vec<usize>,
-    implicit_units: HashSet<usize>,
+    implicit_units: HashMap<usize, Id>,
+    bindings: Vec<(usize, usize, Id)>,
     calls: HashMap<usize, (usize, Definition)>,
     // Expression starts already have dense, per-file token indices.
     values: Vec<(usize, Id)>,
@@ -330,17 +331,30 @@ pub(super) struct Definition {
     pub kind: &'static str,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Hint {
+    Propagate,
+    RemoveSemicolon(usize),
+}
+
 pub(super) struct Issue {
     pub offset: usize,
     pub call: Option<(usize, Definition)>,
     pub code: &'static str,
     pub title: String,
-    pub result_matches: bool,
+    pub hint: Option<Hint>,
 }
 
 impl Graph {
     pub fn local(&mut self, token: usize, id: Id) {
         if let Some(locals) = &mut self.locals { locals.insert(token, id); }
+    }
+
+    pub fn binding(&mut self, token: usize, end: usize, id: Id) {
+        self.local(token, id);
+        if self.inferred.is_some() && id != UNKNOWN && !self.is_copy_scalar(id) {
+            self.bindings.push((token, end, id));
+        }
     }
 
     pub fn require_types(&mut self) {
@@ -411,7 +425,25 @@ impl Graph {
         value
     }
 
-    fn check_holes(&mut self, links: &[Id]) {
+    // A type annotation can only help if the initializer's result still
+    // contains the unresolved slot. Walk the solved graph, including aliases.
+    fn binding_for(&self, links: &[Id], pos: usize, slot: Id) -> Option<usize> {
+        for &(name, end, output) in &self.bindings {
+            if !(name < pos && pos < end) { continue; }
+            let mut pending = vec![output];
+            let mut seen = HashSet::new();
+            while let Some(next) = pending.pop() {
+                let id = root(links, next);
+                if id == slot { return Some(name); }
+                if id != UNKNOWN && seen.insert(id) {
+                    pending.extend(self.terms[id as usize].args.iter().copied());
+                }
+            }
+        }
+        None
+    }
+
+    fn check_holes(&mut self, links: &[Id], words: &[String]) {
         let Some(mut requests) = self.inferred.take() else { return };
         for (value, literal) in std::mem::take(&mut self.empty_options) {
             requests.push((literal.pos, literal.slot, Need::Value(value)));
@@ -424,14 +456,27 @@ impl Graph {
         for (pos, slot, cause) in requests {
             let actual = root(links, slot);
             if self.terms[actual as usize].name != "?" || !reported.insert(actual) { continue; }
+            if self.notes.len() >= 64 { break; }
+            // Report one cause per literal even when several of its slots are open.
+            if matches!(cause, Need::Value(_)) && !sites.insert(pos) { continue; }
+            let binding = self.binding_for(links, pos, actual).map(|i| &words[i]);
             let message = match cause {
-                Need::Argument(index) => format!(
-                    "cannot infer type argument {} at this call\n  = supply explicit type arguments with ::<...> or annotate the result", index + 1
-                ),
+                Need::Argument(index) => {
+                    let mut message = format!(
+                        "cannot infer type argument {} at this call\n  = supply explicit type arguments with ::<...>", index + 1
+                    );
+                    if let Some(name) = binding {
+                        message.push_str(&format!(" or give `{name}` a concrete type"));
+                    }
+                    message
+                }
                 Need::Value(id) => {
-                    if !sites.insert(pos) { continue; }
                     let shape = self.describe(links, id);
-                    format!("cannot infer a complete type for `{shape}`\n  = add a type annotation or explicit type arguments")
+                    let hint = match binding {
+                        Some(name) => format!("give `{name}` a concrete type or supply explicit type arguments"),
+                        None => "add a type annotation or explicit type arguments".into(),
+                    };
+                    format!("cannot infer a complete type for `{shape}`\n  = {hint}")
                 }
             };
             self.note(pos, "E0282", message);
@@ -591,10 +636,10 @@ impl Graph {
         self.constrain(pos, expected, actual);
     }
 
-    pub fn implicit_unit(&mut self, pos: usize, expected: Id) {
+    pub fn implicit_unit(&mut self, pos: usize, expected: Id, discarded: Id) {
         let unit = self.atom("unit");
         if let Some(edge) = self.constrain(pos, expected, unit) {
-            self.implicit_units.insert(edge);
+            self.implicit_units.insert(edge, discarded);
         }
     }
 
@@ -928,6 +973,24 @@ impl Graph {
         })
     }
 
+    // A suggested edit must produce the requested type, including every
+    // nested argument. Opaque leaves and unsolved variables are inconclusive.
+    fn same_type(&self, links: &[Id], a: Id, b: Id) -> bool {
+        let mut pending = vec![(a, b)];
+        let mut seen = HashSet::new();
+        while let Some((a, b)) = pending.pop() {
+            let pair = (root(links, a), root(links, b));
+            if pair.0 == UNKNOWN || pair.1 == UNKNOWN { return false; }
+            if !seen.insert(pair) { continue; }
+            let (left, right) = (&self.terms[pair.0 as usize], &self.terms[pair.1 as usize]);
+            if left.name == "?" || left.name != right.name || left.args.len() != right.args.len() {
+                return false;
+            }
+            pending.extend(left.args.iter().copied().zip(right.args.iter().copied()));
+        }
+        true
+    }
+
     fn mismatch_names(&self, links: &[Id], outer: (Id, Id), inner: (Id, Id)) -> (String, String) {
         // For records preserve context if both sides fit. Otherwise print
         // the actual conflicting fields rather than two identical outlines.
@@ -1043,7 +1106,7 @@ impl Graph {
             return vec![Issue {
                 offset: starts.get(pos).copied().unwrap_or_default(), code: "E0275",
                 title: format!("type alias `{name}` is too complex to expand\n  = split the expansion into named record types"),
-                call: None, result_matches: false,
+                call: None, hint: None,
             }];
         }
         let Solution { links, conflicts, .. } = solution;
@@ -1066,9 +1129,9 @@ impl Graph {
                 let a = root(&links, constraint.expected);
                 let b = root(&links, constraint.actual);
                 let recursive = self.terms[left as usize].name == "?" || self.terms[right as usize].name == "?";
+                let result = self.terms[right as usize].name == "result";
                 let outer = if matches!(constraint.access, Projection::Direct)
-                    && self.records.contains(&a)
-                    && self.records.contains(&b)
+                    && (self.records.contains(&a) && self.records.contains(&b) || result && b != right)
                 {
                     (a, b)
                 } else {
@@ -1079,17 +1142,24 @@ impl Graph {
                     .calls
                     .get(&edge)
                     .map(|&(site, declaration)| (starts[site], declaration));
+                let discarded = self.implicit_units.get(&edge);
+                let hint = if let Some(&id) = discarded {
+                    self.positions[edge].checked_sub(1)
+                        .filter(|&pos| words[pos] == ";" && id != UNKNOWN && self.same_type(&links, a, id))
+                        .map(|pos| Hint::RemoveSemicolon(starts[pos]))
+                } else if result && (a, b) == (left, right)
+                    && self.terms[right as usize].args.first()
+                        .is_some_and(|&payload| self.same_type(&links, payload, left))
+                {
+                    Some(Hint::Propagate)
+                } else {
+                    None
+                };
                 Some(Issue {
                     call,
                     offset,
                     code: "E0308",
-                    result_matches: self.terms[right as usize].name == "result"
-                        && self.terms[right as usize]
-                            .args
-                            .first()
-                            .is_some_and(|&payload| {
-                                self.show(&links, payload, &mut 192).as_ref() == Some(&expected)
-                            }),
+                    hint,
                     title: if recursive {
                         "cannot infer a finite type because this type would contain itself".into()
                     } else if self.terms[left as usize].name == "sdk.Future" {
@@ -1098,7 +1168,7 @@ impl Graph {
                         format!("expected `{expected}`, found `{found}`\n  = wrap the SDK call in `await_rust(...)`")
                     } else if self.map_pairs.contains(&left) {
                         format!("a map comprehension needs a (key, value) pair, found `{found}`")
-                    } else if self.implicit_units.contains(&edge) {
+                    } else if discarded.is_some() {
                         format!("expected `{expected}`, found `unit` because this block can finish without a value")
                     } else {
                         format!("expected `{expected}`, found `{found}`")
@@ -1122,7 +1192,7 @@ impl Graph {
                 });
                 if let Some(title) = problem {
                     issues.push(Issue {
-                        offset: starts[pos], call: None, result_matches: false,
+                        offset: starts[pos], call: None, hint: None,
                         code: "E0277", title,
                     });
                 }
@@ -1151,7 +1221,7 @@ impl Graph {
                     message
                 };
                 issues.push(Issue {
-                    offset: starts[pos], call: None, result_matches: false,
+                    offset: starts[pos], call: None, hint: None,
                     code: if self.parameters.contains_key(&part) { "E0277" } else { "E0369" }, title,
                 });
                 continue;
@@ -1178,7 +1248,7 @@ impl Graph {
                 issues.push(Issue {
                     offset: starts[pos],
                     call: None,
-                    result_matches: false,
+                    hint: None,
                     code: match requirement {
                         Requirement::Call(_) if term.name == "fn" => "E0057",
                         Requirement::Call(_) => "E0618",
@@ -1220,13 +1290,13 @@ impl Graph {
             issues.push(Issue {
                 offset: starts[pos],
                 call: definition.map(|def| (starts[*site], def)),
-                result_matches: false,
+                hint: None,
                 code: "E0277",
                 title,
             });
         }
         if self.notes.is_empty() && issues.is_empty() {
-            self.check_holes(&links);
+            self.check_holes(&links, words);
         }
         for (pos, code, title) in self.notes {
             if let Some(&offset) = starts.get(pos) {
@@ -1235,7 +1305,7 @@ impl Graph {
                     call: None,
                     code,
                     title,
-                    result_matches: false,
+                    hint: None,
                 });
             }
         }

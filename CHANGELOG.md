@@ -98,6 +98,8 @@
 
 ### Fixed
 
+- RustV points to the semicolon discarding a matching [block result](docs/language.md#return-a-blocks-value) and offers to remove it in the editor. Inference errors name a local when annotating it would resolve the missing type. The compiler suggests `?` for a matching result value and skips that hint for a collection of results.
+
 - The offline manual builds again with ordered grid and map records. The [UTF-8 byte reference](docs/api/core.md#inspect-the-utf-8-bytes-of-text) now includes a checked example.
 
 - Numeric updates such as `total -= none()?` now infer the missing payload type from the destination. Propagating an empty option skips the update.
