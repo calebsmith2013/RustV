@@ -71,6 +71,34 @@ fn main() {
     let mark = match true { true if 83 { 1 } _ { 0 } };
 }''', [('"no"', "int", "text"), ("false;", "int", "bool"), ("42", "bool", "int"),
        ('"high"', "int", "text"), ("83", "bool", "int")])
+    fields = '''fn identity<T>(T value) -> T { value }
+fn unused() {
+    let enabled = false;
+    print(f"📝 {identity(enabled):+} {2.5f64:#x} {3:.1%} {[1]} {some(2)}");
+}
+fn main() {}'''
+    field_source = work / "fields.rv"
+    field_source.write_text(fields, encoding="utf-8")
+    messages = [
+        ("identity(enabled)", "the + sign needs int, i64, f32 or f64, found `bool`"),
+        ("2.5f64", "formats need int or i64, found `f64`"),
+        ("3:", "precision needs f32 or f64, found `int`"),
+        ("[1]", "interpolation requires text, a number or a boolean, found `list<int>`"),
+        ("some(2)", "interpolation requires text, a number or a boolean, found `option<int>`"),
+    ]
+    for driver in STAGES:
+        for mode in ("emit-module", "emit-sync", "check"):
+            target = work / "unwritten.rs"
+            command = [driver, mode, field_source] + ([] if mode == "check" else ["-o", target])
+            proc = subprocess.run(command, capture_output=True, encoding="utf-8", timeout=30,
+                                  env=dict(os.environ, PATH="", RUSTV_RAW_ERRORS="0"))
+            assert proc.returncode and not target.exists(), proc
+            assert proc.stderr.count("error[E0277]") == len(messages), proc.stderr
+            for word, text in messages:
+                col = fields.splitlines()[3].index(word) + 1
+                assert any(f"fields.rv:4:{col}:" in line and text in line
+                           for line in proc.stderr.splitlines()), proc.stderr
+
     valid = work / "valid.rv"
     valid.write_text('''type Note = text;
 fn identity<T>(T value) -> T { value }

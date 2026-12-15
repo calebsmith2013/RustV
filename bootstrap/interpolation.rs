@@ -350,11 +350,43 @@ fn seed_format_tail(spec: &str, aligned: bool) -> Result<String> {
     Ok(result)
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Field {
+    Display,
+    Signed,
+    Integer,
+    Float,
+}
+
+impl Field {
+    pub(super) fn problem(self, name: &str) -> Option<&'static str> {
+        let integer = matches!(name, "int" | "i64");
+        let float = matches!(name, "f32" | "f64");
+        match self {
+            Self::Integer if !integer => Some("binary, octal and hexadecimal formats need int or i64"),
+            Self::Float if !float => Some("interpolation precision needs f32 or f64"),
+            Self::Signed if !integer && !float => Some("the + sign needs int, i64, f32 or f64"),
+            Self::Display if !integer && !float && !matches!(name, "text" | "bool") =>
+                Some("interpolation requires text, a number or a boolean"),
+            _ => None,
+        }
+    }
+}
+
 // Field expressions may suspend, return or have side effects. Bind the
 // converted value once before passing formatting arguments to write!.
-pub(super) fn formatted(field: &str, spec: &str) -> String {
+pub(super) fn formatted(field: &str, spec: &str) -> (Field, String) {
     let (align, tail) = alignment(spec);
     let mut setup = String::from("{ use ::std::fmt::Write as _; ");
+    let requirement = if tail.contains('.') {
+        Field::Float
+    } else if tail.ends_with(['x', 'X', 'o', 'b']) {
+        Field::Integer
+    } else if tail.starts_with('+') {
+        Field::Signed
+    } else {
+        Field::Display
+    };
     let (value, literal) = if let Some(percent) = tail.strip_suffix('%') {
         let (prefix, precision) = percent.split_once('.').unwrap();
         let width = prefix.trim_start_matches('+');
@@ -373,17 +405,17 @@ pub(super) fn formatted(field: &str, spec: &str) -> String {
             (value, format!("{{:{align}{width}}}"))
         }
     } else {
-        let value = if tail.contains('.') {
-            format!("RvFloatPart::decimal({field})")
-        } else if tail.ends_with(['x', 'X', 'o', 'b']) {
-            format!("RvIntegerPart::integer({field})")
-        } else if tail.starts_with('+') {
-            setup.push_str("fn signed<T: RvNumber>(value: T) -> T { value } ");
-            format!("RvTextPart::display(signed({field}))")
-        } else {
-            format!("RvTextPart::display({field})")
+        let value = match requirement {
+            Field::Float => format!("RvFloatPart::decimal({field})"),
+            Field::Integer => format!("RvIntegerPart::integer({field})"),
+            Field::Signed => {
+                setup.push_str("fn signed<T: RvNumber>(value: T) -> T { value } ");
+                format!("RvTextPart::display(signed({field}))")
+            }
+            Field::Display => format!("RvTextPart::display({field})"),
         };
         (value, format!("{{:{spec}}}"))
     };
-    format!("{setup}let part = {value}; write!(output, {literal:?}, part).unwrap(); }}")
+    let code = format!("{setup}let part = {value}; write!(output, {literal:?}, part).unwrap(); }}");
+    (requirement, code)
 }

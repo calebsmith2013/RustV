@@ -364,6 +364,16 @@ fn main() {}"""
         errors = diagnostics(27)
         assert len(errors) == 1 and "(false, false)" in errors[0]["message"], errors
         assert errors[0]["range"]["start"] == position(sample, "match"), errors
+        sample = """fn show<T>(T item) -> T { item }
+fn main() {
+    if false { print(f"🌱 {show(true):+} {0.5:#x} {9:.2%}"); }
+}"""
+        edit(28, sample)
+        errors = diagnostics(28)
+        assert len(errors) == 3, errors
+        for field, message in [("show(true)", "the + sign"), ("0.5", "formats need int"), ("9:", "precision needs f32")]:
+            assert any(error["range"]["start"] == position(sample, field)
+                       and message in error["message"] for error in errors), errors
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

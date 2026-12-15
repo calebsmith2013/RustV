@@ -2,6 +2,7 @@
 //! Target-independent type facts. Index zero is reserved for types owned
 //! by the host, unrecognized signatures and incomplete expressions. A "?" is
 //! a fresh inference variable, never shared between different calls.
+use super::interpolation::Field;
 use std::collections::HashMap;
 
 pub(super) type Id = u64;
@@ -98,13 +99,14 @@ pub(super) struct Graph {
     positions: Vec<usize>,
     calls: HashMap<usize, (usize, usize, usize)>,
     values: HashMap<usize, (usize, Id)>,
+    fields: Vec<(usize, Id, Field)>,
 }
 
 pub(super) struct Issue {
     pub offset: usize,
     pub call: Option<(usize, usize, usize)>,
-    pub expected: String,
-    pub found: String,
+    pub code: &'static str,
+    pub title: String,
 }
 
 impl Graph {
@@ -162,6 +164,17 @@ impl Graph {
         self.expect(pos, expected, actual);
         if let Some((file, offset)) = definition.filter(|_| self.edges.len() != edge) {
             self.calls.insert(edge, (caller, file, offset));
+        }
+    }
+
+    pub fn field(&mut self, pos: usize, id: Id, requirement: Field) {
+        // An inferred return type may still be waiting on a call argument.
+        // Keep unknown host types opaque and skip known compatible values.
+        if id != UNKNOWN {
+            let name = &self.terms[id as usize].name;
+            if name == "?" || requirement.problem(name).is_some() {
+                self.fields.push((pos, id, requirement));
+            }
         }
     }
 
@@ -249,7 +262,7 @@ impl Graph {
     }
 
     pub fn finish(self, starts: &[usize]) -> Vec<Issue> {
-        if self.edges.is_empty() {
+        if self.edges.is_empty() && self.fields.is_empty() {
             return vec![];
         }
         let Solution { links, conflicts } = solve_types(&self.terms, &self.edges);
@@ -266,11 +279,24 @@ impl Graph {
                 Some(Issue {
                     call,
                     offset,
-                    expected,
-                    found,
+                    code: "E0308",
+                    title: format!("expected `{expected}`, found `{found}`"),
                 })
             })
             .collect();
+        for &(pos, id, requirement) in &self.fields {
+            if issues.len() >= 64 { break; }
+            let Some(found) = self.show(&links, id, &mut 192) else { continue; };
+            if found == "_" { continue; }
+            if let Some(problem) = requirement.problem(&found) {
+                issues.push(Issue {
+                    offset: starts[pos],
+                    call: None,
+                    code: "E0277",
+                    title: format!("{problem}, found `{found}`"),
+                });
+            }
+        }
         issues.sort_by_key(|issue| issue.offset);
         issues.dedup_by_key(|issue| issue.offset);
         issues

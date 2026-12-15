@@ -78,6 +78,8 @@ The playground defers alias uses until all files have been read. Resolve nested 
 
 `bootstrap/semantic_types.rs` reads function headers including forward and named calls. `bootstrap/parser.rs` records typed source expressions and constraints per file using `bootstrap/inference.rs`. Zero means opaque, including nominal aliases and host types. Each call gets fresh variables. `compiler/inference.rv` unifies structural types and retains the source edge of each conflict. The independent Rust seed and RustV solver limit link depth, work per edge and diagnostic count together. Retain the backend for remaining obligations and for `RUSTV_RAW_ERRORS=1`.
 
+Format field requirements come from the same classification used to emit each conversion. Check them against resolved type variables after solving the file. Preserve the source offset of the field expression for `E0277`. Unknown host types still reach backend checking.
+
 Run `python3 tests/inference.py` to compare module, synchronous and CLI diagnostics with an empty executable search path. `python3 tests/diagnostics.py` and `python3 tests/lsp.py` cover the excerpt formatter, cross-file argument locations, multiple errors and UTF-16 columns.
 
 ## Tuple values

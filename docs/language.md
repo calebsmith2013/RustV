@@ -1008,7 +1008,7 @@ In compiled programs, an optional fill character goes before the alignment. Put 
 | `0.125f64` | `{ratio:+.1%}` | `+12.5%` |
 | `0.125f64` | `{ratio:.<7.1%}` | `12.5%..` |
 
-An omitted percentage precision means zero decimal places. Ties use the same rounding as `.0`. A fill is one Unicode scalar. Control characters, braces, colons, double quotes and backslashes cannot serve as fills. Each field evaluates its expression once.
+An omitted percentage precision means zero decimal places. Ties use the same rounding as `.0`. A fill is one Unicode scalar. Control characters, braces, colons, double quotes and backslashes cannot serve as fills. Each field evaluates its expression once. A decimal precision or percentage needs `f32` or `f64`. A base needs `int` or `i64`. The compiler and editor report known type mismatches at each expression, including inferred results of generic calls.
 
 ## Embed a file
 

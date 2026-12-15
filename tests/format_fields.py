@@ -54,14 +54,15 @@ with tempfile.TemporaryDirectory(prefix="RustV formats ") as tmp:
         ("000000000000000004", None), ("." + "0" * 256 + "7%", None),
         ("1" * 10000, "width must"), ("." + "9" * 4096 + "e", "precision must"),
     ]:
-        sample.write_text('fn main() { print(f"{5:' + bad + '}"); }\n', encoding="utf-8")
+        value = "0.5" if bad.endswith("%") else "5"
+        sample.write_text('fn main() { print(f"{' + value + ':' + bad + '}"); }\n', encoding="utf-8")
         observed = set()
         for stage in STAGES:
             output = work / "out.rs"
             proc = subprocess.run([stage, "emit-module", sample, "-o", output],
                                   capture_output=True, encoding="utf-8", timeout=20)
             if message:
-                assert proc.returncode and message in proc.stderr and ":1:23:" in proc.stderr, (bad, proc)
+                assert proc.returncode and message in proc.stderr and f":1:{22 + len(value)}:" in proc.stderr, (bad, proc)
                 observed.add(proc.stderr)
             else:
                 assert not proc.returncode, (bad, proc)

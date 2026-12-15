@@ -1660,15 +1660,19 @@ impl Parser {
         while !self.at("@end") {
             if self.at("@{") {
                 self.discard()?;
+                let start = self.words.pos;
                 let field = self.expression(scope, 0)?;
-                if self.words.as_slice().first().is_some_and(|word| word.starts_with("@:")) {
-                    // The scanner supplies a validated, static format. The
-                    // conversion also checks which RustV values support it.
+                let actual = self.expression_type(scope, start);
+                let requirement = if self.words.as_slice().first().is_some_and(|word| word.starts_with("@:")) {
                     let token = self.take()?;
-                    code.push_str(&super::interpolation::formatted(&field, &token[2..]));
+                    let (requirement, formatted) = super::interpolation::formatted(&field, &token[2..]);
+                    code.push_str(&formatted);
+                    requirement
                 } else {
                     code.push_str(&format!("RvTextPart::append_to({field}, &mut output);"));
-                }
+                    super::interpolation::Field::Display
+                };
+                self.declarations.typing.graph.field(start, actual, requirement);
                 if !self.at("@}") {
                     self.discard()?;
                     return Err("expected one expression per interpolation field".into());

@@ -4,7 +4,7 @@
 
 ### Added
 
-- [Format fields](docs/language.md#signs-prefixes-and-percentages) support signed decimal values (`+05`), base prefixes (`#06x`), percentages (`.1%`) and a custom alignment fill (`·^8`). The compiler checks these formats in RustV.
+- [Format fields](docs/language.md#signs-prefixes-and-percentages) support signed decimal values (`+05`), base prefixes (`#06x`), percentages (`.1%`) and a custom alignment fill (`·^8`). The compiler checks the format syntax in RustV. The CLI and editor report incompatible field types together before native compilation.
 - [Unicode text](docs/api/unicode.md) supports canonical and compatibility normalization, grapheme indexing and edits, word and sentence boundaries, and display-column formatting. Use the same calls in native and compiled WebAssembly programs.
 - [CSV records](docs/api/csv.md#decode-named-columns) use `csv struct` to match columns by name or position. Read optional fields, write a header even for an empty typed list and locate bad values by record and column. In-memory conversion works in compiled WebAssembly too. Native streams can read and write typed records one at a time.
 - [Lazy iterators](docs/api/iter.md) work in `for` loops and comprehensions. Map, filter, batch and combine streams, save a tail for later or stop early on an infinite source. The 31 new calls work natively, in embedded modules and in compiled WebAssembly.
