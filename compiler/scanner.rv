@@ -90,18 +90,6 @@ fn operator_end(int c, int next, int start) -> int {
     return if (comparison || arithmetic) && next == 61 || (c == 38 || c == 124) && next == c { start + 2 } else { start + 1 };
 }
 
-fn scan(bytes source, int start, int c) -> Span {
-    if letter(c) { return word_span(source, start); }
-    if digit(c) { return number_span(source, start, c); }
-    if c == 34 { return string_span(source, start); }
-    let next = byte_at(source, start + 1);
-    if c == 47 && next == 47 { return comment_span(source, start); }
-    if c == 46 && next == 46 {
-        return Span(2, if byte_at(source, start + 2) == 61 { start + 3 } else { start + 2 });
-    }
-    return Span(2, operator_end(c, next, start));
-}
-
 struct TokenSpan(int start, int end, bool valid);
 
 fn scan_tokens(bytes source) -> list<TokenSpan> {
@@ -122,10 +110,26 @@ fn scan_tokens(bytes source) -> list<TokenSpan> {
                 continue;
             }
         }
-        // A tuple index ends at the next dot, even in value.0.1.
-        let span = if after_dot && digit(c) {
-            Span(2, digits_end(source, pos + 1))
-        } else { scan(source, pos, c) };
+        // Dispatch while the source is already in scope. Most punctuation
+        // needs at most one lookahead and no extra reference to the input.
+        let span = if letter(c) {
+            word_span(source, pos)
+        } else if digit(c) {
+            // A tuple index ends at the next dot, even in value.0.1.
+            if after_dot { Span(2, digits_end(source, pos + 1)) }
+            else { number_span(source, pos, c) }
+        } else if c == 34 {
+            string_span(source, pos)
+        } else {
+            let next = byte_at(source, pos + 1);
+            if c == 47 && next == 47 {
+                comment_span(source, pos)
+            } else if c == 46 && next == 46 {
+                Span(2, if byte_at(source, pos + 2) == 61 { pos + 3 } else { pos + 2 })
+            } else {
+                Span(2, operator_end(c, next, pos))
+            }
+        };
         if span.kind == 3 {
             push(spans, TokenSpan(pos, span.end, false));
             return spans;

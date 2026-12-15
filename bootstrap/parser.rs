@@ -514,7 +514,11 @@ impl Parser {
         self.expect(")")
     }
     pub(super) fn name(&mut self) -> Result<String> {
-        let name = self.take()?;
+        self.name_ref().map(str::to_owned)
+    }
+    fn name_ref(&mut self) -> Result<&str> {
+        self.discard()?;
+        let name = &self.words.all[self.words.pos - 1];
         if name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
             Ok(name)
         } else if name == "@}" {
@@ -546,15 +550,31 @@ impl Parser {
         Ok(tuple(items))
     }
 
-    fn projection(&mut self) -> Result<String> {
+    fn projection(&mut self, output: &mut String) -> Result<()> {
         if self.words.as_slice().first().is_some_and(|s| s.starts_with(|c: char| c.is_ascii_digit())) {
-            let index = self.take()?;
+            self.discard()?;
+            let index = &self.words.all[self.words.pos - 1];
             if (index.len() > 1 && index.starts_with('0')) || index.parse::<u32>().is_err() {
                 return Err(format!("invalid tuple index {index}. Use decimal digits without leading zeros"));
             }
-            return Ok(index);
+            output.push_str(index);
+        } else {
+            let name = self.name_ref()?;
+            output.push_str("p_");
+            output.push_str(name);
         }
-        Ok(format!("p_{}", self.name()?))
+        Ok(())
+    }
+
+    // Reuse the suffix just written to the generated place for type lookup.
+    // Both reads and assignment targets must check exactly the same field.
+    fn append_field(&mut self, place: &mut String, receiver: super::inference::Id)
+        -> Result<super::inference::Id>
+    {
+        place.push('.');
+        let start = place.len();
+        self.projection(place)?;
+        Ok(self.declarations.typing.field(self.words.pos - 1, receiver, &place[start..]))
     }
     pub(super) fn reserved_name(name: &str) -> bool {
         matches!(name, "_" | "lantern" | "as" | "use" | "fn" | "mut" | "let" | "const"
@@ -1085,9 +1105,11 @@ impl Parser {
     }
 
     fn starts_library_type(&self, module: &str) -> bool {
+        if !self.at(".") || self.words.as_slice().get(2).is_none_or(|t| t != ":") {
+            return false;
+        }
         let module = self.aliases.get(module).map_or(module, String::as_str);
-        (module == "lantern" || self.standard.contains(module))
-            && self.at(".") && self.words.as_slice().get(2).is_some_and(|t| t == ":")
+        module == "lantern" || self.standard.contains(module)
     }
 
     fn construct_named_type(&mut self, mut target: String, scope: &Scope, pos: usize,
@@ -1138,10 +1160,11 @@ impl Parser {
     }
 
     fn starts_imported_variant(&self, module: &str) -> bool {
+        if !self.synchronous || !self.at(".") || self.words.as_slice().get(2).is_none_or(|t| t != ":") {
+            return false;
+        }
         let module = self.aliases.get(module).map_or(module, String::as_str);
-        self.synchronous && matches!(module, "host" | "engine")
-            && self.standard.contains(module) && self.at(".")
-            && self.words.as_slice().get(2).is_some_and(|t| t == ":")
+        matches!(module, "host" | "engine") && self.standard.contains(module)
     }
 
     fn call(&mut self, target: &str, scope: &Scope) -> Result<String> {
@@ -1467,12 +1490,11 @@ impl Parser {
         let mut place = format!("p_{local}");
         let mut indices = String::new();
         while self.at(".") || self.at("[") {
-            if self.take()? == "." {
-                place.push('.');
-                let field = self.projection()?;
-                ty = self.declarations.typing.field(self.words.pos - 1, ty, &field);
-                place.push_str(&field);
+            if self.at(".") {
+                self.discard()?;
+                ty = self.append_field(&mut place, ty)?;
             } else {
+                self.discard()?;
                 let pos = self.words.pos - 1;
                 let index = format!("index_{}", self.words.pos);
                 if self.at_range() {
@@ -2027,14 +2049,17 @@ impl Parser {
                     return Err(format!("call {token} or pass it to a callback parameter"));
                 }
                 let start = self.words.pos - 1;
-                let mut place = format!("p_{token}");
+                let extra = match self.words.as_slice() {
+                    [dot, field, ..] if dot == "." => 3 + field.len(),
+                    _ => 0,
+                };
+                let mut place = String::with_capacity(token.len() + 2 + extra);
+                place.push_str("p_");
+                place.push_str(&token);
                 let mut ty = scope.types.get(&token).copied().unwrap_or_default();
                 while self.at(".") && !self.has_type_arguments() && self.words.as_slice().get(2).is_none_or(|next| next != "(") {
                     self.discard()?;
-                    place.push('.');
-                    let field = self.projection()?;
-                    ty = self.declarations.typing.field(self.words.pos - 1, ty, &field);
-                    place.push_str(&field);
+                    ty = self.append_field(&mut place, ty)?;
                 }
                 if self.words.pos > start + 1 {
                     self.declarations.typing.graph.remember(start, self.words.pos, ty);
@@ -2081,7 +2106,8 @@ impl Parser {
             if self.at(".") {
                 let receiver = self.expression_type(scope, first);
                 self.discard()?;
-                let field = self.projection()?;
+                let mut field = String::new();
+                self.projection(&mut field)?;
                 if let Some(name) = field.strip_prefix("p_").filter(|_| self.at("(") || self.has_type_arguments()) {
                     lhs = self.method_call(scope, first, lhs, name, receiver)?;
                 } else {

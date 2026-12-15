@@ -65,13 +65,14 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         let next = if start >= end { start } else { start + 1 };
         return ParsedType("", next, "type nesting exceeds 96 levels");
     }
-    let word = type_token(tokens, start);
+    if start >= end { return type_name_at(tokens, start); }
+    let word = tokens[start];
     if word == "fn" {
         let mut cursor = start + 1;
         if cursor >= end || tokens[cursor] != "(" { return expected_type_token(tokens, cursor, "("); }
         cursor += 1;
         let mut args = list<text>();
-        while type_token(tokens, cursor) != ")" {
+        while cursor < end && tokens[cursor] != ")" {
             let arg = parse_type(tokens, cursor, standard, external, aliases, synchronous, infer, depth + 1);
             if arg.error != "" { return arg; }
             push(args, arg.code);
@@ -97,7 +98,7 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
     if word == "(" {
         let mut cursor = start + 1;
         let mut fields = list<text>();
-        while type_token(tokens, cursor) != ")" {
+        while cursor < end && tokens[cursor] != ")" {
             let field = parse_type(tokens, cursor, standard, external, aliases, synchronous, infer, depth + 1);
             if field.error != "" { return field; }
             cursor = field.next;
@@ -110,17 +111,18 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
             push(fields, field.code);
             cursor += 1;
         }
+        if cursor >= end { return expected_type_token(tokens, cursor, ")"); }
         let tuple = if list_len(fields) == 0 { "()" } else { "(" + text_join(fields, ",") + ",)" };
         return ParsedType(tuple, cursor + 1, "");
     }
     if !identifier_token(word) { return type_name_at(tokens, start); }
     let mut pos = start + 1;
-    let following = type_token(tokens, pos);
-    let name = if following == "." {
+    let qualified = pos < end && tokens[pos] == ".";
+    let name = if qualified {
         option_unwrap_or(map_get(aliases, word), word)
     } else { word };
     let map_type = name == "map" || name == "map_key_view" || name == "map_value_view";
-    if following == "<" && (name == "list" || name == "set" || map_type || name == "option" || name == "result") {
+    if pos < end && tokens[pos] == "<" && (name == "list" || name == "set" || map_type || name == "option" || name == "result") {
         let value = parse_type(tokens, pos + 1, standard, external, aliases, synchronous, infer, depth + 1);
         if value.error != "" { return value; }
         pos = value.next;
@@ -145,14 +147,14 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         }
         return ParsedType(code, pos + 1, "");
     }
-    if following == "." && name != "unit" && list_contains(standard, name) {
+    if qualified && name != "unit" && list_contains(standard, name) {
         let item = type_name_at(tokens, pos + 1);
         if item.error != "" { return item; }
         if name == "task" && (item.code == "Group" || item.code == "Cache" || item.code == "Slot" || item.code == "ReadSlot") {
-            if type_token(tokens, item.next) != "<" { return expected_type_token(tokens, item.next, "<"); }
+            if item.next >= end || tokens[item.next] != "<" { return expected_type_token(tokens, item.next, "<"); }
             let output = parse_type(tokens, item.next + 1, standard, external, aliases, synchronous, infer, depth + 1);
             if output.error != "" { return output; }
-            if type_token(tokens, output.next) != ">" { return expected_type_token(tokens, output.next, ">"); }
+            if output.next >= end || tokens[output.next] != ">" { return expected_type_token(tokens, output.next, ">"); }
             return ParsedType(text_join(["rustv_modules::task::", item.code, "<", output.code, ">"], ""), output.next + 1, "");
         }
         if name == "parquet" {return ParsedType(text_join(["rustv_parquet::", item.code], ""), item.next, "");}
@@ -161,7 +163,7 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
     }
     let builtin = builtin_type(name);
     if builtin != "" { return ParsedType(builtin, pos, ""); }
-    if following == "." && list_contains(external, name) {
+    if qualified && list_contains(external, name) {
         let mut parts = ["", name];
         while pos < end && tokens[pos] == "." {
             let item = type_name_at(tokens, pos + 1);
@@ -171,12 +173,12 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         }
         return ParsedType(text_join(parts, "::"), pos, "");
     }
-    if following == "." && name == "lantern" {
+    if qualified && name == "lantern" {
         let item = type_name_at(tokens, pos + 1);
         if item.error != "" { return item; }
         return named_type(text_join(["lantern::rv_", item.code], ""), tokens, item.next, standard, external, aliases, synchronous, infer, depth);
     }
-    if following == "." {
+    if qualified {
         // Stop on the qualifier so the driver can suggest a visible alias
         // or the missing standard import at its original position.
         return ParsedType("", pos, "unknown type module");
@@ -196,7 +198,7 @@ fn parse_type_arguments(list<text> tokens, int start, list<text> standard,
     if start < end && tokens[start] == ">" {
         return ParsedArguments(types, pos, "expected at least one type argument");
     }
-    while type_token(tokens, pos) != ">" {
+    while pos < end && tokens[pos] != ">" {
         let item = parse_type(tokens, pos, standard, external, aliases, synchronous, true, 0);
         if item.error != "" { return ParsedArguments(types, item.next, item.error); }
         push(types, item.code);
@@ -236,7 +238,7 @@ fn parse_type_parameters(list<text> tokens, int start, text owner,
         return ParsedParameters(names, bounds, pos, "expected a type parameter");
     }
     let mut seen = set<text>();
-    while type_token(tokens, pos) != ">" {
+    while pos < end && tokens[pos] != ">" {
         let item = type_name_at(tokens, pos);
         if item.error != "" { return ParsedParameters(names, bounds, item.next, item.error); }
         let name = item.code;
@@ -319,8 +321,8 @@ fn parse_signature(list<text> tokens, int start, list<text> standard, list<text>
     let mut params = list<SignatureParameter>();
     // The driver consumes the opening parenthesis and any method receiver.
     let mut pos = start;
-    while type_token(tokens, pos) != ")" {
-        let writable = pos < end && tokens[pos] == "mut";
+    while pos < end && tokens[pos] != ")" {
+        let writable = tokens[pos] == "mut";
         if writable { pos += 1; }
         let callback = pos < end && tokens[pos] == "fn";
         let mut inputs = list<text>();
@@ -334,7 +336,7 @@ fn parse_signature(list<text> tokens, int start, list<text> standard, list<text>
                 return ParsedSignature(params, expected_type_token(tokens, pos, "("));
             }
             pos += 1;
-            while type_token(tokens, pos) != ")" {
+            while pos < end && tokens[pos] != ")" {
                 let item = parse_type(tokens, pos, standard, external, aliases, synchronous, false, 0);
                 if item.error != "" { return ParsedSignature(params, item); }
                 push(inputs, item.code);
@@ -404,34 +406,34 @@ fn signature_layout(list<text> tokens, int start, int end) -> SignatureLayout {
     let mut first = true;
     let mut pos = start;
     while pos < end {
-        let t = tokens[pos];
+        let current = pos;
         pos += 1;
-        if t == "{" || t == "}" || t == ";" { break; }
-        if t == "<" { nested += 1; continue; }
-        if t == ">" && pos > start + 1 && tokens[pos - 2] == "-" { continue; }
-        if (t == ">" || t == ")") && nested != 0 { nested -= 1; continue; }
-        if t == "(" {
+        if tokens[current] == "{" || tokens[current] == "}" || tokens[current] == ";" { break; }
+        if tokens[current] == "<" { nested += 1; continue; }
+        if tokens[current] == ">" && pos > start + 1 && tokens[pos - 2] == "-" { continue; }
+        if (tokens[current] == ">" || tokens[current] == ")") && nested != 0 { nested -= 1; continue; }
+        if tokens[current] == "(" {
             nested += 1;
             if nested > 1 || !first { continue; }
         } else if nested != 0 { continue; }
-        if !inside && !first && t == "=" {
+        if !inside && !first && tokens[current] == "=" {
             push(names, tokens[pos - 2]);
             push(defaults, count - 1);
             pos = default_end(tokens, pos, end);
             first = true;
             continue;
         }
-        if !inside && !first && (t == ")" || t == ",") {
+        if !inside && !first && (tokens[current] == ")" || tokens[current] == ",") {
             // Each complete parameter ends with its name, even when its
             // callback signature or tuple type contains commas of its own.
             push(names, tokens[pos - 2]);
         }
-        if t == ")" {
+        if tokens[current] == ")" {
             if !inside { break; }
             push(slots, CallbackSlot(count - 1, inputs, writable));
             inside = false;
             first = false;
-        } else if t == "," {
+        } else if tokens[current] == "," {
             first = true;
         } else if first {
             first = false;
@@ -439,8 +441,8 @@ fn signature_layout(list<text> tokens, int start, int end) -> SignatureLayout {
                 inputs += 1;
             } else {
                 count += 1;
-                writable = t == "mut";
-                let function = t == "fn" || (writable && pos < end && tokens[pos] == "fn");
+                writable = tokens[current] == "mut";
+                let function = tokens[current] == "fn" || (writable && pos < end && tokens[pos] == "fn");
                 if writable && function { pos += 1; }
                 if function && pos < end && tokens[pos] == "(" {
                     pos += 1;

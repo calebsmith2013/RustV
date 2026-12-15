@@ -37,7 +37,7 @@
 
 ### Changed
 
-- The compiler shares one token list while reading types and function headers. It checks delimiters in place, indexes inferred expressions by token position and compares type names without copying strings for each constraint. Operator chains reuse precedence checks, recurse only for tighter operators and share the same grouping information between type checking and code generation.
+- The compiler shares one token list while reading declarations and expressions. It checks delimiters in place, indexes inferred expressions by token position and reuses field names when checking reads and assignments. Operator chains reuse precedence checks, recurse only for tighter operators and share the same grouping information between type checking and code generation.
 - SDK verification checks offline upgrades from 0.0.4, Windows ZIP permissions and matching outputs for native and compiled WebAssembly programs.
 - [Incremental builds](docs/toolchain.md#reuse-work-between-edits) accept `rustv build --incremental-dir DIR`. Multi-file projects keep module names stable through source-list edits. Portable SDKs can now reuse backend objects across staged links, including programs built together.
 - Portable SDK and Lantern component archives use stronger compression, sorted entries and fixed timestamps. Packaging the same files again with the same tools produces the same checksum.

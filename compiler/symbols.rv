@@ -18,9 +18,8 @@ fn variant_spans(list<text> words, int open) -> list<VariantSpan> {
             let mut depth = 1;
             pos += 1;
             while pos < count {
-                let token = words[pos];
-                if token == "{" || token == "(" { depth += 1; }
-                if token == "}" || token == ")" {
+                if words[pos] == "{" || words[pos] == "(" { depth += 1; }
+                if words[pos] == "}" || words[pos] == ")" {
                     depth -= 1;
                     if depth == 0 { break; }
                 }
@@ -42,10 +41,9 @@ fn header_end(list<text> words, int start) -> int {
     let mut pos = start;
     let mut parens = 0;
     while pos < list_len(words) {
-        let token = words[pos];
-        if token == "(" { parens += 1; }
-        if token == ")" && parens > 0 { parens -= 1; }
-        if parens == 0 && (token == "{" || token == "}" || token == ";") { break; }
+        if words[pos] == "(" { parens += 1; }
+        if words[pos] == ")" && parens > 0 { parens -= 1; }
+        if parens == 0 && (words[pos] == "{" || words[pos] == "}" || words[pos] == ";") { break; }
         pos += 1;
     }
     return pos;
@@ -75,12 +73,14 @@ fn source_symbols(list<text> words) -> list<SourceSymbol> {
     let mut owner = 0;
     let mut depth = 0;
     while pos < list_len(words) {
-        let token = words[pos];
-        if token == "}" {
+        // Most tokens are inside a body. Only check its braces, keeping
+        // the declaration name lookup outside that path.
+        if words[pos] == "}" {
             if depth == 0 { owner = 0; } else { depth -= 1; }
-        } else if token == "{" {
+        } else if words[pos] == "{" {
             depth += 1;
         } else if depth == 0 && pos + 1 < list_len(words) {
+            let token = words[pos];
             if token == "impl" || token == "trait" {
                 let end = header_end(words, pos + 1);
                 if end < list_len(words) && words[end] == "{" {

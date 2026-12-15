@@ -87,6 +87,13 @@ fn pass(result<list<Payload>> values) -> result<list<Payload>> { return values; 
         ("use std json;\nfn f(json.@3 x) {}", "expected identifier, got 3"),
         ("use rust other;\nfn f(other.path.@) {}", "expected identifier, got )"),
         ("struct Item(\n    list<map<int, @", "unexpected end of file"),
+        ("fn collect<A: ord, @", "unexpected end of file"),
+        ("fn f(fn((text, int), @", "unexpected end of file"),
+        ("fn main() { let x: (@", "unexpected end of file"),
+        ("fn main() { let x: (int, @", "unexpected end of file"),
+        ("fn main() { let x = none::<list<int>, @", "unexpected end of file"),
+        ("fn main() { let x = (1, 2); x.@", "unexpected end of file"),
+        ("fn main() { let x = @try", "unknown value try"),
     ]
     for marked, message in cases:
         prefix, suffix = marked.split("@")

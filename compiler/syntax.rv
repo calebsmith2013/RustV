@@ -168,8 +168,9 @@ fn wrap_primary(text left, text right, bool prefix, int next) -> ParsedPrimary {
 }
 
 fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool synchronous) -> ParsedPrimary {
-    let word = type_token(tokens, pos);
-    if word == "" { return ParsedPrimary(Primary::Failure("unexpected end of file"), pos); }
+    let end = list_len(tokens);
+    if pos >= end { return ParsedPrimary(Primary::Failure("unexpected end of file"), pos); }
+    let word = tokens[pos];
     let next = pos + 1;
     if word == "@text" { return ParsedPrimary(Primary::Interpolation, next); }
     if word == "@}" {
@@ -182,20 +183,22 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
     if word == "if" { return ParsedPrimary(Primary::Conditional, next); }
     let first = token_first_byte(word);
     if digit(first) { return ParsedPrimary(Primary::Number(word), next); }
-    let after = type_token(tokens, next);
-    if word == "loop" && after == "{" { return ParsedPrimary(Primary::Loop, next); }
-    if word == "try" && (after == "option" || after == "result") {
-        return ParsedPrimary(Primary::TryBlock(after), next + 1);
+    // Most names need only a comparison with the following delimiter.
+    // Read the entire next word only for forms that use its value.
+    if word == "loop" && next < end && tokens[next] == "{" { return ParsedPrimary(Primary::Loop, next); }
+    if word == "try" && next < end && (tokens[next] == "option" || tokens[next] == "result") {
+        return ParsedPrimary(Primary::TryBlock(tokens[next]), next + 1);
     }
     if word == "match" { return ParsedPrimary(Primary::Match, next); }
     if word == "[" { return ParsedPrimary(Primary::List, next); }
     if word == "(" {
-        if after == ")" { return ParsedPrimary(Primary::Code("()"), next + 1); }
+        if next < end && tokens[next] == ")" { return ParsedPrimary(Primary::Code("()"), next + 1); }
         return ParsedPrimary(Primary::Group, next);
     }
     if word == "!" { return wrap_primary("(!{ let operand: bool = ", "; operand })", true, next); }
     if word == "~" { return wrap_primary("(!RvInteger::bits(", "))", true, next); }
     if word == "-" {
+        let after = type_token(tokens, next);
         if digit(token_first_byte(after)) {
             let parts = text_split(after, "i64");
             if list_len(parts) > 1 && parts[list_len(parts) - 1] == "" {
@@ -204,17 +207,20 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
         }
         return wrap_primary("(-", ")", true, next);
     }
-    if first == 34 { return ParsedPrimary(Primary::Code(literal_code(tokens, pos, word, after, external)), next); }
-    if (word == "b" || word == "hex") && token_first_byte(after) == 34 {
-        return ParsedPrimary(Primary::Bytes::{value: after, hex: word == "hex"}, next + 1);
+    if first == 34 {
+        let code = literal_code(tokens, pos, word, type_token(tokens, next), external);
+        return ParsedPrimary(Primary::Code(code), next);
     }
-    if !bound && (word == "map" || word == "set") && after == "[" {
+    if (word == "b" || word == "hex") && next < end && token_first_byte(tokens[next]) == 34 {
+        return ParsedPrimary(Primary::Bytes::{value: tokens[next], hex: word == "hex"}, next + 1);
+    }
+    if !bound && (word == "map" || word == "set") && next < end && tokens[next] == "[" {
         return ParsedPrimary(Primary::Collection(word), next);
     }
     if (word == "map" || word == "set" || word == "list") && collection_at(tokens, next, bound) {
         return ParsedPrimary(Primary::Collection(word), next);
     }
-    if after == "(" {
+    if next < end && tokens[next] == "(" {
         if word == "borrow" { return wrap_primary("&(", ")", false, next + 1); }
         if word == "owned" { return wrap_primary("(", ").to_owned()", false, next + 1); }
         if word == "rust_result" { return wrap_primary("(", ").map_err(|error| error.to_string())", false, next + 1); }
