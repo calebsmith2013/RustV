@@ -548,11 +548,11 @@ pear, kiwi, fig
 
 ### `sorted_by`
 
-Return a new list in ascending key order, keeping input order for ties. The callback runs once per element in input order. The optional third argument caps the output length, even at zero.
+Return a new list in ascending key order, keeping input order for ties. The callback runs once per element in input order. The optional third argument caps the output length, even at zero. The key must satisfy `ord`. Use `sorted_by::<text, int>(words, length, 2)` to state both the item and key types.
 
 ### `sorted_with`
 
-Return a stably sorted copy using a named two-argument predicate. Return true when the first item belongs strictly before the second. Returning false for ties preserves their order.
+Return a stably sorted copy using a two-argument predicate. For example, `sorted_with::<int>(values, |a, b| a > b)` orders integers from largest to smallest. Return true when the first item belongs strictly before the second. Returning false for ties preserves their order.
 
 ## Store values in an ordered map
 

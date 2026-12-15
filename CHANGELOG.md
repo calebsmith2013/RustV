@@ -46,6 +46,8 @@
 
 ### Changed
 
+- Standalone checks now report `E0282` when a value or generic call still needs type information after all uses are known. Annotate empty values such as `let rows: list<int> = [];` or specify an argument such as `none::<text>()`.
+
 - Calls through small, non-suspending scalar functions can run directly while callbacks and `spawn` retain the async interface. [Native benchmark comparisons](docs/toolchain.md#native-execution-speed) report the median change within rounds and how often the current compiler was faster.
 
 - Built-in type names are reserved for record and enum declarations as well as aliases. Rename a conflicting declaration, for example from `struct list` to `struct Items`. The checker also diagnoses invalid field reads on built-in values and enums.
@@ -61,6 +63,8 @@
 - The source compiler and Cargo project tool identify this development series as 0.0.6-dev. Pre-1.0 language and library interfaces can change between versions.
 
 ### Fixed
+
+- `sorted_by` and `sorted_with` check the item, callback, optional limit and return types before native compilation. Both accept explicit type arguments. The checker also understands aliased Lantern imports and the default text payload of task channels.
 
 - RustV reports [recursive data](docs/language.md#recursive-data) that would occupy infinite space, including cycles through aliases and generic wrappers. It points to the declaration and prints the cycle. Type parameters used only to refer back to the same type also get a source diagnostic.
 

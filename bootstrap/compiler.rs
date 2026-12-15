@@ -463,6 +463,9 @@ fn compile_file(
     if libraries.local_types.is_some() {
         declarations.typing.graph.locals = Some(Default::default());
     }
+    if libraries.complete_types && !libraries.for_cargo {
+        declarations.typing.graph.require_types();
+    }
     let mut parser = Parser {
         flow: flow::Flow::default(),
         declarations: std::mem::take(declarations),

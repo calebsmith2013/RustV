@@ -32,7 +32,7 @@ def calls():
     values = {"bool": "true", "int": "0", "T": "1", "K": '"key"', "E": "false",
               "list<T>": "[1]", "set<T>": "values", "map<K, V>": "lookup",
               "option<T>": "some(1)", "option<int>": "none()", "result<T, E>": "ok(4)",
-              "box<T>": "box(1)"}
+              "box<T>": "box(1)", "fn(T) -> K": "|n| int_text(n)", "fn(T, T) -> bool": "|a,b| a < b"}
     for row in (ROOT / "bootstrap/standard.api").read_text().splitlines():
         if row.startswith("core\t"):
             _, name, params, *rest = row.split("\t")
@@ -87,7 +87,7 @@ with TemporaryDirectory(prefix="RustV boxes ") as folder:
     check("struct T(box<T> item);")
     check("fn box(int n)->int { n } fn test()->int { box(3) }")
     probes = list(calls())
-    assert len(probes) >= 36
+    assert len(probes) >= 38
     check("""fn main() -> result<unit> {
     let values = set_from([1, 2, 3]);
     let mut lookup = map<text,int>();

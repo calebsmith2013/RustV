@@ -250,11 +250,19 @@ impl Requirement {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Need {
+    Value(Id),
+    Argument(usize),
+}
+
 #[derive(Default)]
 pub(super) struct Graph {
     // Binding token to inference ID. Resolve only after the last constraint,
     // when later uses may have supplied missing generic arguments.
     pub(super) locals: Option<BTreeMap<usize, Id>>,
+    inferred: Option<Vec<(usize, Id, Need)>>,
+    empty_options: HashMap<usize, (Id, Id)>,
     terms: Vec<Term>,
     parameters: HashMap<Id, super::obligations::Parameter>,
     scalars: [Id; 10],
@@ -294,6 +302,92 @@ pub(super) struct Issue {
 impl Graph {
     pub fn local(&mut self, token: usize, id: Id) {
         if let Some(locals) = &mut self.locals { locals.insert(token, id); }
+    }
+
+    pub fn require_types(&mut self) {
+        self.inferred = Some(Vec::new());
+    }
+
+    // Only demand type information at sites that need it to create a
+    // value. Flow variables for a diverging arm and incomplete host types
+    // can legitimately stay open after solving the surrounding program.
+    fn need(&mut self, pos: usize, slot: Id, cause: Need) {
+        if let Some(requests) = &mut self.inferred {
+            if slot != UNKNOWN && self.terms[slot as usize].name == "?" {
+                requests.push((pos, slot, cause));
+            }
+        }
+    }
+
+    // A type argument can itself contain placeholders, as in list<_>.
+    // Visit shared subtrees once even if an alias repeats its argument.
+    fn need_shape(&mut self, pos: usize, value: Id, cause: Need) {
+        if self.inferred.is_none() || value == UNKNOWN { return; }
+        if self.terms[value as usize].args.is_empty() {
+            return self.need(pos, value, cause);
+        }
+        let mut seen = HashSet::new();
+        let mut stack = vec![value];
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) { continue; }
+            let term = &self.terms[id as usize];
+            if term.name == "?" {
+                self.need(pos, id, cause);
+            } else {
+                stack.extend(term.args.iter().copied());
+            }
+        }
+    }
+
+    pub fn generic_argument(&mut self, pos: usize, index: usize, slot: Id) {
+        self.need_shape(pos, slot, Need::Argument(index));
+    }
+
+    pub fn incomplete_value(&mut self, pos: usize, value: Id) {
+        self.need_shape(pos, value, Need::Value(value));
+    }
+
+    pub fn empty_option(&mut self, pos: usize) -> Id {
+        let slot = self.fresh();
+        let value = self.term("option", vec![slot]);
+        if self.inferred.is_some() { self.empty_options.insert(pos, (slot, value)); }
+        value
+    }
+
+    pub fn result(&mut self, pos: usize, item: Id, success: bool) -> Id {
+        let slot = self.fresh();
+        let args = if success { vec![item, slot] } else { vec![slot, item] };
+        let value = self.term("result", args);
+        self.need(pos, slot, Need::Value(value));
+        value
+    }
+
+    fn check_holes(&mut self, links: &[Id]) {
+        let Some(mut requests) = self.inferred.take() else { return };
+        for (pos, (slot, value)) in std::mem::take(&mut self.empty_options) {
+            requests.push((pos, slot, Need::Value(value)));
+        }
+        // A literal explains more than the anonymous slot of its enclosing
+        // call. Emit a single diagnostic even after a chain of aliases.
+        requests.sort_by_key(|(pos, _, cause)| (matches!(cause, Need::Argument(_)), *pos));
+        let mut reported = HashSet::new();
+        let mut sites = HashSet::new();
+        for (pos, slot, cause) in requests {
+            let actual = root(links, slot);
+            if self.terms[actual as usize].name != "?" || !reported.insert(actual) { continue; }
+            let message = match cause {
+                Need::Argument(index) => format!(
+                    "cannot infer type argument {} at this call\n  = supply explicit type arguments with ::<...> or annotate the result", index + 1
+                ),
+                Need::Value(id) => {
+                    if !sites.insert(pos) { continue; }
+                    let shape = self.show(links, id, &mut 192).unwrap_or_else(|| "_".into());
+                    format!("cannot infer a complete type for `{shape}`\n  = add a type annotation or explicit type arguments")
+                }
+            };
+            self.note(pos, "E0282", message);
+            if self.notes.len() >= 64 { break; }
+        }
     }
 
     pub fn term(&mut self, name: &str, args: Vec<Id>) -> Id {
@@ -403,7 +497,11 @@ impl Graph {
     // Apply the contextual type of a closure before checking its body.
     // Otherwise, a wrong return value could decide a parameter's type.
     pub fn closure(&mut self, pos: usize, parts: Vec<Id>) -> Id {
+        let arity = parts.len().saturating_sub(1);
         let id = self.term("fn", parts);
+        for index in 0..arity {
+            self.need(pos, self.terms[id as usize].args[index], Need::Value(id));
+        }
         self.reserve(pos, id);
         id
     }
@@ -577,6 +675,9 @@ impl Graph {
             parts.push(self.fresh());
         }
         let output = self.term(kind, parts);
+        if kind == "result" {
+            self.need(pos, self.terms[output as usize].args[1], Need::Value(output));
+        }
         self.reserve(pos, output);
         (payload, output)
     }
@@ -628,6 +729,14 @@ impl Graph {
     ) -> Id {
         let (at, lhs) = left;
         let (start, rhs) = right;
+        if matches!(op, "==" | "!=") {
+            // Comparing against a literal none() tests only the tag.
+            for (pos, ty) in [left, right] {
+                if self.empty_options.get(&pos).is_some_and(|&(_, id)| id == ty) {
+                    self.empty_options.remove(&pos);
+                }
+            }
+        }
         match op {
             "&&" | "||" => {
                 let boolean = self.atom("bool");
@@ -721,10 +830,6 @@ impl Graph {
                 if matches!(first.as_str(), "b" | "hex") && literal.starts_with('"') =>
             {
                 self.atom("bytes")
-            }
-            [name, open, close] if name == "none" && open == "(" && close == ")" => {
-                let variable = self.fresh();
-                self.term("option", vec![variable])
             }
             _ => UNKNOWN,
         }
@@ -855,6 +960,7 @@ impl Graph {
         resolve: impl Fn(&mut Graph, usize, Id, &str) -> Id,
     ) -> Vec<Issue> {
         if self.edges.is_empty() && self.requirements.is_empty() && self.notes.is_empty() && self.bounds.is_empty()
+            && self.inferred.as_ref().is_none_or(Vec::is_empty) && self.empty_options.is_empty()
             && self.locals.as_ref().is_none_or(|locals| locals.values().all(|&id| id == UNKNOWN)) {
             return vec![];
         }
@@ -1002,6 +1108,9 @@ impl Graph {
                 code: "E0277",
                 title,
             });
+        }
+        if self.notes.is_empty() && issues.is_empty() {
+            self.check_holes(&links);
         }
         for (pos, code, title) in self.notes {
             if let Some(&offset) = starts.get(pos) {

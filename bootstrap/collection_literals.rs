@@ -31,6 +31,9 @@ impl Parser {
 
     fn list_items(&mut self, scope: &Scope, first: usize, element: Id) -> Result<String> {
         let list = self.declarations.typing.graph.term("list", vec![element]);
+        if self.at("]") {
+            self.declarations.typing.graph.incomplete_value(first, list);
+        }
         if self.at("for") {
             let mut code = String::from("{ let mut __items = RvList::new(Vec::new());\n");
             self.for_loop(scope, &mut code, Some((Collection::List, element)))?;
@@ -144,6 +147,9 @@ impl Parser {
             vec![key]
         };
         let whole = self.declarations.typing.graph.term(name, args);
+        if !self.at("[") || self.words.as_slice().get(1).is_some_and(|w| w == "]") {
+            self.declarations.typing.graph.incomplete_value(start, whole);
+        }
         if !self.at("[") {
             self.expect("(")?;
             self.expect(")")?;

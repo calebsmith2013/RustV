@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+eq enum Status<T> { Pending, Ready(T) }
+
+fn count<T>() -> int { 42 }
+
+fn main() -> result<unit> {
+    let mut rows = [];
+    let mut words = map<text, _>();
+    let pending = Status::Pending;
+    let placeholder = none();
+    let identity = |x| x;
+    let saved = ok(42);
+    put(words, "answer", identity(42));
+    push(rows, 4);
+    push(rows, 2);
+    push(rows, 3);
+    if map_get(words, "answer") != some(42) || saved != ok::<int>(42) {
+        return err("late constraints");
+    }
+    if pending == Status::Ready(42) || placeholder == some("unexpected") {
+        return err("delayed payload");
+    }
+    let less: fn(int, int) -> bool = |a, b| a < b;
+    let by_key = sorted_by::<_, int>(rows, |v| 10 - v, 2);
+    let by_value = sorted_with::<int>(rows, less);
+    if by_key != [4, 3] || by_value != [2, 3, 4] || rows != [4, 2, 3] {
+        return err("sorting");
+    }
+    if none() != none() || count::<list<text>>() != 42 { return err("tag"); }
+    print("inferred types ok");
+    ok(())
+}

@@ -93,6 +93,7 @@ impl Shape {
         };
         const SCALARS: &[&str] = &[
             "int", "i64", "f32", "f64", "bool", "unit", "text", "bytes", "path", "Mount", "Space",
+            "image", "model",
         ];
         if let Some(&atom) = SCALARS.iter().find(|&&atom| atom == name) {
             return Some(Self::Scalar(atom));
@@ -108,6 +109,9 @@ impl Shape {
         } else {
             if words.get(*pos).is_none_or(|w| w != "<") {
                 return Some(match record {
+                    Some(name @ ("task.Channel" | "task.Sender" | "task.Receiver")) => {
+                        Self::Composite(name, vec![Self::Scalar("text")])
+                    }
                     Some(name) => Self::Composite(name, vec![]),
                     None => Self::Named(name.into(), vec![]),
                 });
@@ -361,20 +365,16 @@ impl Types {
             };
             let statement = &words[1..end];
             words = &words[end + 1..];
-            if matches!(statement, [kind] if kind == "lantern") {
-                self.imports.insert("lantern".into(), "lantern".into());
-                continue;
-            }
-            let [kind, module, tail @ ..] = statement else {
-                continue;
+            let (module, tail) = match statement {
+                [kind, engine, tail @ ..] if kind == "lantern" && engine == "engine" => ("engine", tail),
+                [kind, tail @ ..] if kind == "lantern" => ("lantern", tail),
+                [kind, module, tail @ ..] if kind == "std" => (module.as_str(), tail),
+                _ => continue,
             };
-            if kind != "std" {
-                continue;
-            }
-            self.imports.insert(module.clone(), module.clone());
+            self.imports.insert(module.into(), module.into());
             if let [mark, alias] = tail {
                 if mark == "as" {
-                    self.imports.insert(alias.clone(), module.clone());
+                    self.imports.insert(alias.clone(), module.into());
                 }
             }
         }
@@ -802,6 +802,9 @@ impl Types {
             variables.push(this);
         }
         if let Some(site) = site {
+            for (index, &slot) in variables.iter().take(header.variables).enumerate() {
+                self.graph.generic_argument(site, index, slot);
+            }
             for (index, bound) in &header.bounds {
                 if let Some(&id) = variables.get(*index) {
                     self.graph.bound(site, id, bound, header.definition);

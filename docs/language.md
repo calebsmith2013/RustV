@@ -729,6 +729,7 @@ comes from the arguments and the second must be `int`. Provide a slot for every 
 | `Boxed::<int>(42)` for `struct Boxed<T>(T item);` | `Boxed<int>` |
 | `Prize::<text>::Waiting` | `Prize<text>` |
 | `box::<list<int>>([])` | `box<list<int>>` |
+| `sorted_by::<_, int>(rows, priority, 10)` | The key must be an `int`. The list determines the row type. |
 | `map_get::<text, _>(scores, "Ada")` | An option with the value type of `scores` |
 | `none::<int>()` or `some::<int>(42)` | `option<int>` |
 | `ok::<int>(42)` or `err::<int>("missing")` | `result<int>` with the default `text` error |
@@ -769,9 +770,18 @@ at `false`. A spread must have the same collection type as its destination,
 including the key and value types for maps.
 
 Function signatures, record and enum fields, and alias definitions require
-named types or declared type parameters. If a local type remains ambiguous,
-replace `_` with the intended type. Nested type annotations have a depth
-limit of 96.
+named types or declared type parameters. Nested type annotations have a
+depth limit of 96.
+
+RustV waits for later uses before reporting `E0282`. For example,
+`let mut rows = [];` followed by `push(rows, 42);` gives `rows` the type
+`list<int>`. Calling only `list_len(rows)` leaves the element type open.
+In that case write `let rows: list<int> = [];` or `let rows = list<int>();`.
+
+This also applies to unused values. Write `none::<text>()` when no use
+determines the payload or `ok::<int>(42)` to select the default text error.
+If a function's type parameter appears in neither its inputs nor its
+result, supply it at the call, as in `size::<int>()`.
 
 ### Generic constraints
 

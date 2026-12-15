@@ -31,6 +31,10 @@ def render(api):
     # Preserve the original parameter order and bounds. Inferring these
     # from the first occurrence in a return type loses both facts.
     parameters = dict(core_parameters())
+    # The key and comparator callbacks have custom evaluation order. Keep
+    # the public names separate from the runtime helper names.
+    parameters["core", "sorted_by"] = parameters["core", "sort_keys"]
+    parameters["core", "sorted_with"] = parameters["core", "sort_with"]
     for module in RUSTV_MODULES:
         source = (ROOT / "core" / f"{module}.rv").read_text(encoding="utf-8")
         for match, names in rustv_headers(source):

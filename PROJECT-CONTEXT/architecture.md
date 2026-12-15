@@ -115,6 +115,8 @@ The seed and `compiler/syntax.rv` keep `map[i]` and `set[i]` as subscripts when 
 
 ## Type inference and generic headers
 
+For standalone programs, `Graph::check_holes` in `bootstrap/inference.rs` checks unsolved type slots after ordinary constraints, projections and bounds. Register the slot when an empty value, closure parameter or generic call needs a type. Checking every local instead would reject diverging branches and opaque host values. A literal `none()` in a tag check needs no payload. Keep the parser's special sort evaluation order while instantiating the same signatures as the other generic built-ins. Run `python3 tests/inference_holes.py` and `python3 tests/boxed_values.py`.
+
 `compiler/types.rv` parses generic parameter lists, bounds and explicit type arguments. Keep error cursors synchronized with the seed in `bootstrap/parser.rs`. For an unknown qualifier, stop after its name so `Parser::type_result` can use the import table for the same suggestion in annotations, signatures and explicit arguments. Test with `python3 tests/type_parser.py`. The caller distinguishes declaration types from local annotations, where `_` can appear at any depth up to the shared limit of 96. `playground/parser.js` marks types containing holes. `Scope.resolve` in `playground/values.js` shares a slot for repeated uses of one alias argument and creates fresh slots for every evaluation. Test with `python3 tests/type_arguments.py`, `python3 tests/generic_bounds.py`, `node tests/type_arguments.cjs`, `node tests/completion.cjs` and `make bootstrap-report`.
 
 ## Explicit calls

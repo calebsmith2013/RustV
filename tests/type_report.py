@@ -61,7 +61,7 @@ with TemporaryDirectory(prefix="RustV types 🌱 ") as tmp:
         main.write_text("fn sample() { let a = true; let b = 2; }\n")
         assert report(main) == [("a", "bool"), ("b", "int")]
         main.write_text("fn sample() { let inferred = none(); let typed: int = 42; }\n")
-        assert report(main) == []
+        run("types", "--json", main, error="cannot infer a complete type")
         (work / "RustV.toml").write_text('[package]\nname = "code"\n')
         main.write_text('use local model as m;\nfn main() { let thing = m.build(); let size = thing.size; }\n')
         helper.write_text('module model;\npub struct Item(int size);\n'

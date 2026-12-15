@@ -1665,31 +1665,46 @@ impl Parser {
         Ok(indexed)
     }
 
-    fn sorted_by(&mut self, scope: &Scope, comparator: bool) -> Result<String> {
+    fn sorted_by(
+        &mut self, scope: &Scope, pos: usize, target: &str,
+        types: &str, slots: &[super::inference::Id],
+    ) -> Result<String> {
+        let comparator = target == "rv_sorted_with";
+        let signature = self.declarations.typing.instantiate(target, Some(pos), slots);
+        let [items, callback, rest @ ..] = signature.inputs.as_slice() else {
+            return Err("missing sorting signature".into());
+        };
         self.expect("(")?;
+        let values_at = self.words.pos;
         let values = self.expression(scope, 0)?;
+        self.expect_expression(scope, values_at, *items);
         self.expect(",")?;
+        let callback_at = self.words.pos;
         let stored = self.stored_argument(scope);
         let arity = if comparator { 2 } else { 1 };
         let key = if stored { self.forward_value(scope, arity)? }
             else { self.callback_argument(scope, arity, true, false)? };
+        self.expect_expression(scope, callback_at, *callback);
         let wait = if self.synchronous { "" } else { ".await" };
         let call = if comparator {
-            format!("rv_sort_with({values}, {key}){wait}")
+            format!("rv_sort_with{types}({values}, {key}){wait}")
         } else if self.at(",") && self.words.as_slice().get(1).is_none_or(|next| next != ")") {
             self.discard()?;
+            let start = self.words.pos;
             let limit = self.expression(scope, 0)?;
+            self.expect_expression(scope, start, *rest.first().ok_or("missing sort limit type")?);
             // The limit expression can change a local the key reads. Start
             // borrowing captures only after all argument values are ready.
             if stored {
-                format!("{{let items = {values}; let key = {key}; let limit = {limit}; rv_sort_keys_limit(items, key, limit){wait}}}")
+                format!("{{let items = {values}; let key = {key}; let limit = {limit}; rv_sort_keys_limit{types}(items, key, limit){wait}}}")
             } else {
-                format!("{{let items = {values}; let limit = {limit}; rv_sort_keys_limit(items, {key}, limit){wait}}}")
+                format!("{{let items = {values}; let limit = {limit}; rv_sort_keys_limit{types}(items, {key}, limit){wait}}}")
             }
         } else {
-            format!("rv_sort_keys({values}, {key}){wait}")
+            format!("rv_sort_keys{types}({values}, {key}){wait}")
         };
         self.end_arguments()?;
+        self.declarations.typing.graph.remember(pos, self.words.pos, signature.output);
         Ok(call)
     }
 
@@ -1781,6 +1796,7 @@ impl Parser {
                 let expected = slots.get(usize::from(name == "err")).copied().unwrap_or_default();
                 let kind = if option { "option" } else { "result" };
                 let output = self.declarations.typing.graph.term(kind, slots);
+                self.declarations.typing.graph.incomplete_value(pos, output);
                 if name == "none" {
                     self.expect(")")?;
                     self.declarations.typing.graph.remember(pos, self.words.pos, output);
@@ -1848,9 +1864,6 @@ impl Parser {
             return self.invoke_value(self.words.pos - 1, &format!("p_{token}"), scope);
         }
         if self.at("(") {
-            if matches!(token.as_str(), "sorted_by" | "sorted_with") {
-                return self.sorted_by(scope, token == "sorted_with");
-            }
             if let Some(mutation) = Mutation::named(&token) {
                 return mutation.parse(self, scope);
             }
@@ -1861,6 +1874,11 @@ impl Parser {
     }
 
     fn resolved_call(&mut self, pos: usize, target: String, types: &str, slots: &[super::inference::Id], scope: &Scope, loop_source: bool) -> Result<String> {
+        if matches!(target.as_str(), "rv_sorted_by" | "rv_sorted_with")
+            && !self.declarations.is_function(&target) && self.declarations.constructor_fields(&target).is_none()
+        {
+            return self.sorted_by(scope, pos, &target, types, slots);
+        }
         if let Some(kind) = target.strip_prefix("rustv_modules::native::rv_table_") {
             return self.native_table(kind);
         }
@@ -2040,7 +2058,14 @@ impl Parser {
         self.words.pos = next;
         let lhs = match form {
             v_Failure(message) => return Err(message),
-            v_Code(value) => value,
+            v_Code(value) => {
+                if self.words.all[first] == "none" {
+                    let graph = &mut self.declarations.typing.graph;
+                    let ty = graph.empty_option(first);
+                    graph.remember(first, self.words.pos, ty);
+                }
+                value
+            }
             v_Interpolation => {
                 let value = self.interpolated_text(scope)?;
                 let graph = &mut self.declarations.typing.graph;
@@ -2061,14 +2086,8 @@ impl Parser {
                     let graph = &mut self.declarations.typing.graph;
                     let wrapped = match self.words.all[first].as_str() {
                         "some" => graph.term("option", vec![item]),
-                        "ok" => {
-                            let error = graph.fresh();
-                            graph.term("result", vec![item, error])
-                        }
-                        "err" => {
-                            let value = graph.fresh();
-                            graph.term("result", vec![value, item])
-                        }
+                        "ok" => graph.result(first, item, true),
+                        "err" => graph.result(first, item, false),
                         _ => 0,
                     };
                     graph.remember(first, self.words.pos, wrapped);

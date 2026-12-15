@@ -291,8 +291,8 @@ core	set_union	<T:ord>	set<T>	set<T>	set<T>
 core	set_values	<T:ord>	list<T>	set<T>
 core	sleep	unit	int
 core	some	option<T>	T
-core	sorted_by	list<T>	list<T>	fn(T) -> K	int
-core	sorted_with	list<T>	list<T>	fn(T, T) -> bool
+core	sorted_by	<T,K:ord>	list<T>	list<T>	fn(T) -> K	int
+core	sorted_with	<T>	list<T>	list<T>	fn(T, T) -> bool
 core	space	result<Space>	path
 core	space_with_timeout	result<Space>	path	int
 core	sqrt	f32	f32
