@@ -54,6 +54,7 @@ impl Mutation {
         }
         // An argument may read or update the same place. Evaluate arguments in
         // source order before borrowing the destination for the final update.
+        let first_argument = parser.words.pos + 1;
         let mut argument = || {
             parser.expect(",")?;
             let at = parser.words.pos;
@@ -76,7 +77,25 @@ impl Mutation {
             }
             Self::AppendText => {
                 let text = argument()?;
-                format!("{{let text = {text}; String::push_str(&mut {place},&text)}}")
+                // A literal or a separate binding cannot change while the
+                // destination is borrowed. Same-root reads and general
+                // expressions still need an independent snapshot.
+                let words = &parser.words.all[first_argument..parser.words.pos];
+                let suffix = match words {
+                    [word] if word.starts_with('"') => Some(word.clone()),
+                    [root, ..] if *root != parser.words.all[start] => scope
+                        .simple_place(words)
+                        .map(|source| format!("String::as_str(&{source})")),
+                    _ => None,
+                };
+                if let Some(read) = suffix {
+                    if let Some(trace) = &mut parser.trace {
+                        trace.record(first_argument..parser.words.pos, &read);
+                    }
+                    format!("String::push_str(&mut {place},{read})")
+                } else {
+                    format!("{{let text = {text}; String::push_str(&mut {place},&text)}}")
+                }
             }
         };
         parser.end_arguments()?;

@@ -37,6 +37,20 @@ fn main() -> result<unit> {
     let mut colors = page.colors;
     let contains = set_contains(colors, select_key(|| { set_remove(colors, key); key }));
     if !contains || set_contains(colors, key) { return err("set snapshot"); }
+    let mut title = "a";
+    let row = ("b", 3);
+    text_append(title, ":");
+    text_append(title, row.0,);
+    text_append(title, title);
+    if title != "a:ba:b" { return err("append overlap"); }
+    text_append(title, select_key(|| { text_clear(title); "c" }));
+    if title != "c" { return err("append order"); }
+    let mut sections = ["d", "e"];
+    text_append(sections[0], title);
+    text_append(sections[1], sections[0]);
+    text_append(title, title);
+    text_append(title, key);
+    if title != "ccblue" || sections[1] != "edc" { return err("append snapshot"); }
     print(int_text(fixed(11, 12, true)));
     ok(())
 }

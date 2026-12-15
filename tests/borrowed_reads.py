@@ -27,6 +27,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "Box::pin(rv_index(" in module
         assert "Clone::clone(&p_pick)" not in module
         assert "Clone::clone(&p_a)" not in module
+        assert 'String::push_str(&mut p_title,":")' in module
+        assert "String::push_str(&mut p_title,String::as_str(&p_row.0))" in module
+        assert "String::push_str(&mut p_title,String::as_str(&p_key))" in module
+        assert "let text = Clone::clone(&p_title)" in module
     program(work, source, "11\n")
 
     shadow = work / "shadow.rv"
