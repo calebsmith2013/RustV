@@ -190,6 +190,57 @@ fn main() {}
     ])
     assert "input.rv:7:19: error[E0609]: unknown field cout" in records, records
     assert "did you mean `count`?" in records, records
+    check(work, """type Count = int;
+type Pair<A> = (A, A);
+type Cell<X> = Wrap<X>;
+type Row = (text, list<Cell<int>>);
+struct Wrap<T,>(T item);
+struct Note(Count weight, text word);
+fn wrap<T>(T value) -> Wrap<T> { Wrap(value) }
+fn get(Note note) -> int { note.word }
+fn convert(Cell<text> input) -> Count { input.item }
+fn main() {
+    let n: Count = true;
+    let p: Pair<_> = ("oak", 5);
+    let cell: Cell<int> = wrap(4);
+    let word: text = cell.item;
+    let y: bool = wrap(3).item;
+    let record: Row = ("maple", [Wrap("five")]);
+    let size: bool = record.1[0].item;
+    let amount: Count = Note(false, "elm").weight;
+    let mismatch: Cell<text> = Wrap(10);
+    let wrong: option<Count> = some("wrong");
+    let mut store = map<text, Cell<int>>();
+    put(store, "id", Wrap(false));
+}
+""", [
+        ("note.word", "int", "text"), ("input.item", "int", "text"), ("true;", "int", "bool"),
+        ('("oak"', "text", "int"), ("cell.item", "text", "int"),
+        ("wrap(3)", "bool", "int"), ('("maple"', "int", "text"),
+        ("record.1[0]", "bool", "int"), ('false, "elm"', "int", "bool"),
+        ("10)", "text", "int"), ('some("wrong"', "int", "text"),
+        ("false));", "int", "bool"),
+    ])
+    local = check(work, """use local inventory as i;
+fn weight(i.Item<int> item) -> text { item.value }
+fn main() {
+    let x: bool = i.boxed(3);
+    let y: int = i.boxed("pine").value;
+    let invalid = i.boxed("elm").1;
+    let wrong: i.Item<bool> = "word";
+    let nested: list<i.Item<text>> = [i.boxed(false)];
+}
+""", [
+        ("item.value", "text", "int"), ("boxed(3)", "bool", "inventory.Boxed<int>"),
+        ('boxed("pine")', "int", "text"), ('"word"', "inventory.Boxed<bool>", "text"),
+        ("[i.boxed(false)]", "text", "bool"),
+    ], """module inventory;
+pub type Item<T> = Boxed<T>;
+pub struct Boxed<T>(T value);
+pub fn boxed<T>(T value) -> Item<T> { Boxed(value) }
+""")
+    assert "no field `.1` on `inventory.Boxed<text>`" in local, local
+    assert "__rv_local_" not in local, local
     reads = check(work, """fn passthrough<T>(T x) -> T { x }
 fn bad() -> result<int> {
     let mut rows = [[("pear", 9), ("berry", 2)]];
@@ -253,6 +304,18 @@ fn main() {}'''
                 assert any(f"fields.rv:4:{col}:" in line and text in line
                            for line in proc.stderr.splitlines()), proc.stderr
 
+    # A naively expanded type would have 2**56 leaves. Check just the frontend.
+    chain = work / "shared.rv"
+    aliases = "".join(f"type N{i}<T> = (N{i-1}<T>, N{i-1}<T>);\n" for i in range(1, 57))
+    chain.write_text("type N0<T> = T;\n" + aliases +
+                     "fn keep(N56<int> input) -> N56<int> { input }\n", encoding="utf-8")
+    emitted = []
+    for stage in STAGES:
+        output = work / "shared.rs"
+        subprocess.run([stage, "emit-module", chain, "-o", output], timeout=15, check=True,
+                       env=dict(os.environ, PATH=""))
+        emitted.append(output.read_bytes())
+    assert len(set(emitted)) == 1
     invalid = work / "operators.rv"
     invalid.write_text("""fn identity<T>(T value) -> T { value }
 fn main() {
@@ -281,6 +344,9 @@ fn main() {
     valid.write_text('''use std math as numbers;
 type Note = text;
 struct Boxed(text label, int count);
+type Twin<A> = Record<A, A>;
+struct Record<L, R,>(L left, R right);
+fn twin<T,>(T value) -> Twin<T> { Record(value, value) }
 fn identity<T>(T value) -> T { value }
 fn choose<T>(list<T> items, T otherwise) -> T { otherwise }
 fn render(Note value) -> text { value }
@@ -297,6 +363,8 @@ fn main() -> result<unit> {
     let name: text = identity(ok(row.0))?;
     if row.1 != 8 || sample != 170 || name[..2] != "pi" { return err("projection"); }
     let count: int = identity(5);
+    let values: Twin<_> = twin(count);
+    if values.left != count || values.right != 5 { return err("generic record"); }
     let mut names = list<_>();
     push(names, "oak");
     let mut counts = list<_>();

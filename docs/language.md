@@ -209,6 +209,11 @@ Aliases can refer to types declared later and to other aliases, as in
 target. Put bounds on the function or record that uses the alias.
 Recursive aliases and built-in names such as `int` are rejected.
 
+The compiler checks the underlying type before generating code. With
+`type Pair<T> = (T, T);`, both items in `Pair<_>` must have the same type.
+In `let row: Pair<_> = ("oak", 5);` the two items disagree. Use
+`Entry<int>` when the first item is a label and the second is a count.
+
 Inside a local module, `pub type` shares the name. With `use local data as d;`
 a caller can write `d.Rows<int>`. The module's private aliases stay local.
 An import alias after `as` changes the spelling of a module within one file.

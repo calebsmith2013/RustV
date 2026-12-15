@@ -127,6 +127,10 @@ impl Declarations {
         self.contracts.clear();
     }
 
+    pub(super) fn annotation(&mut self, words: &[String]) -> super::inference::Id {
+        self.typing.annotation(words, &self.parameters)
+    }
+
     pub(super) fn bind_parameters(&mut self, owner: Option<&str>, names: &[String]) {
         if let Some(name) = owner {
             if !names.is_empty() { self.type_arities.insert(name.to_owned(), names.len()); }
@@ -212,7 +216,7 @@ impl Declarations {
                 }
                 "type" => {
                     if methods { self.methods.alias(item); }
-                    self.aliases.discover(item);
+                    self.aliases.discover(item, &mut self.typing);
                 }
                 "enum" if methods => self.methods.record(item, namespace),
                 "struct" if symbol.end < words.len() => {

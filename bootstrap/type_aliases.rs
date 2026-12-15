@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Resolve just the outer shape of a field for sparse JSON. The declaration
-//! parser remains responsible for validating the full type and reporting
-//! cycles. No expanded type strings or copies of nested type arguments.
+//! Share alias definitions with the type checker and resolve the outer
+//! shape of a field for sparse JSON. The declaration parser validates the
+//! full type and reports cycles. Neither pass expands types into strings.
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -22,7 +22,11 @@ enum Shape {
 impl Aliases {
     // Look ahead across all files. A generic alias can be declared after
     // the JSON record or in a separate local module.
-    pub fn discover(&mut self, statement: &[String]) {
+    pub fn discover(
+        &mut self,
+        statement: &[String],
+        types: &mut super::super::semantic_types::Types,
+    ) {
         let Some(start) = statement.windows(3).position(|w| {
             w[0] == "type"
                 && super::super::modules::ident(&w[1])
@@ -35,13 +39,14 @@ impl Aliases {
         let Some(eq) = words.iter().position(|t| t == "=") else {
             return;
         };
-        let params = words[..eq]
+        let params: Vec<_> = words[..eq]
             .iter()
             .filter(|t| super::super::modules::ident(t))
             .cloned()
             .collect();
         let end = words.len() - usize::from(words.last().is_some_and(|t| t == ";"));
         let target = &words[eq + 1..end];
+        types.alias(name, &params, target);
         self.0.insert(
             name.clone(),
             Template {

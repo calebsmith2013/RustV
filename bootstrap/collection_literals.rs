@@ -105,7 +105,6 @@ impl Parser {
         let code = self.read_type(true)?;
         let ty = self
             .declarations
-            .typing
             .annotation(&self.words.all[first..self.words.pos]);
         Ok((code, ty))
     }

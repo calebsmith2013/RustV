@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Collect structural types directly from declaration tokens. The full
-//! parser owns syntax diagnostics. Unresolved host and nominal types stay
-//! opaque here, including aliases which can name any of these shapes.
+//! parser owns syntax diagnostics. Resolve local records and aliases after
+//! discovering all declaration headers. Leave unknown host types opaque.
 use super::inference::{Graph, Id, UNKNOWN};
 use super::signatures;
 use std::collections::HashMap;
@@ -15,7 +15,7 @@ enum Shape {
     Opaque,
     Inferred,
     Scalar(&'static str),
-    Record(String),
+    Named(String, Vec<Shape>),
     Parameter(usize),
     Composite(&'static str, Vec<Shape>),
 }
@@ -63,8 +63,8 @@ impl Shape {
         let (kind, end) = if name == "(" {
             ("tuple", ")")
         } else {
-            if words.get(*pos)? != "<" {
-                return Some(Self::Opaque);
+            if words.get(*pos).is_none_or(|w| w != "<") {
+                return Some(Self::Named(name.into(), vec![]));
             }
             *pos += 1;
             (
@@ -75,7 +75,7 @@ impl Shape {
                     "map" => "map",
                     "option" => "option",
                     "result" => "result",
-                    _ => return None,
+                    _ => "",
                 },
                 ">",
             )
@@ -94,6 +94,9 @@ impl Shape {
             return None;
         }
         *pos += 1;
+        if kind.is_empty() {
+            return Some(Self::Named(name.into(), parts));
+        }
         if kind == "tuple" && !comma {
             return Some(parts.pop().unwrap_or(Self::Scalar("unit")));
         }
@@ -103,22 +106,70 @@ impl Shape {
         Some(Self::Composite(kind, parts))
     }
 
-    fn instance(&self, graph: &mut Graph, parameters: &[Id]) -> Id {
+    fn instance(&self, graph: &mut Graph, model: &Model, parameters: &[Id]) -> Id {
+        self.expand(graph, model, parameters, 0, &mut 2048)
+    }
+
+    // A type argument is materialized once. Reusing its ID for every
+    // occurrence both preserves `_` sharing and avoids copying an alias tree.
+    fn expand(
+        &self,
+        graph: &mut Graph,
+        model: &Model,
+        parameters: &[Id],
+        depth: usize,
+        budget: &mut usize,
+    ) -> Id {
+        if depth > 96 || *budget == 0 {
+            return UNKNOWN;
+        }
+        *budget -= 1;
         match self {
             Self::Opaque => UNKNOWN,
             Self::Inferred => graph.fresh(),
             Self::Parameter(n) => parameters.get(*n).copied().unwrap_or(UNKNOWN),
             Self::Scalar(name) => graph.atom(name),
-            Self::Record(name) => graph.term(name, parameters.to_vec()),
+            Self::Named(name, fields) => {
+                let alias = model.aliases.get(name);
+                if alias.is_none() && !model.records.contains_key(name) {
+                    return UNKNOWN;
+                }
+                let parts: Vec<_> = fields
+                    .iter()
+                    .map(|f| f.expand(graph, model, parameters, depth + 1, budget))
+                    .collect();
+                let Some((arity, body)) = alias else {
+                    return graph.record(name, parts);
+                };
+                if *arity != parts.len() {
+                    return UNKNOWN;
+                }
+                let key = (name.clone(), parts);
+                if let Some(&id) = graph.expanded.get(&key) {
+                    return id;
+                }
+                // Header checks diagnose cycles and invalid arity. Until then
+                // a recursive use must not recursively expand the same alias.
+                graph.expanded.insert(key.clone(), UNKNOWN);
+                let id = body.expand(graph, model, &key.1, depth + 1, budget);
+                graph.expanded.insert(key, id);
+                id
+            }
             Self::Composite(name, fields) => {
                 let parts = fields
                     .iter()
-                    .map(|f| f.instance(graph, parameters))
+                    .map(|f| f.expand(graph, model, parameters, depth + 1, budget))
                     .collect();
                 graph.term(name, parts)
             }
         }
     }
+}
+
+#[derive(Default)]
+struct Model {
+    records: HashMap<String, (String, Vec<String>)>,
+    aliases: HashMap<String, (usize, Shape)>,
 }
 
 #[derive(Default)]
@@ -138,7 +189,7 @@ struct Header {
 #[derive(Default)]
 pub(super) struct Types {
     functions: HashMap<String, Header>,
-    records: HashMap<String, Vec<String>>,
+    model: Model,
     pub graph: Graph,
 }
 
@@ -167,7 +218,10 @@ impl Types {
         };
         let variables = item[2..open]
             .windows(2)
-            .filter_map(|words| matches!(words[0].as_str(), "<" | ",").then_some(words[1].as_str()))
+            .filter(|words| {
+                matches!(words[0].as_str(), "<" | ",") && super::modules::ident(&words[1])
+            })
+            .map(|words| words[1].as_str())
             .collect::<Vec<_>>();
         let params = signatures::parameters(item, open, close)
             .into_iter()
@@ -183,7 +237,8 @@ impl Types {
             })
             .collect();
         let output = if item[0] == "struct" {
-            Shape::Record(item[1].clone())
+            let arguments = (0..variables.len()).map(Shape::Parameter).collect();
+            Shape::Named(item[1].clone(), arguments)
         } else {
             match &item[close + 1..] {
                 [dash, more, words @ ..] if dash == "-" && more == ">" => {
@@ -204,6 +259,13 @@ impl Types {
         );
     }
 
+    pub fn alias(&mut self, name: &str, parameters: &[String], target: &[String]) {
+        let names: Vec<_> = parameters.iter().map(String::as_str).collect();
+        self.model
+            .aliases
+            .insert(name.to_owned(), (names.len(), Shape::read(target, &names)));
+    }
+
     pub fn record(&mut self, item: &[String], fields: &[String], definition: (usize, usize)) {
         let Some(open) = item.iter().position(|word| word == "(" || word == "{") else {
             return;
@@ -212,8 +274,11 @@ impl Types {
             return;
         }
         let name = &item[1];
-        self.declare(&format!("rv_{name}"), item, open, false, definition);
-        self.records.insert(name.clone(), fields.to_vec());
+        let target = format!("rv_{name}");
+        self.declare(&target, item, open, false, definition);
+        self.model
+            .records
+            .insert(name.clone(), (target, fields.to_vec()));
     }
 
     pub fn field(&mut self, pos: usize, id: Id, field: &str) -> Id {
@@ -223,7 +288,7 @@ impl Types {
         let Some((name, parameters)) = self.graph.parts(id) else {
             return UNKNOWN;
         };
-        let Some(labels) = self.records.get(name) else {
+        let Some((target, labels)) = self.model.records.get(name) else {
             return UNKNOWN;
         };
         let Some(index) = labels.iter().position(|label| label == field) else {
@@ -234,25 +299,34 @@ impl Types {
         };
         let Some(shape) = self
             .functions
-            .get(&format!("rv_{name}"))
+            .get(target)
             .and_then(|header| header.params.get(index))
         else {
             return UNKNOWN;
         };
         let parameters = parameters.to_vec();
-        shape.instance(&mut self.graph, &parameters)
+        shape.instance(&mut self.graph, &self.model, &parameters)
     }
 
     // Function types, including aliases, are opaque to the structural
     // checker. A generic result can also be instantiated with a function.
     pub fn may_return_function(&self, target: &str) -> bool {
-        self.functions.get(target).is_some_and(|header| {
-            matches!(header.output, Shape::Opaque | Shape::Parameter(_))
-        })
+        self.functions
+            .get(target)
+            .is_some_and(|header| match &header.output {
+                Shape::Named(name, _) => !self.model.records.contains_key(name),
+                Shape::Opaque | Shape::Parameter(_) => true,
+                _ => false,
+            })
     }
 
-    pub fn annotation(&mut self, words: &[String]) -> Id {
-        Shape::read(words, &[]).instance(&mut self.graph, &[])
+    pub fn annotation(
+        &mut self,
+        words: &[String],
+        parameters: &std::collections::BTreeSet<String>,
+    ) -> Id {
+        let names: Vec<_> = parameters.iter().map(String::as_str).collect();
+        Shape::read(words, &names).instance(&mut self.graph, &self.model, &[])
     }
 
     pub fn interface(&mut self, target: &str, site: Option<usize>) -> Interface {
@@ -290,9 +364,11 @@ impl Types {
         let inputs = header
             .params
             .iter()
-            .map(|p| p.instance(&mut self.graph, &variables))
+            .map(|p| p.instance(&mut self.graph, &self.model, &variables))
             .collect();
-        let output = header.output.instance(&mut self.graph, &variables);
+        let output = header
+            .output
+            .instance(&mut self.graph, &self.model, &variables);
         Interface {
             inputs,
             output,

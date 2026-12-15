@@ -1240,6 +1240,9 @@ impl Parser {
         let mut args = Vec::new();
         let mut order = Order::default();
         let signature = self.declarations.typing.instantiate(target, Some(pos), types);
+        if signature.output != 0 && self.declarations.constructor_fields(target).is_some() {
+            self.declarations.typing.graph.constructor(first, signature.output);
+        }
         while !self.at(")") {
             let position = order.parameter(self, target, args.len())?;
             let declared = self.declarations.callback_slot(target, position);
@@ -1517,7 +1520,7 @@ impl Parser {
         let types = self.call_types()?;
         let slots = super::signatures::parameters(&self.words.all, open, self.words.pos - 1)
             .into_iter()
-            .map(|arg| self.declarations.typing.annotation(&self.words.all[arg.start..arg.end]))
+            .map(|arg| self.declarations.annotation(&self.words.all[arg.start..arg.end]))
             .collect();
         Ok((types, slots))
     }
@@ -2444,7 +2447,7 @@ impl Parser {
                     self.discard()?;
                     let start = self.words.pos;
                     let ty = self.read_type(true)?;
-                    expected = self.declarations.typing.annotation(&self.words.all[start..self.words.pos]);
+                    expected = self.declarations.annotation(&self.words.all[start..self.words.pos]);
                     format!(": {ty}")
                 } else {
                     String::new()

@@ -168,7 +168,9 @@ impl Requirement {
 #[derive(Default)]
 pub(super) struct Graph {
     terms: Vec<Term>,
-    atoms: HashMap<&'static str, Id>,
+    atoms: HashMap<String, Id>,
+    pub(super) expanded: HashMap<(String, Vec<Id>), Id>,
+    records: HashMap<Id, Option<(usize, usize)>>,
     // Edges preserve source order, independently of reordered named arguments.
     edges: Vec<Edge>,
     positions: Vec<usize>,
@@ -202,12 +204,12 @@ impl Graph {
         id
     }
 
-    pub fn atom(&mut self, name: &'static str) -> Id {
+    pub fn atom(&mut self, name: &str) -> Id {
         if let Some(&id) = self.atoms.get(name) {
             return id;
         }
         let id = self.term(name, vec![]);
-        self.atoms.insert(name, id);
+        self.atoms.insert(name.to_owned(), id);
         id
     }
 
@@ -235,16 +237,52 @@ impl Graph {
         }
     }
 
-    pub fn expect(&mut self, pos: usize, expected: Id, actual: Id) {
-        if expected == actual || expected == UNKNOWN || actual == UNKNOWN {
-            return;
+    pub fn record(&mut self, name: &str, args: Vec<Id>) -> Id {
+        if args.is_empty() {
+            return self.atom(name);
         }
+        let id = self.term(name, args);
+        self.records.insert(id, None);
+        id
+    }
+
+    // Reserve a constraint before the fields. This lets an annotation
+    // reach the innermost argument of Cell(Cell(value)) before binding
+    // either type parameter. A later read must keep its original type.
+    pub fn constructor(&mut self, pos: usize, output: Id) {
+        if let Some(place) = self.records.get_mut(&output) {
+            *place = Some((pos, self.edges.len()));
+            self.edges.push(Edge {
+                expected: UNKNOWN,
+                actual: output,
+                access: Projection::Direct,
+            });
+            self.positions.push(pos);
+        }
+    }
+
+    fn constrain(&mut self, pos: usize, expected: Id, actual: Id) -> Option<usize> {
+        if expected == actual || expected == UNKNOWN || actual == UNKNOWN {
+            return None;
+        }
+        if let Some(Some((start, edge))) = self.records.get(&actual) {
+            if pos == *start && self.edges[*edge].expected == UNKNOWN {
+                self.edges[*edge].expected = expected;
+                return Some(*edge);
+            }
+        }
+        let index = self.edges.len();
         self.edges.push(Edge {
             expected,
             actual,
             access: Projection::Direct,
         });
         self.positions.push(pos);
+        Some(index)
+    }
+
+    pub fn expect(&mut self, pos: usize, expected: Id, actual: Id) {
+        self.constrain(pos, expected, actual);
     }
 
     pub fn argument(
@@ -255,9 +293,9 @@ impl Graph {
         caller: usize,
         definition: Option<(usize, usize)>,
     ) {
-        let edge = self.edges.len();
-        self.expect(pos, expected, actual);
-        if let Some((file, offset)) = definition.filter(|_| self.edges.len() != edge) {
+        if let (Some(edge), Some((file, offset))) =
+            (self.constrain(pos, expected, actual), definition)
+        {
             self.calls.insert(edge, (caller, file, offset));
         }
     }
@@ -473,6 +511,17 @@ impl Graph {
             .into_iter()
             .filter_map(|(edge, left, right)| {
                 let offset = *starts.get(self.positions[edge])?;
+                let constraint = &self.edges[edge];
+                let a = root(&links, constraint.expected);
+                let b = root(&links, constraint.actual);
+                let (left, right) = if matches!(constraint.access, Projection::Direct)
+                    && self.records.contains_key(&a)
+                    && self.records.contains_key(&b)
+                {
+                    (a, b)
+                } else {
+                    (left, right)
+                };
                 let expected = self.show(&links, left, &mut 192)?;
                 let found = self.show(&links, right, &mut 192)?;
                 let call = self
@@ -536,6 +585,9 @@ impl Graph {
         issues.sort_by_key(|issue| issue.offset);
         issues.dedup_by_key(|issue| issue.offset);
         issues.truncate(64);
+        for issue in &mut issues {
+            issue.title = super::modules::display(std::mem::take(&mut issue.title));
+        }
         issues
     }
 }
