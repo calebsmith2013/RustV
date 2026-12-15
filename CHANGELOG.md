@@ -40,6 +40,7 @@
 - [Editor completions](docs/toolchain.md#editor-support) suggest unused named arguments, methods, record fields and enum variants. Choose a standard call to add its missing import. Go to Definition and Find References follow nested fields and record labels.
 - [Search and rename symbols](docs/toolchain.md#editor-support) across project files, tests and unsaved edits in the language server and RustV Language Tools 0.5.0. Rename checks the proposed sources together and follows trait implementations and named arguments.
 - [`emit-sync --inline`](docs/embedded.md#existing-rust-or-webassembly-application) emits RustV functions directly into a Rust module you name. It works with source maps.
+- [API example checks](docs/README.md#maintain-the-guides) can type-check the current Markdown and attached files before a site build. Pass `--from-source --check` to `tests/docs_api.py` and set `--jobs` to limit parallel compilers.
 - [Source compatibility checks](docs/toolchain.md#check-source-compatibility) replay a previous release's RustV files across all three compiler stages. Include `--lint` to compare diagnostics.
 
 ### Changed

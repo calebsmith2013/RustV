@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,7 +24,7 @@ def compile_example(example, *, check_only=False):
     with tempfile.TemporaryDirectory(prefix="api-", dir=BUILD) as temporary:
         directory = Path(temporary)
         path = directory / "main.rv"
-        path.write_text(source)
+        path.write_text(source, encoding="utf-8")
         for name, data in assets:
             asset = directory / base64.b64decode(name).decode()
             assert asset.resolve().is_relative_to(directory)
@@ -62,17 +63,17 @@ def compile_example(example, *, check_only=False):
         return "compiled programs"
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true",
-                        help="use the core SDK to type-check programs without linking")
-    options = parser.parse_args()
-    if "RUSTV_LANTERN_SDK" in os.environ and not (LANTERN / "rustv1").exists():
-        raise SystemExit(f"Missing compiler in RUSTV_LANTERN_SDK={LANTERN}")
-    manual = json.loads(MANUAL.read_text().split(" = ", 1)[1].strip().removesuffix(";"))
+def examples(from_source):
+    if from_source:
+        # Read checked guides and attached files exactly as the manual does.
+        # The site on disk may belong to an older release, or be absent.
+        sys.path.insert(0, str(ROOT / "tools"))
+        from build_docs import Manual
+        manual = Manual().build()
+    else:
+        manual = json.loads(MANUAL.read_text(encoding="utf-8").split(" = ", 1)[1].strip().removesuffix(";"))
     files = {item["id"]: item.get("files", []) for item in manual["lessons"]}
     calls = {item["name"]: item for item in manual["api"]}
-    tasks = []
     for module, guide in manual["apiGuides"].items():
         for topic in guide["topics"]:
             key = module + "/" + topic["id"]
@@ -80,8 +81,24 @@ def main():
             # lantern.shade does with lantern.frame. Check the whole program.
             engine = any(calls[name]["platform"] == "engine" for name in topic["uses"])
             assets = topic.get("files") or files.get(topic.get("assets"), [])
-            tasks.append((key, topic["source"], assets, engine))
-    with ThreadPoolExecutor(max_workers=min(3, os.cpu_count() or 1)) as pool:
+            yield key, topic["source"], assets, engine
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true",
+                        help="use the core SDK to type-check programs without linking")
+    parser.add_argument("--from-source", action="store_true",
+                        help="read examples and assets from the current guides without building the website")
+    parser.add_argument("-j", "--jobs", type=int, default=min(3, os.cpu_count() or 1),
+                        help="number of concurrent compilers (default up to three)")
+    options = parser.parse_args()
+    if options.jobs < 1:
+        parser.error("--jobs must be positive")
+    if "RUSTV_LANTERN_SDK" in os.environ and not (LANTERN / "rustv1").exists():
+        raise SystemExit(f"Missing compiler in RUSTV_LANTERN_SDK={LANTERN}")
+    tasks = list(examples(options.from_source))
+    with ThreadPoolExecutor(max_workers=options.jobs) as pool:
         totals = Counter(pool.map(partial(compile_example, check_only=options.check), tasks))
     print(f"{len(tasks)} API examples · " + ", ".join(f"{n} {name}" for name, n in totals.items()))
 

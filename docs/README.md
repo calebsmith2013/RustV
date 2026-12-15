@@ -154,13 +154,17 @@ The build checks coverage against the compiler and SDK exports, runs the browser
 
 Give each new public type a third-level heading in [API types and fields](api-types.md). Explain how to obtain a value and list each public field as inline code, such as `int width`. The generator checks the field names and types against the source and checks that every type in a call signature has a destination.
 
-After building the compiler and the manual, run
-`python3 tests/docs_api.py --check` to type-check API programs without
-linking them. This also checks Lantern examples against the public
-interface in the core SDK. Run `make check-docs-api` for the full build.
-Neither command runs the native examples. The Rust interop example uses
-the locked `examples/rust_url` project and needs its Cargo dependencies
-cached locally.
+To check changes to the compiler or API guides, run `make compiler` and
+`python3 tests/docs_api.py --from-source --check`. This reads the current
+Markdown and attached files using the manual generator. It works with
+the documentation Python dependencies and leaves the website untouched.
+Add `-j 1` on machines with limited memory.
+
+Use `python3 tests/docs_api.py --check` to check a built manual. Both
+modes type-check Lantern examples against the core SDK interface.
+`make check-docs-api` runs the full build. These checks never run native
+examples. The Rust interop example uses the locked `examples/rust_url`
+project and needs its Cargo dependencies cached locally.
 
 For native game builds and host callback checks, set `RUSTV_LANTERN_SDK`
 to a matching SDK directory or run `make compiler-lantern`. Without it,

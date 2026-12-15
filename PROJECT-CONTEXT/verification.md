@@ -11,6 +11,7 @@ Run commands from the repository root. See [toolchain prerequisites](../docs/too
 | CLI and Lantern starters | `python3 tests/launch.py build` |
 | SDK diagnostics | `python3 tests/sdk_commands.py build/rustv1` |
 | Offline Linux kit | `make sdk-linux-playground` runs the staged Sky Parade tests and exports the game with an empty PATH. |
+| API guides from source | After `make compiler` and installing the Python documentation dependencies, run `python3 tests/docs_api.py --from-source --check`. This reads the working tree even with a missing or older `build/site`. Add `-j 1` to run one compiler at a time. |
 | Manual and browser | `make docs-toolchain` for setup, then `make docs`, `make check-docs` and `make check-docs-api` |
 | Native engine and compiled web | `make check-lantern` and `make check-lantern-web` with the engine prerequisites |
 | Optional native and web component | After building the single-host release kit with `--release-packages --data-libs --embed-tools --embed-cargo`, run `python3 tools/build_lantern_component.py build/kit HOST --engine ENGINE_CHECKOUT` before packaging the kit. Run `python3 tests/lantern_component.py build/kit build/dist` on a disposable copy. The six-host workflow also tests it after installation. |
