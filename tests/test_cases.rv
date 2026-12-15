@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std random;
+
+fn even(int x) -> result<unit> {
+    if x % 2 == 0 { return ok(()); }
+    err(f"odd {x}")
+}
+
+fn test_tables() -> result<unit> {
+    test.each([0, 2, 4], even)?;
+    let err(first) = test.each([0, 5, 7], even) else { return err("bad case"); };
+    test.equal(first, "case 1: odd 5");
+    let rows = [("one", 1), ("two", 2), ("three", 3)];
+    let err(all) = test.table(rows, even) else { return err("bad table"); };
+    test.equal(all, "case 0 (one): odd 1\ncase 2 (three): odd 3");
+    if let ok(_) = test.table(list<(text, int)>(), even) { return err("empty rows"); }
+    if let ok(_) = test.each(list<int>(), even) { return err("empty list"); }
+    let limit = 5;
+    test.table(rows, |n| if n < limit { ok(()) } else { err("limit") })
+}
+
+fn test_draws() -> result<unit> {
+    let seed = 18446744073709551615;
+    let failure = random.int_at(seed, 5);
+    let err(report) = test.property(seed, 6, |n| {
+        if n == failure { return err("replayed"); }
+        ok(())
+    }) else { return err("missing failure"); };
+    test.equal(report, f"seed {seed}, case 5 (trial {failure}): replayed");
+    let property: fn(int) -> result<unit> = |trial| {
+        let some(x) = random.below_at(trial, 0, 17) else { return err("missing draw"); };
+        if x >= 17 { return err("out of range"); }
+        ok(())
+    };
+    test.property(seed, 4096, property)?;
+    if let ok(_) = test.property(seed, 0, property) { return err("empty draws"); }
+    if let ok(_) = test.integers(seed, 1, 0, |n| true) { return err("zero bound"); }
+    if let ok(_) = test.integers(seed, 0, 3, |n| true) { return err("zero trials"); }
+    test.integers(seed, 256, 255, |n| n < 255)?;
+    let err(reason) = test.integers(seed, 100, 1000, |n| n < 23) else { return err("escaped"); };
+    test.expect(text_contains(reason, "failed for 23 (original "), reason);
+    ok(())
+}
+
+fn test_shrinking() -> result<unit> {
+    test.equal(test.shrink_int(0), list<int>());
+    test.equal(test.shrink_int(8), [0, 4, 6, 7]);
+    test.equal(list_len(test.shrink_int(18446744073709551615)), 64);
+    let limit = 37;
+    let some(fail) = test.check(42, 10, |trial| trial, test.shrink_int,
+        |n| if n >= limit { err(f"unexpected {n}") } else { ok(()) })?
+        else { return err("expected counterexample"); };
+    let same: test.Counterexample<int> = test.Counterexample(fail.seed, fail.index, fail.trial,
+        fail.original, fail.value, fail.reason, fail.attempts);
+    test.equal(same.seed, 42);
+    test.equal(same.index, 0);
+    test.equal(same.trial, random.int_at(42, 0));
+    test.equal(same.original, same.trial);
+    test.equal(same.value, 37);
+    test.equal(same.reason, "unexpected 37");
+    test.expect(same.attempts < 4096, "unexpected cycle");
+    if let some(_) = test.check(0, 64, |n| n, test.shrink_int, |n| ok(()))? {
+        return err("failed good property");
+    }
+    if let ok(_) = test.check(0, 0, |n| n, test.shrink_int, |n| ok(())) {
+        return err("expected zero trials error");
+    }
+    let some(cyclic) = test.check(1, 1, |trial| "abc", |v| [v], |v| err(v))?
+        else { return err("unchecked cycle"); };
+    test.equal(cyclic.attempts, 4096);
+    test.equal(cyclic.value, "abc");
+    ok(())
+}

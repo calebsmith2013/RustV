@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep trial seeds independent. Replaying one trial never needs the others.
+use std random;
+
+struct Counterexample<T>(int seed, int index, int trial, T original, T value,
+                         text reason, int attempts);
+
+fn each<T>(list<T> rows, fn(T) -> result<unit> check) -> result<unit> {
+    if list_len(rows) == 0 { return err("expected at least one test case"); }
+    let mut index = 0;
+    for row in rows {
+        if let err(reason) = check(row) { return err(f"case {index}: {reason}"); }
+        index += 1;
+    }
+    ok(())
+}
+
+fn table<T>(list<(text, T)> rows, fn(T) -> result<unit> check) -> result<unit> {
+    if list_len(rows) == 0 { return err("expected at least one test case"); }
+    let mut failures = list<text>();
+    let mut index = 0;
+    for (name, row) in rows {
+        if let err(reason) = check(row) {
+            push(failures, f"case {index} ({name}): {reason}");
+        }
+        index += 1;
+    }
+    if list_len(failures) > 0 { return err(text_join(failures, "\n")); }
+    ok(())
+}
+
+fn property(int seed, int count, fn(int) -> result<unit> check) -> result<unit> {
+    if count == 0 { return err("expected at least one trial"); }
+    for i in 0..count {
+        let trial = random.int_at(seed, i);
+        if let err(reason) = check(trial) {
+            return err(f"seed {seed}, case {i} (trial {trial}): {reason}");
+        }
+    }
+    ok(())
+}
+
+fn check<T>(int seed, int count, fn(int) -> T generate, fn(T) -> list<T> shrink,
+            fn(T) -> result<unit> verify) -> result<option<Counterexample<T>>> {
+    if count == 0 { return err("expected at least one trial"); }
+    for i in 0..count {
+        let trial = random.int_at(seed, i);
+        let original = generate(trial);
+        if let err(message) = verify(original) {
+            let mut reason = message;
+            let mut value = original;
+            let mut attempts = 0;
+            // A buggy shrinker may cycle or even return its input unchanged.
+            while attempts < 4096 {
+                let mut changed = false;
+                for next in shrink(value) {
+                    if attempts == 4096 { break; }
+                    attempts += 1;
+                    if let err(failure) = verify(next) {
+                        value = next;
+                        reason = failure;
+                        changed = true;
+                        break;
+                    }
+                }
+                if !changed { break; }
+            }
+            return ok(some(Counterexample(seed, i, trial, original, value, reason, attempts)));
+        }
+    }
+    ok(none())
+}
+
+// Remove progressively smaller amounts. The final candidate is the predecessor.
+fn shrink_int(int value) -> list<int> {
+    let mut values = list<int>();
+    let mut distance = value;
+    while distance > 0 {
+        push(values, value - distance);
+        distance /= 2;
+    }
+    values
+}
+
+fn integers(int seed, int count, int limit, fn(int) -> bool holds) -> result<unit> {
+    if limit == 0 { return err("expected a positive sample limit"); }
+    let failure = check(seed, count,
+        |trial| if let some(v) = random.below_at(trial, 0, limit) { v } else { 0 },
+        shrink_int,
+        |n| if holds(n) { ok(()) } else { err(f"failed for {n}") })?;
+    if let some(found) = failure {
+        return err(f"seed {seed}, case {found.index} (trial {found.trial}): {found.reason} (original {found.original})");
+    }
+    ok(())
+}

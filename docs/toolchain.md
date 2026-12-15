@@ -123,6 +123,8 @@ one and count Unicode characters. The `FAILED` line identifies the test
 that called the helper. Restore `42` and rerun the test. Set
 `RUSTV_RAW_ERRORS=1` to see the original Rust panic for an assertion.
 
+For [parameterized tests and generated inputs](api/test.md#check-rows-of-data), return the result of `test.table`, `test.integers` or `test.property` from a `test_` function. A failed generated case prints its seed, index and trial. Use `test.check` when a failing input has a custom structure and you want to reduce it.
+
 To measure a function, add a `bench_` case to `lib_test.rv`.
 
 ```rustv

@@ -370,6 +370,12 @@ A snapshot of a `task.Slot` at a particular revision. The value is absent initia
 
 `int revision` · `option<T> value`
 
+### `test.Counterexample`
+
+A [failed generated case](api/test.md#reduce-a-counterexample). Use `trial` to regenerate `original`. The `reason` belongs to the final reduced `value`. The attempt count excludes the initial check.
+
+`int seed` · `int index` · `int trial` · `T original` · `T value` · `text reason` · `int attempts`
+
 ### `random.Generator`
 
 A seeded stream produced by `random.hc128`. Use `random.below` for bounded draws. Copies advance the same stream. Recreate it from the same seed to replay a sequence.

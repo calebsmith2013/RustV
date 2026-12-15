@@ -65,6 +65,9 @@ assert manual["apiFields"]["http.Stream"]["length"] == "option<int>"
 assert api["fs.update_text"]["types"] == ["path", "int", "fn(option<text>) -> result<text>"]
 assert manual["apiFields"]["fs.TempDir"]["path"] == "path"
 assert manual["apiFields"]["fs.CopyReport"]["bytes"] == "int"
+assert api["test.table"]["types"] == ["list<(text, T)>", "fn(T) -> result<unit>"]
+assert api["test.check"]["returns"] == "result<option<test.Counterexample<T>>>"
+assert manual["apiFields"]["test.Counterexample"]["value"] == "T"
 assert api["task.try_map"]["types"] == ["list<T>", "int", "fn(T) -> result<U>"]
 assert api["task.retry"]["types"][-1] == "mut fn(int) -> result<T>"
 assert api["task.try_gather"]["types"] == ["task.Group<result<T>>"]

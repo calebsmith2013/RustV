@@ -130,6 +130,17 @@ const FILE_CALLBACKS: &[Group] = &[
     (&["update_text"], 3, &[(2, 1)]),
 ];
 
+const TEST: &[Group] = &[
+    (&["fixture", "fixture_bytes", "shrink_int"], 1, &[]),
+    (&["equal", "not_equal", "expect"], 2, &[]),
+    (&["close", "close64"], 3, &[]),
+    (&["each", "table"], 2, &[(1, 1)]),
+    (&["property"], 3, &[(2, 1)]),
+    (&["integers"], 4, &[(3, 1)]),
+    (&["check"], 5, &[(2, 1), (3, 1), (4, 1)]),
+    (&["Counterexample"], 7, &[]),
+];
+
 const TASK: &[Group] = &[
     (&["cancellation", "cpu_count", "group", "signals", "slot"], 0, &[]),
     (&["cache", "cache_clear", "cache_keys", "cancel", "cancel_group", "channel", "channel_of",
@@ -271,6 +282,7 @@ pub(super) fn lookup(target: &str) -> Result<Option<Operation<'_>>> {
         "matrix" => ("matrix", MATRIX),
         "seq" => ("sequence", SEQ),
         "task" => ("task", TASK),
+        "test" => ("test", TEST),
         "option" => ("option", OPTION),
         "result" => ("result", RESULT),
         _ => return Ok(None),

@@ -54,7 +54,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
 
     translate("scanner", sorted((ROOT / "compiler").glob("*.rv")), "emit-sync", "--inline")
     for name in ("collections", "csv", "editing", "geo", "glob", "graph", "grid", "history", "iter", "matrix", "music", "pcm",
-                 "resample", "stats", "time", "tween"):
+                 "resample", "stats", "test", "time", "tween"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "music":
             sources.append(ROOT / "core/notes.rv")

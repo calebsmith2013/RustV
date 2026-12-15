@@ -48,7 +48,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,collections csv editing geo glob graph grid history iter matrix music pcm resample stats time tween))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,collections csv editing geo glob graph grid history iter matrix music pcm resample stats test time tween))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -300,6 +300,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/matrix.rs build/matrix-stage2.rs
 	build/rustv2 emit-module core/stats.rv -o build/stats-stage2.rs
 	cmp build/stats.rs build/stats-stage2.rs
+	build/rustv2 emit-module core/test.rv -o build/test-stage2.rs
+	cmp build/test.rs build/test-stage2.rs
 	build/rustv2 emit-module core/grid.rv -o build/grid-stage2.rs
 	cmp build/grid.rs build/grid-stage2.rs
 	build/rustv2 emit-module core/collections.rv -o build/collections-stage2.rs
@@ -361,6 +363,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/locks.py
 	python3 tests/format.py
 	python3 tests/test_runner.py
+	python3 tests/test_cases.py
 	python3 tests/lantern_tests.py
 	build/rustv1 test tests/lantern_menu.rv
 	python3 tests/sdk_commands.py

@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Small assertions shared by application tests and standalone examples.
+#[allow(unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
+mod cases {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/test.rs"));
+}
+pub use cases::*;
+pub type Counterexample<T> = rv_Counterexample<T>;
+
 use std::any::Any;
 use std::path::{Component, Path};
 use std::sync::Arc;
