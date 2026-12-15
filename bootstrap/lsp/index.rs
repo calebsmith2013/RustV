@@ -13,6 +13,7 @@ pub(super) enum Key {
     Module(String),
     Item(String, String),
     Method(String, String, String),
+    Variant(String, String, String),
     Field(String, String, String),
     Binding(String, usize),
     Api(String),
@@ -308,6 +309,62 @@ impl Document {
                 && at <= def.limit)
     }
 
+    fn field(
+        &mut self,
+        owner: &str,
+        param: &super::super::signatures::Parameter,
+        end: usize,
+        public: bool,
+    ) {
+        let name = self.word(param.name).to_owned();
+        self.definitions.push(Definition {
+            key: Key::Field(self.namespace.clone(), owner.to_owned(), name.clone()),
+            name,
+            index: param.name,
+            kind: 8,
+            detail: self.text_span(param.start, param.end),
+            docs: self.comment(param.start),
+            public,
+            limit: end,
+            params: vec![],
+        });
+    }
+
+    fn variants(&mut self, owner: &str, open: usize, closing: &[usize], public: bool) {
+        let mut i = open + 1;
+        let last = closing[open];
+        while i < last && identifier(self.word(i)) {
+            let name = self.word(i).to_owned();
+            let mut end = i + 1;
+            let mut params = Vec::new();
+            if end < last && matches!(self.word(end), "{" | "(") {
+                let close = closing[end].min(last);
+                for param in super::super::signatures::parameters(&self.names, end, close) {
+                    if self.word(end) == "{" && param.name > param.start {
+                        self.field(&format!("{owner}::{name}"), &param, close, public);
+                    }
+                    params.push(self.text_span(param.start, param.end));
+                }
+                end = (close + 1).min(last);
+            }
+            self.definitions.push(Definition {
+                key: Key::Variant(self.namespace.clone(), owner.to_owned(), name.clone()),
+                name,
+                index: i,
+                kind: 22,
+                detail: self.text_span(i, end),
+                docs: self.comment(i),
+                public,
+                limit: end,
+                params,
+            });
+            if self.word(end) != "," {
+                break;
+            }
+            i = end + 1;
+        }
+    }
+
     fn collect(&mut self) {
         let count = self.names.len();
         let mut closing = vec![count; count];
@@ -415,26 +472,16 @@ impl Document {
                                 if matches!(kind, 6 | 12) && param.name > param.start {
                                     self.binding(param.name, limit, detail.clone());
                                 } else if kind == 23 && param.name > param.start {
-                                    let field = self.word(param.name).to_owned();
-                                    self.definitions.push(Definition {
-                                        key: Key::Field(
-                                            self.namespace.clone(),
-                                            name.clone(),
-                                            field.clone(),
-                                        ),
-                                        name: field,
-                                        index: param.name,
-                                        kind: 8,
-                                        detail: detail.clone(),
-                                        docs: self.comment(param.start),
-                                        public,
-                                        limit: end,
-                                        params: vec![],
-                                    });
+                                    self.field(&name, &param, end, public);
                                 }
                                 params.push(detail);
                             }
                         }
+                    }
+                    let mut next = end;
+                    if kind == 10 && self.word(end) == "{" {
+                        self.variants(&name, end, &closing, public);
+                        next = closing[end] + 1;
                     }
                     let key = if let Some(owner) = methods.remove(&i) {
                         Key::Method(self.namespace.clone(), owner, name.clone())
@@ -452,7 +499,7 @@ impl Document {
                         limit: end,
                         params,
                     });
-                    i = end;
+                    i = next;
                     continue;
                 }
                 "let" if !blocks.is_empty() => {
@@ -650,7 +697,28 @@ impl Index {
         key.and_then(|key| self.find(&key))
             .is_some_and(|(_, item)| item.public && item.kind == 11)
     }
+    pub fn variant_owner(&self, doc: &Document, i: usize) -> Option<(String, String)> {
+        if i < 3 || doc.word(i - 2) != ":" || doc.word(i - 1) != ":" {
+            return None;
+        }
+        let mut pos = i - 3;
+        if doc.word(pos) == ">" {
+            pos = super::features::type_arguments_start(doc, pos)?.checked_sub(1)?;
+        }
+        if pos >= 2 && doc.word(pos - 1) == "." {
+            pos -= 2;
+        }
+        let (ns, ty) = self.declared_type(doc, pos, 0)?;
+        let (_, owner) = self.find(&Key::Item(ns.clone(), ty.clone()))?;
+        (owner.kind == 10 && (ns == doc.namespace || owner.public)).then_some((ns, ty))
+    }
+
     pub fn resolve(&self, doc: &Document, i: usize) -> Option<Key> {
+        if i >= 2 && doc.word(i - 2) == ":" && doc.word(i - 1) == ":" {
+            let (ns, ty) = self.variant_owner(doc, i)?;
+            let key = Key::Variant(ns, ty, doc.word(i).to_owned());
+            return self.find(&key).map(|_| key);
+        }
         if i >= 2 && doc.word(i - 1) == "." && !doc.imports.contains_key(doc.word(i - 2)) {
             let mut found = self
                 .receivers(doc, i - 2)
@@ -673,8 +741,10 @@ impl Index {
             return found.next().is_none().then_some(first);
         }
         if let Some(owner) = record_label(doc, i) {
-            let Key::Item(ns, name) = self.resolve(doc, owner)? else {
-                return None;
+            let (ns, name) = match self.resolve(doc, owner)? {
+                Key::Item(ns, name) => (ns, name),
+                Key::Variant(ns, ty, variant) => (ns, format!("{ty}::{variant}")),
+                _ => return None,
             };
             let key = Key::Field(ns, name, doc.word(i).to_owned());
             return self.find(&key).map(|_| key);

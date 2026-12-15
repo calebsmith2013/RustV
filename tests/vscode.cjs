@@ -109,6 +109,8 @@ exports.run = async () => {
     const items = await execute('CompletionItem', at('day.score', 4), '.');
     assert.ok(items.items.some(s => s.label === 'score'));
     assert.ok(items.items.every(s => s.label !== 'bonus'));
+    const cases = await execute('CompletionItem', at('day.Reward::Coins', 12), ':');
+    assert.ok(cases.items.some(c => c.label === 'Badge' && c.kind === vscode.CompletionItemKind.EnumMember));
     const hovers = await execute('Hover', at('day.score', 5));
     assert.match(hovers[0].contents[0].value, /fn score/);
     const signatures = await execute('SignatureHelp', at('day.Stop(2)', 9), '(');

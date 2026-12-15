@@ -14,7 +14,7 @@ const textDocument = d => ({ uri: d.uri.toString() });
 const active = d => d.languageId === selector.language && d.uri.scheme === selector.scheme;
 const completionKinds = {
     2: 'Method', 3: 'Function', 5: 'Field', 6: 'Variable', 8: 'Interface', 9: 'Module', 13: 'Enum',
-    14: 'Keyword', 21: 'Constant', 22: 'Struct', 25: 'TypeParameter',
+    14: 'Keyword', 20: 'EnumMember', 21: 'Constant', 22: 'Struct', 25: 'TypeParameter',
 };
 let server;
 let starting;
@@ -178,7 +178,7 @@ async function activate(context) {
                     return item;
                 });
             }
-        }, '.'),
+        }, '.', ':'),
         languages.registerHoverProvider(selector, {
             async provideHover(d, p, token) {
                 const h = await request('hover', d, { position: position(p) }, token);

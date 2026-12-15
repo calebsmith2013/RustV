@@ -26,7 +26,12 @@ pub(super) fn roots(params: &Value) -> BTreeSet<PathBuf> {
 }
 
 pub(super) fn symbols(params: &Value, roots: &BTreeSet<PathBuf>, open: &Buffers) -> Result<String> {
-    let query = params.field("query")?.text()?.trim().to_ascii_lowercase();
+    let query = params
+        .field("query")?
+        .text()?
+        .trim()
+        .to_ascii_lowercase()
+        .replace("::", ".");
     let mut files = open.keys().cloned().collect::<BTreeSet<_>>();
     let mut folders = roots.clone();
     for file in open.keys() {
@@ -56,7 +61,9 @@ pub(super) fn symbols(params: &Value, roots: &BTreeSet<PathBuf>, open: &Buffers)
                 Key::Binding(..) | Key::Api(..) => continue,
                 Key::Module(..) => String::new(),
                 Key::Item(ns, _) => ns.clone(),
-                Key::Method(ns, ty, _) | Key::Field(ns, ty, _) => qualified(ns, ty),
+                Key::Method(ns, ty, _) | Key::Field(ns, ty, _) | Key::Variant(ns, ty, _) => {
+                    qualified(ns, ty)
+                }
             };
             let name = qualified(&owner, &def.name).to_ascii_lowercase();
             if !name.contains(&query) {

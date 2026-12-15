@@ -43,7 +43,7 @@ const CAPABILITIES: &str = r#"{"capabilities":{
     "documentHighlightProvider":true,
     "codeActionProvider":{"codeActionKinds":["quickfix"]},
     "documentSymbolProvider":true,"documentFormattingProvider":true,
-    "completionProvider":{"triggerCharacters":["."]},
+    "completionProvider":{"triggerCharacters":[".",":"]},
     "signatureHelpProvider":{"triggerCharacters":["(",","]}
 }}"#;
 

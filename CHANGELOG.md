@@ -5,7 +5,7 @@
 ### Added
 
 - [Search and rename symbols](docs/toolchain.md#editor-support) across project files, tests and unsaved edits in the language server and RustV Language Tools 0.5.0. Rename checks the proposed sources together and follows trait implementations and named arguments.
-- [Editor completions](docs/toolchain.md#editor-support) suggest unused named arguments, methods and record fields. Choose a standard call to add its missing import. Go to Definition and Find References follow nested fields and record labels.
+- [Editor completions](docs/toolchain.md#editor-support) suggest unused named arguments, methods, record fields and enum variants. Choose a standard call to add its missing import. Go to Definition and Find References follow nested fields and record labels.
 - [`rustv lint` and `rustv fix`](docs/toolchain.md#inspect-and-fix-code) find unused code and suspicious control flow. Preview automatic edits or require a clean check in CI. RustV verifies proposed changes together before applying them.
 - [`rustv bench`](docs/toolchain.md#compare-benchmarks) measures median times over multiple samples. Save named reports, list previous measurements and check per-case changes against a regression limit.
 - [Line coverage](docs/toolchain.md#measure-line-coverage) in `rustv test` reports missed RustV lines per file. Use `--filter` to measure selected tests, `--lcov FILE` to save a report and `--min-coverage PERCENT` to enforce a minimum.

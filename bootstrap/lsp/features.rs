@@ -83,6 +83,17 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         for file in index.files.values().filter(|d| !d.namespace.is_empty()) {
             completion(&mut list, &file.namespace, 9, "Local module", "");
         }
+    } else if before.trim_end().ends_with("::") {
+        let i = doc.starts.partition_point(|&n| n < before.len());
+        if let Some((ns, ty)) = index.variant_owner(doc, i) {
+            for file in index.files.values().filter(|f| f.namespace == ns) {
+                for def in &file.definitions {
+                    if matches!(&def.key, Key::Variant(_, owner, _) if owner == &ty) {
+                        completion(&mut list, &def.name, 20, &def.detail, &def.docs);
+                    }
+                }
+            }
+        }
     } else if let Some(left) = before.trim_end().strip_suffix('.') {
         let alias = left
             .trim_end()
@@ -456,9 +467,10 @@ fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Str
 pub(super) fn references(index: &Index, doc: &Document, key: &Key, declare: bool) -> Vec<usize> {
     let mut found = vec![];
     let spelling = match key {
-        Key::Item(_, name) | Key::Method(_, _, name) | Key::Field(_, _, name) => {
-            Some(name.as_str())
-        }
+        Key::Item(_, name)
+        | Key::Method(_, _, name)
+        | Key::Field(_, _, name)
+        | Key::Variant(_, _, name) => Some(name.as_str()),
         Key::Api(name) => name.rsplit('.').next(),
         Key::Binding(uri, i) if uri == &doc.uri => Some(doc.word(*i)),
         Key::Binding(..) => index.find(key).map(|(_, d)| d.name.as_str()),

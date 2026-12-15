@@ -516,6 +516,31 @@ fn main() {
         assert at_label("definition", 'label(prefix: "hot')["uri"] == implementation.as_uri()
         edits = at_label("rename", 'label(prefix: "hot', newName="display")["changes"]
         assert set(edits) == {uri, contract.as_uri(), implementation.as_uri()} and len(edits[uri]) == 2, edits
+        sample = """enum State<T> { Ready(T), Waiting, Held { text reason } }
+enum Other { Ready(int), Last }
+fn score(State<int> item) -> int {
+    match item {
+        State::Ready(n) { n }
+        State::Waiting { 0 }
+        State::Held::{reason: why} { 1 }
+    }
+}
+fn main() {
+    let x = State::<int>::Ready(42);
+    let z = State::<int>::Held::{reason: "gone"};
+    let y = Other::Ready(3);
+}"""
+        edit(37, sample)
+        assert diagnostics(37) == []
+        matches = ask("workspace/symbol", dict(query="State::ready"))
+        assert len(matches) == 1 and matches[0]["kind"] == 22, matches
+        assert at_label("definition", "Ready(42)")["range"]["start"] == position(sample, "Ready(T)")
+        assert at_label("definition", "Ready(n)")["range"]["start"] == position(sample, "Ready(T)")
+        assert at_label("definition", "reason: why")["range"]["start"] == position(sample, "reason }")
+        choices = at_label("completion", "Ready(42)")
+        assert {c["label"] for c in choices if c["kind"] == 20} == {"Held", "Ready", "Waiting"}, choices
+        edits = at_label("rename", "Ready(42)", newName="Full")["changes"][uri]
+        assert len(edits) == 3, edits
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module
@@ -546,8 +571,8 @@ fn main() {
         (dep / "lib.rv").write_text("fn double(int n) -> int { n * 2 }")
         (folder / "RustV.toml").write_text('[dependencies]\nhelper = "dependency"\n')
         sample = "fn main() { let value = double(5); }"
-        send("textDocument/didOpen", dict(textDocument=dict(uri=uri, version=37, text=sample)))
-        assert diagnostics(37) == []
+        send("textDocument/didOpen", dict(textDocument=dict(uri=uri, version=38, text=sample)))
+        assert diagnostics(38) == []
         assert at_label("prepareRename", "double") is None
         assert at_label("definition", "double")["uri"] == (dep / "lib.rv").as_uri()
         ask("textDocument/rename", dict(textDocument=doc, position=position(sample, "double"),
