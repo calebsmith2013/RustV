@@ -86,8 +86,6 @@ pub(super) fn discover(
     Ok(words)
 }
 
-// Resolve nested calls in source order in a single pass. Keep the indices
-// assigned during parsing so argument evaluation order cannot move a site.
 pub(super) fn with_sites(
     mut items: String,
     input: &Path,
@@ -95,26 +93,7 @@ pub(super) fn with_sites(
     starts: &[usize],
     sites: Vec<usize>,
 ) -> String {
-    let mut locations = vec![(0, 0); sites.len()];
-    let mut offsets: Vec<_> = sites
-        .into_iter()
-        .map(|pos| starts[pos])
-        .enumerate()
-        .collect();
-    offsets.sort_unstable_by_key(|&(_, offset)| offset);
-    let (mut cursor, mut line, mut column) = (0, 1usize, 1usize);
-    for (index, offset) in offsets {
-        for ch in source[cursor..offset].chars() {
-            if ch == '\n' {
-                line += 1;
-                column = 1;
-            } else {
-                column += 1;
-            }
-        }
-        cursor = offset;
-        locations[index] = (line, column);
-    }
+    let locations = super::source_sites::positions(source, starts, sites);
     // Use Rust string literals even for filenames containing quotes, paths
     // with backslashes, or text that looks like a format argument.
     items.push_str("\nconst __RUSTV_TEST_SITES: &[&str] = &[\n");

@@ -233,6 +233,15 @@ const SEQ: &[Group] = &[
     ),
 ];
 
+const ERROR: &[Group] = &[
+    (&["here"], 0, &[]),
+    (&["new", "cause", "message", "report", "render", "code", "location", "root", "depth",
+       "chain", "capture", "into_text"], 1, &[]),
+    (&["context", "with_code", "find_code", "at", "explain", "trace"], 2, &[]),
+    (&["with_context"], 2, &[(1, 0)]),
+    (&["position"], 3, &[]),
+];
+
 const OPTION: &[Group] = &[
     (&["flatten", "transpose", "unzip", "collect"], 1, &[]),
     (&["zip"], 2, &[]),
@@ -290,6 +299,7 @@ pub(super) fn lookup(target: &str) -> Result<Option<Operation<'_>>> {
         "seq" => ("sequence", SEQ),
         "task" => ("task", TASK),
         "test" => ("test", TEST),
+        "error" => ("error", ERROR),
         "option" => ("option", OPTION),
         "result" => ("result", RESULT),
         _ => return Ok(None),

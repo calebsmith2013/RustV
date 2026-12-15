@@ -434,52 +434,7 @@ pub mod task {
     }
 }
 
-pub mod error {
-    #[derive(Clone)]
-    pub struct Error {
-        message: String,
-        cause: Option<std::sync::Arc<Error>>,
-    }
-    impl From<String> for Error {
-        fn from(message: String) -> Self {
-            Self {
-                message,
-                cause: None,
-            }
-        }
-    }
-    impl std::fmt::Display for Error {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(f, "{}", self.message)?;
-            if let Some(cause) = &self.cause {
-                write!(f, ": {cause}")?;
-            }
-            Ok(())
-        }
-    }
-    pub async fn rv_report(error: Error) -> String {
-        error.to_string()
-    }
-    pub async fn rv_new(message: String) -> Error {
-        Error {
-            message,
-            cause: None,
-        }
-    }
-    pub async fn rv_context(cause: Error, message: String) -> Error {
-        Error {
-            message,
-            cause: Some(std::sync::Arc::new(cause)),
-        }
-    }
-    pub async fn rv_cause(error: Error) -> Option<Error> {
-        error.cause.as_deref().cloned()
-    }
-    pub async fn rv_message(error: Error) -> String {
-        error.message
-    }
-}
-
+pub mod error;
 pub mod text;
 pub mod unicode;
 

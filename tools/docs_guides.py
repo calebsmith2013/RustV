@@ -75,8 +75,8 @@ def guide(module, entries, manual):
             after = blocks[start + 1:]
             if after and after[0].type == "fence" and after[0].info == "text":
                 output = after.pop(0).content
-                if not topic["play"] or not output:
-                    raise ValueError(f"{path}: expected nonempty playground output under {heading}")
+                if not output.strip():
+                    raise ValueError(f"{path}: expected nonempty example output under {heading}")
                 topic["output"] = output
             if any(block.type in ("fence", "code_block") for block in after):
                 raise ValueError(f"{path}: unexpected code after the example under {heading}")

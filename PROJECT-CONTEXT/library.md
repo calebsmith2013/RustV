@@ -8,6 +8,12 @@
 - After changing an export run `python3 tools/standard_signatures.py --write`. Commit `bootstrap/standard.api`, `bootstrap/records.api` and `bootstrap/lsp/catalog.api` with the source. All three use `tools/docs_api.py`. The compiler and editor share generic signatures and field layouts. The editor table adds parameter names and full signatures for native ABI and Cargo SDK calls. `check-bootstrap` runs `python3 tools/standard_signatures.py` to check all three tables and `python3 tests/lsp.py --catalog` to verify completions.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/docs_api.cjs` and `python3 tests/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Structured errors
+
+`stdlib/modules/error.rs` keeps causes in immutable shared layers. Attach metadata by copying the outer layer only. Traverse, format and drop long chains iteratively. The compiler supplies the hidden location for `error.here` and `error.trace`, so `tools/docs_api.py` publishes their source signatures. Use `python3 tests/structured_errors.py` for aliases, nested sites, Unicode, shared causes, 20,000 contexts and the exact reference output.
+
+Native API topics can follow the RustV block with a `text` fence. Confirm that output with `tests/library_reference.py` in a focused test. Both HTML manuals label it as program output. Verify nested generic calls and links with `node tests/docs_api.cjs` and the script-free output with `python3 tests/docs_read.py`.
+
 ## Sample statistics
 
 `core/stats.rv` implements finite sample operations in RustV. `stdlib/modules/statistics.rs` exposes them beside the existing running population summaries in `stats.rs`. Both run on native and compiled WebAssembly. Byte-table operations need the native worker pool. Keep the `n - 1` sample denominator separate from the existing population API.

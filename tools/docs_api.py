@@ -299,6 +299,10 @@ def collect(*, records=None):
             add(group, (entry for entry in rustv_exports(ROOT / "core" / f"{group}.rv") if entry[0] == selected))
         if group in RUSTV_MODULES:
             add(group, rustv_exports(ROOT / "core" / f"{group}.rv"))
+        if group == "error":
+            # The compiler inserts a source location at each call site.
+            add(group, [("here", [], [], "Location"),
+                        ("trace", ["outcome", "message"], ["Result<T,Error>", "String"], "Result<T,Error>")])
         if group == "time":
             add(group, [("sleep", ["ms"], ["int"], "unit")])
         if not any(item["module"] == group for item in index.values()):

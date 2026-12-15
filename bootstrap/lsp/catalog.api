@@ -385,11 +385,27 @@ args	env.path	name
 args	env.process_id
 args	env.temp_dir
 args	err	error
+args	error.at	error	location
+args	error.capture	outcome
 args	error.cause	error
+args	error.chain	error
+args	error.code	error
 args	error.context	cause	message
+args	error.depth	error
+args	error.explain	outcome	message
+args	error.find_code	error	code
+args	error.here
+args	error.into_text	outcome
+args	error.location	error
 args	error.message	error
 args	error.new	message
+args	error.position	source	line	column
+args	error.render	error
 args	error.report	error
+args	error.root	error
+args	error.trace	outcome	message
+args	error.with_code	error	code
+args	error.with_context	outcome	describe
 args	f32_text	value
 args	fs.append_os	value	suffix
 args	fs.build_dir	path	build

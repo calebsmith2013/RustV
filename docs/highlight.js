@@ -77,8 +77,9 @@ function callResolver(source, entries, declarations = sourceDeclarations(source)
     const qualified = (prefix, name) => (aliases.get(prefix) || prefix) + "." + name;
     // Link calls with explicit type arguments, including nested containers
     // and function types. The > in a return arrow closes no type list.
-    function typedCall(end) {
-        const opening = /^\s*::\s*</.exec(source.slice(end));
+    function typedCall(end, container) {
+        const prefix = container ? /^\s*(?:::\s*)?</ : /^\s*::\s*</;
+        const opening = prefix.exec(source.slice(end));
         if (!opening) return false;
         let depth = 1;
         for (let i = end + opening[0].length; i < source.length; i++) {
@@ -121,8 +122,8 @@ function callResolver(source, entries, declarations = sourceDeclarations(source)
             start = previous.index;
         } else if (source[token.index - 1] === "." || local.has(word)) return;
         // Named record construction, updates and patterns use Type::{...}.
-        if (/^\s*(?:\(|::\s*\{)/.test(source.slice(end)) || typedCall(end) || (/^(list|map|set)$/.test(word) &&
-            /^\s*<[^();\n]+>\s*\(/.test(source.slice(end)))) return name;
+        if (/^\s*(?:\(|::\s*\{)/.test(source.slice(end)) ||
+            typedCall(end, /^(list|map|set)$/.test(name))) return name;
         if (entries?.get?.(name) && callback(start, end)) return name;
     };
 }

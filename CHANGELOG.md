@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Structured errors](docs/api/error.md#follow-an-error-through-a-program) keep a cause chain, codes and locations. `error.trace` adds the RustV file, line and column to a failure. `error.here()` returns the current location. The same operations work in native applications, synchronous modules and compiled WebAssembly.
+
 - [`make bench-native`](docs/toolchain.md#native-execution-speed) compares four optimized RustV, Rust and C workloads with verified outputs and optional measurements from another RustV compiler.
 
 - The [iterator library](docs/api/iter.md#stop-a-pipeline-at-the-first-error) gains 35 operations in RustV. Build streams from successive values, work with overlapping windows, combine unequal inputs and stop at the first typed error. `split_at` returns the prefix and the remaining stream without reading ahead.
@@ -29,6 +31,8 @@
 - The source compiler and Cargo project tool identify this development series as 0.0.6-dev. Pre-1.0 language and library interfaces can change between versions.
 
 ### Fixed
+
+- The HTML reference recognizes nested collection constructors and skips container types inside a generic call. Native examples can now show their verified program output in both HTML manuals.
 
 - A `json sparse struct` now satisfies the `json` bound, including when nested inside a generic record in another source file. The checker still validates the types of generic fields.
 

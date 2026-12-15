@@ -497,7 +497,8 @@ function api(target = "", section = "", options = "") {
             icon("play") + 'Open in playground</a>' :
             '<a class="api-build" href="' + topic.build + '">' + icon("terminal") + 'Build instructions</a>';
         const blocks = topic.output?.includes("█") ? ' class="terminal-blocks"' : '';
-        const output = topic.output ? '<figure class="api-output"><figcaption>Playground output</figcaption><samp' + blocks + '>' +
+        const caption = topic.play ? "Playground output" : "Program output";
+        const output = topic.output ? '<figure class="api-output"><figcaption>' + caption + '</figcaption><samp' + blocks + '>' +
             html(topic.output) + '</samp></figure>' : "";
         return '<pre class="api-example" data-example="api-' + module + '-' + topic.id + '"><div class="code-tools"><span>RustV</span>' + run +
             '<button data-action="copy" title="Copy example" aria-label="Copy example">' + icon("copy") +

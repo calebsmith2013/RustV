@@ -19,6 +19,8 @@ class Document(HTMLParser):
         self.type_calls, self.current_type = {}, None
         self.in_output = False
         self.in_block = False
+        self.output_labels = re.findall(r'<figure class="api-output"><figcaption>([^<]*)</figcaption>',
+                                        contents.decode())
         self.name = name
         self.feed(contents.decode())
         self.close()
@@ -176,7 +178,10 @@ with zipfile.ZipFile(build / "rustv-docs.zip") as archive:
         doc = docs["read/" + name]
         assert name in reference.links, name
         assert doc.code == [topic["source"] for topic in guide["topics"]], name
-        assert doc.outputs == [topic["output"] for topic in guide["topics"] if "output" in topic], name
+        examples_with_output = [topic for topic in guide["topics"] if "output" in topic]
+        assert doc.outputs == [topic["output"] for topic in examples_with_output], name
+        assert doc.output_labels == ["Playground output" if topic["play"] else "Program output"
+                                     for topic in examples_with_output], name
         for topic in guide["topics"]:
             assert "topic-" + topic["id"] in doc.ids
             assert name + "#topic-" + topic["id"] in examples.links

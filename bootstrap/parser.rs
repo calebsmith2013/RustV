@@ -418,6 +418,7 @@ pub(super) struct Parser {
     pub(super) declarations: Declarations,
     pub(super) trace: Option<super::diagnostics::Trace>,
     pub(super) assertion_sites: Option<Vec<usize>>,
+    pub(super) error_sites: Vec<usize>,
     pub(super) probes: Option<(usize, Vec<usize>)>,
     pub(super) assets: super::assets::Assets,
     pub(super) playground: Option<super::PlaygroundCalls>,
@@ -1859,6 +1860,15 @@ impl Parser {
         }
         let start = self.words.pos + 1;
         let Arguments { setup, values: args, omitted } = self.call_arguments(&target, scope, pos, slots)?;
+        if matches!(target.as_str(), "rustv_modules::error::rv_here" | "rustv_modules::error::rv_trace") {
+            let site = format!("__RUSTV_ERROR_SITES[{}]", self.error_sites.len());
+            self.error_sites.push(pos);
+            return Ok(if args.is_empty() {
+                format!("rustv_modules::error::here({site})")
+            } else {
+                format!("rustv_modules::error::trace({},{site})", args.join(","))
+            });
+        }
         // A record can share a helper's name. Its constructor must take
         // precedence for a variable or field just as it does for a literal.
         if let Some(fields) = self.declarations.constructor_fields(&target) {

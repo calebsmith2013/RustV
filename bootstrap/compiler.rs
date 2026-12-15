@@ -39,6 +39,7 @@ mod play;
 #[cfg(not(target_arch = "wasm32"))]
 mod web;
 mod parser;
+mod source_sites;
 mod calls;
 mod signatures;
 mod symbols;
@@ -435,6 +436,7 @@ fn compile_file(
         declarations: std::mem::take(declarations),
         trace: libraries.origins.is_some().then(diagnostics::Trace::default),
         assertion_sites: libraries.test_harness.then(Vec::new),
+        error_sites: Vec::new(),
         #[cfg(not(target_arch = "wasm32"))]
         probes: libraries.coverage.as_ref().and_then(|c| c.begin(input)),
         #[cfg(target_arch = "wasm32")]
@@ -507,9 +509,9 @@ fn compile_file(
                 let module = parser.name().map_err(|e| parse_error(&parser, e))?;
                 imported = module.clone();
                 if libraries.synchronous && (kind != "std" || !matches!(module.as_str(),
-                    "bytes" | "collections" | "editing" | "geo" | "graph" | "grid" | "history" | "iter" | "math" | "matrix" | "music" | "option" | "pcm" | "random" | "resample" | "result" | "seq" | "text" | "tween")) {
+                    "bytes" | "collections" | "editing" | "error" | "geo" | "graph" | "grid" | "history" | "iter" | "math" | "matrix" | "music" | "option" | "pcm" | "random" | "resample" | "result" | "seq" | "text" | "tween")) {
                     return Err(parse_error(&parser,
-                        "synchronous modules support use std math, use std matrix, use std seq, use std text, use std bytes, use std collections, use std editing, use std graph, use std grid, use std history, use std iter, use std music, use std tween, use std geo, use std pcm, use std resample, use std random, use std option, use std result, use lantern, use lantern engine and use host".into()));
+                        "synchronous modules support use std math, use std matrix, use std seq, use std text, use std bytes, use std collections, use std editing, use std error, use std graph, use std grid, use std history, use std iter, use std music, use std tween, use std geo, use std pcm, use std resample, use std random, use std option, use std result, use lantern, use lantern engine and use host".into()));
                 }
                 if module == "lantern" && kind == "std" {
                     return Err(parse_error(&parser,
@@ -578,6 +580,7 @@ fn compile_file(
     libraries.lantern |= imports_lantern;
     libraries.standard.extend(parser.standard.iter().cloned());
     let items = parser.items(libraries.abi.as_mut()).map_err(|e| parse_error(&parser, e))?;
+    let items = source_sites::with_error_sites(items, input, source, &starts, parser.error_sites);
     #[cfg(not(target_arch = "wasm32"))]
     if let (Some(coverage), Some((_, positions))) = (&mut libraries.coverage, parser.probes) {
         coverage.register(input, source, &starts, positions);

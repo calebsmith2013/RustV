@@ -322,7 +322,13 @@ One entry in `bytes.AsciiRuns`. Offset and length count bytes in the original bu
 
 ### `error.Error`
 
-A failure with an outer message and an optional chain of causes. Start with `error.new`, attach context with `error.context` and pass the result to `error.report` to display the chain.
+A failure with a message, optional code and location, and an optional chain of causes. Start with `error.new` or `error.capture`. Add an outer layer with [`error.trace`](api/error.md#follow-an-error-through-a-program) and use `error.report` to display the chain.
+
+### `error.Location`
+
+A source name and one-based coordinates. `error.here()` uses the RustV filename and counts Unicode scalars for the column. `error.position` also accepts zero for an unknown line or column.
+
+`text source` · `int line` · `int column`
 
 ### `task.Channel`
 

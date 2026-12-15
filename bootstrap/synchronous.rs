@@ -101,6 +101,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         code.push_str("\n}\n");
     }
     for (name, source) in [
+        ("error", include_str!("../stdlib/modules/error.rs")),
         ("option", include_str!("../stdlib/modules/option.rs")),
         ("random", include_str!("../stdlib/modules/seeded.rs")),
         ("result", include_str!("../stdlib/modules/result.rs")),

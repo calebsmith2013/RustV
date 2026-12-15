@@ -494,11 +494,27 @@ env	os	text
 env	path	option<path>	text
 env	process_id	int
 env	temp_dir	path
+error	at	error.Error	error.Error	error.Location
+error	capture	result<T, error.Error>	result<T>
 error	cause	option<error.Error>	error.Error
+error	chain	list<error.Error>	error.Error
+error	code	option<text>	error.Error
 error	context	error.Error	error.Error	text
+error	depth	int	error.Error
+error	explain	result<T, error.Error>	result<T>	text
+error	find_code	option<error.Error>	error.Error	text
+error	here	error.Location
+error	into_text	result<T>	result<T, error.Error>
+error	location	option<error.Location>	error.Error
 error	message	text	error.Error
 error	new	error.Error	text
+error	position	error.Location	text	int	int
+error	render	text	error.Error
 error	report	text	error.Error
+error	root	error.Error	error.Error
+error	trace	result<T, error.Error>	result<T, error.Error>	text
+error	with_code	error.Error	error.Error	text
+error	with_context	result<T, error.Error>	result<T, error.Error>	fn() -> text
 fs	append_os	path	path	path
 fs	build_dir	result<unit>	path	fn(path) -> result<unit>
 fs	canonical	result<path>	path

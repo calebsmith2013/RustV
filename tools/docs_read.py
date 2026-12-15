@@ -47,9 +47,10 @@ def reading_link(url, routes):
     return url
 
 
-def example_output(output):
+def example_output(output, playable=True):
+    caption = "Playground output" if playable else "Program output"
     blocks = ' class="terminal-blocks"' if "█" in output else ''
-    return ('<figure class="api-output"><figcaption>Playground output</figcaption>'
+    return (f'<figure class="api-output"><figcaption>{caption}</figcaption>'
             f'<samp{blocks}>{escape(output)}</samp></figure>')
 
 
@@ -474,7 +475,7 @@ def module_page(name, guide, entries, routes, downloads, types, uses):
         body.extend([f'<h2 id="topic-{anchor}">{escape(topic["title"])}</h2>',
                      prose(topic["html"]), code(topic["source"], "rustv")])
         if "output" in topic:
-            body.append(example_output(topic["output"]))
+            body.append(example_output(topic["output"], topic["play"]))
         build = reading_link(topic["build"], routes) if "build" in topic else None
         body.append(actions(f"api-{name}-{anchor}", downloads, topic["play"], build=build))
         if "after" in topic:

@@ -30,6 +30,9 @@ const typed = "use std json as data; fn main() { let rows = data.decode::<list<(
 assert.deepEqual(usedCalls(typed, calls), ["json.decode"]);
 assert.deepEqual(usedCalls("fn main() { json.decode::<int>; }", calls), []);
 assert.deepEqual(usedCalls("fn main() { json.decode::<fn(int) -> list<int>>(raw); }", calls), ["json.decode"]);
+assert.deepEqual(usedCalls("fn main() { json.decode::<map<text, list<int>>>(raw); }", calls), ["json.decode"]);
+assert.deepEqual(usedCalls("fn main() { list<fn(int) -> list<int>>(); map<text, (int, bool)>(); }", calls),
+    ["list", "map"]);
 assert.deepEqual(usedCalls("use lantern as art; fn main() { let next = art.Tile::{value: x, ..old}; }", calls), ["lantern.Tile"]);
 assert.deepEqual(usedCalls("use std grid as g; fn main() { let g.Cell::{x, ..} = at; }", calls), ["grid.Cell"]);
 const callbacks = [

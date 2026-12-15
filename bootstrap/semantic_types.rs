@@ -68,6 +68,7 @@ impl Shape {
                 return Some(Self::Opaque);
             };
             match (name, member.as_str()) {
+                ("error", "Error") => return Some(Self::Scalar("error.Error")),
                 ("json", "Value") => return Some(Self::Scalar("json.Value")),
                 ("iter", "Iter") => "iter.Iter",
                 ("iter", "Mapper") => "iter.Mapper",

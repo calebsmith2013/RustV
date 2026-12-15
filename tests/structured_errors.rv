@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std error as issue;
+
+fn count(text raw) -> result<int, issue.Error> {
+    if raw == "" {
+        let cause = issue.with_code(issue.new("missing"), "quantity");
+        return err(issue.at(cause, issue.position("items.csv", 4, 7)));
+    }
+    issue.capture(parse_int(raw))
+}
+
+fn load(text raw) -> result<int, issue.Error> {
+    let quantity = issue.trace(count(raw), "read order")?;
+    ok(quantity + 1)
+}
+
+fn describe() -> text {
+    print("explain");
+    "checkout"
+}
+
+fn main() -> result<unit> {
+    let spot = issue.here();
+    if spot.source != "structured_errors.rv" || spot.line == 0 || spot.column == 0 {
+        return err("here");
+    }
+    let good = issue.into_text(issue.with_context(load("41"), describe))?;
+    if good != 42 { return err("payload"); }
+    let err(problem) = issue.with_context(load(""), describe) else { return err("missing error"); };
+    let cause = option_ok_or(issue.cause(problem), "cause")?;
+    let location = option_ok_or(issue.location(cause), "site")?;
+    if location.source != spot.source || location.line >= spot.line { return err("file"); }
+    let original = issue.root(problem);
+    let chain = issue.chain(problem);
+    if issue.depth(problem) != 3 || list_len(chain) != 3 ||
+        issue.message(chain[0]) != "checkout" || issue.message(chain[1]) != "read order" ||
+        issue.message(chain[2]) != "missing" { return err("ordering"); }
+    let found = option_ok_or(issue.find_code(problem, "quantity"), "code")?;
+    if issue.code(found) != some("quantity") || is_some(issue.find_code(problem, "x")) ||
+        issue.report(found) != "[quantity] missing at items.csv:4:7" { return err("details"); }
+    let new = issue.at(issue.with_code(original, "edited"), issue.position("form", 3, 0));
+    if issue.report(new) != "[edited] missing at form:3" || issue.code(original) != some("quantity") {
+        return err("copy on write");
+    }
+    let simple = issue.context(original, "read");
+    if issue.render(simple) != "read\n  caused by [quantity] missing at items.csv:4:7" {
+        return err("multiline");
+    }
+    let problem_text = issue.into_text(issue.explain(err::<int>("cause"), "parse"));
+    if problem_text != err("parse: cause") { return err("boundary"); }
+    let mut deep = original;
+    for index in 0..20000 { deep = issue.context(deep, "outer"); }
+    if issue.depth(deep) != 20001 || issue.message(issue.root(deep)) != "missing" {
+        return err("deep chain");
+    }
+    print(issue.report(original));
+    ok(())
+}

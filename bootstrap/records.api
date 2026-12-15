@@ -30,6 +30,7 @@ record	engine.Controller	engine.Camera camera	lantern.Vec3 velocity	f32 walk_spe
 record	engine.Projected	lantern.Vec2 pixel	f32 depth	bool inside
 record	engine.Ray	lantern.Vec3 origin	lantern.Vec3 direction
 record	engine.TextSize	i64 width	i64 height
+record	error.Location	text source	int line	int column
 record	file_metadata.Entry	text kind	int size	option<text> modified_at	option<int> age_seconds
 record	fs.Change	text kind	list<path> paths	text message
 record	fs.CopyReport	int files	int directories	int bytes
