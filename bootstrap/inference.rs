@@ -3,7 +3,9 @@
 //! by the host, unrecognized signatures and incomplete expressions. A "?" is
 //! a fresh inference variable, never shared between different calls.
 use super::interpolation::Field;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+pub(super) type LocalTypes = BTreeMap<usize, String>;
 
 pub(super) type Id = u64;
 pub(super) const UNKNOWN: Id = 0;
@@ -250,6 +252,9 @@ impl Requirement {
 
 #[derive(Default)]
 pub(super) struct Graph {
+    // Binding token to inference ID. Resolve only after the last constraint,
+    // when later uses may have supplied missing generic arguments.
+    pub(super) locals: Option<BTreeMap<usize, Id>>,
     terms: Vec<Term>,
     parameters: HashMap<Id, super::obligations::Parameter>,
     scalars: [Id; 10],
@@ -286,6 +291,10 @@ pub(super) struct Issue {
 }
 
 impl Graph {
+    pub fn local(&mut self, token: usize, id: Id) {
+        if let Some(locals) = &mut self.locals { locals.insert(token, id); }
+    }
+
     pub fn term(&mut self, name: &str, args: Vec<Id>) -> Id {
         if self.terms.is_empty() {
             self.terms.push(Term {
@@ -833,14 +842,27 @@ impl Graph {
     pub fn finish(
         mut self,
         starts: &[usize],
+        types: Option<&mut LocalTypes>,
         rules: &super::obligations::Rules,
         resolve: impl Fn(&mut Graph, usize, Id, &str) -> Id,
     ) -> Vec<Issue> {
-        if self.edges.is_empty() && self.requirements.is_empty() && self.notes.is_empty() && self.bounds.is_empty() {
+        if self.edges.is_empty() && self.requirements.is_empty() && self.notes.is_empty() && self.bounds.is_empty()
+            && self.locals.as_ref().is_none_or(|locals| locals.values().all(|&id| id == UNKNOWN)) {
             return vec![];
         }
         let solution = self.solve(resolve);
         let Solution { links, conflicts, .. } = solution;
+        if let (Some(types), Some(locals)) = (types, self.locals.as_ref()) {
+            for (&pos, &id) in locals {
+                if id == UNKNOWN { continue; }
+                let Some(&offset) = starts.get(pos) else { continue };
+                let Some(ty) = self.show(&links, id, &mut 192) else { continue };
+                // Opaque leaves and unsolved placeholders are never type hints.
+                if !ty.split(|c: char| !c.is_alphanumeric() && c != '_').any(|part| part == "_") {
+                    types.insert(offset, super::modules::display(ty));
+                }
+            }
+        }
         let mut issues: Vec<_> = conflicts
             .into_iter()
             .filter_map(|(edge, left, right)| {

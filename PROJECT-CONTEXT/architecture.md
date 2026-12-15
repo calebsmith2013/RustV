@@ -145,6 +145,10 @@ Format field requirements come from the same classification used to emit each co
 
 Run `python3 tests/inference.py` to compare module, synchronous and CLI diagnostics with an empty executable search path. `python3 tests/diagnostics.py` and `python3 tests/lsp.py` cover the excerpt formatter, cross-file argument locations, multiple errors and UTF-16 columns.
 
+## Inferred local types
+
+`rustv types` and editor hints request a map of source offsets to resolved types through `Libraries::local_types`. Mark only binding tokens during pattern parsing. Once the subject is known, assign the scope's IDs to those exact tokens. `Graph::finish` formats resolved types after the final solve. Collect nothing on ordinary checks and builds. Never publish the results of failed checks or unresolved host types. Test the three drivers with `python3 tests/type_report.py` and verify edits through [the language server](editor.md#native-language-server).
+
 ## Tuple values
 
 - `compiler/scanner.rv` and the seed in `bootstrap/compiler.rs` separate decimal projections from fractions and ranges. `compiler/types.rv` and `bootstrap/parser.rs` preserve the trailing comma that distinguishes a one-field tuple from grouping. Keep record layout and forward callback discovery aware of nested parentheses.

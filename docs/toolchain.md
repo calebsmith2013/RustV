@@ -24,6 +24,20 @@ safety, target restrictions and remaining type obligations. Inputs
 using `use rust`, `use sdk` or native Rust source files require the full
 check. The `--incremental-dir` option controls the native compiler cache.
 
+### Inspect inferred types
+
+Run `rustv types` to see what the source checker knows about unannotated local variables, callback and loop parameters, and names inside patterns. No entry point, native build or temporary directory is required.
+
+```sh
+rustv types
+rustv types --locked ./app
+rustv types --json src/main.rv src/config.rv
+```
+
+The report uses constraints from the entire function. If `let pending = none();` is followed by a comparison with `some(true)`, the checker can report `pending: option<bool>`. It omits incomplete types and explicit annotations. Module names are canonical even when a file uses an alias.
+
+Text output gives the path, line, column, name and type. JSON output has `format` set to `rustv-types-v1` and an array of `bindings`. Each binding contains `path`, `line`, `column`, `name`, `type`, `start` and `end`. Lines and Unicode character columns start at one. The byte offsets start at zero and exclude the end of the identifier. A failed check prints the diagnostic and returns no bindings.
+
 ## RustV projects
 
 In 0.0.4, `rustv new garden` creates `RustV.toml` and `main.rv`. Choose `rustv new --lib music` for a library with `lib.rv` or `rustv new --lantern --template garden song` for a game. The commands below use the SDK on PATH. From a checkout, build with `make compiler` and add its `build` directory to PATH.
@@ -313,6 +327,8 @@ The watcher follows source files, local dependencies, manifests, `RustV.lock`, n
 The default interval is 300 ms. Set `--interval` in milliseconds or use `--once` to run one pass and return the command status. Stop watching with Ctrl+C. For Lantern games, [`rustv play --tests`](lantern-web.md#test-movement-while-the-game-runs) shows test results in the browser. You can edit separate tests and their fixtures without restarting the game.
 
 ### Editor support
+
+Enable inlay hints in your editor to display [inferred types](#inspect-inferred-types) beside bindings. Hover over a local variable to see its type where available. Hints use the current text of all open project files. While the checker finds an error, the editor suppresses hints for that snapshot.
 
 Start `rustv lsp --stdio` from an editor that supports the Language Server Protocol. Associate `.rv` files with the `rustv` language. The compiler reads local file URIs and UTF-16 positions. Open a project containing `main.rv`, `lib.rv` or `RustV.toml` to navigate between files. Standalone files work too.
 

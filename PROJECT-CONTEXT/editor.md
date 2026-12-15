@@ -151,6 +151,8 @@ Run `python3 tests/project_docs.py` across all three stages. With Playwright ins
 
 ## Native language server
 
+The `textDocument/inlayHint` and local hover requests use `bootstrap/lsp/hints.rs`. The worker receives the same bounded project snapshot as rename. It runs `type_report::inspect` with no backend. Cache a single exact set of paths and contents, including unsaved dependencies. Discard hints on errors and release the cache on last close. Keep the editor range half-open and convert offsets to UTF-16 at the protocol boundary. Run `python3 tests/lsp.py build/rustv1` to check dependency edits, failed checks and restoration from disk.
+
 The native driver starts the stdio server with `rustv lsp`. See [editor support](../docs/toolchain.md#editor-support) for configuration. The manual is optional. Keep `rustv-import` next to the driver for manifest discovery and the backend available for verified renames. On Linux, validate an extracted SDK in isolation with `PATH="" /usr/bin/python3 tests/lsp.py --catalog /path/to/sdk/rustv1`.
 
 - `bootstrap/lsp/protocol.rs` handles byte framing, UTF-16 positions and local file URIs. The symbol index uses the shared scanner and project resolver. Keep its incomplete-source handling useful during an edit.

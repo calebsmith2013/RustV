@@ -7,9 +7,9 @@ use std::ffi::OsString;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-type Buffers = BTreeMap<PathBuf, String>;
+pub(super) type Buffers = BTreeMap<PathBuf, String>;
 
-fn load<'a>(args: &'a [OsString], buffers: Option<&Buffers>) -> Result<Vec<(&'a Path, String)>> {
+pub(super) fn load<'a>(args: &'a [OsString], buffers: Option<&Buffers>) -> Result<Vec<(&'a Path, String)>> {
     let mut paths: Vec<_> = args.iter().map(Path::new).collect();
     paths.sort_by(|a, b| a.file_name().cmp(&b.file_name()).then_with(|| a.cmp(b)));
     if paths.is_empty() {
@@ -36,7 +36,7 @@ fn load<'a>(args: &'a [OsString], buffers: Option<&Buffers>) -> Result<Vec<(&'a 
         .collect()
 }
 
-fn options() -> Libraries {
+pub(super) fn options() -> Libraries {
     Libraries {
         frontend_only: true,
         complete_types: true,

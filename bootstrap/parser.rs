@@ -2737,6 +2737,7 @@ impl Parser {
                 } else {
                     (Binding::Immutable, "")
                 };
+                let token = self.words.pos - 1;
                 let mut expected = 0;
                 let annotation = if self.at(":") {
                     self.discard()?;
@@ -2753,6 +2754,7 @@ impl Parser {
                 let found = self.expression_type(scope, start);
                 self.declarations.typing.graph.expect(start, expected, found);
                 let ty = if expected == 0 { found } else { expected };
+                if annotation.is_empty() && local != "_" { self.declarations.typing.graph.local(token, ty); }
                 if ty != 0 { scope.types.insert(local.clone(), ty); }
                 if self.declarations.methods.enabled() {
                     let owner = annotation.strip_prefix(": ").filter(|ty| *ty != "_")

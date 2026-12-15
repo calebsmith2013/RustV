@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+use std ranges as offsets;
+struct Pair<T>(T left, T right);
+
+fn identity<T>(T val) -> T {
+    let saved = val;
+    saved
+}
+
+fn main() -> result<unit> {
+    print("🌱"); let mut count = 1;
+    let explicit: bool = true;
+    let pair = Pair(["one", "two"], ["other"]);
+    let row = identity(pair).left;
+    let (ready, size) = (explicit, list_len(row));
+    let labels = seq.map([pair], |Pair::{left: right, right: left} as whole| {
+        whole.left[0] + right[1] + left[0]
+    });
+    if !ready || labels[0] != "onetwoother" { return err("labels"); }
+    if let some(label) = list_get(row, 0) && label == "one" { count += 1; }
+    for index, word in row {
+        if row[index] != word { return err("row"); }
+    }
+    let numbers = seq.map([1, 2, 3], |x| x + 1);
+    let [head, ..rest] = numbers else { return err("empty"); };
+    let last_word = match list_get(row, 1) {
+        some(second) { second }
+        none() { "" }
+    };
+    let span = offsets.Span(head, head + list_len(rest));
+    let later = none();
+    if later == some(true) { return err("inference"); }
+    let maybe = list_get(rest, 0);
+    if count != size || last_word != "two" || maybe != some(3) { return err("types"); }
+    print(f"{span.start}..{span.end}");
+    ok(())
+}

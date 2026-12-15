@@ -446,6 +446,7 @@ fn with_names(scope: &Scope, names: &BTreeSet<String>) -> Scope {
 // we know the element type, before checking any guard or body.
 pub(super) struct LoopBinding {
     position: usize,
+    end: usize,
     case: Case,
     code: String,
 }
@@ -453,6 +454,7 @@ pub(super) struct LoopBinding {
 impl LoopBinding {
     pub(super) fn bind(self, parser: &mut Parser, scope: &mut Scope, input: Id) -> String {
         self.case.bind_types(parser, scope, self.position, input);
+        parser.pattern_locals(self.position, self.end, scope);
         self.code
     }
 }
@@ -555,6 +557,16 @@ impl Parser {
         Ok(Case::Integer { signed, start, end })
     }
 
+    // Only the binding sites marked during parsing participate. A record
+    // label can have exactly the same spelling as a different bound name.
+    fn pattern_locals(&mut self, start: usize, end: usize, scope: &Scope) {
+        if let Some(locals) = self.declarations.typing.graph.locals.as_mut() {
+            for (&pos, id) in locals.range_mut(start..end) {
+                if let Some(ty) = scope.types.get(&self.words.all[pos]) { *id = *ty; }
+            }
+        }
+    }
+
     fn pattern(&mut self, names: &mut BTreeSet<String>, depth: usize) -> Result<Case> {
         let token = self.take()?;
         self.pattern_from(token, names, depth)
@@ -574,6 +586,7 @@ impl Parser {
             return Err(format!("expected a binding name after as, got {name}"));
         }
         self.check_binding(&name)?;
+        self.declarations.typing.graph.local(self.words.pos - 1, 0);
         bind(names, name.clone())?;
         if self.at("as") { return Err("a pattern can have only one as binding".into()); }
         Ok(Case::Capture(name, Box::new(pattern)))
@@ -610,7 +623,10 @@ impl Parser {
             v_Literal => Ok(Case::Text(token)),
             v_Integer => self.integer_pattern(token),
             v_Imported => Ok(Case::Unit(self.imported_variant(&token)?)),
-            v_Local => bind(names, token),
+            v_Local => {
+                self.declarations.typing.graph.local(pos, 0);
+                bind(names, token)
+            }
             v_Named => self.named_pattern(token, names, depth, pos),
             v_Empty => Ok(Case::Unit("Option::None".into())),
             v_Wrapped(word) => {
@@ -685,6 +701,7 @@ impl Parser {
             } else if self.declarations.constants.contains_key(&name) {
                 self.pattern_from(name.clone(), names, depth + 1)?
             } else {
+                self.declarations.typing.graph.local(start, 0);
                 bind(names, name.clone())?
             };
             fields.insert(name, case);
@@ -786,6 +803,7 @@ impl Parser {
         };
         bind_locals(scope, names)?;
         case.bind_types(self, scope, pos, input);
+        self.pattern_locals(pos, self.words.pos, scope);
         Ok(pattern)
     }
 
@@ -812,7 +830,7 @@ impl Parser {
             return Err("a for pattern must always match. Use for let to skip unmatched items".into());
         };
         bind_locals(scope, names)?;
-        Ok(LoopBinding { position, case, code: binding })
+        Ok(LoopBinding { position, end: self.words.pos, case, code: binding })
     }
 
     pub(super) fn condition(&mut self, scope: &Scope) -> Result<(String, Option<Scope>)> {
@@ -828,6 +846,7 @@ impl Parser {
                 let mut names = BTreeSet::new();
                 let case = self.pattern(&mut names, 0)?;
                 let choices = self.binding_alternatives(case, &names)?;
+                let end = self.words.pos;
                 // A boolean or wildcard pattern can already match an entire
                 // logical expression, e.g. `if let false = ready && running`.
                 let minimum = if choices.len() == 1 && matches!(choices[0].shape(), Case::Any | Case::Bool(_)) {
@@ -846,6 +865,7 @@ impl Parser {
                     inner.bindings.insert(name, Binding::Immutable);
                 }
                 for case in &choices { case.bind_types(self, inner, first, input); }
+                self.pattern_locals(first, end, inner);
             } else {
                 let mut guard = self.expression(current, and)?;
                 if tests.is_empty() && self.at("||") {
@@ -892,6 +912,7 @@ impl Parser {
         let pos = self.words.pos - 1;
         let case = self.pattern_from(local, &mut names, 0)?;
         let choices = self.binding_alternatives(case, &names)?;
+        let end = self.words.pos;
         let (value, input) = self.pattern_subject(scope, 0)?;
         let needs_else = choices.len() > 1 || !choices[0].irrefutable() || self.at("else");
         if writable && needs_else { return Err("let-else bindings are immutable".into()); }
@@ -908,6 +929,7 @@ impl Parser {
         self.expect(";")?;
         code.push_str(";\n");
         for case in &choices { case.bind_types(self, scope, pos, input); }
+        self.pattern_locals(pos, end, scope);
         if writable {
             for name in names {
                 if scope.bindings.insert(name.clone(), Binding::Mutable).is_some() {
@@ -960,6 +982,7 @@ impl Parser {
             let names = names.unwrap_or_default();
             let mut inner = with_names(scope, &names);
             for case in &choices { case.bind_types(self, &mut inner, first, input); }
+            self.pattern_locals(first, self.words.pos, &inner);
             let guard = if guarded {
                 self.discard()?;
                 let start = self.words.pos;

@@ -34,6 +34,7 @@ impl Parser {
                 } else {
                     self.name()?
                 };
+                if name != "_" { self.declarations.typing.graph.local(self.words.pos - 1, 0); }
                 bind(names, name.clone())?;
                 list.rest = Some(name);
             } else {

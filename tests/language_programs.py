@@ -15,6 +15,7 @@ FIXTURES = {
     "trait_defaults": "£6 £pass 10\n",
     "user_iteration": "once\niteration ok\n",
     "generic_bodies": "generic bodies ok\n",
+    "inferred_bindings": "🌱\n2..4\n",
     "function_values": "42 start increment 7\n",
     "pattern_coverage": "3 4\n4 10 11\n",
     "json_stream": "$.items[1].quantity: expected int, found text at line 1 column 68\n茶🍵 123 4\n",

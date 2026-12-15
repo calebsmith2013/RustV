@@ -150,6 +150,7 @@ fn bonus() -> int { return 2; }
         ask("textDocument/hover", error=-32002)
         caps = ask("initialize", dict(processId=os.getpid(), rootUri=folder.as_uri(), capabilities={}))["capabilities"]
         assert caps["positionEncoding"] == "utf-16" and caps["documentFormattingProvider"]
+        assert caps["inlayHintProvider"] is True
         assert caps["renameProvider"]["prepareProvider"] and caps["workspaceSymbolProvider"]
         send("initialized", {})
         # Even before opening a document the initialized project is searchable.
@@ -902,6 +903,34 @@ fn main() {
         assert at_label("definition", "double")["uri"] == (dep / "lib.rv").as_uri()
         ask("textDocument/rename", dict(textDocument=doc, position=position(sample, "double"),
                                          newName="twice"), error=-32602)
+
+        # Inlay positions use UTF-16 even when a binding follows an emoji.
+        # A dependency edit invalidates the cached result for this document.
+        sample = 'fn main() { print("🦉"); let value = double(5); let next = value; }'
+        edit(39, sample)
+        start = position(sample, "value", 5)
+        end = position(sample, "next", 4)
+
+        def hints(left=start, right=end):
+            return ask("textDocument/inlayHint", dict(textDocument=doc,
+                       range=dict(start=left, end=right)))
+
+        assert hints() == [dict(position=start, label=": int", kind=1)], hints()
+        assert hints(end, end) == []
+        assert hints(start, position(sample, "}")) == [
+            dict(position=start, label=": int", kind=1), dict(position=end, label=": int", kind=1)]
+        dependency = (dep / "lib.rv").as_uri()
+        send("textDocument/didOpen", dict(textDocument=dict(uri=dependency, version=1,
+             text='fn double(int n) -> text { int_text(n) }')))
+        assert hints() == [dict(position=start, label=": text", kind=1)]
+        hover = ask("textDocument/hover", dict(textDocument=doc, position=position(sample, "value;")))
+        assert hover["contents"]["value"].endswith("value: text"), hover
+        send("textDocument/didChange", dict(textDocument=dict(uri=dependency, version=2),
+                                             contentChanges=[dict(text="fn double(")]))
+        assert hints() == []
+        send("textDocument/didClose", dict(textDocument=dict(uri=dependency)))
+        assert hints() == [dict(position=start, label=": int", kind=1)]
+        assert (dep / "lib.rv").read_text() == "fn double(int n) -> int { n * 2 }"
         shutdown()
     finally:
         if proc.poll() is None:

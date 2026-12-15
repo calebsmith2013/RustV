@@ -4,6 +4,8 @@
 
 ### Added
 
+- [`rustv types`](docs/toolchain.md#inspect-inferred-types) reports inferred local types as text or JSON without a native build. Editor inlay hints and hover use the same compiler results, including types inferred from later calls and unsaved files.
+
 - [Native workspaces](docs/toolchain.md#work-with-several-packages) run checks, tests and lock updates across packages. Use `--workspace` with `--package NAME` to select a member. `rustv tree` prints local dependencies in text or JSON.
 
 - The new [ranges module](docs/api/ranges.md) provides 34 operations in RustV for half-open spans. Combine selections, find gaps, measure simultaneous use, schedule requests and look up positions in a sparse selection.

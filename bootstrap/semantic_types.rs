@@ -575,10 +575,10 @@ impl Types {
         Ok(output)
     }
 
-    pub fn finish(&mut self, starts: &[usize]) -> Vec<super::inference::Issue> {
+    pub fn finish(&mut self, starts: &[usize], types: Option<&mut super::inference::LocalTypes>) -> Vec<super::inference::Issue> {
         self.active.clear();
         let graph = std::mem::take(&mut self.graph);
-        graph.finish(starts, &self.rules, |graph, pos, id, field| {
+        graph.finish(starts, types, &self.rules, |graph, pos, id, field| {
             self.model.record_field(graph, pos, id, field)
         })
     }

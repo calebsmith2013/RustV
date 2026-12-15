@@ -18,7 +18,7 @@ use std::time::Duration;
 
 const LIMIT: usize = 64 * 1024 * 1024;
 
-pub(super) fn snapshot() -> Result<()> {
+pub(super) fn snapshot(types: bool) -> Result<()> {
     let mut data = vec![];
     std::io::stdin()
         .take(LIMIT as u64 + 1)
@@ -28,6 +28,12 @@ pub(super) fn snapshot() -> Result<()> {
         return Err("editor project exceeds 64 MiB".into());
     }
     let files = decode(&data)?;
+    if types {
+        let args: Vec<_> = files.keys().map(|p| p.as_os_str().to_owned()).collect();
+        let report = super::super::type_report::inspect(&args, Some(&files), true)?;
+        print!("{report}");
+        return Ok(());
+    }
     let mut args = vec!["check".into(), "--lib".into()];
     args.extend(files.keys().map(|p| p.as_os_str().to_owned()));
     super::super::run_compiler(args, None, Some(&files))
@@ -51,7 +57,7 @@ fn decode(data: &[u8]) -> Result<BTreeMap<PathBuf, String>> {
     Ok(files)
 }
 
-fn encode(index: &Index) -> Result<String> {
+pub(super) fn encode(index: &Index) -> Result<String> {
     let mut body = String::from("[");
     for path in &index.paths {
         let file = index.files.get(path).ok_or("missing project file")?;
@@ -72,11 +78,19 @@ fn encode(index: &Index) -> Result<String> {
 }
 
 pub(super) fn compiler(index: &Index) -> Result<std::process::Output> {
-    let body = encode(index)?;
+    run_snapshot(&encode(index)?, false)
+}
+
+pub(super) fn run_snapshot(body: &str, types: bool) -> Result<std::process::Output> {
+    let command = if types {
+        "--types-snapshot"
+    } else {
+        "--check-snapshot"
+    };
     let mut compiler = Command::new(driver_path()?)
-        .args(["lsp", "--check-snapshot"])
+        .args(["lsp", command])
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(if types { Stdio::piped() } else { Stdio::null() })
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;

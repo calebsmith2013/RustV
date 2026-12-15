@@ -15,6 +15,8 @@ mod workspace;
 #[cfg(not(target_arch = "wasm32"))]
 mod frontend;
 #[cfg(not(target_arch = "wasm32"))]
+mod type_report;
+#[cfg(not(target_arch = "wasm32"))]
 mod incremental;
 #[cfg(not(target_arch = "wasm32"))]
 mod lockfile;
@@ -285,6 +287,8 @@ struct Libraries {
     // Standalone programs own the full set of unqualified type names.
     // Emitted modules can refer to types supplied later by their host.
     complete_types: bool,
+    // Requested only for explicit type reports and editor inlay hints.
+    local_types: Option<std::collections::BTreeMap<std::path::PathBuf, inference::LocalTypes>>,
     frontend_only: bool,
     // Cargo checks all sibling modules together and reports errors in native files too.
     for_cargo: bool,
@@ -433,6 +437,9 @@ fn compile_file(
 ) -> Result<(String, declarations::Checks, Vec<inference::Issue>)> {
     let diagnostic = |offset, message| source_error(input, source, offset, message);
     let constants::Source { words, starts } = file;
+    if libraries.local_types.is_some() {
+        declarations.typing.graph.locals = Some(Default::default());
+    }
     let mut parser = Parser {
         declarations: std::mem::take(declarations),
         trace: libraries.origins.is_some().then(diagnostics::Trace::default),
@@ -597,7 +604,8 @@ fn compile_file(
     });
     *declarations = parser.declarations;
     let checks = declarations.finish_file(&starts);
-    let issues = declarations.typing.finish(&starts);
+    let types = libraries.local_types.as_mut().map(|files| files.entry(input.to_owned()).or_default());
+    let issues = declarations.typing.finish(&starts, types);
     libraries.game_loop |= parser.game_loop;
     libraries.playground = parser.playground;
     libraries.canvas |= parser.canvas;
@@ -798,7 +806,7 @@ fn compile_command(
         launch::help();
         println!("\nWatch and share\n  {}\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]", watch::USAGE);
         println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]");
-        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv tree [--json] [--locked] [PROJECT]\n  rustv check | test | lock | tree | sources --workspace [--package NAME] [DIRECTORY]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv check --fast [--lib] [--locked] [PROJECT]\n    Run RustV source checks without rustc or Cargo.\n  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
+        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv types [--json] [--locked] [PROJECT | SOURCE...]\n  rustv tree [--json] [--locked] [PROJECT]\n  rustv check | test | lock | tree | sources --workspace [--package NAME] [DIRECTORY]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv check --fast [--lib] [--locked] [PROJECT]\n    Run RustV source checks without rustc or Cargo.\n  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -815,6 +823,7 @@ fn compile_command(
     }
     #[cfg(not(target_arch = "wasm32"))]
     match args.first().and_then(|s| s.to_str()) {
+        Some("types") => return type_report::run(&args[1..]),
         Some("tree") => return workspace::tree::run(&args[1..]),
         Some("test") => return testing::run(&args[1..], false),
         Some("bench") => return testing::run(&args[1..], true),

@@ -16,6 +16,7 @@ mod check;
 mod documentation;
 mod features;
 mod fixes;
+mod hints;
 mod index;
 mod lint;
 mod project;
@@ -44,7 +45,7 @@ type Buffers = BTreeMap<PathBuf, Open>;
 const CAPABILITIES: &str = r#"{"capabilities":{
     "positionEncoding":"utf-16",
     "textDocumentSync":{"openClose":true,"change":1,"save":{"includeText":true}},
-    "hoverProvider":true,"definitionProvider":true,"referencesProvider":true,
+    "inlayHintProvider":true,"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,
     "renameProvider":{"prepareProvider":true},"workspaceSymbolProvider":true,
     "documentHighlightProvider":true,
     "codeActionProvider":{"codeActionKinds":["quickfix"]},
@@ -120,11 +121,17 @@ fn change(open: &mut Buffers, method: &str, params: &Value) -> Result<bool> {
     Ok(true)
 }
 
-fn feature(method: &str, params: &Value, open: &Buffers, api: &catalog::Catalog) -> Result<String> {
+fn feature(
+    method: &str,
+    params: &Value,
+    open: &Buffers,
+    api: &catalog::Catalog,
+    hints: &mut hints::Hints,
+) -> Result<String> {
     let (_, _, path) = file(params)?;
     let index = index::Index::new(&path, open);
     let doc = index.files.get(&path).ok_or("cannot read source")?;
-    features::request(method, params, doc, &index, api)
+    features::request(method, params, doc, &index, api, hints)
 }
 
 fn serve() -> Result<()> {
@@ -134,6 +141,7 @@ fn serve() -> Result<()> {
     let mut roots = Default::default();
     let mut shutdown = false;
     let mut catalog = None;
+    let mut hints = hints::Hints::default();
     let checker = check::Checker::start()?;
     while let Some(data) = protocol::read(&mut input)? {
         let Ok(request) = json::parse(&data) else {
@@ -173,7 +181,12 @@ fn serve() -> Result<()> {
                 )
             {
                 match change(&mut open, method, params) {
-                    Ok(true) => checker.update(&open),
+                    Ok(true) => {
+                        if open.is_empty() {
+                            hints = hints::Hints::default();
+                        }
+                        checker.update(&open);
+                    }
                     Ok(false) => (),
                     Err(e) => eprintln!("rustv lsp: {e}"),
                 }
@@ -204,6 +217,7 @@ fn serve() -> Result<()> {
             | "textDocument/rename"
             | "textDocument/documentHighlight"
             | "textDocument/codeAction"
+            | "textDocument/inlayHint"
             | "textDocument/hover"
             | "textDocument/definition"
             | "textDocument/references"
@@ -212,7 +226,7 @@ fn serve() -> Result<()> {
             | "textDocument/signatureHelp"
             | "textDocument/formatting" => {
                 let api = catalog.get_or_insert_with(catalog::load);
-                feature(method, params, &open, api)
+                feature(method, params, &open, api, &mut hints)
             }
             _ => {
                 error(&id, -32601, "Method not found")?;
@@ -230,7 +244,8 @@ fn serve() -> Result<()> {
 pub(super) fn run(args: &[OsString]) -> Result<()> {
     match args {
         [option] if option == "--check-stream" => check::stream(),
-        [option] if option == "--check-snapshot" => check::snapshot(),
+        [option] if option == "--check-snapshot" => check::snapshot(false),
+        [option] if option == "--types-snapshot" => check::snapshot(true),
         [option] if option == "--stdio" => serve(),
         [] => serve(),
         _ => Err("usage: rustv lsp [--stdio]".into()),

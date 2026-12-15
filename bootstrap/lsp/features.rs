@@ -568,7 +568,11 @@ pub(super) fn request(
     doc: &Document,
     index: &Index,
     api: &Catalog,
+    hints: &mut super::hints::Hints,
 ) -> Result<String> {
+    if method == "textDocument/inlayHint" {
+        return hints.inlay(index, doc, params);
+    }
     if method == "textDocument/codeAction" {
         let diagnostics = params.field("context")?.field("diagnostics")?.list()?;
         return Ok(array(diagnostics.iter().filter_map(|d| quick_fix(doc, d))));
@@ -639,8 +643,12 @@ pub(super) fn request(
             })))
         }
         "textDocument/hover" => {
-            let text = if let Some((_, d)) = definition {
-                if d.docs.is_empty() {
+            let text = if let Some((file, d)) = definition {
+                if d.kind == 13 {
+                    hints.lookup(index, file, d.index)
+                        .map(|ty| format!("{}: {ty}", d.detail))
+                        .unwrap_or_else(|| d.detail.clone())
+                } else if d.docs.is_empty() {
                     d.detail.clone()
                 } else {
                     format!("{}\n\n{}", d.detail, d.docs)
