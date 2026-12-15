@@ -47,6 +47,8 @@ with tempfile.TemporaryDirectory(prefix="RustV archive inputs ") as temp:
             assert archive.read(item) == fixture[item.filename]
             assert item.date_time == (1980, 1, 1, 0, 0, 0)
             assert item.compress_type == zipfile.ZIP_DEFLATED
+            expected = 0o755 if item.filename.endswith(".exe") else 0o644
+            assert item.create_system == 3 and (item.external_attr >> 16) & 0o777 == expected, item
     for name in ("sdk.tar.gz", "extra.tar.gz"):
         with tarfile.open(one / name) as archive:
             assert archive.getnames() == sorted(fixture)
@@ -54,8 +56,13 @@ with tempfile.TemporaryDirectory(prefix="RustV archive inputs ") as temp:
                 assert item.isfile() and item.uid == item.gid == item.mtime == 0
                 with archive.extractfile(item) as data:
                     assert data.read() == fixture[item.name]
-                executable = os.name != "nt" and name == "sdk.tar.gz" and item.name.startswith("bin/")
-                assert item.mode == (0o755 if executable else 0o644)
+                # Windows chmod only changes the read-only attribute and
+                # stat can synthesize execute bits for .exe files.
+                executable = item.name.startswith("bin/")
+                if os.name == "nt":
+                    executable = bool(files[item.name].stat().st_mode & 0o111)
+                expected = 0o755 if name == "sdk.tar.gz" and executable else 0o644
+                assert item.mode == expected, (name, item.name, oct(item.mode), oct(expected))
     for line in (one / "extra.sha256").read_text(encoding="utf-8").splitlines():
         digest, name = line.split("  ", 1)
         expected = fixture[name] if name in fixture else (one / name).read_bytes()

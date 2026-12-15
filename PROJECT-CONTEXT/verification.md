@@ -38,6 +38,11 @@ For portable releases, build the manual once after changing `VERSION`. Use that 
 
 The packager checks `compiled/playground.json` against the kit so a stale development manual cannot break offline exports. Run `python3 tests/sdk_package_list.py` for the packaging checks. `tests/installers.py` exercises the scripts against a local distribution. Test installed commands from a fresh directory and include paths containing spaces. Check live download links separately after publication.
 
+Windows can report execute bits for `.exe` files even though `chmod` only
+controls the read-only attribute. In `tests/release_archives.py` compare
+the SDK tar mode to the source mode on Windows. ZIP execute bits depend
+on the name and the Lantern archive always uses regular data files.
+
 ## Language and offline upgrade checks
 
 Run the `Verify native RustV SDKs` workflow on `main` with `targets=all`
