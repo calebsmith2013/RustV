@@ -19,9 +19,9 @@ impl Parameter {
         {
             if self.bounds.iter().any(|bound| bound == needed
                 || bound == "number" && needed == "add"
-                || matches!(bound.as_str(), "ord" | "number") && matches!(needed, "eq" | "compare")
+                || matches!(bound.as_str(), "ord" | "number") && matches!(needed, "eq" | "<=")
             ) { return None; }
-            let required = if needed == "compare" { "ord" } else { needed };
+            let required = if needed == "<=" { "ord" } else { needed };
             if self.name == "Self" {
                 return Some(format!("default method requires `Self: {required}`, which the trait does not guarantee"));
             }
@@ -52,6 +52,11 @@ fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> Rul
             "interpolation requires text, a number or bool"
         }
         "number" | "add" | "show" | "send" => return Rule::Accept,
+        "<=" if composite => return Rule::Elements,
+        "<=" if declared || matches!(name, "map" | "fn" | "iter.Iter") => {
+            "ordered comparison requires a type with an ordering"
+        }
+        "<=" => return Rule::Accept,
         "ord" if composite => return Rule::Elements,
         "ord"
             if matches!(
@@ -93,6 +98,10 @@ pub(super) struct Rules {
 }
 
 impl Rules {
+    pub fn declared(&self, name: &str) -> bool {
+        self.declarations.contains_key(name)
+    }
+
     pub fn declare(&mut self, name: &str, modifier: &str) {
         let facts = self.declarations.entry(name.into()).or_default();
         match modifier {

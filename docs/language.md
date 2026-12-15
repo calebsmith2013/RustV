@@ -76,6 +76,15 @@ To check whether an `option<T>` holds a value, use `is_some(item)` or
 and `is_none(item)` check for absence. These tests work with any `T`.
 Two empty literals compare equal, so `none() == none()` needs no type
 annotation. Comparing two option variables requires equality on `T`.
+The same rule applies inside lists, tuples, results, boxes and map values.
+For example, comparing two `list<option<Row>>` values requires `eq struct Row`
+or a copyable `Row`. If a nested type lacks equality, `check --fast`
+points to the comparison and names that type.
+
+Relational operators such as `<` and `>=` allow floating-point values and
+ordered sequences of them. A floating-point comparison with `NaN` is false.
+The `ord` bound used for keys and sorting requires a total ordering.
+Maps support equality when their values do, and have no ordering.
 [Try checking a seat](#check-for-an-empty-seat) with a record that has
 no `eq` declaration.
 

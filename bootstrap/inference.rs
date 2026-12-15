@@ -209,9 +209,15 @@ impl Requirement {
             Self::Add | Self::Append => Some("add"),
             Self::Number | Self::Field(Field::Signed) => Some("number"),
             Self::Equality => Some("eq"),
-            Self::Comparison => Some("compare"),
+            Self::Comparison => Some("<="),
             _ => None,
         }
+    }
+
+    fn structural(self, term: &Term) -> bool {
+        matches!(self, Self::Equality | Self::Comparison)
+            && !matches!(term.name.as_str(), "int" | "i64" | "f32" | "f64" | "bool" |
+                "bytes" | "unit" | "text" | "path")
     }
 
     fn problem(self, term: &Term) -> Option<&'static str> {
@@ -256,13 +262,19 @@ enum Need {
     Argument(usize),
 }
 
+struct EmptyOption {
+    pos: usize,
+    outer: usize,
+    slot: Id,
+}
+
 #[derive(Default)]
 pub(super) struct Graph {
     // Binding token to inference ID. Resolve only after the last constraint,
     // when later uses may have supplied missing generic arguments.
     pub(super) locals: Option<BTreeMap<usize, Id>>,
     inferred: Option<Vec<(usize, Id, Need)>>,
-    empty_options: HashMap<usize, (Id, Id)>,
+    empty_options: HashMap<Id, EmptyOption>,
     terms: Vec<Term>,
     parameters: HashMap<Id, super::obligations::Parameter>,
     scalars: [Id; 10],
@@ -350,8 +362,18 @@ impl Graph {
     pub fn empty_option(&mut self, pos: usize) -> Id {
         let slot = self.fresh();
         let value = self.term("option", vec![slot]);
-        if self.inferred.is_some() { self.empty_options.insert(pos, (slot, value)); }
+        if self.inferred.is_some() {
+            self.empty_options.insert(value, EmptyOption { pos, outer: pos, slot });
+        }
         value
+    }
+
+    // Parentheses leave a literal intact. Reading a local initialized
+    // from the same literal uses its type ID at a different token.
+    pub fn group(&mut self, pos: usize, value: Id) {
+        if let Some(literal) = self.empty_options.get_mut(&value) {
+            if literal.outer == pos + 1 { literal.outer = pos; }
+        }
     }
 
     pub fn result(&mut self, pos: usize, item: Id, success: bool) -> Id {
@@ -364,8 +386,8 @@ impl Graph {
 
     fn check_holes(&mut self, links: &[Id]) {
         let Some(mut requests) = self.inferred.take() else { return };
-        for (pos, (slot, value)) in std::mem::take(&mut self.empty_options) {
-            requests.push((pos, slot, Need::Value(value)));
+        for (value, literal) in std::mem::take(&mut self.empty_options) {
+            requests.push((literal.pos, literal.slot, Need::Value(value)));
         }
         // A literal explains more than the anonymous slot of its enclosing
         // call. Emit a single diagnostic even after a chain of aliases.
@@ -729,11 +751,13 @@ impl Graph {
     ) -> Id {
         let (at, lhs) = left;
         let (start, rhs) = right;
+        let mut tag_only = false;
         if matches!(op, "==" | "!=") {
             // Comparing against a literal none() tests only the tag.
             for (pos, ty) in [left, right] {
-                if self.empty_options.get(&pos).is_some_and(|&(_, id)| id == ty) {
-                    self.empty_options.remove(&pos);
+                if self.empty_options.get(&ty).is_some_and(|literal| literal.outer == pos) {
+                    self.empty_options.remove(&ty);
+                    tag_only = true;
                 }
             }
         }
@@ -757,7 +781,7 @@ impl Graph {
                         let check = if op == "==" || op == "!=" {
                             Requirement::Equality
                         } else { Requirement::Comparison };
-                        self.require(pos, lhs, check);
+                        if !tag_only { self.require(pos, lhs, check); }
                         return self.atom("bool");
                     }
                     "=" => return lhs,
@@ -777,7 +801,9 @@ impl Graph {
         // Keep unknown host types opaque and skip known compatible values.
         if id != UNKNOWN {
             let term = &self.terms[id as usize];
-            if term.name == "?" || self.parameters.contains_key(&id) || requirement.problem(term).is_some() {
+            if term.name == "?" || self.parameters.contains_key(&id) || requirement.problem(term).is_some()
+                || self.inferred.is_some() && requirement.structural(term)
+            {
                 self.requirements.push((pos, id, requirement));
             }
         }
@@ -1039,6 +1065,36 @@ impl Graph {
                         code: "E0277", title,
                     });
                 }
+                continue;
+            }
+            if self.inferred.is_some() && requirement.structural(term) {
+                let equality = matches!(requirement, Requirement::Equality);
+                let bound = if equality { "eq" } else { "<=" };
+                let Some((part, _, reason)) = rules.failure(&self.terms, &links, &self.parameters, actual, bound)
+                    else { continue };
+                let title = if self.parameters.contains_key(&part) {
+                    reason
+                } else {
+                    let Some(found) = self.show(&links, part, &mut 192) else { continue };
+                    let mut message = if equality {
+                        format!("equality requires a comparable type, found `{found}`")
+                    } else {
+                        format!("{reason}, found `{found}`")
+                    };
+                    if part != actual {
+                        if let Some(outer) = self.show(&links, actual, &mut 192) {
+                            message.push_str(&format!(" inside `{outer}`"));
+                        }
+                    }
+                    if equality && rules.declared(&self.terms[part as usize].name) {
+                        message.push_str("\n  = add `eq` before the declaration if all its fields support equality");
+                    }
+                    message
+                };
+                issues.push(Issue {
+                    offset: starts[pos], call: None, result_matches: false,
+                    code: if self.parameters.contains_key(&part) { "E0277" } else { "E0369" }, title,
+                });
                 continue;
             }
             let mut problem = requirement.problem(term);

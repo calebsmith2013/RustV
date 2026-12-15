@@ -6,11 +6,11 @@ fn parameter_problem(text name, list<text> declared, text needed) -> text {
     for bound in declared {
         if bound == needed { return ""; }
         if bound == "number" && needed == "add" { return ""; }
-        if (bound == "ord" || bound == "number") && (needed == "eq" || needed == "compare") {
+        if (bound == "ord" || bound == "number") && (needed == "eq" || needed == "<=") {
             return "";
         }
     }
-    let required = if needed == "compare" { "ord" } else { needed };
+    let required = if needed == "<=" { "ord" } else { needed };
     if name == "Self" {
         return "default method requires `Self: " + required + "`, which the trait does not guarantee";
     }

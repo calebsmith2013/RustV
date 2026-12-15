@@ -64,6 +64,8 @@
 
 ### Fixed
 
+- `check --fast` reports invalid comparisons inside containers and identifies the element that lacks equality or ordering. A comparison against literal `none()` still works for every payload type.
+
 - `sorted_by` and `sorted_with` check the item, callback, optional limit and return types before native compilation. Both accept explicit type arguments. The checker also understands aliased Lantern imports and the default text payload of task channels.
 
 - RustV reports [recursive data](docs/language.md#recursive-data) that would occupy infinite space, including cycles through aliases and generic wrappers. It points to the declaration and prints the cycle. Type parameters used only to refer back to the same type also get a source diagnostic.

@@ -2136,7 +2136,12 @@ impl Parser {
                     Ok(value)
                 }, |parts| { tuple = true; tuple_code(parts) })?;
                 let graph = &mut self.declarations.typing.graph;
-                let id = if tuple { graph.term("tuple", items) } else { items[0] };
+                let id = if tuple {
+                    graph.term("tuple", items)
+                } else {
+                    graph.group(first, items[0]);
+                    items[0]
+                };
                 graph.remember(first, self.words.pos, id);
                 code
             }
