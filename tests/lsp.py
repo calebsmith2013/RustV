@@ -373,10 +373,18 @@ fn main() {
     let mut n = 1 + 3 * 4;
     print("🌱"); n = "bad";
     if n < 9 && 23 { print("never"); }
+    let mut pairs = [("a", 2)];
+    print("📦"); pairs[false].1 += "x";
+    let missing = pairs[0].2;
 }"""
         edit(26, sample)
         errors = diagnostics(26)
-        assert len(errors) == 4, errors
+        assert len(errors) == 7, errors
+        for fragment, message in [('false]', "expected `int`, found `bool`"),
+                                  ('"x"', "expected `int`, found `text`"),
+                                  ('2;', "no field `.2` on `(text, int)`")]:
+            assert any(error["range"]["start"] == position(sample, fragment)
+                       and message in error["message"] for error in errors), errors
         assert any(error["range"]["start"] == position(sample, "23")
                    and "expected `bool`, found `int`" in error["message"] for error in errors), errors
         for word, kind in [('"oops"', "text"), ("true", "bool"), ('"bad"', "text")]:

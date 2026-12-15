@@ -91,6 +91,8 @@ The playground defers alias uses until all files have been read. Resolve nested 
 
 `compiler/expressions.rv` returns the operand reduction order with each binary expression. Reuse that order for type constraints so the two passes agree about precedence and associativity. The seed collects the same constraints during its own precedence walk. In `bootstrap/inference.rs`, assignments to locals check the declared or inferred binding. Delay operator requirements on unresolved arguments until after solving the file.
 
+Known receivers expose an item, tuple field or `?` payload directly. When the receiver still has an inference variable, `bootstrap/inference.rs` emits a projection in source order. `projected_type` in `compiler/inference.rv` reads earlier bindings before unifying the selected value. The seed uses `Projection::select`. Both paths check index and slice bounds for type `int`. Tuple positions are checked at compile time. Runtime container bounds and byte narrowing are unchanged. Compare `tests/index_writes.py` and `tests/tuples.py` after editing either path.
+
 Format field requirements come from the same classification used to emit each conversion. Check them against resolved type variables after solving the file. Preserve the source offset of the field expression for `E0277`. Unknown host types still reach backend checking.
 
 Run `python3 tests/inference.py` to compare module, synchronous and CLI diagnostics with an empty executable search path. `python3 tests/diagnostics.py` and `python3 tests/lsp.py` cover the excerpt formatter, cross-file argument locations, multiple errors and UTF-16 columns.

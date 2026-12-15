@@ -13,26 +13,53 @@ pub(super) struct Term {
     pub args: Vec<Id>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Projection {
+    Direct,
+    Item(Id),
+    Tuple(usize),
+    Payload,
+}
+
+impl Projection {
+    fn select(self, source: &Term) -> Id {
+        match (self, source.name.as_str(), source.args.as_slice()) {
+            (Self::Item(byte), "bytes", _) => byte,
+            (Self::Item(_), "list", &[first]) => first,
+            (Self::Tuple(index), "tuple", args) => args.get(index).copied().unwrap_or(UNKNOWN),
+            (Self::Payload, "option" | "result", &[first, ..]) => first,
+            _ => UNKNOWN,
+        }
+    }
+}
+
+pub(super) struct Edge {
+    pub expected: Id,
+    pub actual: Id,
+    pub access: Projection,
+}
+
 pub(super) struct Solution {
     pub links: Vec<Id>,
     pub conflicts: Vec<(usize, Id, Id)>,
+}
+
+fn root(links: &[Id], mut id: Id) -> Id {
+    for _ in 0..128 {
+        let next = links[id as usize];
+        if next == id {
+            return id;
+        }
+        id = next;
+    }
+    UNKNOWN
 }
 
 #[cfg(rv_scanner)]
 use super::scanner::solve_types;
 
 #[cfg(not(rv_scanner))]
-fn solve_types(terms: &[Term], edges: &[(Id, Id)]) -> Solution {
-    fn root(links: &[Id], mut id: Id) -> Id {
-        for _ in 0..128 {
-            let next = links[id as usize];
-            if next == id {
-                return id;
-            }
-            id = next;
-        }
-        UNKNOWN
-    }
+fn solve_types(terms: &[Term], edges: &[Edge]) -> Solution {
     fn can_bind(terms: &[Term], links: &[Id], variable: Id, other: Id) -> bool {
         let mut pending = vec![other];
         for _ in 0..1024 {
@@ -51,9 +78,13 @@ fn solve_types(terms: &[Term], edges: &[(Id, Id)]) -> Solution {
     let mut links: Vec<_> = (0..terms.len() as Id).collect();
     let mut conflicts = vec![];
     let mut queue = Vec::new();
-    for (i, &edge) in edges.iter().enumerate() {
+    for (i, edge) in edges.iter().enumerate() {
         queue.clear();
-        queue.push(edge);
+        let actual = match edge.access {
+            Projection::Direct => edge.actual,
+            access => access.select(&terms[root(&links, edge.actual) as usize]),
+        };
+        queue.push((edge.expected, actual));
         for _ in 0..1024 {
             let Some((a, b)) = queue.pop() else { break };
             let (a, b) = (root(&links, a), root(&links, b));
@@ -98,10 +129,15 @@ enum Requirement {
     Number,
     Signed,
     Integer,
+    Index,
+    Slice,
+    Tuple(usize),
+    Payload,
 }
 
 impl Requirement {
-    fn problem(self, name: &str) -> Option<&'static str> {
+    fn problem(self, term: &Term) -> Option<&'static str> {
+        let name = term.name.as_str();
         let integer = matches!(name, "int" | "i64");
         let number = integer || matches!(name, "f32" | "f64");
         match self {
@@ -114,6 +150,16 @@ impl Requirement {
             Self::Signed if !matches!(name, "i64" | "f32" | "f64") =>
                 Some("negation requires i64, f32 or f64"),
             Self::Integer if !integer => Some("bit operations require int or i64"),
+            Self::Index if !matches!(name, "list" | "bytes") => {
+                Some("an index needs a list or bytes")
+            }
+            Self::Slice if !matches!(name, "list" | "bytes" | "text") => {
+                Some("a slice needs a list, bytes or text")
+            }
+            Self::Tuple(index) if name != "tuple" || index >= term.args.len() => Some("no field"),
+            Self::Payload if !matches!(name, "option" | "result") => {
+                Some("`?` expects an option or result")
+            }
             _ => None,
         }
     }
@@ -124,7 +170,7 @@ pub(super) struct Graph {
     terms: Vec<Term>,
     atoms: HashMap<&'static str, Id>,
     // Edges preserve source order, independently of reordered named arguments.
-    edges: Vec<(Id, Id)>,
+    edges: Vec<Edge>,
     positions: Vec<usize>,
     calls: HashMap<usize, (usize, usize, usize)>,
     values: HashMap<usize, (usize, Id)>,
@@ -177,7 +223,11 @@ impl Graph {
         if expected == actual || expected == UNKNOWN || actual == UNKNOWN {
             return;
         }
-        self.edges.push((expected, actual));
+        self.edges.push(Edge {
+            expected,
+            actual,
+            access: Projection::Direct,
+        });
         self.positions.push(pos);
     }
 
@@ -198,6 +248,55 @@ impl Graph {
 
     pub fn field(&mut self, pos: usize, id: Id, format: Field) {
         self.require(pos, id, Requirement::Field(format));
+    }
+
+    fn project(&mut self, pos: usize, id: Id, access: Projection) -> Id {
+        if id == UNKNOWN {
+            return UNKNOWN;
+        }
+        let source = &self.terms[id as usize];
+        if source.name != "?" {
+            return access.select(source);
+        }
+        // The receiver can be the inferred item of an earlier subscript.
+        // Preserve source order so the next constraint sees its actual type.
+        let target = self.fresh();
+        self.edges.push(Edge {
+            expected: target,
+            actual: id,
+            access,
+        });
+        self.positions.push(pos);
+        target
+    }
+
+    pub fn subscript(&mut self, pos: usize, id: Id, slice: bool) -> Id {
+        if id == UNKNOWN {
+            return UNKNOWN;
+        }
+        if slice {
+            self.require(pos, id, Requirement::Slice);
+            return id;
+        }
+        self.require(pos, id, Requirement::Index);
+        let byte = self.atom("int");
+        self.project(pos, id, Projection::Item(byte))
+    }
+
+    pub fn tuple_field(&mut self, pos: usize, id: Id, field: &str) -> Id {
+        if id == UNKNOWN {
+            return UNKNOWN;
+        }
+        let Ok(index) = field.parse() else {
+            return UNKNOWN;
+        };
+        self.require(pos, id, Requirement::Tuple(index));
+        self.project(pos, id, Projection::Tuple(index))
+    }
+
+    pub fn payload(&mut self, pos: usize, id: Id) -> Id {
+        self.require(pos, id, Requirement::Payload);
+        self.project(pos, id, Projection::Payload)
     }
 
     pub fn prefix(&mut self, pos: usize, op: &str, id: Id) -> Id {
@@ -261,8 +360,8 @@ impl Graph {
         // An inferred return type may still be waiting on a call argument.
         // Keep unknown host types opaque and skip known compatible values.
         if id != UNKNOWN {
-            let name = &self.terms[id as usize].name;
-            if name == "?" || requirement.problem(name).is_some() {
+            let term = &self.terms[id as usize];
+            if term.name == "?" || requirement.problem(term).is_some() {
                 self.requirements.push((pos, id, requirement));
             }
         }
@@ -375,15 +474,29 @@ impl Graph {
             })
             .collect();
         for &(pos, id, requirement) in &self.requirements {
-            if issues.len() >= 64 { break; }
-            let Some(found) = self.show(&links, id, &mut 192) else { continue; };
-            if found == "_" { continue; }
-            if let Some(problem) = requirement.problem(&found) {
+            if issues.len() >= 64 {
+                break;
+            }
+            let actual = root(&links, id);
+            if actual == UNKNOWN || self.terms[actual as usize].name == "?" {
+                continue;
+            }
+            if let Some(problem) = requirement.problem(&self.terms[actual as usize]) {
+                let Some(found) = self.show(&links, actual, &mut 192) else {
+                    continue;
+                };
                 issues.push(Issue {
                     offset: starts[pos],
                     call: None,
-                    code: "E0277",
-                    title: format!("{problem}, found `{found}`"),
+                    code: match requirement {
+                        Requirement::Tuple(_) => "E0609",
+                        Requirement::Index | Requirement::Slice => "E0608",
+                        _ => "E0277",
+                    },
+                    title: match requirement {
+                        Requirement::Tuple(index) => format!("{problem} `.{index}` on `{found}`"),
+                        _ => format!("{problem}, found `{found}`"),
+                    },
                 });
             }
         }

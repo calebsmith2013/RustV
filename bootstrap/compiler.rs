@@ -1508,16 +1508,23 @@ mod scanner {
     // one synchronous RustV module in the scope containing these adapters.
     include!(env!("RUSTV_SCANNER_RS"));
 
-    pub(super) fn solve_types(terms: &[super::inference::Term], edges: &[(u64, u64)])
+    pub(super) fn solve_types(terms: &[super::inference::Term], edges: &[super::inference::Edge])
         -> super::inference::Solution
     {
         let terms = RvList::new(terms.iter().map(|ty| rv_TypeTerm {
             p_name: ty.name.clone(),
             p_args: RvList::new(ty.args.clone()),
         }).collect());
-        let edges = RvList::new(edges.iter().map(|&(expected, actual)| rv_TypePair {
-            p_expected: expected,
-            p_actual: actual,
+        use super::inference::Projection;
+        let edges = RvList::new(edges.iter().map(|edge| rv_TypeEdge {
+            p_expected: edge.expected,
+            p_actual: edge.actual,
+            p_access: match edge.access {
+                Projection::Direct => rv_Projection::v_Direct,
+                Projection::Item(id) => rv_Projection::v_Item(id),
+                Projection::Tuple(index) => rv_Projection::v_Tuple(index as u64),
+                Projection::Payload => rv_Projection::v_Payload,
+            },
         }).collect());
         let result = rv_infer_types(terms, edges);
         super::inference::Solution {

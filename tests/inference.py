@@ -90,6 +90,41 @@ fn main() {
 }''', [("4 + 3", "bool", "int"), ("false;", "int", "bool"), ('"three"', "int", "text"),
        ("7 {", "bool", "int"), ("1 + 2", "text", "bool"), ("3; }", "text", "int"),
        ("2i64;", "int", "i64"), ("19", "bool", "int"), ('"x"', "int", "text")])
+    reads = check(work, """fn passthrough<T>(T x) -> T { x }
+fn bad() -> result<int> {
+    let mut rows = [[("pear", 9), ("berry", 2)]];
+    let word: int = rows[0][1].0;
+    let flag: bool = passthrough(rows)[0][0].1;
+    rows[0][false].0 = 12;
+    rows[0][0].1 += "bad";
+    let flat = [6, 7, 8];
+    let a: text = flat[1..3];
+    let b = flat["a"..=true];
+    let c: bool = hex"fe"[0];
+    let d: text = passthrough(ok(32))?;
+    let pair = (45, "book");
+    let e: bool = pair.0;
+    let f = pair.2;
+    let g = "word"[0];
+    let h = 18[..];
+    let i = 4?;
+    return ok(true);
+}
+fn main() {}
+""", [
+        ("rows[0][1].0", "int", "text"), ("passthrough(rows)", "bool", "int"),
+        ("false]", "int", "bool"), ("12;", "text", "int"), ('"bad"', "int", "text"),
+        ("flat[1..3]", "text", "list<int>"), ('"a"..', "int", "text"), ("true]", "int", "bool"),
+        ('hex"fe"', "bool", "int"), ("passthrough(ok(32))", "text", "int"),
+        ("pair.0", "bool", "int"), ("ok(true);", "int", "bool"),
+    ])
+    for fragment, code, message in [
+        ("15:18", "E0609", "no field `.2` on `(int, text)`"),
+        ("16:19", "E0608", "an index needs a list or bytes"),
+        ("17:15", "E0608", "a slice needs a list, bytes or text"),
+        ("18:14", "E0277", "`?` expects an option or result"),
+    ]:
+        assert f"input.rv:{fragment}: error[{code}]: {message}" in reads, reads
     fields = '''fn identity<T>(T value) -> T { value }
 fn unused() {
     let enabled = false;
@@ -152,7 +187,13 @@ fn main() -> result<unit> {
     let mut filled = 2 * 3 + 4 == 10 && size == 7i64;
     filled = !filled || (~1 & 6) == 6;
     if !filled { return err("precedence"); }
-    let name: text = identity("pine");
+    let mut groups = [[("pine", 5)]];
+    groups[0][0].1 += 3;
+    let row: (text, int) = identity(groups)[0][0];
+    let digits: bytes = hex"00aaff"[1..=2];
+    let sample: int = digits[0];
+    let name: text = identity(ok(row.0))?;
+    if row.1 != 8 || sample != 170 || name[..2] != "pi" { return err("projection"); }
     let count: int = identity(5);
     let empty: list<bool> = [];
     let yes: bool = choose(empty, true);
@@ -164,4 +205,4 @@ fn main() -> result<unit> {
     ok(())
 }''', encoding="utf-8")
     program(work, valid, "pine 4\n")
-print("RustV checked returns, calls, generics, guards and nested types before host compilation")
+print("RustV checked returns, calls, nested types, indexing, tuple fields and propagation before host compilation")

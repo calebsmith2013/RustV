@@ -3,6 +3,8 @@
 // A fresh term named "?" represents a type parameter at a single call.
 struct TypeTerm(text name, list<int> args);
 struct TypePair(int expected, int actual);
+enum Projection { Direct, Item(int), Tuple(int), Payload }
+struct TypeEdge(int expected, int actual, Projection access);
 struct TypeConflict(int edge, int expected, int actual);
 struct InferredTypes(list<int> links, list<TypeConflict> conflicts);
 
@@ -30,12 +32,37 @@ fn can_bind_type(list<TypeTerm> terms, list<int> links, int variable, int term) 
     true
 }
 
-fn infer_types(list<TypeTerm> terms, list<TypePair> edges) -> InferredTypes {
+// A generic call or a list element can be a receiver. Resolve its type
+// using earlier constraints before selecting the next part of the value.
+fn projected_type(TypeTerm source, Projection access) -> int {
+    match access {
+        Projection::Item(byte_type) {
+            if source.name == "bytes" { return byte_type; }
+            if source.name == "list" && list_len(source.args) == 1 { return source.args[0]; }
+        }
+        Projection::Tuple(index) {
+            if source.name == "tuple" && index < list_len(source.args) { return source.args[index]; }
+        }
+        Projection::Payload {
+            if (source.name == "option" || source.name == "result") && list_len(source.args) > 0 {
+                return source.args[0];
+            }
+        }
+        Projection::Direct {}
+    }
+    0
+}
+
+fn infer_types(list<TypeTerm> terms, list<TypeEdge> edges) -> InferredTypes {
     let mut links = [for id in 0..list_len(terms) { id }];
     let mut conflicts = list<TypeConflict>();
     let mut pending = list<TypePair>();
-    for edge, pair in edges {
-        push(pending, pair);
+    for edge, check in edges {
+        let input = match check.access {
+            Projection::Direct { check.actual }
+            _ { projected_type(terms[type_root(links, check.actual)], check.access) }
+        };
+        push(pending, TypePair(check.expected, input));
         let mut left = 1024;
         while let some(test) = list_pop(pending) {
             if left == 0 { break; }

@@ -72,6 +72,13 @@ enum LoopKind {
     Value,
 }
 
+struct Place {
+    indices: String,
+    place: String,
+    element: Option<String>,
+    ty: super::inference::Id,
+}
+
 #[derive(Clone, Default)]
 struct Scope {
     bindings: HashMap<String, Binding>,
@@ -1339,11 +1346,11 @@ impl Parser {
     // Evaluate subscript expressions in source order before the RHS. The
     // generated mutable borrow starts only once all those values are ready.
     fn place(&mut self, scope: &Scope) -> Result<(String, String)> {
-        let (indices, place, _) = self.place_path(scope, false)?;
+        let Place { indices, place, .. } = self.place_path(scope, false)?;
         Ok((indices, place))
     }
 
-    fn place_path(&mut self, scope: &Scope, assignment: bool) -> Result<(String, String, Option<String>)> {
+    fn place_path(&mut self, scope: &Scope, assignment: bool) -> Result<Place> {
         let local = self.name()?;
         if self.declarations.constants.contains_key(&local) {
             return Err(format!("cannot modify constant {local}"));
@@ -1355,30 +1362,35 @@ impl Parser {
             }
             Some(Binding::Mutable) => {}
         }
+        let mut ty = scope.types.get(&local).copied().unwrap_or_default();
         let mut place = format!("p_{local}");
         let mut indices = String::new();
         while self.at(".") || self.at("[") {
             if self.take()? == "." {
                 place.push('.');
-                place.push_str(&self.projection()?);
+                let field = self.projection()?;
+                ty = self.declarations.typing.graph.tuple_field(self.words.pos - 1, ty, &field);
+                place.push_str(&field);
             } else {
+                let pos = self.words.pos - 1;
                 let index = format!("index_{}", self.words.pos);
                 if self.at_range() {
                     return Err("cannot assign to a slice".into());
                 }
-                let expr = self.expression(scope, 0)?;
+                let expr = self.index_expression(scope)?;
+                ty = self.declarations.typing.graph.subscript(pos, ty, false);
                 if self.at_range() {
                     return Err("cannot assign to a slice".into());
                 }
                 self.expect("]")?;
                 indices.push_str(&format!("let {index}: u64 = {expr}; "));
                 if assignment && !self.at(".") && !self.at("[") {
-                    return Ok((indices, place, Some(index)));
+                    return Ok(Place { indices, place, element: Some(index), ty });
                 }
                 place = format!("(*RvList::element_mut(&mut {place},{index}))");
             }
         }
-        Ok((indices, place, None))
+        Ok(Place { indices, place, element: None, ty })
     }
 
     fn at_range(&self) -> bool {
@@ -1400,10 +1412,21 @@ impl Parser {
         false
     }
 
-    fn subscript(&mut self, value: &str, scope: &Scope) -> Result<String> {
+    fn index_expression(&mut self, scope: &Scope) -> Result<String> {
+        let start = self.words.pos;
+        let value = self.expression(scope, 0)?;
+        let index = self.declarations.typing.graph.atom("int");
+        self.expect_expression(scope, start, index);
+        Ok(value)
+    }
+
+    fn subscript(&mut self, first: usize, value: &str, scope: &Scope) -> Result<String> {
+        let pos = self.words.pos;
+        let receiver = self.expression_type(scope, first);
         self.expect("[")?;
-        let start = if self.at_range() { "0u64".into() } else { self.expression(scope, 0)? };
-        let indexed = if self.at_range() {
+        let start = if self.at_range() { "0u64".into() } else { self.index_expression(scope)? };
+        let slice = self.at_range();
+        let indexed = if slice {
             let inclusive = self.take()? == "..=";
             let end = if self.at("]") {
                 if inclusive {
@@ -1411,13 +1434,16 @@ impl Parser {
                 }
                 "None".into()
             } else {
-                format!("Some({})", self.expression(scope, 0)?)
+                format!("Some({})", self.index_expression(scope)?)
             };
             format!("RvSlice::slice({value},{start},{end},{inclusive})")
         } else {
             format!("({value}).element({start})")
         };
         self.expect("]")?;
+        let graph = &mut self.declarations.typing.graph;
+        let result = graph.subscript(pos, receiver, slice);
+        graph.remember(first, self.words.pos, result);
         Ok(indexed)
     }
 
@@ -1871,13 +1897,18 @@ impl Parser {
                 }
                 let start = self.words.pos - 1;
                 let mut place = format!("p_{token}");
+                let mut ty = scope.types.get(&token).copied().unwrap_or_default();
                 while self.at(".") && !self.has_type_arguments() && self.words.as_slice().get(2).is_none_or(|next| next != "(") {
                     self.discard()?;
                     place.push('.');
-                    place.push_str(&self.projection()?);
+                    let field = self.projection()?;
+                    ty = self.declarations.typing.graph.tuple_field(self.words.pos - 1, ty, &field);
+                    place.push_str(&field);
                 }
-                let scalar = self.words.pos == start + 1 && scope.types.get(&token)
-                    .is_some_and(|&id| self.declarations.typing.graph.is_copy_scalar(id));
+                if self.words.pos > start + 1 {
+                    self.declarations.typing.graph.remember(start, self.words.pos, ty);
+                }
+                let scalar = self.declarations.typing.graph.is_copy_scalar(ty);
                 if scalar || (self.at(".") && !self.external.is_empty() && !self.declarations.methods.enabled()) || self.simple_index()
                     || scope.comparison_operand(&self.words.all[..start], self.words.as_slice())
                 {
@@ -1916,19 +1947,27 @@ impl Parser {
     fn finish_expression(&mut self, scope: &Scope, first: usize, minimum: u8, mut lhs: String) -> Result<String> {
         loop {
             if self.at(".") {
+                let receiver = self.expression_type(scope, first);
                 self.discard()?;
                 let field = self.projection()?;
                 if let Some(name) = field.strip_prefix("p_").filter(|_| self.at("(") || self.has_type_arguments()) {
                     lhs = self.method_call(scope, first, lhs, name)?;
                 } else {
+                    let graph = &mut self.declarations.typing.graph;
+                    let ty = graph.tuple_field(self.words.pos - 1, receiver, &field);
+                    graph.remember(first, self.words.pos, ty);
                     lhs = format!("({lhs}).{field}");
                 }
             } else if self.at("(") {
                 lhs = self.invoke_value(&lhs, scope)?;
             } else if self.at("[") {
-                lhs = self.subscript(&lhs, scope)?;
+                lhs = self.subscript(first, &lhs, scope)?;
             } else if self.at("?") {
+                let receiver = self.expression_type(scope, first);
                 self.discard()?;
+                let graph = &mut self.declarations.typing.graph;
+                let ty = graph.payload(self.words.pos - 1, receiver);
+                graph.remember(first, self.words.pos, ty);
                 lhs = self.propagate(scope, lhs);
             } else {
                 break;
@@ -2417,16 +2456,14 @@ impl Parser {
             }
             v_Assignment => {
                 let first = self.words.pos;
-                let (indices, place, element) = self.place_path(scope, true)?;
+                let Place { indices, place, element, ty } = self.place_path(scope, true)?;
                 let position = self.words.pos;
                 let op = self.take()?;
                 let start = self.words.pos;
                 let value = self.expression(scope, 0)?;
-                if position == first + 1 {
-                    if let Some(&left) = scope.types.get(&self.words.all[first]) {
-                        let right = self.expression_type(scope, start);
-                        self.declarations.typing.graph.binary((first, left), &op, position, (start, right));
-                    }
+                if ty != 0 {
+                    let right = self.expression_type(scope, start);
+                    self.declarations.typing.graph.binary((first, ty), &op, position, (start, right));
                 }
                 if let Some(index) = element {
                     let update = if op == "+=" {
