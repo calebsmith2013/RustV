@@ -9,7 +9,7 @@ COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests
 COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs bootstrap/methods.rs bootstrap/implementations.rs bootstrap/function_values.rs bootstrap/constraints.rs
 COMPILER_SOURCES += bootstrap/type_aliases.rs
 COMPILER_SOURCES += bootstrap/syntax_seed.rs
-COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs)
+COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs) bootstrap/lsp/reference.css bootstrap/lsp/reference.js
 COMPILER_SOURCES += core/lantern_clock.rv core/lantern_rhythm.rv
 COMPILER_SOURCES += core/lantern_scene.rv core/lantern_motion.rv core/lantern_animation.rv
 COMPILER_SOURCES += core/lantern_burst.rv core/lantern_sparks.rv
@@ -367,6 +367,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/test_coverage.py
 	python3 tests/benchmark.py
 	python3 tests/inspection.py
+	python3 tests/project_docs.py
 	python3 tests/lantern_tests.py
 	build/rustv1 test tests/lantern_menu.rv
 	python3 tests/sdk_commands.py

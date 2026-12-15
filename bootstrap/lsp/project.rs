@@ -27,6 +27,10 @@ impl Project {
         } else {
             (args.iter().map(PathBuf::from).collect(), args.len())
         };
+        Self::from_files(files, count)
+    }
+
+    pub fn from_files(files: Vec<PathBuf>, count: usize) -> Result<Self> {
         if files.is_empty() {
             return Err("expected a RustV source or project".into());
         }

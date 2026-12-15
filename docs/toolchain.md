@@ -93,6 +93,25 @@ Run `rustv fmt` to update the package's source files, sibling `*_test.rv` or `*.
 
 Use `rustv fmt --check` in CI to list files that need formatting and exit with a failure status without writing. Use `rustv fmt --stdout main.rv` to preview the result for one file. The formatter preserves comments, literal spellings and the file's LF or CRLF convention. It scans the result again before writing to check that the program's tokens are unchanged. Run `rustv check` separately to check syntax and types.
 
+### Generate a project API reference
+
+Run `rustv doc` inside a project to write `.rustv/doc/index.html`. Open the file directly or share it as a single page. Search with `/`, press Enter to follow the first match and clear the filter with Escape. Headings and links work offline with scripting disabled.
+
+```sh
+rustv doc
+rustv doc --private -o internal.html
+rustv doc --json -o api.json
+rustv doc --check --json -o api.json
+```
+
+Place `//` or `///` comments directly above a module, declaration, method or variant. Wrap a name such as `` `orders.Order` `` in backticks to link to that declaration. HTML in comments appears as text. The page groups signatures by module and shows source locations, record fields, enum payloads and trait implementations.
+
+By default the reference includes shared top-level declarations and `pub` items from local modules. The application's `main` function, separate test files and dependency declarations are omitted. Use `--private` to include internal module declarations. Inspect the output before sharing it, especially comments, constant values and default arguments.
+
+A directory or `RustV.toml` selects a project. Use `--locked` to check its dependency lock. You can also pass source files explicitly. Use `--stdout` to print HTML. `--json` prints a `rustv-doc-v1` object with the project name, module descriptions and a list of declarations. Supply `-o FILE` to save either format. `--check` compares the saved file with the current sources without changing anything. It fails for a missing or outdated file. Repeated writes accept a previous RustV reference in the same format.
+
+Use `rustv docs` to search the installed SDK manual.
+
 ### Inspect and fix code
 
 ```sh

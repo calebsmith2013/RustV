@@ -13,14 +13,20 @@ use std::path::PathBuf;
 
 mod catalog;
 mod check;
+mod documentation;
 mod features;
 mod fixes;
 mod index;
 mod lint;
 mod project;
 mod protocol;
+mod reference;
 mod rename;
 mod search;
+
+pub(super) fn document(args: &[OsString]) -> Result<()> {
+    documentation::run(args)
+}
 
 pub(super) fn inspect(args: &[OsString], fix: bool) -> Result<()> {
     lint::run(args, fix)

@@ -130,12 +130,28 @@ impl Document {
         None
     }
     fn text_span(&self, first: usize, last: usize) -> String {
-        self.text
-            .get(self.offset(first)..self.offset(last))
-            .unwrap_or("")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
+        // Keep the source spelling inside strings (including default
+        // arguments). Whitespace and comments between tokens are trivia.
+        let mut result = String::new();
+        for i in first..last.min(self.names.len()) {
+            let start = self.offset(i);
+            let end = self.offset(i + 1);
+            let Some(raw) = self.text.get(start..end) else {
+                continue;
+            };
+            if let Some(gap) = raw.strip_prefix(self.word(i)) {
+                result.push_str(self.word(i));
+                if !gap.is_empty() && i + 1 < last {
+                    result.push(' ');
+                }
+            } else {
+                result.push_str(raw.trim_end());
+                if raw.ends_with(char::is_whitespace) && i + 1 < last {
+                    result.push(' ');
+                }
+            }
+        }
+        result
     }
     fn comment(&self, index: usize) -> String {
         let prefix = &self.text[..self.offset(index)];
@@ -143,8 +159,8 @@ impl Document {
         let _ = lines.next();
         let mut notes: Vec<_> = lines
             .map_while(|s| s.trim_start().strip_prefix("//"))
-            .take(12)
             .map(|s| s.trim_start_matches('/').trim())
+            .take_while(|s| !s.starts_with("SPDX-License-Identifier:"))
             .collect();
         notes.reverse();
         notes.join("\n")

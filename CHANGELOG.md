@@ -4,6 +4,7 @@
 
 ### Added
 
+- [`rustv doc`](docs/toolchain.md#generate-a-project-api-reference) generates a searchable, self-contained HTML reference or JSON from checked project signatures and comments. Use `--private` for module helpers and `--check` to detect a stale file.
 - [Search and rename symbols](docs/toolchain.md#editor-support) across project files, tests and unsaved edits in the language server and RustV Language Tools 0.5.0. Rename checks the proposed sources together and follows trait implementations and named arguments.
 - [Editor completions](docs/toolchain.md#editor-support) suggest unused named arguments, methods, record fields and enum variants. Choose a standard call to add its missing import. Go to Definition and Find References follow nested fields and record labels.
 - [`rustv lint` and `rustv fix`](docs/toolchain.md#inspect-and-fix-code) find unused code and suspicious control flow. Preview automatic edits or require a clean check in CI. RustV verifies proposed changes together before applying them.

@@ -143,6 +143,12 @@ files. The VSIX allowlist lives in `tools/package_extension.py`.
 
 The CLI uses the same source index as the editor. `bootstrap/lsp/project.rs` tracks selected sources separately from dependencies. `lint.rs` adds warnings after checking the frontend. `fixes.rs` applies only exact hints about standard modules and operations, or local edits with no ambiguous source spans. Verify the combined buffers with `check::compiler` before writing. Keep the SDK-only restriction on snapshot checks. The formatter's staged replacement checks for concurrent edits. `tests/inspection.py` covers preview, check-only mode, failed verification, CRLF and local dependencies.
 
+## Project API documentation
+
+`rustv doc` uses `lsp/documentation.rs` and `lsp/reference.rs` to generate HTML or JSON from the same project selection and public signatures as the language server. Keep `rustv docs` for the SDK manual. Use relative source paths and deterministic ordering. Render text from user files as escaped data. Only links to collected declarations belong in the page. `--check` and stdout modes leave the project untouched.
+
+Run `python3 tests/project_docs.py` across all three stages. With Playwright installed, run `node tests/project_docs.cjs build/rustv1` for offline navigation, search, narrow screens and script-free reading in Chromium and Firefox.
+
 ## Native language server
 
 The native driver starts the stdio server with `rustv lsp`. See [editor support](../docs/toolchain.md#editor-support) for configuration.
