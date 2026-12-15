@@ -18,6 +18,7 @@ const io = path.join(__dirname, "console_io.rv");
 const fixture = path.join(__dirname, "portable_language.rv");
 const marker = "</script><script>window.injected=true</script>";
 const args = ["two words", "", "雪", marker];
+const limitArg = "a".repeat(8192), limitInput = "雪".repeat(8192);
 const binary = new WebAssembly.Module(fs.readFileSync(path.join(__dirname, "../build/rustv-frontend.wasm")));
 const source = file => fs.readFileSync(file, "utf8");
 const driver = (...args) => cp.execFileSync(compiler, args, {cwd: work, encoding: "utf8", timeout: 180000});
@@ -47,6 +48,8 @@ function runCases(file, cases) {
     if (web) {
         assert.match(web({args: new Array(257).fill("x")}).error, /256 arguments/);
         assert.match(web({args: [], stdin: "雪".repeat(11000)}).error, /32 KiB/);
+        // One empty argument adds exactly one separator to the full input.
+        assert.match(web({args: [limitArg, ""], stdin: limitInput}).error, /32 KiB/);
         assert.match(web({args: [], record: true}).error, /no input to record/);
         // Re-run the first valid input after a failed launch. Its streams and
         // exit code must be independent of the previous calls.
@@ -138,10 +141,18 @@ async function checkBrowser(engine) {
         await page.fill("#stdin", "");
         await page.click("#run-program");
         await exited(0);
-        assert.equal(await page.textContent("#stdout"), "arguments |雪|" + marker + "|space inside\n");
+        const edited = ["", "雪", marker, "space inside"];
+        const heading = "arguments " + edited.join("|") + "\n";
+        assert.equal(await page.textContent("#stdout"), heading);
         await page.setViewportSize({width: 375, height: 740});
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-        await page.fill("#stdin", "雪".repeat(11000));
+        const remaining = 32 * 1024 - Buffer.byteLength(edited.join(" "));
+        const full = "雪".repeat(Math.floor(remaining / 3)) + "x".repeat(remaining % 3);
+        await page.fill("#stdin", full);
+        await page.click("#run-program");
+        await exited(0);
+        assert.equal(await page.textContent("#stdout"), heading + "01 " + full + "\n");
+        await page.fill("#stdin", full + "x");
         await page.click("#run-program");
         assert.match(await page.textContent("#status"), /32 KiB/);
         await page.fill("#stdin", "");
@@ -164,6 +175,9 @@ async function main() {
         [args, "first\r\n\nlast", "arguments " + args.join("|") + "\n01 first\n02 \n03 last\n", "read 3\n", 0],
         [["fail"], "", "", "Error: invalid receipt\n", 1],
         [["exit"], "line\n", "arguments exit\n01 line\n", "read 1\n", 7],
+        [[], "\r\n\0中\nlast\r", "arguments \n01 \n02 \0中\n03 last\r\n", "read 3\n", 0],
+        [new Array(256).fill(""), "", "arguments " + "|".repeat(255) + "\n", "read 0\n", 0],
+        [[limitArg], limitInput, "arguments " + limitArg + "\n01 " + limitInput + "\n", "read 1\n", 0],
         [[], "", "arguments \n", "read 0\n", 0]
     ]);
     runCases(fixture, [[[], "", "milk 00->04, tea 02->05\n", "", 0]]);

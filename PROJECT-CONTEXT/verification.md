@@ -24,10 +24,16 @@ For a long manual comparison during SDK development, set `RUSTV_DOCS_SDK` to a c
 
 Use `rustv` for RustV code fences and `rust` for host code. Only RustV snippets get links to lessons and API entries. The [ordered map example](../docs/embedded.md#share-an-ordered-map-with-rust) contains both languages. After `make docs`, run `python3 tests/docs_read.py` and, with Playwright installed, `node tests/docs_read_browser.cjs` to check the interactive and script-free editions in Chromium and Firefox.
 
+When checking search in `tests/docs_read_browser.cjs`, match a module prefix against the result title. A type description can omit the symbol. Check the destinations for both `seq.Partition` and `seq.partition` to catch a type and a function swapping links.
+
+Run `node tests/web_console.cjs build/lantern-local/rustv1 --compiled --browser` to compare native, playground and compiled web output. The web console counts empty arguments toward its 256-argument limit. Its 32 KiB budget includes UTF-8 argument bytes, separators between arguments and standard input. Test the exact limit and the first rejected byte. Keep CRLF, a final lone carriage return and embedded NUL coverage in standard input.
+
 When adding a [runnable example to a chapter](../docs/README.md#maintain-the-guides), include its `guide-` ID and exact output in `guide_outputs` in `tests/docs.py`. A successful site build and link check alone leave this comparison untested.
 
 In `tests/docs_api.py`, select the SDK from the example's resolved `uses`. The `calls` list only identifies the entries the topic documents. The `lantern.shade` example exercises this distinction by rendering its result with `lantern.frame`. Without a Lantern SDK, the core driver can still type-check the program.
 
 `make check` covers bootstrap, language, standard library, examples, ports and interop. Some full Linux integration tests need the packaged engines. Set `RUSTV_SDK` to an extracted full SDK or provide the Docker build prerequisites described in the README.
 
-For portable releases, the manual is built once and tested with the platform archives on all six native runners. Rebuild it after changing `VERSION`. The packager checks `compiled/playground.json` against the kit so a stale development manual cannot break offline exports. Run `python3 tests/sdk_package_list.py` for the packaging checks. `tests/installers.py` exercises the scripts against a local distribution. Test installed commands from a fresh directory and include paths containing spaces. Check live download links separately after publication.
+For portable releases, build the manual once after changing `VERSION`. Use that archive for Pages and the kits tested on all six native runners. Keep source paths sorted in `tools/docs_api.py` so filesystem order cannot change the record index in `compiled/manual.js`. When comparing independent builds, different zlib versions can produce different PNG bytes for identical pixels. Compare decoded RGBA with `tests/lantern_pixels.py`.
+
+The packager checks `compiled/playground.json` against the kit so a stale development manual cannot break offline exports. Run `python3 tests/sdk_package_list.py` for the packaging checks. `tests/installers.py` exercises the scripts against a local distribution. Test installed commands from a fresh directory and include paths containing spaces. Check live download links separately after publication.

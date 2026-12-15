@@ -4,6 +4,7 @@ RustV 0.0.4 is the current release line on public main. The [changelog](../CHANG
 
 ## 0.0.4 verification
 
+- [v0.0.4](https://github.com/ktheindifferent/RustV/tree/v0.0.4) points to `3131df7`. The [six-host build](https://github.com/ktheindifferent/RustV/actions/runs/49411740116) tested the portable SDKs and their matching Lantern components. The [Pages deployment](https://github.com/ktheindifferent/RustV/actions/runs/49442934705) used the same 1,118 files as the release manual.
 - The language work covers tuples, generic aliases, partial type inference, explicit and named arguments, collection literals, value-producing loops, local `try` blocks and interpolation. Keep the language and standard library at the center of further work. New games and tutorials are on hold.
 - [The inventory fixture](../tests/portable_language.rv) combines these features with typed JSON, ordered maps and callback patterns. [The installer tests](../tests/installers.py) run it natively and export HTML. [The component tests](../tests/lantern_component.py) compile it to WebAssembly. All targets should print `milk 00->04, tea 02->05`.
 - [The verification guide](verification.md) covers cross-stage, browser and SDK checks. Run `make bootstrap-report` to compare the six RustV compiler components. Native code generation still uses Rust.

@@ -412,10 +412,18 @@ async function navigate(browser) {
     await page.goto(root + "index.html");
     await page.keyboard.press("/");
     await page.fill("#query", "seq.");
-    assert.match(await page.locator("#results .selected .excerpt").textContent(), /seq\./);
+    // A module prefix can lead to either a type or a function. The type's
+    // description can omit the module prefix shown in its title.
+    const selected = page.locator("#results .selected");
+    assert.match(await selected.locator(".result-title").textContent(), /^seq\./);
     await page.keyboard.press("ArrowDown");
     assert.equal(await page.getAttribute("#query", "aria-activedescendant"), "result-1");
     assert.equal(await page.getAttribute("#result-1", "aria-selected"), "true");
+    await page.fill("#query", "seq.Partition");
+    assert.equal(await selected.getAttribute("href"), "#guide/api-types/seqpartition");
+    await page.fill("#query", "seq.partition");
+    assert.equal(await selected.getAttribute("href"), "#api/seq.partition");
+    assert.match(await selected.locator(".excerpt").textContent(), /^seq\.partition\(.*seq\.Partition<T>/);
     await page.fill("#query", "<x-test>");
     assert.equal(await page.getAttribute("#query", "aria-activedescendant"), null);
     assert.ok(await page.isVisible("#no-results"));

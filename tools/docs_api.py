@@ -336,7 +336,7 @@ def collect(*, records=None):
         ("rust_result", ["value"], ["result<T,E>"], "result<T>"),
         ("await_rust", ["future"], ["Future<T>"], "T"),
     ], "core")
-    for source in [*(ROOT / "core").glob("lantern*.rv"), ROOT / "core/texture_pixel.rv"]:
+    for source in [*sorted((ROOT / "core").glob("lantern*.rv")), ROOT / "core/texture_pixel.rv"]:
         add("lantern", rustv_exports(source), "core")
     for source in bindings(ROOT):
         add_rust("lantern", source.read_text(), "engine")
