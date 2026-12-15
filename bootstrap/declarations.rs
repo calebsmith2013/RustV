@@ -172,9 +172,13 @@ impl Declarations {
     // for the position, arity and capture permissions of each callback.
     // The regular parser checks types and reports malformed signatures.
     pub(super) fn discover_calls(
-        &mut self, words: &mut Vec<String>, namespace: &str, methods: bool, file: usize, starts: &[usize],
+        &mut self, storage: &mut Vec<String>, namespace: &str, methods: bool, file: usize, starts: &[usize],
     ) {
-        for symbol in super::symbols::source_symbols(words) {
+        // Each header is a bounded view into the same token list. Return
+        // ownership to the source before folding constants.
+        let symbols = super::symbols::source_symbols(storage);
+        let words = std::sync::Arc::new(std::mem::take(storage));
+        for symbol in symbols {
             let item = &words[symbol.first..symbol.end];
             let name = &item[1];
             match item[0].as_str() {
@@ -199,7 +203,7 @@ impl Declarations {
                         format!("rv_{name}")
                     };
                     self.typing.declare(&target, item, open, symbol.owner != 0, (file, starts[symbol.first]));
-                    let shape = super::signatures::signature(header);
+                    let shape = super::signatures::signature(&words, symbol.end - header.len()..symbol.end);
                     if symbol.owner > 0 && words[symbol.owner - 1] == "trait" {
                         let owner = &words[symbol.owner];
                         self.contracts.members.entry(owner.clone()).or_default().push(
@@ -228,6 +232,7 @@ impl Declarations {
                 _ => (),
             }
         }
+        *storage = std::sync::Arc::unwrap_or_clone(words);
     }
 
     pub(super) fn has_field(&self, field: &str) -> bool {

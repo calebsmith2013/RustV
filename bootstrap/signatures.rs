@@ -49,11 +49,11 @@ pub(super) fn record_names(record: &[String]) -> Vec<String> {
         .into_iter().map(|index| format!("p_{}", record[index])).collect()
 }
 
-pub(super) fn signature(header: &[String]) -> Layout {
+pub(super) fn signature(words: &std::sync::Arc<Vec<String>>, header: std::ops::Range<usize>) -> Layout {
     #[cfg(rv_scanner)]
-    let mut shape = super::scanner::signature_layout(header);
+    let mut shape = super::scanner::signature_layout(words.clone(), header);
     #[cfg(not(rv_scanner))]
-    let mut shape = layout(header);
+    let mut shape = layout(&words[header]);
     debug_assert!(shape.slots.iter().all(|slot| slot.position < shape.count));
     for parameter in &mut shape.names {
         // A parameter shadowing an item in its module was qualified

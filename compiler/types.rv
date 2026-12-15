@@ -269,12 +269,12 @@ fn parse_type_parameters(list<text> tokens, int start, text owner,
 // Only type arguments open angle brackets here. Comparisons such as
 // "low < high" must leave the closing parenthesis visible to the caller.
 // The ordinary expression parser checks syntax and resolves earlier bindings.
-fn default_end(list<text> tokens, int start) -> int {
+fn default_end(list<text> tokens, int start, int end) -> int {
     let mut pos = start;
     let mut depth = 0;
     let mut types = 0;
     let mut parameters = false;
-    while pos < list_len(tokens) {
+    while pos < end {
         let word = tokens[pos];
         if word == "|" && (pos == start || parameters) {
             parameters = !parameters;
@@ -360,7 +360,7 @@ fn parse_signature(list<text> tokens, int start, list<text> standard, list<text>
         pos = name.next;
         push(params, SignatureParameter(name.code, code, writable, callback, list_len(inputs), pos));
         if type_token(tokens, pos) == "=" {
-            pos = default_end(tokens, pos + 1);
+            pos = default_end(tokens, pos + 1, list_len(tokens));
         }
         if type_token(tokens, pos) != "," { break; }
         pos += 1;
@@ -384,7 +384,7 @@ fn parse_signature(list<text> tokens, int start, list<text> standard, list<text>
 struct CallbackSlot(int position, int arity, bool writable);
 struct SignatureLayout(int count, list<text> names, list<CallbackSlot> slots, list<int> defaults);
 
-fn signature_layout(list<text> tokens) -> SignatureLayout {
+fn signature_layout(list<text> tokens, int start, int end) -> SignatureLayout {
     let mut slots = list<CallbackSlot>();
     let mut defaults = list<int>();
     let mut names = list<text>();
@@ -394,13 +394,13 @@ fn signature_layout(list<text> tokens) -> SignatureLayout {
     let mut inside = false;
     let mut writable = false;
     let mut first = true;
-    let mut pos = 0;
-    while pos < list_len(tokens) {
+    let mut pos = start;
+    while pos < end {
         let t = tokens[pos];
         pos += 1;
         if t == "{" || t == "}" || t == ";" { break; }
         if t == "<" { nested += 1; continue; }
-        if t == ">" && pos > 1 && tokens[pos - 2] == "-" { continue; }
+        if t == ">" && pos > start + 1 && tokens[pos - 2] == "-" { continue; }
         if (t == ">" || t == ")") && nested != 0 { nested -= 1; continue; }
         if t == "(" {
             nested += 1;
@@ -409,7 +409,7 @@ fn signature_layout(list<text> tokens) -> SignatureLayout {
         if !inside && !first && t == "=" {
             push(names, tokens[pos - 2]);
             push(defaults, count - 1);
-            pos = default_end(tokens, pos);
+            pos = default_end(tokens, pos, end);
             first = true;
             continue;
         }
@@ -432,9 +432,9 @@ fn signature_layout(list<text> tokens) -> SignatureLayout {
             } else {
                 count += 1;
                 writable = t == "mut";
-                let function = t == "fn" || (writable && type_token(tokens, pos) == "fn");
+                let function = t == "fn" || (writable && pos < end && tokens[pos] == "fn");
                 if writable && function { pos += 1; }
-                if function && type_token(tokens, pos) == "(" {
+                if function && pos < end && tokens[pos] == "(" {
                     pos += 1;
                     inputs = 0;
                     inside = true;

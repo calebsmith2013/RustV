@@ -1704,8 +1704,10 @@ mod scanner {
         (parsed.p_next as usize, result)
     }
 
-    pub fn signature_layout(header: &[String]) -> super::signatures::Layout {
-        let shape = rv_signature_layout(RvList::new(header.to_vec()));
+    pub fn signature_layout(words: Arc<Vec<String>>, header: std::ops::Range<usize>)
+        -> super::signatures::Layout
+    {
+        let shape = rv_signature_layout(RvList(words), header.start as u64, header.end as u64);
         super::signatures::Layout {
             count: shape.p_count as usize,
             names: Arc::unwrap_or_clone(shape.p_names.0),
