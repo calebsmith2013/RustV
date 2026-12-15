@@ -170,7 +170,6 @@ fn wrap_primary(text left, text right, bool prefix, int next) -> ParsedPrimary {
 fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool synchronous) -> ParsedPrimary {
     let word = type_token(tokens, pos);
     if word == "" { return ParsedPrimary(Primary::Failure("unexpected end of file"), pos); }
-    let after = type_token(tokens, pos + 1);
     let next = pos + 1;
     if word == "@text" { return ParsedPrimary(Primary::Interpolation, next); }
     if word == "@}" {
@@ -181,6 +180,9 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
     }
     if word == "true" || word == "false" { return ParsedPrimary(Primary::Code(word), next); }
     if word == "if" { return ParsedPrimary(Primary::Conditional, next); }
+    let first = token_first_byte(word);
+    if digit(first) { return ParsedPrimary(Primary::Number(word), next); }
+    let after = type_token(tokens, next);
     if word == "loop" && after == "{" { return ParsedPrimary(Primary::Loop, next); }
     if word == "try" && (after == "option" || after == "result") {
         return ParsedPrimary(Primary::TryBlock(after), next + 1);
@@ -202,9 +204,7 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
         }
         return wrap_primary("(-", ")", true, next);
     }
-    let first = token_first_byte(word);
     if first == 34 { return ParsedPrimary(Primary::Code(literal_code(tokens, pos, word, after, external)), next); }
-    if digit(first) { return ParsedPrimary(Primary::Number(word), next); }
     if (word == "b" || word == "hex") && token_first_byte(after) == 34 {
         return ParsedPrimary(Primary::Bytes::{value: after, hex: word == "hex"}, next + 1);
     }

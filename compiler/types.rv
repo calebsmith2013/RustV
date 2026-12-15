@@ -41,7 +41,8 @@ fn builtin_type(text name) -> text {
 // type position, so an expression like value < limit stays a comparison.
 fn named_type(text base, list<text> tokens, int start, list<text> standard,
               list<text> external, map<text, text> aliases, bool synchronous, bool infer, int depth) -> ParsedType {
-    if type_token(tokens, start) != "<" { return ParsedType(base, start, ""); }
+    let end = list_len(tokens);
+    if start >= end || tokens[start] != "<" { return ParsedType(base, start, ""); }
     let mut pos = start + 1;
     let mut args = list<text>();
     loop {
@@ -49,24 +50,25 @@ fn named_type(text base, list<text> tokens, int start, list<text> standard,
         if arg.error != "" { return arg; }
         push(args, arg.code);
         pos = arg.next;
-        if type_token(tokens, pos) != "," { break; }
+        if pos >= end || tokens[pos] != "," { break; }
         pos += 1;
-        if type_token(tokens, pos) == ">" { break; }
+        if pos < end && tokens[pos] == ">" { break; }
     }
-    if type_token(tokens, pos) != ">" { return expected_type_token(tokens, pos, ">"); }
+    if pos >= end || tokens[pos] != ">" { return expected_type_token(tokens, pos, ">"); }
     return ParsedType(text_join([base, "<", text_join(args, ","), ">"], ""), pos + 1, "");
 }
 
 fn parse_type(list<text> tokens, int start, list<text> standard, list<text> external,
               map<text, text> aliases, bool synchronous, bool infer, int depth) -> ParsedType {
+    let end = list_len(tokens);
     if depth > 96 {
-        let next = if type_token(tokens, start) == "" { start } else { start + 1 };
+        let next = if start >= end { start } else { start + 1 };
         return ParsedType("", next, "type nesting exceeds 96 levels");
     }
     let word = type_token(tokens, start);
     if word == "fn" {
         let mut cursor = start + 1;
-        if type_token(tokens, cursor) != "(" { return expected_type_token(tokens, cursor, "("); }
+        if cursor >= end || tokens[cursor] != "(" { return expected_type_token(tokens, cursor, "("); }
         cursor += 1;
         let mut args = list<text>();
         while type_token(tokens, cursor) != ")" {
@@ -74,12 +76,12 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
             if arg.error != "" { return arg; }
             push(args, arg.code);
             cursor = arg.next;
-            if type_token(tokens, cursor) != "," { break; }
+            if cursor >= end || tokens[cursor] != "," { break; }
             cursor += 1;
         }
-        if type_token(tokens, cursor) != ")" { return expected_type_token(tokens, cursor, ")"); }
-        if type_token(tokens, cursor + 1) != "-" { return expected_type_token(tokens, cursor + 1, "-"); }
-        if type_token(tokens, cursor + 2) != ">" { return expected_type_token(tokens, cursor + 2, ">"); }
+        if cursor >= end || tokens[cursor] != ")" { return expected_type_token(tokens, cursor, ")"); }
+        if cursor + 1 >= end || tokens[cursor + 1] != "-" { return expected_type_token(tokens, cursor + 1, "-"); }
+        if cursor + 2 >= end || tokens[cursor + 2] != ">" { return expected_type_token(tokens, cursor + 2, ">"); }
         let output = parse_type(tokens, cursor + 3, standard, external, aliases, synchronous, infer, depth + 1);
         if output.error != "" { return output; }
         let result = if synchronous { output.code } else {
@@ -99,8 +101,8 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
             let field = parse_type(tokens, cursor, standard, external, aliases, synchronous, infer, depth + 1);
             if field.error != "" { return field; }
             cursor = field.next;
-            if type_token(tokens, cursor) != "," {
-                if type_token(tokens, cursor) != ")" { return expected_type_token(tokens, cursor, ")"); }
+            if cursor >= end || tokens[cursor] != "," {
+                if cursor >= end || tokens[cursor] != ")" { return expected_type_token(tokens, cursor, ")"); }
                 if list_len(fields) == 0 { return ParsedType(field.code, cursor + 1, ""); }
                 push(fields, field.code);
                 break;
@@ -111,27 +113,26 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         let tuple = if list_len(fields) == 0 { "()" } else { "(" + text_join(fields, ",") + ",)" };
         return ParsedType(tuple, cursor + 1, "");
     }
-    let first = type_name_at(tokens, start);
-    if first.error != "" { return first; }
-    let mut pos = first.next;
+    if !identifier_token(word) { return type_name_at(tokens, start); }
+    let mut pos = start + 1;
     let following = type_token(tokens, pos);
     let name = if following == "." {
-        option_unwrap_or(map_get(aliases, first.code), first.code)
-    } else { first.code };
+        option_unwrap_or(map_get(aliases, word), word)
+    } else { word };
     let map_type = name == "map" || name == "map_key_view" || name == "map_value_view";
     if following == "<" && (name == "list" || name == "set" || map_type || name == "option" || name == "result") {
         let value = parse_type(tokens, pos + 1, standard, external, aliases, synchronous, infer, depth + 1);
         if value.error != "" { return value; }
         pos = value.next;
         let mut second = "String";
-        if map_type || (name == "result" && type_token(tokens, pos) == ",") {
-            if type_token(tokens, pos) != "," { return expected_type_token(tokens, pos, ","); }
+        if map_type || (name == "result" && pos < end && tokens[pos] == ",") {
+            if pos >= end || tokens[pos] != "," { return expected_type_token(tokens, pos, ","); }
             let other = parse_type(tokens, pos + 1, standard, external, aliases, synchronous, infer, depth + 1);
             if other.error != "" { return other; }
             second = other.code;
             pos = other.next;
         }
-        if type_token(tokens, pos) != ">" { return expected_type_token(tokens, pos, ">"); }
+        if pos >= end || tokens[pos] != ">" { return expected_type_token(tokens, pos, ">"); }
         let mut code = "";
         if map_type {
             let base = if name == "map_key_view" { "RvMapKeys" } else { if name == "map_value_view" { "RvMapValues" } else { "RvMap" } };
@@ -162,7 +163,7 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
     if builtin != "" { return ParsedType(builtin, pos, ""); }
     if following == "." && list_contains(external, name) {
         let mut parts = ["", name];
-        while type_token(tokens, pos) == "." {
+        while pos < end && tokens[pos] == "." {
             let item = type_name_at(tokens, pos + 1);
             if item.error != "" { return item; }
             push(parts, item.code);
@@ -184,9 +185,10 @@ struct ParsedArguments(list<text> types, int next, text error);
 
 fn parse_type_arguments(list<text> tokens, int start, list<text> standard,
                         list<text> external, map<text, text> aliases, bool synchronous) -> ParsedArguments {
+    let end = list_len(tokens);
     let mut types = list<text>();
     let mut pos = start;
-    if type_token(tokens, start) == ">" {
+    if start < end && tokens[start] == ">" {
         return ParsedArguments(types, pos, "expected at least one type argument");
     }
     while type_token(tokens, pos) != ">" {
@@ -194,10 +196,10 @@ fn parse_type_arguments(list<text> tokens, int start, list<text> standard,
         if item.error != "" { return ParsedArguments(types, item.next, item.error); }
         push(types, item.code);
         pos = item.next;
-        if type_token(tokens, pos) != "," { break; }
+        if pos >= end || tokens[pos] != "," { break; }
         pos += 1;
     }
-    if type_token(tokens, pos) != ">" {
+    if pos >= end || tokens[pos] != ">" {
         let error = expected_type_token(tokens, pos, ">");
         return ParsedArguments(types, error.next, error.error);
     }
@@ -221,10 +223,11 @@ struct ParsedParameters(list<text> names, list<text> bounds, int next, text erro
 // preserving the position of the first invalid token in a partial header.
 fn parse_type_parameters(list<text> tokens, int start, text owner,
                          bool freestanding, bool has_json, list<text> traits) -> ParsedParameters {
+    let end = list_len(tokens);
     let mut names = list<text>();
     let mut bounds = list<text>();
     let mut pos = start;
-    if type_token(tokens, pos) == ">" {
+    if pos < end && tokens[pos] == ">" {
         return ParsedParameters(names, bounds, pos, "expected a type parameter");
     }
     let mut seen = set<text>();
@@ -244,7 +247,7 @@ fn parse_type_parameters(list<text> tokens, int start, text owner,
         }
         set_insert(seen, name);
         let mut bound = "";
-        if type_token(tokens, pos) == ":" {
+        if pos < end && tokens[pos] == ":" {
             let parsed = parse_bounds(tokens, pos + 1, name, freestanding, traits);
             if parsed.error != "" { return ParsedParameters(names, bounds, parsed.next, parsed.error); }
             bound = parsed.code;
@@ -255,10 +258,10 @@ fn parse_type_parameters(list<text> tokens, int start, text owner,
         }
         push(names, "rv_" + name);
         push(bounds, "rv_" + name + ": Clone" + bound);
-        if type_token(tokens, pos) != "," { break; }
+        if pos >= end || tokens[pos] != "," { break; }
         pos += 1;
     }
-    if type_token(tokens, pos) != ">" {
+    if pos >= end || tokens[pos] != ">" {
         let error = expected_type_token(tokens, pos, ">");
         return ParsedParameters(names, bounds, error.next, error.error);
     }
@@ -307,14 +310,14 @@ struct ParsedSignature(list<SignatureParameter> params, ParsedType output);
 
 fn parse_signature(list<text> tokens, int start, list<text> standard, list<text> external,
                    map<text, text> aliases, bool synchronous, bool exported) -> ParsedSignature {
+    let end = list_len(tokens);
     let mut params = list<SignatureParameter>();
     // The driver consumes the opening parenthesis and any method receiver.
     let mut pos = start;
     while type_token(tokens, pos) != ")" {
-        let first = type_token(tokens, pos);
-        let writable = first == "mut";
+        let writable = pos < end && tokens[pos] == "mut";
         if writable { pos += 1; }
-        let callback = type_token(tokens, pos) == "fn";
+        let callback = pos < end && tokens[pos] == "fn";
         let mut inputs = list<text>();
         if callback {
             if exported {
@@ -322,7 +325,7 @@ fn parse_signature(list<text> tokens, int start, list<text> standard, list<text>
                 return ParsedSignature(params, ParsedType("", pos + 1, msg));
             }
             pos += 1;
-            if type_token(tokens, pos) != "(" {
+            if pos >= end || tokens[pos] != "(" {
                 return ParsedSignature(params, expected_type_token(tokens, pos, "("));
             }
             pos += 1;
@@ -331,18 +334,18 @@ fn parse_signature(list<text> tokens, int start, list<text> standard, list<text>
                 if item.error != "" { return ParsedSignature(params, item); }
                 push(inputs, item.code);
                 pos = item.next;
-                if type_token(tokens, pos) != "," { break; }
+                if pos >= end || tokens[pos] != "," { break; }
                 pos += 1;
             }
-            if type_token(tokens, pos) != ")" {
+            if pos >= end || tokens[pos] != ")" {
                 return ParsedSignature(params, expected_type_token(tokens, pos, ")"));
             }
             pos += 1;
-            if type_token(tokens, pos) != "-" {
+            if pos >= end || tokens[pos] != "-" {
                 return ParsedSignature(params, expected_type_token(tokens, pos, "-"));
             }
             pos += 1;
-            if type_token(tokens, pos) != ">" {
+            if pos >= end || tokens[pos] != ">" {
                 return ParsedSignature(params, expected_type_token(tokens, pos, ">"));
             }
             pos += 1;
@@ -359,20 +362,20 @@ fn parse_signature(list<text> tokens, int start, list<text> standard, list<text>
         }
         pos = name.next;
         push(params, SignatureParameter(name.code, code, writable, callback, list_len(inputs), pos));
-        if type_token(tokens, pos) == "=" {
-            pos = default_end(tokens, pos + 1, list_len(tokens));
+        if pos < end && tokens[pos] == "=" {
+            pos = default_end(tokens, pos + 1, end);
         }
-        if type_token(tokens, pos) != "," { break; }
+        if pos >= end || tokens[pos] != "," { break; }
         pos += 1;
     }
-    if type_token(tokens, pos) != ")" {
+    if pos >= end || tokens[pos] != ")" {
         return ParsedSignature(params, expected_type_token(tokens, pos, ")"));
     }
     pos += 1;
-    if type_token(tokens, pos) != "-" {
+    if pos >= end || tokens[pos] != "-" {
         return ParsedSignature(params, ParsedType("()", pos, ""));
     }
-    if type_token(tokens, pos + 1) != ">" {
+    if pos + 1 >= end || tokens[pos + 1] != ">" {
         return ParsedSignature(params, expected_type_token(tokens, pos + 1, ">"));
     }
     return ParsedSignature(params, parse_type(tokens, pos + 2, standard, external, aliases, synchronous, false, 0));
