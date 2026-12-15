@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Iteration over either index follows the key order. Parallel edges merge.
+struct Graph<K: ord>(map<K, set<K>> links);
+struct Routes<K: ord>(K start, list<K> order, map<K, K> previous, map<K, int> distances);
+
+fn directed<K: ord>(list<(K, K)> links) -> Graph<K> {
+    let mut index = map<K, set<K>>();
+    for (source, target) in links {
+        let mut outgoing = option_unwrap_or(map_take(index, source), set<K>());
+        set_insert(outgoing, target);
+        put(index, source, outgoing);
+        if !map_contains(index, target) { put(index, target, set<K>()); }
+    }
+    Graph(index)
+}
+
+fn undirected<K: ord>(list<(K, K)> links) -> Graph<K> {
+    let mut both = list<(K, K)>();
+    for (a, b) in links {
+        push(both, (a, b));
+        push(both, (b, a));
+    }
+    directed(both)
+}
+
+// Adjacency maps can omit keys for sinks. Count destinations as nodes too.
+fn nodes<K: ord>(Graph<K> graph) -> list<K> {
+    let mut found = set_from(map_keys(graph.links));
+    for group in map_iter_values(graph.links) {
+        for target in group { set_insert(found, target); }
+    }
+    set_values(found)
+}
+
+fn edges<K: ord>(Graph<K> graph) -> list<(K, K)> {
+    let mut pairs = list<(K, K)>();
+    for source, group in graph.links {
+        for target in group { push(pairs, (source, target)); }
+    }
+    pairs
+}
+
+fn neighbors<K: ord>(Graph<K> graph, K source) -> list<K> {
+    set_values(option_unwrap_or(map_get(graph.links, source), set<K>()))
+}
+
+fn has_node<K: ord>(Graph<K> graph, K node) -> bool {
+    if map_contains(graph.links, node) { return true; }
+    for group in map_iter_values(graph.links) {
+        if set_contains(group, node) { return true; }
+    }
+    false
+}
+
+fn has_edge<K: ord>(Graph<K> graph, K source, K target) -> bool {
+    let some(group) = map_get(graph.links, source) else { return false; };
+    set_contains(group, target)
+}
+
+fn add_node<K: ord>(mut Graph<K> graph, K node) -> Graph<K> {
+    if !map_contains(graph.links, node) { put(graph.links, node, set<K>()); }
+    graph
+}
+
+fn connect<K: ord>(mut Graph<K> graph, K source, K target) -> Graph<K> {
+    let mut group = option_unwrap_or(map_take(graph.links, source), set<K>());
+    set_insert(group, target);
+    put(graph.links, source, group);
+    add_node(graph, target)
+}
+
+fn disconnect<K: ord>(mut Graph<K> graph, K source, K target) -> Graph<K> {
+    let some(items) = map_take(graph.links, source) else { return graph; };
+    let mut group = items;
+    let changed = set_remove(group, target);
+    put(graph.links, source, group);
+    if changed { return add_node(graph, target); }
+    graph
+}
+
+fn remove_node<K: ord>(Graph<K> graph, K node) -> Graph<K> {
+    let mut remaining = map<K, set<K>>();
+    for key in nodes(graph) {
+        if key == node { continue; }
+        let mut group = option_unwrap_or(map_get(graph.links, key), set<K>());
+        set_remove(group, node);
+        put(remaining, key, group);
+    }
+    Graph(remaining)
+}
+
+fn transpose<K: ord>(Graph<K> graph) -> Graph<K> {
+    let mut index = map<K, set<K>>();
+    for source, group in graph.links {
+        if !map_contains(index, source) { put(index, source, set<K>()); }
+        for target in group {
+            let mut incoming = option_unwrap_or(map_take(index, target), set<K>());
+            set_insert(incoming, source);
+            put(index, target, incoming);
+        }
+    }
+    Graph(index)
+}
+
+// The growing output vector doubles as a FIFO. Mark on insertion so that
+// the first predecessor wins when several shortest paths reach a node.
+fn routes<K: ord>(Graph<K> graph, K start) -> Routes<K> {
+    let mut order = list<K>();
+    let mut previous = map<K, K>();
+    let mut distances = map<K, int>();
+    if has_node(graph, start) {
+        push(order, start);
+        put(distances, start, 0);
+    }
+    let mut head = 0;
+    while head < list_len(order) {
+        let source = order[head];
+        head += 1;
+        let next = option_unwrap_or(map_get(distances, source), 0) + 1;
+        for target in neighbors(graph, source) {
+            if map_contains(distances, target) { continue; }
+            put(previous, target, source);
+            put(distances, target, next);
+            push(order, target);
+        }
+    }
+    Routes(start, order, previous, distances)
+}
+
+fn distance<K: ord>(Routes<K> search, K target) -> option<int> {
+    map_get(search.distances, target)
+}
+
+fn path<K: ord>(Routes<K> search, K target) -> option<list<K>> {
+    let mut steps = distance(search, target)?;
+    if steps > map_len(search.previous) { return none(); }
+    let mut at = target;
+    let mut result = [target];
+    while steps > 0 {
+        at = map_get(search.previous, at)?;
+        push(result, at);
+        steps -= 1;
+    }
+    if at != search.start { return none(); }
+    list_reverse(result);
+    some(result)
+}
+
+fn shortest_path<K: ord>(Graph<K> graph, K start, K target) -> option<list<K>> {
+    path(routes(graph, start), target)
+}
+
+fn depth_first<K: ord>(Graph<K> graph, K start) -> list<K> {
+    let mut order = list<K>();
+    if !has_node(graph, start) { return order; }
+    let mut seen = set<K>();
+    let mut stack = [start];
+    while let some(node) = list_pop(stack) {
+        if !set_insert(seen, node) { continue; }
+        push(order, node);
+        let mut outgoing = neighbors(graph, node);
+        list_reverse(outgoing);
+        list_extend(stack, outgoing);
+    }
+    order
+}
+
+// Kahn's algorithm. Select the smallest available key at each step.
+fn topological<K: ord>(Graph<K> graph) -> result<list<K>> {
+    let mut incoming = map<K, int>();
+    for node in nodes(graph) { put(incoming, node, 0); }
+    for group in map_iter_values(graph.links) {
+        for target in group {
+            let count = option_unwrap_or(map_get(incoming, target), 0);
+            put(incoming, target, count + 1);
+        }
+    }
+    let mut ready = map<K, bool>();
+    for node, count in incoming {
+        if count == 0 { put(ready, node, true); }
+    }
+    let mut order = list<K>();
+    while let some(node) = map_first_key(ready) {
+        map_take(ready, node);
+        push(order, node);
+        for target in neighbors(graph, node) {
+            let count = option_unwrap_or(map_get(incoming, target), 0);
+            if count == 1 { put(ready, target, true); }
+            put(incoming, target, count - 1);
+        }
+    }
+    if list_len(order) != map_len(incoming) { return err("graph contains a directed cycle"); }
+    ok(order)
+}
+
+// Weak components ignore direction. Include nodes without edges.
+fn components<K: ord>(Graph<K> graph) -> list<list<K>> {
+    let both = undirected(edges(graph));
+    let mut seen = set<K>();
+    let mut groups = list<list<K>>();
+    for node in nodes(graph) {
+        if !set_insert(seen, node) { continue; }
+        let mut group = [node];
+        let mut head = 0;
+        while head < list_len(group) {
+            let source = group[head];
+            head += 1;
+            for target in neighbors(both, source) {
+                if set_insert(seen, target) { push(group, target); }
+            }
+        }
+        list_sort(group);
+        push(groups, group);
+    }
+    groups
+}
+
+// Iterative Kosaraju. Use an exit marker instead of recursion and order
+// components by their smallest member for reproducible output.
+fn strong_components<K: ord>(Graph<K> graph) -> list<list<K>> {
+    let mut seen = set<K>();
+    let mut finish = list<K>();
+    for node in nodes(graph) {
+        if set_contains(seen, node) { continue; }
+        let mut stack = [(node, false)];
+        while let some((current, exit)) = list_pop(stack) {
+            if exit {
+                push(finish, current);
+            } else if set_insert(seen, current) {
+                push(stack, (current, true));
+                for target in neighbors(graph, current) { push(stack, (target, false)); }
+            }
+        }
+    }
+    let reversed = transpose(graph);
+    let mut assigned = set<K>();
+    let mut groups = list<list<K>>();
+    while let some(node) = list_pop(finish) {
+        if set_contains(assigned, node) { continue; }
+        let mut group = list<K>();
+        let mut stack = [node];
+        while let some(current) = list_pop(stack) {
+            if !set_insert(assigned, current) { continue; }
+            push(group, current);
+            list_extend(stack, neighbors(reversed, current));
+        }
+        list_sort(group);
+        push(groups, group);
+    }
+    list_sort(groups);
+    groups
+}

@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std graph as g;
+
+fn main() -> result<unit> {
+    let empty: g.Graph<int> = g.directed(list<(int, int)>());
+    if g.topological(empty)? != list<int>() || g.shortest_path(empty, 0, 0) != none() ||
+       g.depth_first(empty, 0) != list<int>() || list_len(g.strong_components(empty)) != 0 {
+        return err("empty");
+    }
+    let data = g.directed([(2, 4), (1, 3), (1, 2), (3, 4), (1, 3), (4, 5)]);
+    let graph = g.add_node(data, 0);
+    if g.nodes(graph) != [0, 1, 2, 3, 4, 5] || g.neighbors(graph, 1) != [2, 3] ||
+       !g.has_edge(graph, 1, 2) || g.has_edge(graph, 2, 1) || g.has_node(data, 0) ||
+       g.edges(graph) != [(1, 2), (1, 3), (2, 4), (3, 4), (4, 5)] {
+        return err("canonical order");
+    }
+    let search = g.routes(graph, 1);
+    if search.order != [1, 2, 3, 4, 5] || g.depth_first(graph, 1) != [1, 2, 4, 5, 3] ||
+       g.distance(search, 1) != some(0) || g.distance(search, 5) != some(3) ||
+       g.path(search, 5) != some([1, 2, 4, 5]) || g.path(search, 0) != none() ||
+       g.shortest_path(graph, 0, 0) != some([0]) || g.shortest_path(graph, 5, 1) != none() {
+        return err("search");
+    }
+    if g.topological(graph)? != [0, 1, 2, 3, 4, 5] { return err("topological"); }
+    let cycle = g.connect(graph, 4, 1);
+    if !is_err(g.topological(cycle)) || g.components(cycle) != [[0], [1, 2, 3, 4, 5]] ||
+       g.strong_components(cycle) != [[0], [1, 2, 3, 4], [5]] ||
+       g.edges(g.disconnect(cycle, 4, 1)) != g.edges(graph) {
+        return err("cycles");
+    }
+    let reversed = g.transpose(cycle);
+    if g.neighbors(reversed, 4) != [2, 3] || g.edges(g.transpose(reversed)) != g.edges(cycle) ||
+       !g.has_node(reversed, 0) || g.edges(g.remove_node(reversed, 4)) != [(2, 1), (3, 1)] {
+        return err("graph editing");
+    }
+    let names = g.undirected([("red", "blue"), ("red", "blue"), ("a", "a")]);
+    if !g.has_edge(names, "blue", "red") || g.strong_components(names) != [["a"], ["blue", "red"]] ||
+       !is_err(g.topological(g.directed([("a", "a")]))) { return err("undirected"); }
+    let mut raw = map<int, set<int>>();
+    put(raw, 7, set_from([8]));
+    let sparse = g.Graph(raw);
+    if !g.has_node(sparse, 8) || g.nodes(g.disconnect(sparse, 7, 8)) != [7, 8] ||
+       g.topological(sparse)? != [7, 8] || g.path(g.routes(sparse, 8), 8) != some([8]) ||
+       g.nodes(g.remove_node(sparse, 7)) != [8] { return err("sparse"); }
+    let broken = g.Routes(7, [7], map<int, int>(), map<int, int>());
+    if g.path(broken, 7) != none() { return err("missing route"); }
+    print("graph ok");
+    ok(())
+}

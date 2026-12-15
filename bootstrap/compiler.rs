@@ -89,6 +89,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("geo", StandardLibrary::Modules),
     ("git", StandardLibrary::Modules),
     ("glob", StandardLibrary::Modules),
+    ("graph", StandardLibrary::Modules),
     ("grid", StandardLibrary::Modules),
     ("hash", StandardLibrary::Modules),
     ("history", StandardLibrary::Modules),
@@ -462,9 +463,9 @@ fn compile_file(
                 let module = parser.name().map_err(|e| parse_error(&parser, e))?;
                 imported = module.clone();
                 if libraries.synchronous && (kind != "std" || !matches!(module.as_str(),
-                    "bytes" | "collections" | "editing" | "geo" | "grid" | "history" | "math" | "music" | "option" | "pcm" | "random" | "resample" | "result" | "seq" | "text" | "tween")) {
+                    "bytes" | "collections" | "editing" | "geo" | "graph" | "grid" | "history" | "math" | "music" | "option" | "pcm" | "random" | "resample" | "result" | "seq" | "text" | "tween")) {
                     return Err(parse_error(&parser,
-                        "synchronous modules support use std math, use std seq, use std text, use std bytes, use std collections, use std editing, use std grid, use std history, use std music, use std tween, use std geo, use std pcm, use std resample, use std random, use std option, use std result, use lantern, use lantern engine and use host".into()));
+                        "synchronous modules support use std math, use std seq, use std text, use std bytes, use std collections, use std editing, use std graph, use std grid, use std history, use std music, use std tween, use std geo, use std pcm, use std resample, use std random, use std option, use std result, use lantern, use lantern engine and use host".into()));
                 }
                 if module == "lantern" && kind == "std" {
                     return Err(parse_error(&parser,

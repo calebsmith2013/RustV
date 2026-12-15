@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std collections as c;
+
+struct Packet(int id, bytes data);
+fn main() -> result<unit> {
+    let empty: c.Stack<Packet> = c.Stack(list<Packet>());
+    if c.stack_size(empty) != 0 || c.stack_peek(empty) != none() || c.stack_pop(empty) != none() ||
+       c.stack_swap(empty) != none() || c.stack_replace(empty, Packet(1, b"")) != none() {
+        return err("empty stack");
+    }
+    let one = c.stack_push(empty, Packet(1, b"old"));
+    let stack = c.stack_extend(one, [Packet(3, b"third"), Packet(2, b"second")]);
+    if c.stack_size(stack) != 3 || c.stack_size(one) != 1 || c.stack_swap(one) != none() {
+        return err("stack sizes");
+    }
+    let some(swapped) = c.stack_swap(stack) else { return err("swap"); };
+    let some((top, replaced)) = c.stack_replace(swapped, Packet(4, b"new")) else { return err("replace"); };
+    let some((batch, rest)) = c.stack_pop_many(replaced, 2) else { return err("batch"); };
+    let some((last, final_stack)) = c.stack_pop(rest) else { return err("last"); };
+    let some(before) = c.stack_peek(stack) else { return err("old top"); };
+    if top.id != 3 || batch[0].id != 4 || batch[1].id != 2 || last.id != 1 || before.id != 2 ||
+       c.stack_size(final_stack) != 0 || c.stack_pop_many(stack, 18446744073709551615) != none() {
+        return err("stack order or persistence");
+    }
+    let some((zero, unchanged)) = c.stack_pop_many(stack, 0) else { return err("pop zero"); };
+    if list_len(zero) != 0 || c.stack_size(unchanged) != 3 { return err("zero"); }
+
+    let data: c.MultiMap<text,int> = c.multimap([("z", 5), ("a", 2), ("z", 5), ("z", 6)]);
+    let with_a = c.multi_add(data, "a", 3);
+    let extras = c.multi_extend(with_a, "b", [4, 4]);
+    let added = c.multi_merge(extras, c.multimap([("b", 7), ("a", 2)]));
+    if c.multi_keys(data) != ["a", "z"] || c.multi_count(added) != 9 ||
+       c.multi_get(data, "a") != [2] || c.multi_get(added, "a") != [2, 3, 2] ||
+       c.multi_get(added, "b") != [4, 4, 7] || !c.multi_contains(added, "z", 6) ||
+       c.multi_contains(added, "b", 6) || c.multi_contains(added, "missing", 0) {
+        return err("ordered multimap");
+    }
+    let removed = c.multi_remove(c.multi_remove(data, "z", 5), "a", 2);
+    if c.multi_entries(removed) != [("z", 5), ("z", 6)] || c.multi_keys(removed) != ["z"] {
+        return err("remove one");
+    }
+    let (taken, rest_index) = c.multi_take(data, "z");
+    let (missing, no_change) = c.multi_take(rest_index, "missing");
+    let empty_group = c.multi_extend(no_change, "nothing", list<int>());
+    if taken != [5, 5, 6] || list_len(missing) != 0 || c.multi_keys(empty_group) != ["a"] {
+        return err("take all");
+    }
+    let inverted = c.multi_invert(c.multimap([("b", 4), ("a", 4), ("b", 4)]));
+    if c.multi_get(inverted, 4) != ["a", "b", "b"] { return err("invert"); }
+    let raw = c.MultiMap(map<text, list<Packet>>());
+    let saved = c.multi_add(raw, "x", Packet(11, b"old"));
+    if c.multi_get(saved, "x")[0].id != 11 || c.multi_count(raw) != 0 { return err("generic"); }
+    print("stack and multimap ok");
+    ok(())
+}

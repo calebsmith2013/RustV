@@ -3,3 +3,5 @@ pub type Deque<T> = rv_Deque<T>;
 pub type Popped<T> = rv_Popped<T>;
 pub type PriorityQueue<T> = rv_PriorityQueue<T>;
 pub type Job<T> = rv_Job<T>;
+pub type Stack<T> = rv_Stack<T>;
+pub type MultiMap<K, V> = rv_MultiMap<K, V>;

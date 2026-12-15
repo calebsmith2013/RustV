@@ -93,6 +93,15 @@ process.stdout.write(result.stdout);'''
     expected = "$.items[1].quantity: expected int, found text at line 1 column 68\n茶🍵 123 4\n"
     assert subprocess.check_output(["node", "-e", run, ROOT / "web/worker.js"],
                                    input=report.read_bytes(), timeout=60) == expected.encode("utf-8")
+    for fixture, expected in (
+        ("borrowed_reads", b"11\n"),
+        ("ordered_collections", b"stack and multimap ok\n"),
+        ("graph", b"graph ok\n"),
+    ):
+        call("web", "--console", ROOT / f"tests/{fixture}.rv", "-o", report, env=env)
+        actual = subprocess.check_output(["node", "-e", run, ROOT / "web/worker.js"],
+                                         input=report.read_bytes(), timeout=60)
+        assert actual == expected, (fixture, actual)
     call("new", "--lantern", "--template", "pearlight", "--with-demo", "lantern game")
     project = work / "lantern game"
     call("preview", "--replay", project / "demo.json", project, "-o", "replay.png")

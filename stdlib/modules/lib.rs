@@ -9,6 +9,7 @@ pub mod color;
 pub mod crypto;
 pub mod docopt;
 pub mod geo;
+pub mod graph;
 pub mod grid;
 pub mod hash;
 pub mod ids;

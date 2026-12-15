@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise every three-node directed graph, including self-loops.
+use std graph as g;
+
+fn digits(list<int> values) -> text {
+    let mut result = "";
+    for value in values { result += int_text(value); }
+    result
+}
+
+fn groups(list<list<int>> parts) -> text {
+    text_join([for part in parts { digits(part) }], ",")
+}
+
+fn main() -> result<unit> {
+    for mask in 0..512 {
+        let mut edges = list<(int, int)>();
+        for i in 0..9 {
+            if (mask & (1 << i)) != 0 { push(edges, (i / 3, i % 3)); }
+        }
+        let mut network = g.directed(edges);
+        for i in 0..3 { network = g.add_node(network, i); }
+        let topo = if let ok(order) = g.topological(network) { digits(order) } else { "-" };
+        let mut fields = [groups(g.components(network)), groups(g.strong_components(network)), topo];
+        for start in 0..3 {
+            let routes = g.routes(network, start);
+            push(fields, digits(routes.order));
+            push(fields, digits(g.depth_first(network, start)));
+            for target in 0..3 {
+                if let some(path) = g.path(routes, target) {
+                    if g.distance(routes, target) != some(list_len(path) - 1) {
+                        return err("distance and route disagree");
+                    }
+                    push(fields, digits(path));
+                } else {
+                    if g.distance(routes, target) != none() { return err("missing route"); }
+                    push(fields, "-");
+                }
+            }
+        }
+        print(text_join(fields, "|"));
+    }
+    let chain = g.directed([for i in 0..2048 { (i, i + 1) }]);
+    if list_len(g.strong_components(chain)) != 2049 || list_len(g.depth_first(chain, 0)) != 2049 ||
+       g.distance(g.routes(chain, 0), 2048) != some(2048) {
+        return err("iterative traversal");
+    }
+    ok(())
+}

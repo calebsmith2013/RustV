@@ -6,6 +6,12 @@
 - Add user-facing calls to `docs/api/<module>.md`. Each second-level heading has a paragraph and a complete RustV example, followed by a third-level heading per call. Mark browser examples `rustv playground` and include deterministic output where possible. Check `docs/standard.md`, `docs/api.md`, `tools/docs_guides.py` and `tools/docs_api.py` when adding a module.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/docs_api.cjs` and `python3 tests/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Ordered collections and graphs
+
+`core/collections.rv` defines stacks and ordered multimaps. `core/graph.rv` uses ordered maps and sets with iterative traversal. Raw adjacency maps can omit destinations. Keep the RustV constructor aliases in `stdlib/modules/*_types.rs`, callback and arity tables in `bootstrap/operations.rs` and generators in the Makefile, `bootstrap/synchronous.rs` and `tools/build_portable_sdk.py` in step. Register every new guide in `docs/api.md` and `tools/docs_guides.py`.
+
+Run `python3 tests/ordered_collections.py` for 400 generated operations and `python3 tests/graph.py` for independent results on all 512 directed three-node graphs. Each also runs native manual examples. `tests/lantern_component.py` checks the installed WebAssembly runtime.
+
 ## Typed JSON and streaming
 
 `stdlib/modules/json.rs` includes `json_typed.rs` and `json_stream.rs` for both native and compiled WebAssembly. Keep the exact `serde_path_to_error` version in `stdlib/modules/Cargo.toml` and `web/Cargo.toml`, both locks and the source mirror. Always check for trailing text on single-value reads. Open streams must wait when a chunk ends in a number. Cursors share input and retain their own byte offsets.

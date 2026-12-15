@@ -150,6 +150,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
     for (name, source, types) in [
         ("editing", include_str!("../core/editing.rv"), include_str!("../stdlib/modules/editing_types.rs")),
         ("geo", include_str!("../core/geo.rv"), include_str!("../stdlib/modules/geo_types.rs")),
+        ("graph", include_str!("../core/graph.rv"), include_str!("../stdlib/modules/graph_types.rs")),
         ("grid", include_str!("../core/grid.rv"), include_str!("../stdlib/modules/grid_types.rs")),
         ("collections", include_str!("../core/collections.rv"), include_str!("../stdlib/modules/collections_types.rs")),
         ("history", include_str!("../core/history.rv"), include_str!("../stdlib/modules/history_types.rs")),

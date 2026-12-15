@@ -37,3 +37,7 @@ In `tests/docs_api.py`, select the SDK from the example's resolved `uses`. The `
 For portable releases, build the manual once after changing `VERSION`. Use that archive for Pages and the kits tested on all six native runners. Keep source paths sorted in `tools/docs_api.py` so filesystem order cannot change the record index in `compiled/manual.js`. When comparing independent builds, different zlib versions can produce different PNG bytes for identical pixels. Compare decoded RGBA with `tests/lantern_pixels.py`.
 
 The packager checks `compiled/playground.json` against the kit so a stale development manual cannot break offline exports. Run `python3 tests/sdk_package_list.py` for the packaging checks. `tests/installers.py` exercises the scripts against a local distribution. Test installed commands from a fresh directory and include paths containing spaces. Check live download links separately after publication.
+
+## Comparing the 0.0.5 frontend
+
+Use `v0.0.4`'s `compiler/` as the shared input for the benchmark above. On x86-64 Linux, two optimized stage-one comparisons after introducing synchronous translation, borrowed reads and small call lowering met the 25% aggregate reduction goal. The inputs had 43,611, 41,204 and 51,280 bytes. The compiler workload emitted 578 explicit clones and 144 pins, down from 840 and 171. Hardware instruction counts dropped about 30% on each workload. These are local measurements. Timings varied with machine load. Measure again on the release candidate, including full application builds separately.

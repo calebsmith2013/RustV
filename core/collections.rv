@@ -248,3 +248,144 @@ fn changes<K: ord, V: eq>(map<K, V> before, map<K, V> after) -> list<(K, option<
         (key, old, next)
     }]
 }
+
+// The last element is the top. Returning a new stack leaves saved versions
+// intact and lets callers choose when to commit a sequence of changes.
+struct Stack<T>(list<T> items);
+
+fn stack_size<T>(Stack<T> stack) -> int {
+    list_len(stack.items)
+}
+
+fn stack_peek<T>(Stack<T> stack) -> option<T> {
+    list_last(stack.items)
+}
+
+fn stack_push<T>(mut Stack<T> stack, T value) -> Stack<T> {
+    push(stack.items, value);
+    stack
+}
+
+fn stack_extend<T>(mut Stack<T> stack, list<T> values) -> Stack<T> {
+    list_extend(stack.items, values);
+    stack
+}
+
+fn stack_pop<T>(mut Stack<T> stack) -> option<(T, Stack<T>)> {
+    let some(value) = list_pop(stack.items) else { return none(); };
+    some((value, stack))
+}
+
+fn stack_pop_many<T>(mut Stack<T> stack, int count) -> option<(list<T>, Stack<T>)> {
+    let size = list_len(stack.items);
+    if count > size { return none(); }
+    let mut values = list_split_off(stack.items, size - count);
+    list_reverse(values);
+    some((values, stack))
+}
+
+fn stack_replace<T>(mut Stack<T> stack, T value) -> option<(T, Stack<T>)> {
+    let size = list_len(stack.items);
+    if size == 0 { return none(); }
+    let some(old) = list_replace(stack.items, size - 1, value) else { return none(); };
+    some((old, stack))
+}
+
+fn stack_swap<T>(mut Stack<T> stack) -> option<Stack<T>> {
+    let size = list_len(stack.items);
+    if size < 2 { return none(); }
+    list_swap(stack.items, size - 1, size - 2);
+    some(stack)
+}
+
+// Keys iterate in order. Values retain duplicates and insertion order.
+struct MultiMap<K: ord, V>(map<K, list<V>> groups);
+
+fn multimap<K: ord, V>(list<(K, V)> pairs) -> MultiMap<K, V> {
+    let mut groups = map<K, list<V>>();
+    for (key, value) in pairs {
+        let mut group = option_unwrap_or(map_take(groups, key), list<V>());
+        push(group, value);
+        put(groups, key, group);
+    }
+    MultiMap(groups)
+}
+
+fn multi_get<K: ord, V>(MultiMap<K, V> index, K key) -> list<V> {
+    option_unwrap_or(map_get(index.groups, key), list<V>())
+}
+
+fn multi_keys<K: ord, V>(MultiMap<K, V> index) -> list<K> {
+    map_keys(index.groups)
+}
+
+fn multi_count<K: ord, V>(MultiMap<K, V> index) -> int {
+    let mut total = 0;
+    for values in map_iter_values(index.groups) {
+        total += list_len(values);
+    }
+    total
+}
+
+fn multi_contains<K: ord, V: eq>(MultiMap<K, V> index, K key, V value) -> bool {
+    list_contains(multi_get(index, key), value)
+}
+
+fn multi_add<K: ord, V>(mut MultiMap<K, V> index, K key, V value) -> MultiMap<K, V> {
+    let mut group = option_unwrap_or(map_take(index.groups, key), list<V>());
+    push(group, value);
+    put(index.groups, key, group);
+    index
+}
+
+fn multi_extend<K: ord, V>(mut MultiMap<K, V> index, K key, list<V> values) -> MultiMap<K, V> {
+    if list_len(values) == 0 { return index; }
+    let mut group = option_unwrap_or(map_take(index.groups, key), list<V>());
+    list_extend(group, values);
+    put(index.groups, key, group);
+    index
+}
+
+fn multi_take<K: ord, V>(mut MultiMap<K, V> index, K key) -> (list<V>, MultiMap<K, V>) {
+    let group = option_unwrap_or(map_take(index.groups, key), list<V>());
+    (group, index)
+}
+
+fn multi_remove<K: ord, V: eq>(mut MultiMap<K, V> index, K key, V value) -> MultiMap<K, V> {
+    let some(items) = map_get(index.groups, key) else { return index; };
+    for i, item in items {
+        if item == value {
+            let mut group = items;
+            list_remove(group, i);
+            if list_len(group) == 0 {
+                map_take(index.groups, key);
+            } else {
+                put(index.groups, key, group);
+            }
+            break;
+        }
+    }
+    index
+}
+
+fn multi_entries<K: ord, V>(MultiMap<K, V> index) -> list<(K, V)> {
+    let mut pairs = list<(K, V)>();
+    for key, group in index.groups {
+        for value in group { push(pairs, (key, value)); }
+    }
+    pairs
+}
+
+fn multi_merge<K: ord, V>(mut MultiMap<K, V> left, MultiMap<K, V> right) -> MultiMap<K, V> {
+    for key, values in right.groups {
+        if list_len(values) == 0 { continue; }
+        let mut group = option_unwrap_or(map_take(left.groups, key), list<V>());
+        list_extend(group, values);
+        put(left.groups, key, group);
+    }
+    left
+}
+
+fn multi_invert<K: ord, V: ord>(MultiMap<K, V> index) -> MultiMap<V, K> {
+    multimap([for (key, value) in multi_entries(index) { (value, key) }])
+}

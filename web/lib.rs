@@ -71,6 +71,8 @@ pub mod text;
 pub mod tween;
 #[path = "../stdlib/modules/editing.rs"]
 pub mod editing;
+#[path = "../stdlib/modules/graph.rs"]
+pub mod graph;
 #[path = "../stdlib/modules/grid.rs"]
 pub mod grid;
 #[path = "../stdlib/modules/history.rs"]

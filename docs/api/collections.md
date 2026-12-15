@@ -1,6 +1,8 @@
-# Work with ordered maps, deques and priority queues
+# Work with maps, stacks and queues
 
 Use [map entries](#ordered-map-entries) to convert between maps and pairs. [Transform values](#transform-map-values), [combine maps](#combine-two-maps) or [compare snapshots](#compare-map-snapshots) while keeping the original maps available.
+
+Use a [stack](#save-and-restore-a-stack) for last-in, first-out access or a [multimap](#keep-several-values-per-key) when one key needs several values. See [graphs](graph.md) for relationships between keys.
 
 Use a deque when either end of a sequence can change. Choose a priority queue when the most important item should come out first. Both hold one type of value, including your own records. Every operation returns a new value, so a saved copy still represents the previous state.
 
@@ -357,3 +359,155 @@ must support equality.
 
 Group keys into sorted lists under their values. Both keys and values must
 support total ordering.
+
+## Save and restore a stack
+
+Use the last item as the top of a stack. Keep an earlier value to undo a batch of changes. Popping returns the selected item and the remaining stack together.
+
+```rustv
+use std collections as c;
+
+fn main() -> result<unit> {
+    let saved = c.Stack(["draft"]);
+    let edited = c.stack_push(saved, "review");
+    let all = c.stack_extend(edited, ["approved", "sent"]);
+    let some(top) = c.stack_peek(all) else { return err("empty"); };
+    let some((removed, back)) = c.stack_pop(all) else { return err("pop"); };
+    if removed != top || c.stack_size(saved) != 1 { return err("snapshot"); }
+    let some((old, changed)) = c.stack_replace(back, "corrected") else { return err("replace"); };
+    let some(swapped) = c.stack_swap(changed) else { return err("swap"); };
+    let some((items, rest)) = c.stack_pop_many(swapped, 2) else { return err("batch"); };
+    print(f"{top} after {old}");
+    print(text_join(items, ", "));
+    print(text_join(rest.items, ", "));
+    ok(())
+}
+```
+
+### `collections.Stack`
+
+Wrap a list in bottom-to-top order. Start empty with `c.Stack(list<text>())` when the module alias is `c`.
+
+### `collections.stack_size`
+
+Count the items in the stack.
+
+### `collections.stack_peek`
+
+Return the top item, or `none()` when the stack is empty.
+
+### `collections.stack_push`
+
+Place one value on top of the stack.
+
+### `collections.stack_extend`
+
+Push a list in order. The last value becomes the new top.
+
+### `collections.stack_pop`
+
+Return `some((value, remaining))`, or `none()` on an empty stack.
+
+### `collections.stack_pop_many`
+
+Pop an exact number of items in top-first order. Asking for too many gives `none()`. Zero returns an empty list alongside the unchanged stack.
+
+### `collections.stack_replace`
+
+Exchange the top value for a new one. Return the previous value and updated stack, or `none()` when empty.
+
+### `collections.stack_swap`
+
+Exchange the top two items. Return `none()` when there are fewer than two.
+
+## Keep several values per key
+
+Use an ordered multimap for repeated headers, tags or search results. Keys sort in ascending order. Values within one key keep insertion order and may repeat.
+
+```rustv
+use std collections as c;
+
+fn main() {
+    let books = c.multimap([("science", "Ocean"), ("art", "Ink"), ("science", "Light")]);
+    let extra = c.multi_add(books, "art", "Blue");
+    let all = c.multi_extend(extra, "art", ["Ink", "Rose"]);
+    print(text_join(c.multi_keys(all), ", "));
+    print(text_join(c.multi_get(all, "art"), ", "));
+    if c.multi_contains(all, "science", "Light") {
+        print(f"{c.multi_count(all)} entries");
+    }
+    let restored = c.MultiMap(all.groups);
+    print(f"{list_len(c.multi_entries(restored))} pairs");
+}
+```
+
+### `collections.MultiMap`
+
+Wrap an existing map of lists. An explicit empty list remains a key until removed. Use `collections.multimap` to build groups from pairs.
+
+### `collections.multimap`
+
+Group pairs by their first element, preserving every second element. Use a typed empty list for an empty multimap.
+
+### `collections.multi_add`
+
+Append one value to the group, creating the key when needed.
+
+### `collections.multi_extend`
+
+Append values in order. An empty list leaves the map unchanged.
+
+### `collections.multi_get`
+
+Return the list for one key. An absent key gives an empty list.
+
+### `collections.multi_contains`
+
+Test for a particular key and value together. Values must support equality.
+
+### `collections.multi_keys`
+
+List the distinct keys in ascending order.
+
+### `collections.multi_count`
+
+Count all values across the groups, including duplicates.
+
+### `collections.multi_entries`
+
+Expand the groups into ordered key and value pairs. Empty groups contribute no pairs.
+
+## Edit and reverse groups
+
+Merge a second index into the first. Drop one occurrence, take a whole group or reverse the relation to find every key associated with a value.
+
+```rustv
+use std collections as c;
+
+fn main() {
+    let a = c.multimap([("left", "A"), ("right", "A")]);
+    let b = c.multimap([("left", "B"), ("left", "A")]);
+    let all = c.multi_merge(a, b);
+    let fewer = c.multi_remove(all, "left", "A");
+    let (left, remaining) = c.multi_take(fewer, "left");
+    print(text_join(left, ", "));
+    print(text_join(c.multi_keys(remaining), ", "));
+    print(text_join(c.multi_get(c.multi_invert(all), "A"), ", "));
+}
+```
+
+### `collections.multi_merge`
+
+Append values from the right index after those in the left. Empty incoming groups add no values.
+
+### `collections.multi_remove`
+
+Remove the first matching value from a group, dropping the key when the last value goes. Missing pairs leave the multimap unchanged.
+
+### `collections.multi_take`
+
+Return the entire group and the remaining index. A missing key gives an empty list alongside the original index.
+
+### `collections.multi_invert`
+
+Swap keys and values, preserving repeated pairs. Both types must support ordering. Each new group lists the original keys in ascending order.

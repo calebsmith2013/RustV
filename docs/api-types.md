@@ -96,6 +96,30 @@ Two lists from a [single pass](api/seq.md#split-a-team-and-pair-the-players) in 
 
 `list<T> matched` · `list<T> rest`
 
+### `collections.Stack`
+
+A [last-in, first-out stack](api/collections.md#save-and-restore-a-stack). The last item is on top.
+
+`list<T> items`
+
+### `collections.MultiMap`
+
+An [ordered multimap](api/collections.md#keep-several-values-per-key). Keys need a total order. Each list follows insertion order.
+
+`map<K, list<V>> groups`
+
+### `graph.Graph`
+
+An [unweighted graph](api/graph.md). Each ordered key maps to a set of outgoing neighbors.
+
+`map<K, set<K>> links`
+
+### `graph.Routes`
+
+A [breadth-first search](api/graph.md#reuse-a-shortest-path-search) from one starting node. Distances count edges.
+
+`K start` · `list<K> order` · `map<K, K> previous` · `map<K, int> distances`
+
 ### `collections.Deque`
 
 A [double-ended queue](api/collections.md). The front half is stored in

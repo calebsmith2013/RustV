@@ -51,6 +51,11 @@ pub(super) fn value_call(target: &str) -> bool {
 type Group = (&'static [&'static str], usize, &'static [(usize, usize)]);
 
 const COLLECTIONS: &[Group] = &[
+    (&["Stack", "stack_size", "stack_peek", "stack_pop", "stack_swap"], 1, &[]),
+    (&["stack_push", "stack_extend", "stack_pop_many", "stack_replace"], 2, &[]),
+    (&["MultiMap", "multimap", "multi_entries", "multi_count", "multi_keys", "multi_invert"], 1, &[]),
+    (&["multi_get", "multi_merge", "multi_take"], 2, &[]),
+    (&["multi_add", "multi_contains", "multi_extend", "multi_remove"], 3, &[]),
     (&["priority_queue"], 0, &[]),
     (&["deque", "size", "values", "front", "back", "pop_front", "pop_back"], 1, &[]),
     (&["PriorityQueue", "queued", "highest", "peek", "dequeue"], 1, &[]),
@@ -60,6 +65,15 @@ const COLLECTIONS: &[Group] = &[
     (&["map_values", "filter_map_values", "try_map_values"], 2, &[(1, 2)]),
     (&["update"], 3, &[(2, 1)]),
     (&["merge_with", "try_merge_with"], 3, &[(2, 3)]),
+];
+
+const GRAPH: &[Group] = &[
+    (&["Graph", "directed", "undirected", "nodes", "edges", "transpose", "topological",
+       "components", "strong_components"], 1, &[]),
+    (&["neighbors", "has_node", "add_node", "remove_node", "routes", "distance",
+       "path", "depth_first"], 2, &[]),
+    (&["has_edge", "connect", "disconnect", "shortest_path"], 3, &[]),
+    (&["Routes"], 4, &[]),
 ];
 
 const GRID: &[Group] = &[
@@ -206,6 +220,7 @@ pub(super) fn lookup(target: &str) -> Result<Option<Operation<'_>>> {
     };
     let (kind, groups) = match module {
         "collections" => ("collection", COLLECTIONS),
+        "graph" => ("graph", GRAPH),
         "grid" => ("grid", GRID),
         "music" => ("music", MUSIC),
         "history" => ("history", HISTORY),
