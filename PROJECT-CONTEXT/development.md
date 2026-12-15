@@ -11,6 +11,21 @@ The [0.0.5 development snapshot](https://github.com/ktheindifferent/RustV/commit
 - RustV now checks sources without a backend, resolves inferred generic bounds, and supports associated functions and default trait methods. User-defined iteration and 35 more iterator operations work on main. The compiler has 17 RustV components, including generic body checks, incremental edits and native call planning. [Architecture](architecture.md#incremental-source-checks)
 - On 2026-12-15, two stage-one compilers built with `-Copt-level=2` ran the [edit benchmark](../tools/bench_edits.py) on a shared Linux host. Over 12 rounds with 12 files and 176 library functions, median valid edit time fell from 1,414 ms at `511e65c` to 73 ms. Errors took 233 ms and 72 ms respectively. This includes the switch to source checks and the editor delay changing from 140 to 60 ms. The current frontend alone took 9 ms per body edit and 35 ms per signature change over 20 rounds. Treat these as workload observations. Native compilation is separate.
 
+### Native performance on 2026-12-15
+
+On a shared x86-64 Linux host, [the native benchmark](verification.md#native-runtime-measurements) ran 12 rounds of five million iterations per workload. The reference driver was built at `b081fbe`. Both RustV applications used `-O`, Rust used rustc 1.99.0-nightly at optimization level 3 with overflow checks, and C used GCC 14.2 at `-O3`. All checksums agreed. Median process CPU time in milliseconds includes startup and input construction.
+
+| Workload | Earlier RustV | Direct calls and borrowed reads | Rust | C |
+| --- | ---: | ---: | ---: | ---: |
+| Inline arithmetic | 48.4 | 47.5 | 42.4 | 54.3 |
+| Arithmetic in a helper | 400.2 | 53.9 | 26.4 | 33.7 |
+| Indexed integer reads | 832.4 | 152.5 | 82.4 | 96.6 |
+| Records with text | 1919.9 | 140.5 | 51.6 | 75.6 |
+
+The host was also building other software. Clock rates and absolute times varied considerably across samples. Compare drivers within a run and repeat on an idle host before drawing conclusions about other applications.
+
+### Remaining work
+
 Planned work includes more compiler passes in RustV, streaming and collection APIs, diagnostics and editor tools, multi-package workspaces and a current reference. Verify with the six native SDK builds.
 
 ## 0.0.5 development

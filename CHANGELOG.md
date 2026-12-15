@@ -22,6 +22,8 @@
 
 ### Changed
 
+- Text and byte lengths, prefixes, suffixes and simple text predicates read inputs directly. A short block that only reads fields of one indexed list entry can borrow it. Mutations, returned records and closures still get independent snapshots.
+
 - Optimized and debug native builds avoid a heap allocation when awaiting small helpers with grouped expressions and short chains of direct calls. Recursive, indirect and large calls retain indirection.
 
 - The source compiler and Cargo project tool identify this development series as 0.0.6-dev. Pre-1.0 language and library interfaces can change between versions.

@@ -24,6 +24,7 @@ FIXTURES = {
     "unicode": "é 5 9\n",
     "csv_typed": 'CSV record 3 field "count": expected an integer\ntyped CSV ok\n',
     "borrowed_reads": "11\n",
+    "buffer_reads": "buffer reads agree\n",
     "ordered_collections": "stack and multimap ok\n",
     "graph": "graph ok\n",
     "iter_pipelines": "begin\npull 1\npull 2\npull 3\npull 1\npull 2\npull 1\npull 2\npull 3\nend\npull 9\npipelines ok\n",

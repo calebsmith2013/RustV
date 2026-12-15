@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as strings;
+use std bytes as data;
+
+struct Row(text label, int amount);
+struct Table(list<Row> entries);
+
+fn prefix(mut fn() -> text read) -> text { read() }
+fn byte_prefix(mut fn() -> bytes read) -> bytes { read() }
+fn index(mut fn() -> int read) -> int { read() }
+fn score(Table input, int offset) -> int {
+    let item = input.entries[offset & 1];
+    item.amount + strings.byte_len(item.label)
+}
+fn sample(list<Row> inputs) -> text {
+    let item = inputs[0];
+    item.label
+}
+fn snapshot(list<Row> inputs) -> text {
+    let mut rows = inputs;
+    let item = rows[0];
+    rows[0].label = "new";
+    item.label
+}
+fn saved(list<Row> inputs) -> Row {
+    let item = inputs[1];
+    item
+}
+fn changed(list<Row> inputs) -> text {
+    let mut rows = inputs;
+    let item = rows[index(|| { rows[0].label = "mutated"; 0 })];
+    item.label
+}
+fn captured(list<Row> inputs) -> fn() -> text {
+    let item = inputs[0];
+    || item.label
+}
+fn predicates(text value, text part, bytes block, bytes bytes_part) -> bool {
+    strings.char_count(value,) == 4 && strings.byte_len(value) == 6 &&
+    strings.starts_with(value, part) && strings.ends_with(value, "雪") &&
+    text_contains(value, part,) && strings.ascii_hex("A1") && !strings.ascii_digits(part) &&
+    data.len(block) == 4 && data.starts_with(block, bytes_part,) && data.ends_with(block, bytes_part)
+}
+fn main() -> result<unit> {
+    let rows = [Row("雪", 4), Row("abc", 5)];
+    if score(Table(rows), 2) != 7 || sample(rows) != "雪" || snapshot(rows) != "雪" {
+        return err("row snapshot");
+    }
+    let read = captured(rows);
+    if read() != "雪" || saved(rows).amount != 5 || changed(rows) != "雪" {
+        return err("escaped value");
+    }
+    if !predicates("abc雪", "ab", b"xyxy", b"xy") { return err("simple reads"); }
+    let mut title = "early";
+    if !strings.starts_with(title, prefix(|| { title = "later"; "ear" })) || title != "later" {
+        return err("text snapshot");
+    }
+    let mut page = b"abc";
+    if !data.ends_with(page, byte_prefix(|| { page = b"later"; b"bc" })) || data.len(page) != 5 {
+        return err("byte snapshot");
+    }
+    print("buffer reads agree");
+    ok(())
+}

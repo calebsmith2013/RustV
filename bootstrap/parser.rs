@@ -219,9 +219,47 @@ impl Scope {
     // Borrow an SDK input only if the other argument cannot mutate it.
     // A call or block may change the binding before the read takes place,
     // and must still receive an independent snapshot in source order.
+    // Preserve the checked argument types. In particular, len() alone
+    // also accepts vectors, and contains() can select non-text patterns.
+    fn buffer_read(&self, target: &str, words: &[String]) -> Option<String> {
+        let words = match words {
+            [body @ .., comma] if comma == "," => body,
+            _ => words,
+        };
+        let bytes = target.starts_with("rustv_modules::bytes::");
+        let piece = |input: &[String]| {
+            if bytes {
+                Some(format!("std::sync::Arc::<[u8]>::as_ref(&{})", self.simple_place(input)?))
+            } else {
+                self.text_piece(input)
+            }
+        };
+        let mut parts = words.split(|token| token == ",");
+        let input = piece(parts.next()?)?;
+        let operation = target.rsplit("::").next()?;
+        let suffix = match operation {
+            "rv_len" | "rv_byte_len" => String::from("len() as u64"),
+            "rv_char_count" => String::from("chars().count() as u64"),
+            "rv_ascii_digits" => String::from("bytes().all(|b| b.is_ascii_digit())"),
+            "rv_ascii_hex" => String::from("bytes().all(|b| b.is_ascii_hexdigit())"),
+            "rv_text_contains" => format!("contains({})", piece(parts.next()?)?),
+            "rv_starts_with" => format!("starts_with({})", piece(parts.next()?)?),
+            "rv_ends_with" => format!("ends_with({})", piece(parts.next()?)?),
+            _ => return None,
+        };
+        if parts.next().is_some() { return None; }
+        Some(format!("({input}.{suffix})"))
+    }
+
     fn value_read(&self, target: &str, words: &[String], args: &[String]) -> Option<String> {
         let by_index = match (target, args.len()) {
             ("rv_text_join", 2) => return self.text_join(words),
+            ("rustv_modules::text::rv_byte_len" | "rustv_modules::text::rv_char_count"
+                | "rustv_modules::text::rv_ascii_digits" | "rustv_modules::text::rv_ascii_hex"
+                | "rustv_modules::bytes::rv_len", 1)
+            | ("rustv_modules::text::rv_starts_with" | "rustv_modules::text::rv_ends_with"
+                | "rustv_modules::bytes::rv_starts_with" | "rustv_modules::bytes::rv_ends_with"
+                | "rv_text_contains", 2) => return self.buffer_read(target, words),
             ("rv_list_first" | "rv_list_last" | "rv_map_len" | "rv_set_len", 1) => {
                 let first = self.simple_place(words)?;
                 return Some(format!("RvRead::{target}(&{first})"));
@@ -257,7 +295,7 @@ impl Scope {
         match key {
             [word] => numeric(word) || self.bindings.contains_key(word),
             [name, op, offset] if self.bindings.contains_key(name)
-                && matches!(op.as_str(), "+" | "-") && numeric(offset) => true,
+                && matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "&" | "^" | "|") && numeric(offset) => true,
             _ => self.simple_place(key).is_some(),
         }
     }
@@ -1542,6 +1580,39 @@ impl Parser {
         Ok(value)
     }
 
+    // A simple immutable binding used only for field reads can point into
+    // its list. Prove this over the rest of a short straight-line block.
+    // A capture, mutation, whole-value use or uncertain scope needs a snapshot.
+    fn field_read_binding(&self, first: usize, pos: usize, scope: &Scope, value: &str) -> bool {
+        let words = &self.words.all;
+        if !self.external.is_empty() || first < 3 || words[first - 3] != "let" || words[first - 1] != "="
+            || words.get(self.words.pos + 1).is_none_or(|token| token != ";")
+            || !scope.pure_offset(&words[pos + 1..self.words.pos])
+            || scope.simple_place(&words[first..pos]).as_deref() != Some(value)
+        {
+            return false;
+        }
+        let name = &words[first - 2];
+        let root = &words[first];
+        let tail = &words[self.words.pos + 2..];
+        let mut used = false;
+        for (at, word) in tail.iter().take(128).enumerate() {
+            match word.as_str() {
+                "}" => return used,
+                "{" | "@{" | "spawn" | "fn" | "|" | "||" => return false,
+                _ if word == root => return false,
+                _ if word == name => {
+                    if tail.get(at + 1).is_none_or(|token| token != ".")
+                        || tail.get(at + 3).is_some_and(|token| matches!(token.as_str(), "(" | ":" | "::"))
+                    { return false; }
+                    used = true;
+                }
+                _ => (),
+            }
+        }
+        false
+    }
+
     fn subscript(&mut self, first: usize, value: &str, scope: &Scope) -> Result<String> {
         let pos = self.words.pos;
         let receiver = self.expression_type(scope, first);
@@ -1568,6 +1639,11 @@ impl Parser {
             // Comparison borrows both operands. Keep the ordinary owned
             // read if the index or the other operand can change the list.
             format!("(*RvList::element_ref(&{value},{start}))")
+        } else if self.at("]")
+            && matches!(self.declarations.typing.graph.parts(receiver), Some(("list", _)))
+            && self.field_read_binding(first, pos, scope, value)
+        {
+            format!("RvList::element_ref(&{value},{start})")
         } else {
             format!("({value}).element({start})")
         };
