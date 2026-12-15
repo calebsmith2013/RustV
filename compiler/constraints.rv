@@ -75,7 +75,7 @@ fn parse_bounds(list<text> tokens, int start, text parameter, bool freestanding,
         else if list_contains(traits, name) { code += " + rv_" + name; }
         else {
             return ParsedType("", item.next,
-                "unknown bound " + name + " for " + parameter + ", expected eq, ord, add, number, integer, signed, float, show, json or send");
+                "unknown bound " + name + " for " + parameter);
         }
         if type_token(tokens, item.next) != "+" { break ParsedType(code, item.next, ""); }
         pos = item.next + 1;

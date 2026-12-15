@@ -5,6 +5,21 @@
 use super::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+// Keep reservation, spelling hints and editor completions in one order.
+// The seed and RustV parsers check the actual operations independently.
+pub(super) const BOUNDS: &[(&str, &str)] = &[
+    ("eq", "Equality comparisons"),
+    ("ord", "Total order and equality"),
+    ("add", "Addition and text concatenation"),
+    ("number", "Arithmetic on int, i64, f32 and f64"),
+    ("integer", "Bit operations, total order and ranges on int and i64"),
+    ("signed", "Negation and arithmetic on i64, f32 and f64"),
+    ("float", "Decimal precision and arithmetic on f32 and f64"),
+    ("show", "Text interpolation"),
+    ("json", "Read and write typed JSON with use std json"),
+    ("send", "Owned values that can be shared with a native task"),
+];
+
 #[derive(Clone)]
 pub(super) struct Requirement {
     pub name: String,
@@ -22,6 +37,57 @@ pub(super) struct Contracts {
 }
 
 impl Contracts {
+    // The parser stopped immediately after an unrecognized bound. Retain
+    // its source position, and avoid suggesting impossible or repeated
+    // constraints on either side of that name in the same parameter.
+    pub fn bound_hint(
+        &self,
+        message: &mut String,
+        words: &[String],
+        at: usize,
+        freestanding: bool,
+        has_json: bool,
+    ) {
+        let Some(name) = words.get(at) else { return };
+        let mut start = at;
+        let mut end = at;
+        while start >= 2 && words[start - 1] == "+" {
+            start -= 2;
+        }
+        while end + 2 < words.len() && words[end + 1] == "+" {
+            end += 2;
+        }
+        let others: BTreeSet<_> = (start..=end)
+            .step_by(2)
+            .filter(|&i| i != at)
+            .map(|i| words[i].as_str())
+            .collect();
+        let builtins: Vec<_> = BOUNDS
+            .iter()
+            .map(|&(name, _)| name)
+            .filter(|&name| (name != "show" || !freestanding) && (name != "json" || has_json))
+            .filter(|candidate| {
+                others
+                    .iter()
+                    .all(|bound| super::obligations::adds_bound(bound, candidate))
+            })
+            .collect();
+        let traits = self
+            .members
+            .keys()
+            .map(String::as_str)
+            .filter(|name| !others.contains(name));
+        let candidates = builtins.iter().copied().chain(traits);
+        if let Some(replacement) = super::spelling::closest(name, candidates) {
+            message.push_str(&format!("\n  = did you mean `{replacement}`?"));
+        } else if !builtins.is_empty() {
+            message.push_str(&format!(
+                ", expected {} or a declared trait",
+                builtins.join(", ")
+            ));
+        }
+    }
+
     pub fn clear(&mut self) {
         self.bounds.clear();
     }
@@ -54,7 +120,7 @@ impl Contracts {
         if !self.defined.insert(name.to_owned()) {
             return Err(format!("duplicate trait {name}"));
         }
-        if matches!(name, "add" | "number" | "integer" | "signed" | "float" | "ord" | "eq" | "send" | "show" | "json" | "Self") {
+        if name == "Self" || BOUNDS.iter().any(|&(bound, _)| name == bound) {
             return Err(format!("reserved trait name {name}"));
         }
         Ok(())

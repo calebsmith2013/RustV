@@ -1088,6 +1088,20 @@ fn main() {}"""
         edit(48, "fn mask<T: float>(T x) -> T { x & x } fn main() {}")
         errors = diagnostics(48)
         assert len(errors) == 1 and "excludes" in errors[0]["message"] and not actions(errors), errors
+        # Fix only the misspelling. The CLI and editor share the same location.
+        sample = "fn mask<T: integre>(T x) -> T { x & x } fn main() {}"
+        edit(49, sample)
+        errors = diagnostics(49)
+        assert len(errors) == 1 and "did you mean `integer`?" in errors[0]["message"], errors
+        action, = actions(errors)
+        assert action["isPreferred"]
+        change, = action["edit"]["changes"][uri]
+        assert change == dict(range=errors[0]["range"], newText="integer")
+        edit(50, change["newText"], range=change["range"])
+        assert diagnostics(50) == []
+        edit(51, "fn mask<T: float + integre>(T x) -> T { x & x } fn main() {}")
+        errors = diagnostics(51)
+        assert len(errors) == 1 and not actions(errors), errors
         shutdown()
     finally:
         if proc.poll() is None:

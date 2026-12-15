@@ -406,6 +406,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/bit_updates.py
 	python3 tests/syntax.py
 	python3 tests/generic_bounds.py
+	python3 tests/spelling.py
 	python3 tests/generic_bodies.py
 	python3 tests/numeric_bounds.py
 	python3 tests/type_requirements.py

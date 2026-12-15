@@ -72,7 +72,7 @@
 
 - The compiler avoids temporary lists for expressions with a single operator and for simple pairs inside longer expressions. The three stages check precedence and grouping against 1,694 integer and boolean expressions.
 
-- Missing-bound suggestions preserve unrelated constraints and remove weaker ones. For example, a comparison on `T: eq` suggests `T: ord`. Editor completions omit implied and incompatible bounds, including inside `impl` blocks.
+- Missing-bound suggestions preserve unrelated constraints and remove weaker ones. For example, a comparison on `T: eq` suggests `T: ord`. Editor completions omit implied and incompatible bounds, including inside `impl` blocks. RustV now suggests corrections for misspelled bounds and trait names when it finds a single closest match that fits the other bounds.
 
 - Compiler startup does less work for short programs. The first library call looks up only the signatures, argument labels and record fields it needs. Compare five small programs in fresh compiler processes with [the startup benchmark](docs/toolchain.md#compile-speed).
 

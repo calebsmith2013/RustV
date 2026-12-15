@@ -153,6 +153,8 @@ Run `python3 tests/project_docs.py` across all three stages. With Playwright ins
 
 Generic bound fixes in `bootstrap/lsp/fixes.rs` use source symbols, the type parameter list and the compiler's existing bound implications. Locate a method's own parameter before checking its enclosing implementation. Preserve trait aliases and comments. Leave changes to an API's constraints out of the automatic CLI fixer. Run `python3 tests/lsp.py build/rustv1` for stale diagnostics, unsaved edits and a round trip through the checker.
 
+Keep the built-in bound names and completion descriptions in `bootstrap/constraints.rs::BOUNDS`. The parser uses this list for trait name reservations and `bound_hint`. For a misspelled bound, filter out duplicates, implied bounds and conflicts on either side, then use the ordinary spelling edit in the editor. `tests/lsp.py` also checks the edited source.
+
 In a type parameter list, `bootstrap/lsp/features.rs` calls `obligations::adds_bound` to omit bounds already guaranteed or ruled out by a previous one. This includes `impl<T: ...>` blocks. Run `python3 tests/lsp.py --catalog` to check completions and inferred diagnostics against the driver.
 
 The incremental worker passes `diagnostics` alongside human errors. `check::collect_source` converts byte offsets to UTF-16 ranges, including links to the declaration in other files. Documented SDK packages run in this same worker. For packages outside the catalog and mixed Cargo projects the fallback reads rendered diagnostics and keeps Cargo disabled. Preserve the spelling suggestions used by `fixes::suggestion`.

@@ -77,18 +77,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
     let line = before.rsplit(['\n', ';']).next().unwrap_or("").trim();
     let mut list = BTreeMap::new();
     if let Some(bounds) = bound_slot(before) {
-        for (name, detail) in [
-            ("eq", "Equality comparisons"),
-            ("ord", "Total order and equality"),
-            ("add", "Addition and text concatenation"),
-            ("number", "Arithmetic on int, i64, f32 and f64"),
-            ("integer", "Bit operations, total order and ranges on int and i64"),
-            ("signed", "Negation and arithmetic on i64, f32 and f64"),
-            ("float", "Decimal precision and arithmetic on f32 and f64"),
-            ("show", "Text interpolation"),
-            ("json", "Read and write typed JSON with use std json"),
-            ("send", "Owned values that can be shared with a native task"),
-        ] {
+        for &(name, detail) in super::super::constraints::BOUNDS {
             if bounds.split('+').map(str::trim).filter(|word| !word.is_empty())
                 .all(|word| super::super::obligations::adds_bound(word, name))
             {

@@ -1743,6 +1743,13 @@ mod scanner {
         }
     }
 
+    pub(super) fn spelling_distance(word: &str, name: &str, limit: usize) -> usize {
+        // Borrow both identifiers for the duration of the comparison.
+        rv_spelling_distance(word.len() as u64, name.len() as u64, limit as u64, |i, j| {
+            word.as_bytes()[i as usize] == name.as_bytes()[j as usize]
+        }) as usize
+    }
+
     pub(super) fn bound_proof(bound: &str, needed: &str) -> super::obligations::Proof {
         use super::obligations::Proof;
         match rv_bound_proof(bound.to_owned(), needed.to_owned()) {

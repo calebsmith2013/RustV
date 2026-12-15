@@ -914,7 +914,12 @@ Rain count 2
 * Use `T: send` for owned values you can pass to and share with a native
   task. The native compiler checks the thread-safety and lifetime requirements.
 
-For example, one function can select bits from either integer type,
+For a misspelling such as `T: integre`, RustV suggests `integer` when it
+is the unique closest match. It also checks the names of declared traits.
+In `T: float + integre`, the compiler leaves out the suggestion because
+`float` and `integer` cannot apply to the same type.
+
+One function can select bits from either integer type,
 and another can format a fraction of either precision. Use `show` for
 plain interpolation such as `f"{value}"`. The explicit formats below
 already identify the numeric operation.

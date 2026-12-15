@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Suggestions shared by the compiler and the offline playground.
 
-// RustV identifiers are ASCII. Keep all three rows on the stack and bound
-// the work even on a malformed source file with a very long identifier.
+// Bound the work even on malformed input. RustV identifiers are ASCII.
 const MAX_NAME: usize = 64;
 
 // Optimal string alignment distance counts adjacent transpositions (for
 // example circel → circle) as a single edit.
+// The seed deliberately uses an independent full dynamic program.
+#[cfg(not(rv_scanner))]
 fn distance(word: &[u8], name: &[u8]) -> usize {
     let mut previous = [0; MAX_NAME + 1];
     let mut row: [usize; MAX_NAME + 1] = std::array::from_fn(|i| i);
@@ -42,7 +43,10 @@ pub(crate) fn closest<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) 
         {
             continue;
         }
+        #[cfg(not(rv_scanner))]
         let edits = distance(word.as_bytes(), name.as_bytes());
+        #[cfg(rv_scanner)]
+        let edits = super::scanner::spelling_distance(word, name, best);
         if edits == 0 {
             return None;
         }

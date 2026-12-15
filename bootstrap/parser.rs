@@ -3157,7 +3157,15 @@ impl Parser {
     // parsers. Its declaration gives it scope in fields, function signatures
     // and bodies, including local annotations and callback types.
     fn type_parameters(&mut self, owner: Option<&str>) -> Result<TypeParameters> {
-        let parameters = self.parse_parameters(owner)?;
+        let parameters = self.parse_parameters(owner).map_err(|mut error| {
+            if error.starts_with("unknown bound ") {
+                self.declarations.contracts.bound_hint(
+                    &mut error, &self.words.all, self.words.pos.saturating_sub(1),
+                    self.freestanding, self.standard.contains("json"),
+                );
+            }
+            error
+        })?;
         for parameter in &parameters.names {
             let name = parameter.strip_prefix("rv_").unwrap_or(parameter);
             if self.declarations.is_parameter(name) {
@@ -3246,7 +3254,7 @@ impl Parser {
                     custom = format!(" + rv_{bound}");
                     &custom
                 }
-                _ => return Err(format!("unknown bound {bound} for {name}, expected eq, ord, add, number, integer, signed, float, show, json or send")),
+                _ => return Err(format!("unknown bound {bound} for {name}")),
             });
             if !self.at("+") { return Ok(code); }
             self.discard()?;
