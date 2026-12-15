@@ -235,8 +235,7 @@ fn reference_key(index: &Index, doc: &Document, i: usize) -> Option<Key> {
             let key = index.resolve(doc, callee)?;
             let (source, owner) = index.find(&key)?;
             if owner.kind != 12 { return None; }
-            let body = (owner.index + 1..source.names.len())
-                .find(|&j| source.word(j) == "{")?;
+            let body = owner.limit;
             return source.definitions.iter()
                 .find(|d| d.index > owner.index && d.index < body && d.name == doc.word(i))
                 .map(|d| d.key.clone());
@@ -258,7 +257,9 @@ fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Str
         return "null".into();
     };
     let arg = if label_at(doc, first) {
-        params.iter().position(|p| p.split_whitespace().last() == Some(doc.word(first))).unwrap_or(arg)
+        params.iter().position(|p| {
+            p.split('=').next().and_then(|p| p.split_whitespace().last()) == Some(doc.word(first))
+        }).unwrap_or(arg)
     } else {
         arg
     };

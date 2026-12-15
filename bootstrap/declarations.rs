@@ -170,6 +170,10 @@ impl Declarations {
         self.signatures.get(target)?.slots.iter().find(|slot| slot.position == position).copied()
     }
 
+    pub(super) fn defaults(&self, target: &str) -> &[usize] {
+        self.signatures.get(target).map_or(&[], |shape| &shape.defaults)
+    }
+
     pub(super) fn parameter_names(&self, target: &str) -> Option<&[String]> {
         self.signatures.get(target).map(|shape| shape.names.as_slice())
     }

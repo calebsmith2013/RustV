@@ -284,6 +284,17 @@ fn main() {
         edit(21, sample)
         errors = diagnostics(21)
         assert len(errors) == 1 and errors[0]["range"]["start"] == position(sample, "amont"), errors
+        sample = """fn combine(int first = 1, list<int> items = [first, 2],
+    int last = if first < 2 { 3 } else { first }, int extra = 0) -> int {
+    items[0] + last + extra
+}
+fn main() { let total = combine(extra: 42); }"""
+        edit(22, sample)
+        assert diagnostics(22) == []
+        assert at_label("definition", "first, 2")["range"]["start"] == position(sample, "first =")
+        assert at_label("definition", "extra:")["range"]["start"] == position(sample, "extra =")
+        help = at_label("signatureHelp", "42)")
+        assert help["activeParameter"] == 3 and len(help["signatures"][0]["parameters"]) == 4, help
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

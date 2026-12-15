@@ -7,12 +7,14 @@ use std::fmt::Write;
 
 pub(super) struct Arguments {
     pub(super) setup: String,
+    pub(super) omitted: bool,
     pub(super) values: Vec<String>,
 }
 
 impl Arguments {
     pub(super) fn render(self, target: &str) -> String {
-        let call = format!("{target}({})", self.values.join(","));
+        let prefix = if self.omitted { "__defaults_" } else { "" };
+        let call = format!("{prefix}{target}({})", self.values.join(","));
         with_setup(self.setup, call)
     }
 }
@@ -84,25 +86,31 @@ impl Order {
         values: Vec<String>,
     ) -> Result<Arguments> {
         let mut setup = String::new();
-        let Some(order) = self.0 else {
-            return Ok(Arguments { setup, values });
-        };
-        let names = parser
-            .declarations
-            .parameter_names(target)
-            .expect("labels need a signature");
-        if let Some((_, name)) = names.iter().enumerate().find(|(i, _)| !order.contains(i)) {
-            return Err(format!("missing argument {name}"));
+        let defaults = parser.declarations.defaults(target);
+        if self.0.is_none() && defaults.is_empty() {
+            return Ok(Arguments { setup, values, omitted: false });
         }
-        if order.iter().copied().eq(0..values.len()) {
-            return Ok(Arguments { setup, values });
+        let names = parser.declarations.parameter_names(target).expect("function signature");
+        if values.len() > names.len() {
+            // Leave excessive positional arguments to the declaration check.
+            return Ok(Arguments { setup, values, omitted: false });
+        }
+        let omitted = values.len() < names.len();
+        let order = self.0.unwrap_or_else(|| (0..values.len()).collect());
+        for (index, name) in names.iter().enumerate() {
+            if !order.contains(&index) && !defaults.contains(&index) {
+                return Err(format!("missing argument {name}"));
+            }
+        }
+        if !omitted && order.iter().copied().eq(0..values.len()) {
+            return Ok(Arguments { setup, values, omitted });
         }
         // Evaluate values in written order, including early exits via ?.
         // Callback expressions are function names or closures. Leave them
         // inline so their parameter types come from the callee.
-        let mut sorted = vec![String::new(); values.len()];
+        let mut sorted = vec!["None".to_owned(); names.len()];
         for (&position, value) in order.iter().zip(values) {
-            sorted[position] = if parser
+            let argument = if parser
                 .declarations
                 .callback_slot(target, position)
                 .is_some()
@@ -113,6 +121,11 @@ impl Order {
                 write!(setup, "let {local} = {value}; ").unwrap();
                 local
             };
+            sorted[position] = if omitted && defaults.contains(&position) {
+                format!("Some({argument})")
+            } else {
+                argument
+            };
         }
         if let Some(trace) = &mut parser.trace {
             trace.named_arguments(start..parser.words.pos - 1, &order, &setup, &sorted);
@@ -120,6 +133,7 @@ impl Order {
         Ok(Arguments {
             setup,
             values: sorted,
+            omitted,
         })
     }
 }

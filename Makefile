@@ -317,6 +317,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/type_aliases.py
 	python3 tests/type_arguments.py
 	python3 tests/named_arguments.py
+	python3 tests/default_arguments.py
 	python3 tests/signatures.py
 	python3 tests/value_calls.py
 	python3 tests/declarations.py

@@ -23,6 +23,10 @@ The seed and `compiler/syntax.rv` recognize `try option` and `try result` as exp
 
 The signature scan in `compiler/types.rv` and `bootstrap/signatures.rs` collects parameter names and callback positions before parsing bodies. `bootstrap/named_arguments.rs` checks the positional prefix and maps each label to its slot. Preserve source evaluation order, early exits, callback inference and source spans when reordering. A label becomes `@argN` in the browser token stream. The evaluator uses the corresponding parameter type when evaluating each argument in source order. Only functions declared in the input sources expose parameter names. Run `python3 tests/named_arguments.py` and `node tests/named_arguments.cjs`, plus the LSP and completion tests.
 
+### Defaults
+
+The native compiler parses default expressions in the declaration scope. The RustV header scan in `compiler/types.rv` and the seed in `bootstrap/signatures.rs` skip nested expressions to find the next parameter. `bootstrap/parser.rs` keeps a full-arity entry point for callbacks and hosts. Calls with omissions use a second entry point that takes `Option<T>` per default and evaluates each missing value after the preceding bindings. Explicit `none()` stays distinct. Verify both output modes, diagnostics and editor navigation with `python3 tests/default_arguments.py`, `python3 tests/signatures.py` and `python3 tests/lsp.py`. Playground support is deferred.
+
 ## Callback patterns
 
 `bootstrap/patterns.rs` parses callback parameters at the same pattern depth as loop items. A parameter must always match. Plain tuples and records lower directly to closure parameters. A capture or list view needs extraction in the body so it can borrow the argument and clone bound values. `playground/runtime.js` uses the existing `bindPattern` for each invocation. Check `tests/callback_patterns.rv` with `python3 tests/tuples.py` and `node tests/tuples.cjs`. Both cover nested destructuring and mutable captures. `tests/lsp.py` checks parameter scope and signature commas, and `tests/completion.cjs` checks field inference.

@@ -322,36 +322,25 @@ impl Document {
                         start -= 1;
                     }
                     let public = self.namespace.is_empty() || self.word(start) == "pub";
-                    let end = (i + 2..count)
+                    let mut end = (i + 2..count)
                         .find(|&j| matches!(self.word(j), "{" | ";"))
                         .unwrap_or(count);
                     let mut params = vec![];
                     if kind == 12 || kind == 23 {
                         if let Some(open) = (i + 2..end).find(|&j| self.word(j) == "(") {
+                            if closing[open] < count && closing[open] > end {
+                                end = (closing[open] + 1..count)
+                                    .find(|&j| matches!(self.word(j), "{" | ";"))
+                                    .unwrap_or(count);
+                            }
                             let close = closing[open].min(end);
-                            let mut first = open + 1;
-                            let mut depth = 0usize;
-                            for j in first..=close {
-                                if j == close || depth == 0 && self.word(j) == "," {
-                                    if j > first {
-                                        let detail = self.text_span(first, j);
-                                        if kind == 12 && j > first + 1 {
-                                            let limit = closing.get(end).copied().unwrap_or(count);
-                                            self.binding(j - 1, limit, detail.clone());
-                                        }
-                                        params.push(detail);
-                                    }
-                                    first = j + 1;
-                                } else {
-                                    match self.word(j) {
-                                        "<" | "(" => depth += 1,
-                                        ">" if self.word(j - 1) != "-" => {
-                                            depth = depth.saturating_sub(1)
-                                        }
-                                        ")" => depth = depth.saturating_sub(1),
-                                        _ => (),
-                                    }
+                            for param in super::super::signatures::parameters(&self.names, open, close) {
+                                let detail = self.text_span(param.start, param.end);
+                                if kind == 12 && param.name > param.start {
+                                    let limit = closing.get(end).copied().unwrap_or(count);
+                                    self.binding(param.name, limit, detail.clone());
                                 }
+                                params.push(detail);
                             }
                         }
                     }
@@ -364,7 +353,7 @@ impl Document {
                         detail: self.text_span(start, end),
                         docs: self.comment(start),
                         public,
-                        limit: count,
+                        limit: end,
                         params,
                     });
                     i = end;

@@ -1514,6 +1514,7 @@ mod scanner {
         super::signatures::Layout {
             count: shape.p_count as usize,
             names: Arc::unwrap_or_clone(shape.p_names.0),
+            defaults: shape.p_defaults.0.iter().map(|&n| n as usize).collect(),
             slots: shape.p_slots.0.iter()
                 .map(|slot| super::signatures::CallbackSlot {
                     position: slot.p_position as usize,

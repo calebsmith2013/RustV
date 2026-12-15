@@ -190,6 +190,8 @@ fn tuple_code(items: Vec<String>) -> String {
 #[derive(Default)]
 struct Parameters {
     params: Vec<String>,
+    names: Vec<String>,
+    defaults: Vec<(usize, String)>,
     external: Vec<(String, String)>,
     scope: Scope,
     exported: bool,
@@ -1155,8 +1157,9 @@ impl Parser {
                 return Err(format!("{}.{} expects {hint}, got {}", op.module, op.name, args.len()));
             }
         }
-        self.declarations.value(pos, target, Fields::Positional(args.len()), false);
-        order.finish(self, pos + 2, target, args)
+        let arguments = order.finish(self, pos + 2, target, args)?;
+        self.declarations.value(pos, target, Fields::Positional(arguments.values.len()), false);
+        Ok(arguments)
     }
 
     // Evaluate subscript expressions in source order before the RHS. The
@@ -1388,7 +1391,7 @@ impl Parser {
             return self.native_table(kind);
         }
         let start = self.words.pos + 1;
-        let Arguments { setup, values: args } = self.call_arguments(&target, scope)?;
+        let Arguments { setup, values: args, omitted } = self.call_arguments(&target, scope)?;
         // A record can share a helper's name. Its constructor must take
         // precedence for a variable or field just as it does for a literal.
         if let Some(fields) = self.declarations.constructor_fields(&target) {
@@ -1446,7 +1449,8 @@ impl Parser {
         } else {
             &target
         };
-        let call = self.test_call(pos, target, format!("{target}{types}({args})"));
+        let prefix = if omitted { "__defaults_" } else { "" };
+        let call = self.test_call(pos, target, format!("{prefix}{target}{types}({args})"));
         let call = if self.synchronous || target.starts_with("::") {
             call
         } else if operations::value_call(target) && !self.declarations.is_function(target) {
@@ -1801,9 +1805,15 @@ impl Parser {
     // return or ? to bypass the join at the end of this invocation.
     fn callable_body(&mut self, scope: Scope, result: Option<&str>) -> Result<String> {
         let caller = std::mem::take(&mut self.spawned);
+        let body = self.body_with_prefix(scope, result, "")?;
+        self.spawned = caller;
+        Ok(body)
+    }
+
+    fn body_with_prefix(&mut self, scope: Scope, result: Option<&str>, prefix: &str) -> Result<String> {
         let mut body = String::new();
-        self.block(scope, &mut body)?;
-        if std::mem::replace(&mut self.spawned, caller) {
+        self.block_with_prefix(scope, &mut body, prefix)?;
+        if std::mem::take(&mut self.spawned) {
             let ty = result.map_or_else(String::new, |ty| format!(": {ty}"));
             body = format!("{{ let mut tasks = Vec::new(); let result{ty} = async {body}.await; join_tasks(tasks).await; result }}\n");
         }
@@ -2132,8 +2142,23 @@ impl Parser {
         Ok((ty, Binding::Callback { arity: params.len(), writable }))
     }
 
-    fn parameter(&self, values: &mut Parameters, param: String, ty: String, binding: Binding) -> Result<()> {
+    fn parameter(&mut self, values: &mut Parameters, param: String, ty: String, binding: Binding) -> Result<()> {
         self.check_binding(&param)?;
+        if self.at("=") {
+            self.take()?;
+            if values.exported {
+                return Err("exported native functions cannot have parameter defaults".into());
+            }
+            if matches!(binding, Binding::Callback { .. }) {
+                return Err("callback parameters cannot have default values".into());
+            }
+            if self.at(")") || self.at(",") {
+                return Err(format!("expected a default value for {param}"));
+            }
+            // Parse in the declaring file with exactly the earlier parameters.
+            let value = self.expression(&values.scope, 0)?;
+            values.defaults.push((values.params.len(), value));
+        }
         if values.scope.bindings.insert(param.clone(), binding).is_some() {
             return Err(format!("duplicate parameter {param}"));
         }
@@ -2142,6 +2167,7 @@ impl Parser {
         }
         let prefix = if matches!(binding, Binding::Mutable | Binding::Callback { writable: true, .. }) { "mut " } else { "" };
         values.params.push(format!("{prefix}p_{param}: {ty}"));
+        values.names.push(param);
         Ok(())
     }
 
@@ -2338,7 +2364,7 @@ impl Parser {
         let mut values = Parameters { exported: abi.is_some(), ..Default::default() };
         self.declarations.type_parameters(&name, parameters.len());
         let mut result = self.signature(&mut values)?;
-        let Parameters { mut params, external: external_params, scope, .. } = values;
+        let Parameters { mut params, names, defaults, external: external_params, scope, .. } = values;
         if let Some(abi) = abi {
             abi.export(&name, external_params, &result)?;
         }
@@ -2353,10 +2379,37 @@ impl Parser {
             "()" | "u64" | "std::result::Result<(),String>" | "std::result::Result<u64,String>")) {
             return Err("expected fn main()".into());
         }
-        let body = self.callable_body(scope, Some(&result))?;
         // Hosts often call small numerical kernels from a separate crate.
         // Make the body available there, leaving the cost decision to rustc.
         let signature = if self.synchronous { "#[inline] pub fn" } else { "pub async fn" };
-        Ok(format!("{signature} rv_{name}{generics}({}) -> {result} {body}", params.join(",")))
+        let header = format!("{signature} rv_{name}{generics}({}) -> {result}", params.join(","));
+        if defaults.is_empty() {
+            let body = self.callable_body(scope, Some(&result))?;
+            return Ok(format!("{header} {body}"));
+        }
+        // Keep the full arity entry point for function references, callbacks
+        // and synchronous hosts. Omission has its own entry point so even
+        // option<T> parameters distinguish a missing value from explicit none().
+        let helper = format!("__defaults_rv_{name}");
+        self.exports.push(helper.clone());
+        let mut prefix = String::new();
+        let mut args = names.iter().map(|n| format!("p_{n}")).collect::<Vec<_>>();
+        for (i, value) in defaults {
+            let (binding, ty) = params[i].split_once(": ").unwrap();
+            prefix.push_str(&format!(
+                "let {binding}: {ty} = match __arg_{i} {{ Some(v) => v, None => {value} }};\n"
+            ));
+            params[i] = format!("__arg_{i}: Option<{ty}>");
+            args[i] = format!("Some({})", args[i]);
+        }
+        // A default expression may have started a task in this scope.
+        let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
+        let types = parameters.iter().filter_map(|param| param.split_once(':').map(|t| t.0)).collect::<Vec<_>>();
+        let types = if types.is_empty() { String::new() } else { format!("::<{}>", types.join(",")) };
+        let wait = if self.synchronous { "" } else { ".await" };
+        Ok(format!(
+            "{header} {{ {helper}{types}({}){wait} }}\n{signature} {helper}{generics}({}) -> {result} {body}",
+            args.join(","), params.join(",")
+        ))
     }
 }

@@ -2,6 +2,10 @@
 
 ## Unreleased — 0.0.5-dev
 
+### Added
+
+- [Default arguments](docs/language.md#default-arguments) can use earlier parameters and calls in the declaring module. Supply overrides by name or position. Signature help and navigation follow parameter names through default expressions.
+
 ## [0.0.4](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.4) — 2026-12-14
 
 ### Added

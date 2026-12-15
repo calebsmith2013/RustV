@@ -13,6 +13,7 @@ pub(super) struct Layout {
     pub(super) count: usize,
     pub(super) names: Vec<String>,
     pub(super) slots: Vec<CallbackSlot>,
+    pub(super) defaults: Vec<usize>,
 }
 
 // The seed mirrors compiler/records.rv. A comma inside a generic or tuple type
@@ -53,10 +54,16 @@ pub(super) fn discover(words: &[String], mut register: impl FnMut(String, Layout
             input = &input[1..];
             continue;
         }
-        let end = tail
-            .iter()
-            .position(|t| matches!(t.as_str(), "{" | "}" | ";"))
-            .unwrap_or(tail.len());
+        let mut parens = usize::from(open == "(");
+        let end = tail.iter().position(|t| {
+            match t.as_str() {
+                "(" => parens += 1,
+                ")" => parens = parens.saturating_sub(1),
+                "{" | "}" | ";" if parens == 0 => return true,
+                _ => (),
+            }
+            false
+        }).unwrap_or(tail.len());
         let (header, rest) = tail.split_at(end);
         input = rest;
         // Skip the type parameters and their bounds before counting slots.
@@ -86,18 +93,85 @@ pub(super) fn discover(words: &[String], mut register: impl FnMut(String, Layout
     }
 }
 
+// Default expressions can contain argument lists, branches and generics.
+// The seed and editor use this walk. RustV implements it in compiler/types.rv.
+fn default_end(words: &[String], start: usize) -> usize {
+    let mut depth = 0usize;
+    let mut types = 0usize;
+    for (pos, token) in words.iter().enumerate().skip(start) {
+        match token.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" if depth == 0 => return pos,
+            ")" | "]" | "}" => depth -= 1,
+            _ if depth != 0 => (),
+            "<" if pos > start && (types > 0 || matches!(words[pos - 1].as_str(), ":" | "list" | "map" | "set")) => types += 1,
+            ">" => types = types.saturating_sub(1),
+            "," if types == 0 => return pos,
+            _ => (),
+        }
+    }
+    words.len()
+}
+
+pub(super) struct Parameter {
+    pub(super) start: usize,
+    pub(super) name: usize,
+    pub(super) end: usize,
+}
+
+// Keep source ranges for navigation, including on incomplete input. A label
+// refers to the parameter name, never to the final token of a default.
+pub(super) fn parameters(words: &[String], open: usize, close: usize) -> Vec<Parameter> {
+    let mut ranges = Vec::new();
+    let mut first = open + 1;
+    let mut depth = 0usize;
+    let mut i = first;
+    while i <= close {
+        if i == close || depth == 0 && matches!(words[i].as_str(), "," | "=") {
+            let end = if i < close && words[i] == "=" {
+                default_end(&words[..close], i + 1)
+            } else { i };
+            if i > first {
+                ranges.push(Parameter { start: first, name: i - 1, end });
+            }
+            first = end + 1;
+            i = first;
+        } else {
+            match words[i].as_str() {
+                "<" | "(" => depth += 1,
+                ">" if words[i - 1] != "-" => depth = depth.saturating_sub(1),
+                ")" => depth = depth.saturating_sub(1),
+                _ => (),
+            }
+            i += 1;
+        }
+    }
+    ranges
+}
+
 #[cfg(not(rv_scanner))]
 fn layout(header: &[String]) -> Layout {
     let mut result = Layout {
         count: 0,
         names: Vec::new(),
         slots: Vec::new(),
+        defaults: Vec::new(),
     };
     let mut words = header.iter().map(String::as_str).peekable();
     let mut nested = 0;
     let mut callback = None;
     let mut first = true;
     while let Some(word) = words.next() {
+        if nested == 0 && callback.is_none() && !first && word == "=" {
+            let start = header.len() - words.len();
+            result.names.push(header[start - 2].clone());
+            result.defaults.push(result.count - 1);
+            for _ in start..default_end(header, start) {
+                words.next();
+            }
+            first = true;
+            continue;
+        }
         if nested == 0 && callback.is_none() && !first && matches!(word, "," | ")") {
             result.names.push(header[header.len() - words.len() - 2].clone());
         }

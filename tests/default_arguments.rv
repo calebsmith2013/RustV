@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn main() -> result<unit> {
+    let value = compute(last: read(3), first: read(1));
+    let other = compute(4, 5);
+    if value != 123 || other != 456 { return err("evaluation order"); }
+    if pair(3) != (3, 3) || pair::<text>("a", second: "b") != ("a", "b") {
+        return err("generic parameter");
+    }
+    let explicit: option<int> = none();
+    if optional() != some(7) || optional(explicit) != none() { return err("explicit none"); }
+    let answer = invoke(plus: |n| n + 1);
+    if answer != 5 || pass(compute) != 987 { return err("callback"); }
+    if increment() != 42 || choose(4) != 8 || choose(7) != 7 { return err("conditional"); }
+    if list_len(values()) != 3 || late() != none() { return err("nested values"); }
+    print(f"{value} {other} {answer}");
+    ok(())
+}
+
+fn read(int n) -> int { print(f"read {n}"); n }
+
+fn compute(int first, int middle = read(first + 1), int last = read(middle + 1)) -> int {
+    first * 100 + middle * 10 + last
+}
+
+fn pair<T>(T first, T second = first) -> (T, T) { (first, second) }
+fn optional(option<int> n = some(7)) -> option<int> { n }
+fn invoke(int n = 4, fn(int) -> int plus) -> int { plus(n) }
+fn pass(fn(int, int, int) -> int f) -> int { f(9, 8, 7) }
+fn increment(mut int n = 41) -> int { n += 1; n }
+fn choose(int n, bool low = n < 5, int result = if low { n * 2 } else { n }) -> int { result }
+fn values(list<int> ns = [1, 2, 3]) -> list<int> { ns }
+fn late(int n = none::<int>()?) -> option<int> { some(n) }

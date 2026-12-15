@@ -83,7 +83,7 @@ no `eq` declaration.
 
 For a function declared in RustV source, write `parameter: expression`
 to supply a value by name. Positional arguments come first. Named
-arguments may follow in any order. Supply each parameter exactly once.
+arguments may follow in any order. Supply each required parameter once.
 
 ```rustv
 fn within(int value, int lower, int upper) -> bool {
@@ -105,6 +105,34 @@ support labels. Renaming a public parameter affects callers that use
 its label. Positional calls keep working. Use positional arguments for
 SDK operations and calls through callback parameters. Use
 [record syntax](#enums-and-named-construction) for named fields.
+
+### Default arguments
+
+In the native compiler, an `=` after a parameter name supplies a default
+expression. A caller can omit that argument or override it by name.
+
+```rust
+fn range_label(int start, int stop = start + 1, text label = "range") -> text {
+    f"{label} {start}..{stop}"
+}
+
+fn main() {
+    print(range_label(5));
+    print(range_label(5, label: "page"));
+    print(range_label(5, 12));
+}
+```
+
+The three lines read `range 5..6`, `page 5..6` and `range 5..12`.
+Explicit arguments run first in the order written. The function evaluates
+only the missing defaults, once per call in parameter order. Each default
+can use the declaration's imports and earlier parameters. For an
+`option<T>` parameter, passing `none()` overrides the default.
+
+A required parameter can follow an optional one. Use its label when
+skipping an earlier argument. A callback parameter and an exported C
+parameter always require an argument. Passing a function as a callback
+keeps its full parameter list.
 
 ### Build a label from text
 
