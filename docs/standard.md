@@ -196,6 +196,20 @@ has side effects. [Try a guest name](index.html#play/guest), then see how to
 [parse an optional number](api/option.md#read-an-optional-number) without
 discarding a parse error.
 
+## Reporting every invalid value
+
+A loop with `?` stops on the first failure. For a form or import where the
+caller needs every problem at once, [`result.validate`](api/result.md#report-every-invalid-row)
+runs the check once per item. It returns either the complete list of values or
+the list of zero-based positions and errors. Use `result.partition_indexed` to
+keep valid rows alongside the errors. For optional values, [`option.missing`](api/option.md#locate-gaps-in-a-batch)
+returns the positions of all absent entries.
+
+Use [`result.using`](api/result.md#release-a-resource-on-either-outcome) when successful
+acquisition requires cleanup. Its release callback runs after the body returns,
+even if the body uses `?` to return an error. If both fail, the body error comes
+first. Avoid relying on a callback to run after a panic or cancellation.
+
 ## Working with sequences
 
 Import `use std seq;` and pass a named function or an

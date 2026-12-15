@@ -1,6 +1,6 @@
 # Handle success and failure
 
-`result<T>` carries either a value or a text error. Use `result<T, E>` to choose your own error type. Import `std result` for the operations below. A callback runs at most once, only on the branch it handles.
+`result<T>` carries either a value or a text error. Use `result<T, E>` to choose your own error type. Import `std result` for the operations below. A branch callback runs only for its matching outcome. Batch operations visit inputs in order.
 
 ## Label a bad input
 
@@ -169,3 +169,180 @@ Turn `list<result<T, E>>` into `result<list<T>, E>`, preserving order. Return th
 ### `result.partition`
 
 Return `(list<T>, list<E>)` with every success in the first list and every error in the second. Each list preserves the relative order of its inputs.
+
+## Inspect either branch
+
+Log a value or failure without changing it. Use `fold` to produce the same output type on both branches, or `map_both` to change both payload types and keep the result.
+
+```rustv
+use std result;
+
+fn main() {
+    let price = result.inspect(ok::<int>(7), |n| { print(f"Price {n}"); });
+    let issue = result.inspect_err(err::<int>("missing"), |reason| { print(reason); });
+    if result.contains(price, 7) && result.contains_err(issue, "missing") {
+        print(result.fold(price, |n| f"Total {2*n}", |reason| reason));
+    }
+    let display = result.map_both(issue, |n| f"{n}", |reason| 404);
+    print(result.map_or(display, "Unavailable", |s| s));
+}
+```
+
+```text
+Price 7
+missing
+Total 14
+Unavailable
+```
+
+### `result.inspect`
+
+Run a callback on success and return the original result.
+
+### `result.inspect_err`
+
+Run a callback on failure and return the original result.
+
+### `result.contains`
+
+Test the success payload for equality with the expected value. An error returns false.
+
+### `result.contains_err`
+
+Test the error payload for equality with the expected error. Success returns false.
+
+### `result.fold`
+
+Call the matching callback and return its value. Both branches produce the same type.
+
+### `result.map_both`
+
+Transform a success with the first callback or a failure with the second. The new value and error types can differ.
+
+### `result.map_or`
+
+Transform a success or return the fallback on failure. The fallback is evaluated before the call.
+
+## Validate related values
+
+Apply a rule to a successful value, then compute a total. A failed input skips the rule, the explanation and any later computation that depends on it.
+
+```rustv
+use std result;
+
+fn main() -> result<unit> {
+    let count = result.ensure(parse_int("3"), |n| n > 0, |n| f"Invalid count {n}");
+    let price = parse_int("8");
+    let total = result.try_zip_with(count, price, |n, cost| ok::<int>(n * cost));
+    let (units, each, sum) = result.zip3(count, price, total)?;
+    print(f"{units} at {each} costs {sum}");
+    let (a, b) = result.unzip(err::<(int, text)>("missing pair"));
+    if is_err(a) && is_err(b) { print("Both fields failed"); }
+    ok(())
+}
+```
+
+```text
+3 at 8 costs 24
+Both fields failed
+```
+
+### `result.ensure`
+
+Keep a success that passes a predicate. Call the explanation function with the rejected value only when the predicate returns false. Preserve an incoming failure.
+
+### `result.try_zip_with`
+
+Combine two successes with a fallible callback. The first input error wins. Both argument expressions evaluate before the call.
+
+### `result.zip3`
+
+Return a triple of all three successes or the first error from left to right.
+
+### `result.unzip`
+
+Split a successful pair into two results. A failure gives both results the same error.
+
+## Report every invalid row
+
+Validate every input even after a failure. Keep indices for a report or collect all failures when the row numbers are already part of the messages.
+
+```rustv
+use std result;
+
+fn check(int n) -> result<int> {
+    if n == 0 { return err("zero"); }
+    ok(n * 2)
+}
+
+fn main() {
+    if let err(problems) = result.validate([0, 4, 0], check) {
+        for (i, message) in problems { print(f"Row {i} is {message}"); }
+    }
+    let rows = [check(0), check(4), check(0)];
+    if let err(messages) = result.collect_all(rows) { print(text_join(messages, ", ")); }
+    let (valid, invalid) = result.partition_indexed(rows);
+    print(f"{list_len(valid)} valid, {list_len(invalid)} invalid");
+    if let ok(n) = result.first_ok(rows) { print(int_text(n)); }
+}
+```
+
+```text
+Row 0 is zero
+Row 2 is zero
+zero, zero
+1 valid, 2 invalid
+8
+```
+
+### `result.validate`
+
+Run a fallible callback on every item. Return all successes if none failed. Otherwise return a list of zero-based index and error pairs in input order.
+
+### `result.collect_all`
+
+Return all successful values or all errors in order. An empty input succeeds with an empty list. Use `result.collect` to stop at the first error.
+
+### `result.partition_indexed`
+
+Return both groups. Each entry keeps its original zero-based index and its success or failure payload.
+
+### `result.first_ok`
+
+Return the earliest success or a list of all errors. An empty input produces an empty error list. The input list is already evaluated.
+
+## Release a resource on either outcome
+
+Use `result.using` to run a body and then release a resource. A failure returned through `?` inside the body still reaches the release callback. Here the channel closes even when the message cannot be parsed.
+
+```rustv
+use std result;
+use std task;
+
+fn read(task.Channel queue) -> result<int> {
+    task.send(queue.sender, "bad")?;
+    let raw = option_ok_or(task.receive(queue.receiver), "empty")?;
+    let value = parse_int(raw)?;
+    ok(value)
+}
+
+fn close(task.Channel queue) -> result<unit> {
+    task.close(queue.receiver);
+    print("Closed");
+    ok(())
+}
+
+fn main() {
+    let outcome = result.using(task.channel(1), read, close);
+    if let err(problems) = outcome { print(f"{list_len(problems)} failure"); }
+}
+```
+
+```text
+Closed
+1 failure
+```
+
+### `result.using`
+
+A failed acquisition returns a one-element error list and skips both callbacks. After successful acquisition the body runs once, followed by release once. Both receive the same handle through RustV value copies. If both fail, the error list contains the body error first. A successful body returns its value only after release succeeds. This covers returned results. A panic, cancellation that drops the task or process termination can prevent release.

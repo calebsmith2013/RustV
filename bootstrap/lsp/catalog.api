@@ -1381,17 +1381,32 @@ args	none
 args	ok	value
 args	option.and_then	value	next
 args	option.collect	items
+args	option.compact	values
+args	option.contains	value	expected
 args	option.filter	value	keep
+args	option.first_some	values
 args	option.flatten	value
+args	option.fold	value	absent	present
+args	option.indexed	values
+args	option.inspect	value	visit
 args	option.is_none_or	value	test
 args	option.is_some_and	value	test
 args	option.map	value	transform
+args	option.map_or	value	fallback	transform
+args	option.merge_with	left	right	combine
+args	option.missing	values
 args	option.ok_or_else	value	failure
 args	option.or_else	value	fallback
 args	option.transpose	value
+args	option.try_filter	value	test
+args	option.try_map	value	transform
+args	option.try_zip_with	left	right	combine
 args	option.unwrap_or_else	value	fallback
 args	option.unzip	pair
+args	option.unzip3	triple
+args	option.xor	left	right
 args	option.zip	left	right
+args	option.zip3	first	second	third
 args	option.zip_with	left	right	combine
 args	option_ok_or	value	error
 args	option_unwrap_or	value	default
@@ -1505,18 +1520,34 @@ args	resample.tap	span	offset
 args	resample.window	input	output	index	filter
 args	result.and_then	value	next
 args	result.collect	items
+args	result.collect_all	items
+args	result.contains	value	expected
+args	result.contains_err	value	expected
+args	result.ensure	value	test	explain
 args	result.err	value
+args	result.first_ok	attempts
 args	result.flatten	value
+args	result.fold	value	success	failure
+args	result.inspect	value	visit
+args	result.inspect_err	value	visit
 args	result.is_err_and	value	test
 args	result.is_ok_and	value	test
 args	result.map	value	transform
+args	result.map_both	value	success	failure
 args	result.map_err	value	transform
+args	result.map_or	value	fallback	transform
 args	result.ok	value
 args	result.or_else	value	recover
 args	result.partition	items
+args	result.partition_indexed	items
 args	result.transpose	value
+args	result.try_zip_with	left	right	combine
 args	result.unwrap_or_else	value	recover
+args	result.unzip	pair
+args	result.using	acquired	body	release
+args	result.validate	items	check
 args	result.zip	left	right
+args	result.zip3	first	second	third
 args	result.zip_with	left	right	combine
 args	rust_result	value
 args	sdk_path

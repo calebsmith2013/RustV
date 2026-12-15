@@ -26,7 +26,7 @@ COMPILER_SOURCES += core/resample.rv stdlib/modules/resample_types.rs
 COMPILER_SOURCES += stdlib/modules/seeded.rs
 COMPILER_SOURCES += bootstrap/byte_search.rs stdlib/modules/bytes.rs stdlib/modules/byte_runs.rs stdlib/modules/byte_segments.rs
 COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs
-COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error.rs stdlib/modules/option.rs stdlib/modules/result.rs
+COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error.rs stdlib/modules/option_values.rs stdlib/modules/result_values.rs core/option.rv core/result.rv
 COMPILER_SOURCES += bootstrap/starters.rs bootstrap/exercises.rs $(wildcard examples/lantern/*.rv examples/lantern/*.json)
 COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tutorials/ferry/* docs/tutorials/post/*)
 COMPONENTS := $(sort $(wildcard compiler/*.rv))
@@ -48,7 +48,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,collections csv editing geo glob graph grid history iter matrix music pcm resample stats test time tween))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,collections csv editing geo glob graph grid history iter matrix music option pcm resample result stats test time tween))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -306,6 +306,10 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/iter.rs build/iter-stage2.rs
 	build/rustv2 emit-module core/matrix.rv -o build/matrix-stage2.rs
 	cmp build/matrix.rs build/matrix-stage2.rs
+	build/rustv2 emit-module core/option.rv -o build/option-stage2.rs
+	cmp build/option.rs build/option-stage2.rs
+	build/rustv2 emit-module core/result.rv -o build/result-stage2.rs
+	cmp build/result.rs build/result-stage2.rs
 	build/rustv2 emit-module core/stats.rv -o build/stats-stage2.rs
 	cmp build/stats.rs build/stats-stage2.rs
 	build/rustv2 emit-module core/test.rv -o build/test-stage2.rs
@@ -509,6 +513,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/graph.py
 	python3 tests/iter.py
 	python3 tests/iter_pipelines.py
+	python3 tests/validation.py
 	python3 tests/matrix.py
 	python3 tests/stats_numeric.py
 	python3 tests/outcomes.py

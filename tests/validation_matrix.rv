@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std option as o;
+use std result as r;
+
+fn classify(int value) -> result<int, int> {
+    if value < 3 { return err(value); }
+    ok(value - 3)
+}
+
+fn items(list<int> values) -> text {
+    text_join([for n in values { int_text(n) }], ",")
+}
+
+fn positions(list<(int, int)> values) -> text {
+    text_join([for (i, value) in values { f"{i}={value}" }], ",")
+}
+
+fn check(int size, int code) {
+    let mut digits = code;
+    let mut row = list<int>();
+    let mut cells = list<option<int>>();
+    let mut values = list<result<int, int>>();
+    for i in 0..size {
+        let digit = digits % 3;
+        digits = digits / 3;
+        let item = if digit == 0 { i + 3 } else { digit };
+        push(row, item);
+        push(cells, if digit == 0 { some(i) } else { none() });
+        push(values, classify(item));
+    }
+    let partial = items(o.compact(cells));
+    let present = positions(o.indexed(cells));
+    let missing = items(o.missing(cells));
+    let first = o.map_or(o.first_some(cells), "-", |x| int_text(x));
+    let (good, bad) = r.partition_indexed(values);
+    let successes = positions(good);
+    let failures = positions(bad);
+    let collected = r.fold(r.collect_all(values), |xs| "ok"+items(xs), |xs| "err"+items(xs));
+    let valid = r.fold(r.validate(row, classify), |xs| "ok"+items(xs), |xs| "err"+positions(xs));
+    let attempt = r.fold(r.first_ok(values), |x| "ok"+int_text(x), |xs| "err"+items(xs));
+    print(f"{partial}|{present}|{missing}|{first}|{successes}|{failures}|{collected}|{valid}|{attempt}");
+}
+
+fn main() -> result<unit> {
+    let mut count = 1;
+    for size in 0..7 {
+        for code in 0..count { check(size, code); }
+        count *= 3;
+    }
+    ok(())
+}

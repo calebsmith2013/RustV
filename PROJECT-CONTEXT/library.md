@@ -8,6 +8,12 @@
 - After changing an export run `python3 tools/standard_signatures.py --write`. Commit `bootstrap/standard.api`, `bootstrap/records.api` and `bootstrap/lsp/catalog.api` with the source. All three use `tools/docs_api.py`. The compiler and editor share generic signatures and field layouts. The editor table adds parameter names and full signatures for native ABI and Cargo SDK calls. `check-bootstrap` runs `python3 tools/standard_signatures.py` to check all three tables and `python3 tests/lsp.py --catalog` to verify completions.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/docs_api.cjs` and `python3 tests/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Optional and fallible values
+
+`core/option.rv` and `core/result.rv` supply callback operations and batch validation. Host primitives live in `stdlib/modules/{option,result}_values.rs`. Both the native wrappers and synchronous backend include those primitives and the generated RustV modules. Keep these files in the portable SDK.
+
+`result.using` runs release once after a normal or typed error return from the body, including `?`. It preserves the body error first. A panic or a dropped future can interrupt the protocol. Run `python3 tests/validation.py` for callback order, reference output and all 1,093 rows of up to six entries with one success state and two error states.
+
 ## Structured errors
 
 `stdlib/modules/error.rs` keeps causes in immutable shared layers. Attach metadata by copying the outer layer only. Traverse, format and drop long chains iteratively. The compiler supplies the hidden location for `error.here` and `error.trace`, so `tools/docs_api.py` publishes their source signatures. Use `python3 tests/structured_errors.py` for aliases, nested sites, Unicode, shared causes, 20,000 contexts and the exact reference output.

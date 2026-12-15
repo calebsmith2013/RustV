@@ -1,6 +1,6 @@
 # Work with optional values
 
-Use `option<T>` when a value may be absent. The [built-in constructors](core.md#handle-absence-separately-from-failure) are `some(value)` and `none()`. Import `std option` for the operations below. They work on the desktop, in the playground, in synchronous functions and in compiled web games.
+Use `option<T>` when a value may be absent. The [built-in constructors](core.md#handle-absence-separately-from-failure) are `some(value)` and `none()`. Import `std option` for the operations below. The SDK supports native programs, synchronous hosts and compiled WebAssembly. Examples with a run button also work in the playground.
 
 ## Choose a name only when needed
 
@@ -159,3 +159,157 @@ Split `some((a, b))` into `(some(a), some(b))`. An absent pair becomes `(none(),
 ### `option.collect`
 
 Turn `list<option<T>>` into `option<list<T>>`. Stop at the first `none()`. An empty input produces a present empty list.
+
+## Use an optional setting
+
+Inspect a setting without replacing it. Use `fold` for two lazy branches or `map_or` when a fixed fallback is already available.
+
+```rustv
+use std option;
+
+fn main() {
+    let seats = option.inspect(some(4), |n| { print(f"Requested {n}"); });
+    let label = option.fold(seats, || "Any table", |n| f"Table for {n}");
+    print(label);
+    if option.contains(seats, 4) { print("Fits"); }
+    print(option.map_or(none::<int>(), "No deposit", |n| f"Deposit {n}"));
+}
+```
+
+```text
+Requested 4
+Table for 4
+Fits
+No deposit
+```
+
+### `option.inspect`
+
+Visit a present value once and return the original option. Absence skips the callback.
+
+### `option.fold`
+
+Return the result of the zero-argument callback for absence or the one-argument callback for presence. Both return the same type.
+
+### `option.contains`
+
+Return true when the option contains a value equal to the second argument. Elements need the `eq` bound.
+
+### `option.map_or`
+
+Transform a present value or return the supplied fallback. The fallback expression runs before the call.
+
+## Combine optional sources
+
+Use `xor` when exactly one source must be present, or merge two settings with a function. A triple can keep three related fields together until all are available.
+
+```rustv
+use std option;
+
+fn main() {
+    let selected = option.xor(none::<text>(), some("tea"));
+    let count = option.merge_with(some(2), some(3), |a, b| a + b);
+    let order = option.zip3(selected, count, some("hot"));
+    let (drink, amount, style) = option.unzip3(order);
+    print(option_unwrap_or(drink, "missing"));
+    print(int_text(option_unwrap_or(amount, 0)));
+    print(option_unwrap_or(style, "missing"));
+}
+```
+
+```text
+tea
+5
+hot
+```
+
+### `option.xor`
+
+Return the only present input. Return `none()` if both or neither are present.
+
+### `option.merge_with`
+
+Return the only present input or combine both in left-to-right order. Two absent inputs produce `none()`.
+
+### `option.zip3`
+
+Return a triple when all three inputs are present. The element types can differ.
+
+### `option.unzip3`
+
+Split a present triple into three options. An absent triple returns three absent values.
+
+## Keep absence separate from a failed check
+
+An optional quantity can be missing, rejected by a rule or malformed. Use fallible callbacks to keep a malformed input visible to the caller.
+
+```rustv
+use std option;
+
+fn main() -> result<unit> {
+    let count = option.try_map(some("3"), parse_int)?;
+    let accepted = option.try_filter(count, |n| ok::<bool>(n > 0))?;
+    let cost = option.try_zip_with(accepted, some(7), |n, price| ok::<int>(n * price))?;
+    print(int_text(option_unwrap_or(cost, 0)));
+    if is_err(option.try_map(some("bad"), parse_int)) { print("Invalid number"); }
+    ok(())
+}
+```
+
+```text
+21
+Invalid number
+```
+
+### `option.try_map`
+
+Transform a present value with a fallible function. Absence produces `ok(none())`. A failed transformation preserves its error type.
+
+### `option.try_filter`
+
+Keep a value when the fallible predicate returns true. A false result produces `ok(none())` and an error passes through unchanged.
+
+### `option.try_zip_with`
+
+Call the fallible combiner only if both inputs are present. Either missing input produces `ok(none())`.
+
+## Locate gaps in a batch
+
+Compact a column for display or keep the original zero-based positions for filling gaps.
+
+```rustv
+use std option;
+
+fn main() {
+    let column = [none(), some("Ada"), none(), some("Bo")];
+    print(option_unwrap_or(option.first_some(column), "Empty"));
+    print(text_join(option.compact(column), ", "));
+    for (index, name) in option.indexed(column) { print(f"{index} {name}"); }
+    for gap in option.missing(column) { print(f"Missing {gap}"); }
+}
+```
+
+```text
+Ada
+Ada, Bo
+1 Ada
+3 Bo
+Missing 0
+Missing 2
+```
+
+### `option.first_some`
+
+Return the first present value, or `none()` when the input is empty or entirely absent.
+
+### `option.compact`
+
+Collect every present payload in its original order.
+
+### `option.indexed`
+
+Return the index and payload of every present entry as a list of pairs.
+
+### `option.missing`
+
+Return the indices of absent entries in ascending order.

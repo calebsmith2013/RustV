@@ -1433,17 +1433,32 @@ net	ws_receive	result<option<net.Message>>	net.WebSocket	int
 net	ws_text	result<unit>	net.WebSocket	text	int
 option	and_then	option<U>	option<T>	fn(T) -> option<U>
 option	collect	option<list<T>>	list<option<T>>
+option	compact	<T>	list<T>	list<option<T>>
+option	contains	<T:eq>	bool	option<T>	T
 option	filter	option<T>	option<T>	fn(T) -> bool
+option	first_some	<T>	option<T>	list<option<T>>
 option	flatten	option<T>	option<option<T>>
+option	fold	<T,U>	U	option<T>	fn() -> U	fn(T) -> U
+option	indexed	<T>	list<(int, T)>	list<option<T>>
+option	inspect	<T>	option<T>	option<T>	fn(T) -> unit
 option	is_none_or	bool	option<T>	fn(T) -> bool
 option	is_some_and	bool	option<T>	fn(T) -> bool
 option	map	option<U>	option<T>	fn(T) -> U
+option	map_or	<T,U>	U	option<T>	U	fn(T) -> U
+option	merge_with	<T>	option<T>	option<T>	option<T>	fn(T, T) -> T
+option	missing	<T>	list<int>	list<option<T>>
 option	ok_or_else	result<T, E>	option<T>	fn() -> E
 option	or_else	option<T>	option<T>	fn() -> option<T>
 option	transpose	result<option<T>, E>	option<result<T, E>>
+option	try_filter	<T,E>	result<option<T>, E>	option<T>	fn(T) -> result<bool, E>
+option	try_map	<T,U,E>	result<option<U>, E>	option<T>	fn(T) -> result<U, E>
+option	try_zip_with	<A,B,C,E>	result<option<C>, E>	option<A>	option<B>	fn(A, B) -> result<C, E>
 option	unwrap_or_else	T	option<T>	fn() -> T
 option	unzip	(option<T>, option<U>)	option<(T, U)>
+option	unzip3	<A,B,C>	(option<A>, option<B>, option<C>)	option<(A, B, C)>
+option	xor	<T>	option<T>	option<T>	option<T>
 option	zip	option<(T, U)>	option<T>	option<U>
+option	zip3	<A,B,C>	option<(A, B, C)>	option<A>	option<B>	option<C>
 option	zip_with	option<V>	option<T>	option<U>	fn(T, U) -> V
 parquet	boolean	parquet.Field	text	bool
 parquet	inspect	result<parquet.FileInfo>	path
@@ -1545,18 +1560,34 @@ resample	tap	option<resample.Tap>	resample.Window	int
 resample	window	option<resample.Window>	int	int	int	resample.Filter
 result	and_then	result<U, E>	result<T, E>	fn(T) -> result<U, E>
 result	collect	result<list<T>, E>	list<result<T, E>>
+result	collect_all	<T,E>	result<list<T>, list<E>>	list<result<T, E>>
+result	contains	<T:eq,E>	bool	result<T, E>	T
+result	contains_err	<T,E:eq>	bool	result<T, E>	E
+result	ensure	<T,E>	result<T, E>	result<T, E>	fn(T) -> bool	fn(T) -> E
 result	err	option<E>	result<T, E>
+result	first_ok	<T,E>	result<T, list<E>>	list<result<T, E>>
 result	flatten	result<T, E>	result<result<T, E>, E>
+result	fold	<T,E,U>	U	result<T, E>	fn(T) -> U	fn(E) -> U
+result	inspect	<T,E>	result<T, E>	result<T, E>	fn(T) -> unit
+result	inspect_err	<T,E>	result<T, E>	result<T, E>	fn(E) -> unit
 result	is_err_and	bool	result<T, E>	fn(E) -> bool
 result	is_ok_and	bool	result<T, E>	fn(T) -> bool
 result	map	result<U, E>	result<T, E>	fn(T) -> U
+result	map_both	<T,E,U,F>	result<U, F>	result<T, E>	fn(T) -> U	fn(E) -> F
 result	map_err	result<T, F>	result<T, E>	fn(E) -> F
+result	map_or	<T,E,U>	U	result<T, E>	U	fn(T) -> U
 result	ok	option<T>	result<T, E>
 result	or_else	result<T, F>	result<T, E>	fn(E) -> result<T, F>
 result	partition	(list<T>, list<E>)	list<result<T, E>>
+result	partition_indexed	<T,E>	(list<(int, T)>, list<(int, E)>)	list<result<T, E>>
 result	transpose	option<result<T, E>>	result<option<T>, E>
+result	try_zip_with	<A,B,C,E>	result<C, E>	result<A, E>	result<B, E>	fn(A, B) -> result<C, E>
 result	unwrap_or_else	T	result<T, E>	fn(E) -> T
+result	unzip	<T,U,E>	(result<T, E>, result<U, E>)	result<(T, U), E>
+result	using	<R,T,E>	result<T, list<E>>	result<R, E>	fn(R) -> result<T, E>	fn(R) -> result<unit, E>
+result	validate	<T,U,E>	result<list<U>, list<(int, E)>>	list<T>	fn(T) -> result<U, E>
 result	zip	result<(T, U), E>	result<T, E>	result<U, E>
+result	zip3	<A,B,C,E>	result<(A, B, C), E>	result<A, E>	result<B, E>	result<C, E>
 result	zip_with	result<V, E>	result<T, E>	result<U, E>	fn(T, U) -> V
 sdl	audio_frames	result<int>	bytes	sdl.AudioSpec
 sdl	audio_spec	result<sdl.AudioSpec>	text	int	int

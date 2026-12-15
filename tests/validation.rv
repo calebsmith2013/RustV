@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std result as r;
+use std option as o;
+
+eq struct Failure(int code);
+
+fn read(int x) -> result<int, Failure> {
+    if x == 0 { return err(Failure(9)); }
+    ok(10 / x)
+}
+
+fn miss() -> int { print("unexpected fallback"); 0 }
+fn stop(int n) -> result<unit, Failure> { print(f"release {n}"); ok(()) }
+fn broken(int n) -> result<unit, Failure> { print(f"broken {n}"); err(Failure(7)) }
+fn work(int n) -> result<int, Failure> {
+    print(f"work {n}");
+    let value = read(n)?;
+    ok(value + 1)
+}
+fn show(int n) { print(f"value {n}"); }
+fn warn(Failure problem) { print(f"error {problem.code}"); }
+fn skipped(int n) -> int { print("unexpected item"); n }
+
+fn main() -> result<unit> {
+    let empty = none::<int>();
+    let two = some(2);
+    if o.fold(two, miss, |n| n * 2) != 4 || o.fold(empty, || 1, skipped) != 1 ||
+       o.map_or(two, 0, |x| x * 3) != 6 || o.map_or(empty, 4, skipped) != 4 ||
+       !o.contains(two, 2) || o.contains(empty, 0) { return err("option branches"); }
+    if o.inspect(empty, show) != empty || o.inspect(two, show) != two { return err("inspect"); }
+    if o.xor(empty, empty) != empty || o.xor(two, two) != empty || o.xor(empty, two) != two ||
+       o.xor(two, empty) != two || o.merge_with(some(2), some(3), |x,y| x*y) != some(6) ||
+       o.merge_with(empty, two, |x,y| miss()) != two { return err("option combinations"); }
+    let triple = o.zip3(two, some(true), some("c"));
+    if o.unzip3(triple) != (two, some(true), some("c")) ||
+       o.unzip3(o.zip3(two, empty, two)) != (empty, empty, empty) { return err("triple"); }
+    if o.try_map(two, read) != ok(some(5)) || o.try_map(empty, read) != ok(none()) ||
+       o.try_map(some(0), read) != err(Failure(9)) ||
+       o.try_filter(two, |x| ok::<bool>(x > 2)) != ok(empty) ||
+       o.try_filter(two, |x| err::<bool>("stop")) != err("stop") ||
+       o.try_zip_with(two, some(3), |x,y| read(x+y)) != ok(two) ||
+       o.try_zip_with(two, empty, |x,y| read(miss())) != ok(none()) { return err("try"); }
+    let entries = [empty, two, empty, some(5)];
+    if o.compact(entries) != [2,5] || o.first_some(entries) != two ||
+       o.indexed(entries) != [(1,2),(3,5)] || o.missing(entries) != [0,2] ||
+       o.first_some::<int>([]) != empty { return err("option positions"); }
+
+    let good = read(2);
+    let bad = read(0);
+    if r.fold(good, |x| x, |e| miss()) != 5 || r.fold(bad, skipped, |e| e.code) != 9 ||
+       r.map_or(bad, 8, skipped) != 8 || r.map_both(bad, skipped, |e| e.code) != err(9) ||
+       r.map_both(good, |x| x*2, |e| miss()) != ok(10) { return err("result branches"); }
+    if r.inspect(bad, show) != bad || r.inspect_err(good, warn) != good ||
+       r.inspect(good, show) != good || r.inspect_err(bad, warn) != bad ||
+       !r.contains(good, 5) || !r.contains_err(bad, Failure(9)) { return err("observations"); }
+    if r.ensure(good, |x| x > 1, |x| Failure(miss())) != good ||
+       r.ensure(good, |x| x < 1, |x| Failure(x)) != err(Failure(5)) ||
+       r.ensure(bad, |x| miss() == 0, |x| Failure(miss())) != bad { return err("validation"); }
+    if r.try_zip_with(good, good, |a,b| read(a+b)) != ok(1) ||
+       r.try_zip_with(bad, good, |a,b| read(miss())) != bad ||
+       r.zip3(good, good, good) != ok((5,5,5)) ||
+       r.unzip(r.zip(good, bad)) != (bad, bad) { return err("result pairs"); }
+    if r.collect_all([good, bad, bad]) != err([Failure(9), Failure(9)]) ||
+       r.collect_all::<int, Failure>([]) != ok([]) || r.first_ok([bad, good]) != ok(5) ||
+       r.first_ok([bad, bad]) != err([Failure(9), Failure(9)]) { return err("all"); }
+    if r.validate([0, 1, 0], read) != err([(0, Failure(9)), (2, Failure(9))]) ||
+       r.validate([1, 2], read) != ok([10, 5]) || r.validate([], read) != ok([]) ||
+       r.partition_indexed([bad, good]) != ([(1, 5)], [(0, Failure(9))]) { return err("indices"); }
+    let zero = ok::<int, Failure>(0);
+    if r.using(bad, work, broken) != err([Failure(9)]) ||
+       r.using(good, work, stop) != ok(3) ||
+       r.using(zero, work, stop) != err([Failure(9)]) ||
+       r.using(good, work, broken) != err([Failure(7)]) ||
+       r.using(zero, work, broken) != err([Failure(9), Failure(7)]) { return err("release"); }
+    print("validation ok");
+    ok(())
+}

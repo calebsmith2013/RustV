@@ -4,6 +4,8 @@
 
 ### Added
 
+- The [option](docs/api/option.md#locate-gaps-in-a-batch) and [result](docs/api/result.md#report-every-invalid-row) modules gain 31 operations in RustV. Track missing values, validate every row with its index, or use [`result.using`](docs/api/result.md#release-a-resource-on-either-outcome) to clean up a resource and keep both errors if the work and cleanup fail.
+
 - [Explicit type arguments](docs/language.md#explicit-type-arguments) now work on generic RustV library functions and constructors such as `graph.directed::<text>([])`. Mixed placeholders use each declaration’s actual parameter order, including iterators with multiple element types.
 
 - [Structured errors](docs/api/error.md#follow-an-error-through-a-program) keep a cause chain, codes and locations. `error.trace` adds the RustV file, line and column to a failure. `error.here()` returns the current location. The same operations work in native applications, synchronous modules and compiled WebAssembly.

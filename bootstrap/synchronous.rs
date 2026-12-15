@@ -81,6 +81,13 @@ fn bytes_module() -> String {
         .replace(".await", "")
 }
 
+fn synchronous_values(source: &str) -> String {
+    source.replace("use rustv_std::", "use super::super::")
+        .replace("async fn ", "fn ")
+        .replace("impl AsyncFn(", "impl Fn(")
+        .replace(".await", "")
+}
+
 pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Result<String> {
     // RustV's explicit returns, expression precedence and decimal notation
     // survive lowering. Exempt only the generated module from style checks.
@@ -102,9 +109,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
     }
     for (name, source) in [
         ("error", include_str!("../stdlib/modules/error.rs")),
-        ("option", include_str!("../stdlib/modules/option.rs")),
         ("random", include_str!("../stdlib/modules/seeded.rs")),
-        ("result", include_str!("../stdlib/modules/result.rs")),
         ("seq", include_str!("../stdlib/modules/seq.rs")),
     ] {
         // Include dependencies of the embedded RustV modules even when the
@@ -116,11 +121,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         };
         if !libraries.standard.contains(name) && !needed { continue; }
         code.push_str(&format!("pub mod {name} {{\n"));
-        code.push_str(&source
-            .replace("use rustv_std::", "use super::super::")
-            .replace("async fn ", "fn ")
-            .replace("impl AsyncFn(", "impl Fn(")
-            .replace(".await", ""));
+        code.push_str(&synchronous_values(source));
         // Keep the SDK file's inner documentation at the top of the module.
         if name == "seq" {
             code.push_str("\nuse std::convert::TryFrom as _;\n");
@@ -155,8 +156,10 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         ("iter", include_str!("../core/iter.rv"), include_str!("../stdlib/modules/iter_types.rs")),
         ("matrix", include_str!("../core/matrix.rv"), include_str!("../stdlib/modules/matrix_types.rs")),
         ("music", include_str!("../core/music.rv"), include_str!("../stdlib/modules/music_types.rs")),
+        ("option", include_str!("../core/option.rv"), include_str!("../stdlib/modules/option_values.rs")),
         ("pcm", include_str!("../core/pcm.rv"), include_str!("../stdlib/modules/pcm_types.rs")),
         ("resample", include_str!("../core/resample.rv"), include_str!("../stdlib/modules/resample_types.rs")),
+        ("result", include_str!("../core/result.rv"), include_str!("../stdlib/modules/result_values.rs")),
         ("tween", include_str!("../core/tween.rv"), ""),
     ] {
         let needed = libraries.lantern && name == "grid";
@@ -174,12 +177,17 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         code.push_str(&format!(
             "pub mod {name} {{ use super::super::{{__rustv_prelude::*, rustv_modules}};\n"
         ));
-        code.push_str(&items);
-        if name == "iter" {
-            code.push_str(&types.replace("async fn ", "fn ").replace(".await", ""));
+        // Keep the inner docs of the host helpers inside their own module.
+        if matches!(name, "option" | "result") {
+            code.push_str("mod values {\n");
+            code.push_str(&synchronous_values(types).replace("use super::super::RvList;", "use super::RvList;"));
+            code.push_str("\n}\npub use self::values::*;\n");
+        } else if name == "iter" {
+            code.push_str(&synchronous_values(types));
         } else {
             code.push_str(types);
         }
+        code.push_str(&items);
         code.push_str("\n}\n");
     }
     if needs_math {

@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Branching and validation. Only the selected callback runs.
+fn fold<T, U>(option<T> value, fn() -> U absent, fn(T) -> U present) -> U {
+    if let some(item) = value { return present(item); }
+    absent()
+}
+
+fn map_or<T, U>(option<T> value, U fallback, fn(T) -> U transform) -> U {
+    if let some(item) = value { return transform(item); }
+    fallback
+}
+
+fn inspect<T>(option<T> value, fn(T) -> unit visit) -> option<T> {
+    if let some(item) = value { visit(item); }
+    value
+}
+
+fn contains<T: eq>(option<T> value, T expected) -> bool {
+    if let some(item) = value { return item == expected; }
+    false
+}
+
+fn xor<T>(option<T> left, option<T> right) -> option<T> {
+    if is_none(left) { return right; }
+    if is_none(right) { return left; }
+    none()
+}
+
+fn merge_with<T>(option<T> left, option<T> right, fn(T, T) -> T combine) -> option<T> {
+    if let some(a) = left {
+        if let some(b) = right { return some(combine(a, b)); }
+        return left;
+    }
+    right
+}
+
+fn zip3<A, B, C>(option<A> first, option<B> second, option<C> third) -> option<(A, B, C)> {
+    some((first?, second?, third?))
+}
+
+fn unzip3<A, B, C>(option<(A, B, C)> triple) -> (option<A>, option<B>, option<C>) {
+    if let some((a, b, c)) = triple { return (some(a), some(b), some(c)); }
+    (none(), none(), none())
+}
+
+fn try_map<T, U, E>(option<T> value, fn(T) -> result<U, E> transform) -> result<option<U>, E> {
+    if let some(item) = value { return ok(some(transform(item)?)); }
+    ok(none())
+}
+
+fn try_filter<T, E>(option<T> value, fn(T) -> result<bool, E> test) -> result<option<T>, E> {
+    if let some(item) = value {
+        if !test(item)? { return ok(none()); }
+    }
+    ok(value)
+}
+
+fn try_zip_with<A, B, C, E>(option<A> left, option<B> right, fn(A, B) -> result<C, E> combine) -> result<option<C>, E> {
+    if let some(a) = left {
+        if let some(b) = right { return ok(some(combine(a, b)?)); }
+    }
+    ok(none())
+}
+
+fn first_some<T>(list<option<T>> values) -> option<T> {
+    for value in values { if is_some(value) { return value; } }
+    none()
+}
+
+fn compact<T>(list<option<T>> values) -> list<T> {
+    let mut output = list<T>();
+    for let some(item) in values { push(output, item); }
+    output
+}
+
+fn indexed<T>(list<option<T>> values) -> list<(int, T)> {
+    let mut output = list<(int, T)>();
+    for index, value in values {
+        if let some(item) = value { push(output, (index, item)); }
+    }
+    output
+}
+
+fn missing<T>(list<option<T>> values) -> list<int> {
+    let mut output = list<int>();
+    for index, value in values { if is_none(value) { push(output, index); } }
+    output
+}

@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn fold<T, E, U>(result<T, E> value, fn(T) -> U success, fn(E) -> U failure) -> U {
+    match value {
+        ok(item) { success(item) }
+        err(problem) { failure(problem) }
+    }
+}
+
+fn map_or<T, E, U>(result<T, E> value, U fallback, fn(T) -> U transform) -> U {
+    if let ok(item) = value { return transform(item); }
+    fallback
+}
+
+fn map_both<T, E, U, F>(result<T, E> value, fn(T) -> U success, fn(E) -> F failure) -> result<U, F> {
+    match value {
+        ok(item) { ok(success(item)) }
+        err(problem) { err(failure(problem)) }
+    }
+}
+
+fn inspect<T, E>(result<T, E> value, fn(T) -> unit visit) -> result<T, E> {
+    if let ok(item) = value { visit(item); }
+    value
+}
+
+fn inspect_err<T, E>(result<T, E> value, fn(E) -> unit visit) -> result<T, E> {
+    if let err(problem) = value { visit(problem); }
+    value
+}
+
+fn contains<T: eq, E>(result<T, E> value, T expected) -> bool {
+    if let ok(item) = value { return item == expected; }
+    false
+}
+
+fn contains_err<T, E: eq>(result<T, E> value, E expected) -> bool {
+    if let err(problem) = value { return problem == expected; }
+    false
+}
+
+fn ensure<T, E>(result<T, E> value, fn(T) -> bool test, fn(T) -> E explain) -> result<T, E> {
+    let item = value?;
+    if !test(item) { return err(explain(item)); }
+    ok(item)
+}
+
+fn try_zip_with<A, B, C, E>(result<A, E> left, result<B, E> right, fn(A, B) -> result<C, E> combine) -> result<C, E> {
+    combine(left?, right?)
+}
+
+fn zip3<A, B, C, E>(result<A, E> first, result<B, E> second, result<C, E> third) -> result<(A, B, C), E> {
+    ok((first?, second?, third?))
+}
+
+fn unzip<T, U, E>(result<(T, U), E> pair) -> (result<T, E>, result<U, E>) {
+    match pair {
+        ok((a, b)) { (ok(a), ok(b)) }
+        err(problem) { (err(problem), err(problem)) }
+    }
+}
+
+// All errors are retained in input order. Successful values are useful
+// only on the all-valid path, so stop storing them on the first failure.
+fn collect_all<T, E>(list<result<T, E>> items) -> result<list<T>, list<E>> {
+    let mut values = list<T>();
+    let mut failures = list<E>();
+    for item in items {
+        match item {
+            ok(value) { if list_len(failures) == 0 { push(values, value); } }
+            err(problem) { push(failures, problem); }
+        }
+    }
+    if list_len(failures) > 0 { return err(failures); }
+    ok(values)
+}
+
+fn validate<T, U, E>(list<T> items, fn(T) -> result<U, E> check) -> result<list<U>, list<(int, E)>> {
+    let mut values = list<U>();
+    let mut failures = list<(int, E)>();
+    for index, item in items {
+        match check(item) {
+            ok(value) { if list_len(failures) == 0 { push(values, value); } }
+            err(problem) { push(failures, (index, problem)); }
+        }
+    }
+    if list_len(failures) > 0 { return err(failures); }
+    ok(values)
+}
+
+fn partition_indexed<T, E>(list<result<T, E>> items) -> (list<(int, T)>, list<(int, E)>) {
+    let mut values = list<(int, T)>();
+    let mut failures = list<(int, E)>();
+    for index, item in items {
+        match item {
+            ok(value) { push(values, (index, value)); }
+            err(problem) { push(failures, (index, problem)); }
+        }
+    }
+    (values, failures)
+}
+
+fn first_ok<T, E>(list<result<T, E>> attempts) -> result<T, list<E>> {
+    let mut failures = list<E>();
+    for attempt in attempts {
+        match attempt {
+            ok(value) { return ok(value); }
+            err(problem) { push(failures, problem); }
+        }
+    }
+    err(failures)
+}
+
+// A typed error in the body must still run release. Keep both failures
+// when cleanup itself fails. Acquisition failure skips both callbacks.
+fn using<R, T, E>(result<R, E> acquired, fn(R) -> result<T, E> body, fn(R) -> result<unit, E> release) -> result<T, list<E>> {
+    let resource = match acquired {
+        ok(handle) { handle }
+        err(problem) { return err([problem]); }
+    };
+    let outcome = body(resource);
+    let cleanup = release(resource);
+    match outcome {
+        ok(value) {
+            if let err(problem) = cleanup { return err([problem]); }
+            ok(value)
+        }
+        err(problem) {
+            if let err(second) = cleanup { return err([problem, second]); }
+            err([problem])
+        }
+    }
+}
