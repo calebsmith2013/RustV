@@ -98,4 +98,34 @@ fn unchecked<T>(list<T> values) { let source = it.from_list(values); }
 fn sorted<K>(list<(K, K)> links) { let g = graph.directed(links); }
 fn wrong() { let bad = c.multimap([(0.1, 3)]); }
 """, "declare `T: send`", "declare `K: ord`", "expected a totally ordered type, found `f32`")
+        # Private handle layouts must not erase their enclosing function,
+        # result, list or generic payload from the source checker.
+        diagnostics = invoke(stage, src, """use std io as input;
+use std task;
+use std json;
+use std hash;
+fn bad(input.Writer output, task.Receiver<text> receiver, input.Reader reader, hash.Blake3 digest) -> result<unit> {
+    input.read_chunk(output, 8)?;
+    input.write(reader, b"bad")?;
+    let x: option<int> = task.receive(receiver);
+    let y: int = input.open(path("file"))?;
+    let z: int = hash.read(digest, output)?;
+    let r: input.Reader = input.with_reader(path("file"), |source| ok(output))?;
+    let s: json.Stream = json.stream("1");
+    let t: json.Value = s;
+    ok(())
+}""", "expected `io.Reader`, found `io.Writer`", "expected `io.Writer`, found `io.Reader`",
+               "expected `int`, found `text`", "expected `int`, found `io.Reader`",
+               "expected `int`, found `hash.Blake3`", "expected `json.Value`, found `json.Stream`")
+        assert diagnostics.count("error[E0308]") == 8, diagnostics
+        invoke(stage, src, """use std io;
+use std task;
+fn read(io.Reader input, task.Receiver<text> incoming) -> result<option<text>> {
+    let next: option<text> = task.receive(incoming);
+    if is_some(next) { return ok(next); }
+    io.next_line_bounded(input, 20)
+}
+fn apply() -> result<option<text>> {
+    io.with_reader(path("data"), |reader| io.next_line(reader))
+}""")
 print(f"Read {fields} fields and diagnosed invalid fields on {records} core, standard and Lantern records")

@@ -2,6 +2,8 @@
 use rustv_std::{prelude::TaskFuture, worker};
 use std::io::{self, BufRead, Read, Write};
 
+#[path = "io_handle.rs"]
+mod handle;
 #[path = "io_stream.rs"]
 mod stream;
 pub use stream::*;
@@ -120,3 +122,11 @@ pub fn rv_secret_line(prompt:String)->TaskFuture<Result<Option<String>,String>> 
         Ok((count!=0).then(||line.trim_end_matches(['\r','\n']).to_owned()))
     }))
 }
+
+#[allow(unused_parens, unused_braces, unused_variables, non_camel_case_types, non_snake_case)]
+mod pipelines {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/io.rs"));
+}
+pub use pipelines::*;

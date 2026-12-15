@@ -35,8 +35,26 @@ fn record(name: &str) -> Option<&'static Record> {
     Some(&table[index])
 }
 
-pub(super) fn record_name(module: &str, member: &str) -> Option<&'static str> {
-    record(&format!("{module}.{member}")).map(|entry| entry.name)
+// A handle can be opaque to field lookup and still have a known type.
+// Keep the surrounding generic and callback structure, including the
+// payload in types such as task.Receiver<T>. Index only on first use.
+pub(super) fn type_name(module: &str, member: &str) -> Option<&'static str> {
+    let key = format!("{module}.{member}");
+    if let Some(entry) = record(&key) {
+        return Some(entry.name);
+    }
+    static TYPES: OnceLock<Vec<&'static str>> = OnceLock::new();
+    let names = TYPES.get_or_init(|| {
+        let mut names = catalog()
+            .iter()
+            .flat_map(|entry| entry.types.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.')))
+            .filter(|word| word.contains('.'))
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        names.dedup();
+        names
+    });
+    names.binary_search(&key.as_str()).ok().map(|i| names[i])
 }
 
 pub(super) fn fields(name: &str) -> Option<&'static [(&'static str, Shape)]> {

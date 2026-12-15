@@ -82,7 +82,7 @@ impl Shape {
                     if let Some(&(view, item)) = view {
                         return Some(Self::Composite(view, vec![Self::Scalar(item)]));
                     }
-                    record = standard::record_name(name, member);
+                    record = standard::type_name(name, member);
                     record?
                 }
             }

@@ -808,8 +808,17 @@ ids	ulid_from_bytes	result<ids.Ulid>	bytes
 ids	ulid_from_parts	result<ids.Ulid>	int	bytes
 ids	ulid_ms	int	ids.Ulid
 ids	ulid_text	text	ids.Ulid
+io	close	result<unit>	io.Reader
 io	commit	result<unit>	io.Writer
+io	copy_bounded	result<int>	io.Reader	io.Writer	int
+io	copy_up_to	result<int>	io.Reader	io.Writer	int
 io	discard	result<unit>	io.Writer
+io	fold_chunks	<A>	result<A>	io.Reader	int	A	fn(A, int, bytes) -> result<A>
+io	fold_json_lines	<T:json,A>	result<A>	io.Reader	int	A	fn(A, int, T) -> result<A>
+io	fold_lines	<A>	result<A>	io.Reader	int	A	fn(A, int, text) -> result<A>
+io	for_each_chunk	result<unit>	io.Reader	int	fn(int, bytes) -> result<unit>
+io	for_each_json_line	<T:json>	result<unit>	io.Reader	int	fn(int, T) -> result<unit>
+io	for_each_line	result<unit>	io.Reader	int	fn(int, text) -> result<unit>
 io	local_accept	result<option<io.LocalStream>>	io.LocalListener	int
 io	local_bind	result<option<io.LocalListener>>	path
 io	local_connect	result<option<io.LocalStream>>	path	int
@@ -818,15 +827,21 @@ io	local_forward_stdin	result<unit>	io.LocalStream
 io	local_read_line	result<option<text>>	io.LocalStream	int
 io	local_timeout	unit	io.LocalStream	int
 io	local_write_line	result<unit>	io.LocalStream	text
+io	next_json_line	<T:json>	result<option<T>>	io.Reader	int
 io	next_line	result<option<text>>	io.Reader
+io	next_line_bounded	result<option<text>>	io.Reader	int
 io	open	result<io.Reader>	path
 io	open_text_file	result<io.TextReader>	path
+io	peek_byte	result<option<int>>	io.Reader
 io	prompt_line	result<option<text>>	text
 io	read_all	result<bytes>	io.Reader	int
+io	read_byte	result<option<int>>	io.Reader
 io	read_chunk	result<bytes>	io.Reader	int
+io	read_exact	result<bytes>	io.Reader	int
 io	read_line	result<option<text>>
 io	read_remaining	result<text>	io.TextReader
 io	read_stdin	result<bytes>	int
+io	read_until	result<option<bytes>>	io.Reader	int	int
 io	read_up_to	result<bytes>	io.Reader	int
 io	secret_line	result<option<text>>	text
 io	seek	result<int>	io.Reader	int
@@ -839,10 +854,17 @@ io	stdin_terminal	bool
 io	stdout	io.Writer
 io	stdout_terminal	bool
 io	tail_lines	result<list<text>>	io.TextReader	int
+io	tell	result<int>	io.Reader
+io	with_reader	result<T>	path	fn(io.Reader) -> result<T>
+io	with_writer	result<T>	path	fn(io.Writer) -> result<T>
 io	write	result<unit>	io.Writer	bytes
 io	write_bytes	result<unit>	bytes
+io	write_json_line	<T:json>	result<unit>	io.Writer	T
 io	write_line	result<unit>	text
+io	write_line_to	result<unit>	io.Writer	text
+io	write_lines	result<unit>	io.Writer	list<text>
 io	write_text	result<unit>	text
+io	write_text_to	result<unit>	io.Writer	text
 iter	Iter	<T:send>	iter.Iter<T>	fn() -> option<(T, iter.Iter<T>)>
 iter	all	<T:send>	bool	iter.Iter<T>	iter.Mapper<T, bool>
 iter	any	<T:send>	bool	iter.Iter<T>	iter.Mapper<T, bool>

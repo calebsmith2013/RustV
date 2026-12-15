@@ -63,27 +63,7 @@ pub async fn rv_lines(
     capacity: u64,
 ) -> Result<task::Receiver<Result<String, String>>, String> {
     start(path, max_bytes, capacity, |file, limit| {
-        let mut line = Vec::new();
-        // A maximal line can still end in CRLF. Never buffer an entire
-        // oversized line just to diagnose the limit violation.
-        if file.take(limit as u64 + 2).read_until(b'\n', &mut line)? == 0 {
-            return Ok(None);
-        }
-        if line.last() == Some(&b'\n') {
-            line.pop();
-            if line.last() == Some(&b'\r') {
-                line.pop();
-            }
-        }
-        if line.len() > limit {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("line exceeds {limit} bytes"),
-            ));
-        }
-        String::from_utf8(line)
-            .map(Some)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        stream::bounded_line(file, limit, false)
     })
     .await
 }

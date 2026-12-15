@@ -53,7 +53,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         env["RUSTV_" + name.upper() + "_RS"] = str(output)
 
     translate("scanner", sorted((ROOT / "compiler").glob("*.rv")), "emit-sync", "--inline")
-    for name in ("collections", "csv", "editing", "geo", "glob", "graph", "grid", "history", "iter", "matrix", "music", "option", "pcm",
+    for name in ("collections", "csv", "editing", "geo", "glob", "graph", "grid", "history", "io", "iter", "matrix", "music", "option", "pcm",
                  "resample", "result", "stats", "test", "time", "tween"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "music":

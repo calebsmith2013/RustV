@@ -710,8 +710,17 @@ args	image_rgba	width	height	data
 args	image_width	image
 args	index_count	model	mesh	primitive
 args	int_text	value
+args	io.close	reader
 args	io.commit	output
+args	io.copy_bounded	reader	output	limit
+args	io.copy_up_to	reader	output	limit
 args	io.discard	output
+args	io.fold_chunks	reader	size	initial	step
+args	io.fold_json_lines	reader	max_bytes	initial	step
+args	io.fold_lines	reader	max_bytes	initial	step
+args	io.for_each_chunk	reader	size	visit
+args	io.for_each_json_line	reader	max_bytes	visit
+args	io.for_each_line	reader	max_bytes	visit
 args	io.local_accept	listener	ms
 args	io.local_bind	path
 args	io.local_connect	path	ms
@@ -720,15 +729,21 @@ args	io.local_forward_stdin	stream
 args	io.local_read_line	stream	max_bytes
 args	io.local_timeout	stream	timeout_ms
 args	io.local_write_line	stream	line
+args	io.next_json_line	reader	max_bytes
 args	io.next_line	reader
+args	io.next_line_bounded	reader	max_bytes
 args	io.open	path
 args	io.open_text_file	path
+args	io.peek_byte	reader
 args	io.prompt_line	prompt
 args	io.read_all	reader	limit
+args	io.read_byte	reader
 args	io.read_chunk	reader	size
+args	io.read_exact	reader	size
 args	io.read_line
 args	io.read_remaining	reader
 args	io.read_stdin	limit
+args	io.read_until	reader	delimiter	max_bytes
 args	io.read_up_to	reader	size
 args	io.secret_line	prompt
 args	io.seek	reader	offset
@@ -741,10 +756,17 @@ args	io.stdin_terminal
 args	io.stdout
 args	io.stdout_terminal
 args	io.tail_lines	reader	count
+args	io.tell	reader
+args	io.with_reader	file	body
+args	io.with_writer	file	body
 args	io.write	output	data
 args	io.write_bytes	value
+args	io.write_json_line	output	item
 args	io.write_line	line
+args	io.write_line_to	output	value
+args	io.write_lines	output	lines
 args	io.write_text	value
+args	io.write_text_to	output	value
 args	is_err	value
 args	is_none	value
 args	is_ok	value

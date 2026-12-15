@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The handle stores the cursor. Never read the next record until the current
+// callback succeeds, and keep the line number in errors across callbacks.
+use std io;
+use std bytes;
+use std encoding;
+use std json;
+
+fn fold_lines<A>(io.Reader reader, int max_bytes, mut A initial, fn(A, int, text) -> result<A> step) -> result<A> {
+    let mut number = 1;
+    loop {
+        let row = match io.next_line_bounded(reader, max_bytes) {
+            ok(item) { item }
+            err(problem) { return err(f"line {number}: {problem}"); }
+        };
+        let some(line) = row else { break; };
+        initial = match step(initial, number, line) {
+            ok(value) { value }
+            err(problem) { return err(f"line {number}: {problem}"); }
+        };
+        number += 1;
+    }
+    ok(initial)
+}
+
+fn for_each_line(io.Reader reader, int max_bytes, fn(int, text) -> result<unit> visit) -> result<unit> {
+    fold_lines(reader, max_bytes, (), |state, number, line| visit(number, line))
+}
+
+fn fold_chunks<A>(io.Reader reader, int size, mut A initial, fn(A, int, bytes) -> result<A> step) -> result<A> {
+    let mut offset = 0;
+    loop {
+        let data = match io.read_chunk(reader, size) {
+            ok(part) { part }
+            err(problem) { return err(f"byte {offset}: {problem}"); }
+        };
+        let count = bytes.len(data);
+        if count == 0 { break; }
+        initial = match step(initial, offset, data) {
+            ok(value) { value }
+            err(problem) { return err(f"byte {offset}: {problem}"); }
+        };
+        offset += count;
+    }
+    ok(initial)
+}
+
+fn for_each_chunk(io.Reader reader, int size, fn(int, bytes) -> result<unit> visit) -> result<unit> {
+    fold_chunks(reader, size, (), |state, offset, data| visit(offset, data))
+}
+
+fn next_json_line<T: json>(io.Reader reader, int max_bytes) -> result<option<T>> {
+    let some(line) = io.next_line_bounded(reader, max_bytes)? else { return ok(none()); };
+    let item: T = json.decode(line)?;
+    ok(some(item))
+}
+
+fn fold_json_lines<T: json, A>(io.Reader reader, int max_bytes, A initial, fn(A, int, T) -> result<A> step) -> result<A> {
+    fold_lines(reader, max_bytes, initial, |state, number, line| {
+        let item: T = json.decode(line)?;
+        step(state, number, item)
+    })
+}
+
+fn for_each_json_line<T: json>(io.Reader reader, int max_bytes, fn(int, T) -> result<unit> visit) -> result<unit> {
+    fold_json_lines::<T, unit>(reader, max_bytes, (), |state, number, item| visit(number, item))
+}
+
+fn write_text_to(io.Writer output, text value) -> result<unit> {
+    io.write(output, encoding.bytes(value))
+}
+
+fn write_line_to(io.Writer output, text value) -> result<unit> {
+    write_text_to(output, value + "\n")
+}
+
+fn write_json_line<T: json>(io.Writer output, T item) -> result<unit> {
+    write_line_to(output, json.encode_record(item)?)
+}
+
+fn write_lines(io.Writer output, list<text> lines) -> result<unit> {
+    for line in lines { write_line_to(output, line)?; }
+    ok(())
+}
+
+// Keep the first byte beyond the limit available to the next reader.
+fn copy_up_to(io.Reader reader, io.Writer output, int limit) -> result<int> {
+    let mut total = 0;
+    while total < limit {
+        let remaining = limit - total;
+        let size = if remaining < 65536 { remaining } else { 65536 };
+        let data = io.read_chunk(reader, size)?;
+        let count = bytes.len(data);
+        if count == 0 { break; }
+        io.write(output, data)?;
+        total += count;
+    }
+    ok(total)
+}
+
+fn copy_bounded(io.Reader reader, io.Writer output, int limit) -> result<int> {
+    let copied = copy_up_to(reader, output, limit)?;
+    if is_some(io.peek_byte(reader)?) { return err(f"input exceeds {limit} bytes"); }
+    ok(copied)
+}

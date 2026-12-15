@@ -354,3 +354,235 @@ fn main() -> result<unit> {
 ### `io.local_forward_stdin`
 
 Start a background thread that copies raw standard input to the local stream. The result reports startup failures. The thread shuts down the socket when forwarding ends, including at EOF.
+
+## Read a framed message
+
+A file named `message.bin` holds the bytes `ABC|tea`. Check a byte without advancing the cursor, then mix exact reads with delimited fields. The byte after the last delimiter can start a final unterminated record.
+
+```rustv
+use std io;
+use std encoding;
+
+fn main() -> result<unit> {
+    let input = io.open(path("message.bin"))?;
+    if io.peek_byte(input)? != some(65) { return err("header"); }
+    let first = option_ok_or(io.read_byte(input)?, "empty")?;
+    let next = encoding.text(io.read_exact(input, 1)?)?;
+    let last = option_ok_or(io.read_until(input, 124, 8)?, "field")?;
+    let offset = io.tell(input)?;
+    print(f"{first} {next} {encoding.text(last)?} at {offset}");
+    let name = option_ok_or(io.read_until(input, 124, 8)?, "name")?;
+    print(encoding.text(name)?);
+    io.close(input)
+}
+```
+
+```text
+65 B C at 4
+tea
+```
+
+### `io.peek_byte`
+
+Return the next byte as an integer from 0 through 255 without consuming it, or `none` at EOF. Waiting for input can block on a pipe.
+
+### `io.read_byte`
+
+Return the next byte and advance by one, or return `none` at EOF.
+
+### `io.read_exact`
+
+Read exactly the requested byte count, up to 16 MiB. A zero-length request succeeds on an open reader. A short final read consumes the remaining bytes and returns an error.
+
+### `io.read_until`
+
+Read a binary field up to a single delimiter byte. The delimiter is consumed and excluded from the result. Two successive delimiters enclose an empty field. EOF with no bytes left returns `none`. Supply a limit from 1 byte through 16 MiB. An oversized field is discarded through the delimiter or EOF before returning an error. This limits buffering. A live stream can still take time to reach its next delimiter.
+
+### `io.tell`
+
+Return the byte offset of the next read, accounting for buffered data. Requires a seekable file.
+
+### `io.close`
+
+Close a file opened with `io.open`, including all its aliases. Repeated closes succeed. Standard input and scoped readers cannot be closed manually.
+
+## Process lines within a scope
+
+Put `1`, `2` and `3` on separate lines in `numbers`. The first pass totals the file and the second prints each line number. A limit applies to each line independently. These operations also work with `io.stdin()` in a native program.
+
+```rustv
+use std io;
+
+fn main() -> result<unit> {
+    let sum = io.with_reader(path("numbers"), |input| {
+        io.fold_lines(input, 16, 0, |total, number, line| ok(total + parse_int(line)?))
+    })?;
+    print(f"sum {sum}");
+    let input = io.open(path("numbers"))?;
+    io.next_line_bounded(input, 16)?;
+    io.for_each_line(input, 16, |number, line| {
+        print(f"{number} read {line}");
+        ok(())
+    })?;
+    io.close(input)
+}
+```
+
+```text
+sum 6
+1 read 2
+2 read 3
+```
+
+### `io.with_reader`
+
+Open the file, run the callback and close the reader on return, including early returns through `?`. Opening failure skips the callback. Copies handed out by the callback expire with the scope, even when the future is dropped.
+
+### `io.next_line_bounded`
+
+Read one UTF-8 line with a byte limit from 1 through 16 MiB. The limit excludes LF or CRLF. A lone final CR counts as data. Return `some("")` for a blank line and `none` at EOF. Invalid UTF-8 and overlong lines are consumed through the line ending or EOF before reporting an error.
+
+### `io.fold_lines`
+
+Call the step with the accumulator, one-based line number and text. Numbering starts at one for each call, from the current cursor. Return the initial accumulator for empty input. Stop at the first reading or callback error and include the line number. The next line remains available after a callback error.
+
+### `io.for_each_line`
+
+Visit each line with its one-based number and text under the same limit and stopping rules. Return `ok(())` from the callback to continue.
+
+## Publish validated output
+
+Write a complete file to a temporary location beside `names.txt`. Running this example replaces `names.txt` on success. Return an error from the callback to keep the previous file.
+
+```rustv
+use std io;
+
+fn main() -> result<unit> {
+    let file = path("names.txt");
+    io.with_writer(file, |out| {
+        io.write_text_to(out, "Daily ")?;
+        io.write_line_to(out, "menu")?;
+        io.write_lines(out, ["tea", "coffee"])
+    })?;
+    io.with_reader(file, |input| {
+        io.for_each_line(input, 24, |number, item| {
+            print(item);
+            ok(())
+        })
+    })
+}
+```
+
+```text
+Daily menu
+tea
+coffee
+```
+
+### `io.with_writer`
+
+Stage output and run a callback. An error discards the staged file. On success commit it and return the callback value. Only the scope can commit or discard the writer. Copies expire on return or cancellation. The same file and permission rules as `io.stage` and `io.commit` apply, including possible directory sync errors after replacement.
+
+### `io.write_text_to`
+
+Write a UTF-8 string without a terminator to an open writer.
+
+### `io.write_line_to`
+
+Write UTF-8 text followed by one LF byte. Embedded line breaks remain in the text.
+
+### `io.write_lines`
+
+Write the list in order, adding one LF after each element. Stop at the first write error.
+
+## Stream typed JSON Lines
+
+Each line encodes a separate record. A newline inside a JSON string stays escaped. Running this example replaces `orders.jsonl`. A bad field in the second entry would identify both line 2 and the field path.
+
+```rustv
+use std io;
+use std json;
+
+json struct Order(text name, int units);
+
+fn main() -> result<unit> {
+    let file = path("orders.jsonl");
+    io.with_writer(file, |out| {
+        io.write_json_line(out, Order("tea", 3))?;
+        io.write_json_line(out, Order("coffee", 2))
+    })?;
+    let total = io.with_reader(file, |input| {
+        io.fold_json_lines::<Order, int>(input, 128, 0, |sum, row, order| ok(sum + order.units))
+    })?;
+    print(f"{total} units");
+    let input = io.open(file)?;
+    let some(order) = io.next_json_line::<Order>(input, 128)? else { return err("empty"); };
+    print(order.name);
+    io.for_each_json_line::<Order>(input, 128, |row, next| { print(next.name); ok(()) })?;
+    io.close(input)
+}
+```
+
+```text
+5 units
+tea
+coffee
+```
+
+### `io.write_json_line`
+
+Encode a value that satisfies `json` and append one LF. The encoder finishes before writing the record.
+
+### `io.next_json_line`
+
+Read and decode one bounded UTF-8 line. An empty line is invalid JSON. EOF returns `none`. You can resume after a bad record.
+
+### `io.fold_json_lines`
+
+Decode one record at a time and call the step with the accumulator, one-based line number and typed value. The explicit type parameters are record type, then accumulator type. A read, decode or callback error stops the fold on that line.
+
+### `io.for_each_json_line`
+
+Pass the one-based line number and decoded record to a visitor. Returns the first error with its line number.
+
+## Copy and inspect bounded chunks
+
+Use `message.bin` containing `ABC|tea`. The example replaces `header.bin` and `body.bin` with a prefix and the validated remainder. For a strict size limit, propagate the copy error out of `with_writer` to discard a partial file.
+
+```rustv
+use std io;
+use std bytes;
+
+fn main() -> result<unit> {
+    let input = io.open(path("message.bin"))?;
+    let total = io.fold_chunks(input, 4, 0, |count, offset, chunk| ok(count + bytes.len(chunk)))?;
+    io.seek(input, 0)?;
+    io.for_each_chunk(input, 4, |offset, data| ok(()))?;
+    io.seek(input, 0)?;
+    let a = io.with_writer(path("header.bin"), |out| io.copy_up_to(input, out, 4))?;
+    let b = io.with_writer(path("body.bin"), |out| io.copy_bounded(input, out, 3))?;
+    io.close(input)?;
+    print(f"{total} bytes split into {a} and {b}");
+    ok(())
+}
+```
+
+```text
+7 bytes split into 4 and 3
+```
+
+### `io.fold_chunks`
+
+Call the step with the accumulator, zero-based offset and a nonempty chunk up to the requested size. Offsets count bytes consumed by this call. Reads can be short. Choose a size from 1 byte through 16 MiB. The first read or callback error includes the offset.
+
+### `io.for_each_chunk`
+
+Visit each nonempty chunk with its starting offset. A failed visit stops before reading another chunk.
+
+### `io.copy_up_to`
+
+Copy at most the requested byte count in chunks up to 64 KiB. Return the actual count, possibly zero. Leave any remaining bytes unread.
+
+### `io.copy_bounded`
+
+Copy through EOF or fail if the input exceeds the total limit. Check the next byte without consuming it. On overflow the writer already contains the allowed prefix. Use a scoped writer when a partial result would be invalid.

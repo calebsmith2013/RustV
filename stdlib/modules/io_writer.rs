@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Atomic output in the destination directory. Dropping all handles or a
 //! failed write discards a staged file. Only commit can replace the target.
+use super::handle::Handle;
 use rustv_std::{prelude::TaskFuture, worker};
 use std::fs::{self, Permissions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tempfile::NamedTempFile;
 
 struct Staged {
@@ -70,14 +71,15 @@ impl Staged {
 }
 
 #[derive(Clone)]
-pub struct Writer(Option<Arc<Mutex<Option<Staged>>>>);
+pub struct Writer(Option<Handle<Staged>>);
 
 impl Writer {
     pub(crate) fn with_writer<T>(
         &self,
         f: impl FnOnce(&mut dyn Write) -> Result<T, String>,
     ) -> Result<T, String> {
-        if let Some(state) = &self.0 {
+        if let Some(handle) = &self.0 {
+            let state = handle.state("output already closed")?;
             let mut guard = state.lock().map_err(|e| e.to_string())?;
             let staged = guard.as_mut().ok_or("output already closed")?;
             let result = f(&mut staged.temp);
@@ -93,11 +95,7 @@ impl Writer {
 
     fn close(&self, publish: bool) -> Result<(), String> {
         if let Some(state) = &self.0 {
-            let staged = state
-                .lock()
-                .map_err(|e| e.to_string())?
-                .take()
-                .ok_or("output already closed")?;
+            let staged = state.take()?.ok_or("output already closed")?;
             if publish {
                 staged.commit()?;
             }
@@ -115,7 +113,7 @@ pub async fn rv_stdout() -> Writer {
 pub fn rv_stage(file: PathBuf) -> TaskFuture<Result<Writer, String>> {
     Box::pin(worker(move || {
         let staged = Staged::begin(file)?;
-        Ok(Writer(Some(Arc::new(Mutex::new(Some(staged))))))
+        Ok(Writer(Some(Handle::new(staged))))
     }))
 }
 
@@ -131,4 +129,26 @@ pub fn rv_commit(output: Writer) -> TaskFuture<Result<(), String>> {
 
 pub fn rv_discard(output: Writer) -> TaskFuture<Result<(), String>> {
     Box::pin(worker(move || output.close(false)))
+}
+
+pub async fn rv_with_writer<T>(
+    file: PathBuf,
+    body: impl AsyncFnOnce(Writer) -> Result<T, String>,
+) -> Result<T, String> {
+    let owner = rv_stage(file).await?;
+    let lifetime = Arc::new(());
+    let writer = Writer(owner.0.as_ref().map(|state| state.scoped(&lifetime)));
+    let result = body(writer).await;
+    drop(lifetime);
+    match result {
+        Ok(value) => {
+            rv_commit(owner).await?;
+            Ok(value)
+        }
+        Err(problem) => {
+            // A failed write may have already discarded the file.
+            let _ = rv_discard(owner).await;
+            Err(problem)
+        }
+    }
 }

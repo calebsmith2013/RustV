@@ -52,7 +52,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,collections csv editing geo glob graph grid history iter matrix music option pcm resample result stats test time tween))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,collections csv editing geo glob graph grid history io iter matrix music option pcm resample result stats test time tween))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -331,6 +331,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/editing.rs build/editing-stage2.rs
 	build/rustv2 emit-module core/graph.rv -o build/graph-stage2.rs
 	cmp build/graph.rs build/graph-stage2.rs
+	build/rustv2 emit-module core/io.rv -o build/io-stage2.rs
+	cmp build/io.rs build/io-stage2.rs
 	build/rustv2 emit-module core/iter.rv -o build/iter-stage2.rs
 	cmp build/iter.rs build/iter-stage2.rs
 	build/rustv2 emit-module core/matrix.rv -o build/matrix-stage2.rs
@@ -587,6 +589,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/http_client.py
 	python3 tests/streams.py
 	python3 tests/file_streams.py
+	python3 tests/io_scopes.py
 	python3 tests/file_ops.py
 	python3 tests/net.py
 	python3 tests/crypto.py

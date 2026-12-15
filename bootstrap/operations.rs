@@ -68,16 +68,16 @@ pub(super) fn lookup(target: &str) -> Result<Option<Operation<'_>>> {
         "seq" => "sequence",
         "error" | "graph" | "grid" | "history" | "iter" | "matrix" | "music" |
         "option" | "result" | "task" | "test" => module,
-        "fs" => "file",
+        "fs" | "io" => "file",
         _ => return Ok(None),
     };
     if let Some((arguments, callbacks)) = semantic_types::operation_layout(target) {
         // Only callback-based file operations need special parsing. Other
         // file operations keep the normal asynchronous I/O path.
-        if module == "fs" && callbacks.is_empty() { return Ok(None); }
+        if matches!(module, "fs" | "io") && callbacks.is_empty() { return Ok(None); }
         return Ok(Some(Operation { module, name, arguments, callbacks }));
     }
-    if module == "fs" { return Ok(None); }
+    if matches!(module, "fs" | "io") { return Ok(None); }
     let mut message = format!("unknown {kind} operation {module}.{name}");
     if let Some(best) = spelling::closest(name, semantic_types::operation_names(module)) {
         message.push_str(&format!("\n  = did you mean `{best}`?"));

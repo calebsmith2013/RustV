@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Scoped readers and writers](docs/api/io.md#publish-validated-output) close on return, expire aliases and discard staged output when a callback fails. The native `io` module adds 22 calls, including bounded records, [typed JSON Lines](docs/api/io.md#stream-typed-json-lines), byte offsets and streaming folds in RustV.
+
 - Use [named arguments](docs/language.md#named-arguments) in standard module calls, including callbacks and explicit generic calls. The compiler evaluates values in written order. Signature help and completion use the library's parameter names.
 
 - [Graph analysis](docs/api/graph.md#schedule-dependencies) adds 23 RustV operations. Schedule independent tasks together, find a concrete cycle, keep the longest dependency chain, remove redundant links and search from several starting points.
@@ -43,6 +45,8 @@
 - The source compiler and Cargo project tool identify this development series as 0.0.6-dev. Pre-1.0 language and library interfaces can change between versions.
 
 ### Fixed
+
+- The source checker retains the types of opaque library handles inside results, generic arguments and callbacks. It distinguishes file readers from writers and checks channel payloads without a host compiler.
 
 - The HTML reference recognizes nested collection constructors and skips container types inside a generic call. Native examples can now show their verified program output in both HTML manuals.
 

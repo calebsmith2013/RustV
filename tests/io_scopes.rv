@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std io;
+use std json;
+use std text;
+use std bytes;
+
+json struct Entry(text name, int units);
+
+fn inspect() -> result<unit> {
+    let input = io.open(path("records"))?;
+    let alias = input;
+    if io.tell(input)? != 0 || io.peek_byte(input)? != some(65) ||
+       io.tell(alias)? != 0 || io.read_byte(alias)? != some(65) ||
+       io.read_exact(input, 0)? != b"" || io.tell(input)? != 1 {
+        return err("peek or position");
+    }
+    if io.read_until(input, 0, 2)? != some(b"BC") || io.read_until(input, 0, 2)? != some(b"") ||
+       io.tell(alias)? != 5 { return err("delimiter"); }
+    if is_ok(io.read_until(input, 256, 3)) || is_ok(io.read_until(input, 1, 0)) ||
+       is_ok(io.read_exact(input, 16777217)) || is_ok(io.next_line_bounded(input, 0)) ||
+       is_ok(io.next_line_bounded(input, 16777217)) || io.tell(alias)? != 5 {
+        return err("invalid bounds advanced input");
+    }
+    if is_ok(io.read_until(input, 0, 2)) || io.read_until(input, 0, 3)? != some(b"end") ||
+       io.read_until(input, 0, 3)? != none() || io.peek_byte(input)? != none() ||
+       io.read_byte(input)? != none() || is_ok(io.read_exact(input, 1)) { return err("EOF"); }
+    io.seek(input, 0)?;
+    if io.read_exact(input, 3)? != b"ABC" { return err("exact"); }
+    io.close(alias)?;
+    io.close(input)?;
+    if is_ok(io.read_byte(input)) || is_ok(io.tell(input)) || is_ok(io.seek(input, 0)) ||
+       is_ok(io.skip(input, 1)) || is_ok(io.read_all(input, 2)) { return err("alias"); }
+    let escaped = io.with_reader(path("records"), |reader| ok(reader))?;
+    if is_ok(io.read_byte(escaped)) { return err("escaped reader"); }
+    let missing = io.with_reader(path("absent"), |reader| { print("unexpected callback"); ok(()) });
+    if is_ok(missing) { return err("missing file"); }
+    ok(())
+}
+
+fn lines() -> result<unit> {
+    let input = io.open(path("lines"))?;
+    if io.next_line_bounded(input, 4)? != some("🌱") ||
+       io.next_line_bounded(input, 4)? != some("") { return err("CRLF"); }
+    let err(oversize) = io.next_line_bounded(input, 4) else { return err("no bound"); };
+    if oversize != "line exceeds 4 bytes" || is_ok(io.next_line_bounded(input, 4)) ||
+       io.next_line_bounded(input, 4)? != some("ok") ||
+       io.next_line_bounded(input, 4)? != some("hi\r") ||
+       io.next_line_bounded(input, 4)? != none() { return err("recovery"); }
+    io.close(input)?;
+    let rows = io.open(path("numbers"))?;
+    let partial = io.fold_lines(rows, 4, 0, |total, number, line| {
+        if number == 2 { return err("stop"); }
+        ok(total + parse_int(line)?)
+    });
+    if partial != err("line 2: stop") || io.next_line(rows)? != some("3") {
+        return err("read ahead");
+    }
+    io.seek(rows, 0)?;
+    let total = io.fold_lines(rows, 4, 0, |sum, number, line| ok(sum + number * parse_int(line)?))?;
+    if total != 14 { return err("total"); }
+    io.seek(rows, 0)?;
+    io.for_each_line(rows, 4, |number, line| { print(f"{number} {line}"); ok(()) })?;
+    io.close(rows)
+}
+
+fn binary() -> result<unit> {
+    let input = io.open(path("packet"))?;
+    let length = io.fold_chunks(input, 997, 0, |count, offset, data| {
+        if count != offset || bytes.len(data) > 997 { return err("offset"); }
+        ok(count + bytes.len(data))
+    })?;
+    if length != 131075 { return err("length"); }
+    io.seek(input, 0)?;
+    let error = io.for_each_chunk(input, 4, |offset, data| {
+        if offset >= 4 { return err("stop"); }
+        ok(())
+    });
+    if error != err("byte 4: stop") || io.tell(input)? != 8 { return err("callback"); }
+    io.seek(input, 0)?;
+    let saved = io.with_writer(path("part"), |out| io.copy_up_to(input, out, 65537))?;
+    if saved != 65537 || io.tell(input)? != 65537 { return err("prefix"); }
+    let too_long = io.with_writer(path("unchanged"), |out| io.copy_bounded(input, out, 65537));
+    if too_long != err("input exceeds 65537 bytes") || io.tell(input)? != 131074 ||
+       io.peek_byte(input)? == none() { return err("limit"); }
+    io.seek(input, 0)?;
+    io.with_writer(path("copy"), |out| io.copy_bounded(input, out, length))?;
+    io.close(input)
+}
+
+fn rows() -> result<unit> {
+    let input = io.open(path("orders"))?;
+    let computed = io.fold_json_lines::<Entry, int>(input, 96, 0, |count, row, order| {
+        ok(count + order.units)
+    });
+    let err(message) = computed else { return err("accepted invalid row"); };
+    if !text.starts_with(message, "line 3: $.units") { return err(message); }
+    let some(last) = io.next_json_line::<Entry>(input, 96)? else { return err("last"); };
+    if last.units != 8 || last.name != "茶" || is_some(io.next_json_line::<Entry>(input, 96)?) {
+        return err("bad recovery");
+    }
+    io.close(input)?;
+    let file = path("written");
+    let escaped = io.with_writer(file, |out| {
+        io.write_json_line(out, Entry("a\nb", 4))?;
+        if is_ok(io.commit(out)) || is_ok(io.discard(out)) { return err("early finish"); }
+        io.write_json_line(out, last)?;
+        ok(out)
+    })?;
+    if is_ok(io.write(escaped, b"!")) || is_ok(io.commit(escaped)) { return err("escaped writer"); }
+    let total = io.with_reader(file, |r| {
+        io.fold_json_lines::<Entry, int>(r, 96, 0, |sum, number, item| ok(sum + item.units))
+    })?;
+    if total != 12 { return err("JSON sum"); }
+    io.with_reader(file, |r| io.for_each_json_line::<Entry>(r, 96, |n, item| {
+        print(f"row {n} has {item.units}");
+        ok(())
+    }))?;
+    ok(())
+}
+
+fn main() -> result<unit> {
+    inspect()?;
+    lines()?;
+    binary()?;
+    rows()?;
+    let old = io.with_writer(path("protected"), |out| {
+        io.write_text_to(out, "hidden")?;
+        let value = parse_int("bad")?;
+        ok(value)
+    });
+    if is_ok(old) { return err("validation"); }
+    io.with_writer(path("names"), |out| {
+        io.write_text_to(out, "A")?;
+        io.write_line_to(out, "B")?;
+        io.write_lines(out, ["tea", "茶"])
+    })?;
+    let stdin = io.stdin();
+    if is_ok(io.close(stdin)) || is_ok(io.tell(stdin)) ||
+       io.peek_byte(stdin)? != some(48) || io.next_line_bounded(stdin, 1)? != some("0") ||
+       io.read_byte(stdin)? != none() { return err("stdin"); }
+    print("scopes ok");
+    ok(())
+}
