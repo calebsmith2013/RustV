@@ -132,6 +132,12 @@ impl Graph {
         id
     }
 
+    pub fn is_copy_scalar(&self, id: Id) -> bool {
+        self.terms.get(id as usize).is_some_and(|term| {
+            matches!(term.name.as_str(), "int" | "i64" | "f32" | "f64" | "bool" | "unit")
+        })
+    }
+
     pub fn fresh(&mut self) -> Id {
         self.term("?", vec![])
     }

@@ -52,11 +52,25 @@ pub async fn rv_set_values<T: Ord + Clone>(items: RvSet<T>) -> RvList<T> {
 }
 
 pub async fn rv_set_len<T: Ord>(items: RvSet<T>) -> u64 {
-    items.0.len() as u64
+    RvRead::rv_set_len(&items)
+}
+
+impl RvRead {
+    #[inline]
+    pub fn rv_set_len<T: Ord>(items: &RvSet<T>) -> u64 {
+        items.0.len() as u64
+    }
 }
 
 pub async fn rv_set_contains<T: Ord>(items: RvSet<T>, value: T) -> bool {
-    items.0.contains(&value)
+    RvRead::rv_set_contains(&items, &value)
+}
+
+impl RvRead {
+    #[inline]
+    pub fn rv_set_contains<T: Ord>(items: &RvSet<T>, value: &T) -> bool {
+        items.0.contains(value)
+    }
 }
 
 pub async fn rv_set_is_subset<T: Ord>(items: RvSet<T>, other: RvSet<T>) -> bool {

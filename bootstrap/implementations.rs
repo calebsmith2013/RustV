@@ -50,7 +50,7 @@ impl Parser {
             return Err("unexpected end of file".into());
         };
         if let Err(error) = self.declarations.methods.implementation(&owner, &self.declarations.namespace) {
-            self.take()?;
+            self.discard()?;
             return Err(error);
         }
         let base = if let Some(name) = &contract {

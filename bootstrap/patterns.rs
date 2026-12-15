@@ -551,7 +551,7 @@ impl Parser {
     ) -> Result<Case> {
         let pattern = self.pattern_atom(token, names, depth)?;
         if !self.at("as") { return Ok(pattern); }
-        self.take()?;
+        self.discard()?;
         let name = self.name()?;
         if Self::reserved_name(&name) {
             return Err(format!("expected a binding name after as, got {name}"));
@@ -636,7 +636,7 @@ impl Parser {
                 while !self.at(")") {
                     fields.push(self.pattern(names, depth + 1)?);
                     if !self.at(",") { break; }
-                    self.take()?;
+                    self.discard()?;
                 }
                 self.expect(")")?;
                 self.declarations.value(pos, &tag, Fields::Positional(fields.len()), false);
@@ -672,7 +672,7 @@ impl Parser {
             };
             fields.insert(name, case);
             if !self.at(",") { break; }
-            self.take()?;
+            self.discard()?;
         }
         self.expect("}")?;
         self.declarations.value(pos, &tag, Fields::Named(positions), rest);
@@ -691,7 +691,7 @@ impl Parser {
             let mut coverage = Coverage::default();
             coverage.observe(&choices[0], false)?;
             while self.at("|") {
-                self.take()?;
+                self.discard()?;
                 let mut bindings = BTreeSet::new();
                 let case = self.pattern(&mut bindings, 0)?;
                 if &bindings != names {
@@ -722,7 +722,7 @@ impl Parser {
     // fields or comparing literals. The initializer runs exactly once.
     fn pattern_subject(&mut self, scope: &Scope, minimum: u8) -> Result<String> {
         let annotation = if self.at(":") {
-            self.take()?;
+            self.discard()?;
             Some(self.read_type(true)?)
         } else {
             None
@@ -795,7 +795,7 @@ impl Parser {
             let current = success.as_ref().unwrap_or(scope);
             let first = self.words.pos;
             if self.at("let") {
-                self.take()?;
+                self.discard()?;
                 let mut names = BTreeSet::new();
                 let case = self.pattern(&mut names, 0)?;
                 let choices = self.binding_alternatives(case, &names)?;
@@ -832,7 +832,7 @@ impl Parser {
                 return Err("put || in parentheses when combining it with let".into());
             }
             if !self.at("&&") { break; }
-            self.take()?;
+            self.discard()?;
         }
         if tests.len() == 1 {
             return Ok((tests.pop().unwrap(), success));
@@ -909,7 +909,7 @@ impl Parser {
                 if !self.at("|") {
                     break;
                 }
-                self.take()?;
+                self.discard()?;
             }
             if choices.len() > 1 && choices.iter().any(|case| matches!(case.shape(), Case::Any)) {
                 return Err("a wildcard must have its own match arm".into());
@@ -925,7 +925,7 @@ impl Parser {
             let names = names.unwrap_or_default();
             let inner = with_names(scope, &names);
             let guard = if guarded {
-                self.take()?;
+                self.discard()?;
                 let start = self.words.pos;
                 let guard = self.expression(&inner, 0)?;
                 let expected = self.declarations.typing.graph.atom("bool");

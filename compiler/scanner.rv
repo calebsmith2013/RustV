@@ -1,5 +1,5 @@
 // Input bytes are 0..255. byte_at returns 256 at end of input.
-// Span kinds: 0 end, 1 trivia, 2 token, 3 invalid.
+// Span kinds: 1 trivia, 2 token, 3 invalid.
 struct Span(int kind, int end);
 
 fn digit(int c) -> bool {
@@ -14,20 +14,14 @@ fn word_byte(int c) -> bool {
     return letter(c) || digit(c);
 }
 
-fn skip_string_byte(bytes source, int pos) -> int {
-    return if byte_at(source, pos) == 92 { pos + 2 } else { pos + 1 };
-}
-
-fn string_body(int c) -> bool {
-    return c != 34 && c != 10 && c < 256;
-}
-
 fn string_span(bytes source, int start) -> Span {
     let mut pos = start + 1;
-    while string_body(byte_at(source, pos)) {
-        pos = skip_string_byte(source, pos);
+    loop {
+        let c = byte_at(source, pos);
+        if c == 34 { return Span(2, pos + 1); }
+        if c == 10 || c == 256 { return Span(3, start); }
+        pos += if c == 92 { 2 } else { 1 };
     }
-    return if byte_at(source, pos) == 34 { Span(2, pos + 1) } else { Span(3, start) };
 }
 
 fn word_span(bytes source, int start) -> Span {
@@ -38,18 +32,21 @@ fn word_span(bytes source, int start) -> Span {
 
 fn digits_end(bytes source, int start) -> int {
     let mut pos = start;
-    while digit(byte_at(source, pos)) || byte_at(source, pos) == 95 { pos += 1; }
-    return pos;
+    loop {
+        let c = byte_at(source, pos);
+        if !digit(c) && c != 95 { return pos; }
+        pos += 1;
+    }
 }
 
-fn number_span(bytes source, int start) -> Span {
+fn number_span(bytes source, int start, int first) -> Span {
     // Base prefixes 0b, 0o and 0x. Consume the entire candidate so the parser
     // can reject invalid digits or an overflowing literal at its source location.
     let prefix = byte_at(source, start + 1);
-    if byte_at(source, start) == 48 && (prefix == 98 || prefix == 111 || prefix == 120) {
+    if first == 48 && (prefix == 98 || prefix == 111 || prefix == 120) {
         return word_span(source, start);
     }
-    let mut end = digits_end(source, start);
+    let mut end = digits_end(source, start + 1);
     if byte_at(source, end) == 105 && byte_at(source, end + 1) == 54 && byte_at(source, end + 2) == 52 {
         return Span(2, end + 3);
     }
@@ -78,10 +75,11 @@ fn number_span(bytes source, int start) -> Span {
 
 fn comment_span(bytes source, int start) -> Span {
     let mut pos = start + 2;
-    while byte_at(source, pos) != 10 && byte_at(source, pos) < 256 {
+    loop {
+        let c = byte_at(source, pos);
+        if c == 10 || c == 256 { return Span(1, pos); }
         pos += 1;
     }
-    return Span(1, pos);
 }
 
 fn operator_end(int c, int next, int start) -> int {
@@ -92,13 +90,11 @@ fn operator_end(int c, int next, int start) -> int {
     return if (comparison || arithmetic) && next == 61 || (c == 38 || c == 124) && next == c { start + 2 } else { start + 1 };
 }
 
-fn scan(bytes source, int start) -> Span {
-    let c = byte_at(source, start);
-    let next = byte_at(source, start + 1);
-    if c == 256 { return Span(0, start); }
+fn scan(bytes source, int start, int c) -> Span {
     if letter(c) { return word_span(source, start); }
-    if digit(c) { return number_span(source, start); }
+    if digit(c) { return number_span(source, start, c); }
     if c == 34 { return string_span(source, start); }
+    let next = byte_at(source, start + 1);
     if c == 47 && next == 47 { return comment_span(source, start); }
     if c == 46 && next == 46 {
         return Span(2, if byte_at(source, start + 2) == 61 { start + 3 } else { start + 2 });
@@ -112,25 +108,32 @@ fn scan_tokens(bytes source) -> list<TokenSpan> {
     let mut spans = list<TokenSpan>();
     let mut pos = 0;
     let mut after_dot = false;
-    while byte_at(source, pos) != 256 {
-        let space = whitespace_width(source, pos);
-        if space > 0 {
-            pos += space;
+    loop {
+        let c = byte_at(source, pos);
+        if c == 256 { return spans; }
+        if c == 32 || c >= 9 && c <= 13 {
+            pos += 1;
             continue;
         }
+        if c > 127 {
+            let space = whitespace_width(source, pos);
+            if space > 0 {
+                pos += space;
+                continue;
+            }
+        }
         // A tuple index ends at the next dot, even in value.0.1.
-        let span = if after_dot && digit(byte_at(source, pos)) {
-            Span(2, digits_end(source, pos))
-        } else { scan(source, pos) };
+        let span = if after_dot && digit(c) {
+            Span(2, digits_end(source, pos + 1))
+        } else { scan(source, pos, c) };
         if span.kind == 3 {
             push(spans, TokenSpan(pos, span.end, false));
             return spans;
         }
         if span.kind == 2 {
             push(spans, TokenSpan(pos, span.end, true));
-            after_dot = byte_at(source, pos) == 46 && span.end == pos + 1;
+            after_dot = c == 46 && span.end == pos + 1;
         }
         pos = span.end;
     }
-    return spans;
 }

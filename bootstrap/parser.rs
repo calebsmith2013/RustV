@@ -166,6 +166,45 @@ impl Scope {
         Some(format!("{VALUE}::{operation}(&{place}, {key}).cloned()"))
     }
 
+    // Borrow an SDK input only if the other argument cannot mutate it.
+    // A call or block may change the binding before the read takes place,
+    // and must still receive an independent snapshot in source order.
+    fn value_read(&self, target: &str, words: &[String], args: &[String]) -> Option<String> {
+        let by_index = match (target, args.len()) {
+            ("rv_list_first" | "rv_list_last" | "rv_map_len" | "rv_set_len", 1) => {
+                let first = self.simple_place(words)?;
+                return Some(format!("RvRead::{target}(&{first})"));
+            }
+            ("rv_list_get" | "rv_byte_at" | "rv_whitespace_width", 2) => true,
+            ("rv_list_contains" | "rv_set_contains" | "rv_map_contains" | "rv_map_get", 2) => false,
+            _ => return None,
+        };
+        let comma = words.iter().position(|word| word == ",")?;
+        let first = self.simple_place(&words[..comma])?;
+        let key = match &words[comma + 1..] {
+            [key @ .., last] if last == "," => key,
+            key => key,
+        };
+        let numeric = |s: &String| s.as_bytes().first().is_some_and(u8::is_ascii_digit);
+        let second = if by_index {
+            // Common offsets, e.g. byte_at(data, position + 1).
+            match key {
+                [word] if numeric(word) => (),
+                [name, op, offset] if self.bindings.contains_key(name)
+                    && matches!(op.as_str(), "+" | "-") && numeric(offset) => (),
+                _ => { self.simple_place(key)?; }
+            }
+            args[1].clone()
+        } else if matches!(key, [word] if numeric(word) || word.starts_with('"')
+            || matches!(word.as_str(), "true" | "false"))
+        {
+            format!("&{}", args[1])
+        } else {
+            format!("&{}", self.simple_place(key)?)
+        };
+        Some(format!("RvRead::{target}(&{first},{second})"))
+    }
+
     // A field path with no evaluation of its own. A value computed by a
     // function, subscript, or other expression still uses the normal call.
     fn simple_place(&self, words: &[String]) -> Option<String> {
@@ -375,14 +414,21 @@ impl Parser {
         self.words.pos += 1;
         Ok(word)
     }
+    fn discard(&mut self) -> Result<()> {
+        if self.words.as_slice().is_empty() { return Err("unexpected end of file".into()); }
+        self.words.pos += 1;
+        Ok(())
+    }
     pub(super) fn at(&self, word: &str) -> bool {
         self.words.as_slice().first().is_some_and(|s| s == word)
     }
     pub(super) fn expect(&mut self, word: &str) -> Result<()> {
+        if self.at(word) {
+            self.words.pos += 1;
+            return Ok(());
+        }
         let got = self.take()?;
-        if got == word {
-            Ok(())
-        } else if got == "@}" {
+        if got == "@}" {
             Err(format!("expected {word} before the end of the interpolation field"))
         } else {
             Err(format!("expected {word}, got {got}"))
@@ -392,7 +438,7 @@ impl Parser {
     // list. Do not accept a leading comma in an empty call or grouping.
     pub(super) fn end_arguments(&mut self) -> Result<()> {
         if self.at(",") && self.words.as_slice().get(1).is_some_and(|next| next == ")") {
-            self.take()?;
+            self.discard()?;
         }
         self.expect(")")
     }
@@ -423,7 +469,7 @@ impl Parser {
                 return Ok(tuple(items));
             }
             items.push(next);
-            self.take()?;
+            self.discard()?;
         }
         self.expect(")")?;
         Ok(tuple(items))
@@ -452,7 +498,7 @@ impl Parser {
             return Err(format!("module {module} conflicts with an earlier alias"));
         }
         if self.at("as") {
-            self.take()?;
+            self.discard()?;
             let alias = self.name()?;
             if Self::reserved_name(&alias)
                 || self.standard.contains(&alias) || self.external.contains(&alias)
@@ -506,7 +552,7 @@ impl Parser {
         if self.external.contains(&first) && self.at(".") {
             let mut path = format!("::{first}");
             while self.at(".") {
-                self.take()?;
+                self.discard()?;
                 path.push_str("::");
                 path.push_str(&self.name()?);
             }
@@ -569,10 +615,10 @@ impl Parser {
     #[cfg(not(rv_scanner))]
     fn named_type(&mut self, base: String, infer: bool, depth: usize) -> Result<String> {
         if !self.at("<") { return Ok(base); }
-        self.take()?;
+        self.discard()?;
         let mut types = vec![self.seed_type(infer, depth + 1)?];
         while self.at(",") {
-            self.take()?;
+            self.discard()?;
             if self.at(">") { break; }
             types.push(self.seed_type(infer, depth + 1)?);
         }
@@ -592,13 +638,13 @@ impl Parser {
             return Err("type nesting exceeds 96 levels".into());
         }
         if self.at("fn") {
-            self.take()?;
+            self.discard()?;
             self.expect("(")?;
             let mut args = Vec::new();
             while !self.at(")") {
                 args.push(self.seed_type(infer, depth + 1)?);
                 if !self.at(",") { break; }
-                self.take()?;
+                self.discard()?;
             }
             self.expect(")")?;
             self.expect("-")?;
@@ -615,7 +661,7 @@ impl Parser {
             return Err("a declaration needs a concrete type or a type parameter instead of _".into());
         }
         if self.at("(") {
-            self.take()?;
+            self.discard()?;
             return self.parenthesized(|p| p.seed_type(infer, depth + 1), tuple_code);
         }
         let name = self.name()?;
@@ -626,7 +672,7 @@ impl Parser {
                 self.expect("<")?;
                 let value = self.seed_type(infer, depth + 1)?;
                 let error = if name == "result" && self.at(",") {
-                    self.take()?;
+                    self.discard()?;
                     self.seed_type(infer, depth + 1)?
                 } else {
                     "String".into()
@@ -653,7 +699,7 @@ impl Parser {
             }
             "unit" => "()".into(),
             _ if self.standard.contains(&name) && self.at(".") => {
-                self.take()?;
+                self.discard()?;
                 let item = self.name()?;
                 if name == "task" && matches!(item.as_str(), "Group" | "Cache" | "Slot" | "ReadSlot") {
                     self.expect("<")?;
@@ -685,7 +731,7 @@ impl Parser {
             "i64" | "f32" | "f64" => name.to_owned(),
             "bool" => "bool".into(),
             "lantern" if self.at(".") => {
-                self.take()?;
+                self.discard()?;
                 let item = self.name()?;
                 self.named_type(format!("lantern::rv_{item}"), infer, depth)?
             }
@@ -730,7 +776,7 @@ impl Parser {
     fn record(&mut self, json: bool, abi: Option<&mut Interface>) -> Result<String> {
         let sparse = json && self.at("sparse");
         if sparse {
-            self.take()?;
+            self.discard()?;
         }
         self.expect("struct")?;
         let name = self.name()?;
@@ -772,7 +818,7 @@ impl Parser {
             if !self.at(",") {
                 break;
             }
-            self.take()?;
+            self.discard()?;
         }
         self.expect(")")?;
         self.expect(";")?;
@@ -836,7 +882,7 @@ impl Parser {
             if self.at("(") || self.at("{") {
                 let named = self.at("{");
                 let close = if named { "}" } else { ")" };
-                self.take()?;
+                self.discard()?;
                 let mut fields = Vec::new();
                 let mut names = BTreeSet::new();
                 while !self.at(close) {
@@ -853,7 +899,7 @@ impl Parser {
                     if !self.at(",") {
                         break;
                     }
-                    self.take()?;
+                    self.discard()?;
                 }
                 self.expect(close)?;
                 layout = if named { Fields::Named(names) } else { Fields::Positional(fields.len()) };
@@ -869,7 +915,7 @@ impl Parser {
             if !self.at(",") {
                 break;
             }
-            self.take()?;
+            self.discard()?;
         }
         self.expect("}")?;
         self.declarations.enumeration(&name, layouts)?;
@@ -891,7 +937,7 @@ impl Parser {
         let mut rest = false;
         while !self.at("}") {
             if self.at("..") {
-                self.take()?;
+                self.discard()?;
                 if variant {
                     return Err("only records support a base value".into());
                 }
@@ -907,7 +953,7 @@ impl Parser {
                 return Err(format!("duplicate field {name}"));
             }
             let value = if self.at(":") {
-                self.take()?;
+                self.discard()?;
                 self.expression(scope, 0)?
             } else if scope.bindings.contains_key(&name) {
                 format!("Clone::clone(&p_{name})")
@@ -920,7 +966,7 @@ impl Parser {
             if !self.at(",") {
                 break;
             }
-            self.take()?;
+            self.discard()?;
         }
         self.expect("}")?;
         self.declarations.value(pos, target, Fields::Named(seen), rest);
@@ -1045,7 +1091,7 @@ impl Parser {
             while !self.at("|") {
                 params.push(self.callback_pattern(&mut inner, params.len(), &mut setup)?);
                 if !self.at(",") { break; }
-                self.take()?;
+                self.discard()?;
             }
             self.expect("|")?;
         }
@@ -1057,7 +1103,7 @@ impl Parser {
         }
         // A leading minus can also start an expression such as |n| -n.
         let result = if self.at("-") && self.words.as_slice().get(1).is_some_and(|word| word == ">") {
-            self.take()?;
+            self.discard()?;
             self.expect(">")?;
             let result = self.read_type(true)?;
             if !self.at("{") {
@@ -1142,7 +1188,7 @@ impl Parser {
                 if matches!(target, "rustv_modules::task::rv_parallel_map" | "rustv_modules::task::rv_submit")
                     && matches!(self.words.as_slice().first().and_then(|name| scope.bindings.get(name)), Some(Binding::Callback { .. } | Binding::FrozenCallback))
                 {
-                    self.take()?;
+                    self.discard()?;
                     return Err("spawned tasks need a named function instead of a borrowed callback".into());
                 }
                 let inline = standard.is_some() || lantern.is_some() || declared.is_some();
@@ -1181,7 +1227,7 @@ impl Parser {
             if !self.at(",") {
                 break;
             }
-            self.take()?;
+            self.discard()?;
         }
         self.expect(")")?;
         self.declarations.typing.graph.remember(pos + 1, self.words.pos, signature.output);
@@ -1317,7 +1363,7 @@ impl Parser {
         let call = if comparator {
             format!("rv_sort_with({values}, {key}){wait}")
         } else if self.at(",") && self.words.as_slice().get(1).is_none_or(|next| next != ")") {
-            self.take()?;
+            self.discard()?;
             let limit = self.expression(scope, 0)?;
             // The limit expression can change a local the key reads. Start
             // borrowing captures only after all argument values are ready.
@@ -1376,7 +1422,7 @@ impl Parser {
         while !self.at(">") {
             types.push(self.read_type(true)?);
             if !self.at(",") { break; }
-            self.take()?;
+            self.discard()?;
         }
         self.expect(">")?;
         Ok(types)
@@ -1480,7 +1526,18 @@ impl Parser {
             let words = &self.words.all[start..self.words.pos - 1];
             if let Some(read) = scope.json_read(operation, words, args.len()) {
                 if let Some(trace) = &mut self.trace {
-                    trace.borrow_arguments(start);
+                    trace.borrow_arguments(start, &read);
+                }
+                return Ok(read);
+            }
+        }
+        let leaf = self.declarations.leaf(&target);
+        let builtin = setup.is_empty() && types.is_empty() && !omitted && leaf.is_none();
+        if builtin {
+            let words = &self.words.all[start..self.words.pos - 1];
+            if let Some(read) = scope.value_read(&target, words, &args) {
+                if let Some(trace) = &mut self.trace {
+                    trace.borrow_arguments(start, &read);
                 }
                 return Ok(read);
             }
@@ -1496,10 +1553,10 @@ impl Parser {
             "rv_is_err" => Some("::core::result::Result::is_err"),
             _ => None,
         };
-        if let Some(inspect) = inspect {
+        if let Some(inspect) = inspect.filter(|_| builtin) {
             if let Some(place) = scope.simple_place(&self.words.all[start..self.words.pos - 1]) {
                 if let Some(trace) = &mut self.trace {
-                    trace.borrow_arguments(start);
+                    trace.borrow_arguments(start, "");
                 }
                 return Ok(if target == "rv_list_len" {
                     format!("({inspect}(&{place}) as u64)")
@@ -1525,7 +1582,7 @@ impl Parser {
         let call = self.test_call(pos, target, format!("{prefix}{target}{types}({args})"));
         let call = if self.synchronous || target.starts_with("::") {
             call
-        } else if operations::value_call(target) && !self.declarations.is_function(target) {
+        } else if leaf.unwrap_or_else(|| operations::value_call(target)) {
             // Await the value directly. Keep indirection for possible
             // recursive calls, callbacks and tasks with an opaque frame.
             format!("{call}.await")
@@ -1554,7 +1611,7 @@ impl Parser {
         let mut code = String::from("{ let mut output = String::new();");
         while !self.at("@end") {
             if self.at("@{") {
-                self.take()?;
+                self.discard()?;
                 let field = self.expression(scope, 0)?;
                 if self.words.as_slice().first().is_some_and(|word| word.starts_with("@:")) {
                     // The scanner supplies a validated, static format. The
@@ -1575,10 +1632,10 @@ impl Parser {
                     code.push_str(&format!("RvTextPart::append_to({field}, &mut output);"));
                 }
                 if !self.at("@}") {
-                    self.take()?;
+                    self.discard()?;
                     return Err("expected one expression per interpolation field".into());
                 }
-                self.take()?;
+                self.discard()?;
             } else {
                 let part = self.take()?;
                 if !part.starts_with('"') {
@@ -1587,7 +1644,7 @@ impl Parser {
                 code.push_str(&format!("output.push_str({part});"));
             }
         }
-        self.take()?;
+        self.discard()?;
         code.push_str("output }");
         Ok(code)
     }
@@ -1717,11 +1774,13 @@ impl Parser {
                 let start = self.words.pos - 1;
                 let mut place = format!("p_{token}");
                 while self.at(".") && !self.has_type_arguments() && self.words.as_slice().get(2).is_none_or(|next| next != "(") {
-                    self.take()?;
+                    self.discard()?;
                     place.push('.');
                     place.push_str(&self.projection()?);
                 }
-                if (self.at(".") && !self.external.is_empty() && !self.declarations.methods.enabled()) || self.simple_index()
+                let scalar = self.words.pos == start + 1 && scope.types.get(&token)
+                    .is_some_and(|&id| self.declarations.typing.graph.is_copy_scalar(id));
+                if scalar || (self.at(".") && !self.external.is_empty() && !self.declarations.methods.enabled()) || self.simple_index()
                     || scope.comparison_operand(&self.words.all[..start], self.words.as_slice())
                 {
                     place
@@ -1758,7 +1817,7 @@ impl Parser {
     fn finish_expression(&mut self, scope: &Scope, first: usize, minimum: u8, mut lhs: String) -> Result<String> {
         loop {
             if self.at(".") {
-                self.take()?;
+                self.discard()?;
                 let field = self.projection()?;
                 if let Some(name) = field.strip_prefix("p_").filter(|_| self.at("(") || self.has_type_arguments()) {
                     lhs = self.method_call(scope, first, lhs, name)?;
@@ -1770,7 +1829,7 @@ impl Parser {
             } else if self.at("[") {
                 lhs = self.subscript(&lhs, scope)?;
             } else if self.at("?") {
-                self.take()?;
+                self.discard()?;
                 lhs = self.propagate(scope, lhs);
             } else {
                 break;
@@ -1868,9 +1927,9 @@ impl Parser {
                 }
             }
             if self.at("@constant") {
-                self.take()?;
+                self.discard()?;
                 let name = self.name()?;
-                self.take()?; // canonical literal for the playground
+                self.discard()?; // canonical literal for the playground
                 self.exports.push(format!("c_{name}"));
                 out.push_str(&self.declarations.constants[&name].declaration(&name));
             } else if self.at("type") {
@@ -1897,12 +1956,12 @@ impl Parser {
                 }
                 out.push_str(&decl);
             } else if self.at("json") && self.standard.contains("json") {
-                self.take()?;
+                self.discard()?;
                 out.push_str(&self.record(true, None)?);
             } else {
                 let export = self.at("export");
                 if export {
-                    self.take()?;
+                    self.discard()?;
                     if !self.synchronous {
                         return Err("export fn requires build-lib, emit-header or a synchronous module".into());
                     }
@@ -1997,14 +2056,14 @@ impl Parser {
         self.expect("for")?;
         let filter = self.at("let");
         if filter {
-            self.take()?;
+            self.discard()?;
         }
         let mut prefix = String::new();
         let mut inner = scope.clone();
         self.enter_loop(&mut inner, LoopKind::Iteration, code);
         let first = self.loop_pattern(&mut inner, filter, "loop_first", &mut prefix)?;
         let second = if self.at(",") {
-            self.take()?;
+            self.discard()?;
             Some(self.loop_pattern(&mut inner, filter, "loop_second", &mut prefix)?)
         } else {
             None
@@ -2040,7 +2099,7 @@ impl Parser {
         code.push_str("{\n");
         code.push_str(&prefix);
         if guarded {
-            self.take()?;
+            self.discard()?;
             let (guard, success) = self.condition(&inner)?;
             if let Some(scope) = success { inner = scope; }
             code.push_str(&format!("if {guard} "));
@@ -2091,7 +2150,7 @@ impl Parser {
                 self.block(scope.clone(), &mut code)?;
                 break;
             }
-            self.take()?;
+            self.discard()?;
         }
         Ok((code, true))
     }
@@ -2158,7 +2217,7 @@ impl Parser {
                 };
                 let mut expected = 0;
                 let annotation = if self.at(":") {
-                    self.take()?;
+                    self.discard()?;
                     let start = self.words.pos;
                     let ty = self.read_type(true)?;
                     expected = self.declarations.typing.annotation(&self.words.all[start..self.words.pos]);
@@ -2211,13 +2270,13 @@ impl Parser {
             }
             v_Spawn => {
                 if self.playground.is_some() {
-                    self.take()?;
+                    self.discard()?;
                     return Err("spawn requires the native scheduler".into());
                 }
                 if self.synchronous {
                     return Err("spawn needs the async runtime".into());
                 }
-                self.take()?;
+                self.discard()?;
                 let target = self.name()?;
                 let pos = self.words.pos - 1;
                 let target = match scope.bindings.get(&target) {
@@ -2292,7 +2351,7 @@ impl Parser {
         while !self.at(")") {
             params.push(self.ty()?);
             if !self.at(",") { break; }
-            self.take()?;
+            self.discard()?;
         }
         self.expect(")")?;
         self.expect("-")?;
@@ -2308,7 +2367,7 @@ impl Parser {
         self.check_binding(&param)?;
         let expected = values.interface.inputs.get(values.params.len()).copied().unwrap_or(0);
         if self.at("=") {
-            self.take()?;
+            self.discard()?;
             if values.exported {
                 return Err("exported native functions cannot have parameter defaults".into());
             }
@@ -2347,7 +2406,7 @@ impl Parser {
             if writable { self.take()?; }
             let (ty, binding) = if self.at("fn") {
                 if values.exported {
-                    self.take()?;
+                    self.discard()?;
                     return Err("exported native functions cannot take callback parameters".into());
                 }
                 self.callback_type(writable)?
@@ -2359,11 +2418,11 @@ impl Parser {
             let param = self.name()?;
             self.parameter(values, param, ty, binding)?;
             if !self.at(",") { break; }
-            self.take()?;
+            self.discard()?;
         }
         self.expect(")")?;
         if self.at("-") {
-            self.take()?;
+            self.discard()?;
             self.expect(">")?;
             self.ty()
         } else {
@@ -2425,7 +2484,7 @@ impl Parser {
     #[cfg(rv_scanner)]
     fn parse_parameters(&mut self, owner: Option<&str>) -> Result<TypeParameters> {
         if !self.at("<") { return Ok(TypeParameters::default()); }
-        self.take()?;
+        self.discard()?;
         let (next, result) = super::scanner::parse_type_parameters(
             self.words.all.clone(), self.words.pos, owner.unwrap_or_default(),
             self.freestanding, self.standard.contains("json"),
@@ -2455,7 +2514,7 @@ impl Parser {
                 return Err(format!("duplicate type parameter {name}"));
             }
             let bound = if self.at(":") {
-                self.take()?;
+                self.discard()?;
                 self.type_bounds(&name)?
             } else { String::new() };
             if bound.contains("::DeserializeOwned") && !self.standard.contains("json") {
@@ -2464,7 +2523,7 @@ impl Parser {
             parameters.names.push(format!("rv_{name}"));
             parameters.bounds.push(format!("rv_{name}: Clone{bound}"));
             if !self.at(",") { break; }
-            self.take()?;
+            self.discard()?;
         }
         self.expect(">")?;
         Ok(parameters)
@@ -2496,7 +2555,7 @@ impl Parser {
                 _ => return Err(format!("unknown bound {bound} for {name}, expected eq, ord, add, number, show, json or send")),
             });
             if !self.at("+") { return Ok(code); }
-            self.take()?;
+            self.discard()?;
         }
     }
 

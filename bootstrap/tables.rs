@@ -17,7 +17,7 @@ impl Parser {
         while !self.at(")") {
             let negative = self.at("-");
             if negative {
-                self.take()?;
+                self.discard()?;
             }
             let token = self.take()?;
             if !token.starts_with(|c: char| c.is_ascii_digit()) {
@@ -32,7 +32,7 @@ impl Parser {
             if !self.at(",") {
                 break;
             }
-            self.take()?;
+            self.discard()?;
         }
         self.expect(")")?;
         if values.is_empty() {

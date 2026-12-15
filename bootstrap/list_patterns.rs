@@ -25,7 +25,7 @@ impl Parser {
         };
         while !self.at("]") {
             if self.at("..") {
-                self.take()?;
+                self.discard()?;
                 if list.rest.is_some() {
                     return Err("a list pattern can have only one ..".into());
                 }
@@ -47,7 +47,7 @@ impl Parser {
             if !self.at(",") {
                 break;
             }
-            self.take()?;
+            self.discard()?;
         }
         self.expect("]")?;
         Ok(Case::List(list))

@@ -1691,7 +1691,8 @@ mod scanner {
         let bytes: Arc<[u8]> = Arc::from(source.as_bytes());
         let spans = rv_scan_tokens(bytes);
         let mut tokens = Vec::with_capacity(spans.0.len());
-        for span in spans.elements() {
+        starts.reserve(spans.0.len());
+        for span in spans.as_slice() {
             let start = usize::try_from(span.p_start).map_err(|_| "invalid span")?;
             starts.push(start);
             if !span.p_valid {

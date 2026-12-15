@@ -18,10 +18,15 @@ fn support() -> String {
         // The host may use Rust 2018, where checked conversions are not
         // part of the prelude. Import traits without binding their names.
         "use std::convert::{TryFrom as _, TryInto as _};\n",
-        include_str!("scalar.rs"),
-        include_str!("pure.rs"),
         include_str!("value_types.rs"),
         "rustv_value_types!(list, map);\n",
+        // Match the native prelude. Import helpers by glob so a user
+        // function or record can take precedence in the enclosing module.
+        "mod __rustv_prelude {\nuse super::Arc;\n",
+        "pub use super::{RvList, RvMap, RvSet};\n",
+        "use std::convert::{TryFrom as _, TryInto as _};\n",
+        include_str!("scalar.rs"),
+        include_str!("pure.rs"),
         include_str!("collections.rs"),
         include_str!("sets.rs"),
         include_str!("maps.rs"),
@@ -29,6 +34,7 @@ fn support() -> String {
         &sort,
         "pub fn rv_print(text: String) { println!(\"{text}\"); }\n",
         "pub fn rv_stderr(text: String) { eprintln!(\"{text}\"); }\n",
+        "}\npub use self::__rustv_prelude::*;\n",
     ]
     .join("\n")
     .replace("pub async fn ", "pub fn ")
@@ -164,7 +170,9 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         }
         let items = compile_sources(&inputs, &mut dependencies)?;
         needs_math |= dependencies.standard.contains("math");
-        code.push_str(&format!("pub mod {name} {{ use super::super::*;\n"));
+        code.push_str(&format!(
+            "pub mod {name} {{ use super::super::{{__rustv_prelude::*, rustv_modules}};\n"
+        ));
         code.push_str(&items);
         code.push_str(types);
         code.push_str("\n}\n");
@@ -212,7 +220,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
             ],
             &mut core,
         )?;
-        code.push_str("pub mod lantern { use super::*;\n");
+        code.push_str("pub mod lantern { use super::{__rustv_prelude::*, rustv_modules};\n");
         code.push_str(&math);
         code.push_str("\n}\n");
     }

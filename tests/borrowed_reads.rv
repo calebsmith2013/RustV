@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct Page(bytes data, list<text> names, map<text,int> counts, set<text> colors);
+
+fn index(mut fn() -> int choose) -> int { choose() }
+fn select_key(mut fn() -> text choose) -> text { choose() }
+fn fixed(int a, int b, bool pick) -> int { if pick { a } else { b } }
+
+fn main() -> result<unit> {
+    let key = "blue";
+    let mut table = map<text,int>();
+    put(table, key, 9);
+    let page = Page(b"a  b", ["red", "blue"], table, set_from(["blue", "red"]));
+    let at = 0;
+    if byte_at(page.data, at) != 97 || byte_at(page.data, at + 1) != 32 ||
+       whitespace_width(page.data, 1) != 1 || byte_at(page.data, 18446744073709551615) != 256 {
+        return err("byte lookup");
+    }
+    if list_get(page.names, at + 1,) != some(key) || list_get(page.names, 5) != none() ||
+       list_first(page.names) != some("red") || list_last(page.names,) != some("blue") ||
+       !list_contains(page.names, key) || list_contains(page.names, "black") {
+        return err("list lookup");
+    }
+    if map_get(page.counts, key) != some(9) || !map_contains(page.counts, "blue") ||
+       map_len(page.counts) != 1 || map_get(page.counts, "green",) != none() ||
+       set_len(page.colors) != 2 || !set_contains(page.colors, key) {
+        return err("ordered lookup");
+    }
+
+    let mut data = page.data;
+    let first = byte_at(data, index(|| { data = b"b"; 0 }));
+    if first != 97 || byte_at(data, 0) != 98 { return err("byte snapshot"); }
+    let mut names = page.names;
+    let second = list_get(names, index(|| { names[1] = "green"; 1 }));
+    if second != some(key) || list_last(names) != some("green") { return err("list snapshot"); }
+    let old = map_get(table, select_key(|| { put(table, key, 11); key }));
+    if old != some(9) || map_get(table, key) != some(11) { return err("map snapshot"); }
+    let mut colors = page.colors;
+    let contains = set_contains(colors, select_key(|| { set_remove(colors, key); key }));
+    if !contains || set_contains(colors, key) { return err("set snapshot"); }
+    print(int_text(fixed(11, 12, true)));
+    ok(())
+}

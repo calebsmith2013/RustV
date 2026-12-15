@@ -136,6 +136,10 @@ Run `python3 tests/value_calls.py` after building all three stages to
 check alias resolution, escaped keys, trailing commas, the unsigned
 integer boundary, independent results and computed argument order.
 
+## Direct reads and small calls
+
+`Scope::value_read` in `bootstrap/parser.rs` lowers simple reads to `RvRead` in the shared runtime. Restrict this to bindings, fields and literal offsets. A computed key must see the receiver's previous snapshot. Only elide clones on a local with a known copyable scalar type. The synchronous prelude lives in its own module so an application can shadow its helpers. Keep the API extractor focused on top-level core functions. `bootstrap/declarations.rs` marks bounded, call-free bodies before lowering. Indirect, recursive and callback calls keep indirection. Run `python3 tests/borrowed_reads.py`, `python3 tests/value_calls.py` and `python3 tests/synchronous.py`.
+
 ## Comparison operands and imports
 
 `Scope::comparison_operand` in `bootstrap/parser.rs` allows Rust to borrow simple operands directly. Require full expression boundaries and preserve snapshots for calls, indexing, arithmetic and other computed expressions. Check generated code and mutation order with `python3 tests/binary_expressions.py` and `node tests/tuples.cjs`. The driver also caches the RustV representation of each file's imports after its header and skips callback discovery for headers without `fn`. Verify with `python3 tests/signatures.py`, `python3 tests/value_calls.py` and `make bench-frontend`.

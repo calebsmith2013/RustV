@@ -59,15 +59,36 @@ impl<K: Ord + Clone, V: Clone> RvMap<K, V> {
 }
 
 pub async fn rv_map_len<K: Ord, V>(values: RvMap<K, V>) -> u64 {
-    values.0.len() as u64
+    RvRead::rv_map_len(&values)
+}
+
+impl RvRead {
+    #[inline]
+    pub fn rv_map_len<K: Ord, V>(values: &RvMap<K, V>) -> u64 {
+        values.0.len() as u64
+    }
 }
 
 pub async fn rv_map_contains<K: Ord, V>(values: RvMap<K, V>, key: K) -> bool {
-    values.0.contains_key(&key)
+    RvRead::rv_map_contains(&values, &key)
+}
+
+impl RvRead {
+    #[inline]
+    pub fn rv_map_contains<K: Ord, V>(values: &RvMap<K, V>, key: &K) -> bool {
+        values.0.contains_key(key)
+    }
 }
 
 pub async fn rv_map_get<K: Ord, V: Clone>(values: RvMap<K, V>, key: K) -> Option<V> {
-    values.0.get(&key).cloned()
+    RvRead::rv_map_get(&values, &key)
+}
+
+impl RvRead {
+    #[inline]
+    pub fn rv_map_get<K: Ord, V: Clone>(values: &RvMap<K, V>, key: &K) -> Option<V> {
+        values.0.get(key).cloned()
+    }
 }
 
 /// Value at the greatest key strictly below the requested upper bound.

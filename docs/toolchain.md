@@ -295,6 +295,24 @@ build/rustv1 emit-module examples/station_report.rv -o build/station_report.rs
 
 `make bench` times seven native builds per workload after a warm-up, then runs 2,000 sleeping children alongside a busy child. On Linux it samples process threads and resident memory. Run it after the SDK build on an otherwise idle machine. Measure cold SDK installation, first external Cargo build, source-only rebuild and warm native compilation separately. The V comparison in the initial study used V 0.5.3's default backend. Equivalent applications and matching cache conditions are needed for comparisons.
 
+`make bench-frontend` measures translation alone. To compare another version,
+give the tool its compiler executable and a directory of RustV compiler
+sources both versions understand. Use matching build profiles.
+
+```sh
+python3 tools/bench_frontend.py --repetitions 15 \
+  --reference previous/build/rustv1 \
+  --compiler-sources previous/compiler build/rustv1
+```
+
+The tool warms each driver, rotates the order, and checks that the current
+stages produce identical Rust. It checks the previous version separately.
+`build/bench-frontend.json` includes input hashes, generated size, clone and
+pin counts, and median elapsed time for each workload. On systems with
+child process accounting it includes CPU time as well. Positive reductions
+mean the new driver took less time. Totals add the three medians. They
+exclude the Rust backend and linker.
+
 ### Local Linux measurements
 
 On the x86-64 Linux development host with rustc 1.99.0-nightly (8ab9fdff5), application build times included emitting Rust, compiling and linking the executable. Both columns use warm filesystem caches and an already-built compiler.

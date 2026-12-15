@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Check copy elision and snapshots when a later argument mutates the input."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+from module_examples import ROOT, STAGES, program
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    source = ROOT / "tests/borrowed_reads.rv"
+    generated = work / "module.rs"
+    expected = None
+    for stage in STAGES:
+        subprocess.run([stage, "emit-module", source, "-o", generated], check=True)
+        module = generated.read_text(encoding="utf-8")
+        assert expected in (None, module)
+        expected = module
+        for name in ("byte_at", "whitespace_width", "list_get", "list_first", "list_last",
+                     "list_contains", "map_get", "map_contains", "map_len", "set_contains", "set_len"):
+            assert f"RvRead::rv_{name}(&p_page." in module, name
+        for name, target in [("byte_at", "data"), ("list_get", "names"),
+                             ("map_get", "table"), ("set_contains", "colors")]:
+            assert f"rv_{name}(Clone::clone(&p_{target})," in module, name
+        assert "Box::pin(rv_fixed(" not in module
+        assert "Box::pin(rv_index(" in module
+        assert "Clone::clone(&p_pick)" not in module
+        assert "Clone::clone(&p_a)" not in module
+    program(work, source, "11\n")
+
+    shadow = work / "shadow.rv"
+    shadow.write_text("""
+fn byte_at(int i, int n) -> int { if i == 0 { n } else { byte_at(i - 1, n + 1) } }
+fn map_len(text s) -> int { 3 }
+fn set_len(int n) -> bool { n == 5 }
+fn main() -> result<unit> {
+    let i = 2;
+    let s = "word";
+    let n = byte_at(i, 3);
+    if !set_len(n) || map_len(s) != 3 { return err("shadowed"); }
+    ok(())
+}
+""", encoding="utf-8")
+    program(work, shadow, "")
+
+print("Direct byte, list, set and map reads preserve snapshots, recursion and shadowing")

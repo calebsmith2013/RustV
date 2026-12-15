@@ -11,11 +11,22 @@ pub async fn rv_f32_text(value: f32) -> String {
     format!("{:?}", f64::from(value))
 }
 
+// Direct reads are also used by embedded and compiled web programs.
+// Keep the owning functions for callbacks and computed arguments.
+pub struct RvRead;
+
 pub async fn rv_byte_at(data: Arc<[u8]>, index: u64) -> u64 {
-    usize::try_from(index)
-        .ok()
-        .and_then(|i| data.get(i))
-        .map_or(256, |b| u64::from(*b))
+    RvRead::rv_byte_at(&data, index)
+}
+
+impl RvRead {
+    #[inline]
+    pub fn rv_byte_at(data: &Arc<[u8]>, index: u64) -> u64 {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| data.get(i))
+            .map_or(256, |b| u64::from(*b))
+    }
 }
 
 pub async fn rv_int_text(value: u64) -> String {
@@ -167,26 +178,33 @@ impl RvIntegerPart for i64 {
 
 // UTF-8 whitespace width at a byte offset, or zero for other input.
 pub async fn rv_whitespace_width(data: Arc<[u8]>, index: u64) -> u64 {
-    let Some(rest) = usize::try_from(index).ok().and_then(|i| data.get(i..)) else {
-        return 0;
-    };
-    let Some(&first) = rest.first() else { return 0 };
-    if first < 128 {
-        return u64::from(char::from(first).is_whitespace());
-    }
-    let width = match first {
-        0xc2..=0xdf => 2,
-        0xe0..=0xef => 3,
-        0xf0..=0xf4 => 4,
-        _ => return 0,
-    };
-    let scalar = rest
-        .get(..width)
-        .and_then(|s| std::str::from_utf8(s).ok())
-        .and_then(|s| s.chars().next());
-    if scalar.is_some_and(char::is_whitespace) {
-        width as u64
-    } else {
-        0
+    RvRead::rv_whitespace_width(&data, index)
+}
+
+impl RvRead {
+    #[inline]
+    pub fn rv_whitespace_width(data: &Arc<[u8]>, index: u64) -> u64 {
+        let Some(rest) = usize::try_from(index).ok().and_then(|i| data.get(i..)) else {
+            return 0;
+        };
+        let Some(&first) = rest.first() else { return 0 };
+        if first < 128 {
+            return u64::from(char::from(first).is_whitespace());
+        }
+        let width = match first {
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => return 0,
+        };
+        let scalar = rest
+            .get(..width)
+            .and_then(|s| std::str::from_utf8(s).ok())
+            .and_then(|s| s.chars().next());
+        if scalar.is_some_and(char::is_whitespace) {
+            width as u64
+        } else {
+            0
+        }
     }
 }

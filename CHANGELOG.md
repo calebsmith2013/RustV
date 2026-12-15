@@ -18,10 +18,13 @@
 
 ### Changed
 
+- Simple byte, list, map and set lookups read local values and fields directly. Computing a key can still mutate the input without changing the snapshot passed to the lookup. The compiler also avoids cloning known scalar locals and boxing calls to small functions without nested calls.
+- [Frontend benchmarks](docs/toolchain.md#compile-speed) can compare the current stages with a previous compiler using the same input files.
 - RustV now indexes declaration headers before reading function bodies. The compiler runs its ten RustV components synchronously, avoiding task allocation in the frontend. The bootstrap report compares each component and the combined output across all three stages. SDK builders discover the same sources automatically.
 
 ### Fixed
 
+- Embedded RustV modules now let user declarations take precedence over value helpers, matching native programs.
 - A local binding can share a name with a declared function used as a callback, including after record destructuring. Use parentheses to select the stored local function explicitly.
 - The manual links generic calls such as `json.decode_at::<int>(doc, key)` to their API entries, including calls with nested type arguments.
 

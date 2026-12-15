@@ -37,6 +37,30 @@ enum Usage {
     Product(super::parser::Product),
 }
 
+struct Signature {
+    layout: Layout,
+    leaf: bool,
+}
+
+// A small body without a call cannot recurse. Every form of invocation,
+// including methods and calls through a variable, needs an opening paren.
+// Conservatively keep indirection for grouped expressions too. The scan
+// is bounded so even malformed declarations keep linear discovery cost.
+fn leaf_body(body: &[String]) -> bool {
+    if !body.first().is_some_and(|word| word == "{") { return false; }
+    let mut depth = 0;
+    for word in body.iter().take(128) {
+        match word.as_str() {
+            "{" => depth += 1,
+            "}" if depth == 1 => return true,
+            "}" => depth -= 1,
+            "(" | "spawn" | "@{" => return false,
+            _ => (),
+        }
+    }
+    false
+}
+
 #[derive(Default)]
 pub(super) struct Declarations {
     pub(super) constants: super::constants::Values,
@@ -53,7 +77,7 @@ pub(super) struct Declarations {
     arities: HashMap<String, usize>,
     // Include functions without callbacks. A user function can shadow a
     // runtime helper and recurse even when its definition follows the call.
-    signatures: HashMap<String, Layout>,
+    signatures: HashMap<String, Signature>,
     // Field declaration order matters for positional calls. The normal
     // record parser still checks every type, name and duplicate.
     constructors: BTreeMap<String, Vec<String>>,
@@ -178,7 +202,9 @@ impl Declarations {
                             super::constraints::Requirement { name: name.clone(), labels: shape.names.clone() }
                         );
                     }
-                    self.signatures.insert(target, shape);
+                    let leaf = symbol.owner == 0 && shape.defaults.is_empty() && shape.slots.is_empty()
+                        && leaf_body(&words[symbol.end..]);
+                    self.signatures.insert(target, Signature { layout: shape, leaf });
                 }
                 "trait" => {
                     self.contracts.members.entry(name.clone()).or_default();
@@ -216,20 +242,24 @@ impl Declarations {
         self.signatures.contains_key(target)
     }
 
+    pub(super) fn leaf(&self, target: &str) -> Option<bool> {
+        self.signatures.get(target).map(|signature| signature.leaf)
+    }
+
     pub(super) fn callback_slot(&self, target: &str, position: usize) -> Option<CallbackSlot> {
-        self.signatures.get(target)?.slots.iter().find(|slot| slot.position == position).copied()
+        self.signatures.get(target)?.layout.slots.iter().find(|slot| slot.position == position).copied()
     }
 
     pub(super) fn same_parameters(&self, left: &str, right: &str) -> bool {
-        self.signatures.get(left) == self.signatures.get(right)
+        self.signatures.get(left).map(|s| &s.layout) == self.signatures.get(right).map(|s| &s.layout)
     }
 
     pub(super) fn defaults(&self, target: &str) -> &[usize] {
-        self.signatures.get(target).map_or(&[], |shape| &shape.defaults)
+        self.signatures.get(target).map_or(&[], |s| &s.layout.defaults)
     }
 
     pub(super) fn parameter_names(&self, target: &str) -> Option<&[String]> {
-        self.signatures.get(target).map(|shape| shape.names.as_slice())
+        self.signatures.get(target).map(|s| s.layout.names.as_slice())
     }
 
     fn declare(&mut self, name: &str, decl: Declaration) -> Result<()> {

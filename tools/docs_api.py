@@ -81,8 +81,11 @@ def arguments_after(signature):
     raise ValueError(signature)
 
 
-def rust_exports(text, prefix="rv_", selected=None):
-    for match in re.finditer(r"\bpub\s+(?:async\s+)?fn\s+" + prefix + r"(\w+)\b", text):
+def rust_exports(text, prefix="rv_", selected=None, *, top_level=False):
+    # Only free functions are part of the core prelude. An associated
+    # method (e.g. a borrowed read) may share the public function's name.
+    start = r"(?m)^" if top_level else r"\b"
+    for match in re.finditer(start + r"pub\s+(?:async\s+)?fn\s+" + prefix + r"(\w+)\b", text):
         name = match[1]
         if name[0].isupper() or (selected is not None and prefix + name not in selected):
             continue
@@ -263,7 +266,7 @@ def collect(*, records=None):
     def add_rust(group, source, platform, directory=None, prefix="rv_"):
         parts = module_sources(source, directory) if directory else [(source, None)]
         for text, selected in parts:
-            add(group, rust_exports(text, prefix, selected), platform)
+            add(group, rust_exports(text, prefix, selected, top_level=group == "core"), platform)
             if records is not None:
                 records.update(rust_records(group, text, selected))
 

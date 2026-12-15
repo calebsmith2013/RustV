@@ -219,22 +219,50 @@ pub async fn rv_list_len<T>(values: RvList<T>) -> u64 {
 }
 
 pub async fn rv_list_first<T: Clone>(values: RvList<T>) -> Option<T> {
-    values.0.first().cloned()
+    RvRead::rv_list_first(&values)
+}
+
+impl RvRead {
+    #[inline]
+    pub fn rv_list_first<T: Clone>(values: &RvList<T>) -> Option<T> {
+        values.0.first().cloned()
+    }
 }
 
 pub async fn rv_list_last<T: Clone>(values: RvList<T>) -> Option<T> {
-    values.0.last().cloned()
+    RvRead::rv_list_last(&values)
+}
+
+impl RvRead {
+    #[inline]
+    pub fn rv_list_last<T: Clone>(values: &RvList<T>) -> Option<T> {
+        values.0.last().cloned()
+    }
 }
 
 pub async fn rv_list_contains<T: PartialEq>(values: RvList<T>, value: T) -> bool {
-    values.0.contains(&value)
+    RvRead::rv_list_contains(&values, &value)
+}
+
+impl RvRead {
+    #[inline]
+    pub fn rv_list_contains<T: PartialEq>(values: &RvList<T>, value: &T) -> bool {
+        values.0.contains(value)
+    }
 }
 
 pub async fn rv_list_get<T: Clone>(values: RvList<T>, index: u64) -> Option<T> {
-    usize::try_from(index)
-        .ok()
-        .and_then(|i| values.0.get(i))
-        .cloned()
+    RvRead::rv_list_get(&values, index)
+}
+
+impl RvRead {
+    #[inline]
+    pub fn rv_list_get<T: Clone>(values: &RvList<T>, index: u64) -> Option<T> {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| values.0.get(i))
+            .cloned()
+    }
 }
 
 pub async fn rv_list_get_range<T: Clone>(

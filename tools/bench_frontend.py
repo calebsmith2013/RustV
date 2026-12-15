@@ -9,13 +9,21 @@ import subprocess
 import tempfile
 import time
 
+try:
+    import resource
+except ImportError:  # Windows still records monotonic elapsed time.
+    resource = None
+
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 
 
-def workloads(work):
-    yield "compiler", sorted((ROOT / "compiler").glob("*.rv"))
+def workloads(work, compiler_sources=ROOT / "compiler"):
+    files = sorted(compiler_sources.glob("*.rv"))
+    if not files:
+        raise SystemExit(f"No RustV compiler inputs in {compiler_sources}")
+    yield "compiler", files
     headers = work / "headers.rv"
     headers.write_text(
         "use std text as strings; use std seq; use std collections; use std math;\n"
@@ -35,37 +43,79 @@ def workloads(work):
     yield "comparisons", [comparisons]
 
 
-def measure(name, sources, drivers, repetitions, work):
-    # Interleave stages. Prime each one before timing and always read back
-    # the output to check that all measured translations produce the same code.
-    expected = None
-    samples = {driver: [] for driver in drivers}
+def child_cpu():
+    if resource is None:
+        return 0
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
+
+
+def generated_metrics(data):
+    return dict(generated_bytes=len(data), sha256=hashlib.sha256(data).hexdigest(),
+                clones=data.count(b"Clone::clone("), pins=data.count(b"Box::pin("))
+
+
+def measure(name, sources, drivers, repetitions, work, reference=None):
+    # Alternate the order and warm each output independently. A past release
+    # may generate different Rust, but must agree with itself on every run.
+    entries = [(d.name, d) for d in drivers]
+    if reference:
+        entries.append(("reference", reference))
+    expected = {}
+    wall = {label: [] for label, _ in entries}
+    cpu = {label: [] for label, _ in entries}
     for iteration in range(repetitions + 1):
-        for offset in range(len(drivers)):
-            driver = drivers[(iteration + offset) % len(drivers)]
-            output = work / (driver.name + ".rs")
+        for offset in range(len(entries)):
+            label, driver = entries[(iteration + offset) % len(entries)]
+            output = work / (label + ".rs")
+            before = child_cpu()
             started = time.monotonic_ns()
             subprocess.run([driver, "emit-module", *sources, "-o", output], check=True, timeout=120)
             elapsed = time.monotonic_ns() - started
+            used = child_cpu() - before
             generated = output.read_bytes()
-            if expected is None:
-                expected = generated
-            if generated != expected:
-                raise SystemExit(f"{name} differs between {drivers[0].name} and {driver.name}")
+            group = "reference" if label == "reference" else "current"
+            if expected.setdefault(group, generated) != generated:
+                raise SystemExit(f"Inconsistent {group} output for {name} from {driver}")
             if iteration:
-                samples[driver].append(elapsed)
-    times = {driver.name: round(statistics.median(ns) / 1_000_000, 3) for driver, ns in samples.items()}
+                wall[label].append(elapsed / 1_000_000)
+                cpu[label].append(used * 1000)
+    times = {label: round(statistics.median(values), 3) for label, values in wall.items()}
+    digest = hashlib.sha256()
+    for path in sources:
+        digest.update(path.name.encode("utf-8") + b"\0" + hashlib.sha256(path.read_bytes()).digest())
     row = dict(workload=name, input_bytes=sum(path.stat().st_size for path in sources),
-               generated_bytes=len(expected), sha256=hashlib.sha256(expected).hexdigest(),
-               clones=expected.count(b"Clone::clone("), pins=expected.count(b"Box::pin("),
-               median_ms=times)
+               input_sha256=digest.hexdigest(), **generated_metrics(expected["current"]), median_ms=times)
+    if resource is not None:
+        row["cpu_ms"] = {label: round(statistics.median(values), 3) for label, values in cpu.items()}
+    if reference:
+        row["reference"] = generated_metrics(expected["reference"])
     print(f"{name:18} {row['clones']:6} clones  {row['pins']:5} pins  " +
           "  ".join(f"{key} {ms:8.3f} ms" for key, ms in times.items()), flush=True)
     return row
 
 
+def totals(runs):
+    report = {}
+    for metric in ("median_ms", "cpu_ms"):
+        if metric not in runs[0]:
+            continue
+        sums = {key: round(sum(row[metric][key] for row in runs), 3) for key in runs[0][metric]}
+        report[metric] = sums
+        if sums.get("reference"):
+            saved = {key: round(100 * (1 - value / sums["reference"]), 2)
+                     for key, value in sums.items() if key != "reference"}
+            report[metric + "_reduction_percent"] = saved
+            print(f"{metric} reduction from reference  " +
+                  "  ".join(f"{key} {pct:+.2f}%" for key, pct in saved.items()))
+    return report
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--reference", type=Path, help="compare with an earlier compiler executable")
+    cli.add_argument("--compiler-sources", type=Path, default=ROOT / "compiler",
+                     help="directory of compiler inputs understood by both versions")
     cli.add_argument("--repetitions", type=int, default=5)
     cli.add_argument("--output", type=Path, default=BUILD / "bench-frontend.json")
     cli.add_argument("drivers", type=Path, nargs="*", default=[BUILD / f"rustv{i}" for i in range(3)])
@@ -73,13 +123,16 @@ def main():
     if args.repetitions < 1:
         cli.error("--repetitions must be positive")
     drivers = [path.resolve() for path in args.drivers]
-    if len({path.name for path in drivers}) != len(drivers):
-        cli.error("choose drivers with distinct file names")
+    if len({path.name for path in drivers}) != len(drivers) or any(d.name == "reference" for d in drivers):
+        cli.error("choose distinct driver names other than 'reference'")
+    reference = args.reference.resolve() if args.reference else None
+    BUILD.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         work = Path(tmp)
-        results = [measure(name, sources, drivers, args.repetitions, work)
-                   for name, sources in workloads(work)]
-    report = dict(version=(ROOT / "VERSION").read_text().strip(), repetitions=args.repetitions, runs=results)
+        results = [measure(name, sources, drivers, args.repetitions, work, reference)
+                   for name, sources in workloads(work, args.compiler_sources)]
+    report = dict(version=(ROOT / "VERSION").read_text().strip(), repetitions=args.repetitions,
+                  runs=results, totals=totals(results))
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(args.output)
 
