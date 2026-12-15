@@ -17,9 +17,9 @@ This page describes 0.0.6-dev on the main branch. The released 0.0.4 SDK has a s
 ## Language and tools
 
 - **Model data** with [records and enums](language.md#generic-records-and-enums), tuples, aliases, [custom ordered keys](language.md#ordered-records-and-enums), [recursive boxes](language.md#recursive-data), generic constraints, traits, default methods and associated functions. Match nested values and unpack records, lists and variants.
-- **Transform data** with typed lists, ordered maps and sets, comprehensions, [user-defined iterables](language.md#iterate-over-your-own-types), closures and function values. `int` is unsigned and 64 bits wide. Use `i64` for signed integers, `f32` or `f64` for floating point and `bytes` for raw data.
+- **Transform data** with typed lists, ordered maps and sets, comprehensions, [user-defined iterables](language.md#iterate-over-your-own-types), closures and [function values](language.md#function-values). You can store a library function or pass it to a sequence operation. `int` is unsigned and 64 bits wide. Use `i64` for signed integers, `f32` or `f64` for floating point and `bytes` for raw data.
 - **Handle failure** with `option`, `result`, `?`, local [try blocks](language.md#handle-failure-in-a-block) and [errors with causes and source locations](api/error.md). A failed bounds check or overflow can still stop a program.
-- **Coordinate work** with `spawn` and the [task library](api/task.md). In native applications, an ordinary call waits for the result. A function joins spawned children on normal return. Use bounded channels, groups, cancellation tokens, timeouts and concurrency limits when several operations should overlap.
+- **Coordinate work** with `spawn` and the [task library](api/task.md). In native applications, an ordinary call waits for the result. A function joins spawned children on normal return. Use bounded channels, groups, cancellation tokens, timeouts and concurrency limits when several operations should overlap. A [short standalone command](toolchain.md#startup-for-short-commands) can skip the pool of scheduler threads.
 - **Develop a package** with [workspaces and dependency locks](toolchain.md#work-with-several-packages), formatting, tests, coverage, benchmarks, watch mode and [editor support](toolchain.md#editor-support). [Fast checking](toolchain.md#check-rustv-without-a-rust-compiler) and [type inspection](toolchain.md#inspect-inferred-types) work without a Rust compiler. A full build checks additional backend and host constraints.
 
 ## Find a library
@@ -52,13 +52,18 @@ The C column uses the [C11 committee draft](https://www.open-std.org/jtc1/sc22/w
 
 ## Measure the cost
 
-On a shared x86-64 Linux host, [the native benchmark](toolchain.md#native-execution-speed) measured the following median process CPU times in milliseconds. Each program ran five million iterations per sample. The harness checked the answers, warmed up the programs and rotated their order over 12 rounds.
+For five million iterations, RustV and Rust executed almost the same number of instructions in the two arithmetic loops. The biggest gap between them was reading a record with text into a local variable. RustV executed about 26% more instructions there.
+
+The table shows median **millions of user-space instructions** over five rounds on x86-64 Linux. Each sample includes startup, building the input and printing the answer. The [benchmark](toolchain.md#native-execution-speed) rotates program order and checks every result.
 
 | Workload | RustV | Rust | C |
 | --- | ---: | ---: | ---: |
-| Inline integer arithmetic | 47.5 | 42.4 | 54.3 |
-| Same arithmetic in a helper | 53.9 | 26.4 | 33.7 |
-| Indexed integer reads | 152.5 | 82.4 | 96.6 |
-| Indexed records with text | 140.5 | 51.6 | 75.6 |
+| Inline integer arithmetic | 50.4 | 50.3 | 70.1 |
+| Same arithmetic in a helper | 50.4 | 50.3 | 70.1 |
+| Indexed integer reads | 94.3 | 77.4 | 87.1 |
+| Bind a record and read its number and text length | 122.9 | 97.6 | 128.9 |
+| Read two fields and check a text prefix | 135.4 | 116.4 | 133.9 |
 
-These samples used [RustV at 6cfc729](https://github.com/ktheindifferent/RustV/commit/6cfc729) with `-O`, Rust with level 3 optimization and overflow checks, and GCC with `-O3`. Times include startup and data construction. RustV was close on inline arithmetic and took more time on indexed reads. These short loops measure neither I/O throughput nor application latency. Run `make bench-native` and measure a representative project before choosing a language on speed alone.
+The compilers were [RustV at d39741f](https://github.com/ktheindifferent/RustV/commit/d39741f) with `-O`, Rust 1.99 nightly with level 3 optimization and overflow checks, and GCC 14.2 with `-O3`. Reproduce the table with `python3 tools/bench_native.py --instructions --rounds 5` on Linux with `perf`.
+
+Instruction counts alone cannot predict elapsed time. Run `make bench-native` for timing, `make bench-startup` for short commands and a workload from your application before choosing a language on speed alone.

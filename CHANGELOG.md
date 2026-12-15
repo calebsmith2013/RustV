@@ -72,7 +72,7 @@
 
 ### Changed
 
-- [Short native commands](docs/toolchain.md#startup-for-short-commands) can start without a pool of scheduler threads. Programs using only the core and synchronous module set write console output directly when there is no `spawn`. Timers and blocking I/O still work. Run `make bench-startup` to measure fresh processes.
+- [Short native commands](docs/toolchain.md#startup-for-short-commands) can start without a pool of scheduler threads. Programs using only the core and synchronous module set write console output directly when there is no `spawn`. Timers and blocking I/O still work. Run `make bench-startup` to measure fresh processes. Linux users with access to `perf` can add `--instructions` to the [native benchmark](docs/toolchain.md#native-execution-speed) for an instruction count. [Measured results](docs/capabilities.md#measure-the-cost)
 
 - Installed SDK verification exercises [structured source diagnostics](docs/toolchain.md#read-source-diagnostics-as-json), inference errors, transfers of local values, indexed reads, integer math, function values and standalone commands on each supported host. Linux packagers can set `TMPDIR` to unpack and test an archive on a separate volume.
 

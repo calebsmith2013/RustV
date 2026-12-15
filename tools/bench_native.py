@@ -68,22 +68,46 @@ def cpu_ms():
         return (usage.ru_utime + usage.ru_stime) * 1000
 
 
-def invoke(binary, case, count, seed):
+def counted(args):
+    # Keep the child's stdout for the same answer checks as timed runs.
+    # Count user code only. Do not scale partial samples or bill the
+    # counter process's own CPU time to the program.
+    try:
+        result = subprocess.run(
+            ["perf", "stat", "--no-scale", "-x,", "-e", "instructions:u", "--", *args],
+            env=dict(os.environ, LC_ALL="C"), capture_output=True, timeout=180)
+    except FileNotFoundError as error:
+        raise ValueError("--instructions needs Linux perf on PATH") from error
+    report = result.stderr.decode("utf-8", errors="replace").strip()
+    rows = [line.split(",") for line in report.splitlines()]
+    events = [row for row in rows if len(row) >= 5 and row[2] == "instructions:u"]
+    if result.returncode or len(events) != 1 or not events[0][0].isdigit():
+        raise ValueError(f"perf did not report a single instruction count for {args[0]}\n{report}")
+    value, _, _, _, coverage = events[0][:5]
+    if int(value) == 0 or float(coverage) != 100:
+        raise ValueError(f"incomplete instruction count for {args[0]}\n{report}")
+    return result.stdout, {"instructions": int(value)}
+
+
+def invoke(binary, case, count, seed, instructions=False):
     if case in STARTUP:
         args = [binary] if case == "empty" else [binary, case]
     else:
         args = [binary, case, str(count), str(seed)]
-    cpu = cpu_ms()
-    start = perf_counter_ns()
-    answer = subprocess.check_output(args, timeout=180)
-    times = {"wall_ms": (perf_counter_ns() - start) / 1e6}
-    if cpu is not None:
-        times["cpu_ms"] = cpu_ms() - cpu
+    if instructions:
+        answer, metrics = counted(args)
+    else:
+        cpu = cpu_ms()
+        start = perf_counter_ns()
+        answer = subprocess.check_output(args, timeout=180)
+        metrics = {"wall_ms": (perf_counter_ns() - start) / 1e6}
+        if cpu is not None:
+            metrics["cpu_ms"] = cpu_ms() - cpu
     if case in STARTUP:
         if answer != STARTUP[case]:
             raise ValueError(f"{case} produced unexpected output {answer!r}")
-        return hashlib.sha256(answer).hexdigest(), times
-    return int(answer), times
+        return hashlib.sha256(answer).hexdigest(), metrics
+    return int(answer), metrics
 
 
 def median(samples, key):
@@ -101,7 +125,8 @@ def paired_reduction(samples, key):
         return None
     quartiles = (statistics.quantiles(changes, n=4, method="inclusive")
                  if len(changes) > 1 else changes * 3)
-    return {"pairs": len(changes), "faster": sum(value > 0 for value in changes),
+    better = "fewer" if key == "instructions" else "faster"
+    return {"pairs": len(changes), better: sum(value > 0 for value in changes),
             "p25": round(quartiles[0], 3), "median": round(quartiles[1], 3),
             "p75": round(quartiles[2], 3)}
 
@@ -126,6 +151,8 @@ def measure(options, work):
     }
     if options.startup:
         del report["count"], report["seed"]
+    if options.instructions:
+        report["event"] = "instructions:u"
     binaries = {}
     for label, command in compilers.items():
         binary = work / (label + (".exe" if os.name == "nt" else ""))
@@ -141,11 +168,15 @@ def measure(options, work):
         report["compilers"][label] = metadata
         binaries[label] = binary
     labels = list(binaries)
-    metric = "cpu_ms" if resource else "wall_ms"
+    if options.instructions:
+        metric, spec, width, better = "instructions", "18,.0f", 18, "fewer"
+    else:
+        metric = "cpu_ms" if resource else "wall_ms"
+        spec, width, better = "13.3f", 13, "faster"
     unit = "short programs" if options.startup else f"{options.count:,} iterations, including startup"
     print(f"Median {metric}, {options.rounds} rounds of {unit}")
-    heading = f"{'case':14}" + "".join(f"{label:>13}" for label in labels)
-    print(heading + ("    paired reduction      faster" if options.reference else ""))
+    heading = f"{'case':14}" + "".join(f"{label:>{width}}" for label in labels)
+    print(heading + (f"    paired reduction      {better}" if options.reference else ""))
     cases = STARTUP if options.startup else UPDATES if options.updates else CASES
     for case in cases:
         if not options.startup:
@@ -160,22 +191,22 @@ def measure(options, work):
         for turn in range(-1, options.rounds):
             offset = turn % len(labels)
             for label in labels[offset:] + labels[:offset]:
-                answer, times = invoke(binaries[label], case, options.count, options.seed)
+                answer, metrics = invoke(binaries[label], case, options.count, options.seed, options.instructions)
                 if checksum is None:
                     checksum = answer
                 if answer != checksum:
                     raise ValueError(f"{case} {label} gave {answer}, expected {checksum}")
                 if turn >= 0:
-                    samples[label].append(times)
+                    samples[label].append(metrics)
         medians = {label: {key: median(runs, key) for key in runs[0]} for label, runs in samples.items()}
         row = {"checksum": checksum, "median": medians, "samples": samples}
-        line = f"{case:14}" + "".join(f"{medians[label][metric]:13.3f}" for label in labels)
+        line = f"{case:14}" + "".join(format(medians[label][metric], spec) for label in labels)
         if options.reference:
             row["paired_reduction_pct"] = changes = {
                 key: paired_reduction(samples, key) for key in medians["RustV"]
             }
             if pairs := changes[metric]:
-                line += f"  {pairs['median']:+17.1f}%  {pairs['faster']:>6}/{pairs['pairs']}"
+                line += f"  {pairs['median']:+17.1f}%  {pairs[better]:>6}/{pairs['pairs']}"
             else:
                 line += "    below timer resolution"
         report["cases"][case] = row
@@ -190,6 +221,8 @@ def main():
     parser.add_argument("driver", type=Path, nargs="?", default=ROOT / "build/rustv1")
     parser.add_argument("--reference", type=Path, help="second RustV driver using its adjacent libraries")
     parser.add_argument("--rounds", type=int)
+    parser.add_argument("--instructions", action="store_true",
+                        help="count user instructions with Linux perf in place of timing")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--updates", action="store_true",
                        help="measure RustV list, queue and text accumulation, including forwarded calls and callbacks")
@@ -199,6 +232,8 @@ def main():
     parser.add_argument("--seed", type=int)
     parser.add_argument("--output", type=Path)
     options = parser.parse_args()
+    if options.instructions and platform.system() != "Linux":
+        parser.error("--instructions needs Linux perf")
     if options.startup and (options.seed is not None or options.count is not None):
         parser.error("--startup uses fixed inputs, omit --seed and --count")
     if options.seed is None:
@@ -209,12 +244,17 @@ def main():
         options.count = 16_000 if options.updates else 5_000_000
     if options.output is None:
         label = "startup" if options.startup else "updates" if options.updates else "native"
+        if options.instructions:
+            label += "-instructions"
         options.output = ROOT / f"build/bench-{label}.json"
     if not (1 <= options.count <= 1_000_000_000 and 1 <= options.seed < 2**32 and options.rounds > 0):
         parser.error("use 1..10^9 iterations, a nonzero 32-bit seed and positive rounds")
     options.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
-        report = measure(options, Path(tmp))
+        try:
+            report = measure(options, Path(tmp))
+        except ValueError as error:
+            parser.error(str(error))
     options.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 

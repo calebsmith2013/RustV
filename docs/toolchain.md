@@ -640,6 +640,21 @@ current driver’s program took less time. The JSON includes both quartiles
 for each metric. A pair with a zero timer reading is excluded. Inspect the
 raw samples and repeat on an idle host before drawing wider conclusions.
 
+On Linux with access to hardware counters, run
+
+```sh
+python3 tools/bench_native.py --instructions --rounds 5
+```
+
+This counts user-space instructions for each program with
+`perf stat -e instructions:u`. It checks the same answers and writes
+`build/bench-native-instructions.json`. The counter has to run for the
+whole sample. A missing, partial or ambiguous count stops the run. This
+mode also works with `--startup`, `--updates` and `--reference`. With a
+reference, `fewer` counts the rounds in which the current program executed
+fewer instructions. Use a separate timed run for latency. A cache miss
+and an arithmetic operation can take very different amounts of time.
+
 ### Accumulating a list or text
 
 Run `make bench-updates` to compare direct `push`, updates through a helper

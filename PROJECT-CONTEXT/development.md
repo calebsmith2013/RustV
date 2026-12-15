@@ -41,6 +41,12 @@ Compare to `334a053` with `python3 tools/bench_native.py --rounds 12 --count 500
 
 With the same compiler sources and workloads, direct lowering of a single operator reduced user instructions from 50.8 to 48.7 million on the compiler and from 48.9 to 47.2 million on comparisons. The header and linked-variable workloads changed by less than 0.2%. Run `valgrind --tool=dhat DRIVER emit-module PREVIOUS/compiler/*.rv -o output.rs` with the sources at `511e65c`. Allocations fell from 86,253 to 76,211 on the compiler and from 84,833 to 75,617 on comparisons. Overall elapsed time showed no consistent improvement on the shared host. The two builds agreed on generated modules and diagnostics across 483 inputs.
 
+### Standalone application startup on 2026-12-15
+
+Compare `d39741f` with `7151f97` using `python3 tools/bench_native.py --startup --rounds 48 --reference previous/build/rustv1`. On shared x86-64 Linux, the paired median process CPU time fell 61% for an empty command, 63% for a single print, 79% for 200 lines and 60% for the timer. All 48 pairs per case improved. A 32-round run gave 56%, 63%, 78% and 60%. Clock speeds varied widely. These percentages describe short processes including startup. The 5 ms timer delay still contributes to elapsed time.
+
+Repeat with `--instructions --rounds 5` for user-space counts. The same four reductions were 26%, 30%, 52% and 29%. [The language comparison](../docs/capabilities.md#measure-the-cost) uses the five longer kernels. Match seeds, iteration counts and checksums across languages.
+
 ### Compiler startup on 2026-12-15
 
 On the same Linux host, `python3 tools/bench_frontend.py --startup --repetitions 50 --reference PREVIOUS CURRENT` compared optimized stage-one compilers at `885426d` and after lazy library lookup. The sum of median elapsed times for five short programs fell from 59.36 to 41.68 ms. The corresponding CPU total fell from 40.57 to 25.18 ms. Both figures include starting five processes. The change saved about a million instructions on the compiler and generic header translation benchmarks. Comparison and linked-variable instruction counts were essentially unchanged. The final version builds the search tree on demand because indexing the whole catalog at compile time increased the cost of building each driver.
@@ -66,7 +72,7 @@ To measure an extra layer of forwarding, use the same command with `cbfea6d` as 
 
 ### SDK verification on 2026-12-15
 
-[The six-host run at `334a053`](https://github.com/ktheindifferent/RustV/actions/runs/49648359569) checked x86-64 and ARM64 Linux, macOS and Windows and offline upgrades from 0.0.4. The wider repository suite also exercises native diagnostics, including discarded tails and unresolved binding types. Keep the [installed checks](verification.md#language-and-offline-upgrade-checks) in step with the language tests.
+[The six-host run at `6fb7f52`](https://github.com/ktheindifferent/RustV/actions/runs/49667124572) checked x86-64 and ARM64 Linux, macOS and Windows and offline upgrades from 0.0.4. The wider repository suite also exercises native diagnostics, including discarded tails and unresolved binding types. Keep the [installed checks](verification.md#language-and-offline-upgrade-checks) in step with the language tests.
 
 ### Remaining work
 
