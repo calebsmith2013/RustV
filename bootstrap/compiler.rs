@@ -1567,6 +1567,7 @@ mod scanner {
         let result = rv_infer_types(terms, edges);
         super::inference::Solution {
             links: Arc::unwrap_or_clone(result.p_links.0),
+            waiting: Arc::unwrap_or_clone(result.p_waiting.0),
             conflicts: result.p_conflicts.0.iter().map(|c| {
                 (c.p_edge as usize, c.p_expected, c.p_actual)
             }).collect(),

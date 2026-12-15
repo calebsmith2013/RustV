@@ -89,10 +89,11 @@ pub(super) struct Edge {
 pub(super) struct Solution {
     pub links: Vec<Id>,
     pub conflicts: Vec<(usize, Id, Id)>,
+    pub waiting: Vec<Id>,
 }
 
 fn root(links: &[Id], mut id: Id) -> Id {
-    for _ in 0..128 {
+    for _ in 0..links.len() {
         let next = links[id as usize];
         if next == id {
             return id;
@@ -125,11 +126,18 @@ fn solve_types(terms: &[Term], edges: &[Edge]) -> Solution {
     let mut links: Vec<_> = (0..terms.len() as Id).collect();
     let mut conflicts = vec![];
     let mut queue = Vec::new();
+    let mut waiting = vec![];
     for (i, edge) in edges.iter().enumerate() {
         queue.clear();
         let actual = match edge.access {
             Projection::Direct => edge.actual,
-            access => access.select(&terms[root(&links, edge.actual) as usize]),
+            access => {
+                let source = &terms[root(&links, edge.actual) as usize];
+                if source.name == "?" {
+                    waiting.push(i as Id);
+                }
+                access.select(source)
+            }
         };
         queue.push((edge.expected, actual));
         for _ in 0..1024 {
@@ -165,7 +173,7 @@ fn solve_types(terms: &[Term], edges: &[Edge]) -> Solution {
             break;
         }
     }
-    Solution { links, conflicts }
+    Solution { links, conflicts, waiting }
 }
 
 #[derive(Clone, Copy)]
@@ -707,41 +715,55 @@ impl Graph {
             return vec![];
         }
         let mut solution = solve_types(&self.terms, &self.edges);
-        // Batch deferred reads. The bound limits work on incomplete edits
-        // that alternate between field access and other projections.
+        // Merge unresolved projections with named fields in source order.
+        // Each successful read retires its edge permanently. Forward the
+        // value to later reads in this pass, even across .field[0]?.next.
+        // Replay the original constraints to preserve diagnostic locations
+        // and resolve structural dependencies on a later call or annotation.
         let mut fields = std::mem::take(&mut self.deferred_fields);
-        for _ in 0..16 {
-            if fields.is_empty() {
-                break;
+        while !fields.is_empty() || !solution.waiting.is_empty() {
+            let mut reads: Vec<_> = fields.drain(..)
+                .map(|(edge, source, name)| (edge, source, Some(name)))
+                .collect();
+            for &edge in &solution.waiting {
+                let i = edge as usize;
+                reads.push((i, self.edges[i].actual, None));
             }
+            reads.sort_unstable_by_key(|read| read.0);
             let mut changed = false;
-            let mut previous = (UNKNOWN, UNKNOWN);
-            fields.retain(|&(edge, receiver, ref label)| {
-                // A chain like keep(row).data.name can use the preceding
-                // field immediately. A newly instantiated term has no link
-                // until the next solve, so it is still its own root.
-                let source = if previous.0 == receiver { previous.1 } else { receiver };
-                let id = if source < solution.links.len() as Id {
-                    root(&solution.links, source)
-                } else {
-                    source
-                };
-                if id == UNKNOWN || self.terms[id as usize].name == "?" {
-                    return true;
+            for (edge, receiver, field) in reads {
+                let source = root(&solution.links, receiver);
+                if source == UNKNOWN || self.terms[source as usize].name == "?" {
+                    if let Some(name) = field {
+                        fields.push((edge, receiver, name));
+                    }
+                    continue;
                 }
-                let pos = self.positions[edge];
-                let value = resolve(&mut self, pos, id, label);
-                self.edges[edge].actual = value;
-                previous = (self.edges[edge].expected, value);
-                changed |= value != UNKNOWN;
-                false
-            });
+                let position = self.positions[edge];
+                let value = match field {
+                    Some(name) => resolve(&mut self, position, source, &name),
+                    None => self.edges[edge].access.select(&self.terms[source as usize]),
+                };
+                let read = &mut self.edges[edge];
+                read.actual = value;
+                read.access = Projection::Direct;
+                if value == UNKNOWN {
+                    continue;
+                }
+                changed = true;
+                let links = &mut solution.links;
+                links.extend(links.len() as Id..self.terms.len() as Id);
+                let target = root(links, read.expected);
+                if self.terms[target as usize].name == "?" {
+                    links[target as usize] = root(links, value);
+                }
+            }
             if !changed {
                 break;
             }
             solution = solve_types(&self.terms, &self.edges);
         }
-        let Solution { links, conflicts } = solution;
+        let Solution { links, conflicts, .. } = solution;
         let mut issues: Vec<_> = conflicts
             .into_iter()
             .filter_map(|(edge, left, right)| {

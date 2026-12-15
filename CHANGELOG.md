@@ -6,6 +6,10 @@
 
 - The source compiler and Cargo project tool identify this development series as 0.0.6-dev. Pre-1.0 language and library interfaces can change between versions.
 
+### Fixed
+
+- RustV follows generic fields through long chains of indexes, tuple fields and other projections. It also checks reads inside a stored callback when a later call determines its input type.
+
 ## 0.0.5-dev — development snapshot (unreleased)
 
 ### Added

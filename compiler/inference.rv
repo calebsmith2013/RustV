@@ -14,11 +14,11 @@ enum Projection {
 }
 struct TypeEdge(int expected, int actual, Projection access);
 struct TypeConflict(int edge, int expected, int actual);
-struct InferredTypes(list<int> links, list<TypeConflict> conflicts);
+struct InferredTypes(list<int> links, list<TypeConflict> conflicts, list<int> waiting);
 
 fn type_root(list<int> links, int id) -> int {
     let mut pos = id;
-    for _ in 0..128 {
+    for _ in 0..list_len(links) {
         let next = links[pos];
         if next == pos { return pos; }
         pos = next;
@@ -101,10 +101,17 @@ fn infer_types(list<TypeTerm> terms, list<TypeEdge> edges) -> InferredTypes {
     let mut links = [for id in 0..list_len(terms) { id }];
     let mut conflicts = list<TypeConflict>();
     let mut pending = list<TypePair>();
+    let mut waiting = list<int>();
     for edge, check in edges {
         let input = match check.access {
             Projection::Direct { check.actual }
-            _ { projected_type(terms[type_root(links, check.actual)], check.access) }
+            _ {
+                let source = terms[type_root(links, check.actual)];
+                // The call that supplies a callback's input type can follow
+                // the callback. Retry only reads whose input was unresolved.
+                if source.kind == TypeKind::Variable { push(waiting, edge); }
+                projected_type(source, check.access)
+            }
         };
         push(pending, TypePair(check.expected, input));
         let mut left = 1024;
@@ -135,5 +142,5 @@ fn infer_types(list<TypeTerm> terms, list<TypeEdge> edges) -> InferredTypes {
         if list_len(pending) != 0 { pending = []; }
         if list_len(conflicts) == 64 { break; }
     }
-    InferredTypes(links, conflicts)
+    InferredTypes(links, conflicts, waiting)
 }

@@ -555,6 +555,19 @@ fn main() {}
     nested += "".join(f"    let a{i + 1} = Cell(a{i});\n" for i in range(24))
     nested += "    let wrong: text = keep(a24)" + ".inner" * 24 + ";\n}"
     check(work, nested, [("keep(a24)", "text", "int")])
+    # Alternating projections formerly stopped after 16 record reads.
+    for depth in (17, 48):
+        chain = "struct Cell<T>(T inner);\nfn keep<T>(T v) -> T { v }\nfn main() {\n    let a0 = 7;\n"
+        chain += "".join(f"    let a{i + 1} = Cell([a{i}]);\n" for i in range(depth))
+        expr = f"keep(a{depth})" + ".inner[0]" * depth
+        check(work, chain + "    let wrong: text = " + expr + ";\n}", [(expr, "text", "int")])
+    # The input of a stored callback is constrained by a later call.
+    check(work, """struct Cell<T>(T inner);
+fn main() {
+    let take = |v| v[0].inner.0;
+    let bad: text = take([Cell((7, true))]);
+}
+""", [("take([Cell", "text", "int")])
     reads = check(work, """fn passthrough<T>(T x) -> T { x }
 fn bad() -> result<int> {
     let mut rows = [[("pear", 9), ("berry", 2)]];
