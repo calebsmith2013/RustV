@@ -601,6 +601,20 @@ fn main() {
                        and message in error["message"] for error in errors), errors
         edit(40, sample.replace('"value"', '2').replace('flag: bool', 'flag: int').replace('step()', 'step(3)'))
         assert diagnostics(40) == []
+        sample = """enum Message<T> { Wait, Data(T), Size { T count, bool ok } }
+fn main() {
+    let read: Message<int> = Message::Data("bad");
+    let sent = Message::<text>::Size::{ok: 7, count: "one"};
+}"""
+        edit(41, sample)
+        errors = diagnostics(41)
+        assert len(errors) == 2, errors
+        for fragment, message in [('"bad"', "expected `int`, found `text`"),
+                                  ("7,", "expected `bool`, found `int`")]:
+            assert any(error["range"]["start"] == position(sample, fragment)
+                       and message in error["message"] for error in errors), errors
+        edit(42, sample.replace('"bad"', '3').replace('ok: 7', 'ok: true'))
+        assert diagnostics(42) == []
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

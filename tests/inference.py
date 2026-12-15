@@ -241,6 +241,47 @@ fn main() {
         ("it.try_fold", "text", "bool"), ("63,", "text", "int"),
         ('"missing"', "int", "text"), ('"no"', "bool", "text"), ("[56]", "bool", "int"),
     ])
+    variants = check(work, """type Size = int;
+struct Row<T>(T value, Size count);
+enum State<T> { Empty, Ready(T), Count(int, bool), Changed { T new_value, Row<text> label } }
+enum Other { Empty }
+fn wrap<T>(T item) -> State<T> { State::Ready(item) }
+fn main() {
+    let old = Row(1, 2);
+    let a = Row::<text>::{count: false, value: 36};
+    let b: Row<int> = Row::{value: "bad", count: 42};
+    let count = true;
+    let c = Row::{count, value: false};
+    let d = Row::<bool>::{value: true, ..old};
+    let e: text = Row::{value: true, count: 3}.value;
+    let f = State::<text>::Ready(83);
+    let g: State<bool> = State::Ready(96);
+    let h: bool = State::<int>::Empty;
+    let i = State::<bool>::Count("go", false);
+    let j: State<bool> = State::Changed::{label: Row("ok", 6), new_value: "no"};
+    let k: State<int> = wrap("type");
+    let l: Other = State::<int>::Empty;
+    let m: bool = State::<int>::Changed::{new_value: 1, label: Row::<text>::{count: 5, value: "ok"}};
+}""", [
+        ("false, value", "int", "bool"), ("36}", "text", "int"), ('"bad"', "int", "text"),
+        ("count, value", "int", "bool"), ("old}", "Row<bool>", "Row<int>"),
+        ("Row::{value: true", "text", "bool"), ("83", "text", "int"), ("96", "bool", "int"),
+        ("State::<int>::Empty;", "bool", "State<int>"), ('"go"', "int", "text"),
+        ('"no"', "bool", "text"), ("wrap(\"type", "State<int>", "State<text>"),
+        ("State::<int>::Empty;\n    let m", "Other", "State<int>"),
+        ("State::<int>::Changed", "bool", "State<int>"),
+    ])
+    assert "variant defined at " in variants and "input.rv:3:24" in variants, variants
+    check(work, """use local states as st;
+fn main() {
+    let a: st.State<text> = st.State::Ready(45);
+    let b = st.State::<int>::Done::{item: "no"};
+    let c: bool = st.Row::{name: "oak"}.name;
+}""", [("45", "text", "int"), ('"no"', "int", "text"), ("Row::{", "bool", "text")],
+          """module states;
+pub enum State<T> { Ready(T), Done { T item } }
+pub struct Row(text name);
+""")
     records = check(work, '''struct Label(text name, int count);
 fn mistakes() {
     let mut label = Label("a", false);

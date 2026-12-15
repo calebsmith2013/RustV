@@ -511,9 +511,9 @@ pub(super) fn conflicts<S: AsRef<str>>(
     while let Some(issue) = issues.next() {
         if errors.len() >= 64 { return; }
         let call = issue.call;
-        let mut output = if let Some((pos, _, _)) = call.filter(|_| issues.peek().is_some_and(|other| other.call == call)) {
+        let mut output = if let Some((pos, definition)) = call.filter(|_| issues.peek().is_some_and(|other| other.call == call)) {
             let Some((at, line)) = excerpt(path, source, pos) else { continue };
-            let mut out = format!("{at}: error[E0308]: arguments to this function are incorrect\n{line}");
+            let mut out = format!("{at}: error[E0308]: arguments to this {} are incorrect\n{line}", definition.kind);
             let mut current = Some(issue);
             while let Some(item) = current {
                 if let Some((place, _)) = excerpt(path, source, item.offset) {
@@ -533,10 +533,10 @@ pub(super) fn conflicts<S: AsRef<str>>(
             }
             out
         };
-        if let Some((_, index, offset)) = call {
-            let (file, text) = &sources[index];
-            if let Some((at, _)) = excerpt(file, text.as_ref(), offset) {
-                output.push_str(&format!("\n  = function defined at {at}"));
+        if let Some((_, definition)) = call {
+            let (file, text) = &sources[definition.file];
+            if let Some((at, _)) = excerpt(file, text.as_ref(), definition.offset) {
+                output.push_str(&format!("\n  = {} defined at {at}", definition.kind));
             }
         }
         errors.push(output);

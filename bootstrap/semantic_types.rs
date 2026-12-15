@@ -2,9 +2,9 @@
 //! Collect structural types directly from declaration tokens. The full
 //! parser owns syntax diagnostics. Resolve local records and aliases after
 //! discovering all declaration headers. Leave unknown host types opaque.
-use super::inference::{Graph, Id, Projection, UNKNOWN};
+use super::inference::{Definition, Graph, Id, Projection, UNKNOWN};
 use super::signatures;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[path = "standard_types.rs"]
 mod standard;
@@ -144,7 +144,10 @@ impl Shape {
             Self::Scalar(name) => graph.atom(name),
             Self::Named(name, fields) => {
                 let alias = model.aliases.get(name);
-                if alias.is_none() && !model.records.contains_key(name) {
+                if alias.is_none()
+                    && !model.records.contains_key(name)
+                    && !model.enums.contains(name)
+                {
                     return UNKNOWN;
                 }
                 let parts: Vec<_> = fields
@@ -182,6 +185,8 @@ impl Shape {
 #[derive(Default)]
 struct Model {
     records: HashMap<String, (String, Vec<String>)>,
+    enums: HashSet<String>,
+    variants: HashMap<String, Vec<String>>,
     aliases: HashMap<String, (usize, Shape)>,
 }
 
@@ -192,11 +197,11 @@ pub(super) struct Interface {
     pending: Id,
     pub inputs: Vec<Id>,
     pub output: Id,
-    pub definition: Option<(usize, usize)>,
+    pub definition: Option<Definition>,
 }
 
 struct Header {
-    definition: Option<(usize, usize)>,
+    definition: Option<Definition>,
     variables: usize,
     params: Vec<Shape>,
     output: Shape,
@@ -207,6 +212,16 @@ pub(super) struct Types {
     functions: HashMap<String, Header>,
     model: Model,
     pub graph: Graph,
+}
+
+// Only take declared parameter names. A bound can contain other type
+// names, including a trait imported from another module.
+fn variables(words: &[String]) -> Vec<&str> {
+    words
+        .windows(2)
+        .filter(|pair| matches!(pair[0].as_str(), "<" | ",") && super::modules::ident(&pair[1]))
+        .map(|pair| pair[1].as_str())
+        .collect()
 }
 
 impl Types {
@@ -232,13 +247,7 @@ impl Types {
         }) else {
             return;
         };
-        let variables = item[2..open]
-            .windows(2)
-            .filter(|words| {
-                matches!(words[0].as_str(), "<" | ",") && super::modules::ident(&words[1])
-            })
-            .map(|words| words[1].as_str())
-            .collect::<Vec<_>>();
+        let variables = variables(&item[2..open]);
         let params = signatures::parameters(item, open, close)
             .into_iter()
             .skip(usize::from(method))
@@ -267,7 +276,17 @@ impl Types {
         self.functions.insert(
             target.into(),
             Header {
-                definition: Some(definition),
+                definition: Some(Definition {
+                    file: definition.0,
+                    offset: definition.1,
+                    kind: if item[0] == "struct" {
+                        "record"
+                    } else if method {
+                        "method"
+                    } else {
+                        "function"
+                    },
+                }),
                 variables: variables.len(),
                 params,
                 output,
@@ -282,7 +301,7 @@ impl Types {
             .insert(name.to_owned(), (names.len(), Shape::read(target, &names)));
     }
 
-    pub fn record(&mut self, item: &[String], fields: &[String], definition: (usize, usize)) {
+    pub fn record(&mut self, item: &[String], fields: Vec<String>, definition: (usize, usize)) {
         let Some(open) = item.iter().position(|word| word == "(" || word == "{") else {
             return;
         };
@@ -292,9 +311,72 @@ impl Types {
         let name = &item[1];
         let target = format!("rv_{name}");
         self.declare(&target, item, open, false, definition);
+        self.model.records.insert(name.clone(), (target, fields));
+    }
+
+    // Each variant has its own parameters but returns the enclosing enum,
+    // including for a unit variant with no payload to constrain a type slot.
+    pub fn enumeration(
+        &mut self,
+        item: &[String],
+        spans: &[super::symbols::Variant],
+        words: &[String],
+        file: usize,
+        starts: &[usize],
+    ) {
+        let name = &item[1];
+        let variables = variables(&item[2..]);
+        self.model.enums.insert(name.clone());
+        for span in spans {
+            let target = format!("rv_{name}::v_{}", words[span.name]);
+            let mut fields = Vec::new();
+            let mut params = Vec::new();
+            if span.close != span.name {
+                let open = span.name + 1;
+                let named = words[open] == "{";
+                for field in signatures::parameters(words, open, span.close) {
+                    let end = if named {
+                        fields.push(format!("p_{}", words[field.name]));
+                        field.name
+                    } else {
+                        field.end
+                    };
+                    params.push(Shape::read(&words[field.start..end], &variables));
+                }
+            }
+            let arguments = (0..variables.len()).map(Shape::Parameter).collect();
+            self.model.variants.insert(target.clone(), fields);
+            self.functions.insert(
+                target,
+                Header {
+                    definition: Some(Definition {
+                        file,
+                        offset: starts[span.name],
+                        kind: "variant",
+                    }),
+                    variables: variables.len(),
+                    params,
+                    output: Shape::Named(name.clone(), arguments),
+                },
+            );
+        }
+    }
+
+    pub fn has_field(&self, field: &str) -> bool {
+        let label = format!("p_{field}");
         self.model
             .records
-            .insert(name.clone(), (target, fields.to_vec()));
+            .values()
+            .any(|(_, fields)| fields.contains(&label))
+    }
+
+    pub fn constructor_fields(&self, target: &str) -> Option<&[String]> {
+        let name = target.strip_prefix("rv_")?;
+        self.model
+            .records
+            .get(name)
+            .map(|(_, fields)| fields.as_slice())
+            .or_else(|| self.model.variants.get(target).map(Vec::as_slice))
     }
 
     pub fn field(&mut self, pos: usize, id: Id, field: &str) -> Id {
@@ -329,7 +411,9 @@ impl Types {
         self.functions
             .get(target)
             .is_some_and(|header| match &header.output {
-                Shape::Named(name, _) => !self.model.records.contains_key(name),
+                Shape::Named(name, _) => {
+                    !self.model.records.contains_key(name) && !self.model.enums.contains(name)
+                }
                 Shape::Opaque | Shape::Parameter(_) | Shape::Composite("fn", _) => true,
                 _ => false,
             })

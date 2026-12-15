@@ -1607,6 +1607,10 @@ mod scanner {
             first: s.p_first as usize,
             owner: s.p_owner as usize,
             end: s.p_end as usize,
+            variants: s.p_variants.0.iter().map(|v| super::symbols::Variant {
+                name: v.p_name as usize,
+                close: v.p_close as usize,
+            }).collect(),
         }).collect()
     }
 

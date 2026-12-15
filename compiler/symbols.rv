@@ -1,7 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Bind each header to its enclosing type before parsing expressions. Offsets
 // survive local module qualification. Zero means a file-level declaration.
-struct SourceSymbol(int first, int owner, int end);
+struct VariantSpan(int name, int close);
+struct SourceSymbol(int first, int owner, int end, list<VariantSpan> variants);
+
+// The closing token is the name itself on a unit variant, the matching
+// brace or parenthesis on a payload, or EOF on an incomplete payload.
+fn variant_spans(list<text> words, int open) -> list<VariantSpan> {
+    let mut spans = list<VariantSpan>();
+    let mut pos = open + 1;
+    let count = list_len(words);
+    while pos < count && words[pos] != "}" {
+        let name = pos;
+        pos += 1;
+        let mut close = name;
+        if pos < count && (words[pos] == "{" || words[pos] == "(") {
+            let mut depth = 1;
+            pos += 1;
+            while pos < count {
+                let token = words[pos];
+                if token == "{" || token == "(" { depth += 1; }
+                if token == "}" || token == ")" {
+                    depth -= 1;
+                    if depth == 0 { break; }
+                }
+                pos += 1;
+            }
+            close = pos;
+            if pos < count { pos += 1; }
+        }
+        push(spans, VariantSpan(name, close));
+        if pos >= count || words[pos] != "," { break; }
+        pos += 1;
+    }
+    spans
+}
 
 // Only a brace outside a parameter list starts a body. A default expression
 // may contain a match with its own blocks, closures and local statements.
@@ -37,6 +70,7 @@ fn implementation_owner(list<text> words, int start, int end) -> int {
 
 fn source_symbols(list<text> words) -> list<SourceSymbol> {
     let mut result = list<SourceSymbol>();
+    let empty = list<VariantSpan>();
     let mut pos = 0;
     let mut owner = 0;
     let mut depth = 0;
@@ -51,12 +85,15 @@ fn source_symbols(list<text> words) -> list<SourceSymbol> {
                 let end = header_end(words, pos + 1);
                 if end < list_len(words) && words[end] == "{" {
                     owner = implementation_owner(words, pos + 1, end);
-                    if owner != 0 { push(result, SourceSymbol(pos, owner, end)); }
+                    if owner != 0 { push(result, SourceSymbol(pos, owner, end, empty)); }
                     pos = end;
                 }
             } else if token == "fn" || token == "struct" || token == "enum" || token == "type" {
                 let end = header_end(words, pos + 2);
-                push(result, SourceSymbol(pos, owner, end));
+                let variants = if token == "enum" && end < list_len(words) && words[end] == "{" {
+                    variant_spans(words, end)
+                } else { empty };
+                push(result, SourceSymbol(pos, owner, end, variants));
                 pos = end;
                 continue;
             }

@@ -346,15 +346,23 @@ impl Document {
         });
     }
 
-    fn variants(&mut self, owner: &str, open: usize, closing: &[usize], public: bool) {
-        let mut i = open + 1;
-        let last = closing[open];
-        while i < last && identifier(self.word(i)) {
+    fn variants(
+        &mut self,
+        owner: &str,
+        variants: &[super::super::symbols::Variant],
+        last: usize,
+        public: bool,
+    ) {
+        for variant in variants {
+            let i = variant.name;
+            if i >= last || !identifier(self.word(i)) {
+                break;
+            }
             let name = self.word(i).to_owned();
             let mut end = i + 1;
             let mut params = Vec::new();
-            if end < last && matches!(self.word(end), "{" | "(") {
-                let close = closing[end].min(last);
+            if variant.close > i && end < last {
+                let close = variant.close.min(last);
                 for param in super::super::signatures::parameters(&self.names, end, close) {
                     if self.word(end) == "{" && param.name > param.start {
                         self.field(&format!("{owner}::{name}"), &param, close, public);
@@ -374,10 +382,6 @@ impl Document {
                 limit: end,
                 params,
             });
-            if self.word(end) != "," {
-                break;
-            }
-            i = end + 1;
         }
     }
 
@@ -397,8 +401,16 @@ impl Document {
             }
         }
         let mut methods = BTreeMap::new();
-        if self.names.iter().any(|n| n == "impl" || n == "trait") {
+        let mut variants = BTreeMap::new();
+        if self
+            .names
+            .iter()
+            .any(|n| matches!(n.as_str(), "impl" | "trait" | "enum"))
+        {
             for symbol in super::super::symbols::source_symbols(&mut self.names) {
+                if !symbol.variants.is_empty() {
+                    variants.insert(symbol.first, symbol.variants);
+                }
                 if symbol.owner > 0 && self.word(symbol.first) == "fn" {
                     methods.insert(symbol.first, self.word(symbol.owner).to_owned());
                     if symbol.owner > 1 && self.word(symbol.owner - 1) == "for" {
@@ -496,7 +508,9 @@ impl Document {
                     }
                     let mut next = end;
                     if kind == 10 && self.word(end) == "{" {
-                        self.variants(&name, end, &closing, public);
+                        if let Some(spans) = variants.get(&i) {
+                            self.variants(&name, spans, closing[end], public);
+                        }
                         next = closing[end] + 1;
                     }
                     let key = if let Some(owner) = methods.remove(&i) {

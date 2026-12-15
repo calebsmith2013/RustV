@@ -1755,10 +1755,13 @@ work in `if let` and `while let`. Named construction works for a record too,
 as in `Sample::{count: 2, name: "readings"}`. Initializers execute once each
 in the order they appear in the constructor.
 
-RustV checks the names and number of fields against the declaration,
+RustV checks the names, number and types of fields against the declaration,
 even if it comes later or lives in another input file. For example,
-`Transfer::Progress::{received: 40}` is missing `total`. In a pattern
-you can write `Transfer::Progress::{received, ..}` to ignore other fields.
+`Transfer::Progress::{received: 40}` is missing `total`. Writing
+`Transfer::Error(40)` points to `40` because `Error` expects `text`.
+For a generic variant, an explicit type argument or a local annotation
+can determine the expected payload type. In a pattern you can write
+`Transfer::Progress::{received, ..}` to ignore other fields.
 
 Both the playground and native compiler report missing variants before
 the program runs. A guarded arm alone leaves that variant open. For
@@ -1795,7 +1798,8 @@ arm if the compiler cannot prove coverage.
 Given a local named `count`, the shorthand `Sample::{name: "rain", count}`
 uses its value for the field of the same name. Shorthand also works in
 named enum payloads. To change a few fields of a record, supply the new
-values and finish the constructor with `..base`.
+values and finish the constructor with `..base`. The base must have the
+same record type, including its generic arguments.
 
 ```rustv playground id=record-base
 struct Sample(text name, int count);

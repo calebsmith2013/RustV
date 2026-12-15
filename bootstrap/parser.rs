@@ -972,7 +972,8 @@ impl Parser {
         self.expect(":")
     }
 
-    fn named_entries(&mut self, scope: &Scope, target: &str, pos: usize, variant: bool) -> Result<String> {
+    fn named_entries(&mut self, scope: &Scope, target: &str, pos: usize, variant: bool,
+                     signature: &super::semantic_types::Interface) -> Result<String> {
         self.expect("{")?;
         let mut fields = Vec::new();
         let mut seen = BTreeMap::new();
@@ -984,7 +985,9 @@ impl Parser {
                     return Err("only records support a base value".into());
                 }
                 rest = true;
+                let start = self.words.pos;
                 fields.push(format!("..({})", self.expression(scope, 0)?));
+                self.expect_expression(scope, start, signature.output);
                 if !self.at("}") {
                     return Err("the base value must be last in a record".into());
                 }
@@ -994,8 +997,10 @@ impl Parser {
             if seen.insert(name.clone(), self.words.pos - 1).is_some() {
                 return Err(format!("duplicate field {name}"));
             }
+            let mut start = self.words.pos - 1;
             let value = if self.at(":") {
                 self.discard()?;
+                start = self.words.pos;
                 self.expression(scope, 0)?
             } else if scope.bindings.contains_key(&name) {
                 format!("Clone::clone(&p_{name})")
@@ -1004,7 +1009,14 @@ impl Parser {
             } else {
                 return Err(self.unknown_value(scope, &name));
             };
-            fields.push(format!("p_{name}: {value}"));
+            let label = format!("p_{name}");
+            if let Some(&expected) = self.declarations.constructor_fields(target)
+                .and_then(|labels| labels.iter().position(|s| s == &label))
+                .and_then(|index| signature.inputs.get(index))
+            {
+                self.expect_expression(scope, start, expected);
+            }
+            fields.push(format!("{label}: {value}"));
             if !self.at(",") {
                 break;
             }
@@ -1021,8 +1033,8 @@ impl Parser {
             && self.at(".") && self.words.as_slice().get(2).is_some_and(|t| t == ":")
     }
 
-    fn construct_named_type(&mut self, mut target: String, scope: &Scope, types: &str) -> Result<String> {
-        let pos = self.words.pos - 1;
+    fn construct_named_type(&mut self, mut target: String, scope: &Scope, pos: usize,
+                            types: &str, slots: &[super::inference::Id]) -> Result<String> {
         self.path_separator()?;
         let mut path = format!("{target}{types}");
         // A qualified record's generated module path also contains ::.
@@ -1033,16 +1045,25 @@ impl Parser {
             target.push_str(&suffix);
             path.push_str(&suffix);
             if self.at("(") {
-                return Ok(self.call_arguments(&target, scope, self.words.pos - 1, &[])?.render(&path));
+                return Ok(self.call_arguments(&target, scope, pos, slots)?.render(&path));
             }
-            if !self.at(":") {
-                self.declarations.value(pos, &target, Fields::Unit, false);
-                return Ok(path);
-            }
-            self.path_separator()?;
         }
-        let fields = self.named_entries(scope, &target, pos, variant)?;
-        Ok(format!("({path} {fields})"))
+        let signature = if self.declarations.constructor_fields(&target).is_some() {
+            self.declarations.typing.instantiate(&target, Some(pos), slots)
+        } else {
+            super::semantic_types::Interface::default()
+        };
+        let code = if variant && !self.at(":") {
+            self.declarations.value(pos, &target, Fields::Unit, false);
+            path
+        } else {
+            if variant { self.path_separator()?; }
+            self.declarations.typing.graph.constructor(pos, signature.output);
+            let fields = self.named_entries(scope, &target, pos, variant, &signature)?;
+            format!("({path} {fields})")
+        };
+        self.declarations.typing.graph.remember(pos, self.words.pos, signature.output);
+        Ok(code)
     }
 
     // The synchronous host may expose native enums. Preserve their actual
@@ -1641,7 +1662,7 @@ impl Parser {
         }
         let suffix = format!("::<{}>", types.join(","));
         if self.at(":") {
-            return self.construct_named_type(target, scope, &suffix);
+            return self.construct_named_type(target, scope, pos, &suffix, &slots);
         }
         if !self.at("(") { return Err("expected a call or constructor after type arguments".into()); }
         self.resolved_call(pos, target, &suffix, &slots, scope, false)
@@ -1934,11 +1955,11 @@ impl Parser {
     fn primary_name(&mut self, token: String, scope: &Scope, loop_source: bool) -> Result<String> {
         Ok(match token.as_str() {
             _ if self.has_type_arguments() && !(self.at(".") && scope.bindings.contains_key(&token)) => self.explicit_call(token, scope)?,
-            _ if self.at(":") => self.construct_named_type(format!("rv_{token}"), scope, "")?,
+            _ if self.at(":") => self.construct_named_type(format!("rv_{token}"), scope, self.words.pos - 1, "", &[])?,
             _ if self.starts_imported_variant(&token) => self.imported_variant(&token)?,
             _ if self.starts_library_type(&token) => {
                 let target = self.qualified(token)?;
-                self.construct_named_type(target, scope, "")?
+                self.construct_named_type(target, scope, self.words.pos - 1, "", &[])?
             }
             _ if self.at(".") && self.aliases.get(&token).is_some_and(|module|
                 self.words.as_slice().get(2).is_some_and(|t| t == "(")

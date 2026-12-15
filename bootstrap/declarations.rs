@@ -78,9 +78,6 @@ pub(super) struct Declarations {
     // Include functions without callbacks. A user function can shadow a
     // runtime helper and recurse even when its definition follows the call.
     signatures: HashMap<String, Signature>,
-    // Field declaration order matters for positional calls. The normal
-    // record parser still checks every type, name and duplicate.
-    constructors: BTreeMap<String, Vec<String>>,
     pending: Vec<(usize, Usage)>,
 }
 
@@ -222,12 +219,14 @@ impl Declarations {
                     if methods { self.methods.alias(item); }
                     self.aliases.discover(item, &mut self.typing);
                 }
-                "enum" if methods => self.methods.record(item, namespace),
+                "enum" => {
+                    if methods { self.methods.record(item, namespace); }
+                    self.typing.enumeration(item, &symbol.variants, &words, file, starts);
+                }
                 "struct" if symbol.end < words.len() => {
                     if methods { self.methods.record(item, namespace); }
                     let fields = super::signatures::record_names(&words[symbol.first..=symbol.end]);
-                    self.typing.record(item, &fields, (file, starts[symbol.first]));
-                    self.constructors.entry(format!("rv_{name}")).or_insert(fields);
+                    self.typing.record(item, fields, (file, starts[symbol.first]));
                 }
                 _ => (),
             }
@@ -236,12 +235,11 @@ impl Declarations {
     }
 
     pub(super) fn has_field(&self, field: &str) -> bool {
-        let name = format!("p_{field}");
-        self.constructors.values().any(|fields| fields.contains(&name))
+        self.typing.has_field(field)
     }
 
     pub(super) fn constructor_fields(&self, target: &str) -> Option<&[String]> {
-        self.constructors.get(target).map(Vec::as_slice)
+        self.typing.constructor_fields(target)
     }
 
     pub(super) fn optional_field(&self, words: &[String], parameters: &[String]) -> bool {

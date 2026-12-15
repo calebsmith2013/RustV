@@ -185,16 +185,23 @@ pub(super) struct Graph {
     // Edges preserve source order, independently of reordered named arguments.
     edges: Vec<Edge>,
     positions: Vec<usize>,
-    calls: HashMap<usize, (usize, usize, usize)>,
+    calls: HashMap<usize, (usize, Definition)>,
     // Expression starts already have dense, per-file token indices.
     values: Vec<(usize, Id)>,
     requirements: Vec<(usize, Id, Requirement)>,
     notes: Vec<(usize, &'static str, String)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Definition {
+    pub file: usize,
+    pub offset: usize,
+    pub kind: &'static str,
+}
+
 pub(super) struct Issue {
     pub offset: usize,
-    pub call: Option<(usize, usize, usize)>,
+    pub call: Option<(usize, Definition)>,
     pub code: &'static str,
     pub title: String,
     pub result_matches: bool,
@@ -333,12 +340,11 @@ impl Graph {
         expected: Id,
         actual: Id,
         caller: usize,
-        definition: Option<(usize, usize)>,
+        definition: Option<Definition>,
     ) {
-        if let (Some(edge), Some((file, offset))) =
-            (self.constrain(pos, expected, actual), definition)
+        if let (Some(edge), Some(declaration)) = (self.constrain(pos, expected, actual), definition)
         {
-            self.calls.insert(edge, (caller, file, offset));
+            self.calls.insert(edge, (caller, declaration));
         }
     }
 
@@ -580,7 +586,7 @@ impl Graph {
                 let call = self
                     .calls
                     .get(&edge)
-                    .map(|&(site, file, offset)| (starts[site], file, offset));
+                    .map(|&(site, declaration)| (starts[site], declaration));
                 Some(Issue {
                     call,
                     offset,

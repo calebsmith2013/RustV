@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Run the RustV header indexer on complete and partial source buffers."""
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 
-from module_examples import ROOT, program
+from module_examples import ROOT, STAGES, program
 
 
 with TemporaryDirectory(prefix="RustV symbol scan ") as temp:
@@ -35,6 +36,24 @@ fn main() -> result<unit> {
         print(text_join([owner, words[item.first], words[item.first + 1], end], " "));
     }
     if list_len(source_symbols([])) != 0 { return err("empty source"); }
+    let item = [
+        "enum", "Status", "{", "Idle", ",", "Read", "(", "(", "int", ",", "text", ")", ")", ",",
+        "Done", "{", "fn", "(", "int", ")", "-", ">", "bool", "check", "}", ",", "}",
+    ];
+    let fields = source_symbols(item)[0].variants;
+    if list_len(fields) != 3 || fields[0].name != 3 || fields[0].close != 3 ||
+       fields[1].name != 5 || fields[1].close != 12 || fields[2].name != 14 || fields[2].close != 24 {
+        return err("variant boundaries");
+    }
+    for stop in 0..list_len(item) {
+        for symbol in source_symbols(item[..stop]) {
+            for field in symbol.variants {
+                if field.name >= stop || field.close > stop || field.close < field.name {
+                    return err("incomplete variant");
+                }
+            }
+        }
+    }
     for stop in 0..list_len(words) {
         for symbol in source_symbols(words[..stop]) {
             if symbol.end > stop || symbol.first >= symbol.end || symbol.owner >= stop {
@@ -57,4 +76,13 @@ Tag impl other {
 Tag fn show {
 - fn unfinished EOF
 """)
-    print("Header owners, nested defaults, partial source and body boundaries passed")
+    for tail in ("Read(", "Read((T,", "Read { list<T> items,", "Read { fn(T) ->", "Read(bool }", "Read { T name )"):
+        source.write_text("enum State<T> { Empty, " + tail, encoding="utf-8")
+        errors = []
+        for stage in STAGES:
+            result = subprocess.run([stage, "emit-module", source, "-o", work / "bad.rs"],
+                                    capture_output=True, text=True, timeout=20)
+            assert result.returncode and "panicked" not in result.stderr, (tail, result)
+            errors.append(result.stderr)
+        assert len(set(errors)) == 1, (tail, errors)
+    print("Header owners, nested defaults, enum payloads and incomplete headers passed")
