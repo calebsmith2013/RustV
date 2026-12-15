@@ -46,7 +46,7 @@
 ### Changed
 
 - The compiler shares one token list while reading declarations and expressions. It checks delimiters in place, indexes inferred expressions by token position and reuses field names when checking reads and assignments. Operator chains reuse precedence checks, recurse only for tighter operators and share the same grouping information between type checking and code generation.
-- SDK verification checks offline upgrades from 0.0.4, Windows ZIP permissions and matching outputs for native and compiled WebAssembly programs.
+- SDK verification checks offline upgrades from 0.0.4, Windows ZIP permissions and matching outputs for native and compiled WebAssembly programs. Apple Silicon development checks can also run on macOS 26.
 - [Incremental builds](docs/toolchain.md#reuse-work-between-edits) accept `rustv build --incremental-dir DIR`. Multi-file projects keep module names stable through source-list edits. Portable SDKs can now reuse backend objects across staged links, including programs built together.
 - Portable SDK and Lantern component archives use stronger compression, sorted entries and fixed timestamps. Packaging the same files again with the same tools produces the same checksum.
 - Optimized SDK applications built with `rustv build -O` omit debug sections while retaining function symbols. Windows MSVC builds use a content-based linker timestamp in this mode.

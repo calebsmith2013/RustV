@@ -11,6 +11,10 @@ on:
         description: 'Check the language and offline upgrades without building the playground or uploading SDKs'
         type: boolean
         default: false
+      macos_26:
+        description: 'Use macOS 26 for Apple Silicon in language-only checks'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -83,7 +87,7 @@ jobs:
             target: aarch64-unknown-linux-gnu
           - runner: macos-15-intel
             target: x86_64-apple-darwin
-          - runner: macos-15
+          - runner: ${{ inputs.language_only && inputs.macos_26 && 'macos-26' || 'macos-15' }}
             target: aarch64-apple-darwin
           - runner: windows-2025
             target: x86_64-pc-windows-msvc

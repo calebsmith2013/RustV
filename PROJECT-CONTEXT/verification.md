@@ -64,6 +64,8 @@ still requires the complete version-matched manual. Both paths use
 the same native kit builder, archive writer, checksum handling and
 installed compiler checks.
 
+If a hosted Apple Silicon job ends before obtaining a runner, check the job annotations. For a separate development run on macOS 26, use `targets=aarch64-apple-darwin`, `language_only=true` and `macos_26=true`. The default and release runs keep macOS 15. Check the selected target's installation and test output because jobs for unselected targets skip their build steps.
+
 On Windows, `tests/installers.py` clears the inherited `PSModulePath`
 for the 0.0.4 update process. Its embedded script needs the Windows
 PowerShell `Get-FileHash` cmdlet. The current updater clears the variable
