@@ -12,8 +12,11 @@ def run_reference(driver, work, module, examples, *, args=()):
     sections = re.split(r"^## (.+)$", guide, flags=re.MULTILINE)
     topics = dict(zip(sections[1::2], sections[2::2], strict=True))
     for title, expected in examples.items():
-        programs = re.findall(r"^```rustv\n(.*?)^```$", topics[title], re.MULTILINE | re.DOTALL)
+        programs = re.findall(r"^```rustv(?: playground)?\n(.*?)^```$", topics[title], re.MULTILINE | re.DOTALL)
         assert len(programs) == 1, (module, title)
+        outputs = re.findall(r"^```text\n(.*?)^```$", topics[title], re.MULTILINE | re.DOTALL)
+        if outputs:
+            assert outputs == [expected], (module, title, outputs)
         path = work / "reference.rv"
         path.write_text(programs[0], encoding="utf-8")
         command = [driver, "run", path]

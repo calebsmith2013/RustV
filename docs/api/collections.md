@@ -364,7 +364,7 @@ support total ordering.
 
 Use the last item as the top of a stack. Keep an earlier value to undo a batch of changes. Popping returns the selected item and the remaining stack together.
 
-```rustv
+```rustv playground
 use std collections as c;
 
 fn main() -> result<unit> {
@@ -382,6 +382,12 @@ fn main() -> result<unit> {
     print(text_join(rest.items, ", "));
     ok(())
 }
+```
+
+```text
+sent after approved
+review, corrected
+draft
 ```
 
 ### `collections.Stack`
@@ -424,7 +430,7 @@ Exchange the top two items. Return `none()` when there are fewer than two.
 
 Use an ordered multimap for repeated headers, tags or search results. Keys sort in ascending order. Values within one key keep insertion order and may repeat.
 
-```rustv
+```rustv playground
 use std collections as c;
 
 fn main() {
@@ -439,6 +445,13 @@ fn main() {
     let restored = c.MultiMap(all.groups);
     print(f"{list_len(c.multi_entries(restored))} pairs");
 }
+```
+
+```text
+art, science
+Ink, Blue, Ink, Rose
+6 entries
+6 pairs
 ```
 
 ### `collections.MultiMap`
@@ -481,7 +494,7 @@ Expand the groups into ordered key and value pairs. Empty groups contribute no p
 
 Merge a second index into the first. Drop one occurrence, take a whole group or reverse the relation to find every key associated with a value.
 
-```rustv
+```rustv playground
 use std collections as c;
 
 fn main() {
@@ -494,6 +507,12 @@ fn main() {
     print(text_join(c.multi_keys(remaining), ", "));
     print(text_join(c.multi_get(c.multi_invert(all), "A"), ", "));
 }
+```
+
+```text
+B, A
+right
+left, left, right
 ```
 
 ### `collections.multi_merge`
