@@ -197,18 +197,15 @@ impl Declarations {
                     let mut header = &item[open + 1..];
                     let target = if methods {
                         let owner = (symbol.owner != 0).then(|| words[symbol.owner].as_str());
-                        if owner.is_some() {
-                            if header.first().is_some_and(|t| t == "mut") { header = &header[1..]; }
-                            if let [receiver, rest @ ..] = header {
-                                if receiver == "self" {
-                                    header = if rest.first().is_some_and(|t| t == ",") { &rest[1..] } else { rest };
-                                }
-                            }
+                        let receiver = super::signatures::receiver_width(header);
+                        if owner.is_some() && receiver > 0 {
+                            header = &header[receiver..];
+                            if header.first().is_some_and(|t| t == ",") { header = &header[1..]; }
                         }
                         let public = symbol.first > 0 && words[symbol.first - 1] == "pub"
                             || symbol.owner >= 2 && words[symbol.owner - 1] == "for"
                                 && self.contracts.exported.contains(&words[symbol.owner - 2]);
-                        self.methods.function(item, owner, public)
+                        self.methods.function(item, owner, public, receiver == 0)
                     } else {
                         format!("rv_{name}")
                     };

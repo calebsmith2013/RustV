@@ -104,6 +104,39 @@ impl Parser {
         Ok(code)
     }
 
+    // An associated call has no runtime receiver. Keep its type arguments
+    // distinct from any explicit parameters on the function itself.
+    pub(super) fn associated_call(
+        &mut self, scope: &Scope, first: usize, owner: &str, path: String, ty: super::super::inference::Id,
+    ) -> Result<String> {
+        self.expect(".")?;
+        let pos = self.words.pos;
+        let name = self.name()?;
+        let target = self.declarations.methods.resolve(Some(owner), &name,
+            &self.declarations.namespace, true, |_, _| false)?;
+        let (types, slots) = self.method_arguments()?;
+        if scope.stored_body { self.deferred_calls.insert(target.clone()); }
+        let signature = self.declarations.typing.specialize(&target, Some(pos), &slots, ty);
+        let Arguments { setup, values, omitted } = self.arguments_for(&target, scope, first, signature)?;
+        let expected = self.declarations.parameter_names(&target).unwrap().len();
+        if values.len() != expected {
+            return Err(format!("associated function {owner}.{name} expects {}, got {}",
+                super::super::declarations::arguments(expected), values.len()));
+        }
+        let prefix = if omitted { "__defaults_" } else { "" };
+        let call = format!("{path}::{prefix}rv_{name}{types}({})", values.join(","));
+        let call = if self.synchronous { call } else { format!("Box::pin({call}).await") };
+        Ok(if setup.is_empty() { call } else { format!("{{ {setup}{call} }}") })
+    }
+
+    fn method_arguments(&mut self) -> Result<(String, Vec<super::super::inference::Id>)> {
+        if !self.at(":") { return Ok((String::new(), Vec::new())); }
+        self.path_separator()?;
+        self.expect("<")?;
+        let (types, slots) = self.instantiation()?;
+        Ok((format!("::<{}>", types.join(",")), slots))
+    }
+
     pub(super) fn method_call(
         &mut self, scope: &Scope, first: usize, receiver: String, name: &str, ty: super::super::inference::Id,
     ) -> Result<String> {
@@ -121,7 +154,7 @@ impl Parser {
             .map(|(name, _)| name.to_owned())
             .or_else(|| methods.receiver(&self.words.all[first..before], &scope.receivers));
         let resolved = owner.as_deref().map(|ty| self.declarations.contracts.receiver(ty, name)).transpose()?;
-        let target = match methods.resolve(resolved, name, &self.declarations.namespace, |a, b| self.declarations.same_parameters(a, b)) {
+        let target = match methods.resolve(resolved, name, &self.declarations.namespace, false, |a, b| self.declarations.same_parameters(a, b)) {
             Ok(key) => key,
             Err(_) if !self.external.is_empty() && owner.is_none() => {
                 return self.call(&format!("({receiver}).{name}"), scope);
@@ -131,14 +164,7 @@ impl Parser {
         // An unresolved receiver can borrow a common label layout. That
         // does not establish the concrete type of the first candidate.
         let concrete = if resolved.is_some_and(|name| methods.known(name)) { ty } else { 0 };
-        let (types, slots) = if self.at(":") {
-            self.path_separator()?;
-            self.expect("<")?;
-            let (types, slots) = self.instantiation()?;
-            (format!("::<{}>", types.join(",")), slots)
-        } else {
-            (String::new(), Vec::new())
-        };
+        let (types, slots) = self.method_arguments()?;
         if scope.stored_body { self.deferred_calls.insert(target.clone()); }
         let signature = self.declarations.typing.specialize(&target, Some(before + 1), &slots, concrete);
         let Arguments { setup, values, omitted } = self.arguments_for(&target, scope, first, signature)?;

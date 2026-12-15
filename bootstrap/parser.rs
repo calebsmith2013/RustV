@@ -1738,6 +1738,12 @@ impl Parser {
             _ => return Err("explicit types require a generic declaration, an option or result constructor, or a JSON decoder".into()),
         }
         let suffix = format!("::<{}>", types.join(","));
+        if self.at(".") {
+            if let Some(owner) = target.strip_prefix("rv_").filter(|t| self.declarations.methods.declared(t)) {
+                let ty = self.declarations.typing.graph.record(owner, slots);
+                return self.associated_call(scope, pos, owner, format!("{target}{suffix}"), ty);
+            }
+        }
         if self.at(":") {
             return self.construct_named_type(target, scope, pos, &suffix, &slots);
         }
@@ -2031,6 +2037,15 @@ impl Parser {
     // Only the name form needs the current scope, import and callback tables.
     fn primary_name(&mut self, token: String, scope: &Scope, loop_source: bool) -> Result<String> {
         Ok(match token.as_str() {
+            "Self" if self.at(".") && scope.receivers.contains_key("Self") => {
+                self.associated_call(scope, self.words.pos - 1, &scope.receivers["Self"], "Self".into(),
+                    scope.types.get("Self").copied().unwrap_or_default())?
+            }
+            name if self.at(".") && !scope.bindings.contains_key(name)
+                && self.declarations.methods.declared(name) && !self.standard.contains(name)
+                && !self.aliases.contains_key(name) => {
+                self.associated_call(scope, self.words.pos - 1, name, format!("rv_{name}"), 0)?
+            }
             _ if self.has_type_arguments() && !(self.at(".") && scope.bindings.contains_key(&token)) => self.explicit_call(token, scope)?,
             _ if self.at(":") => self.construct_named_type(format!("rv_{token}"), scope, self.words.pos - 1, "", &[])?,
             _ if self.starts_imported_variant(&token) => self.imported_variant(&token)?,
@@ -3035,6 +3050,11 @@ impl Parser {
         let mut prefix = String::new();
         let mut receiver = "";
         if let Some(owner) = owner {
+            values.scope.receivers.insert("Self".into(), owner.into());
+            values.scope.types.insert("Self".into(), values.interface.receiver);
+        }
+        let takes_self = super::signatures::receiver_width(self.words.as_slice()) != 0;
+        if let Some(owner) = owner.filter(|_| takes_self || !matches!(kind, FunctionKind::Method(_))) {
             let writable = self.at("mut");
             if writable { self.take()?; }
             if self.take()? != "self" {
@@ -3098,7 +3118,7 @@ impl Parser {
         // option<T> parameters distinguish a missing value from explicit none().
         let helper = format!("__defaults_rv_{name}");
         let call_site = if owner.is_some() {
-            "self."
+            if receiver.is_empty() { "Self::" } else { "self." }
         } else {
             self.exports.push(helper.clone());
             ""

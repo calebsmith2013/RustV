@@ -164,13 +164,15 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                     completion(&mut list, field, 5, &format!("{ty} {field}"), "");
                 }
             }
+            let through_type = index.type_path(doc, end).is_some();
             for (ns, owner) in index.receivers(doc, end) {
                 for file in index.files.values().filter(|d| d.namespace == ns) {
                     for d in &file.definitions {
                         if matches!(&d.key, Key::Method(_, ty, _) | Key::Field(_, ty, _) if ty == &owner)
                             && (doc.namespace == ns || index.public(file, d))
+                            && through_type == file.associated(d)
                         {
-                            let kind = if d.kind == 8 { 5 } else { 2 };
+                            let kind = if d.kind == 8 { 5 } else if through_type { 3 } else { 2 };
                             completion(&mut list, &d.name, kind, &d.detail, &d.docs);
                         }
                     }

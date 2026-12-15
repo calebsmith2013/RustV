@@ -35,6 +35,10 @@ The native compiler parses default expressions in the declaration scope. The Rus
 
 The symbol index identifies each method's enclosing type before code generation. `bootstrap/methods.rs` indexes method signatures separately from free functions. `bootstrap/implementations.rs` parses `impl` and evaluates the receiver before any named-argument temporaries. `self` is an owned RustV value and `mut self` changes the local copy. Keep generated method names, receiver types, module access checks and LSP keys in sync. Run `python3 tests/methods.py` and `python3 tests/lsp.py` after rebuilding all stages.
 
+## Associated functions and dispatch
+
+`compiler/dispatch.rv` and `bootstrap/methods.rs` choose a visible receiver and distinguish associated functions from value methods. The scanner and body parser share `signatures::receiver_width`. For a type call, specialize the enclosing type separately from the function slots and omit the runtime receiver. `Self` inside an `impl` uses the current type, including defaults that forward via `Self::` in generated Rust. A pattern or callback can provide an inferred type even without a named constructor. Run `python3 tests/associated.py`, `python3 tests/receiver_types.py`, `python3 tests/methods.py` and `python3 tests/lsp.py`.
+
 ## User-defined bounds
 
 `compiler/obligations.rv` classifies resolved generic requirements. `bootstrap/obligations.rs` contains the independent seed and the evidence from declarations and implementations. Store bounds with the header slot they constrain. Instantiate obligations with the same fresh variables as the call and visit resolved element types only after the inference graph settles. Skip opaque native terms. The backend still checks sendability, nontrivial specialized implementations and host obligations. `python3 tests/obligations.py` compares check, snapshot, sync and module diagnostics with no backend on PATH.

@@ -600,6 +600,14 @@ impl Document {
             .find(|d| d.kind == 13 && d.name == name && self.visible(d, i))
     }
 
+    pub fn associated(&self, def: &Definition) -> bool {
+        if def.kind != 6 { return false; }
+        let Some(open) = (def.index + 1..def.limit).find(|&i| self.word(i) == "(") else {
+            return false;
+        };
+        super::super::signatures::receiver_width(&self.names[open + 1..]) == 0
+    }
+
     pub fn key(&self, i: usize) -> Option<Key> {
         let name = self.word(i);
         if !identifier(name) {
@@ -765,6 +773,7 @@ impl Index {
                             method
                         };
                     let (file, def) = self.find(&key)?;
+                    if file.associated(def) != self.type_path(doc, i - 2).is_some() { return None; }
                     (file.namespace == doc.namespace || self.public(file, def)).then_some(key)
                 });
             let first = found.next()?;
@@ -858,6 +867,22 @@ impl Index {
         self.declared_type(doc, arrow + 2, depth + 1)
     }
 
+    pub fn type_path(&self, doc: &Document, mut end: usize) -> Option<(String, String)> {
+        if doc.word(end) == ">" {
+            end = super::features::type_arguments_start(doc, end)?.checked_sub(1)?;
+        }
+        if doc.word(end) == "Self" {
+            return doc.definitions.iter().rev().find_map(|def| match &def.key {
+                Key::Method(ns, ty, _) if def.index < end => Some((ns.clone(), ty.clone())),
+                _ => None,
+            });
+        }
+        let key @ Key::Item(..) = doc.key(end)? else { return None };
+        let (file, item) = self.find(&key)?;
+        (matches!(item.kind, 10 | 23) && (item.public || file.namespace == doc.namespace))
+            .then(|| (file.namespace.clone(), item.name.clone()))
+    }
+
     pub fn receivers(&self, doc: &Document, end: usize) -> Vec<(String, String)> {
         if let Some(concrete) = self.receiver(doc, end, 0) {
             return vec![concrete];
@@ -888,6 +913,7 @@ impl Index {
 
     fn receiver(&self, doc: &Document, mut end: usize, depth: usize) -> Option<(String, String)> {
         if depth > 32 { return None; }
+        if let Some(ty) = self.type_path(doc, end) { return Some(ty); }
         if doc.word(end) == ")" {
             let mut level = 1;
             while level > 0 {
@@ -899,6 +925,9 @@ impl Index {
                 }
             }
             end = end.checked_sub(1)?;
+            if doc.word(end) == ">" {
+                end = super::features::type_arguments_start(doc, end)?.checked_sub(1)?;
+            }
             if end >= 2 && doc.word(end - 1) == "." {
                 if doc.imports.contains_key(doc.word(end - 2)) {
                     return self.declared_type(doc, end - 2, depth);

@@ -1138,6 +1138,42 @@ Read this table from tightest binding to loosest.
 
 Try the [bit fields lesson](index.html#play/masks).
 
+### Associated functions and constructors
+
+A function in an `impl` block can build a value or provide a named
+operation on its type. Leave out `self` and call it through the type.
+`Self` refers to that type inside the implementation.
+
+```rust
+struct Player(text name, int health);
+
+impl Player {
+    fn new(text name, int health = 100) -> Self {
+        Player(name, health)
+    }
+
+    fn guest() -> Self { Self.new("Guest", health: 80) }
+
+    fn alive(self) -> bool { self.health > 0 }
+}
+
+fn main() {
+    let player = Player.new("Kal");
+    let guest = Player.guest();
+    print(f"{player.alive()} {guest.health}");
+}
+```
+
+This prints `true 80`. The name `new` is an ordinary function name.
+`Player(name, health)` still constructs the record directly. Use
+`pub fn` to make an associated function visible from a different
+module. Enum implementations use the same syntax.
+
+For `impl<T> Boxed<T>`, a function `fn wrap(T value) -> Self`
+can infer the type from `Boxed.wrap(3)`. Specify it with
+`Boxed::<int>.wrap(3)`. Type arguments **after** the function name
+belong to the function's own type parameters.
+
 ### Methods on records and enums
 
 Attach a method to a record or enum in an `impl` block. Its first parameter

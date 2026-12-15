@@ -54,8 +54,8 @@ impl Order {
     for fragment, error in [
         ("impl Missing { fn run(self) {} }", "impl needs a struct or enum"),
         ("impl int { fn run(self) {} }", "impl needs a struct or enum"),
-        ("impl V { fn run() {} }", "a method needs self"),
-        ("impl V { fn run(int x) {} }", "a method needs self"),
+        ("impl V { fn run() {} } fn bad() { V(1).run(); }", "associated function"),
+        ("impl V { fn run(self, int x) {} } fn bad() { V.run(3); }", "needs a value"),
         ("impl V { fn run(self, int self) {} }", "duplicate parameter self"),
         ("impl V { fn run(self) {} } impl V { fn run(self) {} }", "duplicate method V.run"),
         ("impl V { fn set(self) { self.x = 2; } }", "immutable"),

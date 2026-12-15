@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct Player(text name, int health);
+
+fn main() -> result<unit> {
+    let kal = Player.new("Kal");
+    if !kal.alive() || kal.health != 100 { return err("default"); }
+    let guest = Player.new(health: mark(20), name: tag("Sam"));
+    let saved = Crate.wrap(guest);
+    let loaded = Crate::<Player>.wrap(kal);
+    let status = State.start(loaded.get());
+    if saved.get().health != 20 || status.name() != "Kal" { return err("generic"); }
+    if Player.blank().alive() { return err("self"); }
+    let label = Player.from::<int>(7, |n| int_text(n));
+    print(f"{kal.name} {guest.name} {label.name} {status.name()}");
+    ok(())
+}
+
+fn mark(int n) -> int { print("health"); n }
+fn tag(text s) -> text { print("name"); s }
+
+impl Player {
+    fn new(text name, int health = 100) -> Self { Player(name, health) }
+    fn from<T>(T item, fn(T) -> text label) -> Self { Self.new(label(item)) }
+    fn blank() -> Self { Self.new("Guest", 0) }
+    fn alive(self) -> bool { self.health > 0 }
+}
+
+enum State { Wait, Ready(Player) }
+impl State {
+    fn start(Player value) -> Self { State::Ready(value) }
+    fn name(self) -> text {
+        match self { State::Wait { "" } State::Ready(player) { player.name } }
+    }
+}
+
+struct Crate<T>(T value);
+impl<U> Crate<U> {
+    fn wrap(U value) -> Self { Crate(value) }
+    fn get(self) -> U { self.value }
+}

@@ -4,6 +4,49 @@
 use super::{signatures, spelling, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+pub(super) struct Candidate {
+    pub matches: bool,
+    pub associated: bool,
+    pub contract: bool,
+    pub visible: bool,
+    pub equivalent: bool,
+}
+
+pub(super) enum Choice {
+    Use(usize),
+    Hidden(usize),
+    WrongReceiver(usize),
+    Ambiguous,
+    Missing,
+}
+
+#[cfg(rv_scanner)]
+use super::scanner::select_method;
+
+#[cfg(not(rv_scanner))]
+fn select_method(known: bool, associated: bool, choices: Vec<Candidate>) -> Choice {
+    if known {
+        return match choices.iter().position(|item| item.matches) {
+            Some(i) if !choices[i].visible => Choice::Hidden(i),
+            Some(i) if choices[i].associated != associated => Choice::WrongReceiver(i),
+            Some(i) => Choice::Use(i),
+            None => Choice::Missing,
+        };
+    }
+    let mut concrete = choices.iter().enumerate().filter(|(_, item)| !item.contract && !item.associated);
+    let Some((first, item)) = concrete.next() else {
+        return choices.iter().position(|item| item.contract && !item.associated)
+            .map_or(Choice::Missing, Choice::Use);
+    };
+    if concrete.any(|(_, other)| !other.visible || !other.equivalent) {
+        Choice::Ambiguous
+    } else if !item.visible {
+        Choice::Hidden(first)
+    } else {
+        Choice::Use(first)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Methods {
     types: BTreeMap<String, String>,
@@ -12,6 +55,7 @@ pub(super) struct Methods {
     outputs: HashMap<String, String>,
     fields: HashMap<String, HashMap<String, String>>,
     owners: BTreeMap<String, BTreeSet<String>>,
+    associated: BTreeSet<String>,
     public: BTreeSet<String>,
     definitions: BTreeSet<String>,
 }
@@ -66,12 +110,13 @@ impl Methods {
         }
     }
 
-    pub fn function(&mut self, item: &[String], owner: Option<&str>, public: bool) -> String {
+    pub fn function(&mut self, item: &[String], owner: Option<&str>, public: bool, associated: bool) -> String {
         let name = &item[1];
         let output_key = if let Some(owner) = owner {
             let target = key(owner, name);
             self.owners.entry(name.clone()).or_default().insert(owner.to_owned());
             if public { self.public.insert(target.clone()); }
+            if associated { self.associated.insert(target.clone()); }
             target
         } else {
             name.clone()
@@ -113,42 +158,43 @@ impl Methods {
     // same name take different numbers of arguments. Never guess between
     // incompatible method signatures on an inferred value.
     pub fn resolve(
-        &self, receiver: Option<&str>, name: &str, namespace: &str,
+        &self, receiver: Option<&str>, name: &str, namespace: &str, associated: bool,
         equivalent: impl Fn(&str, &str) -> bool,
     ) -> Result<String> {
-        let receiver = receiver.map(|ty| self.expand(ty))
-            .filter(|ty| self.types.contains_key(*ty) || self.traits.contains(*ty));
-        let owners = self.owners.get(name);
-        let owner = if let Some(owner) = receiver {
-            if !owners.is_some_and(|types| types.contains(owner)) {
-                return Err(spelling::unknown("method", name, self.owners.iter()
-                    .filter(|(_, types)| types.contains(owner)).map(|(n, _)| n.as_str())));
+        let receiver = receiver.map(|ty| self.expand(ty)).filter(|ty| self.known(ty));
+        let owners: Vec<_> = self.owners.get(name).into_iter().flatten().collect();
+        let mut initial: Option<String> = None;
+        let choices = owners.iter().map(|&owner| {
+            let target = key(owner, name);
+            let contract = self.traits.contains(owner);
+            let associated = self.associated.contains(&target);
+            let visible = self.public.contains(&target)
+                || self.types.get(owner).is_none_or(|ns| ns.is_empty() || ns == namespace);
+            let equivalent = if receiver.is_some() || contract || associated {
+                true
+            } else if let Some(first) = &initial {
+                equivalent(first, &target)
+            } else {
+                initial = Some(target);
+                true
+            };
+            Candidate { matches: receiver == Some(owner.as_str()), contract, associated, visible, equivalent }
+        }).collect();
+        match select_method(receiver.is_some(), associated, choices) {
+            Choice::Use(i) => Ok(key(owners[i], name)),
+            Choice::Hidden(i) => Err(format!("{}.{name} is private\n  = add `pub` to its declaration to share it", owners[i])),
+            Choice::WrongReceiver(i) if associated => Err(format!("method {}.{name} needs a value as its receiver", owners[i])),
+            Choice::WrongReceiver(i) => Err(format!("{name} is an associated function\n  = call `{}.{name}` on the type", owners[i])),
+            Choice::Ambiguous => Err(format!("cannot infer the receiver of {name}, give the value a type annotation")),
+            Choice::Missing => {
+                let kind = if associated { "associated function" } else { "method" };
+                let names = self.owners.iter().filter(|(n, types)| {
+                    types.iter().any(|ty| receiver.is_none_or(|r| r == ty)
+                        && self.associated.contains(&key(ty, n)) == associated)
+                }).map(|(n, _)| n.as_str());
+                Err(spelling::unknown(kind, name, names))
             }
-            owner
-        } else if let Some(owners) = owners {
-            let mut concrete = owners.iter().filter(|ty| !self.traits.contains(*ty));
-            let first = concrete.next().or_else(|| owners.first()).unwrap();
-            let initial = key(first, name);
-            for other in concrete {
-                let other_key = key(other, name);
-                if !equivalent(&initial, &other_key)
-                    || !self.public.contains(&other_key) && self.types.get(other).is_some_and(|module|
-                        !module.is_empty() && module != namespace)
-                {
-                    return Err(format!("cannot infer the receiver of {name}, give the value a type annotation"));
-                }
-            }
-            first
-        } else {
-            return Err(spelling::unknown("method", name, self.owners.keys().map(String::as_str)));
-        };
-        let target = key(owner, name);
-        if !self.public.contains(&target) && self.types.get(owner).is_some_and(|module| {
-            !module.is_empty() && module != namespace
-        }) {
-            return Err(format!("{owner}.{name} is private\n  = add \x60pub\x60 to its declaration to share it"));
         }
-        Ok(target)
     }
 
     fn expand<'a>(&'a self, mut name: &'a str) -> &'a str {

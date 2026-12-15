@@ -802,6 +802,29 @@ fn main() {
         edit(52, sample.replace("2i64", "2").replace("bad: int", "bad: bytes")
                        .replace("false", "int_text(n)"))
         assert diagnostics(52) == []
+        sample = """struct Ticket<T>(T value);
+impl<T> Ticket<T> {
+    fn wrap(T item) -> Self { Ticket(item) }
+    fn copy_of(T item) -> Self { Self.wrap(item) }
+    fn get(self) -> T { self.value }
+}
+fn main() {
+    let ticket = Ticket::<int>.wrap(item: 4);
+    let amount = ticket.get();
+    let copy = Ticket.copy_of(5);
+    let other = copy.get();
+}"""
+        edit(53, sample)
+        assert diagnostics(53) == []
+        for use in ("wrap(item:", "copy_of(5)", "wrap(item)"):
+            choices = at_label("completion", use)
+            assert {item["label"] for item in choices} == {"copy_of", "wrap"}, (use, choices)
+        for use in ("get();", "get();\n}"):
+            choices = at_label("completion", use)
+            assert {item["label"] for item in choices} == {"get", "value"}, (use, choices)
+        assert at_label("definition", "wrap(item:")["range"]["start"] == position(sample, "wrap(T")
+        assert len(at_label("references", "wrap(item:", context=dict(includeDeclaration=True))) == 3
+        assert at_label("signatureHelp", "4);")["signatures"][0]["parameters"] == [{"label": "T item"}]
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

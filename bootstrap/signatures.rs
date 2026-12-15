@@ -2,6 +2,16 @@
 //! Collect the argument positions needed to parse forward references.
 //! The normal parser reports malformed declarations at their original tokens.
 
+// Read from the token following the opening parenthesis. Associated
+// functions can also start with a mutable ordinary argument.
+pub(super) fn receiver_width(header: &[String]) -> usize {
+    match header {
+        [name, ..] if name == "self" => 1,
+        [m, name, ..] if m == "mut" && name == "self" => 2,
+        _ => 0,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct CallbackSlot {
     pub(super) position: usize,

@@ -69,6 +69,7 @@ fn items<'a>(index: &'a Index, root: &Path, private: bool) -> Result<Vec<Item<'a
         };
         for def in &doc.definitions {
             let kind = match def.kind {
+                6 if doc.associated(def) => "associated function",
                 6 => "method",
                 8 => "field",
                 10 => "enum",

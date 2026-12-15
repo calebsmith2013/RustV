@@ -368,7 +368,7 @@ impl Types {
         });
         let params = signatures::parameters(item, open, close)
             .into_iter()
-            .skip(usize::from(owner.is_some()))
+            .skip(usize::from(owner.is_some() && signatures::receiver_width(&item[open + 1..]) != 0))
             .map(|param| {
                 let words = &item[param.start..param.name];
                 let words = if words.first().is_some_and(|s| s == "mut") {

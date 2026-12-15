@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Candidates arrive in declaration-name order. Prefer a known receiver,
+// otherwise infer a common parameter layout across visible concrete types.
+struct MethodCandidate(bool matches, bool associated, bool contract, bool visible, bool equivalent);
+enum MethodChoice { Use(int), Hidden(int), WrongReceiver(int), Ambiguous, Missing }
+
+fn select_method(bool known, bool associated, list<MethodCandidate> choices) -> MethodChoice {
+    let mut fallback = none::<int>();
+    let mut selected = none::<int>();
+    for index, item in choices {
+        if known {
+            if !item.matches { continue; }
+            if !item.visible { return MethodChoice::Hidden(index); }
+            if item.associated != associated { return MethodChoice::WrongReceiver(index); }
+            return MethodChoice::Use(index);
+        }
+        if item.associated { continue; }
+        if item.contract {
+            if is_none(fallback) { fallback = some(index); }
+            continue;
+        }
+        if is_none(selected) {
+            selected = some(index);
+        } else if !item.visible || !item.equivalent {
+            return MethodChoice::Ambiguous;
+        }
+    }
+    if let some(index) = selected {
+        if !choices[index].visible { return MethodChoice::Hidden(index); }
+        return MethodChoice::Use(index);
+    }
+    if let some(index) = fallback { return MethodChoice::Use(index); }
+    MethodChoice::Missing
+}
