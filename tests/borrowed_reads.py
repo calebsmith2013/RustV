@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from library_reference import run_reference
 from module_examples import ROOT, STAGES, program
 
 
@@ -47,6 +48,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "RvRead::rv_text_byte_at(&p_label.p_name,p_i)" in module
         assert "rv_text_byte_at(Clone::clone(&p_word)," in module
     program(work, text_bytes, "UTF-8 bytes ok\n")
+    run_reference(STAGES[-1], work, "core", {"Inspect the UTF-8 bytes of text": "195\n169\n256\n"})
 
     shadow = work / "shadow.rv"
     shadow.write_text("""

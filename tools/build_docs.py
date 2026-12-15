@@ -357,8 +357,15 @@ const fs = require("node:fs");
 const binary = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
 const libraries = JSON.parse(fs.readFileSync(0, "utf8"));
 for (const [name, files] of Object.entries(libraries)) {
-    libraries[name] = files.map(source => frontend(binary, source, [], true).tokens.map(
-        ({word, level, line, column}) => [word, level, line, column]));
+    libraries[name] = files.map(source => {
+        // Validate the original declarations first. The manual's helper
+        // metadata only needs copy (which already supplies equality).
+        // Leave user sources and their token positions untouched.
+        const tokens = frontend(binary, source, [], true).tokens;
+        return tokens.filter(({word}, i) => !(word === "ord" && tokens[i - 1]?.word === "copy"
+            && ["struct", "enum"].includes(tokens[i + 1]?.word)))
+            .map(({word, level, line, column}) => [word, level, line, column]);
+    });
 }
 process.stdout.write(JSON.stringify(libraries));
 """

@@ -19,6 +19,8 @@ The parser collects `copy`, `eq` and `ord` for both records and enums. Pass the 
 
 Run `python3 tests/ordered_types.py` for 5,776 pair comparisons against a Python tuple oracle, sorted graphs, recursive keys and related type errors. Run `python3 tests/comparisons.py` for the compiler versus native checking across mixed shapes.
 
+`tools/build_docs.py::helper_tokens` validates the original SDK sources and packs `copy ord` helper declarations as `copy` for the manual's metadata reader. The helper retains equality. Preserve the original source locations and leave user programs unchanged. Check the packaged reference with `make docs`, `node tests/docs_api.cjs` and `python3 tests/docs_read.py`.
+
 ## Recursive data
 
 `bootstrap/layout.rs` reads validated constructor and alias shapes from all files. `compiler/layout.rv` and the independent seed resolve two properties for each generic parameter. A parameter may be stored inline or used only through a collection. Passing it back to the same recursive declaration alone does neither. Enable a nested dependency only when every enclosing parameter carries it. After the worklist drains, an iterative walk over inline edges finds a cycle and reports the declaration path. The alias parser separately rejects cycles consisting entirely of aliases.

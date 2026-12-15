@@ -801,6 +801,23 @@ fn main() {
 
 Read one octet at a zero-based index. Return 256 for an invalid index so the caller can distinguish it from every valid byte. Use `bytes.get` for an option.
 
+## Inspect the UTF-8 bytes of text
+
+The character `é` takes two bytes in UTF-8. Read those bytes and the position immediately past the end without first copying the text into a byte buffer.
+
+```rustv
+fn main() {
+    let word = "é";
+    for i in 0..3 { print(int_text(text_byte_at(word, i))); }
+}
+```
+
+```text
+195
+169
+256
+```
+
 ### `text_byte_at`
 
 Read one byte from the UTF-8 representation of text. The index counts bytes

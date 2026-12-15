@@ -82,6 +82,8 @@
 
 ### Fixed
 
+- The offline manual builds again with ordered grid and map records. The [UTF-8 byte reference](docs/api/core.md#inspect-the-utf-8-bytes-of-text) now includes a checked example.
+
 - Numeric updates such as `total -= none()?` now infer the missing payload type from the destination. Propagating an empty option skips the update.
 
 - Inference now follows `await_rust` into [SDK package results](docs/toolchain.md#precompiled-sdk-packages). This fixes spurious `E0282` errors on directory entries, metrics and database rows. Fast checks, type reports and editor diagnostics work on all twelve documented packages without installing them. Package calls accept named arguments.
