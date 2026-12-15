@@ -1,15 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Validate SDK package selection and a synthetic release manifest, without publishing."""
 
+import os
 from pathlib import Path
 import sys
+import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import check_staged_sdk
 from docs_api import SDK_PACKAGES
 from docs_guides import GROUPS
 from package_portable_release import extras, inspect_kit, sha256
@@ -17,6 +21,27 @@ from sdk_packages import GUIDES, PORTABLE, RELEASE, WORKSPACE, declarations
 
 
 class PackageList(unittest.TestCase):
+    def test_archive_check_location(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            scratch = root / "test copy"
+            scratch.mkdir()
+            package = root / "kit.tar.gz"
+            with tarfile.open(package, "w:gz") as archive:
+                archive.add(ROOT / "VERSION", "VERSION")
+            for setting, expected in (("", root), (str(scratch), scratch)):
+                with self.subTest(setting=setting), patch.dict(os.environ, TMPDIR=setting):
+                    def inspect(sdk, work):
+                        self.assertEqual(work.parent, expected)
+                        self.assertEqual((sdk / "VERSION").read_bytes(), (ROOT / "VERSION").read_bytes())
+
+                    with patch.object(check_staged_sdk, "check_sdk", inspect), \
+                         patch.object(check_staged_sdk, "check_lessons") as lessons:
+                        check_staged_sdk.check_package(package)
+                        lessons.assert_called_once()
+                        self.assertFalse(lessons.call_args.args[1].exists())
+                    self.assertTrue(package.is_file())
+
     def test_in_tree(self):
         self.assertTrue({"clock_metrics", "directory_reader", "file_metadata", "host_metrics", "local_http", "pressure_metrics",
                          "sqlite", "volume_metrics", "windows_metrics"} <= RELEASE <= PORTABLE)

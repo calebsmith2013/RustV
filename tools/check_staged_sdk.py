@@ -2,6 +2,7 @@
 import argparse
 import base64
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -226,7 +227,11 @@ def check_playground(sdk, work):
 
 
 def check_package(package, all_lessons=False):
-    with tempfile.TemporaryDirectory(dir=None if package.is_dir() else package.parent) as temp:
+    # The expanded toolchain can be several times larger than the archive.
+    # Keep the archive on its destination volume for atomic replacement.
+    # Let builders put the executable test copy on a separate volume.
+    parent = None if package.is_dir() else os.environ.get("TMPDIR") or package.parent
+    with tempfile.TemporaryDirectory(dir=parent) as temp:
         root = Path(temp)
         if package.is_dir():
             sdk = package

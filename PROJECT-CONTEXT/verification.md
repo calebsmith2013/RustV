@@ -66,9 +66,10 @@ and `language_only=true` for development. This skips the shared manual,
 the interpreted player and artifact uploads. The default release path
 still requires the complete version-matched manual. Both paths use
 the same native kit builder, archive writer, checksum handling and
-installed compiler checks. `tests/installers.py` runs `source_diagnostics.py`,
-`inference_holes.py`, `value_transfers.py`, `indexed_reads.py` and `integer_math.py` from a
-temporary working directory with the installed command. Keep those checks
+installed compiler checks. `tests/installers.py` runs source diagnostics,
+inference, transfers, indexed reads, integer math, library functions,
+runtime selection, storage and desktop and scene tests from a temporary
+working directory with the installed command. Keep those checks
 usable with a single compiler argument on Windows, Linux and macOS.
 
 If a hosted Apple Silicon job ends before obtaining a runner, check the job annotations. For a separate development run on macOS 26, use `targets=aarch64-apple-darwin`, `language_only=true` and `macos_26=true`. The default and release runs keep macOS 15. Check the selected target's installation and test output because jobs for unselected targets skip their build steps.
@@ -116,6 +117,11 @@ test also compares 2,048 pixels and checks an existing recording.
 At `edb1c6f` on x86-64 Linux both the source build and the bundled Linux SDK reproduced the fixture byte for byte across directories. The optimized application built from the checkout measured 1,051,432 bytes, compared with 5,175,528 bytes in development mode. Run `python3 tests/incremental.py` for the separate edit test. Each compiler stage and the bundled driver reused 71, 70 and 53 object files after an asset change, a function edit and an addition to the source list, respectively.
 
 For the standalone Linux SDK, run `make sdk-linux` and unpack `build/rustv-linux-sdk.tar.gz` into an empty directory. Pass that directory to `python3 tests/build_reuse.py` and `python3 tests/linux_sdk.py`. These checks use Bubblewrap to verify concurrent builds and separate build and runtime locations with an empty PATH.
+
+The Linux packager verifies the expanded archive beside the output by
+default. Set `TMPDIR` to a writable directory on an executable filesystem
+for a separate test volume. Run `python3 tests/sdk_package_list.py` to
+check the default and override, including cleanup of the test copy.
 
 ## Comparing the 0.0.5 frontend
 
