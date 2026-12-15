@@ -4,6 +4,8 @@
 
 ### Added
 
+- The [iterator library](docs/api/iter.md#stop-a-pipeline-at-the-first-error) gains 35 operations in RustV. Build streams from successive values, work with overlapping windows, combine unequal inputs and stop at the first typed error. `split_at` returns the prefix and the remaining stream without reading ahead.
+
 - [User-defined iterables](docs/language.md#iterate-over-your-own-types) work in loops and comprehensions. Give a record, enum or trait an `iter(self)` method that returns a collection, view or lazy iterator.
 
 - [`rustv watch check --fast`](docs/toolchain.md#watch-for-changes) and live editor diagnostics reuse unchanged function bodies across edits. A change to the project’s declarations rechecks all callers. Run `rustv check` for additional native diagnostics.

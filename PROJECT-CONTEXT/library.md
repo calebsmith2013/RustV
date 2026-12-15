@@ -28,6 +28,8 @@ Run `python3 tests/unicode.py` for grapheme boundaries, display width, reference
 
 ## Lazy iterators
 
+The fallible transformations in `core/iter.rv` return streams of results. Emit the first error once with an empty tail. `try_collect` and `try_for_each` stop at the first error. `split_at` returns a prefix and an unconsumed tail. Keep lazy callback aliases separate from the borrowed terminal callback slots in `bootstrap/operations.rs`. Run `python3 tests/iter_pipelines.py` for pull counts, empty and long inputs, seven reference programs and 1,980 comparisons. The native and compiled WebAssembly fixture is registered in `tests/language_programs.py`.
+
 `core/iter.rv` implements lazy sources and transformations with stored function values. The item and tail travel together. Do not prefetch past a loop exit. Each traversal starts at the original snapshot and can repeat effects. `fold` and `try_fold` borrow their callbacks. The other callbacks can outlive a call.
 
 When `std iter` is imported, `bootstrap/parser.rs` emits loops over `Advance` from `stdlib/modules/iter_types.rs`. Both the ordinary iterator adapter and the lazy cursor preserve labelled exits through `try`. Keep native, synchronous and compiled WebAssembly forms in step. Run `python3 tests/iter.py` for observable pull counts, references, ordinary collections and independent slice comparisons. `tests/lantern_component.py` runs the same fixture in WebAssembly.

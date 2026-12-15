@@ -232,3 +232,326 @@ fn collect<T: send>(mut Iter<T> source) -> list<T> {
     }
     items
 }
+
+// Source constructors and adaptors capture state only. A call to next
+// performs exactly the work needed for the next output.
+fn repeat_n<T: send>(T value, int amount) -> Iter<T> {
+    take(repeat(value), amount)
+}
+
+fn successors<T: send>(T start, Mapper<T, option<T>> advance) -> Iter<T> {
+    unfold((start, true), |(previous, initial)| {
+        if initial { return some((previous, (previous, false))); }
+        let some(value) = advance(previous) else { return none(); };
+        some((value, (value, false)))
+    })
+}
+
+fn iterate<T: send>(T start, Mapper<T, T> advance) -> Iter<T> {
+    successors(start, |item| some(advance(item)))
+}
+
+fn cycle<T: send>(Iter<T> source) -> Iter<T> {
+    unfold((source, false), |(cursor, seen)| {
+        if let some((item, tail)) = cursor.next() {
+            return some((item, (tail, true)));
+        }
+        if !seen { return none(); }
+        let some((item, tail)) = source.next() else { return none(); };
+        some((item, (tail, true)))
+    })
+}
+
+fn enumerate<T: send>(Iter<T> source) -> Iter<(int, T)> {
+    unfold((0, source), |(index, cursor)| {
+        let some((item, tail)) = cursor.next() else { return none(); };
+        some(((index, item), (index + 1, tail)))
+    })
+}
+
+fn step_by<T: send>(Iter<T> source, int stride) -> Iter<T> {
+    Iter(|| {
+        if stride == 0 { return none(); }
+        let some((value, tail)) = source.next() else { return none(); };
+        some((value, step_by(skip(tail, stride - 1), stride)))
+    })
+}
+
+fn intersperse<T: send>(Iter<T> source, T separator) -> Iter<T> {
+    // Request the following value only when the separator is demanded.
+    unfold((source, true, none::<T>()), |(cursor, initial, pending)| {
+        if let some(saved) = pending {
+            return some((saved, (cursor, false, none::<T>())));
+        }
+        let some((item, tail)) = cursor.next() else { return none(); };
+        if initial { return some((item, (tail, false, none::<T>()))); }
+        some((separator, (tail, false, some(item))))
+    })
+}
+
+fn take_until<T: send>(Iter<T> source, Mapper<T, bool> stop) -> Iter<T> {
+    Iter(|| {
+        let some((value, tail)) = source.next() else { return none(); };
+        if stop(value) { return some((value, empty::<T>())); }
+        some((value, take_until(tail, stop)))
+    })
+}
+
+fn map_while<T: send, U: send>(Iter<T> source, Mapper<T, option<U>> transform) -> Iter<U> {
+    Iter(|| {
+        let some((value, tail)) = source.next() else { return none(); };
+        let some(item) = transform(value) else { return none(); };
+        some((item, map_while(tail, transform)))
+    })
+}
+
+fn inspect<T: send>(Iter<T> source, Mapper<T, unit> observe) -> Iter<T> {
+    map(source, |item| { observe(item); item })
+}
+
+// A pairwise cursor keeps one previous element. It never traverses the
+// original source a second time, even if yielding an item has side effects.
+fn pairwise<T: send>(Iter<T> source) -> Iter<(T, T)> {
+    unfold((source, none::<T>()), |(cursor, previous)| {
+        let mut left = previous;
+        let mut rest = cursor;
+        if is_none(left) {
+            let some((a, tail)) = rest.next() else { return none(); };
+            left = some(a);
+            rest = tail;
+        }
+        let some((b, tail)) = rest.next() else { return none(); };
+        let some(a) = left else { return none(); };
+        some(((a, b), (tail, some(b))))
+    })
+}
+
+fn windows<T: send>(Iter<T> source, int width) -> Iter<list<T>> {
+    unfold((source, list<T>()), |(cursor, saved)| {
+        if width == 0 { return none(); }
+        let mut window = saved;
+        let mut rest = cursor;
+        while list_len(window) < width {
+            let some((item, tail)) = rest.next() else { return none(); };
+            push(window, item);
+            rest = tail;
+        }
+        some((window, (rest, window[1..])))
+    })
+}
+
+fn dedup_by<T: send, K: eq + send>(Iter<T> source, Mapper<T, K> key) -> Iter<T> {
+    unfold((source, none::<K>()), |(cursor, previous)| {
+        let mut rest = cursor;
+        while let some((item, tail)) = rest.next() {
+            let current = key(item);
+            if previous != some(current) { return some((item, (tail, some(current)))); }
+            rest = tail;
+        }
+        none()
+    })
+}
+
+fn dedup<T: eq + send>(Iter<T> source) -> Iter<T> {
+    dedup_by(source, |item| item)
+}
+
+fn interleave<T: send>(Iter<T> left, Iter<T> right) -> Iter<T> {
+    Iter(|| {
+        let some((a, tail)) = left.next() else { return right.next(); };
+        some((a, interleave(right, tail)))
+    })
+}
+
+fn zip_with<T: send, U: send, V: send>(Iter<T> left, Iter<U> right, Mapper<(T, U), V> combine) -> Iter<V> {
+    map(zip(left, right), combine)
+}
+
+fn zip_longest<T: send, U: send>(Iter<T> left, Iter<U> right) -> Iter<(option<T>, option<U>)> {
+    unfold((some(left), some(right)), |(a, b)| {
+        let mut first = none::<T>();
+        let mut second = none::<U>();
+        let mut later_a = none::<Iter<T>>();
+        let mut later_b = none::<Iter<U>>();
+        if let some(cursor) = a {
+            if let some((item, tail)) = cursor.next() { first = some(item); later_a = some(tail); }
+        }
+        if let some(cursor) = b {
+            if let some((item, tail)) = cursor.next() { second = some(item); later_b = some(tail); }
+        }
+        if is_none(first) && is_none(second) { return none(); }
+        some(((first, second), (later_a, later_b)))
+    })
+}
+
+// Yield the first error once, without retaining the unconsumed tail.
+fn try_map<T: send, U: send, E: send>(Iter<T> source, Mapper<T, result<U, E>> transform) -> Iter<result<U, E>> {
+    Iter(|| {
+        let some((item, tail)) = source.next() else { return none(); };
+        let value = transform(item);
+        if is_err(value) { return some((value, empty::<result<U, E>>())); }
+        some((value, try_map(tail, transform)))
+    })
+}
+
+fn try_filter_map<T: send, U: send, E: send>(Iter<T> source, Mapper<T, result<option<U>, E>> choose) -> Iter<result<U, E>> {
+    Iter(|| {
+        let mut rest = source;
+        while let some((item, tail)) = rest.next() {
+            match choose(item) {
+                err(e) { return some((err(e), empty::<result<U, E>>())); }
+                ok(some(value)) { return some((ok(value), try_filter_map(tail, choose))); }
+                ok(none()) { rest = tail; }
+            }
+        }
+        none()
+    })
+}
+
+fn try_filter<T: send, E: send>(Iter<T> source, Mapper<T, result<bool, E>> keep) -> Iter<result<T, E>> {
+    try_filter_map(source, |item| {
+        if keep(item)? { return ok(some(item)); }
+        ok(none())
+    })
+}
+
+fn try_collect<T: send, E: send>(mut Iter<result<T, E>> source) -> result<list<T>, E> {
+    let mut values = list<T>();
+    while let some((item, tail)) = source.next() {
+        push(values, item?);
+        source = tail;
+    }
+    ok(values)
+}
+
+fn try_for_each<T: send, E>(mut Iter<T> source, fn(T) -> result<unit, E> visit) -> result<unit, E> {
+    while let some((item, tail)) = source.next() {
+        visit(item)?;
+        source = tail;
+    }
+    ok(())
+}
+
+fn for_each<T: send>(mut Iter<T> source, fn(T) -> unit visit) {
+    while let some((item, tail)) = source.next() {
+        visit(item);
+        source = tail;
+    }
+}
+
+fn reduce<T: send>(Iter<T> source, fn(T, T) -> T combine) -> option<T> {
+    let (first, rest) = source.next()?;
+    some(fold(rest, first, combine))
+}
+
+fn try_reduce<T: send, E>(Iter<T> source, fn(T, T) -> result<T, E> combine) -> result<option<T>, E> {
+    let some((first, rest)) = source.next() else { return ok(none()); };
+    ok(some(try_fold(rest, first, combine)?))
+}
+
+fn find_map<T: send, U>(mut Iter<T> source, fn(T) -> option<U> select) -> option<U> {
+    while let some((item, tail)) = source.next() {
+        if let some(found) = select(item) { return some(found); }
+        source = tail;
+    }
+    none()
+}
+
+fn position<T: send>(mut Iter<T> source, fn(T) -> bool test) -> option<int> {
+    let mut index = 0;
+    while let some((item, tail)) = source.next() {
+        if test(item) { return some(index); }
+        source = tail;
+        index += 1;
+    }
+    none()
+}
+
+fn contains<T: send + eq>(mut Iter<T> source, T value) -> bool {
+    while let some((item, tail)) = source.next() {
+        if item == value { return true; }
+        source = tail;
+    }
+    false
+}
+
+fn count_if<T: send>(mut Iter<T> source, fn(T) -> bool test) -> int {
+    let mut total = 0;
+    while let some((item, tail)) = source.next() {
+        if test(item) { total += 1; }
+        source = tail;
+    }
+    total
+}
+
+fn last<T: send>(mut Iter<T> source) -> option<T> {
+    let mut value = none::<T>();
+    while let some((item, tail)) = source.next() {
+        value = some(item);
+        source = tail;
+    }
+    value
+}
+
+fn split_at<T: send>(mut Iter<T> source, int amount) -> (list<T>, Iter<T>) {
+    let mut front = list<T>();
+    while list_len(front) < amount {
+        let some((item, tail)) = source.next() else { return (front, empty::<T>()); };
+        push(front, item);
+        source = tail;
+    }
+    (front, source)
+}
+
+fn partition<T: send>(mut Iter<T> source, fn(T) -> bool test) -> (list<T>, list<T>) {
+    let mut yes = list<T>();
+    let mut no = list<T>();
+    while let some((item, tail)) = source.next() {
+        if test(item) { push(yes, item); } else { push(no, item); }
+        source = tail;
+    }
+    (yes, no)
+}
+
+fn unzip<T: send, U: send>(mut Iter<(T, U)> source) -> (list<T>, list<U>) {
+    let mut first = list<T>();
+    let mut second = list<U>();
+    while let some(((a, b), tail)) = source.next() {
+        push(first, a);
+        push(second, b);
+        source = tail;
+    }
+    (first, second)
+}
+
+fn unique_by<T: send, K: ord>(mut Iter<T> source, fn(T) -> K key) -> list<T> {
+    let mut keys = set<K>();
+    let mut distinct = list<T>();
+    while let some((item, tail)) = source.next() {
+        if set_insert(keys, key(item)) { push(distinct, item); }
+        source = tail;
+    }
+    distinct
+}
+
+fn minmax_by<T: send, K: ord>(Iter<T> source, fn(T) -> K key) -> option<(T, T)> {
+    let (initial, rest) = source.next()?;
+    let mut low = initial;
+    let mut high = initial;
+    let mut smallest = key(initial);
+    let mut largest = smallest;
+    let mut cursor = rest;
+    while let some((item, tail)) = cursor.next() {
+        let score = key(item);
+        if score < smallest {
+            smallest = score;
+            low = item;
+        }
+        if score > largest {
+            largest = score;
+            high = item;
+        }
+        cursor = tail;
+    }
+    some((low, high))
+}

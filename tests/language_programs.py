@@ -26,6 +26,7 @@ FIXTURES = {
     "borrowed_reads": "11\n",
     "ordered_collections": "stack and multimap ok\n",
     "graph": "graph ok\n",
+    "iter_pipelines": "begin\npull 1\npull 2\npull 3\npull 1\npull 2\npull 1\npull 2\npull 3\nend\npull 9\npipelines ok\n",
     "iter": "start\npull 1\npull 2\npull 3\nstop\nlazy iterators ok\n",
 }
 

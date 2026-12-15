@@ -500,6 +500,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/ordered_collections.py
 	python3 tests/graph.py
 	python3 tests/iter.py
+	python3 tests/iter_pipelines.py
 	python3 tests/matrix.py
 	python3 tests/stats_numeric.py
 	python3 tests/outcomes.py

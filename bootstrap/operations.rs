@@ -79,15 +79,22 @@ const GRAPH: &[Group] = &[
     (&["Routes"], 4, &[]),
 ];
 
-// Mapper and Reducer are owned function values. Only the terminal folds
-// borrow their callbacks for the duration of the call.
+// Mapper and Reducer are owned function values. Terminal functions can
+// also borrow inline callbacks that run before the operation returns.
 const ITER: &[Group] = &[
     (&["empty"], 0, &[]),
-    (&["Iter", "next", "once", "from_list", "repeat", "flatten", "first", "count", "collect"], 1, &[]),
+    (&["Iter", "next", "once", "from_list", "repeat", "flatten", "first", "count", "collect",
+       "cycle", "enumerate", "pairwise", "dedup", "try_collect", "last", "unzip"], 1, &[]),
     (&["range", "from_index", "unfold", "map", "filter", "filter_map", "take", "skip",
-       "take_while", "skip_while", "chain", "zip", "flat_map", "chunks", "nth", "find", "any", "all"], 2, &[]),
-    (&["scan"], 3, &[]),
+       "take_while", "skip_while", "chain", "zip", "flat_map", "chunks", "nth", "find", "any", "all",
+       "repeat_n", "successors", "iterate", "step_by", "intersperse", "take_until", "map_while",
+       "inspect", "windows", "dedup_by", "interleave", "zip_longest", "try_map", "try_filter_map",
+       "try_filter", "contains", "split_at"], 2, &[]),
+    (&["scan", "zip_with"], 3, &[]),
     (&["fold", "try_fold"], 3, &[(2, 2)]),
+    (&["reduce", "try_reduce"], 2, &[(1, 2)]),
+    (&["try_for_each", "for_each", "find_map", "position", "count_if", "partition", "unique_by",
+       "minmax_by"], 2, &[(1, 1)]),
 ];
 
 const MATRIX: &[Group] = &[

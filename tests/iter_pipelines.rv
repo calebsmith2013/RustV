@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std iter as it;
+
+eq struct Problem(int at);
+
+fn pull(int n) { print(f"pull {n}"); }
+fn check(int n) -> result<int, Problem> {
+    if n == 3 { return err(Problem(n)); }
+    ok(10 * n)
+}
+fn choose(int n) -> result<option<int>, Problem> {
+    if n > 4 { return err(Problem(n)); }
+    if n % 2 == 0 { return ok(some(n)); }
+    ok(none())
+}
+fn keep(int n) -> result<bool, Problem> {
+    if n == 4 { return err(Problem(n)); }
+    ok(n % 2 == 0)
+}
+fn stop(int n) -> result<unit, Problem> {
+    if n == 2 { return err(Problem(n)); }
+    ok(())
+}
+fn limited(int a, int b) -> result<int, Problem> {
+    if b > 3 { return err(Problem(b)); }
+    ok(a + b)
+}
+fn half(int n) -> option<int> {
+    if n < 2 { return none(); }
+    some(n / 2)
+}
+fn before_three(int n) -> option<int> {
+    if n == 3 { return none(); }
+    some(n * 10)
+}
+
+fn main() -> result<unit> {
+    let source = it.range(1, 6);
+    let observed = it.inspect(source, pull);
+    let zero = it.empty::<int>();
+    if it.first(it.step_by(observed, 0)) != none() ||
+       it.first(it.windows(observed, 0)) != none() ||
+       it.first(it.take(it.cycle(observed), 0)) != none() { return err("zero"); }
+    print("begin");
+    let early = it.try_map(observed, check);
+    if it.try_collect(early) != err(Problem(3)) { return err("first error"); }
+    if it.try_for_each(observed, stop) != err(Problem(2)) { return err("visit"); }
+    let (front, rest) = it.split_at(observed, 2);
+    if front != [1, 2] || it.first(rest) != some(3) { return err("split"); }
+    print("end");
+
+    if it.collect(it.try_map(source, check)) != [ok(10), ok(20), err(Problem(3))] ||
+       it.collect(it.try_filter_map(source, choose)) != [ok(2), ok(4), err(Problem(5))] ||
+       it.collect(it.try_filter(source, keep)) != [ok(2), err(Problem(4))] ||
+       it.try_collect(it.try_map(it.take(source, 2), check)) != ok([10, 20]) ||
+       it.try_collect(it.try_map(zero, check)) != ok(list<int>()) { return err("fallible"); }
+    if it.try_reduce(zero, limited) != ok(none()) ||
+       it.try_reduce(source, limited) != err(Problem(4)) ||
+       it.try_reduce(it.take(source, 3), limited) != ok(some(6)) ||
+       it.reduce(it.once(5), |a, b| a + b) != some(5) ||
+       it.reduce(source, |a, b| a + b) != some(15) ||
+       it.reduce(zero, |a, b| a + b) != none() { return err("reduce"); }
+
+    if it.collect(it.take(it.cycle(it.range(2, 5)), 8)) != [2,3,4,2,3,4,2,3] ||
+       it.first(it.cycle(zero)) != none() ||
+       it.collect(it.repeat_n(7, 3)) != [7,7,7] ||
+       it.collect(it.take(it.iterate(2, |n| n * 2), 4)) != [2,4,8,16] ||
+       it.collect(it.successors(9, half)) != [9,4,2,1] { return err("generate"); }
+
+    if it.collect(it.intersperse(it.range(1, 4), 0)) != [1,0,2,0,3] ||
+       it.collect(it.intersperse(it.once(9), 0)) != [9] ||
+       it.collect(it.take_until(source, |n| n == 2)) != [1,2] ||
+       it.collect(it.map_while(source, before_three)) != [10,20] ||
+       it.collect(it.step_by(source, 2)) != [1,3,5] { return err("adapt"); }
+    if it.collect(it.pairwise(source)) != [(1,2),(2,3),(3,4),(4,5)] ||
+       it.first(it.pairwise(it.once(1))) != none() ||
+       it.collect(it.windows(source, 3)) != [[1,2,3],[2,3,4],[3,4,5]] ||
+       it.collect(it.windows(it.repeat_n(1, 3), 4)) != list<list<int>>() { return err("windows"); }
+    let dup = it.from_list([1,1,3,2,4,1,1]);
+    if it.collect(it.dedup(dup)) != [1,3,2,4,1] ||
+       it.collect(it.dedup_by(dup, |n| n % 2)) != [1,2,1] ||
+       it.unique_by(dup, |n| n % 2) != [1,2] { return err("duplicate"); }
+    if it.collect(it.interleave(source, it.range(6, 8))) != [1,6,2,7,3,4,5] ||
+       it.collect(it.zip_with(source, it.range(6, 8), |(a,b)| a + b)) != [7,9] ||
+       it.collect(it.zip_longest(it.once(1), it.range(6, 8))) !=
+           [(some(1),some(6)), (none(),some(7))] ||
+       it.count(it.zip_longest(zero, zero)) != 0 { return err("zip"); }
+    let (keys, values) = it.unzip(it.enumerate(source));
+    if keys != [0,1,2,3,4] || values != [1,2,3,4,5] { return err("enumerate"); }
+    let (even, odd) = it.partition(source, |n| n % 2 == 0);
+    if even != [2,4] || odd != [1,3,5] ||
+       it.minmax_by(dup, |n| n % 2) != some((2,1)) ||
+       it.minmax_by(zero, |n| n) != none() { return err("group"); }
+    if it.position(source, |n| n > 3) != some(3) || it.position(zero, |n| true) != none() ||
+       it.find_map(source, half) != some(1) || it.last(zero) != none() ||
+       it.last(source) != some(5) || it.count_if(source, |n| n <= 3) != 3 ||
+       !it.contains(source, 2) || it.contains(zero, 5) { return err("search"); }
+    it.for_each(it.once(9), pull);
+    print("pipelines ok");
+    ok(())
+}

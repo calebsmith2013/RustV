@@ -716,31 +716,66 @@ args	iter.any	source	test
 args	iter.chain	first	second
 args	iter.chunks	source	size
 args	iter.collect	source
+args	iter.contains	source	value
 args	iter.count	source
+args	iter.count_if	source	test
+args	iter.cycle	source
+args	iter.dedup	source
+args	iter.dedup_by	source	key
 args	iter.empty
+args	iter.enumerate	source
 args	iter.filter	source	keep
 args	iter.filter_map	source	choose
 args	iter.find	source	test
+args	iter.find_map	source	select
 args	iter.first	source
 args	iter.flat_map	source	expand
 args	iter.flatten	source
 args	iter.fold	source	total	combine
+args	iter.for_each	source	visit
 args	iter.from_index	values	index
 args	iter.from_list	values
+args	iter.inspect	source	observe
+args	iter.interleave	left	right
+args	iter.intersperse	source	separator
+args	iter.iterate	start	advance
+args	iter.last	source
 args	iter.map	source	transform
+args	iter.map_while	source	transform
+args	iter.minmax_by	source	key
 args	iter.next	source
 args	iter.nth	source	index
 args	iter.once	value
+args	iter.pairwise	source
+args	iter.partition	source	test
+args	iter.position	source	test
 args	iter.range	start	end
+args	iter.reduce	source	combine
 args	iter.repeat	value
+args	iter.repeat_n	value	amount
 args	iter.scan	source	initial	combine
 args	iter.skip	source	amount
 args	iter.skip_while	source	skip_item
+args	iter.split_at	source	amount
+args	iter.step_by	source	stride
+args	iter.successors	start	advance
 args	iter.take	source	amount
+args	iter.take_until	source	stop
 args	iter.take_while	source	keep
+args	iter.try_collect	source
+args	iter.try_filter	source	keep
+args	iter.try_filter_map	source	choose
 args	iter.try_fold	source	total	combine
+args	iter.try_for_each	source	visit
+args	iter.try_map	source	transform
+args	iter.try_reduce	source	combine
 args	iter.unfold	state	advance
+args	iter.unique_by	source	key
+args	iter.unzip	source
+args	iter.windows	source	width
 args	iter.zip	left	right
+args	iter.zip_longest	left	right
+args	iter.zip_with	left	right	combine
 args	json.array	value
 args	json.at	value	index
 args	json.bool	value
