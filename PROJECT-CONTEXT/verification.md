@@ -101,6 +101,8 @@ test also compares 2,048 pixels and checks an existing recording.
 
 `compile_staged` in `Makefile` writes executables and generated compiler stages to unique staging directories and stamps them with the time the build started. This lets a later `make` see inputs changed while a job was running. Run `python3 tests/staged_build.py` to simulate a late edit, an unchanged repeat and a failed link. Run `make bootstrap-report` after changing compiler inputs.
 
+`emit_source` stages generated library files and skips replacement when their bytes match. A `.checked` file records the last successful comparison, so an unchanged compiler output can retain its older timestamp. The grouped SDK rule dates all installed artifacts from the start of the successful build because Cargo can supply an earlier timestamp for a cached library. Keep `RUNTIME_SOURCES` in sync with the files included from `stdlib/lib.rs`. Run `python3 tests/generated_sources.py` to compare the include list, force a failure and check the next build after a concurrent edit. For a full check, rebuild after a frontend-only change and compare modification times of `build/vendor.toml`, `build/sdk-deps.list` and the SDK libraries.
+
 ## Repeated optimized builds
 
 `python3 tests/reproducible.py build/rustv1` compares optimized SDK applications from independent source roots using the same compiler and libraries. The fixture includes a local dependency and a text asset. `bootstrap/compiler.rs` retains function names and requests a reproducible timestamp on MSVC. Compare binaries within the same target and SDK installation. A packaged Linux SDK can have installation-specific loader paths.

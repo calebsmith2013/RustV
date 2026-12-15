@@ -37,7 +37,11 @@ SDK_LIBS := $(LIBRARIES) librustv_lantern.rlib librustv_visual_check.rmeta libru
 SDK_GUIDES := stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv examples/embedded/*.rv examples/embedded/*.rs examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
 STD_FLAGS := --extern rustv_std=build/librustv_std.rlib -L build -L build/stdlib-deps
 GITBOX_PORT_FILES := $(wildcard ports/gitbox/*.rv ports/gitbox/examples/*.rv ports/gitbox/gui/*.rv ports/gitbox/gui/*.desktop ports/gitbox/gui/icons/hicolor/*/apps/*.png ports/gitbox/storage/*.rs ports/gitbox/storage/*.rv ports/gitbox/compat/src/*.rs ports/gitbox/compat/tests/*.rs) ports/gitbox/compat/build.rs ports/gitbox/compat/Cargo.toml ports/gitbox/compat/Cargo.lock ports/gitbox/compat/README.md ports/gitbox/LICENSE stdlib/packages/gitbox_storage/Cargo.toml
-SDK_INPUTS := $(wildcard ports/gitbox/storage/*.rs stdlib/packages/*/Cargo.toml stdlib/packages/*/*.rs) $(wildcard stdlib/*.rs stdlib/*/*.rs stdlib/*/Cargo.toml bootstrap/*.rs native/*.rs native/*.c) \
+# Track only the bootstrap files included by stdlib/lib.rs and runtime.rs.
+# A frontend edit still regenerates the RustV modules below.
+RUNTIME_SOURCES := $(addprefix bootstrap/,runtime.rs system.rs texture.rs inflate.rs png.rs json.rs glb.rs \
+    seed_executor.rs scalar.rs pure.rs value_types.rs map_serde.rs collections.rs sets.rs maps.rs slices.rs sorting.rs exit_status.rs)
+SDK_INPUTS := $(RUNTIME_SOURCES) $(wildcard ports/gitbox/storage/*.rs stdlib/packages/*/Cargo.toml stdlib/packages/*/*.rs) $(wildcard stdlib/*.rs stdlib/*/*.rs stdlib/*/Cargo.toml native/*.rs native/*.c) \
               native/Cargo.toml stdlib/Cargo.toml stdlib/Cargo.lock stdlib/modules/lfs_sync.sh stdlib/modules/lfs_ssh.py stdlib/modules/desktop.py stdlib/modules/desktop_tray.py tools/build_std.py tools/prepare_libgit2.py $(wildcard tools/patches/libgit2-*.patch)
 
 RUST_HOST := $(shell rustc -vV | sed -n 's/^host: //p')
@@ -120,19 +124,42 @@ $(call compile_staged,RUSTV_SCANNER_RS="$(abspath build/scanner$(1).rs)" \
 rustc --edition=2021 $(2) --cfg rv_scanner bootstrap/compiler.rs)
 endef
 
-$(CORE_MODULES): build/%.rs: core/%.rv build/rustv0
-	build/rustv0 emit-module $(filter %.rv,$^) -o $@
+# Preserve a generated file's timestamp when a compiler change leaves its
+# contents unchanged. The sidecar records when its inputs were last checked.
+# Timestamp at the start so a concurrent source edit remains newer.
+define emit_source
+@set -eu; checked="$@.checked"; \
+if test -f "$@" && test -f "$$checked"; then \
+    stale=; \
+    for input in $^; do if test "$$input" -nt "$$checked"; then stale=yes; break; fi; done; \
+    if test -z "$$stale"; then exit 0; fi; \
+fi; \
+work=$$(mktemp -d "$(@D)/.$(@F).XXXXXXXX"); \
+trap 'rm -rf "$$work"' EXIT; \
+trap 'exit 1' HUP INT TERM; \
+: > "$$work/started"; \
+$(if $(2),$(2); )\
+$(1) -o "$$work/$(@F)"; \
+$(if $(3),$(3); )\
+if ! cmp -s "$$work/$(@F)" "$@"; then \
+    touch -r "$$work/started" "$$work/$(@F)"; \
+    mv -f "$$work/$(@F)" "$@"; \
+fi; \
+mv -f "$$work/started" "$$checked"
+endef
+
+$(CORE_MODULES): build/%.rs: core/%.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
 
 build/music.rs: core/notes.rv
 
-build/checksum.rs: core/checksum.rv build/rustv0
-	build/rustv0 emit-sync --slices $< -o $@
+build/checksum.rs: core/checksum.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
 SDL_KERNELS := $(sort $(wildcard stdlib/sdl/src/*.rv)) core/mesh.rv core/ink.rv core/stamp.rv
 SDL_SUPPORT := $(wildcard stdlib/sdl/adapter/* stdlib/sdl/cmake/*) stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) tools/rustv_sdl.py
-build/sdl_slices.rs: $(SDL_KERNELS) $(SDL_SUPPORT) build/rustv0
-	python3 tools/rustv_sdl.py
-	build/rustv0 emit-sync --slices $(SDL_KERNELS) -o $@
+build/sdl_slices.rs: $(SDL_KERNELS) $(SDL_SUPPORT) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --slices $(SDL_KERNELS),python3 tools/rustv_sdl.py)
 
 SDK_INPUTS += tools/sdk_packages.py
 SDK_PACKAGES := $(patsubst stdlib/packages/%/Cargo.toml,build/packages/lib%.rlib,$(wildcard stdlib/packages/*/Cargo.toml)) \
@@ -142,21 +169,23 @@ HOST_RLIBS = $(addprefix build/stdlib-deps/,$(filter %.rlib,$(file <$(HOST_MANIF
 GITBOX_STORAGE_MODULES := research binary checkouts
 GITBOX_STORAGE_RS := $(addprefix build/gitbox_,$(addsuffix .rs,$(GITBOX_STORAGE_MODULES)))
 
-$(GITBOX_STORAGE_RS): build/gitbox_%.rs: ports/gitbox/storage/%.rv build/rustv0
-	build/rustv0 emit-module $< -o $@
+$(GITBOX_STORAGE_RS): build/gitbox_%.rs: ports/gitbox/storage/%.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-module $<)
 
-build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0
-	build/rustv0 emit-module $< -o $@
+build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-module $<)
 
-$(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list &: $(SDK_INPUTS) build/sdl_slices.rs build/checksum.rs $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
-	python3 tools/build_std.py
+SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
+$(SDK_ARTIFACTS) &: $(SDK_INPUTS) build/sdl_slices.rs build/checksum.rs $(CORE_MODULES) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
+	trap 'rm -f "$$started"' EXIT; \
+	python3 tools/build_std.py; \
+	for output in $(SDK_ARTIFACTS); do test -f "$$output"; done; \
+	touch -c -r "$$started" $(SDK_ARTIFACTS)
 
 build/lantern.rs: $(wildcard core/lantern*.rv) core/texture_pixel.rv build/rustv0 Makefile
-	@set -eu; work=$$(mktemp -d "$(@D)/.lantern-src.XXXXXXXX"); \
-	trap 'rm -rf "$$work"' EXIT; \
-	build/rustv0 emit-module $(filter %.rv,$^) -o "$$work/items"; \
-	(echo 'use rustv_std::prelude::*;'; cat "$$work/items") > "$$work/$(@F)"; \
-	cmp -s "$$work/$(@F)" "$@" || mv -f "$$work/$(@F)" "$@"
+	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^),,\
+	    (echo 'use rustv_std::prelude::*;'; cat "$$work/$(@F)") > "$$work/header"; mv "$$work/header" "$$work/$(@F)")
 
 build/librustv_lantern.rlib: build/lantern.rs build/librustv_std.rlib build/librustv_modules.rlib
 	$(call compile_staged,rustc --edition=2021 -A unused -A nonstandard_style --crate-type=rlib --crate-name rustv_lantern $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib $<)
@@ -196,15 +225,15 @@ docs-toolchain:
 WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs decimal.rs docopt.rs hash.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs storage.rs toml.rs toml_document.rs uuid.rs) bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_runs.rs byte_segments.rs ip.rs) build/grid.rs
 WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs
-build/light_pass.rs: core/light_pass.rv build/rustv0
-	build/rustv0 emit-sync --slices $< -o $@
+build/light_pass.rs: core/light_pass.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
-build/sound.rs: core/sound.rv core/notes.rv build/rustv0
-	build/rustv0 emit-sync --slices $(filter %.rv,$^) -o $@
+build/sound.rs: core/sound.rv core/notes.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --slices $(filter %.rv,$^))
 
 LANTERN_API := $(sort $(wildcard native/lantern/*.rv))
 build/lantern_api.rs: $(LANTERN_API) build/rustv0 Makefile
-	build/rustv0 emit-module $(LANTERN_API) -o $@
+	$(call emit_source,build/rustv0 emit-module $(LANTERN_API))
 
 # Public types for checks and a fail-on-use interface for isolated tests.
 build/librustv_visual_check.rmeta build/librustv_visual_check.rlib &: tools/lantern_interface.py $(wildcard native/*.rs) build/lantern_api.rs build/librustv_lantern.rlib
@@ -220,7 +249,7 @@ build/librustv_visual_check.rmeta build/librustv_visual_check.rlib &: tools/lant
 	mv -f "$$work/librustv_visual_check.rlib" "$(@D)/"
 
 build/lantern_art.rs: core/lantern_art.rv core/lantern_math.rv core/lantern_burst.rv core/lantern_sparks.rv build/rustv0 Makefile
-	build/rustv0 emit-module $(filter %.rv,$^) -o $@
+	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
 
 build/rustv-frontend.wasm: $(COMPILER_SOURCES) $(STAGE1) $(WEB_SDK_SOURCES) build/lantern_art.rs build/sdl_slices.rs build/checksum.rs build/vendor.toml tools/build_web_frontend.py
 	python3 tools/build_web_frontend.py
@@ -506,6 +535,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	    --extern tokio=build/$$(grep '^stdlib-deps/libtokio-' build/sdk-deps.list) -o build/test-watch-events
 	build/test-watch-events
 	python3 tests/lantern_package.py
+	python3 tests/generated_sources.py
 	python3 tests/vendor_sources.py
 	python3 tests/standard.py
 	python3 tests/queue_values.py

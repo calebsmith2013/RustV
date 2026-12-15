@@ -30,6 +30,8 @@
 
 ### Changed
 
+- Rebuilding the compiler preserves generated SDK files when their contents match. Frontend changes that leave library code unchanged now skip the Cargo SDK rebuild. A failed translation leaves the last successful file in place.
+
 - The compiler derives standard callback positions and argument counts from the signature table it shares with the editor. It checks mutable retry callback payloads as well as read-only callbacks.
 
 - Text and byte lengths, prefixes, suffixes and simple text predicates read inputs directly. A short block that only reads fields of one indexed list entry can borrow it. Mutations, returned records and closures still get independent snapshots.
