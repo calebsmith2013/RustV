@@ -4,13 +4,13 @@ RustV 0.0.5-dev is in development on public main. RustV 0.0.4 is the stable rele
 
 Keep the source preview in [the README](../README.md) separate from the stable install commands. At release time, move the tested features into the release overview and update the installer links and pins together.
 
-## 0.0.5 goals
+## 0.0.5 development
 
-- Share semantic checks across the compiler and language server. Defer playground work until the language stabilizes. Cover unused functions, branches that never run, nested patterns, type inference and multiple diagnostics. Add methods, local and returned functions, parameter defaults and user-defined constraints.
-- The [compiler bootstrap](architecture.md) now runs twelve RustV components synchronously. Keep the seed independent and compare all three stages with `make bootstrap-report`.
-- The reference passed 2,000 calls with iteration, collections, typed data, Unicode, linear algebra, statistics, task cancellation, filesystem operations, HTTP and testing support.
-- Native tools support linting, verified fixes, line coverage, LCOV export, named benchmark comparisons, checked project-wide rename and automatic project documentation. Recheck the 25% frontend target before release using [matching inputs and profiles](verification.md). Check incremental dependencies, output sizes and independent builds in separate directories.
-- Verify 0.0.4 compatibility, offline installs, updates, native programs and compiled WebAssembly and all six portable SDKs. Use existing Lantern software for integration. New games and tutorials remain on hold.
+- The compiler and language server share checks for function results, calls, branches, nested patterns and propagation through loops, callbacks and local `try` blocks. [Methods, traits, function values and default arguments](../docs/language.md) work on the native and compiled WebAssembly targets. Native code generation still uses Rust.
+- The [bootstrap](architecture.md) runs twelve RustV components with 56 functions synchronously. Keep the seed independent and compare all three stages with `make bootstrap-report`.
+- The [standard library](library.md) and SDK reference grew from 1,829 to 2,044 calls. Compiler and editor signatures come from the same exports. The language server can complete all calls and 671 fields across 179 record types without a manual.
+- [Project tools](../docs/toolchain.md) support linting, verified fixes, line coverage with LCOV, named benchmark comparisons, checked project-wide rename and an offline API reference. See [verification](verification.md) for source compatibility, upgrade tests and frontend measurements.
+- Keep the focus on language stability. Playground integration, new games and tutorials remain on hold. Use existing Lantern programs for native and compiled WebAssembly integration checks.
 
 ## 0.0.4 verification
 
@@ -32,21 +32,22 @@ Keep the source preview in [the README](../README.md) separate from the stable i
 
 ## Check the development workflow
 
-From a source checkout, run `make compiler docs` and add the absolute path of `build/` to PATH. From the root, use the generated compiler to check an ordinary command-line program.
+Run the following from a source checkout for the compiler, editor and guide examples. The [API guide checks](../docs/README.md#maintain-the-guides) require the documentation dependencies.
 
 ```sh
-rustv doctor --quick
-rustv run tests/portable_language.rv
-rustv web --console --playground tests/portable_language.rv -o build/inventory.html
-node tests/web_console.cjs build/rustv1
+make compiler build/rustv2
+build/rustv1 doctor --quick
+python3 tests/language_programs.py build/rustv1
+python3 tests/lsp.py --catalog
+python3 tests/docs_api.py --from-source --check
 ```
 
-The HTML file can run offline. For the compiled runtime, build `make compiler-lantern-web` and run `node tests/web_console.cjs build/lantern-local/rustv1 --compiled`. Add `--browser` to either test with Playwright, Chromium and Firefox installed.
+For the compiled target, set `LANTERN_ENGINE_DIR` to the [matching engine checkout](../docs/lantern.md) and run `make compiler-lantern-web`. Compare the same programs with `python3 tests/language_programs.py --web build/lantern-local/rustv1`. Use `node tests/web_console.cjs build/lantern-local/rustv1 --compiled --browser` for offline console checks with Playwright, Chromium and Firefox installed.
 
 ## Release boundaries
 
-- [0.0.4](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.4) and the [GitHub Pages manual](https://ktheindifferent.github.io/RustV/) are the stable baseline for Linux, macOS and Windows on x86-64 and ARM64. Preview the development manual locally with `make docs`.
+- [0.0.4](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.4) and the [GitHub Pages manual](https://ktheindifferent.github.io/RustV/) are the stable baseline for Linux, macOS and Windows on x86-64 and ARM64.
 - Pin the [offline installer links](../README.md#install-rustv-offline), checksum list and online commands to the same release. At release time, `VERSION`, the importer manifest and lock, and both installers’ online and offline defaults must agree. Test the three stable downloads together using a temporary `HOME` on Unix or `-InstallRoot` and `-NoPath` on Windows. Check the installed `rustv1 --version` against the tag.
-- The [native SDK workflow](../.github/workflows/portable-sdk.yml) builds a shared manual and exercises the installer on six hosts. A verification run does not publish a release or update Pages.
+- The [native SDK workflow](../.github/workflows/portable-sdk.yml) checks the installer on six hosts. Use `language_only=true` during development to skip the full manual and uploads. Release kits require a matching complete manual. Verification leaves the release and Pages unchanged.
 - Portable kits include the data libraries, Lantern core and the offline playground. `rustv sdk add lantern` installs matching native and compiled web targets on all six hosts. The [combined Linux SDK](../docs/lantern.md#use-the-linux-lantern-sdk) adds native and compiled web targets. Check [the engine pin and source inventories](architecture.md) when packaging them.
 - `make vsix` produces a standalone extension with its own version number. Marketplace publication, version tags, release archives and Pages updates are separate release actions.

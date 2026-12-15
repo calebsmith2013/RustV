@@ -151,7 +151,7 @@ Run `python3 tests/project_docs.py` across all three stages. With Playwright ins
 
 ## Native language server
 
-The native driver starts the stdio server with `rustv lsp`. See [editor support](../docs/toolchain.md#editor-support) for configuration.
+The native driver starts the stdio server with `rustv lsp`. See [editor support](../docs/toolchain.md#editor-support) for configuration. The manual is optional. Keep `rustv-import` next to the driver for manifest discovery and the backend available for verified renames. On Linux, validate an extracted SDK in isolation with `PATH="" /usr/bin/python3 tests/lsp.py --catalog /path/to/sdk/rustv1`.
 
 - `bootstrap/lsp/protocol.rs` handles byte framing, UTF-16 positions and local file URIs. The symbol index uses the shared scanner and project resolver. Keep its incomplete-source handling useful during an edit.
 - `index.rs` maps field uses and record literal labels by module and owner. A variant has its own key, and its named payload fields use `Type::Variant` as the owner. Bindings first become visible after their initializer. `features.rs` shares the call-site walk for argument labels, signature help and parameter references. Offer an import edit from `fixes.rs` only for an unbound standard module name.

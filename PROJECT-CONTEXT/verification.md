@@ -17,6 +17,8 @@ Run commands from the repository root. See [toolchain prerequisites](../docs/too
 | Optional native and web component | After building the single-host release kit with `--release-packages --data-libs --embed-tools --embed-cargo`, run `python3 tools/build_lantern_component.py build/kit HOST --engine ENGINE_CHECKOUT` before packaging the kit. Run `python3 tests/lantern_component.py build/kit build/dist` on a disposable copy. The six-host workflow also tests it after installation. |
 | Full Linux acceptance | `make check-sdk-linux-full` |
 
+To verify linking too, build `make compiler-lantern` with a matching engine checkout, then run `python3 tests/docs_api.py --from-source -j 2`. At `edb1c6f` this compiled 500 programs and 16 native libraries with slice bindings, and type-checked 21 host callbacks. It leaves programs unexecuted because examples can modify files.
+
 Linux archives ship package sources with their unit tests. Keep the package file patterns in `tools/package_backend.py` and `LINUX_SDK_INPUTS` aligned when adding modules. `tools/check_staged_sdk.py` checks the extracted archive for nested metrics tests.
 
 Run `make compiler-lantern-web docs` before `python3 tests/web_target.py build/lantern-local --browser --compare-playground` to check exports, native preview frames, audio samples and offline players. The local SDK links `site` to `../site` so the browser export uses the checkout manual even when it was built later. `tests/lantern_build.py` checks the link. Distributable SDKs package the actual files. A new visual project has both `main.rv` and `RustV.toml`. Compare their bytes before and after export. During replay the compiled player sets an exit status only on its last frame. Check `game.number` on earlier frames.
@@ -47,6 +49,11 @@ on the name and the Lantern archive always uses regular data files.
 ## Check changes against a tagged release
 
 Run `make build/rustv2` and `python3 tools/check_compatibility.py --reference /path/to/0.0.4/rustv1 --lint` from a checkout with the `v0.0.4` tag. Use `--revision` to compare a different local revision with its matching compiler. The [source comparison](../docs/toolchain.md#check-source-compatibility) records the resolved commit, accepted inputs, skips, lint rejections and differences in `build/source-compatibility.json`. `python3 tests/source_compatibility.py` checks that mismatched versions, emission failures, changed output and changed diagnostics are caught. A change in reference acceptance counts warrants investigation.
+
+Against `v0.0.4`, all stages at `edb1c6f` emitted the 413 standalone modules accepted by the reference. They agreed on code and diagnostics. The reference rejected 99 other files. A separate standalone lint pass needs complete declarations. Of 59 lint rejections, 57 passed with their siblings.
+
+- Recheck `core/lantern*.rv`, `native/lantern/*.rv` and `examples/modules/*.rv` as three groups using `rustv lint --json`. Use the reference Makefile's CLI and GUI source lists under `ports/` for the other two groups.
+- The two remaining modules use `Checkout` and `SharedText` supplied by the Rust host. Compare all stages' output with `build/gitbox_checkouts.rs` and `build/gitbox_research.rs`. Exercise the host with `python3 tests/gitbox_prune.py build/gitbox` and `python3 tests/gitbox_export_api.py build/gitbox-research-export` after building both applications.
 
 ## Language and offline upgrade checks
 
@@ -93,8 +100,19 @@ test also compares 2,048 pixels and checks an existing recording.
 
 `python3 tests/reproducible.py build/rustv1` compares optimized SDK applications from independent source roots using the same compiler and libraries. The fixture includes a local dependency and a text asset. `bootstrap/compiler.rs` retains function names and requests a reproducible timestamp on MSVC. Compare binaries within the same target and SDK installation. A packaged Linux SDK can have installation-specific loader paths.
 
+At `edb1c6f` on x86-64 Linux both the source build and the bundled Linux SDK reproduced the fixture byte for byte across directories. The optimized application built from the checkout measured 1,051,432 bytes, compared with 5,175,528 bytes in development mode. Run `python3 tests/incremental.py` for the separate edit test. Each compiler stage and the bundled driver reused 71, 70 and 53 object files after an asset change, a function edit and an addition to the source list, respectively.
+
+For the standalone Linux SDK, run `make sdk-linux` and unpack `build/rustv-linux-sdk.tar.gz` into an empty directory. Pass that directory to `python3 tests/build_reuse.py` and `python3 tests/linux_sdk.py`. These checks use Bubblewrap to verify concurrent builds and separate build and runtime locations with an empty PATH.
+
 ## Comparing the 0.0.5 frontend
 
 Use `v0.0.4`'s `compiler/` as the shared input for the benchmark above. `tools/bench_frontend.py` waits for process exit on a worker with a two-minute deadline. Python's timed process wait added a polling delay to short Unix runs. Compare both drivers with the current harness. `python3 tests/frontend_benchmark.py` verifies exit status, timeout and recovery.
 
-After reusing type tokens and skipping redundant precedence checks, two x86-64 Linux comparisons met the 25% aggregate reduction goal. Both used optimized stage-one drivers (`-Copt-level=2`), the same logical CPU and 37 samples per workload. Elapsed time fell 28.5% and 36.8%, with CPU time down 29.1% and 32.6%. The inputs had 43,611, 41,204 and 51,280 bytes. The compiler workload emitted 454 explicit clones and 144 pins, down from 840 and 171. These are local translation measurements. Timings varied with machine load. Measure again on the release candidate, including full application builds separately.
+At `edb1c6f`, four x86-64 Linux comparisons used optimized stage-one drivers (`-Copt-level=2`). Each comparison pinned both drivers to the same logical CPU and alternated them for 101 samples per workload. The three inputs had 43,611, 41,204 and 51,280 bytes with identical hashes across runs. Sum each driver's three median times before comparing it with the baseline.
+
+| Reduction from v0.0.4 | Run 1 | Run 2 | Run 3 | Run 4 | Median |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Elapsed | 35.89% | 41.23% | 22.34% | 28.72% | 32.3% |
+| CPU | 23.10% | 41.08% | 25.56% | 38.75% | 32.2% |
+
+The elapsed median exceeded the 25% goal. One run fell below it. Machine load affected timings. On the same inputs, summing `perf stat -e instructions:u,cycles:u -r 5` counts gave 148.2 million user instructions, down from 250.4 million. The compiler workload emitted 347 explicit clones and 144 pins, down from 840 and 171. These figures cover translation. Measure full native builds, including the backend and linker, separately.

@@ -243,6 +243,8 @@ The default interval is 300 ms. Set `--interval` in milliseconds or use `--once`
 
 Start `rustv lsp --stdio` from an editor that supports the Language Server Protocol. Associate `.rv` files with the `rustv` language. The compiler reads local file URIs and UTF-16 positions. Open a project containing `main.rv`, `lib.rv` or `RustV.toml` to navigate between files. Standalone files work too.
 
+Keep the SDK together when configuring the editor. The `rustv-import` executable next to the compiler reads `RustV.toml`. Rename uses the compiler backend to check the edited project. If project symbols are missing or a rename fails, run `rustv doctor --quick` with the same executable your editor uses.
+
 Type a dot after a module name, a record or one of its fields to see available members. Type `::` after an enum name, including an explicit type such as `Status::<int>`, to list its variants. Choosing `trim` after `text.` can add the missing `use std text;` for you. At the start of an argument, completion suggests unused parameter names from the function or method and inserts the colon.
 
 Hover over a call to see its signature. The compiler includes parameter names, return types and record fields for standard modules, Lantern and SDK packages. Completions and signature help work without a manual. A matching offline manual adds descriptions and playground support information for calls with the same signature. Set `RUSTV_DOCS` to the directory containing its `index.html` to select a manual.
