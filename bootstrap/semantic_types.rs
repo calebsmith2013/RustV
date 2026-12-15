@@ -79,6 +79,8 @@ impl Shape {
                     "list" => "list",
                     "set" => "set",
                     "map" => "map",
+                    "map_key_view" => "map_key_view",
+                    "map_value_view" => "map_value_view",
                     "option" => "option",
                     "result" => "result",
                     _ => "",

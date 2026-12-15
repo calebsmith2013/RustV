@@ -646,6 +646,22 @@ fn main() {}"""
                        for error in errors), errors
         edit(46, sample.replace('"first"', "1").replace("{ false }", "{ 0 }"))
         assert diagnostics(46) == []
+        sample = """fn main() {
+    let items = [some(("tea", 1))];
+    for let some((label, count)) in items {
+        let wrong: int = label;
+        let other: bool = count;
+    }
+}"""
+        edit(47, sample)
+        errors = diagnostics(47)
+        assert len(errors) == 2, errors
+        for fragment, message in [("label;", "expected `int`, found `text`"),
+                                  ("count;", "expected `bool`, found `int`")]:
+            assert any(error["range"]["start"] == position(sample, fragment)
+                       and message in error["message"] for error in errors), errors
+        edit(48, sample.replace("wrong: int", "wrong: text").replace("other: bool", "other: int"))
+        assert diagnostics(48) == []
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

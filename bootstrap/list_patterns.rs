@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct List {
-    before: Vec<Case>,
+    pub(super) before: Vec<Case>,
     // None is an exact match. "_" ignores any number of middle elements.
-    rest: Option<String>,
-    after: Vec<Case>,
+    pub(super) rest: Option<String>,
+    pub(super) after: Vec<Case>,
 }
 
 impl Parser {

@@ -1239,14 +1239,9 @@ impl Parser {
         let mut setup = String::new();
         if self.take()? == "|" {
             while !self.at("|") {
-                let start = self.words.pos;
-                params.push(self.callback_pattern(&mut inner, params.len(), &mut setup)?);
                 let ty = self.declarations.typing.graph.fresh();
+                params.push(self.callback_pattern(&mut inner, params.len(), &mut setup, ty)?);
                 parts.push(ty);
-                // A destructured name describes only part of the argument.
-                if let [name] = &self.words.all[start..self.words.pos] {
-                    if name != "_" { inner.types.insert(name.clone(), ty); }
-                }
                 if !self.at(",") { break; }
                 self.discard()?;
             }
@@ -2396,7 +2391,8 @@ impl Parser {
         }
     }
 
-    fn for_loop(&mut self, scope: &Scope, code: &mut String, collect: Option<Collection>) -> Result<()> {
+    fn for_loop(&mut self, scope: &Scope, code: &mut String,
+                collect: Option<(Collection, super::inference::Id)>) -> Result<()> {
         self.expect("for")?;
         let filter = self.at("let");
         if filter {
@@ -2414,9 +2410,17 @@ impl Parser {
             None
         };
         self.expect("in")?;
+        let start = self.words.pos;
         let collection = self.expression_in(scope, 0, true)?;
-        let lazy = !self.at_range() && self.standard.contains("iter");
-        if self.at_range() {
+        let source = self.expression_type(scope, start);
+        let range = self.at_range();
+        let (item, value) = if range { (source, 0) } else {
+            self.declarations.typing.graph.iteration(start, source, second.is_some())
+        };
+        let first = first.bind(self, &mut inner, item);
+        let second = second.map(|pattern| pattern.bind(self, &mut inner, value));
+        let lazy = !range && self.standard.contains("iter");
+        if range {
             if second.is_some() {
                 return Err("integer range loop takes one binding".into());
             }
@@ -2466,9 +2470,9 @@ impl Parser {
             if let Some(scope) = success { inner = scope; }
             code.push_str(&format!("if {guard} "));
         }
-        if let Some(kind) = collect {
+        if let Some((kind, element)) = collect {
             code.push_str("{ let __item = ");
-            self.block(inner, code)?;
+            self.block_with_prefix(inner, code, "", element)?;
             code.push_str("; ");
             code.push_str(kind.insert());
             code.push_str(" }\n");

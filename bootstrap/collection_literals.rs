@@ -33,7 +33,7 @@ impl Parser {
         let list = self.declarations.typing.graph.term("list", vec![element]);
         if self.at("for") {
             let mut code = String::from("{ let mut __items = RvList::new(Vec::new());\n");
-            self.for_loop(scope, &mut code, Some(Collection::List))?;
+            self.for_loop(scope, &mut code, Some((Collection::List, element)))?;
             if !self.at("]") {
                 return Err(
                     "expected ] after a list comprehension. Use .. to combine lists".into(),
@@ -168,7 +168,12 @@ impl Parser {
         if self.at("for") {
             code.push_str(empty);
             code.push_str(";\n");
-            self.for_loop(scope, &mut code, Some(kind))?;
+            let element = if kind == Collection::Map {
+                self.declarations.typing.graph.map_pair(key, value)
+            } else {
+                key
+            };
+            self.for_loop(scope, &mut code, Some((kind, element)))?;
             if !self.at("]") {
                 return Err(format!("expected ] after a {name} comprehension"));
             }

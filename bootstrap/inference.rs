@@ -17,6 +17,8 @@ pub(super) struct Term {
 pub(super) enum Projection {
     Direct,
     Item(Id),
+    IterIndex(Id),
+    IterValue(Id, Id),
     Tuple(usize),
     Payload,
     Input(usize),
@@ -28,6 +30,17 @@ impl Projection {
         match (self, source.name.as_str(), source.args.as_slice()) {
             (Self::Item(byte), "bytes", _) => byte,
             (Self::Item(_), "list", &[first]) => first,
+            (Self::IterIndex(_), "map", &[key, _]) => key,
+            (
+                Self::IterIndex(index),
+                "list" | "bytes" | "text" | "set" | "iter.Iter" | "map_key_view" | "map_value_view",
+                _,
+            ) => index,
+            (Self::IterValue(byte, _), "bytes", _) => byte,
+            (Self::IterValue(_, ch), "text", _) => ch,
+            (Self::IterValue(..), "list" | "set" | "iter.Iter", &[item]) => item,
+            (Self::IterValue(..), "map_key_view", &[key, _]) => key,
+            (Self::IterValue(..), "map" | "map_value_view", &[_, value]) => value,
             (Self::Tuple(index), "tuple", args) => args.get(index).copied().unwrap_or(UNKNOWN),
             (Self::Payload, "option" | "result", &[first, ..]) => first,
             (Self::Input(index), "fn", [inputs @ .., _]) => {
@@ -181,6 +194,7 @@ pub(super) struct Graph {
     atoms: HashMap<String, Id>,
     pub(super) expanded: HashMap<(String, Vec<Id>), Id>,
     records: HashSet<Id>,
+    map_pairs: HashSet<Id>,
     initializers: HashMap<Id, (usize, usize)>,
     deferred_fields: Vec<(usize, Id, String)>,
     // Edges preserve source order, independently of reordered named arguments.
@@ -383,6 +397,34 @@ impl Graph {
         });
         self.positions.push(pos);
         target
+    }
+
+    // Keep the map-specific hint only for a malformed pair. An error
+    // inside the key or value still reports its own component type.
+    pub fn map_pair(&mut self, key: Id, value: Id) -> Id {
+        let id = self.term("tuple", vec![key, value]);
+        self.map_pairs.insert(id);
+        id
+    }
+
+    // A map yields keys and values. Other paired forms yield a numeric
+    // index and the same element as a single binding. Defer either lookup
+    // for a generic source, just like indexing the result of a call.
+    pub fn iteration(&mut self, pos: usize, source: Id, paired: bool) -> (Id, Id) {
+        if source == UNKNOWN {
+            return (UNKNOWN, UNKNOWN);
+        }
+        let integer = self.atom("int");
+        let text = self.atom("text");
+        let item = self.project(pos, source, Projection::IterValue(integer, text));
+        if paired {
+            (
+                self.project(pos, source, Projection::IterIndex(integer)),
+                item,
+            )
+        } else {
+            (item, UNKNOWN)
+        }
     }
 
     pub fn subscript(&mut self, pos: usize, id: Id, slice: bool) -> Id {
@@ -662,7 +704,11 @@ impl Graph {
                             .is_some_and(|&payload| {
                                 self.show(&links, payload, &mut 192).as_ref() == Some(&expected)
                             }),
-                    title: format!("expected `{expected}`, found `{found}`"),
+                    title: if self.map_pairs.contains(&left) {
+                        format!("a map comprehension needs a (key, value) pair, found `{found}`")
+                    } else {
+                        format!("expected `{expected}`, found `{found}`")
+                    },
                 })
             })
             .collect();

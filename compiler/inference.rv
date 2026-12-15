@@ -2,10 +2,16 @@
 // A term is an index into the shared type table. Zero is opaque to RustV.
 // A variable represents a type parameter at a single call. Keep distinct
 // names in a per-file table and use a small key when comparing terms.
-copy enum TypeKind { Variable, Bytes, List, Tuple, Option, Result, Function, Named(int) }
+copy enum TypeKind {
+    Variable, Bytes, Text, List, Set, Map, Keys, Values, Iterator,
+    Tuple, Option, Result, Function, Named(int)
+}
 struct TypeTerm(TypeKind kind, list<int> args);
 struct TypePair(int expected, int actual);
-enum Projection { Direct, Item(int), Tuple(int), Payload, Input(int), Output }
+enum Projection {
+    Direct, Item(int), IterIndex(int), IterValue(int, int),
+    Tuple(int), Payload, Input(int), Output
+}
 struct TypeEdge(int expected, int actual, Projection access);
 struct TypeConflict(int edge, int expected, int actual);
 struct InferredTypes(list<int> links, list<TypeConflict> conflicts);
@@ -42,6 +48,28 @@ fn projected_type(TypeTerm source, Projection access) -> int {
         Projection::Item(byte_type) {
             if source.kind == TypeKind::Bytes { return byte_type; }
             if source.kind == TypeKind::List && list_len(source.args) == 1 { return source.args[0]; }
+        }
+        Projection::IterIndex(index) {
+            if source.kind == TypeKind::Map && list_len(source.args) == 2 { return source.args[0]; }
+            match source.kind {
+                TypeKind::List | TypeKind::Bytes | TypeKind::Text | TypeKind::Set |
+                TypeKind::Keys | TypeKind::Values | TypeKind::Iterator { return index; }
+                _ {}
+            }
+        }
+        Projection::IterValue(byte_type, character) {
+            match source.kind {
+                TypeKind::Bytes { return byte_type; }
+                TypeKind::Text { return character; }
+                TypeKind::List | TypeKind::Set | TypeKind::Iterator {
+                    if list_len(source.args) == 1 { return source.args[0]; }
+                }
+                TypeKind::Keys { if list_len(source.args) == 2 { return source.args[0]; } }
+                TypeKind::Map | TypeKind::Values {
+                    if list_len(source.args) == 2 { return source.args[1]; }
+                }
+                _ {}
+            }
         }
         Projection::Tuple(index) {
             if source.kind == TypeKind::Tuple && index < list_len(source.args) { return source.args[index]; }

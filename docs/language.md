@@ -2243,6 +2243,14 @@ the error points to `"four"`. Without an annotation, the first known result
 sets the type for the others. An explicit `return` inside a branch still
 uses the return type of the surrounding function or callback.
 
+Destructuring a value preserves the type of each binding. If `rows` is
+a `list<(text, int)>`, then `for index, (name, count) in rows` gives
+`index` and `count` type `int` and `name` type `text`. In a loop over
+a `map<text, int>`, the first binding is a `text` key. The same checks
+apply inside comprehension guards and bodies. A map comprehension needs
+a pair whose first value matches the key type and whose second matches
+the value type.
+
 RustV also checks operator operands and assignments to local variables.
 In `let mut count = 1 + 2 * 3;` the type of `count` is `int`. Assigning
 `false` to it points to the boolean with `E0308`. An operation such as

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Shared pattern syntax and coverage for match, conditional bindings and let-else.
 use super::{integer_value, Binding, Declarations, Fields, Parser, Result, Scope};
-use super::super::constants::Value;
+use super::super::{constants::Value, inference::Id};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "list_patterns.rs"]
 mod lists;
+#[path = "pattern_types.rs"]
+mod typing;
 #[path = "pattern_matrix.rs"]
 pub(super) mod matrix;
 
@@ -440,6 +442,21 @@ fn with_names(scope: &Scope, names: &BTreeSet<String>) -> Scope {
     inner
 }
 
+// The collection is parsed after the pattern. Keep the pattern until
+// we know the element type, before checking any guard or body.
+pub(super) struct LoopBinding {
+    position: usize,
+    case: Case,
+    code: String,
+}
+
+impl LoopBinding {
+    pub(super) fn bind(self, parser: &mut Parser, scope: &mut Scope, input: Id) -> String {
+        self.case.bind_types(parser, scope, self.position, input);
+        self.code
+    }
+}
+
 struct Arm {
     choices: Vec<Case>,
     names: BTreeSet<String>,
@@ -720,19 +737,27 @@ impl Parser {
 
     // Scope the annotation to the original subject, before extracting
     // fields or comparing literals. The initializer runs exactly once.
-    fn pattern_subject(&mut self, scope: &Scope, minimum: u8) -> Result<String> {
+    fn pattern_subject(&mut self, scope: &Scope, minimum: u8) -> Result<(String, Id)> {
         let annotation = if self.at(":") {
             self.discard()?;
-            Some(self.read_type(true)?)
+            let start = self.words.pos;
+            let ty = self.read_type(true)?;
+            let id = self.declarations.annotation(&self.words.all[start..self.words.pos]);
+            Some((ty, id))
         } else {
             None
         };
         self.expect("=")?;
+        let start = self.words.pos;
         let value = self.expression(scope, minimum)?;
-        Ok(match annotation {
-            Some(ty) => format!("({{ let pattern_input: {ty} = {value}; pattern_input }})"),
-            None => value,
-        })
+        let actual = self.expression_type(scope, start);
+        if let Some((ty, expected)) = annotation {
+            self.declarations.typing.graph.expect(start, expected, actual);
+            let code = format!("({{ let pattern_input: {ty} = {value}; pattern_input }})");
+            Ok((code, expected))
+        } else {
+            Ok((value, actual))
+        }
     }
 
     // A closure must consume every argument. Plain bindings and product
@@ -743,7 +768,9 @@ impl Parser {
         scope: &mut Scope,
         index: usize,
         setup: &mut String,
+        input: Id,
     ) -> Result<String> {
+        let pos = self.words.pos;
         let mut names = BTreeSet::new();
         let case = self.pattern(&mut names, 1)?;
         if !case.irrefutable() {
@@ -758,6 +785,7 @@ impl Parser {
             case.lower().0
         };
         bind_locals(scope, names)?;
+        case.bind_types(self, scope, pos, input);
         Ok(pattern)
     }
 
@@ -767,7 +795,8 @@ impl Parser {
         filter: bool,
         slot: &str,
         prefix: &mut String,
-    ) -> Result<String> {
+    ) -> Result<LoopBinding> {
+        let position = self.words.pos;
         let mut names = BTreeSet::new();
         // Bare names bind just as they do inside a payload.
         let case = self.pattern(&mut names, 1)?;
@@ -783,7 +812,7 @@ impl Parser {
             return Err("a for pattern must always match. Use for let to skip unmatched items".into());
         };
         bind_locals(scope, names)?;
-        Ok(binding)
+        Ok(LoopBinding { position, case, code: binding })
     }
 
     pub(super) fn condition(&mut self, scope: &Scope) -> Result<(String, Option<Scope>)> {
@@ -806,7 +835,7 @@ impl Parser {
                 } else {
                     and + 1
                 };
-                let value = self.pattern_subject(current, minimum)?;
+                let (value, input) = self.pattern_subject(current, minimum)?;
                 tests.push(format!("let {}", Self::binding_test(&choices, &names, value)));
                 let inner = success.get_or_insert_with(|| scope.clone());
                 for name in names {
@@ -816,6 +845,7 @@ impl Parser {
                     inner.types.remove(&name);
                     inner.bindings.insert(name, Binding::Immutable);
                 }
+                for case in &choices { case.bind_types(self, inner, first, input); }
             } else {
                 let mut guard = self.expression(current, and)?;
                 if tests.is_empty() && self.at("||") {
@@ -859,9 +889,10 @@ impl Parser {
         code: &mut String,
     ) -> Result<()> {
         let mut names = BTreeSet::new();
+        let pos = self.words.pos - 1;
         let case = self.pattern_from(local, &mut names, 0)?;
         let choices = self.binding_alternatives(case, &names)?;
-        let value = self.pattern_subject(scope, 0)?;
+        let (value, input) = self.pattern_subject(scope, 0)?;
         let needs_else = choices.len() > 1 || !choices[0].irrefutable() || self.at("else");
         if writable && needs_else { return Err("let-else bindings are immutable".into()); }
         code.push_str("let ");
@@ -876,6 +907,7 @@ impl Parser {
         }
         self.expect(";")?;
         code.push_str(";\n");
+        for case in &choices { case.bind_types(self, scope, pos, input); }
         if writable {
             for name in names {
                 if scope.bindings.insert(name.clone(), Binding::Mutable).is_some() {
@@ -892,11 +924,13 @@ impl Parser {
     pub(super) fn match_body(&mut self, scope: &Scope) -> Result<String> {
         let pos = self.words.pos - 1;
         let mut value = self.expression(scope, 0)?;
+        let input = self.expression_type(scope, pos + 1);
         self.expect("{")?;
         let output = self.declarations.typing.graph.branch(pos);
         let mut arms: Vec<Arm> = Vec::new();
         let mut coverage = Coverage::default();
         while !self.at("}") {
+            let first = self.words.pos;
             let mut choices = Vec::new();
             let mut names = None;
             loop {
@@ -924,7 +958,8 @@ impl Parser {
                 coverage.observe(case, guarded)?;
             }
             let names = names.unwrap_or_default();
-            let inner = with_names(scope, &names);
+            let mut inner = with_names(scope, &names);
+            for case in &choices { case.bind_types(self, &mut inner, first, input); }
             let guard = if guarded {
                 self.discard()?;
                 let start = self.words.pos;

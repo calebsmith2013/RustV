@@ -26,6 +26,8 @@ with tempfile.TemporaryDirectory() as directory:
         ("map[..]", "expected a map expression after .."),
         ("set[for n in [1] { n }, 2]", "expected ] after a set comprehension"),
         ("map[for i in 0..3 { i }]", "a map comprehension needs a (key, value) pair"),
+        ("map[for i in 0..3 { (i,i,i) }]", "a map comprehension needs a (key, value) pair"),
+        ('map<text, int>[for i in 0..3 { ("x", false) }]', "expected `int`, found `bool`"),
         ("map[1.0 => 2]", "expected a totally ordered type"),
         ("set[1, false]", "expected `int`, found `bool`"),
         ("list<int>[false]", "expected `int`, found `bool`"),
@@ -40,4 +42,4 @@ with tempfile.TemporaryDirectory() as directory:
             assert result.returncode and error in result.stderr, (expr, stage, result.stderr)
             diagnostics.append(result.stderr)
         assert len(set(diagnostics)) == 1, diagnostics
-print("Collection literals, comprehensions, spread order, formatting and 12 diagnostics passed")
+print("Collection literals, comprehensions, spread order, formatting and 14 diagnostics passed")

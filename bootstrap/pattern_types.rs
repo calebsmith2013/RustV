@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! A pattern describes the same type as its input. Give each component a
+//! slot so the constraints also work when a callback's input is known later.
+use super::{Case, Id, Parser, Scope};
+
+impl Case {
+    pub(super) fn bind_types(&self, parser: &mut Parser, scope: &mut Scope, pos: usize, input: Id) {
+        let types = &mut parser.declarations.typing;
+        let graph = &mut types.graph;
+        match self {
+            Self::Any | Self::Bool(_) | Self::Integer { .. } | Self::Text(_) | Self::Unit(_) => {}
+            Self::Binding(name) | Self::Capture(name, _) => {
+                // Alternatives share one binding. A shadowed name has already
+                // been removed from the success scope by its caller.
+                let binding = *scope.types.entry(name.clone()).or_insert(input);
+                graph.expect(pos, binding, input);
+                if let Self::Capture(_, nested) = self {
+                    nested.bind_types(parser, scope, pos, input);
+                }
+            }
+            Self::Tuple(items) if items.is_empty() => {
+                let unit = graph.atom("unit");
+                graph.expect(pos, input, unit);
+            }
+            Self::Tuple(items) => {
+                let fields: Vec<_> = items.iter().map(|_| graph.fresh()).collect();
+                let tuple = graph.term("tuple", fields.clone());
+                graph.expect(pos, input, tuple);
+                for (item, field) in items.iter().zip(fields) {
+                    item.bind_types(parser, scope, pos, field);
+                }
+            }
+            Self::List(pattern) => {
+                let element = graph.fresh();
+                let list = graph.term("list", vec![element]);
+                graph.expect(pos, input, list);
+                if let Some(name) = pattern.rest.as_ref().filter(|name| *name != "_") {
+                    let binding = *scope.types.entry(name.clone()).or_insert(list);
+                    graph.expect(pos, binding, list);
+                }
+                for item in pattern.before.iter().chain(&pattern.after) {
+                    item.bind_types(parser, scope, pos, element);
+                }
+            }
+            Self::Positional(tag, items) => {
+                let (output, fields) = match tag.as_str() {
+                    "Option::Some" => {
+                        let item = graph.fresh();
+                        (graph.term("option", vec![item]), vec![item])
+                    }
+                    "Result::Ok" | "Result::Err" => {
+                        let value = graph.fresh();
+                        let error = graph.fresh();
+                        let field = if tag == "Result::Ok" { value } else { error };
+                        (graph.term("result", vec![value, error]), vec![field])
+                    }
+                    _ => {
+                        let signature = types.interface(tag, Some(pos));
+                        (signature.output, signature.inputs)
+                    }
+                };
+                types.graph.expect(pos, input, output);
+                for (item, field) in items.iter().zip(fields) {
+                    item.bind_types(parser, scope, pos, field);
+                }
+            }
+            Self::Named(tag, items, _) => {
+                let signature = types.interface(tag, Some(pos));
+                types.graph.expect(pos, input, signature.output);
+                let Some(labels) = types.constructor_fields(tag) else {
+                    return;
+                };
+                // Match by source label, irrespective of pattern field order.
+                let fields: Vec<_> = labels
+                    .iter()
+                    .zip(signature.inputs)
+                    .filter_map(|(label, field)| {
+                        Some((items.get(label.strip_prefix("p_")?)?, field))
+                    })
+                    .collect();
+                for (item, field) in fields {
+                    item.bind_types(parser, scope, pos, field);
+                }
+            }
+        }
+    }
+}

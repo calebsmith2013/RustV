@@ -67,6 +67,70 @@ fn main() {
 }''', [('"left"', "int", "text"), ("21", "text", "int"), ("32", "text", "int"),
        ('[false]', "int", "bool"), ("37", "bool", "int"),
        ('(if true', "int", "text"), ("19", "bool", "int"), ('"oops"', "int", "text")])
+    check(work, '''use std seq;
+struct Row<T>(T data, int count);
+enum Response<T> { Yes(T), No { text reason, T fallback } }
+fn keep<T>(T value) -> T { value }
+fn inspect(Response<int> answer, result<int, bool> res, option<(bool, text)> current) {
+    let (left, right) = (42, "ok");
+    let left_bad: bool = left;
+    let right_bad: int = right;
+    let Row::{count, data: (key, label)} = keep(Row((1, "x"), 8));
+    let a: bool = key;
+    let b: int = label;
+    let c: text = count;
+    let [head, ..tail] = [false, true] else { return; };
+    let d: text = head;
+    let e: int = tail[0];
+    let err(failure) = res else { return; };
+    let f: int = failure;
+    let later = 5;
+    if let some((ready, later)) = current && ready {
+        let g: bool = later;
+    }
+    let h: int = later;
+    match answer {
+        Response::Yes(value) | Response::No::{fallback: value, ..} { let i: text = value; }
+    }
+    let out = seq.map([(true, 42)], |(bit, size)| { let j: int = bit; let k: text = size; size });
+}
+fn main() {}''',
+        [("left;", "bool", "int"), ("right;", "int", "text"), ("key;", "bool", "int"),
+         ("label;", "int", "text"), ("count;", "text", "int"), ("head;", "text", "bool"),
+         ("tail[0]", "int", "bool"), ("failure;", "int", "bool"), ("later;", "bool", "text"),
+         ("value;", "text", "int"), ("bit;", "int", "bool"), ("size;", "text", "int")])
+    check(work, '''use std iter;
+fn keep<T>(T x) -> T { x }
+fn inspect() {
+    let rows = [(true, "pear")];
+    for i, (ready, label) in keep(rows) {
+        let bad_index: text = i;
+        let bad_ready: int = ready;
+        let bad_label: bool = label;
+    }
+    let counts = map["apple" => 1];
+    for k, v in keep(counts) { let a: int = k; let b: bool = v; }
+    for key in map_iter_keys(counts) { let c: int = key; }
+    for value in map_iter_values(counts) { let d: bool = value; }
+    for letter in keep("abc") { let e: int = letter; }
+    for byte in keep(b"abc") { let f: bool = byte; }
+    for number in keep(set[4, 7]) { let g: bool = number; }
+    for value2 in keep(iter.range(1, 4)) { let h: text = value2; }
+    for signed in 1i64..=4i64 { let j: int = signed; }
+    for let some(piece) in [some("part")] { let z: bool = piece; }
+    let a1 = list<bool>[for n in 0..4 { n }];
+    let b1 = set<int>[for word in ["oak"] { word }];
+    let c1 = map<text, int>[for k2, v2 in counts { (k2, "wrong") }];
+    let derived = [for x in [42] { x }];
+    let u: text = derived[0];
+}
+fn main() {}''',
+        [("i;", "text", "int"), ("ready;", "int", "bool"), ("label;", "bool", "text"),
+         ("k;", "int", "text"), ("v;", "bool", "int"), ("key;", "int", "text"),
+         ("value;", "bool", "int"), ("letter;", "int", "text"), ("byte;", "bool", "int"),
+         ("number;", "bool", "int"), ("value2;", "text", "int"), ("signed;", "int", "i64"),
+         ("piece;", "bool", "text"), ("n }", "bool", "int"), ("word }", "int", "text"),
+         ('(k2, "wrong")', "int", "text"), ("derived[0]", "text", "int")])
     check(work, '''fn first<T>(T a, T b) -> T { a }
 fn reduce<T>(list<T> items, T fallback) -> T { fallback }
 fn main() {
