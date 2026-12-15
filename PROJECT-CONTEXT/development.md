@@ -19,6 +19,10 @@ Run `python3 tools/bench_frontend.py --links 4000 --repetitions 6 --reference PR
 
 For a broader comparison, compile both drivers with `-Copt-level=2` and use `--compiler-sources` with the compiler directory from `511e65c`. On this x86-64 Linux host, `perf stat -r 4 -e instructions:u` for each `emit-module` counted 54.4, 67.7, 51.6 and 155.4 million instructions for the compiler, generic headers, comparisons and 4,000 links. The earlier snapshot used 52.8, 61.6, 50.5 and 153.3 million respectively. Sharing type names and avoiding unnecessary expansion work saved up to 5% over the first solver revision. Generic headers still cost more than the earlier snapshot.
 
+### Compiler startup on 2026-12-15
+
+On the same Linux host, `python3 tools/bench_frontend.py --startup --repetitions 50 --reference PREVIOUS CURRENT` compared optimized stage-one compilers at `885426d` and after lazy library lookup. The sum of median elapsed times for five short programs fell from 59.36 to 41.68 ms. The corresponding CPU total fell from 40.57 to 25.18 ms. Both figures include starting five processes. The change saved about a million instructions on the compiler and generic header translation benchmarks. Comparison and linked-variable instruction counts were essentially unchanged. The final version builds the search tree on demand because indexing the whole catalog at compile time increased the cost of building each driver.
+
 ### Native performance on 2026-12-15
 
 On a shared x86-64 Linux host, [the native benchmark](verification.md#native-runtime-measurements) ran 12 rounds of five million iterations per workload. The reference driver was built at `b081fbe`. Both RustV applications used `-O`, Rust used rustc 1.99.0-nightly at optimization level 3 with overflow checks, and C used GCC 14.2 at `-O3`. All checksums agreed. Median process CPU time in milliseconds includes startup and input construction.

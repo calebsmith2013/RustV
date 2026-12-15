@@ -165,6 +165,10 @@ Format field requirements come from the same classification used to emit each co
 
 Run `python3 tests/inference.py` to compare module, synchronous and CLI diagnostics with an empty executable search path. `python3 tests/diagnostics.py` and `python3 tests/lsp.py` cover the excerpt formatter, cross-file argument locations, multiple errors and UTF-16 columns.
 
+### Library lookup
+
+`bootstrap/catalog_index.rs` splits each sorted tab-separated table at line boundaries near its byte midpoint. The first two columns form the search key. Each lookup initializes only the rows on that path, parsing a signature, label list or field list when a key matches. An ordered scan for the editor bypasses the lookup cache. Keep the source sorted and keys unique. Run `rustc --edition=2021 --test tests/catalog_index.rs -o build/test-catalog-index && build/test-catalog-index` to check every key, UTF-8 boundaries, CRLF and concurrent reads.
+
 ## Inferred local types
 
 `rustv types` and editor hints request a map of source offsets to resolved types through `Libraries::local_types`. Mark only binding tokens during pattern parsing. Once the subject is known, assign the scope's IDs to those exact tokens. `Graph::finish` formats resolved types after the final solve. Collect nothing on ordinary checks and builds. Never publish the results of failed checks or unresolved host types. Test the three drivers with `python3 tests/type_report.py` and verify edits through [the language server](editor.md#native-language-server).

@@ -30,6 +30,21 @@ def linked_variables(count):
             + "v0 = some(5);\n}\n")
 
 
+def startup_inputs(work):
+    # Each workload uses a fresh process. Keep these checks separate from
+    # the larger translation benchmarks so startup remains visible.
+    for label, program in [
+        ("prelude", 'fn main() { print("hello"); }'),
+        ("library", 'use std text; fn main() { print(text.trim("  hello ")); }'),
+        ("generic callback", 'use std seq; fn main() { print(int_text(list_len(seq.map([1, 2], |x| x + 3)))); }'),
+        ("named argument", 'use std text; fn main() { print(text.trim(value: "  hello ")); }'),
+        ("record field", 'use std stats; fn main() -> result<unit> { print(int_text(stats.summarize([2f64])?.count)); ok(()) }'),
+    ]:
+        path = work / (label.replace(" ", "-") + ".rv")
+        path.write_text(program + "\n", encoding="utf-8")
+        yield label, [path]
+
+
 def workloads(work, compiler_sources=ROOT / "compiler", links=0):
     files = sorted(compiler_sources.glob("*.rv"))
     if not files:
@@ -83,7 +98,7 @@ def translate(command, waiter, timeout=120):
             raise subprocess.CalledProcessError(code, command)
 
 
-def measure(name, sources, drivers, repetitions, work, waiter, reference=None):
+def measure(name, sources, drivers, repetitions, work, waiter, reference=None, *, startup=False):
     # Alternate the order and warm each output independently. A past release
     # may generate different Rust, but must agree with itself on every run.
     entries = [(d.name, d) for d in drivers]
@@ -96,15 +111,18 @@ def measure(name, sources, drivers, repetitions, work, waiter, reference=None):
         for offset in range(len(entries)):
             label, driver = entries[(iteration + offset) % len(entries)]
             output = work / (label + ".rs")
+            command = ([driver, "check", "--fast", *sources] if startup else
+                       [driver, "emit-module", *sources, "-o", output])
             before = child_cpu()
             started = time.monotonic_ns()
-            translate([driver, "emit-module", *sources, "-o", output], waiter)
+            translate(command, waiter)
             elapsed = time.monotonic_ns() - started
             used = child_cpu() - before
-            generated = output.read_bytes()
-            group = "reference" if label == "reference" else "current"
-            if expected.setdefault(group, generated) != generated:
-                raise SystemExit(f"Inconsistent {group} output for {name} from {driver}")
+            if not startup:
+                generated = output.read_bytes()
+                group = "reference" if label == "reference" else "current"
+                if expected.setdefault(group, generated) != generated:
+                    raise SystemExit(f"Inconsistent {group} output for {name} from {driver}")
             if iteration:
                 wall[label].append(elapsed / 1_000_000)
                 cpu[label].append(used * 1000)
@@ -113,13 +131,16 @@ def measure(name, sources, drivers, repetitions, work, waiter, reference=None):
     for path in sources:
         digest.update(path.name.encode("utf-8") + b"\0" + hashlib.sha256(path.read_bytes()).digest())
     row = dict(workload=name, input_bytes=sum(path.stat().st_size for path in sources),
-               input_sha256=digest.hexdigest(), **generated_metrics(expected["current"]), median_ms=times)
+               input_sha256=digest.hexdigest(), median_ms=times)
     if resource is not None:
         row["cpu_ms"] = {label: round(statistics.median(values), 3) for label, values in cpu.items()}
-    if reference:
-        row["reference"] = generated_metrics(expected["reference"])
-    print(f"{name:18} {row['clones']:6} clones  {row['pins']:5} pins  " +
-          "  ".join(f"{key} {ms:8.3f} ms" for key, ms in times.items()), flush=True)
+    summary = f"{name:18} "
+    if not startup:
+        row.update(generated_metrics(expected["current"]))
+        if reference:
+            row["reference"] = generated_metrics(expected["reference"])
+        summary += f"{row['clones']:6} clones  {row['pins']:5} pins  "
+    print(summary + "  ".join(f"{key} {ms:8.3f} ms" for key, ms in times.items()), flush=True)
     return row
 
 
@@ -144,7 +165,10 @@ def main():
     cli.add_argument("--reference", type=Path, help="compare with an earlier compiler executable")
     cli.add_argument("--compiler-sources", type=Path, default=ROOT / "compiler",
                      help="directory of compiler inputs understood by both versions")
-    cli.add_argument("--links", type=int, default=0,
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--startup", action="store_true",
+                      help="measure fresh check --fast processes on five tiny complete programs")
+    mode.add_argument("--links", type=int, default=0,
                      help="also check this many linked variables before resolving their element type")
     cli.add_argument("--repetitions", type=int, default=5)
     cli.add_argument("--output", type=Path, default=BUILD / "bench-frontend.json")
@@ -161,9 +185,11 @@ def main():
     BUILD.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp, ThreadPoolExecutor(max_workers=1) as waiter:
         work = Path(tmp)
-        results = [measure(name, sources, drivers, args.repetitions, work, waiter, reference)
-                   for name, sources in workloads(work, args.compiler_sources, args.links)]
+        inputs = startup_inputs(work) if args.startup else workloads(work, args.compiler_sources, args.links)
+        results = [measure(name, sources, drivers, args.repetitions, work, waiter, reference,
+                           startup=args.startup) for name, sources in inputs]
     report = dict(version=(ROOT / "VERSION").read_text().strip(), repetitions=args.repetitions,
+                  command="check --fast" if args.startup else "emit-module",
                   runs=results, totals=totals(results))
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(args.output)

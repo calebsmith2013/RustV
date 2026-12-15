@@ -545,6 +545,8 @@ python3 tools/bench_frontend.py --repetitions 15 \
   --compiler-sources previous/compiler build/rustv1
 ```
 
+To isolate startup, run `python3 tools/bench_frontend.py --startup --repetitions 50 build/rustv1`. Each measurement starts a new `check --fast` process on a small program. The five inputs exercise a prelude call, a library call, a generic callback, a named argument and a record field. Both drivers in a comparison need to support `check --fast`. The report includes timings and input hashes. This mode generates no Rust code.
+
 Pass `--links 4000` to add a type inference workload. It links 4,000 option
 variables before assigning a concrete value. Checking that value must
 resolve the whole group. The other workloads cover the compiler sources,

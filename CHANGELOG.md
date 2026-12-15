@@ -48,6 +48,8 @@
 
 ### Changed
 
+- Compiler startup does less work for short programs. The first library call looks up only the signatures, argument labels and record fields it needs. Compare five small programs in fresh compiler processes with [the startup benchmark](docs/toolchain.md#compile-speed).
+
 - Type inference balances links between unresolved variables. `tools/bench_frontend.py --links 4000` measures how quickly a late annotation or assignment resolves a group of related types.
 
 - Simple updates such as `rows = append(rows, item);` can reuse storage across helper calls, callbacks and methods. Returning a final local can also avoid a copy. Saved snapshots still see their original values. `make bench-updates` measures these patterns.

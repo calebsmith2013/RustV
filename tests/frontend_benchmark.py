@@ -4,10 +4,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from bench_frontend import translate
+from bench_frontend import measure, startup_inputs, translate
 
 wait = subprocess.Popen.wait
 waits = []
@@ -38,4 +39,19 @@ with ThreadPoolExecutor(max_workers=1) as worker, patch.object(subprocess.Popen,
         raise AssertionError("compiler timeout was ignored")
     run("pass")
 
-print("Frontend timing uses blocking waits and handles failed or timed-out compilers")
+with TemporaryDirectory() as tmp, patch("bench_frontend.translate") as checked:
+    work = Path(tmp)
+    inputs = list(startup_inputs(work))
+    assert len(inputs) == 5 and len({sources[0].name for _, sources in inputs}) == 5
+    earlier = work / "old"
+    current = work / "new"
+    for name, sources in inputs:
+        row = measure(name, sources, [current], 2, work, None, earlier, startup=True)
+        assert row["input_bytes"] > 0 and "generated_bytes" not in row
+        assert set(row["median_ms"]) == {"new", "reference"}
+        calls = [args.args[0] for args in checked.call_args_list]
+        assert [command[0] for command in calls] == [current, earlier, earlier, current, current, earlier]
+        assert all(command[1:] == ["check", "--fast", *sources] for command in calls)
+        checked.reset_mock()
+
+print("Frontend waits, compiler errors, timeouts and fresh source checks passed")

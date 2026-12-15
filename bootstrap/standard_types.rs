@@ -5,6 +5,14 @@
 use super::{Header, Shape};
 use std::sync::OnceLock;
 
+#[path = "catalog_index.rs"]
+mod catalog_index;
+use catalog_index::Index;
+
+static SIGNATURES: Index<Signature> = Index::new(include_str!("standard.api"));
+static LABELS: Index<Vec<String>> = Index::new(include_str!("lsp/catalog.api"));
+static RECORDS: Index<Record> = Index::new(include_str!("records.api"));
+
 struct Record {
     name: &'static str,
     fields: &'static str,
@@ -17,22 +25,9 @@ fn record(name: &str) -> Option<&'static Record> {
     if !name.contains('.') && !matches!(name, "Space" | "Mount") {
         return None;
     }
-    static RECORDS: OnceLock<Vec<Record>> = OnceLock::new();
-    let table = RECORDS.get_or_init(|| {
-        include_str!("records.api")
-            .lines()
-            .filter_map(|line| {
-                let (name, fields) = line.strip_prefix("record\t")?.split_once('\t')?;
-                Some(Record {
-                    name,
-                    fields,
-                    parsed: OnceLock::new(),
-                })
-            })
-            .collect()
-    });
-    let index = table.binary_search_by_key(&name, |r| r.name).ok()?;
-    Some(&table[index])
+    RECORDS.find("record", name, |(_, name, fields)| Record {
+        name, fields, parsed: OnceLock::new(),
+    })
 }
 
 // A handle can be opaque to field lookup and still have a known type.
@@ -45,9 +40,8 @@ pub(super) fn type_name(module: &str, member: &str) -> Option<&'static str> {
     }
     static TYPES: OnceLock<Vec<&'static str>> = OnceLock::new();
     let names = TYPES.get_or_init(|| {
-        let mut names = catalog()
-            .iter()
-            .flat_map(|entry| entry.types.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.')))
+        let mut names = SIGNATURES.iter()
+            .flat_map(|(_, _, types)| types.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.')))
             .filter(|word| word.contains('.'))
             .collect::<Vec<_>>();
         names.sort_unstable();
@@ -84,27 +78,6 @@ struct Signature {
     callbacks: OnceLock<Vec<(usize, usize)>>,
 }
 
-fn catalog() -> &'static [Signature] {
-    static TABLE: OnceLock<Vec<Signature>> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        include_str!("standard.api")
-            .lines()
-            .filter(|line| !line.starts_with('#'))
-            .map(|line| {
-                let (module, rest) = line.split_once('\t').unwrap();
-                let (name, types) = rest.split_once('\t').unwrap();
-                Signature {
-                    module,
-                    name,
-                    types,
-                    parsed: OnceLock::new(),
-                    callbacks: OnceLock::new(),
-                }
-            })
-            .collect()
-    })
-}
-
 fn columns(types: &str) -> (Option<&str>, &str) {
     match types.strip_prefix('<').and_then(|s| s.split_once(">\t")) {
         Some((names, rest)) => (Some(names), rest),
@@ -114,13 +87,13 @@ fn columns(types: &str) -> (Option<&str>, &str) {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn editor_signatures() -> impl Iterator<Item = (String, &'static str)> {
-    catalog().iter().map(|entry| {
-        let name = if entry.module == "core" {
-            entry.name.to_owned()
+    SIGNATURES.iter().map(|(module, name, types)| {
+        let name = if module == "core" {
+            name.to_owned()
         } else {
-            format!("{}.{}", entry.module, entry.name)
+            format!("{module}.{name}")
         };
-        (name, columns(entry.types).1)
+        (name, columns(types).1)
     })
 }
 
@@ -184,29 +157,13 @@ fn standard_name(target: &str) -> Option<(&str, &str)> {
     Some((module, item))
 }
 
-struct Labels {
-    name: &'static str,
-    args: &'static str,
-    parsed: OnceLock<Vec<String>>,
-}
-
 // The same labels appear in completions, signature help and the reference.
 // Allocate parameter strings only when a call actually uses labels.
 pub(crate) fn standard_labels(name: &str) -> Option<&'static [String]> {
     if !name.contains('.') { return None; }
-    static NAMES: OnceLock<Vec<Labels>> = OnceLock::new();
-    let table = NAMES.get_or_init(|| {
-        include_str!("lsp/catalog.api")
-            .lines()
-            .filter_map(|line| line.strip_prefix("args\t"))
-            .map(|line| {
-                let (name, args) = line.split_once('\t').unwrap_or((line, ""));
-                Labels { name, args, parsed: OnceLock::new() }
-            })
-            .collect()
-    });
-    let row = &table[table.binary_search_by_key(&name, |row| row.name).ok()?];
-    Some(row.parsed.get_or_init(|| row.args.split_whitespace().map(str::to_owned).collect()))
+    LABELS.find("args", name, |(_, _, labels)| {
+        labels.split_whitespace().map(str::to_owned).collect()
+    }).map(Vec::as_slice)
 }
 
 pub(crate) fn operation_labels(target: &str) -> Option<&'static [String]> {
@@ -216,12 +173,10 @@ pub(crate) fn operation_labels(target: &str) -> Option<&'static [String]> {
 }
 
 fn signature(target: &str) -> Option<&'static Signature> {
-    let key = standard_name(target)?;
-    let table = catalog();
-    let i = table
-        .binary_search_by(|item| (item.module, item.name).cmp(&key))
-        .ok()?;
-    Some(&table[i])
+    let (module, name) = standard_name(target)?;
+    SIGNATURES.find(module, name, |(module, name, types)| Signature {
+        module, name, types, parsed: OnceLock::new(), callbacks: OnceLock::new(),
+    })
 }
 
 impl Signature {
@@ -241,10 +196,9 @@ pub(super) fn header(target: &str) -> Option<&'static Header> {
 }
 
 pub(crate) fn operation_names(module: &str) -> impl Iterator<Item = &'static str> + '_ {
-    catalog()
-        .iter()
-        .filter(move |s| s.module == module)
-        .map(|s| s.name)
+    SIGNATURES.iter()
+        .filter(move |&(owner, _, _)| owner == module)
+        .map(|(_, name, _)| name)
 }
 
 // Only a declared parameter list specifies a stable order for explicit
