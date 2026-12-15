@@ -1754,8 +1754,12 @@ mod scanner {
         }
     }
 
-    pub fn binary_expression(values: Vec<String>, ops: Vec<String>) -> (String, Vec<(u64, u64)>) {
-        let expression = rv_binary_expression(RvList::new(values), RvList::new(ops), 0, 1);
+    pub fn binary_expression(values: Vec<String>, ops: Vec<String>, levels: Vec<u64>)
+        -> (String, Vec<(u64, u64)>)
+    {
+        let expression = rv_binary_expression(
+            RvList::new(values), RvList::new(ops), RvList::new(levels), 0, 1,
+        );
         (expression.p_code, Arc::unwrap_or_clone(expression.p_order.0))
     }
 

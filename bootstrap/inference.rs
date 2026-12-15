@@ -168,6 +168,7 @@ impl Requirement {
 #[derive(Default)]
 pub(super) struct Graph {
     terms: Vec<Term>,
+    scalars: [Id; 10],
     atoms: HashMap<String, Id>,
     pub(super) expanded: HashMap<(String, Vec<Id>), Id>,
     records: HashMap<Id, Option<(usize, usize)>>,
@@ -175,7 +176,8 @@ pub(super) struct Graph {
     edges: Vec<Edge>,
     positions: Vec<usize>,
     calls: HashMap<usize, (usize, usize, usize)>,
-    values: HashMap<usize, (usize, Id)>,
+    // Expression starts already have dense, per-file token indices.
+    values: Vec<(usize, Id)>,
     requirements: Vec<(usize, Id, Requirement)>,
     notes: Vec<(usize, &'static str, String)>,
 }
@@ -205,12 +207,30 @@ impl Graph {
     }
 
     pub fn atom(&mut self, name: &str) -> Id {
-        if let Some(&id) = self.atoms.get(name) {
-            return id;
+        let slot = match name {
+            "bool" => 0,
+            "int" => 1,
+            "text" => 2,
+            "unit" => 3,
+            "bytes" => 4,
+            "i64" => 5,
+            "f32" => 6,
+            "f64" => 7,
+            "path" => 8,
+            "json.Value" => 9,
+            _ => {
+                if let Some(&id) = self.atoms.get(name) {
+                    return id;
+                }
+                let id = self.term(name, vec![]);
+                self.atoms.insert(name.to_owned(), id);
+                return id;
+            }
+        };
+        if self.scalars[slot] == UNKNOWN {
+            self.scalars[slot] = self.term(name, vec![]);
         }
-        let id = self.term(name, vec![]);
-        self.atoms.insert(name.to_owned(), id);
-        id
+        self.scalars[slot]
     }
 
     pub fn is_copy_scalar(&self, id: Id) -> bool {
@@ -423,7 +443,10 @@ impl Graph {
 
     pub fn remember(&mut self, start: usize, end: usize, id: Id) {
         if id != UNKNOWN {
-            self.values.insert(start, (end, id));
+            if start >= self.values.len() {
+                self.values.resize(start + 1, (0, UNKNOWN));
+            }
+            self.values[start] = (end, id);
         }
     }
 
@@ -437,7 +460,7 @@ impl Graph {
         let Some(tokens) = words.get(start..end) else {
             return UNKNOWN;
         };
-        if let Some(&(limit, id)) = self.values.get(&start) {
+        if let Some(&(limit, id)) = self.values.get(start) {
             if limit == end {
                 return id;
             }

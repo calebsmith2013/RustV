@@ -1996,6 +1996,7 @@ impl Parser {
         {
             let mut values = Vec::new();
             let mut operators = Vec::new();
+            let mut levels = Vec::new();
             let mut operands = Vec::new();
             let mut start = first;
             while let Some(op) = binary_operator(self.words.as_slice()) {
@@ -2005,6 +2006,7 @@ impl Parser {
                 }
                 values.push(lhs);
                 operators.push(op.to_owned());
+                levels.push(u64::from(level));
                 let width = if matches!(op, "<<" | ">>" | ">=") { 2 } else { 1 };
                 let ty = self.expression_type(scope, start);
                 operands.push((start, ty, self.words.pos));
@@ -2016,7 +2018,7 @@ impl Parser {
                 values.push(lhs);
                 let ty = self.expression_type(scope, start);
                 operands.push((start, ty, self.words.pos));
-                let (code, order) = super::scanner::binary_expression(values, operators);
+                let (code, order) = super::scanner::binary_expression(values, operators, levels);
                 let graph = &mut self.declarations.typing.graph;
                 for (left, op) in order {
                     let (left, op) = (left as usize, op as usize);
