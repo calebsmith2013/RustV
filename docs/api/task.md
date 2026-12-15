@@ -168,7 +168,7 @@ Report the number of logical CPUs available to the process. Use it as an input t
 
 ### `task.parallel_map`
 
-Run a named one-argument function concurrently with at most one outstanding job per executor worker. Results retain input order. A panicking job also fails the map.
+Run a one-argument function concurrently with at most one outstanding job per executor worker. Results retain input order. A panicking job also fails the map.
 
 ### `task.group`
 
@@ -176,11 +176,11 @@ Create an empty group for jobs returning a common type. Submissions determine th
 
 ### `task.submit`
 
-Start a named function on the supplied value and add its pending result to the group. It returns immediately. Limit the number of outstanding jobs in the caller.
+Start a named function, a stored function or a read-only closure on the supplied value. The job owns a snapshot of its captures and shares any channel handles. The call returns immediately. Use `task.map_limit` for a list with a fixed concurrency limit.
 
 ### `task.next`
 
-Wait for the next job to finish. Success gives `some(value)` for a completion or `none()` when the group is empty. A failed task join returns an error.
+Wait for the next job to finish. Success gives `some(value)` for a completion or `none()` when the group is empty. Cancelled jobs are skipped. A panicking job returns an error.
 
 ### `task.next_timeout`
 
@@ -320,3 +320,132 @@ Wait up to the given number of milliseconds for capacity. Return `true` when que
 ### `task.wait_cancelled_timeout`
 
 Return `true` if the token was already cancelled or if cancellation arrives before the timeout in milliseconds. A timeout leaves the token unchanged.
+
+## Stop a branch of work
+
+A child token observes its parent. Cancelling a child lets the rest of a request continue. Wrap an operation in `run_until` to stop waiting on cancellation, or `timeout` to give it a time budget.
+
+```rustv
+use std task;
+
+fn main() {
+    let request = task.cancellation();
+    let preview = task.child(request);
+    task.cancel(preview);
+    if task.run_until(3, preview, |n| n + 1) == none() {
+        print("preview stopped");
+    }
+    let saved = task.timeout(7, 1000, |n| n * 2);
+    if let some(value) = saved {
+        if !task.is_cancelled(request) { print(f"saved {value}"); }
+    }
+}
+```
+
+### `task.child`
+
+Create a token that observes cancellation of any ancestor. It starts cancelled if its parent is already cancelled. Cancelling this branch leaves its ancestors and siblings alone.
+
+### `task.run_until`
+
+Run the callback on one input and return `some(value)` on completion. Return `none()` on cancellation. An already cancelled token prevents the callback from starting. Dropping the operation requests cancellation of unfinished `spawn` children.
+
+### `task.timeout`
+
+Give the callback a number of milliseconds to return `some(value)`. If time expires, drop the operation and return `none()`. A ready result can succeed even with a zero budget. Timeouts take effect when an operation yields. Blocking system calls and earlier side effects can persist.
+
+## Bound parallel work
+
+Limit the number of active jobs while keeping input order in the returned list. An inline job can read local values. The compiler takes a snapshot for each job, so it cannot modify a caller's local variable.
+
+```rustv
+use std task;
+
+fn main() -> result<unit> {
+    let rate = 3;
+    let totals = task.map_limit([5, 2, 8], 2, |n| n * rate)?;
+    let invoices = task.try_map(totals, 2, |n| -> result<text> {
+        if n == 0 { return err("empty invoice"); }
+        ok(f"total {n}")
+    })?;
+    for invoice in invoices { print(invoice); }
+    ok(())
+}
+```
+
+### `task.map_limit`
+
+Run up to `limit` jobs at once. Each completion frees a slot even when an earlier job is still running. Results follow input order. Zero capacity or a job panic returns an error.
+
+### `task.try_map`
+
+Map a callback that returns `result<U>`. A failure stops further submissions, cancels outstanding jobs and returns the first observed error after those jobs stop. Successful values retain input order.
+
+## Finish or cancel a group
+
+Use a group to submit jobs individually and collect them in completion order. Finish submitting before gathering when you need to include all jobs. A group may be reused after draining.
+
+```rustv
+use std task;
+
+fn main() -> result<unit> {
+    let jobs: task.Group<int> = task.group();
+    let stop = task.cancellation();
+    task.submit(jobs, 1, |n| { task.wait_cancelled(stop); n });
+    print(f"pending {task.pending(jobs)}");
+    task.cancel_group(jobs);
+    print(f"completed {list_len(task.gather(jobs)?)}");
+    let reads: task.Group<result<int>> = task.group();
+    task.submit(reads, 5, |n| -> result<int> { ok(n * 4) });
+    let values = task.try_gather(reads)?;
+    print(f"read {values[0]}");
+    ok(())
+}
+```
+
+### `task.pending`
+
+Count submitted jobs that have yet to be collected. This includes completed results and cancelled jobs awaiting removal.
+
+### `task.cancel_group`
+
+Request cancellation of all unfinished jobs currently in the group. Already completed values remain available. Use `task.gather` to wait for shutdown and recover those values.
+
+### `task.gather`
+
+Drain the group until it is empty, skipping cancelled jobs. A panic causes an error as with `task.next`.
+
+### `task.try_gather`
+
+Drain jobs returning `result<T>`. A failure cancels and drains remaining jobs before returning the first observed error. Stop submitting new jobs before calling this function.
+
+## Retry temporary failures
+
+A retry callback receives an attempt number starting at one. It can update a local counter because attempts run one at a time. Only retry operations that are safe to repeat.
+
+```rustv
+use std task;
+
+fn main() -> result<unit> {
+    let mut calls = 0;
+    let response = task.retry(3, 1, 10, |attempt| -> result<text> {
+        calls += 1;
+        if attempt == 1 { return err("busy"); }
+        ok("ready")
+    })?;
+    print(f"{response} after {calls}");
+    let stop = task.cancellation();
+    task.cancel(stop);
+    let later = task.retry_until(stop, 3, 100, 500, |n| -> result<int> { ok(n) })?;
+    if later == none() { print("skipped"); }
+    ok(())
+}
+```
+
+### `task.retry`
+
+Try at most `attempts` times. Start immediately, then wait `delay_ms` milliseconds before retrying and double each subsequent delay. Cap every delay at `maximum_ms`. Zero delay yields to other tasks. Return the first success or the last error. At least one attempt is required.
+
+### `task.retry_until`
+
+Use the same retry policy with a cancellation token. Cancellation during an attempt or a delay returns `ok(none())`. Success returns `ok(some(value))`. An already cancelled token prevents any attempt.

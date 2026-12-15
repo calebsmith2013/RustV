@@ -408,9 +408,11 @@ pub mod random;
 pub mod time;
 mod task_cache;
 mod task_channels;
+mod task_jobs;
 pub mod task {
     pub use super::task_cache::*;
     pub use super::task_channels::*;
+    pub use super::task_jobs::*;
     use super::*;
 
     pub async fn rv_cpu_count() -> u64 {
@@ -429,78 +431,6 @@ pub mod task {
     }
     pub async fn rv_take_mark(signals: Signals, key: String) -> bool {
         signals.lock().unwrap().remove(&key)
-    }
-
-    pub struct TaskSet<T> {
-        tasks: std::sync::Mutex<tokio::task::JoinSet<T>>,
-        consumer: tokio::sync::Mutex<()>,
-    }
-    pub type Group<T> = Arc<TaskSet<T>>;
-
-    pub async fn rv_group<T>() -> Group<T> {
-        Arc::new(TaskSet {
-            tasks: std::sync::Mutex::new(tokio::task::JoinSet::new()),
-            consumer: tokio::sync::Mutex::new(()),
-        })
-    }
-    pub async fn rv_submit<T, U, F, Fut>(group: Group<U>, value: T, function: F)
-    where
-        U: Send + 'static,
-        F: FnOnce(T) -> Fut,
-        Fut: std::future::Future<Output = U> + Send + 'static,
-    {
-        let job = function(value);
-        group.tasks.lock().unwrap().spawn(job);
-    }
-    pub async fn rv_next<T: 'static>(group: Group<T>) -> Result<Option<T>, String> {
-        // A JoinSet stores one consumer waker. Serialize receives, but release
-        // the task-set lock between polls so other tasks can submit more work.
-        let _consumer = group.consumer.lock().await;
-        std::future::poll_fn(|cx| group.tasks.lock().unwrap().poll_join_next(cx))
-            .await
-            .transpose()
-            .map_err(|err| err.to_string())
-    }
-    pub async fn rv_next_timeout<T: 'static>(
-        group: Group<T>,
-        milliseconds: u64,
-    ) -> Result<Option<Option<T>>, String> {
-        // poll_join_next leaves the pending job in the set on timeout.
-        tokio::time::timeout(std::time::Duration::from_millis(milliseconds), rv_next(group))
-            .await
-            .ok()
-            .transpose()
-    }
-    /// Run at most one job per executor worker and preserve input order.
-    pub async fn rv_parallel_map<T, U, F, Fut>(values: RvList<T>, function: F) -> RvList<U>
-    where
-        T: Clone + Send + Sync + 'static,
-        U: Send + 'static,
-        F: Fn(T) -> Fut + Copy,
-        Fut: std::future::Future<Output = U> + Send + 'static,
-    {
-        let limit = tokio::runtime::Handle::current()
-            .metrics()
-            .num_workers()
-            .max(1);
-        let mut pending = std::collections::VecDeque::new();
-        let mut result = Vec::with_capacity(values.len());
-        for value in values.elements() {
-            pending.push_back(tokio::spawn(function(value)));
-            if pending.len() == limit {
-                result.push(
-                    pending
-                        .pop_front()
-                        .unwrap()
-                        .await
-                        .expect("parallel task failed"),
-                );
-            }
-        }
-        for task in pending {
-            result.push(task.await.expect("parallel task failed"));
-        }
-        RvList::from_vec(result)
     }
 }
 

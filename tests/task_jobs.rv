@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std task;
+
+struct File(text name, int size);
+
+fn twice(int n) -> int { n * 2 }
+
+fn tokens() -> result<unit> {
+    let root = task.cancellation();
+    let a = task.child(root);
+    let b = task.child(root);
+    let leaf = task.child(task.child(a));
+    let listeners: task.Group<bool> = task.group();
+    task.submit(listeners, leaf, |stop| {
+        task.wait_cancelled(stop);
+        task.is_cancelled(stop)
+    });
+    if !task.cancel(a) || task.is_cancelled(root) || task.is_cancelled(b) ||
+       task.cancel(leaf) || !task.is_cancelled(leaf) { return err("token direction"); }
+    if task.gather(listeners)? != [true] { return err("lost descendant wake"); }
+    let queue: task.Channel<int> = task.channel_of(1)?;
+    task.send(queue.sender, 5)?;
+    if task.receive_until(queue.receiver, leaf) != none() ||
+       task.receive_until(queue.receiver, b) != some(5) { return err("cancelled reader"); }
+    let mut deep = b;
+    for _ in 0..512 { deep = task.child(deep); }
+    task.cancel(root);
+    if !task.wait_cancelled_timeout(deep, 0) ||
+       !task.is_cancelled(task.child(deep)) { return err("late descendant"); }
+    let marks = task.signals();
+    if task.run_until(4, b, |n| { task.mark(marks, "ran"); n }) != none() ||
+       task.marked(marks, "ran") { return err("cancelled before start"); }
+    if task.run_until(2, task.cancellation(), twice) != some(4) ||
+       task.timeout(1, 2000, |n| n + 3) != some(4) ||
+       task.timeout(1, 1, |n| { sleep(20000); n }) != none() { return err("deadline"); }
+    ok(())
+}
+
+fn groups() -> result<unit> {
+    let group: task.Group<int> = task.group();
+    let mut offset = 6;
+    task.submit(group, 2, |n| n + offset);
+    offset += 4;
+    if task.pending(group) != 1 || task.gather(group)? != [8] || offset != 10 {
+        return err("job captures snapshot");
+    }
+    let started: task.Channel<int> = task.channel_of(1)?;
+    let never = task.cancellation();
+    task.submit(group, 10, |n| {
+        task.send(started.sender, n);
+        task.wait_cancelled(never);
+        n
+    });
+    if task.receive(started.receiver) != some(10) { return err("job start"); }
+    let waiting = task.group();
+    task.submit(waiting, group, |g| task.next(g));
+    task.cancel_group(group);
+    if task.try_gather(waiting)? != [none()] || task.pending(group) != 0 {
+        return err("blocked group consumer");
+    }
+    let scale: fn(int) -> int = |n| n + offset;
+    task.submit(group, 3, scale);
+    if task.gather(group)? != [13] { return err("reuse group"); }
+    let outputs: task.Group<result<int>> = task.group();
+    task.submit(outputs, 7, |n| -> result<int> { task.wait_cancelled(never); ok(n) });
+    task.submit(outputs, 9, |n| -> result<int> { err(f"failed {n}") });
+    if task.try_gather(outputs) != err("failed 9") || task.pending(outputs) != 0 {
+        return err("failure left a job behind");
+    }
+    ok(())
+}
+
+fn maps() -> result<unit> {
+    let scale = 2;
+    let f: fn(int) -> int = |n| n * scale;
+    if task.parallel_map([3,1,5], f) != [6,2,10] ||
+       task.parallel_map([File("a", 3)], |file| file.size * scale) != [6] ||
+       task.map_limit([2,4], ~0, twice)? != [4,8] ||
+       task.map_limit(list<int>(), 1, twice)? != list<int>() { return err("mapping"); }
+    if let ok(_) = task.map_limit([2], 0, twice) { return err("zero limit"); }
+    // Job 0 needs job 2 to run. Waiting for job 0 before refilling would deadlock.
+    let ready = task.cancellation();
+    let out = task.map_limit([0,1,2], 2, |n| {
+        if n == 0 { task.wait_cancelled(ready); }
+        if n == 2 { task.cancel(ready); }
+        n + 4
+    })?;
+    if out != [4,5,6] { return err("map order"); }
+    let marks = task.signals();
+    let stopped = task.try_map([1,2,3], 1, |i| -> result<int> {
+        if i == 2 { return err("stop"); }
+        task.mark(marks, int_text(i));
+        ok(i)
+    });
+    if stopped != err("stop") || !task.marked(marks, "1") || task.marked(marks, "3") {
+        return err("map bound");
+    }
+    let blocked = task.cancellation();
+    let cancelled = task.try_map([0,1], 2, |i| -> result<int> {
+        if i == 1 { return err("failed"); }
+        task.wait_cancelled(blocked);
+        ok(i)
+    });
+    if cancelled != err("failed") { return err("map cleanup"); }
+    ok(())
+}
+
+fn attempts() -> result<unit> {
+    let mut seen = list<int>();
+    let value = task.retry(4, 0, 1, |n| -> result<int> {
+        push(seen, n);
+        if n < 3 { return err("again"); }
+        ok(n * 4)
+    })?;
+    if value != 12 || seen != [1,2,3] { return err("attempt count"); }
+    if task.retry(3, 1, 2, |n| -> result<int> { err(f"error {n}") }) != err("error 3") {
+        return err("last failure");
+    }
+    if let ok(_) = task.retry(0, 1, 5, |n| -> result<int> { ok(n) }) { return err("no attempts"); }
+    let token = task.cancellation();
+    let cancelled = task.retry_until(token, 5, ~0, ~0, |n| -> result<int> {
+        push(seen, n);
+        task.cancel(token);
+        err("stop during backoff")
+    })?;
+    if cancelled != none() || seen != [1,2,3,1] { return err("cancelled retry"); }
+    let success = task.retry_until(task.cancellation(), 1, 10, 20, |n| -> result<int> { ok(n) })?;
+    if success != some(1) { return err("retry result"); }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    tokens()?;
+    groups()?;
+    maps()?;
+    attempts()?;
+    print("tasks");
+    ok(())
+}

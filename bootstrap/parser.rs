@@ -309,6 +309,13 @@ impl Tokens {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ClosureMode {
+    Stored,
+    Borrowed { arity: usize, writable: bool },
+    Job(usize),
+}
+
 pub(super) struct Parser {
     pub(super) declarations: Declarations,
     pub(super) trace: Option<super::diagnostics::Trace>,
@@ -1091,10 +1098,15 @@ impl Parser {
         if !inline {
             return Err("this call requires a named callback".into());
         }
-        self.closure(scope, Some(arity), writable)
+        self.closure(scope, ClosureMode::Borrowed { arity, writable })
     }
 
-    fn closure(&mut self, scope: &Scope, expected: Option<usize>, writable: bool) -> Result<String> {
+    fn closure(&mut self, scope: &Scope, mode: ClosureMode) -> Result<String> {
+        let (expected, writable) = match mode {
+            ClosureMode::Stored => (None, false),
+            ClosureMode::Borrowed { arity, writable } => (Some(arity), writable),
+            ClosureMode::Job(arity) => (Some(arity), false),
+        };
         let mut inner = scope.clone();
         inner.loop_kind = LoopKind::Outside;
         inner.loop_target = None;
@@ -1102,7 +1114,7 @@ impl Parser {
         inner.return_type = 0;
         inner.output_hint = None;
         inner.function_start = None;
-        inner.stored_body |= expected.is_none();
+        inner.stored_body |= !matches!(mode, ClosureMode::Borrowed { .. });
         if !writable {
             for binding in inner.bindings.values_mut() {
                 *binding = match *binding {
@@ -1147,8 +1159,18 @@ impl Parser {
             format!("{{ {} }}", self.expression(&inner, 0)?)
         };
         let body = if setup.is_empty() { body } else { format!("{{ {setup}{body} }}") };
-        if expected.is_none() {
+        if !matches!(mode, ClosureMode::Borrowed { .. }) {
             let captures = self.snapshot(scope, body_start)?;
+            if matches!(mode, ClosureMode::Job(_)) {
+                // Each job owns a fresh copy of its captures. Keep the
+                // concrete future type so a job can be spawned directly.
+                let args = params.join(",");
+                let body = match result {
+                    Some(ty) => format!("{{ let output: {ty} = {body}; output }}"),
+                    None => body,
+                };
+                return Ok(format!("{{ {captures}move |{args}| {{ {captures}async move {body} }} }}"));
+            }
             return Ok(self.owned_function(&params, &body, result.as_deref(), &captures));
         }
         let prefix = if self.synchronous { "" } else { "async " };
@@ -1184,14 +1206,15 @@ impl Parser {
             }
         }
         let standard = operations::lookup(target)?;
+        let task = target.strip_prefix("rustv_modules::task::rv_");
+        let job = matches!(task, Some("submit" | "parallel_map" | "map_limit" | "try_map"));
+        let retry = matches!(task, Some("retry" | "retry_until"));
         let callback_args: &[(usize, usize)] = match &standard {
             Some(operation) => operation.callbacks,
             None => match target {
                 // Each pair is (zero-based argument index, callback arity).
-                "rustv_modules::task::rv_parallel_map" => &[(1, 1)],
                 "rustv_modules::native::rv_map_words" => &[(5, 2)],
                 "rustv_modules::native::rv_combine_words" => &[(5, 3)],
-                "rustv_modules::task::rv_submit" => &[(2, 1)],
                 "rustv_modules::http::rv_serve" => &[(2, 1)],
                 "rustv_modules::engine::rv_move" => &[(6, 2), (7, 2)],
                 _ => &[],
@@ -1206,23 +1229,25 @@ impl Parser {
             let declared = self.declarations.callback_slot(target, position);
             // Lantern waits for one update to finish before it starts the
             // next. The draw/update callback can borrow mutable game locals.
-            let writable = game || declared.is_some_and(|slot| slot.writable);
+            let writable = game || retry || declared.is_some_and(|slot| slot.writable);
             let arity = declared.map(|slot| slot.arity)
                 .or_else(|| lantern.and_then(|(count, n, _)| (args.len() + 1 == count).then_some(n)))
                 .or_else(|| callback_args.iter()
                     .find_map(|&(index, arity)| (index == args.len()).then_some(arity)));
             if let Some(arity) = arity {
-                if matches!(target, "rustv_modules::task::rv_parallel_map" | "rustv_modules::task::rv_submit")
+                if job
                     && matches!(self.words.as_slice().first().and_then(|name| scope.bindings.get(name)), Some(Binding::Callback { .. } | Binding::FrozenCallback))
                 {
                     self.discard()?;
-                    return Err("spawned tasks need a named function instead of a borrowed callback".into());
+                    return Err("spawned tasks need an owned function or a named function".into());
                 }
                 let inline = standard.is_some() || lantern.is_some() || declared.is_some();
                 let start = self.words.pos;
                 let callback = if self.stored_argument(scope) {
                     order.evaluate(position);
                     self.forward_value(scope, arity)?
+                } else if job && (self.at("|") || self.at("||")) {
+                    self.closure(scope, ClosureMode::Job(arity))?
                 } else {
                     self.callback_argument(scope, arity, inline, writable)?
                 };
@@ -1695,7 +1720,7 @@ impl Parser {
         use syntax::rv_Primary::*;
         let first = self.words.pos;
         if self.at("|") || self.at("||") {
-            let value = self.closure(scope, None, false)?;
+            let value = self.closure(scope, ClosureMode::Stored)?;
             return self.finish_expression(scope, first, minimum, value);
         }
         let bound = self.words.as_slice().first()

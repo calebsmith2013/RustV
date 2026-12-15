@@ -4,6 +4,7 @@
 
 ### Added
 
+- [Task groups](docs/api/task.md#finish-or-cancel-a-group) support cancellation, gathering and cleanup on failure. Submit read-only closures and run [bounded parallel maps](docs/api/task.md#bound-parallel-work) in input order. Use [child tokens and timeouts](docs/api/task.md#stop-a-branch-of-work) or [cancellable retries](docs/api/task.md#retry-temporary-failures) with a delay cap.
 - [Sample statistics](docs/api/stats.md#choose-a-typical-value) add weighted and trimmed means, quantiles, histograms, ranks, correlations, trend lines and smoothing. Native and compiled WebAssembly programs share the RustV implementation.
 - [Vectors and matrices](docs/api/matrix.md) support compensated dot products, matrix arithmetic, linear solves, reusable LU factors, inverses and least-squares fits. All 28 calls are implemented in RustV and available in native, embedded and compiled WebAssembly programs.
 - [Format fields](docs/language.md#signs-prefixes-and-percentages) support signed decimal values (`+05`), base prefixes (`#06x`), percentages (`.1%`) and a custom alignment fill (`·^8`). The compiler checks the format syntax in RustV. The CLI and editor report incompatible field types together before native compilation.
@@ -27,7 +28,7 @@
 
 - Simple byte, list, map and set lookups read local values and fields directly. Computing a key can still mutate the input without changing the snapshot passed to the lookup. The compiler also avoids cloning known scalar locals and boxing calls to small functions without nested calls.
 - [Frontend benchmarks](docs/toolchain.md#compile-speed) can compare the current stages with a previous compiler using the same input files.
-- RustV now indexes declaration headers before reading function bodies. The compiler runs its ten RustV components synchronously, avoiding task allocation in the frontend. The bootstrap report compares each component and the combined output across all three stages. SDK builders discover the same sources automatically.
+- RustV now indexes declaration headers before reading function bodies. The compiler runs its eleven RustV components synchronously, avoiding task allocation in the frontend. The bootstrap report compares each component and the combined output across all three stages. SDK builders discover the same sources automatically.
 
 ### Fixed
 

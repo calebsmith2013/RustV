@@ -346,7 +346,7 @@ One message returned by `task.select`. The index refers to the position of the r
 
 ### `task.Cancellation`
 
-A shared stop signal created with `task.cancellation`. A call to `task.cancel` wakes all current waiters and stays visible to future callers.
+A shared stop signal created with `task.cancellation` or `task.child`. A call to `task.cancel` wakes all current waiters and stays visible to future callers. A child observes its ancestors. Cancelling the child leaves the parent and siblings running.
 
 ### `task.Group`
 

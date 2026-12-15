@@ -62,7 +62,7 @@ The compatibility boundary is the RustV spelling, value types, error behavior an
 
 Stream and channel handles share state across copies. Concurrent reads consume from the same stream. A receiver yields `none()` after all senders have been dropped and queued messages are drained. The channel record itself holds a sender.
 
-`task.group()` creates a `task.Group<T>` that collects results as jobs finish. Use `task.submit(group, value, function)` to start a call that returns `T`. Use `task.next(group)` to wait for a result. It returns `ok(some(value))` on completion, `ok(none())` when the group is empty, and an error if a job panics. The last handle cancels unfinished jobs when dropped. The caller controls concurrency by limiting outstanding submissions. For a pool of eight requests, submit eight jobs and replace each one as its result arrives.
+`task.group()` creates a `task.Group<T>` that collects results as jobs finish. Use `task.submit(group, value, function)` to start a call that returns `T`. Use `task.next(group)` to wait for a result. It returns `ok(some(value))` on completion, `ok(none())` when the group is empty, and an error if a job panics. The last handle cancels unfinished jobs when dropped. The caller controls concurrency by limiting outstanding submissions. For up to eight concurrent requests with results in input order, use [`task.map_limit`](api/task.md#bound-parallel-work).
 
 `task.next_timeout(group, milliseconds)` limits the wait for a completion. After propagating errors with `?`, the outer option is `none()` on timeout. A completed wait yields `some(some(value))` for a job or `some(none())` for an empty group. Pending jobs remain available for a later receive.
 

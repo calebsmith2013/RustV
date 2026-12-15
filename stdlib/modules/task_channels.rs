@@ -13,22 +13,67 @@ use std::{
 use tokio::sync::{mpsc, watch, Mutex};
 
 #[derive(Clone)]
-pub struct Cancellation(watch::Sender<bool>);
+pub struct Cancellation(Arc<Signal>);
+
+struct Signal {
+    stopped: watch::Sender<bool>,
+    parent: Option<Cancellation>,
+}
+
+impl Drop for Signal {
+    fn drop(&mut self) {
+        // Iteratively release long, otherwise unreferenced ancestor chains.
+        while let Some(Cancellation(parent)) = self.parent.take() {
+            let Some(mut signal) = Arc::into_inner(parent) else {
+                break;
+            };
+            self.parent = signal.parent.take();
+        }
+    }
+}
 
 impl Cancellation {
     fn new() -> Self {
-        Self(watch::channel(false).0)
+        Self::branch(None)
+    }
+
+    fn branch(parent: Option<Cancellation>) -> Self {
+        Self(Arc::new(Signal {
+            stopped: watch::channel(false).0,
+            parent,
+        }))
+    }
+
+    fn lineage(&self) -> impl Iterator<Item = &Self> {
+        std::iter::successors(Some(self), |token| token.0.parent.as_ref())
+    }
+
+    fn stopped(&self) -> bool {
+        self.lineage().any(|token| *token.0.stopped.borrow())
     }
 
     fn cancel(&self) -> bool {
-        !self.0.send_replace(true)
+        !self.stopped() && !self.0.stopped.send_replace(true)
     }
 
-    async fn wait(&self) {
+    async fn local(&self) {
         // Subscribe before checking the current value so early and racing signals
         // both work. This sender remains alive for the duration of the wait.
-        let mut state = self.0.subscribe();
+        let mut state = self.0.stopped.subscribe();
         let _ = state.wait_for(|v| *v).await;
+    }
+
+    pub(super) async fn wait(&self) {
+        if self.0.parent.is_none() {
+            return self.local().await;
+        }
+        if self.stopped() {
+            return;
+        }
+        // Listen directly. No background forwarding tasks or retained children.
+        use futures_util::{stream::FuturesUnordered, StreamExt};
+        let mut signals: FuturesUnordered<_> = self.lineage().map(Self::local).collect();
+        signals.next().await;
     }
 }
 
@@ -36,12 +81,16 @@ pub async fn rv_cancellation() -> Cancellation {
     Cancellation::new()
 }
 
+pub async fn rv_child(parent: Cancellation) -> Cancellation {
+    Cancellation::branch(Some(parent))
+}
+
 pub async fn rv_cancel(token: Cancellation) -> bool {
     token.cancel()
 }
 
 pub async fn rv_is_cancelled(token: Cancellation) -> bool {
-    *token.0.borrow()
+    token.stopped()
 }
 
 pub async fn rv_wait_cancelled(token: Cancellation) {

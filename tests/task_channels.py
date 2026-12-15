@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 
+from library_reference import run_reference
+
 ROOT = Path(__file__).resolve().parents[1]
 stages = sys.argv[1:] or [ROOT / "build" / f"rustv{i}" for i in range(3)]
 
@@ -30,6 +32,19 @@ with tempfile.TemporaryDirectory() as directory:
     for driver in stages:
         run(driver, ROOT / "tests/task_channels.rv", app, "channels\n")
         run(driver, ROOT / "tests/task_scope.rv", app, "scoped\n")
+        run(driver, ROOT / "tests/task_jobs.rv", app, "tasks\n")
+        for snippet, message in (
+            ("fn bad() { task.cance(task.cancellation()); }", "did you mean `cancel`"),
+            ("fn bad() { task.map_limit([1], 1); }", "expects 3 arguments"),
+            ("fn bad() { task.submit(task.group(), 1, |a,b| a); }", "must take 1 argument"),
+            ("fn bad(fn(int) -> int f) { task.parallel_map([1], f); }", "need an owned function"),
+            ("fn bad(fn(int) -> int f) { task.map_limit([1], 2, |a| f(a)); }", "cannot capture borrowed callback f"),
+            ("fn bad() { let mut x = 0; task.submit(task.group(), 1, |n| { x += n; }); }", "immutable binding x"),
+        ):
+            source.write_text("use std task;\n" + snippet + "\n")
+            error = subprocess.run([driver, "emit-module", source, "-o", work / "out.rs"],
+                                   capture_output=True, text=True, timeout=30)
+            assert error.returncode and message in error.stderr, (driver, snippet, error)
         source.write_text("""use std task;
 fn main() -> result<unit> {
     let queue: task.Channel<int> = task.channel_of(1)?;
@@ -46,4 +61,11 @@ fn main() -> result<unit> {
         source.write_text(code)
         run(stages[-1], source, app, expected)
 
-print("Typed and text queues, closed readers, cancellation, selection and three task examples passed")
+    run_reference(stages[-1], work, "task", {
+        "Stop a branch of work": "preview stopped\nsaved 14\n",
+        "Bound parallel work": "total 15\ntotal 6\ntotal 24\n",
+        "Finish or cancel a group": "pending 1\ncompleted 0\nread 20\n",
+        "Retry temporary failures": "ready after 2\nskipped\n",
+    })
+
+print("Queues, cancellation, job groups, bounded maps, retries, selection and task examples passed")

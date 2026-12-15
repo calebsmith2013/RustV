@@ -58,6 +58,9 @@ assert manual["apiFields"]["collections.Deque"]["left"] == "list<T>"
 assert api["collections.dequeue"]["returns"] == "option<collections.Job<T>>"
 assert api["collections.stack_pop_many"]["returns"] == "option<(list<T>, collections.Stack<T>)>"
 assert manual["apiFields"]["collections.MultiMap"]["groups"] == "map<K, list<V>>"
+assert api["task.try_map"]["types"] == ["list<T>", "int", "fn(T) -> result<U>"]
+assert api["task.retry"]["types"][-1] == "mut fn(int) -> result<T>"
+assert api["task.try_gather"]["types"] == ["task.Group<result<T>>"]
 assert api["stats.linear_fit"]["returns"] == "result<stats.Line>"
 assert api["stats.quantiles"]["returns"] == "result<list<f64>>"
 assert manual["apiFields"]["stats.Line"]["r_squared"] == "option<f64>"

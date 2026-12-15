@@ -183,6 +183,8 @@ def type_name(group, raw):
         return f"{mode}fn({inputs}) -> {type_name(group, output)}"
     if group in ("sqlite", "sqlite_store") and word == "Value":
         return "json.Value"
+    if group == "task" and word == "TryJob":
+        return "fn(T) -> result<U>"
     if word == "F":
         # These callbacks return a future in Rust and a plain value in RustV.
         if group == "lantern":

@@ -14,6 +14,9 @@ pub(super) fn value_call(target: &str) -> bool {
         if standard.starts_with("text::rv_") || standard.starts_with("math::rv_") {
             return true;
         }
+        if standard.starts_with("task::rv_") {
+            return false;
+        }
         // These libraries are pure. Preserve the indirection whenever a
         // callback could lead back into the current function.
         if let Ok(Some(operation)) = lookup(target) {
@@ -120,6 +123,21 @@ const HISTORY: &[Group] = &[
 const MUSIC: &[Group] = &[
     (&["key", "name", "frequency", "chord", "parse", "format", "beats"], 1, &[]),
     (&["Step", "keys_at", "transpose"], 2, &[]),
+];
+
+const TASK: &[Group] = &[
+    (&["cancellation", "cpu_count", "group", "signals", "slot"], 0, &[]),
+    (&["cache", "cache_clear", "cache_keys", "cancel", "cancel_group", "channel", "channel_of",
+       "child", "close", "gather", "is_cancelled", "next", "pending", "receive", "select",
+       "slot_read", "try_gather", "try_receive", "wait_cancelled"], 1, &[]),
+    (&["cache_get", "cache_peek", "cache_remove", "mark", "marked", "next_timeout", "receive_timeout",
+       "receive_until", "select_timeout", "select_until", "send", "take_mark", "try_send",
+       "wait_cancelled_timeout"], 2, &[]),
+    (&["cache_put", "send_timeout", "send_until", "slot_publish"], 3, &[]),
+    (&["parallel_map"], 2, &[(1, 1)]),
+    (&["map_limit", "run_until", "submit", "timeout", "try_map"], 3, &[(2, 1)]),
+    (&["retry"], 4, &[(3, 1)]),
+    (&["retry_until"], 5, &[(4, 1)]),
 ];
 
 const SEQ: &[Group] = &[
@@ -246,6 +264,7 @@ pub(super) fn lookup(target: &str) -> Result<Option<Operation<'_>>> {
         "iter" => ("iter", ITER),
         "matrix" => ("matrix", MATRIX),
         "seq" => ("sequence", SEQ),
+        "task" => ("task", TASK),
         "option" => ("option", OPTION),
         "result" => ("result", RESULT),
         _ => return Ok(None),
