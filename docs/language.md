@@ -898,6 +898,14 @@ Rain count 2
 * Use `T: number` for arithmetic and comparisons on `int`, `i64`,
   `f32` or `f64`. It includes addition. It also permits subtraction,
   multiplication, division and remainder, including compound assignment.
+* Use `T: integer` for `int` and `i64`. It includes `number` and `ord`,
+  [bit operations](#integer-bits-and-precedence), integer ranges and
+  binary, octal and hexadecimal formatting. Shift counts always use `int`.
+* Use `T: signed` for unary negation and arithmetic on `i64`, `f32` and
+  `f64`. Combine `signed + integer` for signed integer operations.
+* Use `T: float` for `f32` and `f64`. It includes `signed` and allows
+  precision, exponent and percent formats. Floating-point values cannot
+  satisfy `integer` or `ord`.
 * Use `T: show` to insert a number, boolean or text into an interpolated
   string. For custom types, accept a formatting callback.
 * Use `T: json` with `use std json;` to write a loader or encoder for
@@ -905,6 +913,21 @@ Rain count 2
   for each record that should cross the file boundary.
 * Use `T: send` for owned values you can pass to and share with a native
   task. The native compiler checks the thread-safety and lifetime requirements.
+
+For example, one function can select bits from either integer type,
+and another can format a fraction of either precision. Use `show` for
+plain interpolation such as `f"{value}"`. The explicit formats below
+already identify the numeric operation.
+
+```rustv
+fn masked<T: integer>(T value, T mask) -> text { f"{value & mask:#x}" }
+fn rate<T: float>(T fraction) -> text { f"{fraction:.1%}" }
+fn main() {
+    print(masked(0x7b, 0x0f));       // 0xb
+    print(masked(-1i64, 15i64));     // 0xf
+    print(rate(0.125f64));           // 12.5%
+}
+```
 
 RustV checks bounds on a call once its argument and return types are
 known. A record with a method called `score` still needs an explicit

@@ -100,11 +100,59 @@ impl RvNumber for i64 {}
 impl RvNumber for f32 {}
 impl RvNumber for f64 {}
 
-// Constrain range endpoints and bit operations to the two integer types.
+#[diagnostic::on_unimplemented(
+    message = "interpolation precision needs f32 or f64",
+    label = "use a decimal value or omit the precision"
+)]
+pub trait RvFloatPart {
+    fn decimal(self) -> f64;
+}
+impl RvFloatPart for f32 {
+    fn decimal(self) -> f64 { self.into() }
+}
+impl RvFloatPart for f64 {
+    fn decimal(self) -> f64 { self }
+}
+
+#[diagnostic::on_unimplemented(
+    message = "binary, octal and hexadecimal formats need int or i64",
+    label = "use an integer or omit the base"
+)]
+pub trait RvIntegerPart {
+    fn integer(self) -> u64;
+}
+impl RvIntegerPart for u64 {
+    fn integer(self) -> u64 { self }
+}
+impl RvIntegerPart for i64 {
+    fn integer(self) -> u64 { self as u64 }
+}
+
+pub trait RvSigned: RvNumber + core::ops::Neg<Output = Self> {}
+impl RvSigned for i64 {}
+impl RvSigned for f32 {}
+impl RvSigned for f64 {}
+
+pub trait RvFloat: RvSigned + RvFloatPart {}
+impl RvFloat for f32 {}
+impl RvFloat for f64 {}
+
+// The concrete endpoints select a standard range iterator. This keeps
+// generic loops portable without requiring the unstable Step trait.
 pub trait RvInteger:
-    Sized + core::ops::BitAndAssign + core::ops::BitOrAssign + core::ops::BitXorAssign
-    + core::ops::ShlAssign<u64> + core::ops::ShrAssign<u64>
+    RvNumber + Ord + RvIntegerPart + core::ops::Not<Output = Self>
+    + core::ops::BitAnd<Output = Self> + core::ops::BitAndAssign
+    + core::ops::BitOr<Output = Self> + core::ops::BitOrAssign
+    + core::ops::BitXor<Output = Self> + core::ops::BitXorAssign
+    + core::ops::Shl<u64, Output = Self> + core::ops::ShlAssign<u64>
+    + core::ops::Shr<u64, Output = Self> + core::ops::ShrAssign<u64>
 {
+    type Open: Iterator<Item = Self> + Send;
+    type Closed: Iterator<Item = Self> + Send;
+    fn rv_range(self, end: Self) -> Self::Open;
+    fn rv_range_inclusive(self, end: Self) -> Self::Closed;
+
+    #[inline]
     fn bits(self) -> Self {
         self
     }
@@ -119,8 +167,19 @@ pub trait RvInteger:
     #[inline]
     fn rv_shr_assign(&mut self, count: u64) { *self >>= count & 63; }
 }
-impl RvInteger for u64 {}
-impl RvInteger for i64 {}
+macro_rules! integer_ranges {
+    ($($int:ty),+) => {$(
+        impl RvInteger for $int {
+            type Open = core::ops::Range<Self>;
+            type Closed = core::ops::RangeInclusive<Self>;
+            #[inline]
+            fn rv_range(self, end: Self) -> Self::Open { self..end }
+            #[inline]
+            fn rv_range_inclusive(self, end: Self) -> Self::Closed { self..=end }
+        }
+    )+};
+}
+integer_ranges!(u64, i64);
 
 pub async fn rv_to_i64(value: u64) -> Option<i64> {
     value.try_into().ok()

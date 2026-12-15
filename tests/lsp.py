@@ -361,7 +361,7 @@ fn main() { let ch: task.Channel = loop {}; }
         edit(10, sample)
         choices = ask("textDocument/completion", dict(textDocument=doc, position=dict(line=0, character=len(sample))))
         names = {c["label"] for c in choices}
-        assert names == {"number", "show", "send", "eq", "ord", "json"}, names
+        assert names == {"number", "integer", "float", "signed", "show", "send", "eq", "ord", "json"}, names
         sample = """fn main() {
     let ((word, count), enabled) = (("ok", 2), true);
     if let (some(extra), true) = (some(3), enabled) { print(int_text(extra)); }
@@ -995,6 +995,22 @@ fn main() -> result<unit> {
         edit(41, sample.replace("limit: 1", "limit: true"))
         issues = diagnostics(41)
         assert len(issues) == 1 and "expected `int`, found `bool`" in issues[0]["message"], issues
+
+        sample = """struct Bits<T: integer>(T value);
+impl<T: integer + show> Bits<T> { fn label(self) -> text { f"{self.value}" } }
+fn scale<U: float + show>(U value) -> U { -value }
+fn main() {}"""
+        edit(42, sample)
+        assert diagnostics(42) == []
+        for prefix, expected in (("integer + ", {"signed", "show", "send", "json"}),
+                                 ("float + ", {"show", "send", "json"})):
+            choices = ask("textDocument/completion", dict(
+                textDocument=doc, position=position(sample, prefix, len(prefix))))
+            names = {c["label"] for c in choices if c["kind"] == 14}
+            assert names == expected, (prefix, names)
+        edit(43, "fn mask<T: number>(T x) -> T { x & x } fn main() {}")
+        issues = diagnostics(43)
+        assert len(issues) == 1 and "declare `T: integer`" in issues[0]["message"], issues
         shutdown()
     finally:
         if proc.poll() is None:

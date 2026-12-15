@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct Word<T: integer>(T bits);
+impl<T: integer> Word<T> {
+    fn low(self, T mask) -> T { self.bits & mask }
+    fn hex(self) -> text { f"{self.bits:#x}" }
+}
+
+fn add<T: add>(T a, T b) -> T { a + b }
+fn twice<T: number>(T x) -> T { add(x, x) }
+fn ordered<T: ord>(T a, T b) -> bool { a < b }
+fn smaller<T: integer>(T a, T b) -> T { if ordered(a, b) { a } else { b } }
+fn total<T: integer>(T a, T b) -> T { twice(smaller(a, b)) }
+fn negate<T: signed>(T value) -> T { -value }
+fn distance<T: signed>(T a, T b) -> T {
+    if a < b { negate(a - b) } else { a - b }
+}
+fn label<T: float>(T x) -> text { f"{negate(x):+.2} {x:.1%}" }
+fn mask<T: integer>(mut T bits, T field, T value, int shift) -> T {
+    bits &= ~field;
+    bits |= (value << shift) & field;
+    bits ^= field;
+    bits >>= shift;
+    bits <<= shift;
+    bits
+}
+fn inclusive<T: integer>(T start, T end) -> list<T> {
+    let mut result = list<T>();
+    for i in start..=end { push(result, i); }
+    result
+}
+fn exclusive<T: integer>(T start, T end) -> list<T> {
+    let mut result = list<T>();
+    for i in start..end { push(result, i); }
+    result
+}
+fn invert<T: signed + integer>(T x) -> T { ~negate(x) }
+fn main() -> result<unit> {
+    if Word(0xb7).low(0xf) != 7 || Word(-1i64).hex() != "0xffffffffffffffff" {
+        return err("word");
+    }
+    if mask(0xff, 0xf0, 5, 4) != 0xa0 || mask(-1i64, 0xf0i64, 5i64, 68) != -96i64 {
+        return err("masks");
+    }
+    if total(8, 4) != 8 || total(-2i64, -1i64) != -4i64 || invert(7i64) != 6i64 {
+        return err("implications");
+    }
+    if inclusive(-1i64, 1i64) != [-1i64, 0i64, 1i64] || exclusive(4, 4) != list<int>() ||
+       inclusive(8, 5) != list<int>() || exclusive(-2i64, 1i64) != [-2i64, -1i64, 0i64] ||
+       inclusive(18446744073709551614, 18446744073709551615) != [18446744073709551614, 18446744073709551615] {
+        return err("ranges");
+    }
+    if distance(1i64, 3i64) != 2i64 || distance(2.5, 1.0) != 1.5 ||
+       label(0.25) != "-0.25 25.0%" || label(0.5f64) != "-0.50 50.0%" {
+        return err("signed numbers");
+    }
+    print("numeric bounds ok");
+    ok(())
+}

@@ -2707,12 +2707,8 @@ impl Parser {
             let end = self.expression(scope, 0)?;
             let end_type = self.expression_type(scope, at);
             self.declarations.typing.graph.range((start, source), (at, end_type));
-            let range = if inclusive {
-                format!("std::ops::RangeInclusive::new(RvInteger::bits({collection}), {end})")
-            } else {
-                format!("(std::ops::Range {{start: RvInteger::bits({collection}), end: {end}}})")
-            };
-            code.push_str(&format!("for {first} in {range} "));
+            let range = if inclusive { "rv_range_inclusive" } else { "rv_range" };
+            code.push_str(&format!("for {first} in RvInteger::{range}({collection}, {end}) "));
         } else if lazy {
             // Keep the source alive for borrowing collection iterators.
             // Put the label on the loop so continue inside try still works.
@@ -3334,12 +3330,18 @@ impl Parser {
             if !seen.insert(bound.clone()) {
                 return Err(format!("duplicate bound {bound} for {name}"));
             }
+            if seen.contains("float") && (seen.contains("integer") || seen.contains("ord")) {
+                return Err(format!("float cannot be combined with integer or ord for {name}"));
+            }
             let custom;
             code.push_str(match bound.as_str() {
                 "eq" => " + PartialEq",
                 "ord" => " + Ord",
                 "add" => " + RvAdd",
                 "number" => " + RvNumber",
+                "integer" => " + RvInteger",
+                "float" => " + RvFloat",
+                "signed" => " + RvSigned",
                 "show" if self.freestanding => return Err("show requires the text runtime".into()),
                 "show" => " + RvTextPart",
                 "json" => " + rustv_modules::serde::Serialize + rustv_modules::serde::de::DeserializeOwned",
@@ -3348,7 +3350,7 @@ impl Parser {
                     custom = format!(" + rv_{bound}");
                     &custom
                 }
-                _ => return Err(format!("unknown bound {bound} for {name}, expected eq, ord, add, number, show, json or send")),
+                _ => return Err(format!("unknown bound {bound} for {name}, expected eq, ord, add, number, integer, signed, float, show, json or send")),
             });
             if !self.at("+") { return Ok(code); }
             self.discard()?;

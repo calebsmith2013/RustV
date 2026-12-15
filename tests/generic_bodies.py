@@ -47,8 +47,8 @@ fn plus<C>(C x) -> C { x + x }
 fn same<D>(D x, D y) -> bool { x == y }
 fn scale<E: add>(E x) -> E { x * x }
 fn label<F: number>(F x) -> text { f"{x}" }
-""", "declare `A: show`", "declare `B: eq + ord`", "declare `C: add`", "declare `D: eq`",
-           "declare `E: add + number`", "declare `F: number + show`")
+""", "declare `A: show`", "declare `B: ord`", "declare `C: add`", "declare `D: eq`",
+           "declare `E: number`", "declare `F: number + show`")
     reject(work, 'fn sign<T: number>(T value) -> text { f"{value:+}" }', "declare `T: number + show`")
     reject(work, 'fn sign<T: show>(T value) -> text { f"{value:+}" }', "declare `T: show + number`")
     reject(work, """struct Boxed<T>(T value);

@@ -54,10 +54,16 @@ fn parse_bounds(list<text> tokens, int start, text parameter, bool freestanding,
             return ParsedType("", item.next, "duplicate bound " + name + " for " + parameter);
         }
         push(seen, name);
+        if list_contains(seen, "float") && (list_contains(seen, "integer") || list_contains(seen, "ord")) {
+            return ParsedType("", item.next, "float cannot be combined with integer or ord for " + parameter);
+        }
         if name == "eq" { code += " + PartialEq"; }
         else if name == "ord" { code += " + Ord"; }
         else if name == "add" { code += " + RvAdd"; }
         else if name == "number" { code += " + RvNumber"; }
+        else if name == "integer" { code += " + RvInteger"; }
+        else if name == "float" { code += " + RvFloat"; }
+        else if name == "signed" { code += " + RvSigned"; }
         else if name == "show" {
             if freestanding { return ParsedType("", item.next, "show requires the text runtime"); }
             code += " + RvTextPart";
@@ -69,7 +75,7 @@ fn parse_bounds(list<text> tokens, int start, text parameter, bool freestanding,
         else if list_contains(traits, name) { code += " + rv_" + name; }
         else {
             return ParsedType("", item.next,
-                "unknown bound " + name + " for " + parameter + ", expected eq, ord, add, number, show, json or send");
+                "unknown bound " + name + " for " + parameter + ", expected eq, ord, add, number, integer, signed, float, show, json or send");
         }
         if type_token(tokens, item.next) != "+" { break ParsedType(code, item.next, ""); }
         pos = item.next + 1;

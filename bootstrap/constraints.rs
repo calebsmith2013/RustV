@@ -54,7 +54,7 @@ impl Contracts {
         if !self.defined.insert(name.to_owned()) {
             return Err(format!("duplicate trait {name}"));
         }
-        if matches!(name, "add" | "number" | "ord" | "eq" | "send" | "show" | "json" | "Self") {
+        if matches!(name, "add" | "number" | "integer" | "signed" | "float" | "ord" | "eq" | "send" | "show" | "json" | "Self") {
             return Err(format!("reserved trait name {name}"));
         }
         Ok(())

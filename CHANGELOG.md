@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Numeric generic bounds](docs/language.md#generic-constraints) let one function work with integer masks and ranges (`T: integer`), negation (`T: signed`) or decimal precision (`T: float`). These names are now reserved for built-in bounds. Rename any user trait that used one of them.
+
 - [`std binary`](docs/api/binary.md) reads and writes fixed-width integers in either byte order, unsigned LEB128, signed ZigZag integers and length-prefixed records. Bounded sections share the original buffer. Decode errors identify the failing byte offset.
 
 - [Compound bit assignments](docs/language.md#integer-bits-and-precedence) update mutable integers, fields, list elements and individual bytes with `&=`, `|=`, `^=`, `<<=` and `>>=`. Shifts use the low six bits of the count.
@@ -59,6 +61,8 @@
 - RustV checks [generic bounds](docs/language.md#generic-constraints) on inferred and explicit arguments before calling Rust. Errors point to calls, constructors and enum variants, including through aliases and across local modules.
 
 ### Changed
+
+- Missing-bound suggestions preserve unrelated constraints and remove weaker ones. For example, a comparison on `T: eq` suggests `T: ord`. Editor completions omit implied and incompatible bounds, including inside `impl` blocks.
 
 - Compiler startup does less work for short programs. The first library call looks up only the signatures, argument labels and record fields it needs. Compare five small programs in fresh compiler processes with [the startup benchmark](docs/toolchain.md#compile-speed).
 

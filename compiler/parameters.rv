@@ -2,12 +2,30 @@
 // A generic body must hold for every caller. Its declaration proves only
 // the named bounds and implications guaranteed by the language. Number
 // admits floats, so comparisons are valid but total ordering is not.
+enum BoundProof { Implied, Conflict, Missing }
+
+fn bound_proof(text bound, text needed) -> BoundProof {
+    if bound == needed { return BoundProof::Implied; }
+    let numeric = bound == "number" || bound == "integer" || bound == "signed" || bound == "float";
+    if numeric && (needed == "number" || needed == "add") { return BoundProof::Implied; }
+    if bound == "integer" && needed == "ord" { return BoundProof::Implied; }
+    if bound == "float" && needed == "signed" { return BoundProof::Implied; }
+    if (bound == "ord" || numeric) && (needed == "eq" || needed == "<=") { return BoundProof::Implied; }
+    if (bound == "float" && (needed == "integer" || needed == "ord")) ||
+        (needed == "float" && (bound == "integer" || bound == "ord")) {
+        return BoundProof::Conflict;
+    }
+    BoundProof::Missing
+}
+
 fn parameter_problem(text name, list<text> declared, text needed) -> text {
     for bound in declared {
-        if bound == needed { return ""; }
-        if bound == "number" && needed == "add" { return ""; }
-        if (bound == "ord" || bound == "number") && (needed == "eq" || needed == "<=") {
-            return "";
+        match bound_proof(bound, needed) {
+            BoundProof::Implied { return ""; }
+            BoundProof::Conflict {
+                return text_join(["the `", bound, "` bound on ", name, " excludes `", needed, "`"], "");
+            }
+            BoundProof::Missing {}
         }
     }
     let required = if needed == "<=" { "ord" } else { needed };
@@ -18,6 +36,11 @@ fn parameter_problem(text name, list<text> declared, text needed) -> text {
         return "declare `" + name + ": " + required + "` in the type parameters";
     }
     let mut bounds = "";
-    for bound in declared { bounds += bound + " + "; }
+    // Drop weaker bounds from the suggestion. For instance, ord already
+    // includes eq. Keep unrelated bounds such as show.
+    for bound in declared {
+        if let BoundProof::Implied = bound_proof(required, bound) { continue; }
+        bounds += bound + " + ";
+    }
     "declare `" + name + ": " + bounds + required + "` in the type parameters"
 }

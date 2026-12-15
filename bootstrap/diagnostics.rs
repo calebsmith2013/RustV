@@ -331,6 +331,12 @@ impl Sources {
         } else if id == Some("E0277") &&
             (description.contains("Serialize") || description.contains("Deserialize")) {
             title = "expected a JSON-compatible type. Use `json struct` for a record or `T: json` for a type parameter".into();
+        } else if id == Some("E0277") && description.contains("RvInteger`") {
+            title = "the `integer` bound requires int or i64".into();
+        } else if id == Some("E0277") && description.contains("RvSigned`") {
+            title = "the `signed` bound requires i64, f32 or f64".into();
+        } else if id == Some("E0277") && description.contains("RvFloat`") {
+            title = "the `float` bound requires f32 or f64".into();
         } else if id == Some("E0277") && description.contains("RvNumber") {
             title = "the `number` bound requires int, i64, f32 or f64".into();
         } else if id == Some("E0271") && description.contains("a future that resolves to")
@@ -426,6 +432,9 @@ impl Sources {
                         " + rustv_std::RvAdd" | " + RvAdd" => "add",
                         " + rustv_std::RvTextPart" | " + RvTextPart" => "show",
                         " + rustv_std::RvNumber" | " + RvNumber" => "number",
+                        " + rustv_std::RvInteger" | " + RvInteger" => "integer",
+                        " + rustv_std::RvSigned" | " + RvSigned" => "signed",
+                        " + rustv_std::RvFloat" | " + RvFloat" => "float",
                         " + std::marker::Send" | " + std::marker::Sync" => "send",
                         op if op.contains("Serialize") || op.contains("Deserialize") => "json",
                         op if ["Sub", "Mul", "Div", "Rem"].iter().any(|name|

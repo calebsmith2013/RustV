@@ -5,7 +5,21 @@
 enum BoundRule { Accept, Elements, Reject(text) }
 
 fn bound_rule(text name, text bound, bool declared, bool implemented) -> BoundRule {
-    let numeric = name == "int" || name == "i64" || name == "f32" || name == "f64";
+    let integer = name == "int" || name == "i64";
+    let floating = name == "f32" || name == "f64";
+    let numeric = integer || floating;
+    if bound == "integer" {
+        if integer { return BoundRule::Accept; }
+        return BoundRule::Reject("the `integer` bound requires int or i64");
+    }
+    if bound == "signed" {
+        if name == "i64" || floating { return BoundRule::Accept; }
+        return BoundRule::Reject("the `signed` bound requires i64, f32 or f64");
+    }
+    if bound == "float" {
+        if floating { return BoundRule::Accept; }
+        return BoundRule::Reject("the `float` bound requires f32 or f64");
+    }
     if bound == "number" {
         if numeric { return BoundRule::Accept; }
         return BoundRule::Reject("the `number` bound requires int, i64, f32 or f64");

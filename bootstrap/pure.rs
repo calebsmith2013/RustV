@@ -170,34 +170,6 @@ impl RvTextPart for f64 {
     fn display(self) -> RvTextDisplay { RvTextDisplay::Float(self) }
 }
 
-#[diagnostic::on_unimplemented(
-    message = "interpolation precision needs f32 or f64",
-    label = "use a decimal value or omit the precision"
-)]
-pub trait RvFloatPart {
-    fn decimal(self) -> f64;
-}
-impl RvFloatPart for f32 {
-    fn decimal(self) -> f64 { self.into() }
-}
-impl RvFloatPart for f64 {
-    fn decimal(self) -> f64 { self }
-}
-
-#[diagnostic::on_unimplemented(
-    message = "binary, octal and hexadecimal formats need int or i64",
-    label = "use an integer or omit the base"
-)]
-pub trait RvIntegerPart {
-    fn integer(self) -> u64;
-}
-impl RvIntegerPart for u64 {
-    fn integer(self) -> u64 { self }
-}
-impl RvIntegerPart for i64 {
-    fn integer(self) -> u64 { self as u64 }
-}
-
 // UTF-8 whitespace width at a byte offset, or zero for other input.
 pub async fn rv_whitespace_width(data: Arc<[u8]>, index: u64) -> u64 {
     RvRead::rv_whitespace_width(&data, index)

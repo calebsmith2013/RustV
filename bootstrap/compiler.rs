@@ -1355,8 +1355,12 @@ fn link(
     let LinkPlan {
         #[cfg(portable_sdk)]
         portable,
-        input, code, libraries, partition, incremental, checking, optimize, native, host, host_tests,
+        input, code, libraries, partition, checking, optimize, native, host, host_tests,
         shared, with_engine, interface,
+        #[cfg(not(target_arch = "wasm32"))]
+        incremental,
+        #[cfg(target_arch = "wasm32")]
+        incremental: _,
     } = *plan;
     let bundled = lib.join("backend");
     let use_bundle = !cfg!(portable_sdk) && !libraries.external && bundled.is_dir();
@@ -1742,6 +1746,15 @@ mod scanner {
             rv_MethodChoice::v_WrongReceiver(i) => Choice::WrongReceiver(i as usize),
             rv_MethodChoice::v_Ambiguous => Choice::Ambiguous,
             rv_MethodChoice::v_Missing => Choice::Missing,
+        }
+    }
+
+    pub(super) fn bound_proof(bound: &str, needed: &str) -> super::obligations::Proof {
+        use super::obligations::Proof;
+        match rv_bound_proof(bound.to_owned(), needed.to_owned()) {
+            rv_BoundProof::v_Implied => Proof::Implied,
+            rv_BoundProof::v_Conflict => Proof::Conflict,
+            rv_BoundProof::v_Missing => Proof::Missing,
         }
     }
 

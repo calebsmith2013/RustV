@@ -11,22 +11,60 @@ pub(super) struct Parameter {
     pub bounds: Vec<String>,
 }
 
+pub(super) enum Proof {
+    Implied,
+    Conflict,
+    Missing,
+}
+
+#[cfg(rv_scanner)]
+use super::scanner::bound_proof;
+
+#[cfg(not(rv_scanner))]
+fn bound_proof(bound: &str, needed: &str) -> Proof {
+    let numeric = matches!(bound, "number" | "integer" | "signed" | "float");
+    if bound == needed || numeric && matches!(needed, "number" | "add")
+        || bound == "integer" && needed == "ord"
+        || bound == "float" && needed == "signed"
+        || (bound == "ord" || numeric) && matches!(needed, "eq" | "<=")
+    {
+        Proof::Implied
+    } else if bound == "float" && matches!(needed, "integer" | "ord")
+        || needed == "float" && matches!(bound, "integer" | "ord")
+    {
+        Proof::Conflict
+    } else {
+        Proof::Missing
+    }
+}
+
+pub(super) fn adds_bound(bound: &str, candidate: &str) -> bool {
+    matches!(bound_proof(bound, candidate), Proof::Missing)
+}
+
 impl Parameter {
     pub fn problem(&self, needed: &str) -> Option<String> {
         #[cfg(rv_scanner)]
         { super::scanner::parameter_problem(&self.name, &self.bounds, needed) }
         #[cfg(not(rv_scanner))]
         {
-            if self.bounds.iter().any(|bound| bound == needed
-                || bound == "number" && needed == "add"
-                || matches!(bound.as_str(), "ord" | "number") && matches!(needed, "eq" | "<=")
-            ) { return None; }
+            for bound in &self.bounds {
+                match bound_proof(bound, needed) {
+                    Proof::Implied => return None,
+                    Proof::Conflict => {
+                        return Some(format!("the `{bound}` bound on {} excludes `{needed}`", self.name));
+                    }
+                    Proof::Missing => {}
+                }
+            }
             let required = if needed == "<=" { "ord" } else { needed };
             if self.name == "Self" {
                 return Some(format!("default method requires `Self: {required}`, which the trait does not guarantee"));
             }
-            let mut all = self.bounds.clone();
-            all.push(required.into());
+            let mut all: Vec<_> = self.bounds.iter().map(String::as_str)
+                .filter(|bound| !matches!(bound_proof(required, bound), Proof::Implied))
+                .collect();
+            all.push(required);
             Some(format!("declare `{}: {}` in the type parameters", self.name, all.join(" + ")))
         }
     }
@@ -46,12 +84,15 @@ fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> Rul
     let numeric = matches!(name, "int" | "i64" | "f32" | "f64");
     let composite = matches!(name, "option" | "result" | "tuple" | "box" | "list" | "set");
     let problem = match bound {
+        "integer" if !matches!(name, "int" | "i64") => "the `integer` bound requires int or i64",
+        "signed" if !matches!(name, "i64" | "f32" | "f64") => "the `signed` bound requires i64, f32 or f64",
+        "float" if !matches!(name, "f32" | "f64") => "the `float` bound requires f32 or f64",
         "number" if !numeric => "the `number` bound requires int, i64, f32 or f64",
         "add" if !numeric && name != "text" => "the `add` bound requires text or numbers",
         "show" if !numeric && !matches!(name, "bool" | "text") => {
             "interpolation requires text, a number or bool"
         }
-        "number" | "add" | "show" | "send" => return Rule::Accept,
+        "integer" | "signed" | "float" | "number" | "add" | "show" | "send" => return Rule::Accept,
         "<=" | "ord" if composite || implemented => return Rule::Elements,
         "<=" if declared || matches!(name, "map" | "fn" | "iter.Iter") => {
             "ordered comparison requires a type with an ordering"

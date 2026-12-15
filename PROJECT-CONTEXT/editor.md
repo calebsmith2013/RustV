@@ -151,6 +151,8 @@ Run `python3 tests/project_docs.py` across all three stages. With Playwright ins
 
 ## Native language server
 
+In a type parameter list, `bootstrap/lsp/features.rs` calls `obligations::adds_bound` to omit bounds already guaranteed or ruled out by a previous one. This includes `impl<T: ...>` blocks. Run `python3 tests/lsp.py --catalog` to check completions and inferred diagnostics against the driver.
+
 The incremental worker passes `diagnostics` alongside human errors. `check::collect_source` converts byte offsets to UTF-16 ranges, including links to the declaration in other files. Documented SDK packages run in this same worker. For packages outside the catalog and mixed Cargo projects the fallback reads rendered diagnostics and keeps Cargo disabled. Preserve the spelling suggestions used by `fixes::suggestion`.
 
 The `textDocument/inlayHint` and local hover requests use `bootstrap/lsp/hints.rs`. The worker receives the same bounded project snapshot as rename. It runs `type_report::inspect` with no backend. Cache a single exact set of paths and contents, including unsaved dependencies. Discard hints on errors and release the cache on last close. Keep the editor range half-open and convert offsets to UTF-16 at the protocol boundary. Run `python3 tests/lsp.py build/rustv1` to check dependency edits, failed checks and restoration from disk.
