@@ -631,6 +631,21 @@ fn main() {
                        and message in error["message"] for error in errors), errors
         edit(44, sample.replace("label: bool", "label: text").replace(".cout", ".count"))
         assert diagnostics(44) == []
+        sample = """fn count(bool flag) -> int {
+    if flag { "first" } else {
+        match flag { true { 3 } false { false } }
+    }
+}
+fn main() {}"""
+        edit(45, sample)
+        errors = diagnostics(45)
+        assert len(errors) == 2, errors
+        for fragment, found in [('"first"', "text"), ("false }", "bool")]:
+            assert any(error["range"]["start"] == position(sample, fragment)
+                       and f"expected `int`, found `{found}`" in error["message"]
+                       for error in errors), errors
+        edit(46, sample.replace('"first"', "1").replace("{ false }", "{ 0 }"))
+        assert diagnostics(46) == []
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

@@ -293,6 +293,14 @@ impl Graph {
         }
     }
 
+    // A surrounding annotation or return type constrains the branches
+    // before the first arm does. Pin a mismatch to the offending value.
+    pub fn branch(&mut self, pos: usize) -> Id {
+        let output = self.fresh();
+        self.reserve(pos, output);
+        output
+    }
+
     // Apply the contextual type of a closure before checking its body.
     // Otherwise, a wrong return value could decide a parameter's type.
     pub fn closure(&mut self, pos: usize, parts: Vec<Id>) -> Id {

@@ -893,6 +893,7 @@ impl Parser {
         let pos = self.words.pos - 1;
         let mut value = self.expression(scope, 0)?;
         self.expect("{")?;
+        let output = self.declarations.typing.graph.branch(pos);
         let mut arms: Vec<Arm> = Vec::new();
         let mut coverage = Coverage::default();
         while !self.at("}") {
@@ -935,7 +936,7 @@ impl Parser {
                 None
             };
             let mut body = String::new();
-            self.block(inner, &mut body)?;
+            self.block_with_prefix(inner, &mut body, "", output)?;
             arms.push(Arm {
                 choices,
                 names,
@@ -947,6 +948,7 @@ impl Parser {
         if arms.iter().all(|arm| arm.guard.is_some()) {
             return Err("match needs an unconditional arm".into());
         }
+        self.declarations.typing.graph.remember(pos, self.words.pos, output);
         coverage.check(&mut self.declarations, pos)?;
         let projected = arms.iter().any(|arm| arm.choices.iter().any(Case::needs_extraction));
         if !coverage.complete {

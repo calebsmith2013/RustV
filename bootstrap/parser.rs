@@ -84,10 +84,9 @@ struct Scope {
     bindings: HashMap<String, Binding>,
     types: HashMap<String, super::inference::Id>,
     return_type: super::inference::Id,
-    function_start: Option<usize>,
     stored_body: bool,
     output_hint: Option<std::rc::Rc<str>>,
-    tail: bool,
+    tail_type: super::inference::Id,
     receivers: HashMap<String, String>,
     loop_kind: LoopKind,
     loop_target: Option<usize>,
@@ -1277,7 +1276,6 @@ impl Parser {
         parts.push(inner.return_type);
         let id = self.declarations.typing.graph.closure(first, parts);
         let body_start = self.words.pos;
-        inner.function_start = Some(body_start);
         let body = if self.at("{") {
             self.callable_body(inner, result.as_deref())?
         } else {
@@ -2322,11 +2320,14 @@ impl Parser {
     }
 
     fn block(&mut self, scope: Scope, code: &mut String) -> Result<()> {
-        self.block_with_prefix(scope, code, "")
+        self.block_with_prefix(scope, code, "", 0)
     }
 
-    fn block_with_prefix(&mut self, mut scope: Scope, code: &mut String, prefix: &str) -> Result<()> {
-        scope.tail = scope.function_start == Some(self.words.pos);
+    fn block_with_prefix(&mut self, mut scope: Scope, code: &mut String, prefix: &str,
+                         tail_type: super::inference::Id) -> Result<()> {
+        // An arm supplies the value of its branch. An explicit return
+        // still targets the enclosing function or closure.
+        scope.tail_type = tail_type;
         self.expect("{")?;
         code.push_str("{\n");
         code.push_str(prefix);
@@ -2350,7 +2351,8 @@ impl Parser {
 
     fn body_with_prefix(&mut self, scope: Scope, result: Option<&str>, prefix: &str) -> Result<String> {
         let mut body = String::new();
-        self.block_with_prefix(scope, &mut body, prefix)?;
+        let output = scope.return_type;
+        self.block_with_prefix(scope, &mut body, prefix, output)?;
         if std::mem::take(&mut self.spawned) {
             let ty = result.map_or_else(String::new, |ty| format!(": {ty}"));
             body = format!("{{ let mut tasks = Vec::new(); let result{ty} = async {body}.await; join_tasks(tasks).await; result }}\n");
@@ -2452,7 +2454,7 @@ impl Parser {
         // continue keep their ordinary meaning inside the collected value.
         let guarded = self.at("if");
         if !guarded && collect.is_none() {
-            self.block_with_prefix(inner, code, &prefix)?;
+            self.block_with_prefix(inner, code, &prefix, 0)?;
             if lazy { code.push_str("}\n"); }
             return Ok(());
         }
@@ -2507,20 +2509,24 @@ impl Parser {
 
     // The final flag says whether an else block completed the chain.
     fn conditional(&mut self, scope: &Scope, require_else: bool) -> Result<(String, bool)> {
+        let first = self.words.pos - 1;
+        let output = self.declarations.typing.graph.branch(first);
         let mut code = String::new();
         loop {
             let (guard, success) = self.condition(scope)?;
             code.push_str(&format!("if {guard} "));
-            self.block(success.unwrap_or_else(|| scope.clone()), &mut code)?;
+            let arm = success.unwrap_or_else(|| scope.clone());
+            self.block_with_prefix(arm, &mut code, "", output)?;
             if !require_else && !self.at("else") { return Ok((code, false)); }
             self.expect("else")?;
             code.push_str("else ");
             if !self.at("if") {
-                self.block(scope.clone(), &mut code)?;
+                self.block_with_prefix(scope.clone(), &mut code, "", output)?;
                 break;
             }
             self.discard()?;
         }
+        self.declarations.typing.graph.remember(first, self.words.pos, output);
         Ok((code, true))
     }
 
@@ -2706,6 +2712,7 @@ impl Parser {
                     let value = self.finish_expression(scope, first, 0, branch)?;
                     // A standalone branch needs no semicolon between statements.
                     if self.words.pos == end && !self.at(";") {
+                        if self.at("}") { self.expect_expression(scope, first, scope.tail_type); }
                         code.push_str(&value);
                         return Ok(());
                     }
@@ -2716,7 +2723,7 @@ impl Parser {
                 // The final expression supplies the value of this block. An
                 // explicit semicolon discards it, including a mutation's result.
                 if self.at("}") {
-                    if scope.tail { self.expect_expression(scope, first, scope.return_type); }
+                    self.expect_expression(scope, first, scope.tail_type);
                     code.push_str(&value);
                     code.push('\n');
                     return Ok(());
@@ -3008,7 +3015,6 @@ impl Parser {
             if !self.at(")") { self.expect(",")?; }
         }
         let mut result = self.signature(&mut values)?;
-        values.scope.function_start = Some(self.words.pos);
         values.scope.return_type = values.interface.output;
         if !self.synchronous && (result.contains("dyn Fn(") || result.contains("rv_")) {
             // This includes aliases and nested function types. Other

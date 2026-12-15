@@ -2237,6 +2237,12 @@ The checker follows standard library calls even through an alias. After
 `push(names, 12);` points to `12`. A local declaration takes priority
 over a standard function of the same name.
 
+An `if` or `match` expression needs a consistent result across the branches
+that produce a value. In `let n: int = if ready { "four" } else { 4 };`
+the error points to `"four"`. Without an annotation, the first known result
+sets the type for the others. An explicit `return` inside a branch still
+uses the return type of the surrounding function or callback.
+
 RustV also checks operator operands and assignments to local variables.
 In `let mut count = 1 + 2 * 3;` the type of `count` is `int`. Assigning
 `false` to it points to the boolean with `E0308`. An operation such as

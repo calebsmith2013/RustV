@@ -51,6 +51,22 @@ fn main() {
                    "fn size(int n) -> int { n }")
     assert "function defined at " in errors and "other.rv:1:1" in errors
     assert "size(▶true)" in errors, errors
+    check(work, '''fn choose(bool flag) -> int {
+    if flag { "left" } else { 1 }
+}
+fn other(bool flag) -> text {
+    match flag { true { return "early"; } false { 21 } }
+}
+fn main() {
+    let words = if true { "a" } else if false { 32 } else { "b" };
+    let numbers: list<int> = match false { true { [2] } false { [false] } };
+    let nested: bool = if true { if false { 37 } else { true } } else { return; };
+    let plain: int = (if true { ("value", 4) } else { ("other", 5) }).0;
+    let wrong = match false { true { true } false { 19 } };
+    let f: fn(int) -> int = |n| { if n > 0 { n } else { "oops" } };
+}''', [('"left"', "int", "text"), ("21", "text", "int"), ("32", "text", "int"),
+       ('[false]', "int", "bool"), ("37", "bool", "int"),
+       ('(if true', "int", "text"), ("19", "bool", "int"), ('"oops"', "int", "text")])
     check(work, '''fn first<T>(T a, T b) -> T { a }
 fn reduce<T>(list<T> items, T fallback) -> T { fallback }
 fn main() {
