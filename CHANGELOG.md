@@ -4,6 +4,8 @@
 
 ### Added
 
+- [User-defined iterables](docs/language.md#iterate-over-your-own-types) work in loops and comprehensions. Give a record, enum or trait an `iter(self)` method that returns a collection, view or lazy iterator.
+
 - [`rustv watch check --fast`](docs/toolchain.md#watch-for-changes) and live editor diagnostics reuse unchanged function bodies across edits. A change to the project’s declarations rechecks all callers. Run `rustv check` for additional native diagnostics.
 
 - [Default trait methods](docs/language.md#default-trait-methods) can call required methods and return `Self`. Implementations can inherit or override them. The editor follows inherited methods to their definitions.

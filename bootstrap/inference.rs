@@ -32,6 +32,11 @@ pub(super) fn view_index(name: &str) -> Option<usize> {
     VIEWS.iter().position(|&(view, _)| view == name)
 }
 
+pub(super) fn iterable(name: &str) -> bool {
+    matches!(name, "list" | "bytes" | "text" | "set" | "map" | "iter.Iter" |
+        "map_key_view" | "map_value_view") || view_index(name).is_some()
+}
+
 pub(super) struct Term {
     pub name: String,
     pub args: Vec<Id>,
@@ -212,10 +217,7 @@ impl Requirement {
             Self::Iteration { paired: false } if name == "map" => {
                 Some("a map loop needs both a key and a value binding")
             }
-            Self::Iteration { .. } if !matches!(name,
-                "list" | "bytes" | "text" | "set" | "map" | "iter.Iter" |
-                "map_key_view" | "map_value_view"
-            ) && view_index(name).is_none() => Some("expected a collection or iterator after `in`"),
+            Self::Iteration { .. } if !iterable(name) => Some("expected a collection or iterator after `in`"),
             Self::Index if !matches!(name, "list" | "bytes") => {
                 Some("an index needs a list or bytes")
             }
@@ -731,15 +733,17 @@ impl Graph {
         None
     }
 
-    pub fn finish(
-        mut self,
-        starts: &[usize],
-        rules: &super::obligations::Rules,
-        resolve: impl Fn(&mut Graph, usize, Id, &str) -> Id,
-    ) -> Vec<Issue> {
-        if self.edges.is_empty() && self.requirements.is_empty() && self.notes.is_empty() && self.bounds.is_empty() {
-            return vec![];
-        }
+    // Lowering a user-defined iteration needs the concrete receiver
+    // before emitting the loop. Solve only when it is still a variable,
+    // leaving any unresolved reads available to the final type check.
+    pub fn resolved(
+        &mut self, id: Id, resolve: impl Fn(&mut Graph, usize, Id, &str) -> Id,
+    ) -> Id {
+        if !matches!(self.parts(id), Some(("?", _))) { return id; }
+        root(&self.solve(resolve).links, id)
+    }
+
+    fn solve(&mut self, resolve: impl Fn(&mut Graph, usize, Id, &str) -> Id) -> Solution {
         let mut solution = solve_types(&self.terms, &self.edges);
         // Merge unresolved projections with named fields in source order.
         // Each successful read retires its edge permanently. Forward the
@@ -767,7 +771,7 @@ impl Graph {
                 }
                 let position = self.positions[edge];
                 let value = match field {
-                    Some(name) => resolve(&mut self, position, source, &name),
+                    Some(name) => resolve(self, position, source, &name),
                     None => self.edges[edge].access.select(&self.terms[source as usize]),
                 };
                 let read = &mut self.edges[edge];
@@ -789,6 +793,20 @@ impl Graph {
             }
             solution = solve_types(&self.terms, &self.edges);
         }
+        self.deferred_fields = fields;
+        solution
+    }
+
+    pub fn finish(
+        mut self,
+        starts: &[usize],
+        rules: &super::obligations::Rules,
+        resolve: impl Fn(&mut Graph, usize, Id, &str) -> Id,
+    ) -> Vec<Issue> {
+        if self.edges.is_empty() && self.requirements.is_empty() && self.notes.is_empty() && self.bounds.is_empty() {
+            return vec![];
+        }
+        let solution = self.solve(resolve);
         let Solution { links, conflicts, .. } = solution;
         let mut issues: Vec<_> = conflicts
             .into_iter()

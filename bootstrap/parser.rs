@@ -2440,15 +2440,22 @@ impl Parser {
         };
         self.expect("in")?;
         let start = self.words.pos;
-        let collection = self.expression_in(scope, 0, true)?;
+        let mut collection = self.expression_in(scope, 0, true)?;
         let source = self.expression_type(scope, start);
         let range = self.at_range();
+        let source = if range { source } else {
+            self.iteration_source(scope, start, &mut collection, source).map_err(|message| {
+                self.words.pos = start + 1;
+                message
+            })?
+        };
         let (item, value) = if range { (source, 0) } else {
             self.declarations.typing.graph.iteration(start, source, second.is_some())
         };
         let first = first.bind(self, &mut inner, item);
         let second = second.map(|pattern| pattern.bind(self, &mut inner, value));
-        let lazy = !range && self.standard.contains("iter");
+        let lazy = !range && (self.standard.contains("iter")
+            || matches!(self.declarations.typing.graph.parts(source), Some(("iter.Iter", _))));
         if range {
             if second.is_some() {
                 return Err("integer range loop takes one binding".into());

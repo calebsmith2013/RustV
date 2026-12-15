@@ -1422,6 +1422,41 @@ Use separate brackets for nested lists. For example,
 `[[0, 1, 2], [3, 4, 5]]`. To combine the result with more values,
 [spread](#build-a-list-from-pieces) the list into a new one.
 
+### Iterate over your own types
+
+Give a record or enum a method named `iter` that takes just `self`.
+A loop or comprehension calls the method once, then visits the result.
+
+```rust
+use std iter;
+
+struct Span(int start, int end);
+
+impl Span {
+    fn iter(self) -> iter.Iter<int> { iter.range(self.start, self.end) }
+}
+
+fn main() {
+    let span = Span(3, 6);
+    for i, n in span { print(f"{i} = {n}"); }
+    let doubled = [for n in span { n * 2 }];
+}
+```
+
+The loop prints `0 = 3`, `1 = 4` and `2 = 5`. The comprehension starts
+another traversal and produces `[6, 8, 10]`. With a lazy
+[`iter.Iter<T>`](api/iter.md), `break` stops pulling values immediately.
+
+The method can also return a list, set, map, text, bytes or a sequence
+view. A map still needs two bindings for its keys and values. Generic
+records can use their own type arguments in the result. The method itself
+must have no type parameters or extra arguments. For a configurable
+traversal, call the method explicitly with its arguments.
+
+Make `iter` public to share it across modules. A trait can provide the
+method, including as a [default](#default-trait-methods). In a generic
+function, use that trait as the bound on the source type.
+
 ### Edit an element
 
 Use square brackets on a mutable list or byte buffer. Index expressions run once from left to right, then the right side runs, then RustV updates the destination. Earlier copies keep their old contents.

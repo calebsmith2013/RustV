@@ -519,6 +519,29 @@ impl Types {
         self.model.record_field(&mut self.graph, pos, id, field)
     }
 
+    pub fn resolved(&mut self, value: Id) -> Id {
+        self.graph.resolved(value, |graph, pos, id, field| {
+            self.model.record_field(graph, pos, id, field)
+        })
+    }
+
+    pub fn iterator_method(&mut self, target: &str, site: usize, receiver: Id) -> Result<Id, String> {
+        let header = self.model.functions.get(target).ok_or("missing iterator method")?;
+        if header.variables != 0 || !header.params.is_empty() {
+            return Err("implicit iteration needs fn iter(self) without extra parameters or type arguments".into());
+        }
+        let instance = self.specialize(target, Some(site), &[], receiver);
+        let output = self.resolved(instance.output);
+        if let Some((name, _)) = self.graph.parts(output) {
+            if !super::inference::iterable(name) {
+                return Err(format!("iter(self) must return a collection or iterator, found `{name}`"));
+            }
+        } else {
+            return Err("iter(self) must return a collection or iterator".into());
+        }
+        Ok(output)
+    }
+
     pub fn finish(&mut self, starts: &[usize]) -> Vec<super::inference::Issue> {
         let graph = std::mem::take(&mut self.graph);
         graph.finish(starts, &self.rules, |graph, pos, id, field| {

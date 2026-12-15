@@ -45,6 +45,10 @@ The symbol index identifies each method's enclosing type before code generation.
 
 `compiler/dispatch.rv` and `bootstrap/methods.rs` choose a visible receiver and distinguish associated functions from value methods. The scanner and body parser share `signatures::receiver_width`. For a type call, specialize the enclosing type separately from the function slots and omit the runtime receiver. `Self` inside an `impl` uses the current type, including defaults that forward via `Self::` in generated Rust. A pattern or callback can provide an inferred type even without a named constructor. Run `python3 tests/associated.py`, `python3 tests/receiver_types.py`, `python3 tests/methods.py` and `python3 tests/lsp.py`.
 
+## User-defined iteration
+
+`Parser::iteration_source` in `bootstrap/implementations.rs` chooses a visible `iter(self)` before the usual loop or comprehension binds its patterns. Resolve an inferred source only when the project has an `iter` method. Pending projections remain available for final checking. Apply one conversion, then use the existing index, map, view or lazy stream path. A returned `iter.Iter` needs `Advance` even when the importing module uses no `std iter` alias. Run `python3 tests/user_iteration.py` and `python3 tests/iter.py`.
+
 ## User-defined bounds
 
 For default methods, discovery records whether a trait declaration has a body. After all signatures are known, `Methods::link_defaults` links each inherited name to the original trait signature unless the implementation supplies an override. Keep an empty `impl` in this pass. The seed and `compiler/constraints.rv` require only bodyless methods. Run `python3 tests/trait_defaults.py` to compare native and synchronous execution, across-module visibility and diagnostics.

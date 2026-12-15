@@ -137,6 +137,37 @@ impl Parser {
         Ok((format!("::<{}>", types.join(",")), slots))
     }
 
+    // User iteration is a single ordinary method call. It must select a
+    // visible receiver, including when it comes from a trait bound. Keep
+    // the original expression inside the call so it executes exactly once.
+    pub(super) fn iteration_source(
+        &mut self, scope: &Scope, first: usize, expression: &mut String, ty: super::super::inference::Id,
+    ) -> Result<super::super::inference::Id> {
+        let methods = &self.declarations.methods;
+        if !methods.named("iter") { return Ok(ty); }
+        let source = self.declarations.typing.resolved(ty);
+        let owner = match self.declarations.typing.graph.parts(source) {
+            Some((name, _)) if methods.declared(name) => name.to_owned(),
+            Some((name, _)) if name != "?" => return Ok(ty),
+            _ => {
+                let Some(owner) = methods.receiver(&self.words.all[first..self.words.pos], &scope.receivers)
+                    else { return Ok(ty) };
+                owner
+            }
+        };
+        let resolved = self.declarations.contracts.receiver(&owner, "iter")?;
+        if !methods.known(resolved) { return Ok(ty); }
+        let target = methods.resolve(Some(resolved), "iter", &self.declarations.namespace, false, |_, _| false)?;
+        let output = self.declarations.typing.iterator_method(&target, first, source)?;
+        if scope.stored_body { self.deferred_calls.insert(target); }
+        *expression = if self.synchronous {
+            format!("({expression}).rv_iter()")
+        } else {
+            format!("Box::pin(({expression}).rv_iter()).await")
+        };
+        Ok(output)
+    }
+
     pub(super) fn method_call(
         &mut self, scope: &Scope, first: usize, receiver: String, name: &str, ty: super::super::inference::Id,
     ) -> Result<String> {

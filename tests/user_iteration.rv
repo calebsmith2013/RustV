@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std iter as it;
+
+struct Span(int start, int end);
+impl Span {
+    fn iter(self) -> it.Iter<int> { it.range(self.start, self.end) }
+}
+
+struct Pair<T>(T left, T right);
+impl<T> Pair<T> {
+    fn iter(self) -> list<T> { [self.left, self.right] }
+}
+
+trait Names {
+    fn iter(self) -> list<text> { ["elm", "oak"] }
+}
+enum Trees { Park, Wood }
+impl Names for Trees {}
+
+fn count<T: Names>(T names) -> int {
+    let mut n = 0;
+    for item in names { if item != "" { n += 1; } }
+    n
+}
+
+struct Dict(map<text, int> table);
+impl Dict { fn iter(self) -> map<text, int> { self.table } }
+struct Holder<T>(T data);
+fn keep<T>(T item) -> T { item }
+fn observed() -> Span { print("once"); Span(3, 7) }
+
+fn main() -> result<unit> {
+    let mut total = 0;
+    for index, item in observed() {
+        if index == 2 { break; }
+        total += item;
+    }
+    if total != 7 { return err("early exit"); }
+    let values = Pair("one", "two");
+    let rows = [for i, name in values { f"{i}:{name}" }];
+    if rows != ["0:one", "1:two"] { return err("indices"); }
+    if [for value in values { value }] != ["one", "two"] { return err("snapshot"); }
+    let kept = keep(Holder(Pair(2, 7)));
+    if [for n in kept.data if n > 3 { n * 2 }] != [14] { return err("projection"); }
+    if [for n in keep(Span(2, 6)) { n }] != [2, 3, 4, 5] { return err("generic"); }
+    if [for let some(n) in Pair(none(), some(3)) { n }] != [3] { return err("filter"); }
+    if count(Trees::Park) != 2 { return err("bound"); }
+    if [for tree in Trees::Wood { tree }] != ["elm", "oak"] { return err("default"); }
+    let mut table = map<text, int>();
+    put(table, "k", 8);
+    for key, value in Dict(table) {
+        if key != "k" || value != 8 { return err("pairs"); }
+        total += value;
+    }
+    if total != 15 { return err("map"); }
+    print("iteration ok");
+    ok(())
+}
