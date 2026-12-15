@@ -5,13 +5,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tarfile
 import tempfile
 
 import build_lantern as desktop
 import build_lantern_web as web
 from build_portable_sdk import BUILD, ROOT, SUFFIX
 import lantern_package
+import sdk_archive
 from package_portable_release import HOSTS, add_notices, inspect_kit, sha256
 
 
@@ -67,23 +67,15 @@ def assemble(kit, host, repository, stage, work):
 def package(stage, archive, manifest):
     # The base kit pins the component before the kit itself is archived.
     # The separate inventory verifies repeat installs without a download.
-    inventory = []
-    with tarfile.open(archive, "w:gz", compresslevel=4, dereference=True) as stream:
-        for file in sorted(stage.rglob("*")):
-            name = file.relative_to(stage).as_posix()
-            if file.is_symlink() or any(c in name for c in "\n\r\\:"):
-                raise ValueError(f"unsupported component path {name!r}")
-            if file.is_dir():
-                continue
-            if not file.is_file():
-                raise ValueError(f"expected a regular file for {name!r}")
-            info = stream.gettarinfo(str(file), name)
-            info.uid = info.gid = info.mtime = 0
-            info.uname = info.gname = ""
-            info.mode = 0o644
-            with file.open("rb") as data:
-                stream.addfile(info, data)
-            inventory.append(f"{sha256(file)}  {name}\n")
+    items = {}
+    for file in sorted(stage.rglob("*")):
+        name = file.relative_to(stage).as_posix()
+        if file.is_symlink() or any(c in name for c in "\n\r\\:"):
+            raise ValueError(f"unsupported component path {name!r}")
+        if not file.is_dir():
+            items[name] = file
+    sdk_archive.tar_gz(archive, items, executable=False)
+    inventory = [f"{sha256(file)}  {name}\n" for name, file in items.items()]
     manifest.write_bytes((f"{sha256(archive)}  {archive.name}\n" + "".join(inventory)).encode())
     print(f"Packaged {len(inventory)} Lantern files for {archive.name}")
 

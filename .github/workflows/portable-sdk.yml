@@ -131,6 +131,7 @@ jobs:
         run: |
           python tests/runtime_inputs.py
           python tests/sdk_package_list.py
+          python tests/release_archives.py
       - name: Build from the locked source mirror
         if: env.SELECTED == 'true'
         run: python tools/build_portable_sdk.py --embed-tools --embed-cargo --release-packages --data-libs --output build/kit

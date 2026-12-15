@@ -35,6 +35,7 @@
 
 ### Changed
 
+- Portable SDK and Lantern component archives use stronger compression, sorted entries and fixed timestamps. Packaging the same files again with the same tools produces the same checksum.
 - Optimized SDK applications built with `rustv build -O` omit debug sections while retaining function symbols. Windows MSVC builds use a content-based linker timestamp in this mode.
 - Simple byte, list, map and set lookups read local values and fields directly. Computing a key can still mutate the input without changing the snapshot passed to the lookup. The compiler also avoids cloning known scalar locals and boxing calls to small functions without nested calls.
 - [Frontend benchmarks](docs/toolchain.md#compile-speed) can compare the current stages with a previous compiler using the same input files.

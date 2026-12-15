@@ -3,15 +3,14 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path, PurePosixPath
 import shutil
-import tarfile
 import tempfile
 import tomllib
 import zipfile
 
 from docs_licenses import LICENSE_NAMES
+import sdk_archive
 import sdk_packages
 import vendor_sdk
 
@@ -172,18 +171,9 @@ def package(kit, manual, target, output):
                     items[name] = path
         archive = work / filename
         if windows:
-            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as stream:
-                for name, path in items.items():
-                    stream.write(path, name)
+            sdk_archive.windows_zip(archive, items)
         else:
-            with tarfile.open(archive, "w:gz", compresslevel=3) as stream:
-                for name, path in items.items():
-                    info = stream.gettarinfo(str(path), name)
-                    info.uid = info.gid = 0
-                    info.uname = info.gname = ""
-                    info.mode = 0o755 if os.access(path, os.X_OK) else 0o644
-                    with path.open("rb") as data:
-                        stream.addfile(info, data)
+            sdk_archive.tar_gz(archive, items)
         digest = sha256(archive)
         sums = f"{digest}  {filename}\n"
         component = kit / "components/lantern.sha256"

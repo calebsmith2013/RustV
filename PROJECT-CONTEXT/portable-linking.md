@@ -64,6 +64,10 @@ or more targets, also run `python3 tests/multi_target.py KIT` and
 do not prove that an executable runs on another system. Cross-check on
 the destination platform before shipping.
 
+## Portable archives
+
+`tools/sdk_archive.py` streams sorted regular files into ZIP and gzip-compressed tar archives. Keep executable modes on Unix, include full payloads for hard-linked inputs and normalize timestamps in both the container and members. The Lantern inventory pins the final compressed bytes. Run `python3 tests/release_archives.py` to compare different source roots and file times with the same compressor. Two independently compiled SDKs can have different inputs.
+
 ## Data libraries in portable releases
 
 The 0.0.4 release workflow in `.github/workflows/portable-sdk.yml`

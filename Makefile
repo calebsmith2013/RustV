@@ -379,6 +379,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/sdk_commands.py
 	python3 tests/runtime_inputs.py
 	python3 tests/sdk_package_list.py
+	python3 tests/release_archives.py
 	python3 tests/watch.py
 	python3 tests/records.py
 	python3 tests/diagnostics.py
