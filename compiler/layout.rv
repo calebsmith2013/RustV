@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A generic field can carry its argument inline, behind a collection, or
+// only through recursive references. Resolve both slot properties before
+// looking for cycles in the concrete by-value edges.
+struct LayoutRule(int owner, int target, list<int> needs);
+struct LayoutAnswer(list<int> cycle, list<bool> active);
+
+fn layout_cycle(int count, list<LayoutRule> rules, list<int> waiting) -> list<int> {
+    // One-based links leave zero available as the end of an adjacency list.
+    let mut first = [for i in 0..count { 0 }];
+    let mut links = list<(int, int)>();
+    for index, rule in rules {
+        if rule.target < count && waiting[index] == 0 {
+            push(links, (rule.target, first[rule.owner]));
+            first[rule.owner] = list_len(links);
+        }
+    }
+    let mut seen = [for i in 0..count { false }];
+    let mut position = [for i in 0..count { count }];
+    let mut path = list<int>();
+    let mut stack = list<(int, bool)>();
+    for start in 0..count {
+        if seen[start] { continue; }
+        push(stack, (start, false));
+        while let some((at, leave)) = list_pop(stack) {
+            if leave {
+                position[at] = count;
+                list_pop(path);
+                continue;
+            }
+            if position[at] != count {
+                let mut cycle = [for i in position[at]..list_len(path) { path[i] }];
+                push(cycle, at);
+                return cycle;
+            }
+            if seen[at] { continue; }
+            seen[at] = true;
+            position[at] = list_len(path);
+            push(path, at);
+            push(stack, (at, true));
+            let mut link = first[at];
+            while link != 0 {
+                let (child, next) = links[link - 1];
+                push(stack, (child, false));
+                link = next;
+            }
+        }
+    }
+    path
+}
+
+fn solve_layout(int count, int slots, list<LayoutRule> rules) -> LayoutAnswer {
+    // Only visit a condition when it becomes true. This also handles
+    // repeated arguments and long chains of forwarding aliases.
+    let mut first = [for i in 0..slots { 0 }];
+    let mut links = list<(int, int)>();
+    let mut waiting = list<int>();
+    let mut ready = list<int>();
+    for index, rule in rules {
+        push(waiting, list_len(rule.needs));
+        if list_len(rule.needs) == 0 {
+            if rule.target >= count { push(ready, rule.target - count); }
+        } else {
+            for requirement in rule.needs {
+                push(links, (index, first[requirement]));
+                first[requirement] = list_len(links);
+            }
+        }
+    }
+    let mut active = [for i in 0..slots { false }];
+    while let some(slot) = list_pop(ready) {
+        if active[slot] { continue; }
+        active[slot] = true;
+        let mut link = first[slot];
+        while link != 0 {
+            let (index, next) = links[link - 1];
+            waiting[index] -= 1;
+            if waiting[index] == 0 && rules[index].target >= count {
+                push(ready, rules[index].target - count);
+            }
+            link = next;
+        }
+    }
+    LayoutAnswer(layout_cycle(count, rules, waiting), active)
+}

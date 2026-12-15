@@ -424,6 +424,13 @@ fn compile_tokens<S: AsRef<str>>(
         if errors.len() >= limit { break; }
     }
     if !errors.is_empty() { return Err(errors.join("\n")); }
+    // Names, generic arities and fields are now valid across the project.
+    if !libraries.for_cargo {
+        if let Some((index, offset, message)) = declarations.typing.layout_problem() {
+            let (file, text) = &sources[index];
+            return Err(source_error(report, file, text.as_ref(), offset, message));
+        }
+    }
     // Preserve the raw backend stream when explicitly requested. Declaration
     // errors have priority over type conflicts that might depend on them.
     if !libraries.for_cargo && (libraries.frontend_only || !libraries.complete_types || libraries.origins.is_some()) {
@@ -1661,6 +1668,17 @@ mod scanner {
 
     pub(super) fn flow_fallthrough(actions: Vec<rv_FlowAction>) -> Vec<u64> {
         Arc::unwrap_or_clone(rv_flow_fallthrough(RvList::new(actions)).0)
+    }
+
+    pub(super) fn solve_layout(count: usize, slots: usize, rules: Vec<super::semantic_types::layout::Rule>)
+        -> (Vec<usize>, Vec<bool>)
+    {
+        let rules = rules.into_iter().map(|rule| rv_LayoutRule {
+            p_owner: rule.owner as u64, p_target: rule.target as u64,
+            p_needs: RvList::new(rule.needs.into_iter().map(|n| n as u64).collect()),
+        }).collect();
+        let result = rv_solve_layout(count as u64, slots as u64, RvList::new(rules));
+        (result.p_cycle.0.iter().map(|&n| n as usize).collect(), Arc::unwrap_or_clone(result.p_active.0))
     }
 
     pub(super) fn direct_calls(bodies: Vec<super::calls::Body>) -> Vec<u64> {

@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+type Forest<T> = list<Tree<T>>;
+struct Branches<T>(Forest<T> items);
+enum Tree<T> { Leaf(T), Group(Branches<T>) }
+
+fn total(Tree<int> tree) -> int {
+    match tree {
+        Tree::Leaf(item) { item }
+        Tree::Group(children) {
+            let mut sum = 0;
+            for child in children.items { sum += total(child); }
+            sum
+        }
+    }
+}
+
+struct Step<T, U>(T first, list<U> rest);
+struct Path<T>(Step<T, Path<T>> steps);
+
+fn main() -> result<unit> {
+    let a = Tree::Leaf(4);
+    let pair = Tree::Group(Branches([Tree::Leaf(5), a]));
+    let tree = Tree::Group(Branches([a, pair, Tree::Leaf(7)]));
+    let score = total(tree);
+    let end: Path<text> = Path(Step("end", []));
+    let path = Path(Step("start", [end]));
+    let last = path.steps.rest[0].steps.first;
+    if score != 20 || last != "end" { return err("recursive storage"); }
+    print(f"{score} {last}");
+    ok(())
+}

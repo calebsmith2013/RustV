@@ -13,6 +13,12 @@
 - Ordinary source files share declarations but keep their imports local. Explicit namespaces begin with `module name;`. `bootstrap/modules.rs` binds file-local imports, checks visibility and preserves source offsets before callback discovery and constant folding. The browser interpreter receives these same tokens. Keep user-facing diagnostics and test case names readable. Exercise both paths with `python3 tests/local_modules.py build/rustv1` and `node tests/local_modules.cjs` after rebuilding the manual.
 - The compiler sorts inputs to keep module identities stable. `tools/rust-import/` also handles Cargo migration. Its existing `RustV.toml` workspace settings are described in [native projects](../docs/native-projects.md).
 
+## Recursive data
+
+`bootstrap/layout.rs` reads validated constructor and alias shapes from all files. `compiler/layout.rv` and the independent seed resolve two properties for each generic parameter. A parameter may be stored inline or used only through a collection. Passing it back to the same recursive declaration alone does neither. Enable a nested dependency only when every enclosing parameter carries it. After the worklist drains, an iterative walk over inline edges finds a cycle and reports the declaration path. The alias parser separately rejects cycles consisting entirely of aliases.
+
+Run `python3 tests/layouts.py` for all 343 three-record layouts with one field per record, 1,024 forwarding parameters, namespace resolution and a native and synchronous tree traversal.
+
 ## Incremental source checks
 
 `bootstrap/frontend.rs` keeps only the last successful source snapshot per session. `compiler/interfaces.rv` and its seed use the declaration scanner's opening braces to identify function bodies and embedded inputs. Retain everything outside function interiors with original offsets. Replay name binding, signatures, defaults and type checking against those headers plus changed bodies. Reuse requires identical file sets, identical interface tokens across all files, and byte-identical body text. Changing a constant, import, signature or default invalidates the project. Keep body elision out of translation, native metadata and verified rewrite paths.

@@ -982,6 +982,14 @@ The [undo history](api/history.md) in the standard library uses this
 feature. A `history.Timeline<bytes>` can remember a drawing and a
 `history.Timeline<text>` can remember its name.
 
+### Recursive data
+
+Every record and enum needs a finite size. In `struct Node(option<Node> next);`, the optional field would need space for another complete `Node` inside each node. Tuples, results and records that store a value directly have the same restriction. RustV traces the cycle through aliases and generic fields and reports the path at the declaration.
+
+A list stores its elements separately. A tree can hold any number of children with `struct Tree<T>(T label, list<Tree<T>> children);`. The `label` gives the type parameter a use outside the recursive references. If the tree carries no data of type `T`, omit the parameter.
+
+For a generic wrapper, the field type determines where each argument is stored. With `struct Step<A, B>(A first, list<B> rest);`, the field `Step<int, Path>` fits inside `Path`. Swapping the arguments to `Step<Path, int>` would put another complete path inside the first one.
+
 ## Text and byte literals
 
 Write Unicode directly between double quotes or use an escape. RustV compares

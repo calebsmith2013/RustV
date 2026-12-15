@@ -17,6 +17,7 @@ FIXTURES = {
     "generic_bodies": "generic bodies ok\n",
     "inferred_bindings": "🌱\n2..4\n",
     "control_paths": "21 22 4 16\n",
+    "recursive_values": "20 end\n",
     "function_values": "42 start increment 7\n",
     "pattern_coverage": "3 4\n4 10 11\n",
     "json_stream": "$.items[1].quantity: expected int, found text at line 1 column 68\n茶🍵 123 4\n",

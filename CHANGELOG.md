@@ -54,6 +54,8 @@
 
 ### Fixed
 
+- RustV reports [recursive data](docs/language.md#recursive-data) that would occupy infinite space, including cycles through aliases and generic wrappers. It points to the declaration and prints the cycle. Type parameters used only to refer back to the same type also get a source diagnostic.
+
 - The [source checker](docs/language.md#return-a-blocks-value) now catches blocks that can finish without their promised value, loop bodies that implicitly yield a value, and `let … else` blocks that can continue. A diverging branch can still stand in for any result type.
 
 - The source checker retains the types of opaque library handles inside results, generic arguments and callbacks. It distinguishes file readers from writers and checks channel payloads without a host compiler.

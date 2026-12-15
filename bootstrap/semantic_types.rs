@@ -9,6 +9,8 @@ use std::collections::{HashMap, HashSet};
 
 #[path = "standard_types.rs"]
 mod standard;
+#[path = "layout.rs"]
+pub(super) mod layout;
 pub(super) use standard::{explicit_parameters, operation_labels, operation_layout, operation_names};
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) use standard::{editor_signatures, standard_labels};
@@ -233,6 +235,7 @@ impl Shape {
 
 #[derive(Default)]
 struct Model {
+    layouts: Vec<layout::Site>,
     functions: HashMap<String, Header>,
     records: HashMap<String, (String, Vec<String>)>,
     enums: HashSet<String>,

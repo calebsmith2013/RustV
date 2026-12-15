@@ -166,6 +166,10 @@ impl Declarations {
         for symbol in symbols {
             let item = &words[symbol.first..symbol.end];
             let name = &item[1];
+            if matches!(item[0].as_str(), "struct" | "enum" | "type") {
+                self.typing.layout_site(item, file, starts[symbol.first + 1],
+                    symbol.variants.iter().map(|span| words[span.name].clone()));
+            }
             if matches!(item[0].as_str(), "struct" | "enum") {
                 let modifier = match &words[..symbol.first] {
                     [.., format, sparse] if format == "json" && sparse == "sparse" => "json",
