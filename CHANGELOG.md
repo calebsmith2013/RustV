@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Typed host functions](docs/embedded.md#typed-host-functions) let embedded RustV modules declare a Rust implementation with `host fn`. Fast library checks validate calls before linking. The compiler checks the Rust implementation when the host builds. The statistics module now passes a standalone source check.
+
 - RustV checks [standard and Lantern type names](docs/language.md#library-types) and their argument counts during fast checks. Editor completion lists type parameters, bounds and defaults. Hovering over a type shows its fields even when the constructor has the same name.
 
 - Ten [rolling statistics](docs/api/stats.md#measure-variation-in-a-moving-window) operations in RustV compute bounds, population summaries, spread, medians and percentiles. Numerical statistics run in synchronous hosts, native programs and compiled WebAssembly. CSV byte tables use the native runtime.

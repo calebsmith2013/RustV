@@ -428,6 +428,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/boxed_values.py
 	python3 tests/synchronous.py
 	python3 tests/inline_modules.py
+	python3 tests/host_functions.py
 	python3 tests/native_library.py
 	python3 tests/assets.py build/rustv2
 	build/rustv2 emit-sync --slices $(SDL_KERNELS) -o build/sdl_slices-stage2.rs

@@ -27,7 +27,7 @@ pub(super) fn inspect(
     json: bool,
 ) -> Result<String> {
     let sources = frontend::load(args, buffers)?;
-    let mut libraries = frontend::options();
+    let mut libraries = frontend::options(true);
     libraries.local_types = Some(Default::default());
     compile_sources(&sources, &mut libraries)?;
     let mut types = libraries.local_types.unwrap();

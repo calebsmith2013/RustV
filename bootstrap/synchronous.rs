@@ -96,6 +96,9 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
          #[allow(clippy::style, clippy::complexity, clippy::excessive_precision)]\n\
          #[forbid(unsafe_code)]\npub mod rustv {\n",
     ) };
+    if libraries.has_host_functions {
+        code.push_str("use super::host;\n");
+    }
     code.push_str(&support());
     code.push_str("\nmod rustv_modules {\n");
     // No C layout is involved here. Keep the slice implementation and
@@ -171,7 +174,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
             continue;
         }
         let filename = format!("core/{name}.rv");
-        let mut dependencies = Libraries { synchronous: true, ..Default::default() };
+        let mut dependencies = Libraries { synchronous: true, host_declarations: true, ..Default::default() };
         let mut inputs = vec![(Path::new(&filename), source)];
         if name == "music" {
             inputs.push((Path::new("core/notes.rv"), include_str!("../core/notes.rv")));
@@ -183,11 +186,11 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         ));
         // Keep the inner docs of the host helpers inside their own module.
         if matches!(name, "option" | "result" | "stats") {
-            code.push_str("mod values {\n");
+            code.push_str("mod host {\n");
             code.push_str(&synchronous_values(types).replace("use super::super::RvList;", "use super::RvList;"));
-            code.push_str("\n}\npub use self::values::*;\n");
+            code.push_str("\n}\npub use self::host::*;\n");
             if name == "stats" {
-                code.push_str("pub type Line = rv_Line; pub type rv_Summary = Summary;\n");
+                code.push_str("pub type Line = rv_Line;\n");
             }
         } else if name == "iter" {
             code.push_str(&synchronous_values(types));

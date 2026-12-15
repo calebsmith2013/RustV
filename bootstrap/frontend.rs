@@ -42,9 +42,10 @@ pub(super) fn load<'a>(
         .collect()
 }
 
-pub(super) fn options() -> Libraries {
+pub(super) fn options(library: bool) -> Libraries {
     Libraries {
         frontend_only: true,
+        host_declarations: library,
         complete_types: true,
         sdk_only: true,
         ..Libraries::default()
@@ -68,7 +69,7 @@ pub(super) fn source_check(
     buffers: Option<&Buffers>,
     report: Option<&Report>,
 ) -> Result<()> {
-    let mut libraries = options();
+    let mut libraries = options(library);
     compile_with_report(&load(args, buffers)?, &mut libraries, report)?;
     entry_point(library, &libraries)
 }
@@ -259,7 +260,7 @@ impl Session {
             };
             tokens.push(file);
         }
-        let mut libraries = options();
+        let mut libraries = options(library);
         compile_tokens(&files, &mut libraries, tokens, report)?;
         entry_point(library, &libraries)?;
         // Failed edits never replace the last valid project.

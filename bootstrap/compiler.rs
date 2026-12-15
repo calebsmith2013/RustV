@@ -292,6 +292,9 @@ struct Libraries {
     // Requested only for explicit type reports and editor inlay hints.
     local_types: Option<std::collections::BTreeMap<std::path::PathBuf, inference::LocalTypes>>,
     frontend_only: bool,
+    // A host must be supplied explicitly, or by the consumer of an emitted module.
+    host_declarations: bool,
+    has_host_functions: bool,
     // Cargo checks all sibling modules together and reports errors in native files too.
     for_cargo: bool,
     test_harness: bool,
@@ -488,6 +491,7 @@ fn compile_file(
         game_loop: false,
         canvas: false,
         exports: Vec::new(),
+        host_exports: Vec::new(),
         standard: Default::default(),
         external: Default::default(),
         aliases: Default::default(),
@@ -616,7 +620,9 @@ fn compile_file(
     }
     libraries.lantern |= imports_lantern;
     libraries.standard.extend(parser.standard.iter().cloned());
-    let items = parser.items(libraries.abi.as_mut()).map_err(|e| parse_error(&parser, e))?;
+    let items = parser.items(libraries.abi.as_mut(), libraries.host_declarations)
+        .map_err(|e| parse_error(&parser, e))?;
+    libraries.has_host_functions |= !parser.host_exports.is_empty();
     let items = source_sites::with_error_sites(items, input, source, &starts, parser.error_sites);
     #[cfg(not(target_arch = "wasm32"))]
     if let (Some(coverage), Some((_, positions))) = (&mut libraries.coverage, parser.probes) {
@@ -646,12 +652,17 @@ fn compile_file(
         String::new()
     } else if let Some(index) = unit {
         let names = parser.exports.join(", ");
+        let private = if parser.host_exports.is_empty() {
+            String::new()
+        } else {
+            format!("pub(crate) use self::source_{index}::{{{}}};\n", parser.host_exports.join(", "))
+        };
         format!(
             "mod source_{index} {{ use super::*;
 {items}
 }}
 pub use self::source_{index}::{{{names}}};
-"
+{private}"
         )
     } else {
         items
@@ -1095,6 +1106,7 @@ fn compile_command(
         inline,
         for_cargo,
         abi: native.then(|| abi::Interface::new(slices)),
+        host_declarations: !native && (host.is_some() || args[0] == "emit-module" || args[0] == "emit-sync"),
         ..Default::default()
     };
     #[cfg(not(target_arch = "wasm32"))]

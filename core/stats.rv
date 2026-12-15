@@ -2,6 +2,11 @@
 // Finite f64 samples. Running population summaries live in the host module.
 use std math;
 use std matrix;
+use std stats;
+
+// An intermediate block can have more variance than f64 can represent.
+// Only the complete window must fit. Keep partial states inside the module.
+host fn add_partial(stats.Series series, f64 value) -> result<stats.Series>;
 
 copy struct Line(f64 intercept, f64 slope, option<f64> r_squared);
 
@@ -314,9 +319,9 @@ fn smooth(list<f64> values, f64 alpha) -> result<list<f64>> {
     ok(out)
 }
 
-fn moving_summary(list<f64> values, int width) -> result<list<Summary>> {
+fn moving_summary(list<f64> values, int width) -> result<list<stats.Summary>> {
     if width == 0 { return err("moving summary needs a positive width"); }
-    let mut out = list<Summary>();
+    let mut out = list<stats.Summary>();
     let n = list_len(values);
     if width > n {
         for x in values { if !math.finite64(x) { return err("expected finite observations"); } }
@@ -325,7 +330,7 @@ fn moving_summary(list<f64> values, int width) -> result<list<Summary>> {
 
     // Split at block boundaries. A window consists of one suffix and
     // one prefix, so removing an outlier never subtracts two large moments.
-    let empty = series();
+    let empty = stats.series();
     let mut suffix = [for _ in 0..width { empty }];
     let mut start = 0;
     while start + width <= n {
@@ -341,8 +346,8 @@ fn moving_summary(list<f64> values, int width) -> result<list<Summary>> {
             if offset > 0 {
                 front = add_partial(front, values[start + width + offset - 1])?;
             }
-            let both = combine(suffix[offset], front)?;
-            let some(snapshot) = summary(both) else { return err("empty window"); };
+            let both = stats.combine(suffix[offset], front)?;
+            let some(snapshot) = stats.summary(both) else { return err("empty window"); };
             push(out, snapshot);
         }
         start += width;

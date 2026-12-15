@@ -284,6 +284,10 @@ After `make docs`, run `node tests/generic_bounds.cjs` for equality errors,
 `tests/empty_payloads.rv` and the [seat example](../docs/language.md#check-for-an-empty-seat)
 with the native compiler.
 
+## Typed host functions
+
+`host fn` is a bodyless top-level declaration. Use the ordinary symbol, signature, bound and call passes. `Libraries::host_declarations` enables it for explicitly embedded targets, fast library checks and type inspection. `Parser::function` emits a crate-private forwarding function so Rust validates even unused host signatures. The synchronous wrapper imports its sibling `host` module. Async consumers bring `host` into scope themselves. Keep multi-source reexports crate-private. Check `tests/host_functions.py` for all three stages and mismatched Rust definitions. Keep `use host;` for open-ended synchronous bindings.
+
 ## Libraries and targets
 
 The [data profile](../docs/portable-sdk.md#precompile-data-libraries) uses

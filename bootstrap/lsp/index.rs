@@ -486,7 +486,7 @@ impl Document {
                     while start > 0
                         && matches!(
                             self.word(start - 1),
-                            "pub" | "copy" | "eq" | "json" | "csv" | "sparse"
+                            "pub" | "copy" | "eq" | "json" | "csv" | "sparse" | "host"
                         )
                     {
                         start -= 1;
@@ -506,7 +506,11 @@ impl Document {
                             let close = closing[open].min(end);
                             for param in super::super::signatures::parameters(&self.names, open, close) {
                                 let detail = self.text_span(param.start, param.end);
-                                let limit = closing.get(end).copied().unwrap_or(count);
+                                let limit = if self.word(end) == ";" {
+                                    end
+                                } else {
+                                    closing.get(end).copied().unwrap_or(count)
+                                };
                                 if kind == 6 && self.word(param.name) == "self" && params.is_empty() {
                                     self.binding(param.name, limit, format!("{} self", methods[&i]));
                                     continue;

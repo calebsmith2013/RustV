@@ -208,6 +208,7 @@ pub(super) fn build(options: &targets::Options, host: &Path, mut args: &[OsStrin
     let mut libraries = Libraries {
         sdk_only: true,
         synchronous: true,
+        host_declarations: true,
         ..Default::default()
     };
     let module = if sources.is_empty() {

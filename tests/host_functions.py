@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Typed host definitions use RustV's normal call checker and stay crate-private."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from module_examples import ROOT, STAGES, SUFFIX
+
+
+BINDINGS = """host fn sum(int a, int b) -> int;
+host fn duplicate<T: eq>(T value) -> T;
+host fn twice(int x, fn(int) -> int op) -> int;
+host fn empty<T>() -> option<T>;
+host fn unused() -> bool;
+"""
+CODE = """fn measure(int base) -> int {
+    let zero = empty::<int>();
+    let start = duplicate(base);
+    twice(start, |n| sum(b: 1, a: n))
+}
+"""
+RUST = """
+#![forbid(unsafe_code)]
+#![allow(unused, nonstandard_style)]
+mod host {
+    pub(crate) fn rv_sum(a: u64, b: u64) -> u64 { a + b }
+    pub(crate) fn rv_duplicate<T>(value: T) -> T { value }
+    pub(crate) fn rv_empty<T>() -> Option<T> { None }
+    pub(crate) fn rv_twice(x: u64, op: impl Fn(u64) -> u64) -> u64 { op(op(x)) }
+    pub(crate) fn rv_unused() -> bool { true }
+}
+"""
+ASYNC = """
+fn main() {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+    let mut result = std::pin::pin!(device::rv_measure(40));
+    assert_eq!(result.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(42));
+}
+"""
+BAD = [
+    ("host fn main();", "cannot declare main"),
+    ("use std stats; fn partial() { let s = stats.add_partial(stats.series(), 1f64); }", "unknown stats operation"),
+    ("host fn delta() -> int { 1 }", "expected"),
+    ("host fn one(int x = 1);", "parameter defaults"),
+    ("host fn get(int n); fn get() {}", "duplicate"),
+    ("host fn load(int n); fn f() { load(); }", "argument"),
+    ('host fn load(int n); fn f() { load("1"); }', "int"),
+    ("host fn eq_value<T: ord>(T n); fn f() { eq_value(1f64); }", "ord"),
+    ("host fn get() -> text; fn f() -> bool { get() }", "bool"),
+]
+
+
+def fast(stage, sources, works=True):
+    result = subprocess.run([stage, "check", "--fast", "--lib", "--json", *sources],
+                            env=dict(os.environ, PATH=""), text=True, capture_output=True, timeout=40)
+    assert result.returncode == (0 if works else 1), result
+    answer = json.loads(result.stdout)
+    assert answer["ok"] == works, answer
+    return answer["diagnostics"]
+
+
+def verify_host(work, mode, single):
+    rust = work / "caller.rs"
+    exe = work / ("program" + SUFFIX)
+    host = RUST
+    if mode == "async":
+        host = host.replace("pub(crate) fn", "pub(crate) async fn").replace("impl Fn(", "impl AsyncFn(")
+        host = host.replace("op(op(x))", "op(op(x).await).await")
+        host += 'mod device { use super::host; include!("device.rs"); }\n' + ASYNC
+    else:
+        wrapper = 'include!("device.rs");'
+        if mode == "inline":
+            wrapper = "mod rustv { " + wrapper + " }"
+        host += wrapper + "\nfn main() { assert_eq!(rustv::rv_measure(40), 42); }\n"
+    rust.write_text(host, encoding="utf-8")
+    cmd = ["rustc", "--edition=2024", rust, "-o", exe]
+    subprocess.run(cmd, check=True, timeout=90)
+    subprocess.run([exe], check=True, timeout=15)
+    if not single:
+        # Check even a declaration never called from RustV.
+        rust.write_text(host.replace("-> bool { true }", "-> u64 { 0 }"), encoding="utf-8")
+        bad = subprocess.run([*cmd, "--emit=metadata"], capture_output=True, text=True, timeout=90)
+        assert bad.returncode and "E0308" in bad.stderr and "bool" in bad.stderr, bad
+
+
+with tempfile.TemporaryDirectory(prefix="RustV typed host ") as folder:
+    work = Path(folder)
+    bindings = work / "bindings.rv"
+    source = work / "measure.rv"
+    generated = work / "device.rs"
+    for stage in STAGES:
+        fast(stage, [ROOT / "core/stats.rv"])
+        for code, message in BAD:
+            source.write_text(code, encoding="utf-8")
+            errors = fast(stage, [source], False)
+            assert any(message in e["message"] for e in errors), (stage, code, errors)
+        source.write_text("host fn delta() -> int; fn main() { let x = delta(); }", encoding="utf-8")
+        for args in (["check", "--fast", source], ["check", source], ["emit-header", source, "-o", generated]):
+            result = subprocess.run([stage, *args], capture_output=True, text=True, timeout=40)
+            assert result.returncode == 1 and "host fn requires" in result.stderr, result
+    bindings.write_text("module tools; host fn read() -> int; pub fn get() -> int { read() }", encoding="utf-8")
+    for stage in STAGES:
+        source.write_text("use local tools; fn f() -> int { tools.get() }", encoding="utf-8")
+        fast(stage, [bindings, source])
+        subprocess.run([stage, "emit-module", bindings, source, "-o", generated], check=True, timeout=45)
+        assert b"host::rv_read().await" in generated.read_bytes()
+        source.write_text("use local tools; fn f() -> int { tools.read() }", encoding="utf-8")
+        assert "private" in fast(stage, [bindings, source], False)[0]["message"]
+    for single in (True, False):
+        bindings.write_text(BINDINGS, encoding="utf-8")
+        source.write_text((BINDINGS if single else "") + CODE, encoding="utf-8")
+        inputs = [source] if single else [source, bindings]
+        for stage in STAGES:
+            fast(stage, inputs)
+        for mode, flags in (("async", ["emit-module"]), ("sync", ["emit-sync"]),
+                            ("inline", ["emit-sync", "--inline"])):
+            outputs = []
+            for stage in STAGES:
+                subprocess.run([stage, *flags, *inputs, "-o", generated], check=True, timeout=45)
+                encoded = generated.read_bytes()
+                assert b"pub(crate) " in encoded and b"host::rv_sum" in encoded
+                outputs.append(encoded)
+            assert len(set(outputs)) == 1, (single, mode)
+            verify_host(work, mode, single)
+print("Checked host declarations, private wrappers, generic calls, callbacks and host signature mismatches")

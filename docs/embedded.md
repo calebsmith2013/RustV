@@ -101,6 +101,39 @@ RustV source uses its regular names. In Rust, import only the callbacks and type
 
 `use host;` exposes functions and types defined in the application's `host` module. Give functions an `rv_` prefix and make them public within the crate. Each source file declares its own imports.
 
+### Typed host functions
+
+Declare a function that the Rust host supplies with `host fn`. The declaration
+ends in a semicolon. Call it by its local name. No `use host;` is needed.
+
+```rustv
+host fn read_count(int sensor) -> int;
+
+fn sample(int id) -> int {
+    read_count(sensor: id)
+}
+```
+
+Run `rustv check --fast --lib readings.rv` on the source. RustV checks the
+arguments, labels, generic bounds, callbacks and result types before the
+host exists. Declarations follow normal module privacy. They cannot supply
+a body, parameter defaults or the program's `main`.
+
+For `emit-sync`, place a sibling Rust module named `host` beside the generated
+module. Give each function its RustV name with an `rv_` prefix.
+
+```rust
+mod host {
+    pub(crate) fn rv_read_count(sensor: u64) -> u64 { sensor + 1 }
+}
+```
+
+With `emit-module`, bring `host` into scope where you include the generated
+code and use `async fn` for the Rust implementation. Rust checks each
+declaration against the host when compiling the combined crate, including
+functions that have no callers. The generated wrappers are private to the
+crate. For C or C++ entry points see [native libraries](native.md).
+
 ## Share an ordered map with Rust
 
 Pass a shop's price list from Rust to RustV and back. Save this function

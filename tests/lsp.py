@@ -241,6 +241,8 @@ fn main() -> result<unit> {
             assert "available" not in members("title);\n    ok")
             sample = """use std stats as s;
 use std graph as g;
+host fn count(int input) -> int;
+fn copy(int n) -> int { count(n) }
 fn accept(list<s.Summary> snapshots, g.Graph<int> roads) -> s.Line { s.Line(1f64, 2f64, none()) }
 fn main() { let ch: task.Channel = loop {}; }
 """
@@ -253,7 +255,8 @@ fn main() { let ch: task.Channel = loop {}; }
             assert channel["detail"].startswith("task.Channel<T = text>"), channel
             assert channel["additionalTextEdits"][0]["newText"] == "use std task;\n", channel
             for word, part in (("Summary>", "int count"), ("Line {", "f64 slope"),
-                               ("Line(", "stats.Line("), ("Graph<int>", "graph.Graph<K: ord>")):
+                               ("Line(", "stats.Line("), ("Graph<int>", "graph.Graph<K: ord>"),
+                               ("count(n)", "host fn count(int input) -> int")):
                 hover = ask("textDocument/hover", dict(textDocument=doc, position=position(sample, word, 1)))
                 assert hover and part in hover["contents"]["value"], (word, hover)
             if cli.catalog and not manual.exists():

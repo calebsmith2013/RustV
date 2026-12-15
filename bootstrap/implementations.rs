@@ -6,6 +6,7 @@ use super::{Arguments, Parser, Result, Scope};
 #[derive(Clone, Copy)]
 pub(super) enum FunctionKind<'a> {
     Free,
+    Host,
     Method(&'a str),
     Required(&'a str),
     Implementation(&'a str),
@@ -14,7 +15,7 @@ pub(super) enum FunctionKind<'a> {
 impl<'a> FunctionKind<'a> {
     pub(super) fn owner(self) -> Option<&'a str> {
         match self {
-            Self::Free => None,
+            Self::Free | Self::Host => None,
             Self::Method(name) | Self::Required(name) | Self::Implementation(name) => Some(name),
         }
     }

@@ -437,6 +437,7 @@ pub(super) struct Parser {
     pub(super) game_loop: bool,
     pub(super) canvas: bool,
     pub(super) exports: Vec<String>,
+    pub(super) host_exports: Vec<String>,
     pub(super) standard: HashSet<String>,
     pub(super) external: HashSet<String>,
     pub(super) aliases: BTreeMap<String, String>,
@@ -2421,7 +2422,7 @@ impl Parser {
         Ok(lhs)
     }
 
-    pub(super) fn items(&mut self, mut abi: Option<&mut Interface>) -> Result<String> {
+    pub(super) fn items(&mut self, mut abi: Option<&mut Interface>, host_declarations: bool) -> Result<String> {
         let mut out = String::new();
         while self.words.len() > 0 {
             self.declarations.begin_item();
@@ -2441,6 +2442,12 @@ impl Parser {
                 self.discard()?; // canonical literal for the playground
                 self.exports.push(format!("c_{name}"));
                 out.push_str(&self.declarations.constants[&name].declaration(&name));
+            } else if self.at("host") {
+                self.discard()?;
+                if !host_declarations {
+                    return Err("host fn requires an embedded module. Use check --fast --lib, emit-sync, emit-module or a Rust host".into());
+                }
+                out.push_str(&self.function(None, false, FunctionKind::Host)?);
             } else if self.at("type") {
                 out.push_str(&self.type_alias()?);
             } else if self.at("impl") {
@@ -3257,6 +3264,9 @@ impl Parser {
         let name = self.name()?;
         if let Some(owner) = owner {
             self.declarations.methods.define(owner, &name)?;
+        } else if matches!(kind, FunctionKind::Host) {
+            if name == "main" { return Err("host fn cannot declare main".into()); }
+            self.host_exports.push(format!("rv_{name}"));
         } else {
             self.exports.push(format!("rv_{name}"));
         }
@@ -3352,6 +3362,26 @@ impl Parser {
             (false, false) => "pub async fn",
         };
         let entry = format!("rv_{name}{generics}({receiver}{})", params.join(","));
+        let forwarding_types = || {
+            let types = parameters.iter().filter_map(|param| param.split_once(':').map(|t| t.0)).collect::<Vec<_>>();
+            if types.is_empty() { String::new() } else { format!("::<{}>", types.join(",")) }
+        };
+        if matches!(kind, FunctionKind::Host) {
+            if !defaults.is_empty() {
+                return Err("host fn cannot declare parameter defaults".into());
+            }
+            self.expect(";")?;
+            // A real wrapper checks the host signature when compiling, even
+            // for declarations without a caller. Keep it private to the crate.
+            let local = super::modules::display(name);
+            let short = local.rsplit('.').next().unwrap();
+            let args = names.iter().map(|name| format!("p_{name}")).collect::<Vec<_>>().join(",");
+            let types = forwarding_types();
+            let (prefix, wait) = if self.synchronous { ("", "") } else { ("async ", ".await") };
+            return Ok(format!(
+                "pub(crate) {prefix}fn {entry} -> {result} {{ host::rv_{short}{types}({args}){wait} }}\n"
+            ));
+        }
         if member && !defaults.is_empty() {
             return Err("trait methods cannot have parameter defaults".into());
         }
@@ -3392,8 +3422,7 @@ impl Parser {
         }
         // A default expression may have started a task in this scope.
         let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
-        let types = parameters.iter().filter_map(|param| param.split_once(':').map(|t| t.0)).collect::<Vec<_>>();
-        let types = if types.is_empty() { String::new() } else { format!("::<{}>", types.join(",")) };
+        let types = forwarding_types();
         let wait = if self.synchronous { "" } else { ".await" };
         let forward = format!("{{ {call_site}{helper}{types}({}){wait} }}", args.join(","));
         let full = self.definition(&target, signature, &entry, &result, &forward);
