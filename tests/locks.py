@@ -55,6 +55,7 @@ with tempfile.TemporaryDirectory(prefix="RustV lock ") as tmp:
     (dep / "other_test.rv").write_text("// dependency tests are not part of a build\n")
     run("lock", "--check")
     run("check", "--locked")
+    run("check", "--fast", "--locked")
     assert run("run", "--locked") == "azure!"
     assert "1 passed" in run("test", "--locked")
     run("build", "--locked", "-o", lock, error="aliases")
@@ -70,6 +71,7 @@ with tempfile.TemporaryDirectory(prefix="RustV lock ") as tmp:
         path.write_bytes(before + change)
         run("lock", "--check", error=path.name)
         run("check", "--locked", error=path.name)
+        run("check", "--fast", "--locked", error=path.name)
         run("test", "--locked", error=path.name)
         run("package", "--compiled", "--locked", error=path.name)
         assert lock.read_bytes() == data

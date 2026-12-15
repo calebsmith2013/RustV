@@ -4,6 +4,8 @@
 
 ### Added
 
+- [`rustv check --fast`](docs/toolchain.md#check-rustv-without-a-rust-compiler) checks applications and libraries without starting rustc or Cargo. It supports multiple files, local modules, project discovery and dependency locks. Full checks still verify native code and host-specific types.
+
 - RustV checks [generic bounds](docs/language.md#generic-constraints) on inferred and explicit arguments before calling Rust. Errors point to calls, constructors and enum variants, including through aliases and across local modules.
 
 ### Changed

@@ -118,3 +118,45 @@ pub(super) fn misspelling(target: &str) -> Option<String> {
         "unknown call `{module}.{name}`\n  = did you mean `{best}`?"
     ))
 }
+
+// Host modules may supply arbitrary functions to emit-module. A standalone
+// project has the complete set of declarations plus the embedded catalog.
+pub(super) fn check_call<'a>(
+    target: &str,
+    count: usize,
+    locals: impl Iterator<Item = &'a str>,
+) -> super::super::Result<()> {
+    let Some((module, name)) = standard_name(target) else {
+        return Ok(());
+    };
+    if target.contains("::v_") {
+        return Ok(());
+    }
+    let core = module == "core";
+    let label = if core {
+        name.into()
+    } else {
+        format!("{module}.{name}")
+    };
+    if let Some(header) = header(target) {
+        let expected = header.params.len();
+        if count != expected {
+            let wanted = super::super::declarations::arguments(expected);
+            return Err(format!("{label} expects {wanted}, got {count}"));
+        }
+        return Ok(());
+    }
+    let choices = catalog()
+        .iter()
+        .filter(|s| s.module == module)
+        .map(|s| s.name);
+    if core {
+        Err(super::super::spelling::unknown(
+            "function",
+            name,
+            locals.chain(choices),
+        ))
+    } else {
+        Err(misspelling(target).unwrap_or_else(|| format!("unknown call `{label}`")))
+    }
+}

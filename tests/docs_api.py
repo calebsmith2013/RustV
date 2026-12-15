@@ -19,7 +19,7 @@ ENGINE = LANTERN / "lantern-engine"
 MANUAL = BUILD / "site/compiled/manual.js"
 
 
-def compile_example(example, *, check_only=False):
+def compile_example(example, *, check_only=False, fast=False):
     key, source, assets, requires_engine = example
     with tempfile.TemporaryDirectory(prefix="api-", dir=BUILD) as temporary:
         directory = Path(temporary)
@@ -37,6 +37,11 @@ def compile_example(example, *, check_only=False):
             if result.returncode:
                 raise RuntimeError(f"{key} failed\n{result.stdout}{result.stderr}")
 
+        if fast:
+            if any(token in source for token in ("use lantern engine;", "use native;", "use sdk ", "use rust ", "use host;")):
+                return "require a host"
+            run(DRIVER, "check", "--fast", path)
+            return "passed RustV checks"
         if "use lantern engine;" in source:
             run(DRIVER, "emit-sync", path, "-o", "callback.rs")
             library = ENGINE / "liblantern_engine.rlib"
@@ -86,7 +91,9 @@ def examples(from_source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true",
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--fast", action="store_true", help="check standalone RustV programs without a host compiler")
+    checks.add_argument("--check", action="store_true",
                         help="use the core SDK to type-check programs without linking")
     parser.add_argument("--from-source", action="store_true",
                         help="read examples and assets from the current guides without building the website")
@@ -99,7 +106,7 @@ def main():
         raise SystemExit(f"Missing compiler in RUSTV_LANTERN_SDK={LANTERN}")
     tasks = list(examples(options.from_source))
     with ThreadPoolExecutor(max_workers=options.jobs) as pool:
-        totals = Counter(pool.map(partial(compile_example, check_only=options.check), tasks))
+        totals = Counter(pool.map(partial(compile_example, check_only=options.check, fast=options.fast), tasks))
     print(f"{len(tasks)} API examples · " + ", ".join(f"{n} {name}" for name, n in totals.items()))
 
 

@@ -1,5 +1,28 @@
 # Native toolchain and Rust interoperability
 
+## Check RustV without a Rust compiler
+
+Use `rustv check --fast` for quick feedback while editing. It checks the
+selected RustV sources, names, generic bounds, arguments, patterns,
+control flow and inferred types. It reads standard signatures from the
+compiler itself. It creates no build or temporary files and never invokes
+Cargo or rustc.
+
+```sh
+rustv check --fast
+rustv check --fast src/main.rv src/config.rv
+rustv check --fast --lib ./library
+rustv check --fast --locked ./app
+```
+
+A single driver can check loose RustV files or discover siblings beside
+`main.rv`. For manifest and dependency lock support, keep the SDK's
+`rustv-import` tool next to the compiler. Use a full `rustv check`
+before building. That adds backend validation of host types, thread
+safety, target restrictions and remaining type obligations. Inputs
+using `use rust`, `use sdk` or native Rust source files require the full
+check. The `--incremental-dir` option controls the native compiler cache.
+
 ## RustV projects
 
 In 0.0.4, `rustv new garden` creates `RustV.toml` and `main.rv`. Choose `rustv new --lib music` for a library with `lib.rv` or `rustv new --lantern --template garden song` for a game. The commands below use the SDK on PATH. From a checkout, build with `make compiler` and add its `build` directory to PATH.

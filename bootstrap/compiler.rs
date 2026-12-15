@@ -13,6 +13,8 @@ mod launch;
 #[cfg(not(target_arch = "wasm32"))]
 mod workspace;
 #[cfg(not(target_arch = "wasm32"))]
+mod frontend;
+#[cfg(not(target_arch = "wasm32"))]
 mod incremental;
 #[cfg(not(target_arch = "wasm32"))]
 mod lockfile;
@@ -280,6 +282,7 @@ struct Libraries {
     // Standalone programs own the full set of unqualified type names.
     // Emitted modules can refer to types supplied later by their host.
     complete_types: bool,
+    frontend_only: bool,
     // Cargo checks all sibling modules together and reports errors in native files too.
     for_cargo: bool,
     test_harness: bool,
@@ -326,6 +329,7 @@ fn source_error(input: &Path, source: &str, offset: usize, message: String) -> S
 fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Libraries) -> Result<String> {
     let mut declarations = declarations::Declarations::default();
     declarations.complete_types = libraries.complete_types;
+    declarations.typing.standalone = libraries.frontend_only;
     let mut items = String::new();
     let mut checks = Vec::new();
     let mut conflicts = Vec::new();
@@ -393,7 +397,7 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
     if !errors.is_empty() { return Err(errors.join("\n")); }
     // Preserve the raw backend stream when explicitly requested. Declaration
     // errors have priority over type conflicts that might depend on them.
-    if !libraries.for_cargo && (!libraries.complete_types || libraries.origins.is_some()) {
+    if !libraries.for_cargo && (libraries.frontend_only || !libraries.complete_types || libraries.origins.is_some()) {
         for ((input, source), issues) in sources.iter().zip(conflicts) {
             diagnostics::conflicts(&mut errors, input, source.as_ref(), issues, sources);
             if errors.len() >= 64 { break; }
@@ -508,6 +512,11 @@ fn compile_file(
                     ));
                 }
                 if kind == "sdk" || kind == "rust" {
+                    if libraries.frontend_only {
+                        return Err(parse_error(&parser, format!(
+                            "use {kind} {module} requires a full check. Run `rustv check` with its host dependencies"
+                        )));
+                    }
                     if kind == "sdk" {
                         libraries.packages.insert(module.clone());
                     } else if libraries.sdk_only {
@@ -576,7 +585,9 @@ fn compile_file(
     libraries.playground = parser.playground;
     libraries.canvas |= parser.canvas;
     libraries.assets = parser.assets;
-    let unit = if let Some(index) = unit {
+    let unit = if libraries.frontend_only {
+        String::new()
+    } else if let Some(index) = unit {
         let names = parser.exports.join(", ");
         format!(
             "mod source_{index} {{ use super::*;
@@ -770,7 +781,7 @@ fn compile_command(
         launch::help();
         println!("\nWatch and share\n  {}\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]", watch::USAGE);
         println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]");
-        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
+        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv check --fast [--lib] [--locked] [PROJECT]\n    Run RustV source checks without rustc or Cargo.\n  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -914,11 +925,21 @@ fn compile_command(
         if module_only {
             args.remove(args.iter().position(|arg| arg == "--lib").unwrap());
         }
+        let fast = args.iter().position(|arg| arg == "--fast");
+        if let Some(index) = fast {
+            args.remove(index);
+        }
         if args[1..].iter().any(|arg| arg != "--locked" && arg.as_encoded_bytes().starts_with(b"-")) {
-            return Err("usage: rustv1 check [--lib] [--locked] [--incremental-dir DIR] PROJECT".into());
+            return Err("usage: rustv1 check [--fast] [--lib] [--locked] [--incremental-dir DIR] PROJECT".into());
         }
         let mut sources = args.split_off(1);
         project = workspace::expand(&mut sources, None)?;
+        if fast.is_some() {
+            if cache_dir.is_some() {
+                return Err("--incremental-dir applies to full checks. Omit it for --fast".into());
+            }
+            return frontend::check(&sources, module_only, buffers);
+        }
         args.extend(sources);
         // Keep metadata out of the source directory, even when rustc fails.
         let scratch = launch::Work::stage(&env::temp_dir(), cache_dir)?;

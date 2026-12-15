@@ -1463,6 +1463,10 @@ impl Parser {
             }
         }
         let arguments = order.finish(self, pos + 2, target, args)?;
+        if let Err(error) = self.declarations.typing.check_call(target, arguments.values.len()) {
+            self.words.pos = pos + 1;
+            return Err(error);
+        }
         self.declarations.value(pos, target, Fields::Positional(arguments.values.len()), false);
         Ok(arguments)
     }

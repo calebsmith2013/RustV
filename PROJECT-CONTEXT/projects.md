@@ -43,6 +43,10 @@ available target headers. Only the exact native binary runs.
 
 ## Project selection and commands
 
+### Standalone checks
+
+`bootstrap/frontend.rs` runs the same project selection, declaration, body and inference passes as a build. Enter it after resolving sources and before allocating a temporary directory or importing native code. Keep `Libraries::frontend_only` independent of raw backend error settings. The standard catalog is complete for applications. An emitted module can still call host functions. `rustv-import` supplies TOML parsing and lock hashes when present. Run `python3 tests/fast_check.py`, `python3 tests/locks.py` and `python3 tests/docs_api.py --from-source --fast`. Run the last command with `--check` in place of `--fast` to include the host-specific examples.
+
 ### Incremental builds
 
 `bootstrap/workspace.rs` returns the project root to the driver during

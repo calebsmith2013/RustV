@@ -284,6 +284,7 @@ pub(super) struct Types {
     imports: Imports,
     pub graph: Graph,
     pub rules: Rules,
+    pub standalone: bool,
 }
 
 // Only take declared parameter names. A bound can contain other type
@@ -563,6 +564,13 @@ impl Types {
     ) -> Id {
         let names: Vec<_> = parameters.iter().map(String::as_str).collect();
         Shape::read(words, &names, Some(&self.imports)).instance(&mut self.graph, &self.model, &[])
+    }
+
+    pub fn check_call(&self, target: &str, count: usize) -> super::Result<()> {
+        if !self.standalone || self.model.functions.contains_key(target) {
+            return Ok(());
+        }
+        standard::check_call(target, count, self.model.functions.keys().filter_map(|k| k.strip_prefix("rv_")))
     }
 
     pub fn interface(&mut self, target: &str, site: Option<usize>) -> Interface {
