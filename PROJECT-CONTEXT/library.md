@@ -6,6 +6,12 @@
 - Add user-facing calls to `docs/api/<module>.md`. Each second-level heading has a paragraph and a complete RustV example, followed by a third-level heading per call. Mark browser examples `rustv playground` and include deterministic output where possible. Check `docs/standard.md`, `docs/api.md`, `tools/docs_guides.py` and `tools/docs_api.py` when adding a module.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/docs_api.cjs` and `python3 tests/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Sample statistics
+
+`core/stats.rv` implements finite sample operations in RustV. `stdlib/modules/statistics.rs` exposes them beside the existing running population summaries in `stats.rs`. Both run on native and compiled WebAssembly. Byte-table operations need the native worker pool. Keep the `n - 1` sample denominator separate from the existing population API.
+
+Run `python3 tests/stats_numeric.py` for the three-stage edge cases, 1,920 comparisons with Python and the reference programs. `tests/lantern_component.py` checks the same edge cases in compiled WebAssembly.
+
 ## Linear algebra
 
 `core/matrix.rv` uses row-major `f64`, compensated dot products and partial row pivoting. LU reports a zero pivot as `ok(none())`. Least squares applies Givens rotations to the design matrix and target together. Check dimensions before indexing raw records. Embedded modules also need `seq` for allocation and row grouping.

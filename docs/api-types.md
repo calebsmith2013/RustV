@@ -474,6 +474,12 @@ The result of `parquet.read_page`. Each entry in `rows` is one JSON object encod
 
 `int offset` · `int total` · `list<text> rows` · `option<int> previous` · `option<int> next`
 
+### `stats.Line`
+
+A [linear fit](api/stats.md#fit-a-trend-line) for `y = intercept + slope * x`. The optional coefficient of determination is absent for a constant response or a model entered without a fit statistic.
+
+`f64 intercept` · `f64 slope` · `option<f64> r_squared`
+
 ### `stats.Series`
 
 A running numeric summary. Keep the value returned by `stats.add` after each observation or combine two series using `stats.combine`. The series does not retain the original list.

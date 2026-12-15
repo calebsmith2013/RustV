@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std stats;
+use std math;
+
+fn main() -> result<unit> {
+    for seed in 1..129 {
+        let n = 8 + seed % 17;
+        let x = [for i in 0..n { math.real((seed + 3 * i * i + 5 * i) % 17) - 9f64 }];
+        let y = [for i in 0..n { math.real((seed * i + i * i + 2) % 19) - 8f64 }];
+        let w = [for i in 0..n { math.real((i + seed) % 5) }];
+        let line = stats.linear_fit(x, y)?;
+        let fits = [for v in x { stats.predict(line, v)? }];
+        let q = stats.quantiles(x, [0.2f64, 0.5f64, 0.9f64])?;
+        let window = stats.moving_mean(x, 5)?;
+        let mut report = list<text>();
+        for value in [stats.mean(x)?, stats.weighted_mean(x, w)?, q[0], q[1], q[2],
+                stats.sample_variance(x)?, stats.sample_stddev(y)?, stats.covariance(x, y)?,
+                stats.correlation(x, y)?, stats.spearman(x, y)?, line.intercept, line.slope,
+                stats.rmse(y, fits)?, window[n - 5], stats.standardize(y)?[1]] {
+            push(report, f"{value:.14}");
+        }
+        print(text_join(report, " "));
+    }
+    ok(())
+}

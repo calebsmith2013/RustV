@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Finite f64 samples. Running population summaries live in the host module.
+use std math;
+use std matrix;
+
+copy struct Line(f64 intercept, f64 slope, option<f64> r_squared);
+
+fn sum(list<f64> values) -> result<f64> {
+    // Neumaier compensation also handles an addend larger than the partial sum.
+    let mut total = 0f64;
+    let mut lost = 0f64;
+    for x in values {
+        let next = total + x;
+        if math.abs64(total) >= math.abs64(x) {
+            lost += (total - next) + x;
+        } else {
+            lost += (x - next) + total;
+        }
+        total = next;
+    }
+    let answer = total + lost;
+    if !math.finite64(answer) { return err("sum must be finite"); }
+    ok(answer)
+}
+
+fn mean(list<f64> values) -> result<f64> {
+    let n = list_len(values);
+    if n == 0 { return err("mean needs at least one observation"); }
+    let count = math.real(n);
+    if let ok(total) = sum(values) { return ok(total / count); }
+    // The sum can overflow even when the average is well within range.
+    let mut scale = 0f64;
+    for x in values {
+        if !math.finite64(x) { return err("expected finite observations"); }
+        scale = math.max64(scale, math.abs64(x));
+    }
+    ok((sum([for x in values { x / scale }])? / count) * scale)
+}
+
+fn weighted_mean(list<f64> values, list<f64> weights) -> result<f64> {
+    if list_len(values) != list_len(weights) { return err("expected one weight per observation"); }
+    let mut largest = 0f64;
+    let mut scale = 0f64;
+    for i, w in weights {
+        if !math.finite64(w) || w < 0f64 { return err("expected finite nonnegative weights"); }
+        if !math.finite64(values[i]) { return err("expected finite observations"); }
+        largest = math.max64(largest, w);
+        if w > 0f64 { scale = math.max64(scale, math.abs64(values[i])); }
+    }
+    if largest == 0f64 { return err("expected at least one positive weight"); }
+    let scaled = [for w in weights { w / largest }];
+    let total = sum(scaled)?;
+    if let ok(numerator) = matrix.dot(values, scaled) { return ok(numerator / total); }
+    let unit = [for i, x in values { if weights[i] == 0f64 { 0f64 } else { x / scale } }];
+    ok((matrix.dot(unit, scaled)? / total) * scale)
+}
+
+fn quantiles(list<f64> values, list<f64> probabilities) -> result<list<f64>> {
+    let n = list_len(values);
+    if n == 0 { return err("quantiles need at least one observation"); }
+    for x in values { if !math.finite64(x) { return err("expected finite observations"); } }
+    let data = sorted_with(values, |a, b| a < b);
+    let mut results = list<f64>();
+    for p in probabilities {
+        if !math.finite64(p) || p < 0f64 || p > 1f64 { return err("probability outside [0, 1]"); }
+        let pos = math.real(n - 1) * p;
+        let i = math.saturating_int64(pos);
+        let t = pos - math.real(i);
+        let a = data[i];
+        if t == 0f64 { push(results, a); continue; }
+        let b = data[i + 1];
+        // Across zero, b - a can overflow.
+        if a < 0f64 && b > 0f64 {
+            push(results, (1f64 - t) * a + t * b);
+        } else {
+            push(results, a + t * (b - a));
+        }
+    }
+    ok(results)
+}
+
+fn quantile(list<f64> values, f64 probability) -> result<f64> {
+    ok(quantiles(values, [probability])?[0])
+}
+
+fn iqr(list<f64> values) -> result<f64> {
+    let ends = quantiles(values, [0.25f64, 0.75f64])?;
+    let width = ends[1] - ends[0];
+    if !math.finite64(width) { return err("interquartile range overflow"); }
+    ok(width)
+}
+
+fn mad(list<f64> values) -> result<f64> {
+    let middle = quantile(values, 0.5f64)?;
+    quantile([for x in values { math.abs64(x - middle) }], 0.5f64)
+}
+
+fn trimmed_mean(list<f64> values, f64 fraction) -> result<f64> {
+    if !math.finite64(fraction) || fraction < 0f64 || fraction >= 0.5f64 {
+        return err("expected a trimming fraction in [0, 0.5)");
+    }
+    for x in values { if !math.finite64(x) { return err("expected finite observations"); } }
+    let data = sorted_with(values, |a, b| a < b);
+    let count = list_len(data);
+    let trim = math.saturating_int64(math.real(count) * fraction);
+    mean(data[trim..count - trim])
+}
+
+fn ranks(list<f64> values) -> result<list<f64>> {
+    for x in values { if !math.finite64(x) { return err("expected finite observations"); } }
+    let n = list_len(values);
+    let indices = [for i in 0..n { i }];
+    let order = sorted_with(indices, |a, b| values[a] < values[b]);
+    let mut out = [for _ in 0..n { 0f64 }];
+    let mut start = 0;
+    while start < n {
+        let mut end = start + 1;
+        while end < n && values[order[end]] == values[order[start]] { end += 1; }
+        let rank = (math.real(start + 1) + math.real(end)) * 0.5f64;
+        for i in start..end { out[order[i]] = rank; }
+        start = end;
+    }
+    ok(out)
+}
+
+fn histogram(list<f64> values, list<f64> cuts) -> result<list<int>> {
+    for i, cut in cuts {
+        if !math.finite64(cut) || (i > 0 && cut <= cuts[i - 1]) {
+            return err("histogram cuts must be finite and strictly increasing");
+        }
+    }
+    let n = list_len(cuts);
+    let mut bins = [for _ in 0..n + 1 { 0 }];
+    for x in values {
+        if !math.finite64(x) { return err("expected finite observations"); }
+        let mut lo = 0;
+        let mut hi = n;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if x < cuts[mid] { hi = mid; } else { lo = mid + 1; }
+        }
+        bins[lo] += 1;
+    }
+    ok(bins)
+}
+
+fn centered(list<f64> values) -> result<(list<f64>, f64)> {
+    // Return offsets and their common multiplier. Work in original units
+    // until subtraction itself would overflow, preserving close neighbours.
+    let average = mean(values)?;
+    let mut offsets = [for x in values { x - average }];
+    let mut scale = 0f64;
+    for d in offsets { scale = math.max64(scale, math.abs64(d)); }
+    if scale == 0f64 { return ok((offsets, scale)); }
+    if math.finite64(scale) {
+        offsets = [for d in offsets { d / scale }];
+    } else {
+        scale = 0f64;
+        for x in values { scale = math.max64(scale, math.abs64(x)); }
+        offsets = [for x in values { x / scale - average / scale }];
+    }
+    // The rounded mean can be an endpoint for two adjacent floats.
+    let correction = mean(offsets)?;
+    ok(([for d in offsets { d - correction }], scale))
+}
+
+fn sample_stddev(list<f64> values) -> result<f64> {
+    let n = list_len(values);
+    if n < 2 { return err("sample deviation needs at least two observations"); }
+    let (offsets, scale) = centered(values)?;
+    let deviation = math.sqrt64(matrix.dot(offsets, offsets)? / math.real(n - 1)) * scale;
+    if !math.finite64(deviation) { return err("sample standard deviation overflow"); }
+    ok(deviation)
+}
+
+fn sample_variance(list<f64> values) -> result<f64> {
+    let n = list_len(values);
+    if n < 2 { return err("sample variance needs at least two observations"); }
+    let (offsets, scale) = centered(values)?;
+    let variance = matrix.dot(offsets, offsets)? / math.real(n - 1) * scale * scale;
+    if !math.finite64(variance) { return err("sample variance overflow"); }
+    ok(variance)
+}
+
+fn standardize(list<f64> values) -> result<list<f64>> {
+    let n = list_len(values);
+    if n < 2 { return err("sample standardization needs at least two observations"); }
+    let (offsets, _) = centered(values)?;
+    let deviation = math.sqrt64(matrix.dot(offsets, offsets)? / math.real(n - 1));
+    if deviation == 0f64 { return err("cannot standardize a constant sample"); }
+    ok([for d in offsets { d / deviation }])
+}
+
+fn covariance(list<f64> x, list<f64> y) -> result<f64> {
+    let n = list_len(x);
+    if n != list_len(y) || n < 2 { return err("covariance needs at least two paired observations"); }
+    let (dx, sx) = centered(x)?;
+    let (dy, sy) = centered(y)?;
+    let product = matrix.dot(dx, dy)? / math.real(n - 1);
+    let mut cov = product * math.max64(sx, sy);
+    if math.finite64(cov) {
+        cov *= math.min64(sx, sy);
+    } else {
+        cov = product * math.min64(sx, sy) * math.max64(sx, sy);
+    }
+    if !math.finite64(cov) { return err("sample covariance overflow"); }
+    ok(cov)
+}
+
+fn correlation(list<f64> x, list<f64> y) -> result<f64> {
+    let n = list_len(x);
+    if n != list_len(y) || n < 2 { return err("correlation needs at least two paired observations"); }
+    let (dx, _) = centered(x)?;
+    let (dy, _) = centered(y)?;
+    let r = matrix.dot(matrix.normalize(dx)?, matrix.normalize(dy)?)?;
+    ok(math.clamp64(r, -1f64, 1f64))
+}
+
+fn spearman(list<f64> x, list<f64> y) -> result<f64> {
+    correlation(ranks(x)?, ranks(y)?)
+}
+
+fn linear_fit(list<f64> x, list<f64> y) -> result<Line> {
+    if list_len(x) != list_len(y) || list_len(x) < 2 {
+        return err("line fit needs at least two paired observations");
+    }
+    let (dx, sx) = centered(x)?;
+    let (dy, sy) = centered(y)?;
+    let xx = matrix.dot(dx, dx)?;
+    if xx == 0f64 { return err("cannot fit a line to a constant predictor"); }
+    let yy = matrix.dot(dy, dy)?;
+    if yy == 0f64 { return ok(Line(y[0], 0f64, none())); }
+    let xy = matrix.dot(dx, dy)?;
+    let factor = xy / xx;
+    let mut slope = factor * (sy / sx);
+    if !math.finite64(slope) || slope == 0f64 { slope = factor * sy / sx; }
+    let intercept = mean(y)? - slope * mean(x)?;
+    if !math.finite64(intercept) || !math.finite64(slope) { return err("line fit overflow"); }
+    let r2 = math.clamp64(xy * xy / (xx * yy), 0f64, 1f64);
+    ok(Line(intercept, slope, some(r2)))
+}
+
+fn predict(Line line, f64 x) -> result<f64> {
+    let y = line.intercept + line.slope * x;
+    if !math.finite64(y) { return err("prediction must be finite"); }
+    ok(y)
+}
+
+fn rmse(list<f64> observed, list<f64> predicted) -> result<f64> {
+    let n = list_len(observed);
+    if n == 0 || n != list_len(predicted) { return err("expected paired measurements and predictions"); }
+    let mut scale = 0f64;
+    let errors = [for i, x in observed { x - predicted[i] }];
+    for e in errors {
+        if !math.finite64(e) { return err("prediction errors must be finite"); }
+        scale = math.max64(scale, math.abs64(e));
+    }
+    if scale == 0f64 { return ok(0f64); }
+    let units = [for e in errors { e / scale }];
+    ok(math.sqrt64(matrix.dot(units, units)? / math.real(n)) * scale)
+}
+
+fn moving_mean(list<f64> values, int width) -> result<list<f64>> {
+    if width == 0 { return err("moving mean needs a positive width"); }
+    let mut out = list<f64>();
+    let mut total = 0f64;
+    let mut lost = 0f64;
+    for i, x in values {
+        if !math.finite64(x) { return err("expected finite observations"); }
+        let remove = if i >= width { -values[i - width] } else { 0f64 };
+        for change in [remove, x] {
+            let next = total + change;
+            if math.abs64(total) >= math.abs64(change) {
+                lost += (total - next) + change;
+            } else {
+                lost += (change - next) + total;
+            }
+            total = next;
+        }
+        if i + 1 < width { continue; }
+        if !math.finite64(total + lost) {
+            // Recover an overflowing window, resuming incremental sums once possible.
+            let window = values[i + 1 - width..i + 1];
+            if let ok(recovered) = sum(window) {
+                total = recovered;
+                lost = 0f64;
+            } else {
+                push(out, mean(window)?);
+                continue;
+            }
+        }
+        push(out, (total + lost) / math.real(width));
+    }
+    ok(out)
+}
+
+fn smooth(list<f64> values, f64 alpha) -> result<list<f64>> {
+    if !math.finite64(alpha) || alpha < 0f64 || alpha > 1f64 {
+        return err("smoothing weight outside [0, 1]");
+    }
+    let mut out = list<f64>();
+    let mut level = 0f64;
+    for i, x in values {
+        if !math.finite64(x) { return err("expected finite observations"); }
+        if i == 0 || alpha == 1f64 {
+            level = x;
+        } else if (x < 0f64) == (level < 0f64) {
+            level += alpha * (x - level);
+        } else {
+            level = (1f64 - alpha) * level + alpha * x;
+        }
+        push(out, level);
+    }
+    ok(out)
+}

@@ -26,6 +26,7 @@ pub mod sdl;
 pub mod seq;
 pub mod option;
 pub mod result;
+#[path = "statistics.rs"]
 pub mod stats;
 pub mod storage;
 pub mod system;

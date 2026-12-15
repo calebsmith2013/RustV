@@ -13,6 +13,7 @@ lantern_engine = { path = "../build/lantern-web-src" }
 base64 = "0.22"
 csv = "1"
 tabwriter = "=1.4.1"
+streaming-stats = "=0.2.3"
 unicode-normalization = "=0.1.26"
 unicode-segmentation = "=1.14.0"
 unicode-width = "=0.2.3"

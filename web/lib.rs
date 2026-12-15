@@ -77,6 +77,8 @@ pub mod storage;
 pub mod sdl;
 #[path = "../stdlib/modules/seq.rs"]
 pub mod seq;
+#[path = "../stdlib/modules/statistics.rs"]
+pub mod stats;
 #[path = "../stdlib/modules/option.rs"]
 pub mod option;
 #[path = "../stdlib/modules/result.rs"]
