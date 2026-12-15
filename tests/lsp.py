@@ -323,6 +323,28 @@ fn main() {
         assert {c["label"] for c in choices} == {"scaled", "twice"}, choices
         refs = at_label("references", "scaled(by:", context=dict(includeDeclaration=True))
         assert len(refs) == 3, refs
+        sample = """trait Priced { fn price(self, int tax) -> int; }
+trait Named { fn name(self) -> text; }
+fn describe<T: Priced + Named>(T row) -> text {
+    f"{row.name()} {row.price(tax: 3)}"
+}
+fn main() {}"""
+        edit(24, sample)
+        assert diagnostics(24) == []
+        assert at_label("definition", "price(tax:")["range"]["start"] == position(sample, "price(self"), sample
+        assert at_label("definition", "name()")["range"]["start"] == position(sample, "name(self")
+        assert {c["label"] for c in at_label("completion", "price(tax:")} == {"price", "name"}
+        selected = {c["label"] for c in at_label("completion", "Named>(")}
+        assert "Named" in selected and "Priced" not in selected, selected
+        sample = """fn main() {
+    let base = 11;
+    let adjust: fn(int) -> int = |n| n + base;
+    let answer = adjust(7);
+}"""
+        edit(25, sample)
+        assert diagnostics(25) == []
+        assert at_label("definition", "n +")["range"]["start"] == position(sample, "n|")
+        assert at_label("definition", "adjust(7)")["range"]["start"] == position(sample, "adjust:")
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

@@ -41,6 +41,7 @@ pub(super) struct Declarations {
     pub(super) complete_types: bool,
     pub(super) namespace: String,
     pub(super) methods: super::methods::Methods,
+    pub(super) contracts: super::constraints::Contracts,
     aliases: type_aliases::Aliases,
     types: HashMap<String, Declaration>,
     type_arities: HashMap<String, usize>,
@@ -96,6 +97,7 @@ pub(super) struct Checks(Vec<(usize, Usage)>);
 impl Declarations {
     pub(super) fn begin_item(&mut self) {
         self.parameters.clear();
+        self.contracts.clear();
     }
 
     pub(super) fn bind_parameters(&mut self, owner: Option<&str>, names: &[String]) {
@@ -156,12 +158,25 @@ impl Declarations {
                                 }
                             }
                         }
-                        let public = symbol.first > 0 && words[symbol.first - 1] == "pub";
+                        let public = symbol.first > 0 && words[symbol.first - 1] == "pub"
+                            || symbol.owner >= 2 && words[symbol.owner - 1] == "for"
+                                && self.contracts.exported.contains(&words[symbol.owner - 2]);
                         self.methods.function(item, owner, public)
                     } else {
                         format!("rv_{name}")
                     };
-                    self.signatures.insert(target, super::signatures::signature(header));
+                    let shape = super::signatures::signature(header);
+                    if symbol.owner > 0 && words[symbol.owner - 1] == "trait" {
+                        let owner = &words[symbol.owner];
+                        self.contracts.members.entry(owner.clone()).or_default().push(
+                            super::constraints::Requirement { name: name.clone(), labels: shape.names.clone() }
+                        );
+                    }
+                    self.signatures.insert(target, shape);
+                }
+                "trait" => {
+                    self.contracts.members.entry(name.clone()).or_default();
+                    self.methods.trait_name(name);
                 }
                 "type" => {
                     if methods { self.methods.alias(item); }
@@ -199,6 +214,10 @@ impl Declarations {
         self.signatures.get(target)?.slots.iter().find(|slot| slot.position == position).copied()
     }
 
+    pub(super) fn same_parameters(&self, left: &str, right: &str) -> bool {
+        self.signatures.get(left) == self.signatures.get(right)
+    }
+
     pub(super) fn defaults(&self, target: &str) -> &[usize] {
         self.signatures.get(target).map_or(&[], |shape| &shape.defaults)
     }
@@ -208,7 +227,7 @@ impl Declarations {
     }
 
     fn declare(&mut self, name: &str, decl: Declaration) -> Result<()> {
-        if self.types.insert(name.to_owned(), decl).is_some() {
+        if self.contracts.members.contains_key(name) || self.types.insert(name.to_owned(), decl).is_some() {
             return Err(format!("duplicate type {name}"));
         }
         Ok(())

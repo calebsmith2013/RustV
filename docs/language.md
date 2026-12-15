@@ -781,6 +781,46 @@ Try `caption("Ready", true, false)`. Booleans satisfy `show` but fail
 the `add` requirement. The [generic totals example](../examples/generic_totals.rv)
 puts bounds on a record and uses `number` to calculate distances.
 
+### User-defined bounds
+
+Declare a `trait` when several RustV types should offer the same
+methods. A generic parameter can require that trait alongside built-in
+bounds. An `impl Trait for Type` block supplies the methods.
+
+```rust
+trait Scored {
+    fn score(self, int bonus) -> int;
+    fn bump(self) -> Self;
+}
+
+struct Order(int price);
+
+impl Scored for Order {
+    fn score(self, int bonus) -> int { self.price + bonus }
+    fn bump(mut self) -> Self { self.price += 1; self }
+}
+
+fn total<T: Scored>(T item) -> int {
+    item.bump().score(bonus: 3)
+}
+
+fn main() {
+    print(int_text(total(Order(4))));
+}
+```
+
+`Self` is the implementing type. Here `bump` returns an updated `Order`
+and `total` prints 8. Each implementation must supply every declared
+method with the same argument names and types. This keeps calls with
+labels consistent. Trait methods have no parameter defaults. The type
+must explicitly implement the trait, even when it has an ordinary method
+with the same name.
+
+Use `T: Scored + Labeled` to require two traits. A local module shares a
+trait with `pub trait`. Import the module and use its qualified name in
+a bound or an implementation, for example `T: orders.Scored`. Put each
+implementation in the module defining the record or enum.
+
 ## Generic records and enums
 
 Put type parameters after the name of a record or enum. In this example

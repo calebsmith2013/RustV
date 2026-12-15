@@ -2,13 +2,14 @@
 //! Collect the argument positions needed to parse forward references.
 //! The normal parser reports malformed declarations at their original tokens.
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct CallbackSlot {
     pub(super) position: usize,
     pub(super) arity: usize,
     pub(super) writable: bool,
 }
 
+#[derive(PartialEq, Eq)]
 pub(super) struct Layout {
     pub(super) count: usize,
     pub(super) names: Vec<String>,

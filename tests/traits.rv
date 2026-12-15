@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn rank<T: Scored + Labeled>(T item) -> text {
+    let score = item.score(bonus: 3);
+    f"{item.label()} {score}"
+}
+
+fn raise<T: Scored + eq>(T item) -> bool {
+    item.bump() != item
+}
+
+impl Scored for Order {
+    fn score(self, int bonus) -> int { self.price + bonus }
+    fn bump(mut self) -> Self { self.price += 1; self }
+}
+impl Labeled for Order {
+    fn label(self) -> text { self.name }
+}
+
+trait Scored {
+    fn score(self, int bonus) -> int;
+    fn bump(self) -> Self;
+}
+trait Labeled {
+    fn label(self) -> text;
+}
+
+eq struct Order(text name, int price);
+enum Event { Empty, Item(Order) }
+impl Labeled for Event {
+    fn label(self) -> text {
+        match self { Event::Item(order) { order.label() } Event::Empty { "-" } }
+    }
+}
+impl Scored for Event {
+    fn score(self, int bonus) -> int {
+        match self { Event::Item(order) { order.score(bonus) } Event::Empty { bonus } }
+    }
+    fn bump(self) -> Self { self }
+}
+
+struct Pair<T: Labeled>(T left, T right);
+impl<T: Labeled> Labeled for Pair<T> {
+    fn label(self) -> text { self.left.label() + "/" + self.right.label() }
+}
+
+fn main() -> result<unit> {
+    let tea = Order("tea", 4);
+    let event = Event::Item(tea);
+    if !raise(tea) || tea.price != 4 { return err("value copies"); }
+    let pair = Pair(event, Event::Empty);
+    print(rank(tea));
+    print(rank::<Event>(event));
+    print(pair.label());
+    ok(())
+}

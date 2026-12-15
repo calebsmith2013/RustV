@@ -34,6 +34,7 @@ mod parser;
 mod signatures;
 mod symbols;
 mod methods;
+mod constraints;
 pub(crate) mod spelling;
 mod synchronous;
 #[cfg(portable_sdk)]
@@ -313,6 +314,13 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
         [keyword, name, ..] if keyword == "module" => name.clone(),
         _ => String::new(),
     }).collect::<Vec<_>>();
+    for (file, module) in files.iter().zip(&namespaces) {
+        for window in file.words.windows(3) {
+            if window[0] == "pub" && window[1] == "trait" {
+                declarations.contracts.exported.insert(modules::symbol(module, &window[2]));
+            }
+        }
+    }
     modules::bind(&mut files).map_err(|(index, token, message)| {
         let (input, source) = &sources[index];
         let source = source.as_ref();
@@ -1409,6 +1417,22 @@ mod scanner {
 
     include!(env!("RUSTV_PATTERNS_RS"));
     include!(env!("RUSTV_SYMBOLS_RS"));
+    include!(env!("RUSTV_CONSTRAINTS_RS"));
+
+    pub(super) fn check_contract(
+        name: &str,
+        required: &[super::constraints::Requirement],
+        provided: &[super::constraints::Requirement],
+    ) -> Option<(usize, String)> {
+        let convert = |members: &[super::constraints::Requirement]| {
+            RvList::new(members.iter().map(|m| rv_Requirement {
+                p_name: m.name.clone(),
+                p_labels: RvList::new(m.labels.clone()),
+            }).collect())
+        };
+        let issue = block_on(rv_check_contract(name.to_owned(), convert(required), convert(provided)));
+        (!issue.p_message.is_empty()).then_some((issue.p_index as usize, issue.p_message))
+    }
 
     pub(super) fn source_symbols(words: &mut Vec<String>) -> Vec<super::symbols::Symbol> {
         // Move the source into a shared RustV list for the scan without
@@ -1525,9 +1549,10 @@ mod scanner {
 
     pub fn parse_type_parameters(
         words: Arc<Vec<String>>, start: usize, owner: &str, freestanding: bool, has_json: bool,
+        traits: Vec<String>,
     ) -> (usize, super::Result<(Vec<String>, Vec<String>)>) {
         let parsed = block_on(rv_parse_type_parameters(
-            RvList(words), start as u64, owner.to_owned(), freestanding, has_json,
+            RvList(words), start as u64, owner.to_owned(), freestanding, has_json, RvList::new(traits),
         ));
         let result = if parsed.p_error.is_empty() {
             Ok((Arc::unwrap_or_clone(parsed.p_names.0), Arc::unwrap_or_clone(parsed.p_bounds.0)))

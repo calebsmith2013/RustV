@@ -310,7 +310,7 @@ impl Document {
                         params: vec![],
                     });
                 }
-                "fn" | "struct" | "enum" | "const" | "type"
+                "fn" | "struct" | "enum" | "const" | "type" | "trait"
                     if (blocks.is_empty() || methods.contains_key(&i)) && identifier(self.word(i + 1)) =>
                 {
                     let kind = match kw {
@@ -318,6 +318,7 @@ impl Document {
                         "fn" => 12,
                         "struct" => 23,
                         "enum" => 10,
+                        "trait" => 11,
                         "type" => 26,
                         _ => 14,
                     };
@@ -518,10 +519,13 @@ impl Index {
     }
     pub fn resolve(&self, doc: &Document, i: usize) -> Option<Key> {
         if i >= 2 && doc.word(i - 1) == "." && !doc.imports.contains_key(doc.word(i - 2)) {
-            let (module, owner) = self.receiver(doc, i - 2, 0)?;
-            let key = Key::Method(module, owner, doc.word(i).to_owned());
-            let (file, def) = self.find(&key)?;
-            return (def.public || file.namespace == doc.namespace).then_some(key);
+            let mut found = self.receivers(doc, i - 2).into_iter().filter_map(|(module, owner)| {
+                let key = Key::Method(module, owner, doc.word(i).to_owned());
+                let (file, def) = self.find(&key)?;
+                (def.public || file.namespace == doc.namespace).then_some(key)
+            });
+            let first = found.next()?;
+            return found.next().is_none().then_some(first);
         }
         let mut key = doc.key(i)?;
         if let Key::Item(ns, name) = &key {
@@ -568,7 +572,35 @@ impl Index {
         self.declared_type(doc, arrow + 2, depth + 1)
     }
 
-    pub fn receiver(&self, doc: &Document, mut end: usize, depth: usize) -> Option<(String, String)> {
+    pub fn receivers(&self, doc: &Document, end: usize) -> Vec<(String, String)> {
+        if let Some(concrete) = self.receiver(doc, end, 0) {
+            return vec![concrete];
+        }
+        // A generic parameter can promise methods through several traits.
+        let Some(binding) = doc.binding_at(doc.word(end), end) else { return vec![] };
+        let param = doc.word(binding.index.saturating_sub(1));
+        let Some(decl) = doc.definitions.iter().rev().find(|d|
+            matches!(d.kind, 6 | 12) && d.index < binding.index && d.limit > binding.index
+        ) else { return vec![] };
+        let Some(first) = (decl.index + 1..binding.index).find(|&i|
+            doc.word(i) == param && doc.word(i + 1) == ":" && doc.word(i + 2) != ":"
+        ) else { return vec![] };
+        let mut result = Vec::new();
+        let mut i = first + 2;
+        while i < binding.index {
+            if doc.word(i + 1) == "." { i += 2; }
+            if let Some(Key::Item(ns, name)) = doc.key(i) {
+                if self.find(&Key::Item(ns.clone(), name.clone())).is_some_and(|(_, d)| d.kind == 11) {
+                    result.push((ns, name));
+                }
+            }
+            if doc.word(i + 1) != "+" { break; }
+            i += 2;
+        }
+        result
+    }
+
+    fn receiver(&self, doc: &Document, mut end: usize, depth: usize) -> Option<(String, String)> {
         if depth > 32 { return None; }
         if doc.word(end) == ")" {
             let mut level = 1;

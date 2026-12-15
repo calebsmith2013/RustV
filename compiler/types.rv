@@ -22,6 +22,7 @@ fn expected_type_token(list<text> tokens, int pos, text expected) -> ParsedType 
 }
 
 fn builtin_type(text name) -> text {
+    if name == "Self" { return "Self"; }
     if name == "unit" { return "()"; }
     if name == "text" { return "String"; }
     if name == "path" { return "std::path::PathBuf"; }
@@ -175,41 +176,6 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
     return named_type(text_join(["rv_", name], ""), tokens, pos, standard, external, aliases, synchronous, infer, depth);
 }
 
-// Bounds follow the colon of a type parameter. Keep each requirement on the
-// parameter itself so fields, constructors and callback signatures agree.
-fn parse_bounds(list<text> tokens, int start, text parameter, bool freestanding) -> ParsedType {
-    let mut seen = list<text>();
-    let mut code = "";
-    let mut pos = start;
-    loop {
-        let item = type_name_at(tokens, pos);
-        if item.error != "" { return item; }
-        let name = item.code;
-        if list_contains(seen, name) {
-            return ParsedType("", item.next, "duplicate bound " + name + " for " + parameter);
-        }
-        push(seen, name);
-        if name == "eq" { code += " + PartialEq"; }
-        else if name == "ord" { code += " + Ord"; }
-        else if name == "add" { code += " + RvAdd"; }
-        else if name == "number" { code += " + RvNumber"; }
-        else if name == "show" {
-            if freestanding { return ParsedType("", item.next, "show requires the text runtime"); }
-            code += " + RvTextPart";
-        }
-        else if name == "json" {
-            code += " + rustv_modules::serde::Serialize + rustv_modules::serde::de::DeserializeOwned";
-        }
-        else if name == "send" { code += " + Send + Sync + 'static"; }
-        else {
-            return ParsedType("", item.next,
-                "unknown bound " + name + " for " + parameter + ", expected eq, ord, add, number, show, json or send");
-        }
-        if type_token(tokens, item.next) != "+" { break ParsedType(code, item.next, ""); }
-        pos = item.next + 1;
-    }
-}
-
 // The driver keeps the declaration key. A call supplies concrete types,
 // inferred slots or a combination. Parse the entire list in one visit.
 struct ParsedArguments(list<text> types, int next, text error);
@@ -252,7 +218,7 @@ struct ParsedParameters(list<text> names, list<text> bounds, int next, text erro
 // Called just after the opening angle bracket. Check names before bounds,
 // preserving the position of the first invalid token in a partial header.
 fn parse_type_parameters(list<text> tokens, int start, text owner,
-                         bool freestanding, bool has_json) -> ParsedParameters {
+                         bool freestanding, bool has_json, list<text> traits) -> ParsedParameters {
     let mut names = list<text>();
     let mut bounds = list<text>();
     let mut pos = start;
@@ -277,7 +243,7 @@ fn parse_type_parameters(list<text> tokens, int start, text owner,
         set_insert(seen, name);
         let mut bound = "";
         if type_token(tokens, pos) == ":" {
-            let parsed = parse_bounds(tokens, pos + 1, name, freestanding);
+            let parsed = parse_bounds(tokens, pos + 1, name, freestanding, traits);
             if parsed.error != "" { return ParsedParameters(names, bounds, parsed.next, parsed.error); }
             bound = parsed.code;
             pos = parsed.next;

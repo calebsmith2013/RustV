@@ -293,6 +293,7 @@ mod function_values;
 
 #[path = "implementations.rs"]
 mod implementations;
+use implementations::FunctionKind;
 
 #[path = "named_arguments.rs"]
 mod named_arguments;
@@ -614,6 +615,7 @@ impl Parser {
         let name = self.name()?;
         let name = self.module_name(name);
         Ok(match name.as_str() {
+            "Self" => "Self".to_owned(),
             "result" | "option" if self.at("<") => {
                 self.expect("<")?;
                 let value = self.seed_type(infer, depth + 1)?;
@@ -1808,6 +1810,8 @@ impl Parser {
                 out.push_str(&self.type_alias()?);
             } else if self.at("impl") {
                 out.push_str(&self.implementation()?);
+            } else if self.at("trait") {
+                out.push_str(&self.trait_definition()?);
             } else if self.at("enum") || self.at("struct") {
                 // Only transform generated declaration headers. In particular,
                 // string literals in function bodies must survive unchanged.
@@ -1840,7 +1844,7 @@ impl Parser {
                 // collections, text and callbacks. C libraries use raw views.
                 let borrowed = abi.as_deref().map_or_else(
                     || self.standard.contains("native"), Interface::uses_slices);
-                out.push_str(&self.function(abi.as_deref_mut().filter(|_| export), borrowed, None)?);
+                out.push_str(&self.function(abi.as_deref_mut().filter(|_| export), borrowed, FunctionKind::Free)?);
             }
             if let Some(trace) = &mut self.trace {
                 trace.record(first..self.words.pos, &out[offset..]);
@@ -2330,6 +2334,7 @@ impl Parser {
     fn type_parameters(&mut self, owner: Option<&str>) -> Result<TypeParameters> {
         let parameters = self.parse_parameters(owner)?;
         self.declarations.bind_parameters(owner, &parameters.names);
+        self.declarations.contracts.bind(&parameters.names, &parameters.bounds);
         Ok(parameters)
     }
 
@@ -2340,6 +2345,7 @@ impl Parser {
         let (next, result) = super::scanner::parse_type_parameters(
             self.words.all.clone(), self.words.pos, owner.unwrap_or_default(),
             self.freestanding, self.standard.contains("json"),
+            self.declarations.contracts.members.keys().cloned().collect(),
         );
         self.words.pos = next;
         let (names, bounds) = result?;
@@ -2389,6 +2395,7 @@ impl Parser {
             if !seen.insert(bound.clone()) {
                 return Err(format!("duplicate bound {bound} for {name}"));
             }
+            let custom;
             code.push_str(match bound.as_str() {
                 "eq" => " + PartialEq",
                 "ord" => " + Ord",
@@ -2398,6 +2405,10 @@ impl Parser {
                 "show" => " + RvTextPart",
                 "json" => " + rustv_modules::serde::Serialize + rustv_modules::serde::de::DeserializeOwned",
                 "send" => " + Send + Sync + 'static",
+                _ if self.declarations.contracts.members.contains_key(&bound) => {
+                    custom = format!(" + rv_{bound}");
+                    &custom
+                }
                 _ => return Err(format!("unknown bound {bound} for {name}, expected eq, ord, add, number, show, json or send")),
             });
             if !self.at("+") { return Ok(code); }
@@ -2405,7 +2416,8 @@ impl Parser {
         }
     }
 
-    fn function(&mut self, abi: Option<&mut Interface>, borrowed: bool, owner: Option<&str>) -> Result<String> {
+    fn function(&mut self, abi: Option<&mut Interface>, borrowed: bool, kind: FunctionKind<'_>) -> Result<String> {
+        let owner = kind.owner();
         self.expect("fn")?;
         let name = self.name()?;
         if let Some(owner) = owner {
@@ -2481,8 +2493,21 @@ impl Parser {
         }
         // Hosts often call small numerical kernels from a separate crate.
         // Make the body available there, leaving the cost decision to rustc.
-        let signature = if self.synchronous { "#[inline] pub fn" } else { "pub async fn" };
+        let member = matches!(kind, FunctionKind::Required(_) | FunctionKind::Implementation(_));
+        let signature = match (member, self.synchronous) {
+            (true, true) => "fn",
+            (true, false) => "async fn",
+            (false, true) => "#[inline] pub fn",
+            (false, false) => "pub async fn",
+        };
         let header = format!("{signature} rv_{name}{generics}({receiver}{}) -> {result}", params.join(","));
+        if member && !defaults.is_empty() {
+            return Err("trait methods cannot have parameter defaults".into());
+        }
+        if matches!(kind, FunctionKind::Required(_)) {
+            self.expect(";")?;
+            return Ok(format!("{header};\n"));
+        }
         if defaults.is_empty() {
             let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
             return Ok(format!("{header} {body}"));

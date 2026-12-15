@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Before lowering a trait implementation, verify the callable interface
+// used by both direct and generic calls. Labels are part of this interface.
+struct Requirement(text name, list<text> labels);
+struct ContractIssue(int index, text message);
+
+fn required_method(list<Requirement> items, text name) -> option<Requirement> {
+    for item in items {
+        if item.name == name { return some(item); }
+    }
+    none()
+}
+
+fn check_contract(text contract, list<Requirement> required,
+                  list<Requirement> provided) -> ContractIssue {
+    for i, method in provided {
+        let name = method.name;
+        let some(expected) = required_method(required, name) else {
+            return ContractIssue(i, text_join(["method ", name, " is not part of trait ", contract], ""));
+        };
+        if list_len(expected.labels) != list_len(method.labels) {
+            let prefix = text_join(["method ", contract, ".", name, " expects "], "");
+            let count = list_len(expected.labels);
+            let suffix = if count == 1 { " argument" } else { " arguments" };
+            return ContractIssue(i, text_join([prefix, int_text(count), suffix], ""));
+        }
+        for j, label in expected.labels {
+            if method.labels[j] != label {
+                return ContractIssue(i, text_join(["method ", contract, ".", name,
+                    " needs parameter ", label, " at position ", int_text(j + 1)], ""));
+            }
+        }
+    }
+    for method in required {
+        if is_none(required_method(provided, method.name)) {
+            return ContractIssue(list_len(provided),
+                text_join(["missing method ", method.name, " for trait ", contract], ""));
+        }
+    }
+    ContractIssue(0, "")
+}
+
+// Bounds follow the colon of a type parameter. Keep each requirement on the
+// parameter itself so fields, constructors and callback signatures agree.
+fn parse_bounds(list<text> tokens, int start, text parameter, bool freestanding, list<text> traits) -> ParsedType {
+    let mut seen = list<text>();
+    let mut code = "";
+    let mut pos = start;
+    loop {
+        let item = type_name_at(tokens, pos);
+        if item.error != "" { return item; }
+        let name = item.code;
+        if list_contains(seen, name) {
+            return ParsedType("", item.next, "duplicate bound " + name + " for " + parameter);
+        }
+        push(seen, name);
+        if name == "eq" { code += " + PartialEq"; }
+        else if name == "ord" { code += " + Ord"; }
+        else if name == "add" { code += " + RvAdd"; }
+        else if name == "number" { code += " + RvNumber"; }
+        else if name == "show" {
+            if freestanding { return ParsedType("", item.next, "show requires the text runtime"); }
+            code += " + RvTextPart";
+        }
+        else if name == "json" {
+            code += " + rustv_modules::serde::Serialize + rustv_modules::serde::de::DeserializeOwned";
+        }
+        else if name == "send" { code += " + Send + Sync + 'static"; }
+        else if list_contains(traits, name) { code += " + rv_" + name; }
+        else {
+            return ParsedType("", item.next,
+                "unknown bound " + name + " for " + parameter + ", expected eq, ord, add, number, show, json or send");
+        }
+        if type_token(tokens, item.next) != "+" { break ParsedType(code, item.next, ""); }
+        pos = item.next + 1;
+    }
+}

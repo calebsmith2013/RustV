@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[derive(Default)]
 pub(super) struct Methods {
     types: BTreeMap<String, String>,
+    traits: BTreeSet<String>,
     aliases: HashMap<String, String>,
     outputs: HashMap<String, String>,
     fields: HashMap<String, HashMap<String, String>>,
@@ -26,6 +27,10 @@ pub(super) fn receiver_name(ty: &str) -> &str {
 impl Methods {
     pub fn named(&self, name: &str) -> bool {
         self.owners.contains_key(name)
+    }
+
+    pub fn trait_name(&mut self, name: &str) {
+        self.traits.insert(name.to_owned());
     }
 
     pub fn enabled(&self) -> bool {
@@ -98,8 +103,12 @@ impl Methods {
     // A known receiver disambiguates labels even if two methods of the
     // same name take different numbers of arguments. Never guess between
     // incompatible method signatures on an inferred value.
-    pub fn resolve(&self, receiver: Option<&str>, name: &str, namespace: &str) -> Result<String> {
-        let receiver = receiver.map(|ty| self.expand(ty)).filter(|ty| self.types.contains_key(*ty));
+    pub fn resolve(
+        &self, receiver: Option<&str>, name: &str, namespace: &str,
+        equivalent: impl Fn(&str, &str) -> bool,
+    ) -> Result<String> {
+        let receiver = receiver.map(|ty| self.expand(ty))
+            .filter(|ty| self.types.contains_key(*ty) || self.traits.contains(*ty));
         let owners = self.owners.get(name);
         let owner = if let Some(owner) = receiver {
             if !owners.is_some_and(|types| types.contains(owner)) {
@@ -108,10 +117,19 @@ impl Methods {
             }
             owner
         } else if let Some(owners) = owners {
-            if owners.len() > 1 {
-                return Err(format!("cannot infer the receiver of {name}, give the value a type annotation"));
+            let mut concrete = owners.iter().filter(|ty| !self.traits.contains(*ty));
+            let first = concrete.next().or_else(|| owners.first()).unwrap();
+            let initial = key(first, name);
+            for other in concrete {
+                let other_key = key(other, name);
+                if !equivalent(&initial, &other_key)
+                    || !self.public.contains(&other_key) && self.types.get(other).is_some_and(|module|
+                        !module.is_empty() && module != namespace)
+                {
+                    return Err(format!("cannot infer the receiver of {name}, give the value a type annotation"));
+                }
             }
-            owners.first().unwrap()
+            first
         } else {
             return Err(spelling::unknown("method", name, self.owners.keys().map(String::as_str)));
         };

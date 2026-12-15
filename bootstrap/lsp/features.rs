@@ -61,6 +61,20 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                 completion(&mut list, name, 14, detail, "");
             }
         }
+        for file in index.files.values() {
+            for d in file.definitions.iter().filter(|d| d.kind == 11) {
+                let name = if file.namespace == doc.namespace || file.namespace.is_empty() {
+                    d.name.clone()
+                } else if let Some((alias, _)) = doc.imports.iter().find(|(_, (local, module))| {
+                    *local && d.public && module == &file.namespace
+                }) {
+                    format!("{alias}.{}", d.name)
+                } else { continue };
+                if !bounds.split('+').any(|word| word.trim() == name) {
+                    completion(&mut list, &name, 8, &d.detail, &d.docs);
+                }
+            }
+        }
     } else if line == "use std" {
         for (name, _) in STANDARD_MODULES {
             completion(&mut list, name, 9, "Standard module", "");
@@ -102,7 +116,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                 }
             }
         } else if let Some(end) = doc.starts.partition_point(|&n| n < before.len()).checked_sub(2) {
-            if let Some((ns, owner)) = index.receiver(doc, end, 0) {
+            for (ns, owner) in index.receivers(doc, end) {
                 for file in index.files.values().filter(|d| d.namespace == ns) {
                     for d in &file.definitions {
                         if matches!(&d.key, Key::Method(_, ty, _) if ty == &owner)
@@ -121,7 +135,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             completion(&mut list, key, 3, &item.signature, &item.summary);
         }
         for name in [
-            "fn", "impl", "self", "const", "let", "mut", "copy", "eq", "struct", "enum", "type", "use", "std", "local",
+            "fn", "impl", "trait", "self", "const", "let", "mut", "copy", "eq", "struct", "enum", "type", "use", "std", "local",
             "module", "pub", "for", "while", "loop", "try", "if", "else", "in", "match", "return", "continue",
             "break", "spawn", "true", "false",
         ] {
@@ -169,6 +183,7 @@ fn completion_kind(symbol: u8) -> u8 {
         12 => 3,
         23 => 22,
         10 => 13,
+        11 => 8,
         14 => 21,
         26 => 25,
         2 => 9,
