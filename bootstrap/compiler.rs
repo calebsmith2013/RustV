@@ -506,6 +506,7 @@ fn compile_file(
         spawned: false,
         has_spawn: false,
         deferred_calls: Default::default(),
+        shared_callbacks: Default::default(),
         game_loop: false,
         canvas: false,
         exports: Vec::new(),

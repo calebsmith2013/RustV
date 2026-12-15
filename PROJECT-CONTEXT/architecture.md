@@ -123,8 +123,10 @@ engine callbacks give `Canvas` and `Input` fresh lifetimes for each call.
 `callback_once` recognizes single-use, read-only parameters passed to
 another callback. Moving them into that call lets the native backend
 prove that a suspended grid or sequence operation can run on another
-thread. Repeatable scopes, mutable parameters and references in
-interpolated strings keep the existing borrow. Keep
+thread. For repeated forwarding or nested captures, the parser shares
+a read-only callback with one Arc per parameter per invocation. Clone
+the handle at the forwarding site, including inside loops. Plain calls
+still borrow directly. Mutable callbacks retain an exclusive borrow. Keep
 `semantic_types.rs` conservative for aliases and generic parameters.
 A field, index or `?` can extract a function even when the producing
 call returns a container. `tests/aliases.py` checks a later factory and

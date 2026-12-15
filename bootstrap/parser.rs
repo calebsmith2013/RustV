@@ -332,6 +332,7 @@ pub(super) struct Parser {
     // Unlike the current function's join list, this flag spans the whole file.
     pub(super) has_spawn: bool,
     pub(super) deferred_calls: HashSet<String>,
+    pub(super) shared_callbacks: BTreeSet<String>,
     pub(super) game_loop: bool,
     pub(super) canvas: bool,
     pub(super) exports: Vec<String>,
@@ -1176,14 +1177,18 @@ impl Parser {
                     }
                     return Ok(format!("&mut p_{name}"));
                 }
-                if forward && !writable && self.move_callback(scope, pos, &name) {
-                    return Ok(format!("p_{name}"));
-                }
                 if !self.synchronous {
                     // Some runtime calls take Fn(...) -> Future. A borrowed AsyncFn
                     // alone doesn't implement that trait. Return its future from a
                     // closure so the same callback also works with those calls.
                     let args = (0..arity).map(|i| format!("arg{i}")).collect::<Vec<_>>().join(",");
+                    if forward && !writable {
+                        if self.move_callback(scope, pos, &name) {
+                            return Ok(format!("p_{name}"));
+                        }
+                        self.shared_callbacks.insert(name.clone());
+                        return Ok(format!("{{ let relay = std::sync::Arc::clone(&p_{name}); async move |{args}| relay({args}).await }}"));
+                    }
                     return Ok(format!("|{args}| p_{name}({args})"));
                 }
                 return Ok(format!("&p_{name}"));
@@ -1306,8 +1311,8 @@ impl Parser {
             // A nested async closure that borrows its environment can make
             // an otherwise valid job fail the Send check. Give read-only
             // captures a snapshot once per callback, outside the inner loop.
-            // A single-use callback can move in too. Reused or stateful
-            // parameters still borrow the original caller.
+            // A read-only parameter can either move in or share its
+            // handle. Mutable callbacks still require a reborrow.
             if let Ok(captures) = self.snapshot(scope, body_start, true) {
                 if !captures.is_empty() {
                     return Ok(format!("{{ {captures}async move |{}|{annotation} {body} }}", params.join(",")));
@@ -2577,6 +2582,7 @@ impl Parser {
     }
 
     fn body_with_prefix(&mut self, mut scope: Scope, result: Option<&str>, prefix: &str) -> Result<String> {
+        let outer = !scope.in_callback;
         scope.callback_body = self.words.pos;
         let mut body = String::new();
         let output = scope.return_type;
@@ -2584,6 +2590,16 @@ impl Parser {
         if std::mem::take(&mut self.spawned) {
             let ty = result.map_or_else(String::new, |ty| format!(": {ty}"));
             body = format!("{{ let mut tasks = Vec::new(); let result{ty} = async {body}.await; join_tasks(tasks).await; result }}\n");
+        }
+        if outer && !self.shared_callbacks.is_empty() {
+            // Allocate once per parameter, outside loops and closures.
+            // Keep the original lifetime. An Arc here is not permission
+            // to store the callback in an escaping value.
+            let mut setup = String::new();
+            for name in std::mem::take(&mut self.shared_callbacks) {
+                setup.push_str(&format!("let p_{name} = std::sync::Arc::new(p_{name}); "));
+            }
+            body = format!("{{ {setup}{body} }}\n");
         }
         Ok(body)
     }

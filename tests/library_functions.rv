@@ -33,6 +33,21 @@ fn repeat(fn(int) -> int f) -> int {
     for i in [1, 2] { sum += seq.map([i], f)[0]; }
     sum
 }
+fn call_both(fn(int) -> int f) -> int { f(1) + f(2) }
+fn forward_twice(fn(int) -> int f) -> int {
+    let left = seq.map([1], f);
+    let right = seq.map([2], f);
+    left[0] + right[0]
+}
+fn capture_twice(fn(int) -> int f) -> int {
+    let left = seq.map([1], |n| f(n));
+    let right = seq.map([2], |n| f(n));
+    left[0] + right[0]
+}
+fn nested_call(fn(int) -> int f) -> int {
+    let values = seq.map([1, 2], |n| seq.map([n], f)[0]);
+    values[0] + values[1]
+}
 fn locate(fn() -> issue.Location here) -> issue.Location { here() }
 fn factory<T: send>() -> Change<T> { keep::<T> }
 fn main() -> result<unit> {
@@ -79,6 +94,14 @@ fn main() -> result<unit> {
     if nested([2, 3], convert) != [5, 7] || reuse(convert) != 14 || repeat(convert) != 6 {
         return err("forwarded callbacks");
     }
+    let jobs: list<fn(Change<int>) -> int> = [
+        call_both, forward_twice, capture_twice, repeat, nested_call
+    ];
+    for run in jobs {
+        if run(convert) != 6 { return err("shared callback"); }
+    }
+    let mixed: fn(Change<int>) -> int = reuse;
+    if mixed(convert) != 14 { return err("mixed callback"); }
     let filled = grid.filled::<int>;
     let board = filled(2, 1, 4)?;
     if board.cells != [4, 4] { return err("nested grid callback"); }

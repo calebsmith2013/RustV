@@ -37,6 +37,21 @@ with TemporaryDirectory(prefix="RustV library functions ") as tmp:
     work = Path(tmp)
     source = ROOT / "tests/library_functions.rv"
     program(work, source, "library functions ok\n")
+    # Direct calls and a single transfer need no extra handle. Keep
+    # each reused parameter's allocation outside the callback and loop.
+    modules = set()
+    for stage in STAGES:
+        module = work / "forward.rs"
+        subprocess.run([stage, "emit-module", source, "-o", module], check=True, timeout=30)
+        modules.add(module.read_text(encoding="utf-8"))
+    assert len(modules) == 1
+    code = modules.pop()
+    shared = "let p_f = std::sync::Arc::new(p_f);"
+    assert code.count(shared) == 5, code
+    for name in ("reuse", "repeat", "forward_twice", "capture_twice", "nested_call"):
+        body = code.split(f"fn rv_{name}(", 1)[1].split("{", 1)[1]
+        assert body.strip().startswith(shared), (name, body[:100])
+
     for snippet, reason in (
         ("let f: fn(f32) -> int = m.count_ones;", "the `integer` bound requires int or i64"),
         ("let f: fn(int) -> bool = m.count_ones;", "expected `bool`, found `int`"),

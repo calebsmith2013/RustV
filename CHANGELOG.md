@@ -6,7 +6,7 @@
 
 - All 56 [sequence operations](docs/api/seq.md) accept explicit and partially inferred type arguments. Use `seq.unique::<int>([])` to type an empty input or store `seq.map::<int, text>`. The compiler checks ordering and equality bounds at the call or reference.
 
-- [Function values](docs/language.md#function-values) can refer to core and standard library functions. Store `int_text`, give `math.saturating_add` a function type, or pass `math.count_ones::<i64>` as a callback. User functions also accept explicit type arguments without a call. Single-use callback parameters can pass through grid, iterator and I/O helpers in a stored function.
+- [Function values](docs/language.md#function-values) can refer to core and standard library functions. Store `int_text`, give `math.saturating_add` a function type, or pass `math.count_ones::<i64>` as a callback. User functions also accept explicit type arguments without a call. A stored function can pass callbacks through grid, iterator and I/O helpers, use one in a loop or forward it to more than one operation.
 
 - [Integer math](docs/api/math.md#choose-an-overflow-policy) adds 20 operations for `int`, `i64` and `T: integer`. Choose saturation or a wrapping result with an overflow flag, divide safely, measure unsigned distance, check shifts, rotate and count bits. Checked and wrapping addition, subtraction, multiplication and `swap_bytes64` also accept both types. These operations work in freestanding libraries.
 

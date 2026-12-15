@@ -33,7 +33,7 @@ impl Parser {
             && super::syntax::callback_once(self.words.all.clone(), scope.callback_body, at, name)
     }
 
-    pub(super) fn snapshot(&self, scope: &Scope, start: usize, borrowed: bool) -> Result<String> {
+    pub(super) fn snapshot(&mut self, scope: &Scope, start: usize, borrowed: bool) -> Result<String> {
         let mut captured = BTreeMap::new();
         let words = &self.words.all;
         for i in start..self.words.pos {
@@ -45,10 +45,12 @@ impl Parser {
             if words.get(i + 1).is_some_and(|s| s == ":") && words.get(i + 2).is_some_and(|s| s != ":") {
                 continue;
             }
-            if borrowed && matches!(binding, Binding::Callback { writable: false, .. })
-                && self.move_callback(scope, i, name)
-            {
-                captured.insert(name, true);
+            if borrowed && matches!(binding, Binding::Callback { writable: false, .. }) {
+                let moved = self.move_callback(scope, i, name);
+                if !moved {
+                    self.shared_callbacks.insert(name.clone());
+                }
+                captured.insert(name, moved);
                 continue;
             }
             if matches!(binding, Binding::Callback { .. } | Binding::FrozenCallback) {
