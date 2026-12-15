@@ -44,6 +44,7 @@ pub(super) struct Declarations {
     pub(super) namespace: String,
     pub(super) methods: super::methods::Methods,
     pub(super) contracts: super::constraints::Contracts,
+    pub(super) typing: super::semantic_types::Types,
     aliases: type_aliases::Aliases,
     types: HashMap<String, Declaration>,
     type_arities: HashMap<String, usize>,
@@ -142,7 +143,9 @@ impl Declarations {
     // A caller may precede the function or live in another source file. Scan
     // for the position, arity and capture permissions of each callback.
     // The regular parser checks types and reports malformed signatures.
-    pub(super) fn discover_calls(&mut self, words: &mut Vec<String>, namespace: &str, methods: bool) {
+    pub(super) fn discover_calls(
+        &mut self, words: &mut Vec<String>, namespace: &str, methods: bool, file: usize, starts: &[usize],
+    ) {
         for symbol in super::symbols::source_symbols(words) {
             let item = &words[symbol.first..symbol.end];
             let name = &item[1];
@@ -167,6 +170,7 @@ impl Declarations {
                     } else {
                         format!("rv_{name}")
                     };
+                    self.typing.declare(&target, item, open, symbol.owner != 0, (file, starts[symbol.first]));
                     let shape = super::signatures::signature(header);
                     if symbol.owner > 0 && words[symbol.owner - 1] == "trait" {
                         let owner = &words[symbol.owner];

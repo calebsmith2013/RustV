@@ -35,6 +35,9 @@ impl Parser {
             code.push_str("__items }");
             return Ok(code);
         }
+        let first = self.words.pos - 1;
+        let element = self.declarations.typing.graph.fresh();
+        let list = self.declarations.typing.graph.term("list", vec![element]);
         let mut values = Vec::new();
         while !self.at("]") {
             let spread = self.at("..");
@@ -44,7 +47,9 @@ impl Parser {
                     return Err("expected a list expression after .. in a list literal".into());
                 }
             }
+            let start = self.words.pos;
             let value = self.expression(scope, 0)?;
+            self.expect_expression(scope, start, if spread { list } else { element });
             if self.at(";") {
                 if spread || !values.is_empty() {
                     return Err(
@@ -52,8 +57,12 @@ impl Parser {
                     );
                 }
                 self.take()?;
+                let start = self.words.pos;
                 let count = self.expression(scope, 0)?;
+                let int = self.declarations.typing.graph.atom("int");
+                self.expect_expression(scope, start, int);
                 self.expect("]")?;
+                self.declarations.typing.graph.remember(first, self.words.pos, list);
                 return Ok(format!("RvList::repeat({value},{count})"));
             }
             values.push((spread, value));
@@ -63,6 +72,7 @@ impl Parser {
             self.take()?;
         }
         self.expect("]")?;
+        self.declarations.typing.graph.remember(first, self.words.pos, list);
         if !values.iter().any(|(spread, _)| *spread) {
             let items = values.into_iter().map(|(_, v)| v).collect::<Vec<_>>();
             return Ok(format!("RvList::new(vec![{}])", items.join(",")));

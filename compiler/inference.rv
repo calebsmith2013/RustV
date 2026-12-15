@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A term is an index into the shared type table. Zero is opaque to RustV.
+// A fresh term named "?" represents a type parameter at a single call.
+struct TypeTerm(text name, list<int> args);
+struct TypePair(int expected, int actual);
+struct TypeConflict(int edge, int expected, int actual);
+struct InferredTypes(list<int> links, list<TypeConflict> conflicts);
+
+fn type_root(list<int> links, int id) -> int {
+    let mut pos = id;
+    for _ in 0..128 {
+        if links[pos] == pos { return pos; }
+        pos = links[pos];
+    }
+    0
+}
+
+// A parameter cannot be bound to a type containing itself. An opaque or
+// exceptionally deep type leaves the constraint open for the host checker.
+fn can_bind_type(list<TypeTerm> terms, list<int> links, int variable, int term) -> bool {
+    let mut pending = [term];
+    let mut left = 1024;
+    while let some(next) = list_pop(pending) {
+        if left == 0 { return false; }
+        left -= 1;
+        let id = type_root(links, next);
+        if id == variable || id == 0 { return false; }
+        for part in terms[id].args { push(pending, part); }
+    }
+    true
+}
+
+fn infer_types(list<TypeTerm> terms, list<TypePair> edges) -> InferredTypes {
+    let mut links = [for id in 0..list_len(terms) { id }];
+    let mut conflicts = list<TypeConflict>();
+    let mut pending = list<TypePair>();
+    for edge, pair in edges {
+        push(pending, pair);
+        let mut left = 1024;
+        while let some(test) = list_pop(pending) {
+            if left == 0 { break; }
+            left -= 1;
+            let a = type_root(links, test.expected);
+            let b = type_root(links, test.actual);
+            if a == b || a == 0 || b == 0 { continue; }
+            let expected = terms[a];
+            let actual = terms[b];
+            if expected.name == "?" {
+                if can_bind_type(terms, links, a, b) { links[a] = b; }
+            } else if actual.name == "?" {
+                if can_bind_type(terms, links, b, a) { links[b] = a; }
+            } else if expected.name != actual.name || list_len(expected.args) != list_len(actual.args) {
+                push(conflicts, TypeConflict(edge, a, b));
+                break;
+            } else {
+                let mut n = list_len(expected.args);
+                while n > 0 {
+                    n -= 1;
+                    push(pending, TypePair(expected.args[n], actual.args[n]));
+                }
+            }
+        }
+        if list_len(pending) != 0 { pending = []; }
+        if list_len(conflicts) == 64 { break; }
+    }
+    InferredTypes(links, conflicts)
+}

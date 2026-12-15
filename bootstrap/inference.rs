@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Target-independent type facts. Index zero is reserved for types owned
+//! by the host, unrecognized signatures and incomplete expressions. A "?" is
+//! a fresh inference variable, never shared between different calls.
+use std::collections::HashMap;
+
+pub(super) type Id = u64;
+pub(super) const UNKNOWN: Id = 0;
+
+pub(super) struct Term {
+    pub name: String,
+    pub args: Vec<Id>,
+}
+
+pub(super) struct Solution {
+    pub links: Vec<Id>,
+    pub conflicts: Vec<(usize, Id, Id)>,
+}
+
+#[cfg(rv_scanner)]
+use super::scanner::solve_types;
+
+#[cfg(not(rv_scanner))]
+fn solve_types(terms: &[Term], edges: &[(Id, Id)]) -> Solution {
+    fn root(links: &[Id], mut id: Id) -> Id {
+        for _ in 0..128 {
+            let next = links[id as usize];
+            if next == id {
+                return id;
+            }
+            id = next;
+        }
+        UNKNOWN
+    }
+    fn can_bind(terms: &[Term], links: &[Id], variable: Id, other: Id) -> bool {
+        let mut pending = vec![other];
+        for _ in 0..1024 {
+            let Some(next) = pending.pop() else {
+                return true;
+            };
+            let id = root(links, next);
+            if id == UNKNOWN || id == variable {
+                return false;
+            }
+            pending.extend(&terms[id as usize].args);
+        }
+        pending.is_empty()
+    }
+
+    let mut links: Vec<_> = (0..terms.len() as Id).collect();
+    let mut conflicts = vec![];
+    let mut queue = Vec::new();
+    for (i, &edge) in edges.iter().enumerate() {
+        queue.clear();
+        queue.push(edge);
+        for _ in 0..1024 {
+            let Some((a, b)) = queue.pop() else { break };
+            let (a, b) = (root(&links, a), root(&links, b));
+            if a == b || a == UNKNOWN || b == UNKNOWN {
+                continue;
+            }
+            let left = &terms[a as usize];
+            let right = &terms[b as usize];
+            if left.name == "?" {
+                if can_bind(terms, &links, a, b) {
+                    links[a as usize] = b;
+                }
+            } else if right.name == "?" {
+                if can_bind(terms, &links, b, a) {
+                    links[b as usize] = a;
+                }
+            } else if left.name != right.name || left.args.len() != right.args.len() {
+                conflicts.push((i, a, b));
+                break;
+            } else {
+                queue.extend(
+                    left.args
+                        .iter()
+                        .copied()
+                        .zip(right.args.iter().copied())
+                        .rev(),
+                );
+            }
+        }
+        if conflicts.len() == 64 {
+            break;
+        }
+    }
+    Solution { links, conflicts }
+}
+
+#[derive(Default)]
+pub(super) struct Graph {
+    terms: Vec<Term>,
+    atoms: HashMap<&'static str, Id>,
+    // Edges preserve source order, independently of reordered named arguments.
+    edges: Vec<(Id, Id)>,
+    positions: Vec<usize>,
+    calls: HashMap<usize, (usize, usize, usize)>,
+    values: HashMap<usize, (usize, Id)>,
+}
+
+pub(super) struct Issue {
+    pub offset: usize,
+    pub call: Option<(usize, usize, usize)>,
+    pub expected: String,
+    pub found: String,
+}
+
+impl Graph {
+    pub fn term(&mut self, name: &str, args: Vec<Id>) -> Id {
+        if self.terms.is_empty() {
+            self.terms.push(Term {
+                name: "_".into(),
+                args: vec![],
+            });
+        }
+        let id = self.terms.len() as Id;
+        self.terms.push(Term {
+            name: name.into(),
+            args,
+        });
+        id
+    }
+
+    pub fn atom(&mut self, name: &'static str) -> Id {
+        if let Some(&id) = self.atoms.get(name) {
+            return id;
+        }
+        let id = self.term(name, vec![]);
+        self.atoms.insert(name, id);
+        id
+    }
+
+    pub fn fresh(&mut self) -> Id {
+        self.term("?", vec![])
+    }
+
+    pub fn expect(&mut self, pos: usize, expected: Id, actual: Id) {
+        if expected == actual || expected == UNKNOWN || actual == UNKNOWN {
+            return;
+        }
+        self.edges.push((expected, actual));
+        self.positions.push(pos);
+    }
+
+    pub fn argument(
+        &mut self,
+        pos: usize,
+        expected: Id,
+        actual: Id,
+        caller: usize,
+        definition: Option<(usize, usize)>,
+    ) {
+        let edge = self.edges.len();
+        self.expect(pos, expected, actual);
+        if let Some((file, offset)) = definition.filter(|_| self.edges.len() != edge) {
+            self.calls.insert(edge, (caller, file, offset));
+        }
+    }
+
+    pub fn remember(&mut self, start: usize, end: usize, id: Id) {
+        if id != UNKNOWN {
+            self.values.insert(start, (end, id));
+        }
+    }
+
+    pub fn expression(
+        &mut self,
+        words: &[String],
+        locals: &HashMap<String, Id>,
+        start: usize,
+        end: usize,
+    ) -> Id {
+        let Some(tokens) = words.get(start..end) else {
+            return UNKNOWN;
+        };
+        if let Some(&(limit, id)) = self.values.get(&start) {
+            if limit == end {
+                return id;
+            }
+        }
+        match tokens {
+            [word] if matches!(word.as_str(), "true" | "false") => self.atom("bool"),
+            [word] if word.starts_with('"') => self.atom("text"),
+            [word] if word.as_bytes().first().is_some_and(u8::is_ascii_digit) => {
+                self.atom(if super::literals::is_float(word) {
+                    if word.ends_with("f64") {
+                        "f64"
+                    } else {
+                        "f32"
+                    }
+                } else if word.ends_with("i64") {
+                    "i64"
+                } else {
+                    "int"
+                })
+            }
+            [word] => locals.get(word).copied().unwrap_or(UNKNOWN),
+            [left, right] if left == "(" && right == ")" => self.atom("unit"),
+            [minus, _] if minus == "-" => self.expression(words, locals, start + 1, end),
+            [first, literal]
+                if matches!(first.as_str(), "b" | "hex") && literal.starts_with('"') =>
+            {
+                self.atom("bytes")
+            }
+            [name, open, close] if name == "none" && open == "(" && close == ")" => {
+                let variable = self.fresh();
+                self.term("option", vec![variable])
+            }
+            [_, open, ..] if open == "(" => self
+                .values
+                .get(&(start + 1))
+                .filter(|(limit, _)| *limit == end)
+                .map_or(UNKNOWN, |(_, id)| *id),
+            _ => UNKNOWN,
+        }
+    }
+
+    fn show(&self, links: &[Id], mut id: Id, budget: &mut usize) -> Option<String> {
+        while links[id as usize] != id {
+            *budget = budget.checked_sub(1)?;
+            id = links[id as usize];
+        }
+        *budget = budget.checked_sub(1)?;
+        let term = &self.terms[id as usize];
+        if term.name == "?" || id == UNKNOWN {
+            return Some("_".into());
+        }
+        if term.args.is_empty() {
+            return Some(term.name.clone());
+        }
+        let args = term
+            .args
+            .iter()
+            .map(|&arg| self.show(links, arg, budget))
+            .collect::<Option<Vec<_>>>()?;
+        if term.name == "tuple" {
+            let suffix = if args.len() == 1 { "," } else { "" };
+            return Some(format!("({}{suffix})", args.join(", ")));
+        }
+        Some(format!("{}<{}>", term.name, args.join(", ")))
+    }
+
+    pub fn finish(self, starts: &[usize]) -> Vec<Issue> {
+        if self.edges.is_empty() {
+            return vec![];
+        }
+        let Solution { links, conflicts } = solve_types(&self.terms, &self.edges);
+        let mut issues: Vec<_> = conflicts
+            .into_iter()
+            .filter_map(|(edge, left, right)| {
+                let offset = *starts.get(self.positions[edge])?;
+                let expected = self.show(&links, left, &mut 192)?;
+                let found = self.show(&links, right, &mut 192)?;
+                let call = self
+                    .calls
+                    .get(&edge)
+                    .map(|&(site, file, offset)| (starts[site], file, offset));
+                Some(Issue {
+                    call,
+                    offset,
+                    expected,
+                    found,
+                })
+            })
+            .collect();
+        issues.sort_by_key(|issue| issue.offset);
+        issues.dedup_by_key(|issue| issue.offset);
+        issues
+    }
+}

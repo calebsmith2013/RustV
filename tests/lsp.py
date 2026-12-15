@@ -345,6 +345,25 @@ fn main() {}"""
         assert diagnostics(25) == []
         assert at_label("definition", "n +")["range"]["start"] == position(sample, "n|")
         assert at_label("definition", "adjust(7)")["range"]["start"] == position(sample, "adjust:")
+        sample = """fn unused() -> int { "oops" }
+fn size(int n) -> int { n }
+fn main() {
+    if false { print(f"🌱 {size(true)}"); }
+}"""
+        edit(26, sample)
+        errors = diagnostics(26)
+        assert len(errors) == 2, errors
+        for word, kind in [('"oops"', "text"), ("true", "bool")]:
+            assert any(error["range"]["start"] == position(sample, word)
+                       and f"expected `int`, found `{kind}`" in error["message"] for error in errors), errors
+        sample = """fn state((bool, bool) input) -> text {
+    match input { (true, _) { "yes" } (false, true) { "other" } }
+}
+fn main() {}"""
+        edit(27, sample)
+        errors = diagnostics(27)
+        assert len(errors) == 1 and "(false, false)" in errors[0]["message"], errors
+        assert errors[0]["range"]["start"] == position(sample, "match"), errors
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

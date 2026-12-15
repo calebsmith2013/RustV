@@ -75,6 +75,10 @@ enum LoopKind {
 #[derive(Clone, Default)]
 struct Scope {
     bindings: HashMap<String, Binding>,
+    types: HashMap<String, super::inference::Id>,
+    return_type: super::inference::Id,
+    function_start: Option<usize>,
+    tail: bool,
     receivers: HashMap<String, String>,
     loop_kind: LoopKind,
     loop_target: Option<usize>,
@@ -190,6 +194,7 @@ fn tuple_code(items: Vec<String>) -> String {
 
 #[derive(Default)]
 struct Parameters {
+    interface: super::semantic_types::Interface,
     params: Vec<String>,
     names: Vec<String>,
     defaults: Vec<(usize, String)>,
@@ -1023,6 +1028,8 @@ impl Parser {
         inner.loop_kind = LoopKind::Outside;
         inner.loop_target = None;
         inner.try_target = None;
+        inner.return_type = 0;
+        inner.function_start = None;
         if !writable {
             for binding in inner.bindings.values_mut() {
                 *binding = match *binding {
@@ -1120,6 +1127,7 @@ impl Parser {
         self.expect("(")?;
         let mut args = Vec::new();
         let mut order = Order::default();
+        let signature = self.declarations.typing.interface(target, true);
         while !self.at(")") {
             let position = order.parameter(self, target, args.len())?;
             let declared = self.declarations.callback_slot(target, position);
@@ -1163,7 +1171,12 @@ impl Parser {
                 }
                 args.push(callback);
             } else {
+                let start = self.words.pos;
                 args.push(self.expression(scope, 0)?);
+                if let Some(&expected) = signature.inputs.get(position).filter(|&&ty| ty != 0) {
+                    let found = self.expression_type(scope, start);
+                    self.declarations.typing.graph.argument(start, expected, found, pos, signature.definition);
+                }
             }
             if !self.at(",") {
                 break;
@@ -1171,6 +1184,7 @@ impl Parser {
             self.take()?;
         }
         self.expect(")")?;
+        self.declarations.typing.graph.remember(pos + 1, self.words.pos, signature.output);
         if let Some((count, _, hint)) = lantern {
             if args.len() != count {
                 return Err(format!("lantern.{lantern_name} expects {hint}"));
@@ -1517,6 +1531,17 @@ impl Parser {
         Ok(named_arguments::with_setup(setup, call))
     }
 
+    fn expression_type(&mut self, scope: &Scope, start: usize) -> super::inference::Id {
+        self.declarations.typing.graph.expression(&self.words.all, &scope.types, start, self.words.pos)
+    }
+
+    fn expect_expression(&mut self, scope: &Scope, start: usize, expected: super::inference::Id) {
+        if expected != 0 {
+            let found = self.expression_type(scope, start);
+            self.declarations.typing.graph.expect(start, expected, found);
+        }
+    }
+
     fn expression(&mut self, scope: &Scope, minimum: u8) -> Result<String> {
         self.expression_in(scope, minimum, false)
     }
@@ -1578,10 +1603,34 @@ impl Parser {
         let lhs = match form {
             v_Failure(message) => return Err(message),
             v_Code(value) => value,
-            v_Interpolation => self.interpolated_text(scope)?,
+            v_Interpolation => {
+                let value = self.interpolated_text(scope)?;
+                let graph = &mut self.declarations.typing.graph;
+                let text = graph.atom("text");
+                graph.remember(first, self.words.pos, text);
+                value
+            }
             v_Wrap { p_left: left, p_right: right, p_prefix: prefix } => {
+                let start = self.words.pos;
                 let value = self.expression(scope, if prefix { PREFIX } else { 0 })?;
-                if !prefix { self.end_arguments()?; }
+                if !prefix {
+                    let item = self.expression_type(scope, start);
+                    self.end_arguments()?;
+                    let graph = &mut self.declarations.typing.graph;
+                    let wrapped = match self.words.all[first].as_str() {
+                        "some" => graph.term("option", vec![item]),
+                        "ok" => {
+                            let error = graph.fresh();
+                            graph.term("result", vec![item, error])
+                        }
+                        "err" => {
+                            let value = graph.fresh();
+                            graph.term("result", vec![value, item])
+                        }
+                        _ => 0,
+                    };
+                    graph.remember(first, self.words.pos, wrapped);
+                }
                 format!("{left}{value}{right}")
             }
             v_Embedded { p_path: literal, p_string: text } => {
@@ -1616,7 +1665,20 @@ impl Parser {
             }
             v_Collection(token) => self.collection(scope, &token, first)?,
             v_List => self.list_literal(scope)?,
-            v_Group => self.parenthesized(|p| p.expression(scope, 0), tuple_code)?,
+            v_Group => {
+                let mut items = vec![];
+                let mut tuple = false;
+                let code = self.parenthesized(|p| {
+                    let start = p.words.pos;
+                    let value = p.expression(scope, 0)?;
+                    items.push(p.expression_type(scope, start));
+                    Ok(value)
+                }, |parts| { tuple = true; tuple_code(parts) })?;
+                let graph = &mut self.declarations.typing.graph;
+                let id = if tuple { graph.term("tuple", items) } else { items[0] };
+                graph.remember(first, self.words.pos, id);
+                code
+            }
             v_Negative(token) => format!("({})", integer_literal(&token, true)?),
             v_Number(token) if super::literals::is_float(&token) => token,
             v_Number(token) => integer_literal(&token, false)?,
@@ -1859,6 +1921,7 @@ impl Parser {
     }
 
     fn block_with_prefix(&mut self, mut scope: Scope, code: &mut String, prefix: &str) -> Result<()> {
+        scope.tail = scope.function_start == Some(self.words.pos);
         self.expect("{")?;
         code.push_str("{\n");
         code.push_str(prefix);
@@ -2044,7 +2107,9 @@ impl Parser {
                 return Ok(());
             }
             v_Return(true) => {
+                let start = self.words.pos;
                 let value = self.expression(scope, 0)?;
+                self.expect_expression(scope, start, scope.return_type);
                 code.push_str(&format!("return {value};\n"));
             }
             v_While => {
@@ -2087,15 +2152,23 @@ impl Parser {
                 } else {
                     (Binding::Immutable, "")
                 };
+                let mut expected = 0;
                 let annotation = if self.at(":") {
                     self.take()?;
-                    format!(": {}", self.read_type(true)?)
+                    let start = self.words.pos;
+                    let ty = self.read_type(true)?;
+                    expected = self.declarations.typing.annotation(&self.words.all[start..self.words.pos]);
+                    format!(": {ty}")
                 } else {
                     String::new()
                 };
                 self.expect("=")?;
                 let start = self.words.pos;
                 let value = self.expression(scope, 0)?;
+                let found = self.expression_type(scope, start);
+                self.declarations.typing.graph.expect(start, expected, found);
+                let ty = if expected == 0 { found } else { expected };
+                if ty != 0 { scope.types.insert(local.clone(), ty); }
                 if self.declarations.methods.enabled() {
                     let owner = annotation.strip_prefix(": ").filter(|ty| *ty != "_")
                         .map(|ty| super::methods::receiver_name(ty).to_owned())
@@ -2192,6 +2265,7 @@ impl Parser {
                 // The final expression supplies the value of this block. An
                 // explicit semicolon discards it, including a mutation's result.
                 if self.at("}") {
+                    if scope.tail { self.expect_expression(scope, first, scope.return_type); }
                     code.push_str(&value);
                     code.push('\n');
                     return Ok(());
@@ -2227,6 +2301,7 @@ impl Parser {
 
     fn parameter(&mut self, values: &mut Parameters, param: String, ty: String, binding: Binding) -> Result<()> {
         self.check_binding(&param)?;
+        let expected = values.interface.inputs.get(values.params.len()).copied().unwrap_or(0);
         if self.at("=") {
             self.take()?;
             if values.exported {
@@ -2239,9 +2314,12 @@ impl Parser {
                 return Err(format!("expected a default value for {param}"));
             }
             // Parse in the declaring file with exactly the earlier parameters.
+            let start = self.words.pos;
             let value = self.expression(&values.scope, 0)?;
+            self.expect_expression(&values.scope, start, expected);
             values.defaults.push((values.params.len(), value));
         }
+        if expected != 0 { values.scope.types.insert(param.clone(), expected); }
         if values.scope.bindings.insert(param.clone(), binding).is_some() {
             return Err(format!("duplicate parameter {param}"));
         }
@@ -2458,7 +2536,9 @@ impl Parser {
         } else {
             Vec::new()
         };
-        let mut values = Parameters { exported: abi.is_some(), ..Default::default() };
+        let target = owner.map_or_else(|| format!("rv_{name}"), |owner| super::methods::key(owner, &name));
+        let interface = self.declarations.typing.interface(&target, false);
+        let mut values = Parameters { interface, exported: abi.is_some(), ..Default::default() };
         if owner.is_none() { self.declarations.type_parameters(&name, parameters.len()); }
         self.expect("(")?;
         let mut prefix = String::new();
@@ -2477,6 +2557,8 @@ impl Parser {
             if !self.at(")") { self.expect(",")?; }
         }
         let mut result = self.signature(&mut values)?;
+        values.scope.function_start = Some(self.words.pos);
+        values.scope.return_type = values.interface.output;
         let Parameters { mut params, names, defaults, external: external_params, scope, .. } = values;
         if let Some(abi) = abi {
             abi.export(&name, external_params, &result)?;

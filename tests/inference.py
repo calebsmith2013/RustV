@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Semantic diagnostics must precede code generation, even with no host on PATH."""
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+from module_examples import STAGES, program
+
+
+def check(work, source, expected, extra=None):
+    path = work / "input.rv"
+    path.write_bytes(source.replace("\n", "\r\n").encode("utf-8"))
+    sources = [path]
+    if extra:
+        other = work / "other.rv"
+        other.write_text(extra, encoding="utf-8")
+        sources.append(other)
+    reports = []
+    for stage in STAGES:
+        for operation in ("emit-module", "emit-sync", "check"):
+            target = work / "unchanged.rs"
+            target.write_text("keep", encoding="utf-8")
+            command = [stage, operation, *sources]
+            if operation != "check":
+                command.extend(["-o", target])
+            run = subprocess.run(command, capture_output=True, text=True, timeout=20,
+                                 env=dict(os.environ, PATH="", RUSTV_RAW_ERRORS="0"))
+            assert run.returncode and "panicked" not in run.stderr, (command, run.stderr)
+            assert target.read_text(encoding="utf-8") == "keep"
+            for fragment, wanted, found in expected:
+                index = source.index(fragment)
+                row = 1 + source.count("\n", 0, index)
+                col = index - source.rfind("\n", 0, index)
+                detail = f"input.rv:{row}:{col}: error[E0308]: expected `{wanted}`, found `{found}`"
+                assert detail in run.stderr, (command, detail, run.stderr)
+            assert run.stderr.count("error[E0308]") == len(expected), run.stderr
+            reports.append(run.stderr)
+    assert len(set(reports)) == 1, reports
+    return reports[0]
+
+
+with TemporaryDirectory(prefix="RustV types ") as directory:
+    work = Path(directory)
+    errors = check(work, '''fn unused() -> int { "oops" }
+fn main() {
+    if false { print(f"🌙 {size(true)}"); }
+    let second: bool = size(3);
+    print("ok");
+}''', [('"oops"', "int", "text"), ("true", "int", "bool"), ("size(3)", "bool", "int")],
+                   "fn size(int n) -> int { n }")
+    assert "function defined at " in errors and "other.rv:1:1" in errors
+    assert "size(▶true)" in errors, errors
+    check(work, '''fn first<T>(T a, T b) -> T { a }
+fn reduce<T>(list<T> items, T fallback) -> T { fallback }
+fn main() {
+    let value = first(4, 5);
+    let bad: text = value;
+    let wrong = first(true, 9);
+    let nested = reduce([1, 2], "bad");
+    let options: option<(bool, int)> = some((true, false));
+    let mixed = [1, "two", 3];
+}''', [("value;", "text", "int"), ("9)", "bool", "int"), ('"bad"', "int", "text"),
+       ("some((true", "int", "bool"), ('"two"', "int", "text")])
+    check(work, '''struct Gauge(int count);
+impl Gauge { fn level(self, int n = "no") -> int { return false; } }
+fn main() {
+    if 42 { print("never"); }
+    let item = Gauge(7);
+    let reading = item.level(n: "high");
+    let mark = match true { true if 83 { 1 } _ { 0 } };
+}''', [('"no"', "int", "text"), ("false;", "int", "bool"), ("42", "bool", "int"),
+       ('"high"', "int", "text"), ("83", "bool", "int")])
+    valid = work / "valid.rv"
+    valid.write_text('''type Note = text;
+fn identity<T>(T value) -> T { value }
+fn choose<T>(list<T> items, T otherwise) -> T { otherwise }
+fn render(Note value) -> text { value }
+fn main() -> result<unit> {
+    let name: text = identity("pine");
+    let count: int = identity(5);
+    let empty: list<bool> = [];
+    let yes: bool = choose(empty, true);
+    let ids: list<int> = [1, ..[2, 3], count];
+    let words: option<(text, int)> = some((name, count));
+    let action: fn(int) -> text = |n| { return f"{name} {n}"; };
+    let copy = match some(true) { some(name) { name } none() { false } };
+    if yes && copy { print(action(list_len(ids))); }
+    ok(())
+}''', encoding="utf-8")
+    program(work, valid, "pine 4\n")
+print("RustV checked returns, calls, generics, guards and nested types before host compilation")

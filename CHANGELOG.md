@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Type checks before code generation](docs/language.md#read-a-compiler-error) catch mismatches in function returns, defaults, arguments, local annotations, conditions and lists, including unused code. The CLI, editor, `emit-module` and `emit-sync` share these checks.
+
 - [Nested match checks](docs/language.md#missing-combinations) point to a specific uncovered pattern in tuples, records and variants before native code generation. RustV can now prove more matches over list lengths and captured fields complete.
 
 - [User-defined bounds](docs/language.md#user-defined-bounds) let generic functions, records and enums require traits. Implement methods with `impl Trait for Type` and refer to the implementing type with `Self`. The editor suggests trait names and their methods.
@@ -13,7 +15,7 @@
 
 ### Changed
 
-- RustV now indexes declaration headers before reading function bodies. The bootstrap report compares nine compiler components across all three stages. SDK builders discover the same compiler sources automatically.
+- RustV now indexes declaration headers before reading function bodies. The bootstrap report compares ten compiler components across all three stages. SDK builders discover the same compiler sources automatically.
 
 ## [0.0.4](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.4) — 2026-12-14
 

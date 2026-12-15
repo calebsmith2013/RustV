@@ -2132,9 +2132,18 @@ Read the location as file, line and column, starting at one. Keep `int_text(scor
 
 RustV checks names and type argument counts across all files, including
 unused functions. `rustv check` and the language server can report up to
-20 independent type errors in one pass. The playground highlights the
+20 independent declaration errors in one pass. The playground highlights the
 first. A type name such as `txt` offers a correction to `text` when there
 is one closest match.
+
+With valid declarations, the compiler can report up to 64 type conflicts
+before it generates host code. For instance, a function declared
+`fn size(int n) -> int` still needs an integer in `size(true)` inside
+`if false`. This check also runs for `emit-module` and `emit-sync`.
+Each generic call gets its own type variables. Supplying an integer and
+a string for two parameters of the same type `T` reports a mismatch at
+the inconsistent value. The host compiler checks the remaining cases,
+including operations on imported types and trait implementations.
 
 For a misspelled local such as `socre`, the compiler checks the names in scope. It suggests `score` if that is the only closest match. It can also suggest a module name in an import, an alias or a sequence operation. If you forgot to import a standard module, the diagnostic shows the line to add. The [playground](playground.md#fix-a-spelling-mistake) can apply these edits for you.
 

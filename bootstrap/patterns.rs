@@ -434,6 +434,7 @@ fn bind_locals(scope: &mut Scope, names: BTreeSet<String>) -> Result<()> {
 fn with_names(scope: &Scope, names: &BTreeSet<String>) -> Scope {
     let mut inner = scope.clone();
     for name in names {
+        inner.types.remove(name);
         inner.bindings.insert(name.clone(), Binding::Immutable);
     }
     inner
@@ -812,6 +813,7 @@ impl Parser {
                     if !bound.insert(name.clone()) {
                         return Err(format!("duplicate binding {name}"));
                     }
+                    inner.types.remove(&name);
                     inner.bindings.insert(name, Binding::Immutable);
                 }
             } else {
@@ -822,6 +824,8 @@ impl Parser {
                         return Err("put || in parentheses when combining it with let".into());
                     }
                 }
+                let expected = self.declarations.typing.graph.atom("bool");
+                self.expect_expression(current, first, expected);
                 tests.push(guard);
             }
             if self.at("||") {
@@ -922,7 +926,11 @@ impl Parser {
             let inner = with_names(scope, &names);
             let guard = if guarded {
                 self.take()?;
-                Some(self.expression(&inner, 0)?)
+                let start = self.words.pos;
+                let guard = self.expression(&inner, 0)?;
+                let expected = self.declarations.typing.graph.atom("bool");
+                self.expect_expression(&inner, start, expected);
+                Some(guard)
             } else {
                 None
             };

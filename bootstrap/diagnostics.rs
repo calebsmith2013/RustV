@@ -376,16 +376,7 @@ impl Sources {
                 }
             }
         }
-        if let Some(kind) = title
-            .strip_prefix("expected `text`, found `")
-            .and_then(|s| s.strip_suffix('`'))
-        {
-            if matches!(kind, "int" | "i64" | "f32") {
-                output.push_str(&format!(
-                    "\n  = use `{kind}_text(value)` to format a number"
-                ));
-            }
-        }
+        numeric_hint(&mut output, &title);
         for child in message.field("children").ok()?.list().ok()? {
             let text = field(child, "message").unwrap_or_default();
             if text == "function defined here" {
@@ -493,33 +484,86 @@ impl File {
                 offset = *found;
             }
         }
-        let prefix = self.source.get(..offset)?;
-        let line = 1 + prefix.bytes().filter(|&b| b == b'\n').count();
-        let before = prefix.rsplit('\n').next()?;
-        let col = 1 + before.chars().count();
-        let after = self.source[offset..].split(['\n', '\r']).next()?;
-        let skip = (col - 1).saturating_sub(78);
-        let visible = |c: char| {
-            if c != '\t' && c.is_control() {
-                '�'
-            } else {
-                c
-            }
-        };
-        let left: String = before.chars().skip(skip).map(visible).collect();
-        let right: String = after.chars().take(100).map(visible).collect();
-        let display = format!("{}:{line}:{col}", self.path.display());
-        // A Unicode scalar is not necessarily one terminal column. Mark
-        // the expression inline if there could be wide or combining text.
-        if !left.is_ascii() {
-            return Some((display, format!("  | {left}▶{right}")));
-        }
-        let indent: String = left
-            .chars()
-            .map(|c| if c == '\t' { '\t' } else { ' ' })
-            .collect();
-        Some((display, format!("  | {left}{right}\n  | {indent}^")))
+        excerpt(&self.path, &self.source, offset)
     }
+}
+
+fn numeric_hint(output: &mut String, title: &str) {
+    if let Some(kind) = title
+        .strip_prefix("expected `text`, found `")
+        .and_then(|s| s.strip_suffix('`'))
+    {
+        if matches!(kind, "int" | "i64" | "f32") {
+            output.push_str(&format!(
+                "\n  = use `{kind}_text(value)` to format a number"
+            ));
+        }
+    }
+}
+
+pub(super) fn conflicts<S: AsRef<str>>(
+    errors: &mut Vec<String>, path: &Path, source: &str, issues: Vec<super::inference::Issue>,
+    sources: &[(&Path, S)],
+) {
+    let mut issues = issues.into_iter().peekable();
+    while let Some(issue) = issues.next() {
+        if errors.len() >= 64 { return; }
+        let call = issue.call;
+        let title = format!("expected `{}`, found `{}`", issue.expected, issue.found);
+        let mut output = if let Some((pos, _, _)) = call.filter(|_| issues.peek().is_some_and(|other| other.call == call)) {
+            let Some((at, line)) = excerpt(path, source, pos) else { continue };
+            let mut out = format!("{at}: error[E0308]: arguments to this function are incorrect\n{line}");
+            let mut current = Some(issue);
+            while let Some(item) = current {
+                if let Some((place, _)) = excerpt(path, source, item.offset) {
+                    out.push_str(&format!("\n  = {place}: expected `{}`, found `{}`", item.expected, item.found));
+                }
+                current = issues.next_if(|other| other.call == call);
+            }
+            out
+        } else {
+            let Some((at, line)) = excerpt(path, source, issue.offset) else { continue };
+            let mut out = format!("{at}: error[E0308]: {title}\n{line}");
+            numeric_hint(&mut out, &title);
+            out
+        };
+        if let Some((_, index, offset)) = call {
+            let (file, text) = &sources[index];
+            if let Some((at, _)) = excerpt(file, text.as_ref(), offset) {
+                output.push_str(&format!("\n  = function defined at {at}"));
+            }
+        }
+        errors.push(output);
+    }
+}
+
+fn excerpt(path: &Path, source: &str, offset: usize) -> Option<(String, String)> {
+    let prefix = source.get(..offset)?;
+    let line = 1 + prefix.bytes().filter(|&b| b == b'\n').count();
+    let before = prefix.rsplit('\n').next()?;
+    let col = 1 + before.chars().count();
+    let after = source[offset..].split(['\n', '\r']).next()?;
+    let skip = (col - 1).saturating_sub(78);
+    let visible = |c: char| {
+        if c != '\t' && c.is_control() {
+            '�'
+        } else {
+            c
+        }
+    };
+    let left: String = before.chars().skip(skip).map(visible).collect();
+    let right: String = after.chars().take(100).map(visible).collect();
+    let display = format!("{}:{line}:{col}", path.display());
+    // A Unicode scalar is not necessarily one terminal column. Mark
+    // the expression inline if there could be wide or combining text.
+    if !left.is_ascii() {
+        return Some((display, format!("  | {left}▶{right}")));
+    }
+    let indent: String = left
+        .chars()
+        .map(|c| if c == '\t' { '\t' } else { ' ' })
+        .collect();
+    Some((display, format!("  | {left}{right}\n  | {indent}^")))
 }
 
 fn field<'a>(obj: &'a json::Value, key: &str) -> Option<&'a str> {

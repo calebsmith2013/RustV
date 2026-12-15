@@ -68,6 +68,12 @@ The seed and `compiler/syntax.rv` keep `map[i]` and `set[i]` as subscripts when 
 
 The playground defers alias uses until all files have been read. Resolve nested arguments before their parent, preserve generic shadowing and keep the declared target independent of its instantiations. Browser completion has a separate, bounded resolver for incomplete edits. Run `python3 tests/type_aliases.py`, `node tests/type_aliases.cjs` and `node tests/completion.cjs` after rebuilding.
 
+## Shared type checks
+
+`bootstrap/semantic_types.rs` reads function headers including forward and named calls. `bootstrap/parser.rs` records typed source expressions and constraints per file using `bootstrap/inference.rs`. Zero means opaque, including nominal aliases and host types. Each call gets fresh variables. `compiler/inference.rv` unifies structural types and retains the source edge of each conflict. The independent Rust seed and RustV solver limit link depth, work per edge and diagnostic count together. Retain the backend for remaining obligations and for `RUSTV_RAW_ERRORS=1`.
+
+Run `python3 tests/inference.py` to compare module, synchronous and CLI diagnostics with an empty executable search path. `python3 tests/diagnostics.py` and `python3 tests/lsp.py` cover the excerpt formatter, cross-file argument locations, multiple errors and UTF-16 columns.
+
 ## Tuple values
 
 - `compiler/scanner.rv` and the seed in `bootstrap/compiler.rs` separate decimal projections from fractions and ranges. `compiler/types.rv` and `bootstrap/parser.rs` preserve the trailing comma that distinguishes a one-field tuple from grouping. Keep record layout and forward callback discovery aware of nested parentheses.

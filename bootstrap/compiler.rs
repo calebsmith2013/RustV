@@ -36,6 +36,8 @@ mod symbols;
 mod methods;
 mod constraints;
 mod coverage;
+mod inference;
+mod semantic_types;
 pub(crate) mod spelling;
 mod synchronous;
 #[cfg(portable_sdk)]
@@ -304,6 +306,7 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
     declarations.complete_types = libraries.complete_types;
     let mut items = String::new();
     let mut checks = Vec::new();
+    let mut conflicts = Vec::new();
     let mut files = sources.iter().map(|(input, source)| {
         let source = source.as_ref();
         let mut starts = Vec::new();
@@ -328,8 +331,8 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
         source_error(input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
     })?;
     let methods = files.iter().any(|f| f.words.iter().any(|t| t == "impl" || t == "trait"));
-    for (file, namespace) in files.iter_mut().zip(&namespaces) {
-        declarations.discover_calls(&mut file.words, namespace, methods);
+    for (index, (file, namespace)) in files.iter_mut().zip(&namespaces).enumerate() {
+        declarations.discover_calls(&mut file.words, namespace, methods, index, &file.starts);
     }
     declarations.constants = constants::fold(&mut files).map_err(|(index, token, message)| {
         let (input, source) = &sources[index];
@@ -346,9 +349,10 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
             _ => unit,
         };
         declarations.namespace = std::mem::take(&mut namespaces[index]);
-        let (code, pending) = compile_file(input, source.as_ref(), file, libraries, unit, &mut declarations)?;
+        let (code, pending, issues) = compile_file(input, source.as_ref(), file, libraries, unit, &mut declarations)?;
         items.push_str(&code);
         checks.push(pending);
+        conflicts.push(issues);
     }
     // The browser opens one source location at a time. CLI and LSP users
     // can fix independent type references across files in one pass.
@@ -363,6 +367,15 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
         if errors.len() >= limit { break; }
     }
     if !errors.is_empty() { return Err(errors.join("\n")); }
+    // Preserve the raw backend stream when explicitly requested. Declaration
+    // errors have priority over type conflicts that might depend on them.
+    if !libraries.complete_types || libraries.origins.is_some() {
+        for ((input, source), issues) in sources.iter().zip(conflicts) {
+            diagnostics::conflicts(&mut errors, input, source.as_ref(), issues, sources);
+            if errors.len() >= 64 { break; }
+        }
+        if !errors.is_empty() { return Err(errors.join("\n")); }
+    }
     libraries.has_main = declarations.has_main();
     Ok(items)
 }
@@ -374,7 +387,7 @@ fn compile_file(
     libraries: &mut Libraries,
     unit: Option<u64>,
     declarations: &mut declarations::Declarations,
-) -> Result<(String, declarations::Checks)> {
+) -> Result<(String, declarations::Checks, Vec<inference::Issue>)> {
     let diagnostic = |offset, message| source_error(input, source, offset, message);
     let constants::Source { words, starts } = file;
     let mut parser = Parser {
@@ -525,6 +538,7 @@ fn compile_file(
     });
     *declarations = parser.declarations;
     let checks = declarations.finish_file(&starts);
+    let issues = std::mem::take(&mut declarations.typing.graph).finish(&starts);
     libraries.game_loop |= parser.game_loop;
     libraries.playground = parser.playground;
     libraries.canvas |= parser.canvas;
@@ -544,7 +558,7 @@ pub use self::source_{index}::{{{names}}};
     if let (Some(origins), Some(trace)) = (&mut libraries.origins, parser.trace) {
         origins.add(input, source, starts, trace, &unit);
     }
-    Ok((unit, checks))
+    Ok((unit, checks, issues))
 }
 
 // The full Linux SDK carries matched native startup objects and linker inputs.
@@ -1420,6 +1434,27 @@ mod scanner {
     include!(env!("RUSTV_SYMBOLS_RS"));
     include!(env!("RUSTV_CONSTRAINTS_RS"));
     include!(env!("RUSTV_COVERAGE_RS"));
+    include!(env!("RUSTV_INFERENCE_RS"));
+
+    pub(super) fn solve_types(terms: &[super::inference::Term], edges: &[(u64, u64)])
+        -> super::inference::Solution
+    {
+        let terms = RvList::new(terms.iter().map(|ty| rv_TypeTerm {
+            p_name: ty.name.clone(),
+            p_args: RvList::new(ty.args.clone()),
+        }).collect());
+        let edges = RvList::new(edges.iter().map(|&(expected, actual)| rv_TypePair {
+            p_expected: expected,
+            p_actual: actual,
+        }).collect());
+        let result = block_on(rv_infer_types(terms, edges));
+        super::inference::Solution {
+            links: Arc::unwrap_or_clone(result.p_links.0),
+            conflicts: result.p_conflicts.0.iter().map(|c| {
+                (c.p_edge as usize, c.p_expected, c.p_actual)
+            }).collect(),
+        }
+    }
 
     pub(super) fn pattern_gap(axes: Vec<super::coverage::Axis>, count: usize, budget: usize)
         -> super::coverage::Decision
