@@ -4,6 +4,8 @@
 
 ### Added
 
+- A [RustV, Rust and C comparison](docs/capabilities.md) lists target limits, groups the standard modules by task and reports measured native CPU times.
+
 - [`box<T>`](docs/api/core.md#store-one-recursive-child) supports recursive records and enums with a fixed number of children. `box(value)` shares immutable storage and `unbox(link)` returns the contained value. Typed JSON uses the inner representation.
 
 - [`rustv check --fast --json`](docs/toolchain.md#read-source-diagnostics-as-json) returns source ranges, error codes, help and related declarations. The editor links argument errors to the function definition and highlights numeric literals with their original spelling.

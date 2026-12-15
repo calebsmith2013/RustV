@@ -12,7 +12,7 @@ Seek a reusable operation when an API is missing. The [command-line recipes](por
 
 Use `use std name;` for an SDK module, `use lantern;` for visual programming and `use sdk name;` for an installed package. An explicit `use rust name;` selects Cargo interoperability. Keep a module's meaning consistent within a program.
 
-The SDK build pins and precompiles support libraries. Releasing a new SDK can change how a module is implemented. Preserve its RustV spelling, value types, failures and observable results. Changes to those contracts need an example, tests and a migration note.
+The SDK build pins and precompiles support libraries. Releasing a new SDK can change how a module is implemented. Before 1.0 the language and library can change between versions. Document changes to spellings, types, errors and results with tests and migration notes. Backward compatibility is a goal for 1.0 and later.
 
 ## Preserve ordinary values
 

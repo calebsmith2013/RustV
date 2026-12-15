@@ -25,6 +25,7 @@ BUILD = ROOT / "build"
 SECTIONS = {
     "Learn": [
         ("getting-started", "Getting started"),
+        ("capabilities", "RustV, Rust and C"),
         ("principles", "Design principles"),
         ("language", "Language guide"),
         ("collections", "Working with collections"),

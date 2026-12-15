@@ -6,7 +6,7 @@ See [Building a command-line tool](cli.md) for typed arguments, streaming byte I
 
 Import a module once at the top of a native program, for example `use std csv;`. Qualified calls such as `csv.row(cells)` follow normal RustV call semantics. A program can combine multiple standard modules, Lantern and explicit Rust imports. Each input namespace has a single meaning per source file.
 
-The compatibility boundary is the RustV spelling, value types, error behavior and observable results of the documented operations. Applications can keep these calls when their implementation moves from a Rust crate into RustV. The CSV row encoder and glob result collector already live in [core/csv.rv](../core/csv.rv) and [core/glob.rv](../core/glob.rv). The initial native backend represents RustV values with Rust types. Rebuild the SDK and consumer executables together when the underlying toolchain changes.
+An operation can move from a Rust crate into RustV without changing how an application calls it. Before 1.0 the API may also change between versions. Check the [changelog](https://github.com/ktheindifferent/RustV/blob/main/CHANGELOG.md) when upgrading. The CSV row encoder and glob result collector already live in [core/csv.rv](../core/csv.rv) and [core/glob.rv](../core/glob.rv). The initial native backend represents RustV values with Rust types. Rebuild the SDK and consumer executables together when the underlying toolchain changes.
 
 | Module | Public operations and behavior |
 | --- | --- |

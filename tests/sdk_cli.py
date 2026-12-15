@@ -1,10 +1,15 @@
 """Run the public command, hash and stream APIs on real byte streams and paths."""
 from pathlib import Path
 import os
+import re
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+guide = (ROOT / "docs/capabilities.md").read_text(encoding="utf-8")
+catalog = guide.split("| Task | Standard modules |", 1)[1].split("\n\n", 1)[0]
+documented = sorted(re.findall(r"\[(\w+)\]\(api/\1\.md\)", catalog))
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
@@ -14,6 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
         driver = ROOT / "build" / name
         modules = subprocess.check_output([driver, "--modules"], text=True).splitlines()
         assert modules == sorted(set(modules)), (name, modules)
+        assert modules == documented, (name, modules, documented)
         assert {"cli", "graph", "hash", "http", "io", "iter", "ranges", "unicode"} <= set(modules), modules
         app = work / "test"
         subprocess.run([driver, "build", ROOT / "tests/sdk_cli.rv", "-o", app], check=True)
