@@ -285,4 +285,6 @@ The TCP read half owns a queue of incomplete bytes. Drain only when an exact rea
 
 ## Tasks
 
+`stdlib/prelude.rs` returns a guarded handle for every `spawn`. Keep the guard through the join in `stdlib/executor.rs`. Dropping a bare Tokio handle would detach the child. `tests/task_scope.rv` verifies shutdown by waiting for all senders to drop, both in the parent body and during the implicit join. It also checks that an early return still joins children. The task channel test runs this on every stage with normal and single-CPU scheduling where available.
+
 `stdlib/modules/task_channels.rs` backs the text and typed RustV APIs with one bounded queue implementation. Unparameterized handles default to text for compatibility. Selection polls receives in one task and stops after the first message, since separate consumers could remove messages from losing queues. Closing first signals the task holding the receive lock so an idle reader can finish. Cancellation is sticky and cooperative. `send_timeout` distinguishes a full queue from a closed one and never retries in the background. Run `python3 tests/task_channels.py` after `make compiler build/rustv2`.

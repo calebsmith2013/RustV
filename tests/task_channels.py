@@ -29,6 +29,7 @@ with tempfile.TemporaryDirectory() as directory:
     source = work / "main.rv"
     for driver in stages:
         run(driver, ROOT / "tests/task_channels.rv", app, "channels\n")
+        run(driver, ROOT / "tests/task_scope.rv", app, "scoped\n")
         source.write_text("""use std task;
 fn main() -> result<unit> {
     let queue: task.Channel<int> = task.channel_of(1)?;

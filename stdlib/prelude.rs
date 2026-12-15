@@ -26,6 +26,6 @@ compiled_calls! {
     fn rv_write_bytes(path: String, data: Arc<[u8]>) -> ();
 }
 
-pub fn schedule(child: TaskFuture<()>) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(child)
+pub fn schedule(child: TaskFuture<()>) -> ChildTask {
+    ChildTask(tokio::spawn(child))
 }

@@ -25,10 +25,20 @@ pub async fn worker<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static
         .expect("blocking task failed")
 }
 
-pub async fn join_tasks(tasks: Vec<JoinHandle<()>>) {
+/// A plain Tokio handle detaches its task on drop. Keep the guard alive
+/// during the parent's work and while awaiting each child in join_tasks.
+pub struct ChildTask(JoinHandle<()>);
+
+impl Drop for ChildTask {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+pub async fn join_tasks(tasks: Vec<ChildTask>) {
     let mut failure = None;
-    for task in tasks {
-        if let Err(err) = task.await {
+    for mut task in tasks {
+        if let Err(err) = (&mut task.0).await {
             failure = Some(err);
         }
     }

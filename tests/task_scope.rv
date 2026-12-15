@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The channel closes when the whole subtree has released its senders.
+use std task;
+
+struct Job(task.Sender<int> ready, bool wait_inside);
+
+fn notify(task.Sender<int> ready) {
+    task.send(ready, 1);
+    sleep(5000);
+    task.send(ready, 2);
+}
+
+fn parent(Job job) {
+    spawn notify(job.ready);
+    if job.wait_inside { sleep(10000); }
+    // Returning starts the implicit join, which can itself be cancelled.
+}
+
+fn start(bool inside) -> result<task.Receiver<int>> {
+    let events: task.Channel<int> = task.channel_of(1)?;
+    let pending = task.group();
+    task.submit(pending, Job(events.sender, inside), parent);
+    if task.receive(events.receiver) != some(1) { return err("child did not start"); }
+    // The last group handle goes out of scope here.
+    ok(events.receiver)
+}
+
+fn emit(task.Sender<int> ready) {
+    sleep(1);
+    task.send(ready, 7);
+}
+
+fn complete(task.Sender<int> ready) -> result<unit> {
+    spawn emit(ready);
+    return err("early return");
+}
+
+fn main() -> result<unit> {
+    for inside in [true, false] {
+        let receiver = start(inside)?;
+        if task.receive(receiver) != none() { return err("child survived cancellation"); }
+    }
+    let events: task.Channel<int> = task.channel_of(1)?;
+    if let ok(_) = complete(events.sender) { return err("missing early return"); }
+    if task.try_receive(events.receiver)? != some(7) { return err("early return lost child"); }
+    print("scoped");
+    ok(())
+}

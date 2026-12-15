@@ -55,7 +55,7 @@ Fractional digits can also be grouped, as in `1_024.125_25f64`. See
 [numeric precision](#numeric-precision) for exponents and floating-point suffixes.
 
 Each function call awaits completion.
-Use `spawn` for concurrent work. The native runtime schedules children on a shared Tokio executor and joins them on normal return, including early returns. Timers suspend without occupying an OS thread. Blocking I/O uses a separate pool with up to 32 workers.
+Use `spawn` for concurrent work. The native runtime schedules children on a shared Tokio executor and joins them on normal return, including early returns. Cancelling a parent also requests cancellation of its unfinished children, including while it waits for them to finish. Work already running in the blocking pool can still complete. Timers suspend without occupying an OS thread. Blocking I/O uses a separate pool with up to 32 workers.
 
 Function parameters are immutable by default. Write `mut` before the
 parameter type to update the local value. The caller keeps its original
