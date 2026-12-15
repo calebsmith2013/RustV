@@ -72,6 +72,8 @@
 
 ### Changed
 
+- [Short native commands](docs/toolchain.md#startup-for-short-commands) can start without a pool of scheduler threads. Programs using only the core and synchronous module set write console output directly when there is no `spawn`. Timers and blocking I/O still work. Run `make bench-startup` to measure fresh processes.
+
 - Installed SDK verification now exercises [structured source diagnostics](docs/toolchain.md#read-source-diagnostics-as-json), inference errors, transfer of local values and indexed reads on each supported host.
 
 - [Deques and priority queues](docs/api/collections.md) can reuse unshared storage for insertion, removal and bounded histories. Rotation now moves a single suffix. The split between `left` and `right` can change. Use `collections.values` for the logical order. `make bench-updates` includes both queue workloads. [Measurements and controls](PROJECT-CONTEXT/development.md#queue-measurements-on-2026-12-15)

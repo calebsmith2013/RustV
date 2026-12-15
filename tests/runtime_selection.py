@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Native entry paths, including work scheduled in another file or callback."""
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+from module_examples import ROOT, STAGES, SUFFIX
+
+SIMPLE = """use std math;
+fn main() -> result<int> {
+    let say = print;
+    let warn = stderr;
+    if list_len(args()) > 0 { return err("stop"); }
+    say("first");
+    let pause = sleep;
+    pause(2);
+    warn("middle");
+    write_bytes("check.bin", b"ready");
+    say("last");
+    ok(math.count_ones(7))
+}
+"""
+CHILD = """fn child() { sleep(3); print("child"); }
+fn launch() { spawn child(); }
+"""
+PARENT = 'fn main() { launch(); print("joined"); }\n'
+
+
+def selection(driver, root, *sources, serial):
+    # Source-built drivers send a complete translation to rustc. Inspect that
+    # choice without depending on OS thread names or a timing threshold.
+    if os.name != "posix" or driver.parent != ROOT / "build" or (driver.parent / "backend").exists():
+        return
+    shim = root / "rustc"
+    shim.write_text('#!/bin/sh\ncat > "$RUSTV_PROBE_INPUT"\n', encoding="utf-8")
+    shim.chmod(0o755)
+    target = root / "application.rs"
+    target.unlink(missing_ok=True)
+    env = dict(os.environ, RUSTV_PROBE_INPUT=str(target),
+               PATH=os.pathsep.join([str(root), os.environ["PATH"]]))
+    env.pop("RUSTV_INCREMENTAL_DIR", None)
+    subprocess.run([driver, "check", *sources], check=True, cwd=root, env=env, timeout=30)
+    code = target.read_text(encoding="utf-8")
+    expected = "use rustv_std::prelude::" + ("serial::" if serial else "") + "*;"
+    assert expected in code, (driver, sources, code[:200])
+
+
+def run(app, *args):
+    result = subprocess.run([app, *args], capture_output=True, cwd=app.parent, timeout=20)
+    return result.returncode, result.stdout, result.stderr
+
+
+with TemporaryDirectory(prefix="RustV entry ") as tmp:
+    root = Path(tmp).resolve()
+    main, other = root / "main.rv", root / "jobs.rv"
+    app = root / ("app" + SUFFIX)
+    for driver in STAGES:
+        main.write_text(SIMPLE, encoding="utf-8")
+        selection(driver, root, main, serial=True)
+        subprocess.run([driver, "build", main, "-o", app], check=True, timeout=120)
+        payload = root / "check.bin"
+        assert run(app) == (3, b"first\nlast\n", b"middle\n")
+        assert payload.read_bytes() == b"ready"
+        payload.unlink()
+        assert run(app, "fail") == (1, b"", b"Error: stop\n")
+        assert not payload.exists()
+
+        main.write_text(PARENT, encoding="utf-8")
+        other.write_text(CHILD, encoding="utf-8")
+        selection(driver, root, other, main, serial=False)
+        subprocess.run([driver, "build", main, other, "-o", app], check=True, timeout=120)
+        assert run(app) == (0, b"child\njoined\n", b"")
+        selection(driver, root, ROOT / "tests/callback_tasks.rv", serial=False)
+        main.write_text("use std task; fn main() { let jobs: task.Group<int> = task.group(); }", encoding="utf-8")
+        selection(driver, root, main, serial=False)
+        main.write_text("use std io; fn main() { io.stdin_terminal(); }", encoding="utf-8")
+        selection(driver, root, main, serial=False)
+        main.write_text('fn main() { print("spawn is just text"); }', encoding="utf-8")
+        selection(driver, root, main, serial=True)
+
+print("Serial entry, console writes, timer, blocking I/O, exit status and scheduled work passed")

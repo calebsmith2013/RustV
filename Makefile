@@ -209,12 +209,15 @@ sdk: compiler build/sdk-deps.list
 bench: compiler
 	python3 tools/bench.py
 
-.PHONY: bench-native bench-updates
+.PHONY: bench-native bench-updates bench-startup
 bench-native: compiler
 	python3 tools/bench_native.py
 
 bench-updates: compiler
 	python3 tools/bench_native.py --updates
+
+bench-startup: compiler
+	python3 tools/bench_native.py --startup
 
 .PHONY: bench-frontend
 bench-frontend: build/rustv2
@@ -468,6 +471,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	build/rustv1 test tests/lantern_menu.rv
 	python3 tests/sdk_commands.py
 	python3 tests/runtime_inputs.py
+	python3 tests/runtime_selection.py
 	python3 tests/sdk_package_list.py
 	python3 tests/release_archives.py
 	python3 tests/watch.py

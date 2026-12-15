@@ -316,6 +316,7 @@ struct Libraries {
     game_loop: bool,
     canvas: bool,
     has_main: bool,
+    has_spawn: bool,
 }
 
 #[derive(Default)]
@@ -325,6 +326,19 @@ struct PlaygroundCalls {
 }
 
 impl Libraries {
+    // A standalone program can drive its one future on the calling thread.
+    // Imported code must not depend on a background scheduler. Use the same
+    // conservative module set we can already embed in synchronous hosts.
+    fn serial_entry(&self) -> bool {
+        self.complete_types && self.has_main && !self.has_spawn
+            && !self.test_harness && !self.for_cargo && !self.external
+            && !self.lantern && !self.synchronous && !self.compiled_web
+            && self.playground.is_none() && self.abi.is_none()
+            && !self.host_declarations && !self.has_host_functions
+            && self.packages.is_empty() && self.cargo_imports.is_empty()
+            && self.standard.iter().all(|name| synchronous::supports(name))
+    }
+
     fn uses_standard_library(&self, wanted: StandardLibrary) -> bool {
         self.standard
             .iter()
@@ -490,6 +504,7 @@ fn compile_file(
         synchronous: libraries.synchronous,
         freestanding: libraries.abi.is_some(),
         spawned: false,
+        has_spawn: false,
         deferred_calls: Default::default(),
         game_loop: false,
         canvas: false,
@@ -649,6 +664,7 @@ fn compile_file(
         words: parser.words.browser_words(), starts: starts.clone(),
     });
     libraries.game_loop |= parser.game_loop;
+    libraries.has_spawn |= parser.has_spawn;
     libraries.playground = parser.playground;
     libraries.canvas |= parser.canvas;
     libraries.assets = parser.assets;
@@ -1249,7 +1265,12 @@ fn compile_command(
     if libraries.game_loop && libraries.lantern && !with_engine && interface.is_none() {
         return Err("lantern.run and lantern.sketch need the Lantern SDK. Check this compiler with rustv1 --lantern. A portable release kit can install the engine with rustv sdk add lantern. You can also use the HTML playground.".into());
     }
-    let mut code = String::from("#![forbid(unsafe_code)]\nuse rustv_std::prelude::*;\n");
+    let mut code = String::from("#![forbid(unsafe_code)]\n");
+    code.push_str(if !module_only && libraries.serial_entry() {
+        "use rustv_std::prelude::serial::*;\n"
+    } else {
+        "use rustv_std::prelude::*;\n"
+    });
     if shared {
         code.push_str("use rustv_sdk::{core as rustv_std, modules as rustv_modules, parquet as rustv_parquet, audio as rustv_audio, lantern as rustv_lantern};\n");
     }

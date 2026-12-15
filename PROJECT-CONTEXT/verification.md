@@ -132,6 +132,8 @@ The elapsed median exceeded the 25% goal. One run fell below it. Machine load af
 
 ## Native runtime measurements
 
+Run `python3 tests/runtime_selection.py` after changing the native entry point. Source-built POSIX drivers expose the selected prelude to a temporary backend. Real programs verify timers, file writes, console streams, exit status and child joins on each stage. `make bench-startup` times fresh processes with fixed inputs. Use `python3 tools/bench_native.py --startup --reference previous/build/rustv1` for paired measurements, including the exact output of each process.
+
 Use `python3 tools/bench_native.py --updates --reference PREVIOUS --rounds 12 --count 16000 --seed 314159` to measure queue insertion alongside list and text updates. PREVIOUS needs its original adjacent libraries. The priority case cycles through 31 keys. Both new cases read every resulting item into a sum. The clone counter in `tests/queue_storage.rs` uses a uniquely owned synchronous input and checks item copies separately from timing.
 
 Run `make bench-native` for the [native kernels](../docs/toolchain.md#native-execution-speed). The `records` case uses a local binding and the `fields` case uses two direct accesses. Keep `tools/kernels/native.rv`, `.rs` and `.c` aligned with the Python oracle in `tools/bench_native.py`. Use `--reference` to rotate the earlier and current RustV drivers alongside the other languages in the same run. Choose rounds divisible by the number of compilers for balanced ordering. Report the host, iteration count and metric. Avoid timing gates on shared runners.

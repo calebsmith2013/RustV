@@ -280,6 +280,19 @@ For `rows[i].label.title`, `Parser::subscript` can project through a checked `Rv
 
 `Reads::buffer_read` borrows literal text and simple text or byte paths. In `Parser::match_body`, borrow a text subject only when every arm has no bindings or guard. A guard that mutates the subject must leave a snapshot for the next arm. Keep the type-specific conversion even when the Rust method can also accept other types. `Parser::field_read_binding` only borrows a list entry for an immutable local whose remaining straight-line block uses the local exclusively through fields and never reuses the input. Captures, computed indices and ambiguous uses keep their snapshots. Run `python3 tests/buffer_reads.py` and `python3 tests/language_programs.py`.
 
+### Native entry point
+
+`Libraries::serial_entry` in `bootstrap/compiler.rs` uses the complete import
+set and a file-wide `has_spawn` flag. Keep that flag separate from the
+per-function join list, which resets after each body. Include unused
+functions, nested callbacks and every source file. The standalone path
+imports `stdlib/prelude.rs`'s `serial` module by glob to preserve shadowing.
+It enters a current-thread Tokio runtime and writes to the console directly.
+Keep timers and the blocking pool available. Keep hosts, packages, tests,
+external dependencies, Lantern and modules outside the synchronous set on
+the shared scheduler. Check any new synchronous module for work that must
+run independently before adding it to that set.
+
 ### Native call planning
 
 `final_input` in `compiler/transfers.rv` and the seed in `bootstrap/syntax_seed.rs` check simple local initializers and the final argument to a collection mutation. Bound both scans to 64 tokens. A nested block can only consume its own direct locals. Its enclosing scope or the next loop iteration can still use an outer binding. Never consume the destination or a callback capture. `tests/value_transfers.py` checks emitted code and the behavior of `tests/write_inputs.rv`.

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Compare matched native RustV, Rust and C loops, checking every answer."""
+"""Measure native loops, updates and short programs, checking every answer."""
 
 import argparse
 import hashlib
@@ -21,6 +21,13 @@ ROOT = Path(__file__).resolve().parents[1]
 KERNEL = ROOT / "tools/kernels/native"
 CASES = ("arithmetic", "calls", "indexed", "records", "fields")
 UPDATES = ("push", "list", "deque", "priority", "callback", "forward", "text", "forward_text")
+
+STARTUP = {
+    "empty": b"",
+    "print": b"RustV\n",
+    "burst": b"".join(f"{n}\n".encode("ascii") for n in range(200)),
+    "timer": b"awake\n",
+}
 
 
 def advance(value):
@@ -62,12 +69,20 @@ def cpu_ms():
 
 
 def invoke(binary, case, count, seed):
+    if case in STARTUP:
+        args = [binary] if case == "empty" else [binary, case]
+    else:
+        args = [binary, case, str(count), str(seed)]
     cpu = cpu_ms()
     start = perf_counter_ns()
-    answer = subprocess.check_output([binary, case, str(count), str(seed)], timeout=180)
+    answer = subprocess.check_output(args, timeout=180)
     times = {"wall_ms": (perf_counter_ns() - start) / 1e6}
     if cpu is not None:
         times["cpu_ms"] = cpu_ms() - cpu
+    if case in STARTUP:
+        if answer != STARTUP[case]:
+            raise ValueError(f"{case} produced unexpected output {answer!r}")
+        return hashlib.sha256(answer).hexdigest(), times
     return int(answer), times
 
 
@@ -99,8 +114,9 @@ def measure(options, work):
                  "-Cstrip=debuginfo", KERNEL.with_suffix(".rs")],
         "C": [os.environ.get("CC", "cc"), "-std=c11", "-O3", KERNEL.with_suffix(".c")],
     }
-    if options.updates:
-        compilers = {"RustV": [options.driver, "build", "-O", KERNEL.with_name("updates.rv")]}
+    if options.updates or options.startup:
+        source = KERNEL.with_name("updates.rv" if options.updates else "startup.rv")
+        compilers = {"RustV": [options.driver, "build", "-O", source]}
     if options.reference:
         compilers["Reference"] = [options.reference, *compilers["RustV"][1:]]
     report = {
@@ -108,6 +124,8 @@ def measure(options, work):
         "count": options.count, "rounds": options.rounds, "seed": options.seed,
         "compilers": {}, "cases": {},
     }
+    if options.startup:
+        del report["count"], report["seed"]
     binaries = {}
     for label, command in compilers.items():
         binary = work / (label + (".exe" if os.name == "nt" else ""))
@@ -124,17 +142,19 @@ def measure(options, work):
         binaries[label] = binary
     labels = list(binaries)
     metric = "cpu_ms" if resource else "wall_ms"
-    print(f"Median {metric}, {options.rounds} rounds of {options.count:,} iterations, including startup")
+    unit = "short programs" if options.startup else f"{options.count:,} iterations, including startup"
+    print(f"Median {metric}, {options.rounds} rounds of {unit}")
     heading = f"{'case':14}" + "".join(f"{label:>13}" for label in labels)
     print(heading + ("    paired reduction      faster" if options.reference else ""))
-    for case in UPDATES if options.updates else CASES:
-        # Check all targets against Python independently, even when a timed run
-        # would require hundreds of millions of Python operations.
-        expected = oracle(case, 113, options.seed)
-        for label, binary in binaries.items():
-            short, _ = invoke(binary, case, 113, options.seed)
-            if short != expected:
-                raise ValueError(f"{case} {label} gave {short}, expected {expected}")
+    cases = STARTUP if options.startup else UPDATES if options.updates else CASES
+    for case in cases:
+        if not options.startup:
+            # Large timing inputs would require millions of Python operations.
+            expected = oracle(case, 113, options.seed)
+            for label, binary in binaries.items():
+                short, _ = invoke(binary, case, 113, options.seed)
+                if short != expected:
+                    raise ValueError(f"{case} {label} gave {short}, expected {expected}")
         samples = {label: [] for label in labels}
         checksum = oracle(case, options.count, options.seed) if options.updates else None
         for turn in range(-1, options.rounds):
@@ -160,7 +180,7 @@ def measure(options, work):
                 line += "    below timer resolution"
         report["cases"][case] = row
         print(line, flush=True)
-    if not options.updates and report["cases"]["arithmetic"]["checksum"] != report["cases"]["calls"]["checksum"]:
+    if "arithmetic" in cases and report["cases"]["arithmetic"]["checksum"] != report["cases"]["calls"]["checksum"]:
         raise ValueError("helper and inline computations differ")
     return report
 
@@ -169,17 +189,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("driver", type=Path, nargs="?", default=ROOT / "build/rustv1")
     parser.add_argument("--reference", type=Path, help="second RustV driver using its adjacent libraries")
-    parser.add_argument("--rounds", type=int, default=9)
-    parser.add_argument("--updates", action="store_true",
-                        help="measure RustV list, queue and text accumulation, including forwarded calls and callbacks")
+    parser.add_argument("--rounds", type=int)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--updates", action="store_true",
+                       help="measure RustV list, queue and text accumulation, including forwarded calls and callbacks")
+    modes.add_argument("--startup", action="store_true",
+                       help="time short RustV commands, console writes and a timer in fresh processes")
     parser.add_argument("--count", type=int)
-    parser.add_argument("--seed", type=int, default=314159)
+    parser.add_argument("--seed", type=int)
     parser.add_argument("--output", type=Path)
     options = parser.parse_args()
+    if options.startup and (options.seed is not None or options.count is not None):
+        parser.error("--startup uses fixed inputs, omit --seed and --count")
+    if options.seed is None:
+        options.seed = 314159
+    if options.rounds is None:
+        options.rounds = 24 if options.startup else 9
     if options.count is None:
         options.count = 16_000 if options.updates else 5_000_000
     if options.output is None:
-        options.output = ROOT / ("build/bench-updates.json" if options.updates else "build/bench-native.json")
+        label = "startup" if options.startup else "updates" if options.updates else "native"
+        options.output = ROOT / f"build/bench-{label}.json"
     if not (1 <= options.count <= 1_000_000_000 and 1 <= options.seed < 2**32 and options.rounds > 0):
         parser.error("use 1..10^9 iterations, a nonzero 32-bit seed and positive rounds")
     options.output.parent.mkdir(parents=True, exist_ok=True)

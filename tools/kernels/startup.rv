@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn main() -> result<unit> {
+    let values = args();
+    if list_len(values) == 0 { return ok(()); }
+    let name = path_text(values[0])?;
+    match name {
+        "print" { print("RustV"); }
+        "burst" { for i in 0..200 { print(int_text(i)); } }
+        "timer" { sleep(5); print("awake"); }
+        _ { return err("expected print, burst or timer"); }
+    }
+    ok(())
+}

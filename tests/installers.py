@@ -172,7 +172,7 @@ def exercise(dist, target, *, language_only=False, previous=None):
         # the checkout, including checks that need no native backend.
         for check in ("source_diagnostics.py", "inference_holes.py", "value_transfers.py",
                       "indexed_reads.py", "integer_math.py", "library_functions.py",
-                      "storage.py", "desktop_actions.py", "scene_motion.py"):
+                      "runtime_selection.py", "storage.py", "desktop_actions.py", "scene_motion.py"):
             subprocess.run([sys.executable, ROOT / "tests" / check, primary], cwd=work,
                            check=True, timeout=300)
         marker = kit / "keep local changes.txt"

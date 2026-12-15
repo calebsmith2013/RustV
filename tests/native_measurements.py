@@ -2,9 +2,10 @@
 """A change in host speed can reverse the ratio of separate medians."""
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from bench_native import oracle, paired_reduction
+from bench_native import STARTUP, invoke, oracle, paired_reduction
 
 
 def compare(current, reference):
@@ -29,4 +30,16 @@ assert compare([0, 1], [1, 0]) is None
 # matched measurements actually reduced time by 20 percent.
 assert compare([8, 32, 80, 160, 200], [10, 40, 100, 200, 5]) == {
     "p25": 20, "median": 20, "p75": 20, "pairs": 5, "faster": 4}
-print("Paired native measurements, quartiles and unresolved timer samples passed")
+for name, output in STARTUP.items():
+    with patch("bench_native.subprocess.check_output", return_value=output) as run:
+        _, times = invoke("app", name, 1, 1)
+        run.assert_called_once_with(["app"] if name == "empty" else ["app", name], timeout=180)
+        assert times["wall_ms"] >= 0
+    with patch("bench_native.subprocess.check_output", return_value=output + b"extra"):
+        try:
+            invoke("app", name, 1, 1)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("startup benchmark accepted extra output")
+print("Paired measurements, timer resolution and startup output checks passed")

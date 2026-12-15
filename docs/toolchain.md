@@ -586,6 +586,26 @@ Earlier versions could include an extra polling delay on Unix. Positive reductio
 mean the new driver took less time. Totals add the three medians. They
 exclude the Rust backend and linker.
 
+### Startup for short commands
+
+A standalone native program can run on the calling thread if all its source
+files are RustV, it uses no `spawn` and it imports only
+[modules available to synchronous hosts](cli.md#list-available-imports).
+It can still suspend. Timers use the runtime and blocking operations can
+start a worker when needed. In this mode `print` and `stderr` write directly.
+The compiler makes the choice for the whole program. A child task in
+another file, a `std task` import, Lantern or a host integration keeps
+the shared scheduler.
+
+Run `make bench-startup` to time short commands in fresh processes. The
+four cases read an empty argument list, print a line, print 200 lines or
+wait for a 5 ms timer and print a message. Each launch checks the complete
+output. For a paired comparison with another SDK, run
+`python3 tools/bench_native.py --startup --reference previous/build/rustv1`.
+The default report in `build/bench-startup.json` records 24 rounds per
+case. Wall time includes the timer delay. Process CPU time, when available,
+counts the work done by the program and its runtime.
+
 ### Native execution speed
 
 Run `make bench-native` with rustc and a GCC-compatible C compiler on PATH.

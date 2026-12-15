@@ -29,3 +29,29 @@ compiled_calls! {
 pub fn schedule(child: TaskFuture<()>) -> ChildTask {
     ChildTask(tokio::spawn(child))
 }
+
+// Selected only for standalone programs with one application future.
+// Timers and blocking operations still use Tokio. With no other runnable
+// RustV task, a console write can finish here without a worker handoff.
+pub mod serial {
+    pub use super::*;
+
+    pub fn run_app(
+        main: std::pin::Pin<Box<dyn Future<Output = std::process::ExitCode>>>,
+    ) -> std::process::ExitCode {
+        tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(32)
+            .enable_all()
+            .build()
+            .expect("create RustV runtime")
+            .block_on(main)
+    }
+
+    pub async fn rv_print(text: String) {
+        println!("{text}");
+    }
+
+    pub async fn rv_stderr(text: String) {
+        eprintln!("{text}");
+    }
+}

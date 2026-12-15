@@ -329,6 +329,8 @@ pub(super) struct Parser {
     pub(super) synchronous: bool,
     pub(super) freestanding: bool,
     pub(super) spawned: bool,
+    // Unlike the current function's join list, this flag spans the whole file.
+    pub(super) has_spawn: bool,
     pub(super) deferred_calls: HashSet<String>,
     pub(super) game_loop: bool,
     pub(super) canvas: bool,
@@ -3034,6 +3036,7 @@ impl Parser {
                     return Err("wrap a Rust call in a RustV function to spawn it".into());
                 }
                 self.spawned = true;
+                self.has_spawn = true;
                 code.push_str(&format!(
                     "{{let child = {call}; tasks.push(schedule(Box::pin(async move {{ child.await; }})));}}\n"
                 ));
