@@ -168,7 +168,10 @@ def exercise(dist, target, *, language_only=False, previous=None):
                                        text=True, timeout=180) == "440 Hz, 3 windows\n"
         assert subprocess.check_output([primary, "run", ROOT / "tests/filters.rv"], cwd=work,
                                        text=True, timeout=180) == "RGBA filters and overlays\n"
-        for check in ("storage.py", "desktop_actions.py", "scene_motion.py"):
+        # Run the compiler found through the installed command from outside
+        # the checkout, including checks that need no native backend.
+        for check in ("source_diagnostics.py", "inference_holes.py", "value_transfers.py",
+                      "indexed_reads.py", "storage.py", "desktop_actions.py", "scene_motion.py"):
             subprocess.run([sys.executable, ROOT / "tests" / check, primary], cwd=work,
                            check=True, timeout=300)
         marker = kit / "keep local changes.txt"

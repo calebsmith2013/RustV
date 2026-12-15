@@ -66,6 +66,8 @@
 
 ### Changed
 
+- Installed SDK verification now exercises [structured source diagnostics](docs/toolchain.md#read-source-diagnostics-as-json), inference errors, transfer of local values and indexed reads on each supported host.
+
 - [Deques and priority queues](docs/api/collections.md) can reuse unshared storage for insertion, removal and bounded histories. Rotation now moves a single suffix. The split between `left` and `right` can change. Use `collections.values` for the logical order. `make bench-updates` includes both queue workloads.
 
 - Reading `rows[i].field` can copy just the selected field. Simple indexed reads in text, byte, collection and JSON operations can borrow the input. Computed arguments still see their original snapshots. Use the `fields` case in [the native benchmark](docs/toolchain.md#native-execution-speed) to measure direct reads.

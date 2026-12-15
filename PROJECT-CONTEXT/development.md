@@ -58,6 +58,10 @@ For list and text updates, compare against `7d08a66` with `python3 tools/bench_n
 
 To measure an extra layer of forwarding, use the same command with `cbfea6d` as the reference. For 24,000 updates, median process CPU time fell from 2,183 to 17 ms for `forward` and from 213 to 19 ms for `forward_text`. The forwarding cases were faster in all 12 pairs. The four controls had mixed results. Test the two forms with `python3 tests/value_transfers.py`, which also checks snapshots for duplicate arguments, early exits and repeated callbacks.
 
+### SDK verification on 2026-12-15
+
+[The six-host run at `334a053`](https://github.com/ktheindifferent/RustV/actions/runs/49648359569) checked x86-64 and ARM64 Linux, macOS and Windows and offline upgrades from 0.0.4. The wider repository suite also exercises native diagnostics, including discarded tails and unresolved binding types. Keep the [installed checks](verification.md#language-and-offline-upgrade-checks) in step with the language tests.
+
 ### Remaining work
 
 Planned work includes more compiler passes in RustV, diagnostics and editor tools, and a current reference. Verify with the six native SDK builds.
