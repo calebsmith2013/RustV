@@ -275,6 +275,8 @@ The native, compiled web and playground paths share `stdlib/modules/raster_filte
 
 ## Networking
 
+`stdlib/modules/http_client.rs` adds reusable requests and a native connection pool. Each response holds an active permit until the body ends, fails, closes or drops. Keep bytes in the shared cursor until the read completes so a cancelled reader cannot silently consume part of a body. Wake the reader before locking the cursor in `http.close`. Run `python3 tests/http_client.py` for HTTP/1.1 reuse, bounded reads, delayed bodies, JSON and the three reference examples against loopback.
+
 `stdlib/modules/net.rs` owns native sockets. Each shared handle stores an optional endpoint in a Tokio watch channel so explicit close wakes outstanding waits. Writes on a byte stream close on failure or timeout, since partial writes cannot be rolled back. `net_websocket.rs` uses the locked tungstenite decoder with a 4 MiB message limit. TLS clients use the SDK's rustls provider and WebPKI roots. The plain server example is for loopback. Run `python3 tests/net.py` for local transport, WebSocket and guide coverage.
 
 The TCP read half owns a queue of incomplete bytes. Drain only when an exact read or a length-prefixed message is complete. A raw read consumes the queue first. `tests/net.rv` interrupts headers and payloads and retries the same stream.

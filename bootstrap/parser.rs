@@ -1545,7 +1545,8 @@ impl Parser {
             }
             "rustv_modules::json::rv_decode" | "rustv_modules::json::rv_from_value"
             | "rustv_modules::json::rv_decode_bytes" | "rustv_modules::json::rv_decode_at"
-            | "rustv_modules::json::rv_decode_lines" | "rustv_modules::json::rv_next_record" => {
+            | "rustv_modules::json::rv_decode_lines" | "rustv_modules::json::rv_next_record"
+            | "rustv_modules::http::rv_read_json" => {
                 if n != 1 { return Err(format!("JSON decoding expects 1 type argument, got {n}")); }
             }
             _ if target.starts_with("rv_") => self.declarations.type_arguments(pos, &target[3..], n),

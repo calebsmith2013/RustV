@@ -58,6 +58,10 @@ assert manual["apiFields"]["collections.Deque"]["left"] == "list<T>"
 assert api["collections.dequeue"]["returns"] == "option<collections.Job<T>>"
 assert api["collections.stack_pop_many"]["returns"] == "option<(list<T>, collections.Stack<T>)>"
 assert manual["apiFields"]["collections.MultiMap"]["groups"] == "map<K, list<V>>"
+assert api["http.form_body"]["types"] == ["http.Call", "list<(text, text)>"]
+assert api["http.open"]["returns"] == "result<http.Stream>"
+assert api["http.read_chunk"]["returns"] == "result<option<bytes>>"
+assert manual["apiFields"]["http.Stream"]["length"] == "option<int>"
 assert api["fs.update_text"]["types"] == ["path", "int", "fn(option<text>) -> result<text>"]
 assert manual["apiFields"]["fs.TempDir"]["path"] == "path"
 assert manual["apiFields"]["fs.CopyReport"]["bytes"] == "int"

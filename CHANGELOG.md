@@ -4,6 +4,7 @@
 
 ### Added
 
+- [HTTP clients](docs/api/http.md#reuse-a-client) reuse connections and support typed JSON, form and binary requests. Inspect headers, stream a response with a byte limit or close it early. Each request shares one deadline across the queue, headers and body.
 - [File operations](docs/api/fs.md#own-a-temporary-directory) support owned temporary directories, staged directory publication, byte-limited file and tree copies, and transactional UTF-8 edits. A failed callback leaves the previous content in place. Concurrent edits through `fs.update_text` in the same process detect conflicts.
 - [Task groups](docs/api/task.md#finish-or-cancel-a-group) support cancellation, gathering and cleanup on failure. Submit read-only closures and run [bounded parallel maps](docs/api/task.md#bound-parallel-work) in input order. Use [child tokens and timeouts](docs/api/task.md#stop-a-branch-of-work) or [cancellable retries](docs/api/task.md#retry-temporary-failures) with a delay cap.
 - [Sample statistics](docs/api/stats.md#choose-a-typical-value) add weighted and trimmed means, quantiles, histograms, ranks, correlations, trend lines and smoothing. Native and compiled WebAssembly programs share the RustV implementation.

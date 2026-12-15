@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std http;
+use std task;
+use std bytes;
+use std json;
+
+json struct Item(text label, int quantity);
+
+fn requests(text base, http.Client pool) -> result<unit> {
+    if let ok(_) = http.client(0, 1) { return err("client capacity"); }
+    if let ok(_) = http.client(1, 0) { return err("client deadline"); }
+    if let ok(_) = http.request("GET", "file:///tmp") { return err("scheme"); }
+    if let ok(_) = http.request("GET", "http://name:secret@localhost/") { return err("userinfo"); }
+    if let ok(_) = http.request("bad method", base) { return err("method"); }
+    let original = http.request("get", f"{base}/echo?a=1#discard")?;
+    for name in ["Host", "connection", "Content-Length", "transfer-encoding", "bad name"] {
+        if let ok(_) = http.set_header(original, name, "x") { return err("managed header"); }
+    }
+    if let ok(_) = http.set_header(original, "X-Test", "a\r\nsplit") { return err("split header"); }
+    let call = http.query(original, "a", "café +&");
+    let first = http.set_header(call, "x-test", "one")?;
+    let second = http.set_header(first, "X-Test", "two")?;
+    let a = http.send(pool, original, 256)?;
+    let b = http.send(pool, first, 256)?;
+    let c = http.send(pool, second, 256)?;
+    if a.body != "/echo?a=1 " || b.body != "/echo?a=1&a=caf%C3%A9+%2B%26 one" ||
+       c.body != "/echo?a=1&a=caf%C3%A9+%2B%26 two" { return err(f"query {a.body} {b.body} {c.body}"); }
+    if http.header(a, "X-Socket") == none() || http.header(a, "X-Socket") != http.header(c, "x-socket") { return err("connection reuse"); }
+    let post = http.request("POST", f"{base}/echo")?;
+    let text = http.send(pool, http.text_body(post, "snow 雪"), 64)?;
+    if text.status != 201 || text.body != "snow 雪" ||
+       http.header(text, "content-type") != some("text/plain; charset=utf-8") { return err("text post"); }
+    let stamped = http.set_header(post, "CONTENT-TYPE", "text/custom")?;
+    let custom = http.send(pool, http.text_body(stamped, "custom"), 6)?;
+    if http.header(custom, "content-type") != some("text/custom") { return err("type override"); }
+    let form = http.form_body(post, [("x", "1"), ("x", "a b"), ("&", "é")]);
+    let encoded = http.send(pool, form, 128)?;
+    if encoded.body != "x=1&x=a+b&%26=%C3%A9" ||
+       http.header(encoded, "content-type") != some("application/x-www-form-urlencoded") { return err("form"); }
+    let call_json = http.json_body(post, Item("milk", 7))?;
+    let response = http.open(pool, call_json, 128)?;
+    let value: Item = http.read_json(response)?;
+    if value.label != "milk" || value.quantity != 7 ||
+       http.stream_header(response, "CONTENT-TYPE") != some("application/json") { return err("json"); }
+    let invalid = http.open(pool, http.request("GET", f"{base}/bad-json")?, 128)?;
+    let err(message) = http.read_json::<Item>(invalid) else { return err("accepted wrong quantity"); };
+    if !text_contains(message, "$.quantity") { return err(message); }
+    let redirect = http.send(pool, http.request("GET", f"{base}/redirect")?, 1024)?;
+    if redirect.status != 302 || http.header(redirect, "location") != some("/never") { return err("redirect"); }
+    let empty = http.send(pool, http.request("HEAD", f"{base}/echo")?, 0)?;
+    if empty.status != 200 || empty.body != "" { return err("HEAD"); }
+    ok(())
+}
+
+fn bodies(text base, http.Client pool) -> result<unit> {
+    let raw = hex"00ff23c3a9";
+    let submit = http.bytes_body(http.request("POST", f"{base}/echo")?, raw);
+    let result = http.open(pool, submit, 5)?;
+    if result.length != some(5) || http.read_bytes(result)? != raw ||
+       http.stream_header(result, "Content-type") != some("application/octet-stream") { return err("raw"); }
+    if let ok(_) = http.send(pool, submit, 5) { return err("binary as text"); }
+    if let ok(_) = http.open(pool, submit, 4) { return err("length limit"); }
+    let url = http.request("GET", f"{base}/chunked")?;
+    let stream: http.Stream = http.open(pool, url, 5)?;
+    if stream.length != none() || stream.status != 206 ||
+       http.header_values(stream, "x-part") != ["first", "second"] { return err("stream headers"); }
+    if let ok(_) = http.read_chunk(stream, 0) { return err("zero read"); }
+    let alias = stream;
+    let mut data = hex"";
+    while let some(block) = http.read_chunk(alias, 2)? {
+        if bytes.len(block) == 0 || bytes.len(block) > 2 { return err("chunk bound"); }
+        data = bytes.concat(data, block);
+    }
+    if data != raw || http.read_chunk(stream, 3)? != none() ||
+       http.read_bytes(stream)? != hex"" { return err("shared cursor"); }
+    let partial = http.open(pool, url, 5)?;
+    if http.read_chunk(partial, 1)? != some(hex"00") ||
+       http.read_bytes(partial)? != hex"ff23c3a9" { return err("partial body"); }
+    let limited = http.open(pool, url, 4)?;
+    if let ok(_) = http.read_bytes(limited) { return err("lengthless limit"); }
+    if let ok(_) = http.read_chunk(limited, 1) { return err("lost error"); }
+    let truncated = http.open(pool, http.request("GET", f"{base}/truncated")?, 20)?;
+    if let ok(_) = http.read_text(truncated) { return err("partial response accepted"); }
+    ok(())
+}
+
+fn cancellation(text base) -> result<unit> {
+    let pool = http.client(2, 5000)?;
+    let waiting = http.open(pool, http.request("GET", f"{base}/gated")?, 12)?;
+    if task.timeout(waiting, 40, |s| http.read_text(s)) != none() { return err("lost gate"); }
+    let release = http.request("GET", f"{base}/release")?;
+    http.send(pool, release, 32)?;
+    if http.read_text(waiting)? != "first second" { return err("lost cancelled bytes"); }
+    let one = http.client(1, 5000)?;
+    let blocked = http.open(one, http.request("GET", f"{base}/park")?, 12)?;
+    let reader = task.group();
+    task.submit(reader, blocked, |s| http.read_bytes(s));
+    if task.timeout(one, 50, |c| http.send(c, release, 32)) != none() { return err("active limit"); }
+    http.close(blocked);
+    http.close(blocked);
+    if let ok(_) = task.try_gather(reader) { return err("no close error"); }
+    if http.send(one, release, 32)?.status != 200 { return err("closed stream holds slot"); }
+    let fast = http.client(1, 150)?;
+    let parked = http.open(fast, http.request("GET", f"{base}/park")?, 2)?;
+    let err(timed) = http.read_chunk(parked, 1) else { return err("no body deadline"); };
+    if !text_contains(timed, "timed out") { return err(timed); }
+    let err(reason) = http.send(fast, http.request("GET", f"{base}/slow?token=example")?, 64)
+        else { return err("missing deadline"); };
+    if !text_contains(reason, "timed out") || text_contains(reason, "example") { return err(reason); }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let base = path_text(args()[0])?;
+    let pool = http.client(3, 5000)?;
+    requests(base, pool)?;
+    bodies(base, pool)?;
+    cancellation(base)?;
+    print("client");
+    ok(())
+}

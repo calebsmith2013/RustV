@@ -746,9 +746,23 @@ One WebSocket message. For `"text"` use `text`, for `"binary"` use `data` and fo
 
 `text kind` · `text text` · `bytes data` · `int code`
 
+### `http.Client`
+
+A shared native connection pool with a limit on concurrent requests and a request timeout. Construct one with [http.client](api/http.md#reuse-a-client) and reuse it across tasks.
+
+### `http.Call`
+
+A reusable outgoing request created with `http.request`. Changing a header, a query parameter or the body returns a new call. Pass it to `http.send` or `http.open`.
+
+### `http.Stream`
+
+A shared response from `http.open`. The optional length is the expected body size in bytes. Each read advances the same cursor. Finish reading or call `http.close` to release the slot.
+
+`int status` · `option<int> length`
+
 ### `http.Response`
 
-A bounded text response from `http.get` or its retry variants. Check the HTTP status even when the call succeeded. Use `http.header` for individual header values and `http.link` for a related URL.
+A bounded text response from `http.send`, `http.get` or its retry variants. Check the HTTP status even when the call succeeded. Use `http.header` for individual header values and `http.link` for a related URL.
 
 `int status` · `text body`
 

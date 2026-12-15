@@ -511,6 +511,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/sdk_cli.py
 	python3 tests/checksums.py
 	python3 tests/http_server.py
+	python3 tests/http_client.py
 	python3 tests/streams.py
 	python3 tests/file_streams.py
 	python3 tests/file_ops.py

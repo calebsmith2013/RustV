@@ -1,4 +1,7 @@
 use super::TaskFuture;
+#[path = "http_client.rs"]
+mod outbound;
+pub use outbound::*;
 #[path = "http_server.rs"]
 mod server;
 pub use server::*;

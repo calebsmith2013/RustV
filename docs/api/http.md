@@ -2,7 +2,7 @@
 
 Choose a request by the response you need. `http.get_text` returns the decoded body, while `http.get` exposes the status, headers and size limit. To handle incoming requests, skip to [Serve a local route](#serve-a-local-route).
 
-To try the three client examples, make a scratch directory with text files named `hello`, `index` and `job`, a small `logo.png` and a file `v1/items` containing `{"items":[1]}`. Run `python3 -m http.server 8080 --bind 127.0.0.1` in that directory. Run each program in a second terminal and stop the server with Ctrl+C when finished. This simple server returns the body without pagination headers.
+To try the first three client examples, make a scratch directory with text files named `hello`, `index` and `job`, a small `logo.png` and a file `v1/items` containing `{"items":[1]}`. Run `python3 -m http.server 8080 --bind 127.0.0.1` in that directory. Run each program in a second terminal and stop the server with Ctrl+C when finished. This simple server returns the body without pagination headers.
 
 ## Fetch a message and a small file
 
@@ -90,6 +90,158 @@ Retry a bounded text request up to three times for transient failures. Eligible 
 ### `http.get_retry_all`
 
 Retry transport failures and any HTTP status of 400 or higher with explicit timing. `retries` counts extra attempts. A server retry hint can extend the delay. The final HTTP error response carries an empty body. Unresolved transport errors still propagate.
+
+## Reuse a client
+
+Pass a service URL as the first argument, for example `rustv run client.rv -- http://127.0.0.1:8080`. The next three examples use an echo service that returns the request path on GET and the body on POST. The static file server above handles GET requests for files only.
+
+```rustv
+use std http;
+
+fn main() -> result<unit> {
+    let base = path_text(args()[0])?;
+    let pool = http.client(4, 5000)?;
+    let lookup = http.request("GET", f"{base}/echo")?;
+    let call = http.set_header(http.query(lookup, "q", "a b"), "X-Test", "sample")?;
+    let found = http.send(pool, call, 4096)?;
+    if found.status != 200 { return err(f"lookup failed ({found.status})"); }
+    print(found.body);
+    let post = http.request("POST", f"{base}/echo")?;
+    let form = http.form_body(post, [("x", "a b"), ("x", "2")]);
+    print(http.send(pool, form, 4096)?.body);
+    let saved = http.send(pool, http.text_body(post, "copy"), 4096)?;
+    if saved.body != "copy" { return err("echo changed the text"); }
+    ok(())
+}
+```
+
+### `http.client`
+
+Create a native HTTP and HTTPS client. Copies share idle connections and a limit of `maximum_active` requests. Each request has one deadline in milliseconds covering the wait for capacity, headers and body reads. Both arguments must be positive. The client leaves redirects to the caller.
+
+### `http.request`
+
+Start a reusable request. The method is uppercased and the absolute HTTP or HTTPS URL loses its fragment. Omit credentials from URLs. Each change to a call returns a new value, so you can reuse the original in another task.
+
+### `http.query`
+
+Append a query pair using UTF-8 form encoding. Duplicate keys retain their order. Pass unescaped text.
+
+### `http.set_header`
+
+Replace a header by name, ignoring case. Invalid names, invalid values and transport settings such as `Host` and `Content-Length` fail. An explicit `Content-Type` takes precedence over the body default.
+
+### `http.form_body`
+
+Encode ordered name and value pairs as `application/x-www-form-urlencoded`. This replaces the current body.
+
+### `http.text_body`
+
+Replace the body with UTF-8 text. The default media type is `text/plain; charset=utf-8`.
+
+### `http.send`
+
+Send the request and read a bounded UTF-8 response. Check `status` even on success, including for redirects and HTTP errors. Invalid UTF-8, timeouts, transport errors and bodies larger than `maximum_bytes` return an error. For binary or incremental reads, use `http.open`.
+
+## Exchange typed JSON
+
+Read the status and media type before decoding. Keep a single client across calls in a larger program. This example expects the endpoint to return the same JSON document with status 201.
+
+```rustv
+use std http;
+use std json;
+
+json struct Item(text label, int quantity);
+
+fn main() -> result<unit> {
+    let base = path_text(args()[0])?;
+    let pool = http.client(2, 5000)?;
+    let post = http.request("POST", f"{base}/echo")?;
+    let call = http.json_body(post, Item("milk", 7))?;
+    let stream = http.open(pool, call, 16384)?;
+    if stream.status != 201 || http.stream_header(stream, "content-type") != some("application/json") {
+        let message = http.read_text(stream)?;
+        return err(f"unexpected response {stream.status} {message}");
+    }
+    let saved: Item = http.read_json(stream)?;
+    print(f"{saved.label} {saved.quantity}");
+    ok(())
+}
+```
+
+### `http.json_body`
+
+Serialize a value and replace the request body. The default media type is `application/json`.
+
+### `http.open`
+
+Send a request and return a shared response cursor after the headers arrive. The total byte limit applies across all reads. Known oversized bodies fail immediately and streams of unknown length fail on the read that crosses the limit. Read to the end or call `http.close` to release the active slot.
+
+### `http.stream_header`
+
+Read the first header value as text by case-insensitive name. Missing or non-text values give `none()`. The headers remain available after a read or close.
+
+### `http.read_text`
+
+Consume the unread body as UTF-8, returning an error on invalid text. Use bytes if the first unread byte may be in the middle of a character.
+
+### `http.read_json`
+
+Consume the unread body and decode it with the same field paths and errors as [json.decode](json.md). Use a type annotation or write `http.read_json::<Item>(stream)`.
+
+## Read a binary response
+
+The first call checks a binary upload. The second expects five bytes at `/chunked` with repeated `X-Part` headers. It counts bytes without collecting the entire download. Chunk boundaries may differ between requests.
+
+```rustv
+use std bytes;
+use std http;
+
+fn main() -> result<unit> {
+    let base = path_text(args()[0])?;
+    let pool = http.client(1, 5000)?;
+    let post = http.request("POST", f"{base}/echo")?;
+    let data = hex"00ff";
+    let upload = http.open(pool, http.bytes_body(post, data), 2)?;
+    if http.read_bytes(upload)? != data { return err("binary echo differs"); }
+    let call = http.request("GET", f"{base}/chunked")?;
+    let stream = http.open(pool, call, 1048576)?;
+    print(int_text(stream.status));
+    let parts = http.header_values(stream, "x-part");
+    if list_len(parts) == 0 {
+        http.close(stream);
+        return err("missing parts");
+    }
+    print(parts[0]);
+    print(int_text(list_len(parts)));
+    let mut total = 0;
+    while let some(block) = http.read_chunk(stream, 4096)? {
+        total += bytes.len(block);
+    }
+    print(int_text(total));
+    ok(())
+}
+```
+
+### `http.bytes_body`
+
+Replace the request body with bytes. The default media type is `application/octet-stream`.
+
+### `http.header_values`
+
+Get all text values of one header in order. A missing name gives an empty list.
+
+### `http.read_bytes`
+
+Return all remaining bytes, or an empty buffer after the end. Copies of a stream share one position. Cancelling a pending read leaves received bytes available to the next reader.
+
+### `http.read_chunk`
+
+Read up to a positive byte count. A short block can occur before the end. Only `none()` marks the end. Transport, timeout and size errors stop the stream and remain visible on later reads.
+
+### `http.close`
+
+Discard unread data, interrupt pending reads and release the active slot. Closing twice is safe. All copies of the stream report a closed response on subsequent reads.
 
 ## Serve a local route
 
