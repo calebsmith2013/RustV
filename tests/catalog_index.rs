@@ -39,6 +39,7 @@ fn shipped_tables() {
     compare(include_str!("../bootstrap/standard.api"));
     compare(include_str!("../bootstrap/lsp/catalog.api"));
     compare(include_str!("../bootstrap/records.api"));
+    compare(include_str!("../bootstrap/library_types.api"));
 }
 
 #[test]

@@ -30,6 +30,19 @@ def check_catalog(complete):
 
     records, modules = {}, {}
     api = collect(records=records)
+    types = {}
+    for line in (root / "bootstrap/library_types.api").read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        group, name, params = line.split("\t")
+        args = "" if params == "-" else "<" + params.replace(",", ", ").replace(":", ": ").replace("=", " = ") + ">"
+        types.setdefault(group, {})[name] = f"{group}.{name}{args}"
+    for group, entries in types.items():
+        statement = import_line(group, "")
+        found = complete(f"{statement}\nfn consume(list<{group}.completion_point> value) {{}}")
+        for name, signature in entries.items():
+            item = found.get(name, {})
+            assert item.get("kind") == 25 and item.get("detail") == signature, (signature, item)
     for entry in api:
         group, _, name = entry["name"].rpartition(".")
         params = ", ".join(f"{ty} {key}" for ty, key in zip(entry["types"], entry["args"], strict=True))
@@ -47,7 +60,8 @@ def check_catalog(complete):
         for field in fields:
             key = field.rsplit(" ", 1)[-1]
             assert found.get(key, {}).get("detail") == field, (name, field, found.get(key))
-    print(f"Verified {len(api)} call signatures and {sum(map(len, records.values()))} record fields over stdio")
+    print(f"Verified {len(api)} call signatures, {sum(map(len, types.values()))} library types "
+          f"and {sum(map(len, records.values()))} record fields over stdio")
 
 
 def exercise(folder, *, manual=None, description=""):
@@ -225,8 +239,25 @@ fn main() -> result<unit> {
 }"""
             edit(3, sample)
             assert "available" not in members("title);\n    ok")
+            sample = """use std stats as s;
+use std graph as g;
+fn accept(list<s.Summary> snapshots, g.Graph<int> roads) -> s.Line { s.Line(1f64, 2f64, none()) }
+fn main() { let ch: task.Channel = loop {}; }
+"""
+            edit(4, sample)
+            assert members("Summary>")["Summary"]["kind"] == 25
+            assert members("Line {")["Line"]["detail"] == "stats.Line"
+            assert members("Line(")["Line"]["detail"].startswith("stats.Line(")
+            assert members("Graph<int>")["Graph"]["detail"] == "graph.Graph<K: ord>"
+            channel = members("Channel =")["Channel"]
+            assert channel["detail"].startswith("task.Channel<T = text>"), channel
+            assert channel["additionalTextEdits"][0]["newText"] == "use std task;\n", channel
+            for word, part in (("Summary>", "int count"), ("Line {", "f64 slope"),
+                               ("Line(", "stats.Line("), ("Graph<int>", "graph.Graph<K: ord>")):
+                hover = ask("textDocument/hover", dict(textDocument=doc, position=position(sample, word, 1)))
+                assert hover and part in hover["contents"]["value"], (word, hover)
             if cli.catalog and not manual.exists():
-                version = 3
+                version = 4
 
                 def complete(text):
                     nonlocal sample, version

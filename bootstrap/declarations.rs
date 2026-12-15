@@ -124,12 +124,16 @@ impl Declarations {
     }
 
     // Register only the type portions of a signature or expression.
-    // A dotted SDK path belongs to its backend. Local module paths have
-    // already been resolved to one symbol by modules::bind.
+    // Local module paths are already resolved to one symbol. Check SDK
+    // paths against this file's imports, including any module aliases.
     pub(super) fn reference_types(&mut self, words: &[String], range: std::ops::Range<usize>) {
         let end = range.end;
         for i in range {
             let name = words[i].as_str();
+            if i + 2 < end && words[i + 1] == "." && (i == 0 || words[i - 1] != ".") {
+                self.typing.library_type(i + 2, name, &words[i + 2], arity(&words[i + 3..end]));
+                continue;
+            }
             if !super::modules::ident(name) || matches!(name, "_" | "mut" | "fn")
                 || i > 0 && words[i - 1] == "."
                 || words.get(i + 1).is_some_and(|next| next == ".")

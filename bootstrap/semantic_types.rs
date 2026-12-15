@@ -13,7 +13,7 @@ mod standard;
 pub(super) mod layout;
 pub(super) use standard::{explicit_parameters, operation_labels, operation_layout, operation_names};
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) use standard::{editor_signatures, standard_labels};
+pub(super) use standard::{editor_signatures, editor_types, standard_labels};
 
 // Source qualifications are local to one file. The standard catalog
 // already spells its module paths in full.
@@ -433,6 +433,14 @@ impl Types {
                     self.imports.insert(alias.clone(), module.into());
                 }
             }
+        }
+    }
+
+    pub fn library_type(&mut self, site: usize, module: &str, item: &str, count: usize) {
+        // Host, Cargo and package imports can supply their own types.
+        let Some(resolved) = self.imports.get(module) else { return; };
+        if let Some((code, message)) = standard::type_issue(resolved, item, count) {
+            self.graph.note(site, code, message);
         }
     }
 

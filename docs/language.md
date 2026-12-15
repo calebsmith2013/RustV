@@ -397,6 +397,19 @@ A type path needs an imported module or alias. For example, `json.Value`
 requires `use std json;` in the same file. RustV points to a missing
 import and suggests a nearby name for a misspelled alias.
 
+### Library types
+
+Use the imported name in a type annotation as well as in a call. After
+`use std stats as s;`, a function can take `list<s.Summary>` and return
+`s.Line`. Hovering over `s.Line` in the return type shows the record fields.
+Hovering over `s.Line(...)` shows the constructor parameters.
+
+A type such as [`graph.Graph<int>`](api/graph.md) needs a key type. In the
+[task module](api/task.md), `task.Channel`, `task.Sender` and `task.Receiver`
+default to `text`. Use `task.Channel<int>` for integers. The fast checker
+points to unknown standard and Lantern type names and reports missing or
+extra type arguments. Rust and host bindings supply their own types.
+
 ## Local modules
 
 In 0.0.4, put `module deliveries;` at the start of a file to give

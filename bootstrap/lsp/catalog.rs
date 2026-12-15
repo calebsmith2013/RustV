@@ -15,12 +15,16 @@ pub(super) struct Entry {
 #[derive(Default)]
 pub(super) struct Catalog {
     pub entries: BTreeMap<String, Entry>,
+    pub types: BTreeMap<String, String>,
     pub fields: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 fn builtins() -> Catalog {
     let types: BTreeMap<_, _> = super::super::semantic_types::editor_signatures().collect();
-    let mut api = Catalog::default();
+    let mut api = Catalog {
+        types: super::super::semantic_types::editor_types().collect(),
+        ..Catalog::default()
+    };
     for line in include_str!("catalog.api")
         .lines()
         .chain(include_str!("../records.api").lines())

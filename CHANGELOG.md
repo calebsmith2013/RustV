@@ -4,6 +4,8 @@
 
 ### Added
 
+- RustV checks [standard and Lantern type names](docs/language.md#library-types) and their argument counts during fast checks. Editor completion lists type parameters, bounds and defaults. Hovering over a type shows its fields even when the constructor has the same name.
+
 - Ten [rolling statistics](docs/api/stats.md#measure-variation-in-a-moving-window) operations in RustV compute bounds, population summaries, spread, medians and percentiles. Numerical statistics run in synchronous hosts, native programs and compiled WebAssembly. CSV byte tables use the native runtime.
 
 - A [RustV, Rust and C comparison](docs/capabilities.md) lists target limits, groups the standard modules by task and reports measured native CPU times.

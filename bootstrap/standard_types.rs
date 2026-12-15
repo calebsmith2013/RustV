@@ -13,8 +13,9 @@ static SIGNATURES: Index<Signature> = Index::new(include_str!("standard.api"));
 static LABELS: Index<Vec<String>> = Index::new(include_str!("lsp/catalog.api"));
 static RECORDS: Index<Record> = Index::new(include_str!("records.api"));
 
+static TYPES: Index<LibraryType> = Index::new(include_str!("library_types.api"));
+
 struct Record {
-    name: &'static str,
     fields: &'static str,
     parsed: OnceLock<Vec<(&'static str, Shape)>>,
 }
@@ -25,30 +26,68 @@ fn record(name: &str) -> Option<&'static Record> {
     if !name.contains('.') && !matches!(name, "Space" | "Mount") {
         return None;
     }
-    RECORDS.find("record", name, |(_, name, fields)| Record {
-        name, fields, parsed: OnceLock::new(),
+    RECORDS.find("record", name, |(_, _, fields)| Record {
+        fields, parsed: OnceLock::new(),
     })
 }
 
-// A handle can be opaque to field lookup and still have a known type.
-// Keep the surrounding generic and callback structure, including the
-// payload in types such as task.Receiver<T>. Index only on first use.
-pub(super) fn type_name(module: &str, member: &str) -> Option<&'static str> {
-    let key = format!("{module}.{member}");
-    if let Some(entry) = record(&key) {
-        return Some(entry.name);
-    }
-    static TYPES: OnceLock<Vec<&'static str>> = OnceLock::new();
-    let names = TYPES.get_or_init(|| {
-        let mut names = SIGNATURES.iter()
-            .flat_map(|(_, _, types)| types.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.')))
-            .filter(|word| word.contains('.'))
-            .collect::<Vec<_>>();
-        names.sort_unstable();
-        names.dedup();
-        names
-    });
-    names.binary_search(&key.as_str()).ok().map(|i| names[i])
+// Handles have a name and type parameters even when they expose no
+// fields. Keep their type identity in the same index as record names.
+struct LibraryType {
+    name: String,
+    min: usize,
+    max: usize,
+}
+
+fn library_type(module: &str, name: &str) -> Option<&'static LibraryType> {
+    TYPES.find(module, name, |(module, name, declaration)| {
+        let mut min = 0;
+        let mut max = 0;
+        if declaration != "-" {
+            for slot in declaration.split(',') {
+                if !slot.contains('=') { min += 1; }
+                max += 1;
+            }
+        }
+        LibraryType { name: format!("{module}.{name}"), min, max }
+    })
+}
+
+pub(super) fn type_name(module: &str, name: &str) -> Option<&'static str> {
+    library_type(module, name).map(|entry| entry.name.as_str())
+}
+
+pub(super) fn type_issue(module: &str, name: &str, arity: usize) -> Option<(&'static str, String)> {
+    let Some(entry) = library_type(module, name) else {
+        let candidates = TYPES.iter().filter(|&(owner, _, _)| owner == module).map(|(_, name, _)| name);
+        let mut message = format!("unknown type `{module}.{name}`");
+        if let Some(best) = super::super::spelling::closest(name, candidates) {
+            message.push_str(&format!("\n  = did you mean `{module}.{best}`?"));
+        }
+        return Some(("E0412", message));
+    };
+    if (entry.min..=entry.max).contains(&arity) { return None; }
+    let expected = if entry.min == entry.max {
+        entry.max.to_string()
+    } else {
+        format!("{} or {}", entry.min, entry.max)
+    };
+    let plural = if entry.max == 1 { "" } else { "s" };
+    Some(("E0107", format!("{} expects {expected} type argument{plural}, got {arity}", entry.name)))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn editor_types() -> impl Iterator<Item = (String, String)> {
+    TYPES.iter().map(|(module, name, params)| {
+        let path = format!("{module}.{name}");
+        let detail = if params == "-" {
+            path.clone()
+        } else {
+            let slots = params.replace(',', ", ").replace(':', ": ").replace('=', " = ");
+            format!("{path}<{slots}>")
+        };
+        (path, detail)
+    })
 }
 
 pub(super) fn fields(name: &str) -> Option<&'static [(&'static str, Shape)]> {

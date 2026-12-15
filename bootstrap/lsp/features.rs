@@ -23,6 +23,37 @@ fn completion(list: &mut BTreeMap<String, String>, name: &str, kind: u8, detail:
     );
 }
 
+// In a type position a qualified name denotes a type, even when the
+// library exports a constructor with exactly the same name.
+fn library_type_slot(doc: &Document, module: usize) -> bool {
+    let words = &doc.names[..module];
+    if let [.., prev, last] = words {
+        if prev == "-" && last == ">" { return true; }
+        if last == "<" && (prev == ":" || prev.starts_with(|c: char| c.is_ascii_uppercase())
+            || matches!(prev.as_str(), "option" | "result" | "list" | "map" | "set" | "box"))
+        { return true; }
+    }
+    let start = words.iter().rposition(|s| matches!(s.as_str(), ";" | "{" | "}")).map_or(0, |i| i + 1);
+    let context = &words[start..];
+    if context.iter().any(|s| s == "type") { return true; }
+    if context.iter().any(|s| s == "=") { return false; }
+    context.iter().any(|s| matches!(s.as_str(), "struct" | "enum" | "fn"))
+        || context.iter().any(|s| s == "let") && context.iter().any(|s| s == ":")
+}
+
+fn library_members(api: &Catalog, module: &str, types: bool, mut add: impl FnMut(&str, u8, &str, &str)) {
+    let path = format!("{module}.");
+    if types {
+        for (key, ty) in api.types.range(path.clone()..).take_while(|(k, _)| k.starts_with(&path)) {
+            add(&key[path.len()..], 25, ty, "");
+        }
+    } else {
+        for (key, item) in api.entries.range(path.clone()..).take_while(|(k, _)| k.starts_with(&path)) {
+            add(&key[path.len()..], 3, &item.signature, &item.summary);
+        }
+    }
+}
+
 fn bound_slot(before: &str) -> Option<&str> {
     let (header, parameters) = before.rsplit_once('<')?;
     if parameters.contains(['>', '(', ')', '{', '}', ';', '=']) {
@@ -117,15 +148,10 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                     }
                 }
             } else {
-                let path = format!("{module}.");
-                for (key, item) in api
-                    .entries
-                    .range(path.clone()..)
-                    .take_while(|(key, _)| key.starts_with(&path))
-                {
-                    let name = &key[path.len()..];
-                    completion(&mut list, name, 3, &item.signature, &item.summary);
-                }
+                let position = doc.starts.partition_point(|&n| n < before.len()).saturating_sub(2);
+                library_members(api, module, library_type_slot(doc, position), |name, kind, detail, docs| {
+                    completion(&mut list, name, kind, detail, docs);
+                });
             }
         } else if let Some(end) = doc
             .starts
@@ -144,19 +170,13 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                     let range = doc
                         .lines
                         .range(&doc.text, import.span.start, import.span.end);
-                    let path = format!("{alias}.");
-                    for (key, item) in api
-                        .entries
-                        .range(path.clone()..)
-                        .take_while(|(k, _)| k.starts_with(&path))
-                    {
-                        let name = &key[path.len()..];
-                        let detail = format!("{} (import std {alias})", item.signature);
+                    library_members(api, alias, library_type_slot(doc, end), |name, kind, signature, docs| {
+                        let detail = format!("{signature} (import std {alias})");
                         list.insert(name.to_owned(), format!(
-                            r#"{{"label":{},"kind":3,"detail":{},"documentation":{},"additionalTextEdits":[{{"range":{range},"newText":{}}}]}}"#,
-                            quote(name), quote(&detail), quote(&item.summary), quote(&import.text)
+                            r#"{{"label":{},"kind":{kind},"detail":{},"documentation":{},"additionalTextEdits":[{{"range":{range},"newText":{}}}]}}"#,
+                            quote(name), quote(&detail), quote(docs), quote(&import.text)
                         ));
-                    }
+                    });
                 }
             }
             if let Some(fields) = standard_fields(api, index, doc, end) {
@@ -654,22 +674,35 @@ pub(super) fn request(
                     format!("{}\n\n{}", d.detail, d.docs)
                 }
             } else if let Key::Api(name) = key {
-                let Some(item) = api.entries.get(&name) else {
-                    return Ok("null".into());
-                };
-                let mut text = item.signature.clone();
-                if !item.summary.is_empty() {
-                    text.push_str("\n\n");
-                    text.push_str(&item.summary);
+                if let Some(ty) = api.types.get(&name).filter(|_| {
+                    !api.entries.contains_key(&name) || i >= 2 && library_type_slot(doc, i - 2)
+                }) {
+                    let mut detail = ty.clone();
+                    if let Some(fields) = api.fields.get(&name) {
+                        detail.push('\n');
+                        for (field, ty) in fields {
+                            detail.push_str(&format!("\n{ty} {field}"));
+                        }
+                    }
+                    detail
+                } else {
+                    let Some(item) = api.entries.get(&name) else {
+                        return Ok("null".into());
+                    };
+                    let mut text = item.signature.clone();
+                    if !item.summary.is_empty() {
+                        text.push_str("\n\n");
+                        text.push_str(&item.summary);
+                    }
+                    if let Some(supported) = item.browser {
+                        text.push_str(if supported {
+                            "\n\nPlayground supported"
+                        } else {
+                            "\n\nOutside the playground"
+                        });
+                    }
+                    text
                 }
-                if let Some(supported) = item.browser {
-                    text.push_str(if supported {
-                        "\n\nPlayground supported"
-                    } else {
-                        "\n\nOutside the playground"
-                    });
-                }
-                text
             } else {
                 return Ok("null".into());
             };
