@@ -38,6 +38,7 @@ FIXTURES = {
     "bit_updates": "bit updates ok\n",
     "binary_packets": "binary ok\n",
     "value_transfers": "transfers ok\n",
+    "write_inputs": "write inputs ok\n",
     "structured_errors": "explain\n[quantity] missing at items.csv:4:7\n",
     "validation": ("value 2\nvalue 5\nerror 9\nwork 5\nrelease 5\nwork 0\nrelease 0\n"
                    "work 5\nbroken 5\nwork 0\nbroken 0\nvalidation ok\n"),

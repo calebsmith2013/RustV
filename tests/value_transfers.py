@@ -42,4 +42,18 @@ with TemporaryDirectory(prefix="RustV value transfer ") as folder:
                      "rv_suffix(Clone::clone(&p_line),Clone::clone(&p_line))"):
             assert call in code, (mode, call)
     program(work, source, "transfers ok\n")
+
+    source = Path(__file__).with_name("write_inputs.rv")
+    for mode in ("emit-sync", "emit-module"):
+        code, = set(emitted(driver, source, mode) for driver in STAGES)
+        # Only the last complete input can move. The loop owns "group"
+        # each iteration but needs the previous "words" for the next one.
+        for transfer in ("let mut p_items = p_initial;", "let arg = p_payload;",
+                         "let arg = p_extras;", "let args = (p_key,p_label);",
+                         "let arg = p_group;", "let arg = p_item;"):
+            assert transfer in code, (mode, transfer)
+        for name in ("root", "word", "words", "label", "copy", "name"):
+            assert f"let arg = Clone::clone(&p_{name});" in code, (mode, name)
+        assert "let mut p_other = Clone::clone(&p_original);" in code
+    program(work, source, "write inputs ok\n")
 print("Local transfers, escaped aliases, duplicate inputs, callbacks and partial assignments passed")

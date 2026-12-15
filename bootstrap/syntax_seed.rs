@@ -83,6 +83,53 @@ pub(super) fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<u
     found.filter(|_| word(pos) == ";")
 }
 
+pub(super) fn final_input(words: Arc<Vec<String>>, first: usize, block: usize) -> Option<usize> {
+    let word = |i: usize| words.get(i).map(String::as_str);
+    let mut input = first + 3;
+    let mut next;
+    if word(first)? == "let" {
+        if word(first + 1)? == "mut" { input += 1; }
+        if word(input - 1)? != "=" || word(input + 1)? != ";" { return None; }
+        next = input + 2;
+    } else {
+        if word(first + 1)? != "(" { return None; }
+        while word(input)? == "." { input += 2; }
+        if word(input)? != "," { return None; }
+        input += 1;
+        if word(input + 1)? == "," && word(input + 2)? != ")" { input += 2; }
+        if word(input)? == word(first + 2)? { return None; }
+        next = input + 1;
+        if word(next)? == "," { next += 1; }
+        if word(next)? != ")" || word(next + 1)? != ";" { return None; }
+        next += 2;
+    }
+    let name = word(input)?;
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') { return None; }
+    if block != 0 {
+        let mut local = false;
+        for i in (block.max(first.saturating_sub(64))..first).rev() {
+            if matches!(word(i)?, "{" | "@{" | "}" | "|" | "||") { return None; }
+            if word(i)? == name && word(i + 1)? == "="
+                && (i > block && word(i - 1)? == "let"
+                    || i >= block + 2 && word(i - 2)? == "let" && word(i - 1)? == "mut")
+            {
+                local = true;
+                break;
+            }
+        }
+        if !local { return None; }
+    }
+    for i in next..=input + 64 {
+        match word(i)? {
+            token if token == name => return None,
+            "}" => return Some(input),
+            "{" | "@{" | "spawn" | "fn" | "|" | "||" => return None,
+            _ => (),
+        }
+    }
+    None
+}
+
 pub(super) fn return_end(words: Arc<Vec<String>>, open: usize, explicit: bool) -> usize {
     let mut depth = 1;
     let mut value = true;

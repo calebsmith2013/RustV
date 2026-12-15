@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct Bucket<T>(list<T> values);
+struct Tree(text label, list<Tree> children);
+
+fn append_one<T>(Bucket<T> initial, T payload) -> Bucket<T> {
+    let mut items = initial;
+    push(items.values, payload);
+    items
+}
+
+fn extend<T>(mut Bucket<T> values, list<T> extras) -> Bucket<T> {
+    list_extend(values.values, extras,);
+    values
+}
+
+fn add(mut map<int, text> index, int key, text label) -> map<int, text> {
+    put(index, key, label);
+    index
+}
+
+fn copy_old(list<int> original) -> (list<int>, list<int>) {
+    let mut other = original;
+    push(other, 4);
+    (other, original)
+}
+
+fn append_self(mut Tree root) -> Tree {
+    push(root.children, root);
+    root
+}
+
+fn remember(text word) -> text {
+    let mut args = list<text>();
+    push(args, word);
+    f"read {word} again"
+}
+
+fn invoke(mut fn() -> unit action) { action(); action(); }
+
+fn inside(text name) -> list<text> {
+    let mut result = list<text>();
+    invoke(|| { push(result, name); });
+    for _ in 0..2 { push(result, name); }
+    if true { push(result, name); }
+    result
+}
+
+fn nested(text copy, bool twice) -> list<text> {
+    let mut vals = [copy];
+    push(vals, copy);
+    if twice { push(vals, copy); }
+    vals
+}
+
+fn groups(list<text> words) -> list<text> {
+    let mut output = list<text>();
+    for i in 0..3 {
+        let mut group = [int_text(i)];
+        list_extend(group, words);
+        list_extend(output, group);
+    }
+    output
+}
+
+fn select(text label, bool left) -> list<text> {
+    let mut out = list<text>();
+    if left { let item = label; push(out, item); }
+    else { push(out, label); }
+    push(out, label);
+    out
+}
+
+fn keep(text word) -> text {
+    let mut saved = list<text>();
+    push(saved, word);
+    let later: fn() -> text = || word;
+    later()
+}
+
+fn main() -> result<unit> {
+    let original = Bucket(["saved"]);
+    let updated = append_one(original, "new");
+    let all = extend(updated, ["x", "y"]);
+    if original.values != ["saved"] || updated.values != ["saved", "new"] ||
+        all.values != ["saved", "new", "x", "y"] { return err("alias"); }
+    if map_get(add(map<int, text>(), 4, "t"), 4) != some("t") { return err("map"); }
+    if copy_old([1]) != ([1, 4], [1]) { return err("original"); }
+    let base = Tree("seed", []);
+    let copy = append_self(base);
+    if list_len(base.children) != 0 || copy.children[0].label != "seed" ||
+        list_len(copy.children[0].children) != 0 { return err("recursive receiver"); }
+    if remember("q") != "read q again" || inside("ok") != ["ok", "ok", "ok", "ok", "ok"] ||
+        nested("x", true) != ["x", "x", "x"] { return err("later uses"); }
+    if groups(["x"]) != ["0", "x", "1", "x", "2", "x"] ||
+        select("left", true) != ["left", "left"] || select("right", false) != ["right", "right"] ||
+        keep("here") != "here" { return err("scope"); }
+    print("write inputs ok");
+    ok(())
+}

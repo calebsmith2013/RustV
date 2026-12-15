@@ -2486,8 +2486,9 @@ impl Parser {
             self.discard()?;
         } else {
             self.flow.push(FlowOp::v_Block);
+            let block = if function { 0 } else { self.words.pos };
             while !self.at("}") {
-                self.statement(&mut scope, code, function)?;
+                self.statement(&mut scope, code, block)?;
             }
             self.flow.block(self.words.pos, tail_type);
         }
@@ -2668,29 +2669,42 @@ impl Parser {
         }
     }
 
-    fn statement(&mut self, scope: &mut Scope, code: &mut String, function: bool) -> Result<()> {
+    fn statement(&mut self, scope: &mut Scope, code: &mut String, block: usize) -> Result<()> {
         self.probe(code);
         let first = self.words.pos;
         let offset = code.len();
-        // Only a function tail or an explicit return leaves this scope for
-        // good. A callback can run again with the same captured bindings.
+        // A callback can run again with the same captured bindings. In a
+        // nested block only a declaration inside that block may transfer.
         let explicit = self.at("return");
-        if (explicit || function) && !scope.in_callback {
+        if !scope.in_callback {
             let start = first + usize::from(explicit);
             let input = self.words.all.get(start..).unwrap_or_default();
-            let open = match input {
-                [paren, ..] if paren == "(" => Some(start),
-                [name, paren, ..] if paren == "(" && name.starts_with(
-                    |c: char| c.is_ascii_alphabetic() || c == '_') => Some(start + 1),
-                [_, a, b, _, paren, ..] if a == ":" && b == ":" && paren == "(" => Some(start + 4),
-                _ => None,
-            };
-            if let Some(open) = open {
-                scope.return_end = syntax::return_end(self.words.all.clone(), open, explicit);
-            } else if !explicit && input.get(1).is_some_and(|w| w == "}")
-                || explicit && matches!(input, [_, semi, close, ..] if semi == ";" && close == "}")
-            {
-                scope.transfer = Some(start);
+            if explicit || block == 0 {
+                let open = match input {
+                    [paren, ..] if paren == "(" => Some(start),
+                    [name, paren, ..] if paren == "(" && name.starts_with(
+                        |c: char| c.is_ascii_alphabetic() || c == '_') => Some(start + 1),
+                    [_, a, b, _, paren, ..] if a == ":" && b == ":" && paren == "(" => Some(start + 4),
+                    _ => None,
+                };
+                if let Some(open) = open {
+                    scope.return_end = syntax::return_end(self.words.all.clone(), open, explicit);
+                } else if !explicit && input.get(1).is_some_and(|w| w == "}")
+                    || explicit && matches!(input, [_, semi, close, ..] if semi == ";" && close == "}")
+                {
+                    scope.transfer = Some(start);
+                }
+            }
+            if !explicit && scope.return_end == 0 {
+                let write = matches!(input, [name, open, ..] if open == "(" && Mutation::named(name).is_some());
+                let binding = self.at("let") && input.get(1).is_some_and(|name| {
+                    let i = if name == "mut" { 4 } else { 3 };
+                    input.get(i + 1).is_some_and(|word| word == ";")
+                        && input.get(i).is_some_and(|word| scope.bindings.contains_key(word))
+                });
+                if binding || write {
+                    scope.transfer = syntax::final_input(self.words.all.clone(), first, block);
+                }
             }
         }
         self.statement_inner(scope, code)?;

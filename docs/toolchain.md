@@ -636,6 +636,11 @@ byte length. The default report is `build/bench-updates.json`. The workload
 includes program startup. Use modest counts when comparing against versions
 that copy the entire list on each call.
 
+When a function ends with `push(rows, item);` followed by `rows`, the
+compiler can move `item` into the list. In a loop it checks that the item
+belongs to the current iteration. You can keep using ordinary assignments
+and retain earlier versions when you need them.
+
 With `rows = append(rows, item);`, RustV can transfer the old value to
 `append` when no other argument needs it. An earlier `let saved = rows;`
 still keeps its snapshot. Editing that shared list copies its contents once
