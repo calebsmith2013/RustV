@@ -2,6 +2,8 @@
 
 RustV 0.0.5-dev is in development on public main. RustV 0.0.4 is the stable release. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
 
+Keep the source preview in [the README](../README.md) separate from the stable install commands. At release time, move the tested features into the release overview and update the installer links and pins together.
+
 ## 0.0.5 goals
 
 - Share semantic checks across the compiler and language server. Defer playground work until the language stabilizes. Cover unused functions, branches that never run, nested patterns, type inference and multiple diagnostics. Add methods, local and returned functions, parameter defaults and user-defined constraints.
