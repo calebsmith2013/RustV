@@ -65,13 +65,14 @@ foreach ($name in 'cargo.exe', 'rustc.exe', 'rustv1.exe', 'rustv.exe') {
         assert expected.samefile(selected[name]), (expected, selected[name])
 
 
-def exercise(dist, target):
+def exercise(dist, target, *, language_only=False, previous=None):
     windows = os.name == "nt"
     platform = HOSTS[target]
     version = (ROOT / "VERSION").read_text().strip()
     filename = f"rustv-{platform}-portable-sdk" + (".zip" if windows else ".tar.gz")
 
-    def install(source, prefix, *, result=None, home=None, no_path=False, path=None, lantern=False):
+    def install(source, prefix, *, result=None, home=None, no_path=False, path=None,
+                lantern=False, revision=version):
         env = os.environ.copy()
         if windows:
             command = [shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-NonInteractive",
@@ -89,13 +90,13 @@ def exercise(dist, target):
                 command.append("--no-path")
         if lantern:
             command.append("-Lantern" if windows else "--lantern")
-        if version.endswith("-dev"):
+        if revision != version or revision.endswith("-dev"):
             # Development builds keep the public installers pinned to stable.
-            command.extend(["-Release" if windows else "--release", version])
+            command.extend(["-Release" if windows else "--release", revision])
         run = subprocess.run(command, capture_output=True, text=True, timeout=600, env=env)
         if result is None:
             assert run.returncode == 0, (run.stdout, run.stderr)
-            assert f"rustv {version}" in run.stdout
+            assert f"rustv {revision}" in run.stdout
         else:
             assert run.returncode != 0 and result in run.stderr, (run.stdout, run.stderr)
 
@@ -114,9 +115,27 @@ def exercise(dist, target):
         install(bad, prefix, result="Missing or ambiguous checksum")
         (bad / "SHA256SUMS").write_bytes((dist / "SHA256SUMS").read_bytes() * 2)
         install(bad, prefix, result="Missing or ambiguous checksum")
-        install(dist, prefix)
         installed = prefix if windows else prefix / "share/rustv"
         kit = installed / f"{version}-{platform}"
+        if previous:
+            stable, archives = previous
+            install(archives, prefix, revision=stable)
+            old = installed / f"{stable}-{platform}"
+            command = old / ("rustv.exe" if windows else "rustv")
+            assert subprocess.check_output([command, "--version"], text=True).strip() == f"rustv {stable}"
+            sample = ROOT / "tests/portable_language.rv"
+            before = subprocess.check_output([command, "run", sample], cwd=work, timeout=180)
+            update = [command, "update", "--from", dist, "--version", version, "--prefix", prefix,
+                      "--no-path"]
+            check = subprocess.check_output([*update, "--check"], cwd=work, text=True, timeout=60)
+            assert "A newer SDK is available." in check and not kit.exists(), check
+            subprocess.run(update, cwd=work, check=True, timeout=600)
+            assert command.exists() and kit.is_dir()
+            upgraded = kit / "rustv.exe" if windows else prefix / "bin/rustv"
+            assert subprocess.check_output([upgraded, "--version"], text=True).strip() == f"rustv {version}"
+            assert subprocess.check_output([upgraded, "run", sample], cwd=work, timeout=180) == before
+            print(f"{platform} passed offline upgrade from {stable} to {version}", flush=True)
+        install(dist, prefix)
         driver = kit / "rustv1.exe" if windows else prefix / "bin/rustv1"
         primary = kit / "rustv.exe" if windows else prefix / "bin/rustv"
         assert subprocess.check_output([primary, "--version"], text=True).strip() == f"rustv {version}"
@@ -133,10 +152,11 @@ def exercise(dist, target):
                                        text=True, timeout=180) == "Em, Ari, Mai, Teo\n"
         assert subprocess.check_output([primary, "run", ROOT / "tests/portable_language.rv"], cwd=work,
                                        text=True, timeout=180) == "milk 00->04, tea 02->05\n"
-        report = work / "inventory report.html"
-        subprocess.run([primary, "web", "--playground", "--console", ROOT / "tests/portable_language.rv",
-                        "-o", report], cwd=work, check=True, timeout=180)
-        assert b'"console":true' in report.read_bytes()
+        if not language_only:
+            report = work / "inventory report.html"
+            subprocess.run([primary, "web", "--playground", "--console", ROOT / "tests/portable_language.rv",
+                            "-o", report], cwd=work, check=True, timeout=180)
+            assert b'"console":true' in report.read_bytes()
         assert subprocess.check_output([primary, "run", ROOT / "tests/spectrum.rv"], cwd=work,
                                        text=True, timeout=180) == "440 Hz, 3 windows\n"
         assert subprocess.check_output([primary, "run", ROOT / "tests/filters.rv"], cwd=work,
@@ -198,22 +218,23 @@ def exercise(dist, target):
         tests = subprocess.check_output([primary, "test"], cwd=package, text=True, timeout=180)
         assert "ok  test_double" in tests and "1 passed, 0 failed" in tests, tests
         subprocess.run([primary, "doctor"], cwd=work, check=True, timeout=180)
-        manual = subprocess.check_output([primary, "docs", "--print", "--play", "jelly"],
-                                         cwd=work, text=True).strip()
-        assert manual.endswith("/site/index.html#play/jelly"), manual
-        # Resolve exercises through the installed command, away from the repository.
-        subprocess.run([primary, "new", "--exercise", "fares", "local lesson"], cwd=work,
-                       check=True, timeout=60)
-        cases = subprocess.check_output([primary, "test", "--list"], cwd=work / "local lesson",
-                                        text=True, timeout=60)
-        assert cases.count("test_fare_") == 7, cases
-        # The lesson intentionally starts with three wrong answers. Report
-        # RustV locations from the installed kit, even in a directory with spaces.
-        attempt = subprocess.run([primary, "test"], cwd=work / "local lesson",
-                                 encoding="utf-8", capture_output=True, timeout=180)
-        assert attempt.returncode and "4 passed, 3 failed" in attempt.stdout, attempt
-        assert len(re.findall(r"exercise\.rv:\d+:\d+: expected \d+, received \d+", attempt.stderr)) == 3, attempt
-        assert "panicked at" not in attempt.stderr, attempt
+        if not language_only:
+            manual = subprocess.check_output([primary, "docs", "--print", "--play", "jelly"],
+                                             cwd=work, text=True).strip()
+            assert manual.endswith("/site/index.html#play/jelly"), manual
+            # Resolve exercises through the installed command, away from the repository.
+            subprocess.run([primary, "new", "--exercise", "fares", "local lesson"], cwd=work,
+                           check=True, timeout=60)
+            cases = subprocess.check_output([primary, "test", "--list"], cwd=work / "local lesson",
+                                            text=True, timeout=60)
+            assert cases.count("test_fare_") == 7, cases
+            # The lesson intentionally starts with three wrong answers. Report
+            # RustV locations from the installed kit, even in a directory with spaces.
+            attempt = subprocess.run([primary, "test"], cwd=work / "local lesson",
+                                     encoding="utf-8", capture_output=True, timeout=180)
+            assert attempt.returncode and "4 passed, 3 failed" in attempt.stdout, attempt
+            assert len(re.findall(r"exercise\.rv:\d+:\d+: expected \d+, received \d+", attempt.stderr)) == 3, attempt
+            assert "panicked at" not in attempt.stderr, attempt
         subprocess.run([primary, "update", "--check", "--from", dist], cwd=work, check=True)
         subprocess.run([primary, "update", "--from", dist, "--prefix", prefix, "--no-path"],
                        cwd=work, check=True, timeout=180)
@@ -224,18 +245,19 @@ def exercise(dist, target):
         app.write_text('fn main() { print(int_text(increment(7))); }\n')
         assert subprocess.check_output([driver, "run", app, rust], cwd=work, text=True,
                                        timeout=180) == "8\n"
-        subprocess.run([driver, "new", "--lantern", "--template", "garden", "song"],
-                       cwd=work, check=True, timeout=30)
-        subprocess.run([driver, "web", "--playground", "song", "-o", "song.html"],
-                       cwd=work, check=True, timeout=180)
-        assert (work / "song.html").stat().st_size > 100_000
-        subprocess.run([primary, "play", "--once", "--no-open", "song"], cwd=work,
-                       check=True, timeout=180)
-        subprocess.run([primary, "package"], cwd=work / "song", check=True, timeout=180)
-        for folder in ("build", "dist"):
-            generated = work / "song/.rustv" / folder / "song.html"
-            assert generated.read_bytes() == (work / "song.html").read_bytes()
-        verify_preview(primary)
+        if not language_only:
+            subprocess.run([driver, "new", "--lantern", "--template", "garden", "song"],
+                           cwd=work, check=True, timeout=30)
+            subprocess.run([driver, "web", "--playground", "song", "-o", "song.html"],
+                           cwd=work, check=True, timeout=180)
+            assert (work / "song.html").stat().st_size > 100_000
+            subprocess.run([primary, "play", "--once", "--no-open", "song"], cwd=work,
+                           check=True, timeout=180)
+            subprocess.run([primary, "package"], cwd=work / "song", check=True, timeout=180)
+            for folder in ("build", "dist"):
+                generated = work / "song/.rustv" / folder / "song.html"
+                assert generated.read_bytes() == (work / "song.html").read_bytes()
+            verify_preview(primary)
         library = work / ("glide.lib" if windows else "glide.a")
         subprocess.run([driver, "build-lib", ROOT / "examples/embedded/glide.rv", "-o", library],
                        cwd=work, check=True, timeout=180)

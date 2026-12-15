@@ -150,15 +150,21 @@ Source archives and SOURCE-MANIFEST.json accompany the RustV v{version} release.
 
 def package(kit, manual, target, output):
     version = inspect_kit(kit, target)
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output) as scratch:
+        stage = Path(scratch)
+        extras(stage, manual, version, "-windows-" in target)
+        archive_kit(kit, stage, target, output)
+
+
+def archive_kit(kit, stage, target, output):
+    """Combine a checked host kit and its companion files, including checksum pins."""
     windows = "-windows-" in target
     extension = ".zip" if windows else ".tar.gz"
     filename = f"rustv-{HOSTS[target]}-portable-sdk{extension}"
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         work = Path(tmp)
-        stage = work / "extra"
-        stage.mkdir()
-        extras(stage, manual, version, windows)
         items = {}
         for folder in (kit, stage):
             for path in sorted(folder.rglob("*")):

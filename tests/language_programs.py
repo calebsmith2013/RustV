@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Native and compiled WebAssembly output must agree, including evaluation order."""
+import argparse
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = {
+    "portable_language": "milk 00->04, tea 02->05\n",
+    "default_arguments": "read 3\nread 1\nread 2\nread 6\n123 456 5\n",
+    "methods": "receiver\n3\n1\n2\nok! 123\n",
+    "traits": "tea 7\ntea 7\ntea/-\n",
+    "function_values": "42 start increment 7\n",
+    "pattern_coverage": "3 4\n4 10 11\n",
+    "json_stream": "$.items[1].quantity: expected int, found text at line 1 column 68\n茶🍵 123 4\n",
+    "format_fields": "read 0\nread 1\n+12.5% ···12.5%\n",
+    "matrix": "det -4 fit 0.90 0.90\n",
+    "stats_numeric": "line 9 -2 sample 2\n",
+    "unicode": "é 5 9\n",
+    "csv_typed": 'CSV record 3 field "count": expected an integer\ntyped CSV ok\n',
+    "borrowed_reads": "11\n",
+    "ordered_collections": "stack and multimap ok\n",
+    "graph": "graph ok\n",
+    "iter": "start\npull 1\npull 2\npull 3\nstop\nlazy iterators ok\n",
+}
+
+
+def compare(backend, run):
+    for name, expected in FIXTURES.items():
+        actual = run(ROOT / "tests" / f"{name}.rv")
+        assert actual == expected.encode("utf-8"), (backend, name, actual, expected)
+    print(f"{backend} matched all {len(FIXTURES)} language and library fixtures", flush=True)
+
+
+def compiled_web(driver, work, env=None):
+    report = work / "inventory report.wasm"
+    run = '''const {compiledProgram} = require(process.argv[1]);
+const result = compiledProgram(require("fs").readFileSync(0))({args: []});
+require("assert").strictEqual(result.status, 0, result.error);
+require("assert").strictEqual(result.frame, undefined);
+process.stdout.write(result.stdout);'''
+
+    def compile_console(source):
+        subprocess.run([driver, "web", "--console", source, "-o", report],
+                       cwd=work, env=env, check=True, timeout=200)
+        return subprocess.check_output(["node", "-e", run, ROOT / "web/worker.js"],
+                                       input=report.read_bytes(), timeout=60)
+
+    compare("compiled WebAssembly", compile_console)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--web", action="store_true", help="run the compiled WebAssembly target")
+    parser.add_argument("drivers", type=Path, nargs="*", default=[ROOT / "build/rustv1"])
+    args = parser.parse_args()
+    for path in args.drivers:
+        driver = path.resolve()
+        with tempfile.TemporaryDirectory(prefix="RustV language ") as work:
+            if args.web:
+                compiled_web(driver, Path(work))
+            else:
+                compare(driver.name, lambda src: subprocess.check_output(
+                    [driver, "run", src], cwd=work, timeout=180))

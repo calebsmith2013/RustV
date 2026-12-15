@@ -7,12 +7,17 @@ on:
         description: 'Target triples separated by spaces, or all'
         default: all
         required: true
+      language_only:
+        description: 'Check the language and offline upgrades without building the playground or uploading SDKs'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   manual:
+    if: ${{ !inputs.language_only }}
     name: Build the shared offline manual
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -64,6 +69,7 @@ jobs:
 
   sdk:
     needs: manual
+    if: ${{ !cancelled() && (needs.manual.result == 'success' || (inputs.language_only && needs.manual.result == 'skipped')) }}
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 105
@@ -138,19 +144,22 @@ jobs:
       - name: Build optional native and compiled web targets
         if: env.SELECTED == 'true'
         run: python tools/build_lantern_component.py build/kit ${{ matrix.target }} --engine build/engine --output build/dist
+      - name: Test the compiler, libraries and offline upgrade from 0.0.4
+        if: env.SELECTED == 'true' && inputs.language_only
+        run: python tests/language_sdk.py build/kit ${{ matrix.target }} --components build/dist --fetch-stable
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && !inputs.language_only
         with:
           name: offline-manual
           path: build
       - name: Package the SDK with the manual and license notices
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && !inputs.language_only
         run: python tools/package_portable_release.py build/kit ${{ matrix.target }} --output build/dist
       - name: Test the versioned installer and installed SDK
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && !inputs.language_only
         run: python tests/installers.py build/dist ${{ matrix.target }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && !inputs.language_only
         with:
           name: ${{ matrix.target }}
           path: build/dist/

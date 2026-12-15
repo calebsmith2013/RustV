@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 from lantern_pixels import rgba
+from language_programs import compiled_web
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -80,34 +81,7 @@ require("assert").strictEqual(result.stdout, "ready\\n");
 process.stdout.write(Buffer.from(result.frame.data));'''
     assert subprocess.check_output(["node", "-e", script, ROOT / "web/worker.js"],
                                    input=data, timeout=60) == pixels
-    report = work / "inventory report.wasm"
-    call("web", "--console", ROOT / "tests/portable_language.rv", "-o", report, env=env)
-    run = '''const {compiledProgram} = require(process.argv[1]);
-const result = compiledProgram(require("fs").readFileSync(0))({args: []});
-require("assert").strictEqual(result.status, 0, result.error);
-require("assert").strictEqual(result.frame, undefined);
-process.stdout.write(result.stdout);'''
-    assert subprocess.check_output(["node", "-e", run, ROOT / "web/worker.js"],
-                                   input=report.read_bytes(), timeout=60) == b"milk 00->04, tea 02->05\n"
-    call("web", "--console", ROOT / "tests/json_stream.rv", "-o", report, env=env)
-    expected = "$.items[1].quantity: expected int, found text at line 1 column 68\n茶🍵 123 4\n"
-    assert subprocess.check_output(["node", "-e", run, ROOT / "web/worker.js"],
-                                   input=report.read_bytes(), timeout=60) == expected.encode("utf-8")
-    for fixture, expected in (
-        ("format_fields", "read 0\nread 1\n+12.5% ···12.5%\n".encode("utf-8")),
-        ("matrix", b"det -4 fit 0.90 0.90\n"),
-        ("stats_numeric", b"line 9 -2 sample 2\n"),
-        ("unicode", "é 5 9\n".encode("utf-8")),
-        ("csv_typed", b'CSV record 3 field "count": expected an integer\ntyped CSV ok\n'),
-        ("borrowed_reads", b"11\n"),
-        ("ordered_collections", b"stack and multimap ok\n"),
-        ("graph", b"graph ok\n"),
-        ("iter", b"start\npull 1\npull 2\npull 3\nstop\nlazy iterators ok\n"),
-    ):
-        call("web", "--console", ROOT / f"tests/{fixture}.rv", "-o", report, env=env)
-        actual = subprocess.check_output(["node", "-e", run, ROOT / "web/worker.js"],
-                                         input=report.read_bytes(), timeout=60)
-        assert actual == expected, (fixture, actual)
+    compiled_web(primary, work, env)
     call("new", "--lantern", "--template", "pearlight", "--with-demo", "lantern game")
     project = work / "lantern game"
     call("preview", "--replay", project / "demo.json", project, "-o", "replay.png")

@@ -7,7 +7,7 @@ RustV 0.0.5-dev is in development on public main. RustV 0.0.4 is the stable rele
 - Share semantic checks across the compiler and language server. Defer playground work until the language stabilizes. Cover unused functions, branches that never run, nested patterns, type inference and multiple diagnostics. Add methods, local and returned functions, parameter defaults and user-defined constraints.
 - The [compiler bootstrap](architecture.md) now runs twelve RustV components synchronously. Keep the seed independent and compare all three stages with `make bootstrap-report`.
 - The reference passed 2,000 calls with iteration, collections, typed data, Unicode, linear algebra, statistics, task cancellation, filesystem operations, HTTP and testing support.
-- Native tools support linting, verified fixes, line coverage, LCOV export named benchmark comparisons, checked project-wide rename and automatic project documentation. Recheck the 25% frontend target before release using [matching inputs and profiles](verification.md). Check incremental dependencies, output sizes and independent builds in separate directories.
+- Native tools support linting, verified fixes, line coverage, LCOV export, named benchmark comparisons, checked project-wide rename and automatic project documentation. Recheck the 25% frontend target before release using [matching inputs and profiles](verification.md). Check incremental dependencies, output sizes and independent builds in separate directories.
 - Verify 0.0.4 compatibility, offline installs, updates, native programs and compiled WebAssembly and all six portable SDKs. Use existing Lantern software for integration. New games and tutorials remain on hold.
 
 ## 0.0.4 verification

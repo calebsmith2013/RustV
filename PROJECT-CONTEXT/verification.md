@@ -38,6 +38,37 @@ For portable releases, build the manual once after changing `VERSION`. Use that 
 
 The packager checks `compiled/playground.json` against the kit so a stale development manual cannot break offline exports. Run `python3 tests/sdk_package_list.py` for the packaging checks. `tests/installers.py` exercises the scripts against a local distribution. Test installed commands from a fresh directory and include paths containing spaces. Check live download links separately after publication.
 
+## Language and offline upgrade checks
+
+Run the `Verify native RustV SDKs` workflow on `main` with `targets=all`
+and `language_only=true` for development. This skips the shared manual,
+the interpreted player and artifact uploads. The default release path
+still requires the complete version-matched manual. Both paths use
+the same native kit builder, archive writer, checksum handling and
+installed compiler checks.
+
+For one host, build a fresh native kit with `--embed-tools --embed-cargo
+--release-packages --data-libs`. After building its optional Lantern
+component, run the following command with the appropriate target.
+
+```sh
+python3 tests/language_sdk.py build/kit x86_64-unknown-linux-gnu \
+  --components build/dist --from-stable /path/to/0.0.4
+```
+
+Use `--fetch-stable` to fetch just that host's 0.0.4 archive or omit
+`--components` for a core kit. `tests/portable-0.0.4.sha256` pins the
+six published SDK digests. Each run generates a disposable project
+reference with `rustv doc`, installs the pinned SDK in a temporary prefix,
+uses its updater with `--from`, and compares the existing inventory
+program before and after. Keep the version and all six digests together
+when moving the baseline. Leave the public installer pins on stable.
+
+`tests/language_programs.py DRIVER` exercises the native fixtures.
+Use `--web DRIVER` with an installed Lantern component to compare the
+same exact outputs using the compiled WebAssembly target. The component
+test also compares 2,048 pixels and checks an existing recording.
+
 ## Bootstrap freshness
 
 `compile_staged` in `Makefile` writes executables and generated compiler stages to unique staging directories and stamps them with the time the build started. This lets a later `make` see inputs changed while a job was running. Run `python3 tests/staged_build.py` to simulate a late edit, an unchanged repeat and a failed link. Run `make bootstrap-report` after changing compiler inputs.

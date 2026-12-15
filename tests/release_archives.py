@@ -12,6 +12,7 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
 import sdk_archive
 from build_lantern_component import package
+from package_portable_release import archive_kit, sha256
 
 fixture = {"bin/rustv": b"#!/bin/sh\n", "bin/rustv.exe": b"MZ" + bytes(range(256)) * 500,
            "files/" + "long " * 29 + "name": b"hello\n", "notes/\u2600.txt": b"",
@@ -59,6 +60,31 @@ with tempfile.TemporaryDirectory(prefix="RustV archive inputs ") as temp:
         digest, name = line.split("  ", 1)
         expected = fixture[name] if name in fixture else (one / name).read_bytes()
         assert digest == hashlib.sha256(expected).hexdigest()
+    # Merge the same kit and API reference through each host archive format.
+    # Reject duplicate files before replacing a previously verified artifact.
+    reference = one / "reference"
+    (reference / "site").mkdir(parents=True)
+    (reference / "site/index.html").write_bytes(b"RustV API")
+    for target, platform, extension in (("x86_64-pc-windows-msvc", "windows-x86_64", ".zip"),
+                                        ("aarch64-unknown-linux-gnu", "linux-arm64", ".tar.gz")):
+        dist = one / platform
+        archive_kit(one / "payload", reference, target, dist)
+        kit = dist / f"rustv-{platform}-portable-sdk{extension}"
+        expected = sha256(kit)
+        assert (dist / "SHA256SUMS").read_text().splitlines() == [f"{expected}  {kit.name}"]
+        if extension == ".zip":
+            with zipfile.ZipFile(kit) as installed:
+                assert installed.read("site/index.html") == b"RustV API"
+        else:
+            with tarfile.open(kit) as installed:
+                assert installed.extractfile("site/index.html").read() == b"RustV API"
+        try:
+            archive_kit(one / "payload", one / "payload", target, dist)
+        except ValueError as error:
+            assert "duplicate archive entry" in str(error)
+        else:
+            raise AssertionError("overlapping kit and reference files")
+        assert sha256(kit) == expected
     for bad in ["../escape", "/absolute", "notes\\name", "a//b", "a:stream", "bin/RustV", "."]:
         try:
             list(sdk_archive.inventory({**files, bad: files["bin/rustv"]}, False))

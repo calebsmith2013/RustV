@@ -51,7 +51,7 @@ def qualify(kit, target):
         assert subprocess.check_output([driver, "--lantern"], text=True).strip() == "Lantern core"
     for suite, arguments in [("portable_sdk", [kit]), ("portable_data", [kit]),
                              ("reproducible", [drivers[1]]), ("incremental", [drivers[1]]),
-                             ("project_docs", drivers),
+                             ("project_docs", drivers), ("language_programs", [drivers[1]]),
                              ("lantern_tests", [drivers[1]]),
                              ("zip_writer", [kit]), ("sqlite_snapshot", drivers),
                              ("sqlite_store", drivers), ("local_http", drivers)]:
