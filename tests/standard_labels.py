@@ -2,6 +2,7 @@
 """Verify labeled calls against every standard module signature and all three stages."""
 from collections import defaultdict
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -12,9 +13,18 @@ sys.path.insert(0, str(ROOT / "tools"))
 from docs_api import arguments_after, collect, import_line, split_args
 
 
+PARAMETER = re.compile(r"\b[A-Z]\b")
+
+
+def witness(ty):
+    # A diverging expression alone cannot constrain a generic call. Give
+    # each generic slot a concrete witness. The probe bodies never run.
+    if PARAMETER.search(ty):
+        return f"sample::<{PARAMETER.sub('int', ty)}>()"
+    return "loop {}"
+
+
 def probes():
-    # A diverging expression can stand in for an argument of any type.
-    # This is a frontend check. The probe bodies are never executed.
     modules = defaultdict(list)
     for entry in collect():
         name = entry["name"]
@@ -24,23 +34,33 @@ def probes():
         fields = list(zip(entry["args"], entry["types"], strict=True))
         args = []
         for label, ty in reversed(fields):
-            value = "loop {}"
+            value = witness(ty)
             if name == "http.serve" and label == "handler":
                 value = "reply"
             elif name == "engine.move" and label in ("ground", "blocked"):
                 value = label
             elif ty.startswith(("fn(", "mut fn(")) and not call[0].isupper():
-                count = len(list(split_args(arguments_after(ty)[0])))
-                names = ", ".join(f"p{i}" for i in range(count))
-                value = f"|{names}| loop {{}}"
+                params, result = arguments_after(ty)
+                inputs = list(split_args(params))
+                names = ", ".join(f"p{i}" for i in range(len(inputs)))
+                checks = "".join(f"let t{i}: {PARAMETER.sub('int', param)} = p{i}; "
+                                 for i, param in enumerate(inputs) if PARAMETER.search(param))
+                value = f"|{names}| {{ {checks}{witness(result)} }}"
             args.append(f"{label}: {value}")
-        modules[module].append(f"    {name}({', '.join(args)});")
+        result = entry["returns"]
+        prefix = ""
+        if PARAMETER.search(result):
+            prefix = f"let value_{len(modules[module])}: {PARAMETER.sub('int', result)} = "
+        modules[module].append(f"    {prefix}{name}({', '.join(args)});")
     return modules
 
 
 def check_modules(driver, work, modules):
     for module, calls in modules.items():
-        body = [import_line(module, ""), "fn probe() {", *calls, "}"]
+        imports = [import_line(module, "")]
+        if module == "lantern":
+            imports.append("use std grid;")  # Typed grid arguments to the tile operations.
+        body = [*imports, "fn sample<T>() -> T { loop {} }", "fn probe() {", *calls, "}"]
         path = work / f"{module}.rv"
         command = [driver, "check", "--fast", "--lib", path]
         if module == "http":

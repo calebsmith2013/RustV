@@ -1802,7 +1802,17 @@ args	stats.mad	values
 args	stats.mean	values
 args	stats.median	values
 args	stats.merge	tables
+args	stats.moving_bounds	values	width
+args	stats.moving_iqr	values	width
+args	stats.moving_max	values	width
 args	stats.moving_mean	values	width
+args	stats.moving_median	values	width
+args	stats.moving_min	values	width
+args	stats.moving_quantile	values	width	probability
+args	stats.moving_quantiles	values	width	probabilities
+args	stats.moving_stddev	values	width
+args	stats.moving_summary	values	width
+args	stats.moving_variance	values	width
 args	stats.predict	line	x
 args	stats.quantile	values	probability
 args	stats.quantiles	values	probabilities

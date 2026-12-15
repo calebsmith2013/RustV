@@ -429,6 +429,7 @@ pub(super) struct Parser {
     pub(super) assets: super::assets::Assets,
     pub(super) playground: Option<super::PlaygroundCalls>,
     pub(super) asset_source: Option<std::path::PathBuf>,
+    pub(super) compiled_web: bool,
     pub(super) synchronous: bool,
     pub(super) freestanding: bool,
     pub(super) spawned: bool,
@@ -666,6 +667,9 @@ impl Parser {
     fn module_item(&mut self, module: &str) -> Result<String> {
         self.expect(".")?;
         let item = self.name()?;
+        if (self.synchronous || self.compiled_web) && module == "stats" && operations::native_statistics(&item) {
+            return Err(format!("stats.{item} requires the native table runtime"));
+        }
         if self.freestanding && module == "math" && item == "fixed64" {
             return Err("math.fixed64 requires text allocation. Format the number in the host application.".into());
         }
@@ -720,10 +724,25 @@ impl Parser {
         self.read_type(false)
     }
 
+    fn reference_types(&mut self, range: std::ops::Range<usize>) -> Result<()> {
+        if (self.synchronous || self.compiled_web) && self.standard.contains("stats") {
+            for (i, path) in self.words.all[range.clone()].windows(3).enumerate() {
+                if path[1] == "." && operations::native_statistics(&path[2])
+                    && self.aliases.get(&path[0]).unwrap_or(&path[0]) == "stats"
+                {
+                    self.words.pos = range.start + i + 2;
+                    return Err(format!("stats.{} requires the native table runtime", path[2]));
+                }
+            }
+        }
+        self.declarations.reference_types(&self.words.all, range);
+        Ok(())
+    }
+
     fn read_type(&mut self, infer: bool) -> Result<String> {
         let start = self.words.pos;
         let code = self.parse_type(infer)?;
-        self.declarations.reference_types(&self.words.all, start..self.words.pos);
+        self.reference_types(start..self.words.pos)?;
         Ok(code)
     }
 
@@ -1743,7 +1762,7 @@ impl Parser {
             self.words.all.clone(), self.words.pos, self.type_imports(),
         );
         if result.is_ok() {
-            self.declarations.reference_types(&self.words.all, self.words.pos..next);
+            self.reference_types(self.words.pos..next)?;
         }
         self.type_result(next, result)
     }
@@ -3107,7 +3126,7 @@ impl Parser {
             values.exported,
         );
         for param in params {
-            self.declarations.reference_types(&self.words.all, self.words.pos..param.p_next as usize - 1);
+            self.reference_types(self.words.pos..param.p_next as usize - 1)?;
             self.words.pos = param.p_next as usize;
             let binding = if param.p_callback {
                 Binding::Callback { arity: param.p_arity as usize, writable: param.p_writable }
@@ -3119,7 +3138,7 @@ impl Parser {
             self.parameter(values, param.p_name, param.p_code, binding)?;
         }
         if result.is_ok() {
-            self.declarations.reference_types(&self.words.all, self.words.pos..next);
+            self.reference_types(self.words.pos..next)?;
         }
         self.type_result(next, result)
     }

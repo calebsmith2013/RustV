@@ -1,6 +1,6 @@
 # Summarize measurements and count values
 
-Use a series for running statistics on finite `f64` values. For many columns of [CSV byte records](csv.md), select the columns and what to track before accumulating batches. See [data processing](../data.md) for a larger example.
+Use a series for running statistics on finite `f64` values. Numerical operations work on native, compiled WebAssembly and [synchronous hosts](../embedded.md#scope). Byte tables require the native runtime. For many columns of [CSV byte records](csv.md), select the columns and what to track before accumulating batches. See [data processing](../data.md) for a larger example.
 
 ## Compare mean and median
 
@@ -332,3 +332,105 @@ Average every consecutive window of the given width. A width of zero is an error
 ### `stats.smooth`
 
 Seed the level with the first reading. Each later level gives weight `alpha` to the new observation and `1 - alpha` to the previous level. Use a finite weight between zero and one, inclusive.
+
+## Measure variation in a moving window
+
+All moving operations use consecutive, complete windows. The first result covers the first `width` readings. Each later window advances by one reading. A positive width larger than the input gives an empty list. A zero width or a non-finite observation is an error, even when no window fits.
+
+```rustv
+use std stats;
+
+fn main() -> result<unit> {
+    let data = [4f64, 1f64, 3f64, 8f64, 7f64, 2f64];
+    let windows = stats.moving_summary(data, width: 3)?;
+    let second = windows[1];
+    print(f"mean {second.mean:.0} low {second.minimum:.0} high {second.maximum:.0}");
+    let bounds = stats.moving_bounds(data, 3)?;
+    let lows = stats.moving_min(data, 2)?;
+    let highs = stats.moving_max(data, 2)?;
+    let span = bounds[1].1 - bounds[1].0;
+    print(f"range {span:.0} first pair {lows[0]:.0} to {highs[0]:.0}");
+    let pair = [1f64, 3f64];
+    let variance = stats.moving_variance(pair, 2)?;
+    let spread = stats.moving_stddev(pair, 2)?;
+    print(f"variance {variance[0]:.0} spread {spread[0]:.0}");
+    ok(())
+}
+```
+
+```text
+mean 4 low 1 high 8
+range 7 first pair 1 to 4
+variance 1 spread 1
+```
+
+### `stats.moving_summary`
+
+Return one [summary](../api-types.md#statssummary) per window. Each snapshot has a count, minimum, maximum, mean, population variance and standard deviation. The calculation takes linear time and keeps at most one block of partial summaries. A window whose variance overflows `f64` gives an error.
+
+### `stats.moving_variance`
+
+Return the population variance of each window. The denominator is `width`. A single reading has variance zero.
+
+### `stats.moving_stddev`
+
+Return the square roots of the moving population variances. The same overflow checks apply.
+
+### `stats.moving_bounds`
+
+Return a `(minimum, maximum)` pair for each window. This takes linear time and works even when variance would overflow.
+
+### `stats.moving_min`
+
+Return the smallest value in each complete window.
+
+### `stats.moving_max`
+
+Return the largest value in each complete window.
+
+## Track moving percentiles
+
+Request several probabilities together to sort the input once. In the second window below, the ordered values are 1, 3 and 8. The upper quartile lies halfway between 3 and 8.
+
+```rustv
+use std stats;
+
+fn main() -> result<unit> {
+    let data = [4f64, 1f64, 3f64, 8f64, 7f64, 2f64];
+    let quartiles = stats.moving_quantiles(data, 3, [0.25f64, 0.5f64, 0.75f64])?;
+    let second = quartiles[1];
+    let spread = second[2] - second[0];
+    print(f"median {second[1]:.0} upper {second[2]:.1} middle half {spread:.1}");
+
+    // For a single measure, ask for just that column.
+    let median = stats.moving_median(data, 3)?;
+    let upper = stats.moving_quantile(data, 3, 0.75f64)?;
+    let middle_half = stats.moving_iqr(data, 3)?;
+    if median[1] != second[1] || upper[1] != second[2] || middle_half[1] != spread {
+        return err("inconsistent quartiles");
+    }
+    ok(())
+}
+```
+
+```text
+median 3 upper 5.5 middle half 3.5
+```
+
+### `stats.moving_quantiles`
+
+Each output row contains all requested quantiles for that window, in the supplied order including repeats. An empty request gives one empty row per complete window. The input and probabilities must be finite. Probabilities range from zero to one inclusive. As in [`stats.quantiles`](#describe-a-distribution), the calculation interpolates between neighboring ranks at `(width - 1) * p`.
+
+For `n` observations the initial sort takes `O(n log n)` time. Moving the window and looking up each requested rank take `O(log n)` time each. The index stores `O(n)` entries.
+
+### `stats.moving_quantile`
+
+Return one value per window for the given probability. Use `0` for the minimum and `1` for the maximum. For just the extremes, [`stats.moving_bounds`](#measure-variation-in-a-moving-window) takes linear time.
+
+### `stats.moving_median`
+
+Return the middle value of each window, interpolating halfway between the middle two for an even width.
+
+### `stats.moving_iqr`
+
+Return the difference between the 75th and 25th percentiles of each window. A difference too large for `f64` gives an error.

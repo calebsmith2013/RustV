@@ -365,4 +365,14 @@ works in a [portable Rust host](toolchain.md) with `--rust-host`.
 
 ## Scope
 
-Synchronous code supports ordinary value operations, records, enums, lists, sets, maps, sorting, `print`, `stderr`, `use std math;`, [`use std option;`](api/option.md), [`use std result;`](api/result.md), [`use std seq;`](standard.md#working-with-sequences), `use std text;`, [`use std bytes;`](api/bytes.md), [`use std tween;`](api/tween.md), [`use std geo;`](api/geo.md), [`use std pcm;`](api/pcm.md), [seeded random draws and noise](api/random.md#replay-any-turn) and the portable Lantern vector library. Calls return directly. Timers, `spawn`, `await_rust`, the async window loop and imports of other standard modules or Cargo crates require the regular native runtime. A host can pass data into a synchronous callback and handle I/O after it returns. See the [language guide](language.md) for the default task model and the [toolchain guide](toolchain.md) for importing supported Rust source.
+Synchronous code supports value operations, records, enums, lists, sets, maps, sorting, `print` and `stderr`. Calls return directly. A host can pass data into a callback and handle I/O after it returns.
+
+| Task | Available imports |
+| --- | --- |
+| Work with text and bytes | [bytes](api/bytes.md), [editing](api/editing.md), [text](api/text.md) |
+| Organize values and iterate | [collections](api/collections.md), [graph](api/graph.md), [grid](api/grid.md), [history](api/history.md), [iter](api/iter.md), [ranges](api/ranges.md), [seq](api/seq.md) |
+| Handle optional values and errors | [error](api/error.md), [option](api/option.md), [result](api/result.md) |
+| Compute and analyze | [geo](api/geo.md), [math](api/math.md), [matrix](api/matrix.md), [seeded random draws and noise](api/random.md#replay-any-turn), [numerical statistics](api/stats.md#measure-variation-in-a-moving-window) |
+| Generate sound and motion | [music](api/music.md), [pcm](api/pcm.md), [resample](api/resample.md), [tween](api/tween.md) and the portable Lantern vector library |
+
+The regular native runtime provides timers, `spawn`, `await_rust`, the asynchronous window loop, statistics on CSV byte tables and other standard modules. See the [language guide](language.md) for the default task model and the [toolchain guide](toolchain.md) for importing supported Rust source.

@@ -34,9 +34,11 @@ Native API topics can follow the RustV block with a `text` fence. Confirm that o
 
 ## Sample statistics
 
-`core/stats.rv` implements finite sample operations in RustV. `stdlib/modules/statistics.rs` exposes them beside the existing running population summaries in `stats.rs`. Both run on native and compiled WebAssembly. Byte-table operations need the native worker pool. Keep the `n - 1` sample denominator separate from the existing population API.
+`core/stats.rv` implements finite sample operations in RustV. `stdlib/modules/statistics.rs` exposes them beside the existing running population summaries in `stats_series.rs`. Both run on native, synchronous and compiled WebAssembly targets. Byte-table operations in `stats_table.rs` use the native worker pool and streaming-stats crate. Keep the dependency out of the numerical code. The compiler checks table calls and types at the source in synchronous and compiled web builds, including aliases. Keep the `n - 1` sample denominator separate from the existing population API.
 
-Run `python3 tests/stats_numeric.py` for the three-stage edge cases, 1,920 comparisons with Python and the reference programs. `tests/lantern_component.py` checks the same edge cases in compiled WebAssembly.
+Rolling summaries combine adjacent block suffixes and prefixes, avoiding cancellation when a large outlier departs. A private partial can temporarily scale an overflowing variance by 2⁻⁶⁴ until the complete window is checked. The public series always checks the final variance. Bounds use monotone queues. Quantiles sort indices once and maintain a Fenwick tree of active ranks.
+
+Run `python3 tests/stats_windows.py` for 5,352 windows compared with Python, extreme magnitudes, input validation, synchronous hosts and executable examples. Run `python3 tests/stats_numeric.py` for the three-stage edge cases, 1,920 comparisons with Python and the reference programs. `tests/lantern_component.py` checks the same edge cases in compiled WebAssembly.
 
 ## Linear algebra
 

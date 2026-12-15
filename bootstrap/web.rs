@@ -155,6 +155,7 @@ fn compile(
     let mut libraries = Libraries {
         origins: super::diagnostics::Sources::enabled(),
         complete_types: true,
+        compiled_web: true,
         ..Default::default()
     };
     let mut code = String::from(ENTRY);

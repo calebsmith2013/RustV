@@ -116,7 +116,8 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         // application hasn't imported those dependencies itself.
         let needed = match name {
             "random" => libraries.lantern,
-            "seq" => libraries.lantern || libraries.standard.contains("grid") || libraries.standard.contains("matrix"),
+            "seq" => libraries.lantern || libraries.standard.contains("grid") || libraries.standard.contains("matrix")
+                || libraries.standard.contains("stats"),
             _ => false,
         };
         if !libraries.standard.contains(name) && !needed { continue; }
@@ -161,9 +162,11 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         ("ranges", include_str!("../core/ranges.rv"), include_str!("../stdlib/modules/ranges_types.rs")),
         ("resample", include_str!("../core/resample.rv"), include_str!("../stdlib/modules/resample_types.rs")),
         ("result", include_str!("../core/result.rv"), include_str!("../stdlib/modules/result_values.rs")),
+        ("stats", include_str!("../core/stats.rv"), include_str!("../stdlib/modules/stats_series.rs")),
         ("tween", include_str!("../core/tween.rv"), ""),
     ] {
-        let needed = libraries.lantern && name == "grid";
+        let needed = libraries.lantern && name == "grid"
+            || name == "matrix" && libraries.standard.contains("stats");
         if !libraries.standard.contains(name) && !needed {
             continue;
         }
@@ -179,10 +182,13 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
             "pub mod {name} {{ use super::super::{{__rustv_prelude::*, rustv_modules}};\n"
         ));
         // Keep the inner docs of the host helpers inside their own module.
-        if matches!(name, "option" | "result") {
+        if matches!(name, "option" | "result" | "stats") {
             code.push_str("mod values {\n");
             code.push_str(&synchronous_values(types).replace("use super::super::RvList;", "use super::RvList;"));
             code.push_str("\n}\npub use self::values::*;\n");
+            if name == "stats" {
+                code.push_str("pub type Line = rv_Line; pub type rv_Summary = Summary;\n");
+            }
         } else if name == "iter" {
             code.push_str(&synchronous_values(types));
         } else {

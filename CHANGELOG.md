@@ -4,6 +4,8 @@
 
 ### Added
 
+- Ten [rolling statistics](docs/api/stats.md#measure-variation-in-a-moving-window) operations in RustV compute bounds, population summaries, spread, medians and percentiles. Numerical statistics run in synchronous hosts, native programs and compiled WebAssembly. CSV byte tables use the native runtime.
+
 - A [RustV, Rust and C comparison](docs/capabilities.md) lists target limits, groups the standard modules by task and reports measured native CPU times.
 
 - [`box<T>`](docs/api/core.md#store-one-recursive-child) supports recursive records and enums with a fixed number of children. `box(value)` shares immutable storage and `unbox(link)` returns the contained value. Typed JSON uses the inner representation.
@@ -67,6 +69,8 @@
 - The source compiler and Cargo project tool identify this development series as 0.0.6-dev. Pre-1.0 language and library interfaces can change between versions.
 
 ### Fixed
+
+- Running statistics preserve the variation between adjacent large readings and handle finite variances whose intermediate sums of squares overflow. Count overflow is checked at 64 bits on every target.
 
 - The checker now accepts generic calls with deeply shared aliases and catches mismatches past the first 1,024 comparisons. Long types can no longer suppress errors when they exceed the display limit. Impossible inferred types and excessive alias expansion get explicit diagnostics.
 

@@ -9,3 +9,4 @@ use rustv_std::prelude::*;
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/stats.rs"));
 pub type Line = rv_Line;
+pub type rv_Summary = Summary;

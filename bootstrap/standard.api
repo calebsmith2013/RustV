@@ -1820,7 +1820,17 @@ stats	mad	result<f64>	list<f64>
 stats	mean	result<f64>	list<f64>
 stats	median	result<f64>	list<f64>
 stats	merge	result<stats.Table>	list<stats.Table>
+stats	moving_bounds	result<list<(f64, f64)>>	list<f64>	int
+stats	moving_iqr	result<list<f64>>	list<f64>	int
+stats	moving_max	result<list<f64>>	list<f64>	int
 stats	moving_mean	result<list<f64>>	list<f64>	int
+stats	moving_median	result<list<f64>>	list<f64>	int
+stats	moving_min	result<list<f64>>	list<f64>	int
+stats	moving_quantile	result<list<f64>>	list<f64>	int	f64
+stats	moving_quantiles	result<list<list<f64>>>	list<f64>	int	list<f64>
+stats	moving_stddev	result<list<f64>>	list<f64>	int
+stats	moving_summary	result<list<stats.Summary>>	list<f64>	int
+stats	moving_variance	result<list<f64>>	list<f64>	int
 stats	predict	result<f64>	stats.Line	f64
 stats	quantile	result<f64>	list<f64>	f64
 stats	quantiles	result<list<f64>>	list<f64>	list<f64>

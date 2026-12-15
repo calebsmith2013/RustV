@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std stats;
+use std math;
+
+fn main() -> result<unit> {
+    for seed in 1..25 {
+        let n = 17 + seed % 8;
+        let origin = if seed % 3 == 0 { 1e15f64 } else { 0f64 };
+        let values = [for i in 0..n {
+            origin + math.real((seed * i + 7 * i * i + seed) % 31) - 15f64
+        }];
+        for width in 1..n + 1 {
+            let snapshots = stats.moving_summary(values, width)?;
+            let bounds = stats.moving_bounds(values, width)?;
+            let rows = stats.moving_quantiles(values, width,
+                [1f64, 0.5f64, 0.9f64, 0f64, 0.1f64, 0.75f64, 0.5f64])?;
+            for i, snapshot in snapshots {
+                if snapshot.count != width || bounds[i] != (snapshot.minimum, snapshot.maximum) {
+                    return err("bounds or count");
+                }
+                let mut report = list<text>();
+                for v in [snapshot.minimum, snapshot.maximum, snapshot.mean, snapshot.variance,
+                        snapshot.stddev, ..rows[i]] {
+                    push(report, f"{v:.15}");
+                }
+                print(text_join(report, " "));
+            }
+        }
+    }
+    ok(())
+}

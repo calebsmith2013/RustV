@@ -299,6 +299,7 @@ struct Libraries {
     coverage: Option<test_coverage::Coverage>,
     assets: assets::Assets,
     playground: Option<PlaygroundCalls>,
+    compiled_web: bool,
     synchronous: bool,
     inline: bool,
     abi: Option<abi::Interface>,
@@ -479,6 +480,7 @@ fn compile_file(
         assets: std::mem::take(&mut libraries.assets),
         playground: libraries.playground.take(),
         asset_source: libraries.abi.is_none().then(|| input.to_owned()),
+        compiled_web: libraries.compiled_web,
         synchronous: libraries.synchronous,
         freestanding: libraries.abi.is_some(),
         spawned: false,
@@ -544,9 +546,9 @@ fn compile_file(
                 let module = parser.name().map_err(|e| parse_error(&parser, e))?;
                 imported = module.clone();
                 if libraries.synchronous && (kind != "std" || !matches!(module.as_str(),
-                    "bytes" | "collections" | "editing" | "error" | "geo" | "graph" | "grid" | "history" | "iter" | "math" | "matrix" | "music" | "option" | "pcm" | "random" | "ranges" | "resample" | "result" | "seq" | "text" | "tween")) {
+                    "bytes" | "collections" | "editing" | "error" | "geo" | "graph" | "grid" | "history" | "iter" | "math" | "matrix" | "music" | "option" | "pcm" | "random" | "ranges" | "resample" | "result" | "seq" | "stats" | "text" | "tween")) {
                     return Err(parse_error(&parser,
-                        "synchronous modules support use std math, use std matrix, use std seq, use std text, use std bytes, use std collections, use std editing, use std error, use std graph, use std grid, use std history, use std iter, use std music, use std tween, use std geo, use std pcm, use std resample, use std random, use std ranges, use std option, use std result, use lantern, use lantern engine and use host".into()));
+                        "synchronous modules support use std math, use std matrix, use std stats, use std seq, use std text, use std bytes, use std collections, use std editing, use std error, use std graph, use std grid, use std history, use std iter, use std music, use std tween, use std geo, use std pcm, use std resample, use std random, use std ranges, use std option, use std result, use lantern, use lantern engine and use host".into()));
                 }
                 if module == "lantern" && kind == "std" {
                     return Err(parse_error(&parser,

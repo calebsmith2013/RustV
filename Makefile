@@ -18,6 +18,7 @@ COMPILER_SOURCES += core/graph.rv stdlib/modules/graph_types.rs
 COMPILER_SOURCES += core/ranges.rv stdlib/modules/ranges_types.rs
 COMPILER_SOURCES += core/iter.rv stdlib/modules/iter_types.rs
 COMPILER_SOURCES += core/matrix.rv stdlib/modules/matrix_types.rs
+COMPILER_SOURCES += core/stats.rv stdlib/modules/stats_series.rs
 COMPILER_SOURCES += core/grid.rv stdlib/modules/grid_types.rs
 COMPILER_SOURCES += core/collections.rv stdlib/modules/collections_types.rs
 COMPILER_SOURCES += core/history.rv stdlib/modules/history_types.rs
@@ -226,7 +227,7 @@ vsix:
 docs-toolchain:
 	python3 tools/build_web_frontend.py --fetch
 
-WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs decimal.rs docopt.rs hash.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs storage.rs toml.rs toml_document.rs uuid.rs) bootstrap/texture.rs
+WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs decimal.rs docopt.rs hash.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs stats_series.rs storage.rs toml.rs toml_document.rs uuid.rs) bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_runs.rs byte_segments.rs ip.rs) build/grid.rs
 WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs
 build/light_pass.rs: core/light_pass.rv build/rustv0 Makefile
@@ -568,6 +569,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/validation.py
 	python3 tests/matrix.py
 	python3 tests/stats_numeric.py
+	python3 tests/stats_windows.py
 	python3 tests/outcomes.py
 	python3 tests/structured_errors.py
 	python3 tests/json_stream.py

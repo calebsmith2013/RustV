@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Mergeable column summaries for binary records. Only opt-in median and
 //! frequency tracking retain measurements, or one entry per distinct field.
-use super::{median, Commute, MinMax, OnlineStats};
+use super::series::median;
+use ::stats::{Commute, MinMax, OnlineStats};
 use crate::csv_format::Rows;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::collections::HashMap;

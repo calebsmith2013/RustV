@@ -27,6 +27,7 @@ FIXTURES = {
     "format_fields": "read 0\nread 1\n+12.5% ···12.5%\n",
     "matrix": "det -4 fit 0.90 0.90\n",
     "stats_numeric": "line 9 -2 sample 2\n",
+    "stats_windows": "windows 4 median 3 range 7\n",
     "unicode": "é 5 9\n",
     "csv_typed": 'CSV record 3 field "count": expected an integer\ntyped CSV ok\n',
     "borrowed_reads": "11\n",
@@ -68,6 +69,15 @@ process.stdout.write(result.stdout);'''
                                        input=report.read_bytes(), timeout=60)
 
     compare("compiled WebAssembly", compile_console)
+    # A table needs the native worker pool. Report this at the RustV source
+    # even through an alias, before invoking the web code generator.
+    for name, body in [("table", "fn main() { m.table([0], false, false, false); }"),
+                       ("Table", "fn sample(m.Table t) {} fn main() {}")]:
+        source = work / "table.rv"
+        source.write_text("use std stats as m;\n" + body, encoding="utf-8")
+        result = subprocess.run([driver, "web", "--console", source, "-o", report],
+                                cwd=work, env=env, capture_output=True, text=True, timeout=60)
+        assert result.returncode != 0 and f"stats.{name} requires the native table runtime" in result.stderr, result
 
 
 if __name__ == "__main__":

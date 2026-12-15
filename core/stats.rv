@@ -313,3 +313,182 @@ fn smooth(list<f64> values, f64 alpha) -> result<list<f64>> {
     }
     ok(out)
 }
+
+fn moving_summary(list<f64> values, int width) -> result<list<Summary>> {
+    if width == 0 { return err("moving summary needs a positive width"); }
+    let mut out = list<Summary>();
+    let n = list_len(values);
+    if width > n {
+        for x in values { if !math.finite64(x) { return err("expected finite observations"); } }
+        return ok(out);
+    }
+
+    // Split at block boundaries. A window consists of one suffix and
+    // one prefix, so removing an outlier never subtracts two large moments.
+    let empty = series();
+    let mut suffix = [for _ in 0..width { empty }];
+    let mut start = 0;
+    while start + width <= n {
+        let mut back = empty;
+        for distance in 0..width {
+            let i = width - distance - 1;
+            back = add_partial(back, values[start + i])?;
+            suffix[i] = back;
+        }
+        let mut front = empty;
+        for offset in 0..width {
+            if start + width + offset > n { break; }
+            if offset > 0 {
+                front = add_partial(front, values[start + width + offset - 1])?;
+            }
+            let both = combine(suffix[offset], front)?;
+            let some(snapshot) = summary(both) else { return err("empty window"); };
+            push(out, snapshot);
+        }
+        start += width;
+    }
+    ok(out)
+}
+
+fn moving_variance(list<f64> values, int width) -> result<list<f64>> {
+    ok([for s in moving_summary(values, width)? { s.variance }])
+}
+
+fn moving_stddev(list<f64> values, int width) -> result<list<f64>> {
+    ok([for s in moving_summary(values, width)? { s.stddev }])
+}
+
+fn moving_bounds(list<f64> values, int width) -> result<list<(f64, f64)>> {
+    if width == 0 { return err("moving bounds need a positive width"); }
+    let mut out = list<(f64, f64)>();
+    let n = list_len(values);
+    if width > n {
+        for x in values { if !math.finite64(x) { return err("expected finite observations"); } }
+        return ok(out);
+    }
+    // Keep candidate indices in two monotone queues. Each observation
+    // enters and leaves each queue at most once, even when values tie.
+    let mut low = [for _ in 0..width { 0 }];
+    let mut high = low;
+    let mut first_low = 0;
+    let mut end_low = 0;
+    let mut first_high = 0;
+    let mut end_high = 0;
+    for i, x in values {
+        if !math.finite64(x) { return err("expected finite observations"); }
+        if i >= width {
+            if low[first_low % width] <= i - width { first_low += 1; }
+            if high[first_high % width] <= i - width { first_high += 1; }
+        }
+        while end_low > first_low && values[low[(end_low - 1) % width]] >= x {
+            end_low -= 1;
+        }
+        while end_high > first_high && values[high[(end_high - 1) % width]] <= x {
+            end_high -= 1;
+        }
+        low[end_low % width] = i;
+        high[end_high % width] = i;
+        end_low += 1;
+        end_high += 1;
+        if i + 1 >= width {
+            push(out, (values[low[first_low % width]], values[high[first_high % width]]));
+        }
+    }
+    ok(out)
+}
+
+fn moving_min(list<f64> values, int width) -> result<list<f64>> {
+    ok([for bounds in moving_bounds(values, width)? { bounds.0 }])
+}
+
+fn moving_max(list<f64> values, int width) -> result<list<f64>> {
+    ok([for bounds in moving_bounds(values, width)? { bounds.1 }])
+}
+
+fn moving_quantiles(list<f64> values, int width, list<f64> probabilities) -> result<list<list<f64>>> {
+    if width == 0 { return err("moving quantiles need a positive width"); }
+    for x in values { if !math.finite64(x) { return err("expected finite observations"); } }
+    let mut targets = list<(int, f64)>();
+    for p in probabilities {
+        if !math.finite64(p) || p < 0f64 || p > 1f64 { return err("probability outside [0, 1]"); }
+        let position = math.real(width - 1) * p;
+        let rank = math.saturating_int64(position);
+        push(targets, (rank, position - math.real(rank)));
+    }
+    let n = list_len(values);
+    let mut out = list<list<f64>>();
+    if width > n { return ok(out); }
+    if list_len(targets) == 0 { return ok([for _ in 0..n - width + 1 { list<f64>() }]); }
+
+    // Sort once. Separate ranks for equal values let each outgoing index
+    // remove its own occurrence. A Fenwick tree counts active ranks.
+    let order = sorted_with([for i in 0..n { i }], |a, b| values[a] < values[b]);
+    let mut positions = [for _ in 0..n { 0 }];
+    for rank, index in order { positions[index] = rank + 1; }
+    let mut counts = [for _ in 0..n + 1 { 0 }];
+    let mut step = 1;
+    while step <= n / 2 { step *= 2; }
+    for i in 0..n {
+        if i >= width {
+            let mut j = positions[i - width];
+            while j <= n {
+                counts[j] -= 1;
+                j += j & (~j + 1);
+            }
+        }
+        let mut j = positions[i];
+        while j <= n {
+            counts[j] += 1;
+            j += j & (~j + 1);
+        }
+        if i + 1 < width { continue; }
+        let mut row = list<f64>();
+        for (rank, fraction) in targets {
+            let mut a = 0f64;
+            for offset in 0..2 {
+                // Find the largest prefix with at most 'wanted' active values.
+                let mut wanted = rank + offset;
+                let mut pos = 0;
+                let mut bit = step;
+                while bit > 0 {
+                    let probe = pos + bit;
+                    if probe <= n && counts[probe] <= wanted {
+                        wanted -= counts[probe];
+                        pos = probe;
+                    }
+                    bit /= 2;
+                }
+                let b = values[order[pos]];
+                if offset == 0 {
+                    a = b;
+                    if fraction == 0f64 { break; }
+                } else if a < 0f64 && b > 0f64 {
+                    a = (1f64 - fraction) * a + fraction * b;
+                } else {
+                    a += fraction * (b - a);
+                }
+            }
+            push(row, a);
+        }
+        push(out, row);
+    }
+    ok(out)
+}
+
+fn moving_quantile(list<f64> values, int width, f64 probability) -> result<list<f64>> {
+    ok([for row in moving_quantiles(values, width, [probability])? { row[0] }])
+}
+
+fn moving_median(list<f64> values, int width) -> result<list<f64>> {
+    moving_quantile(values, width, 0.5f64)
+}
+
+fn moving_iqr(list<f64> values, int width) -> result<list<f64>> {
+    let mut out = list<f64>();
+    for row in moving_quantiles(values, width, [0.25f64, 0.75f64])? {
+        let spread = row[1] - row[0];
+        if !math.finite64(spread) { return err("interquartile range overflow"); }
+        push(out, spread);
+    }
+    ok(out)
+}

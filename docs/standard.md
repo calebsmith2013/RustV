@@ -19,7 +19,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`iter`](api/iter.md) | Pull values on demand. Transform a stream, stop early or collect a finite result. |
 | [`history`](api/history.md) | [Undo and redo edits](api/history.md) to text, collections or a complete game state. Set a limit on saved versions. |
 | [`docopt`](api/docopt.md) | [Parse usage strings](data.md#parse-a-usage-string), repeatable flags and positional arguments. |
-| [`stats`](api/stats.md) | Compute [quantiles and sample statistics](api/stats.md#describe-a-distribution), [fit a trend](api/stats.md#fit-a-trend-line) or collect [column summaries and frequencies](data.md#summarize-observations). |
+| [`stats`](api/stats.md) | Compute [quantiles and sample statistics](api/stats.md#describe-a-distribution), [track rolling percentiles](api/stats.md#track-moving-percentiles), [fit a trend](api/stats.md#fit-a-trend-line) or collect [column summaries and frequencies](data.md#summarize-observations). |
 | [`storage`](api/storage.md) | Save text, settings and high scores. Standalone games can keep progress. Recordings, replays and playground sessions have isolated saves. |
 | [`terminal`](api/terminal.md) | Detect [terminal dimensions and color capabilities](cli.md#display-bytes-in-a-terminal) and create ANSI foreground sequences. |
 | [`crypto`](api/crypto.md) | Generate random bytes, authenticate messages, derive keys and use AES-256-GCM or Ed25519 in native programs. |

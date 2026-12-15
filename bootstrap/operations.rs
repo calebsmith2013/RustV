@@ -12,7 +12,9 @@ pub(super) fn value_call(target: &str) -> bool {
         if standard.starts_with("text::rv_") || standard.starts_with("math::rv_") {
             return true;
         }
-        if standard.starts_with("task::rv_") {
+        if standard.starts_with("task::rv_")
+            || standard.strip_prefix("stats::rv_").is_some_and(native_statistics)
+        {
             return false;
         }
         // These libraries are pure. Preserve the indirection whenever a
@@ -50,6 +52,11 @@ pub(super) fn value_call(target: &str) -> bool {
         "rv_set_difference" | "rv_set_symmetric_difference" | "rv_path" | "rv_path_text")
 }
 
+pub(super) fn native_statistics(item: &str) -> bool {
+    matches!(item, "table" | "accumulate" | "merge" | "describe" | "histograms" | "ranked"
+        | "Table" | "Column" | "Frequency")
+}
+
 pub(super) struct Operation<'a> {
     pub module: &'a str,
     pub name: &'a str,
@@ -68,7 +75,7 @@ pub(super) fn lookup(target: &str) -> Result<Option<Operation<'_>>> {
         "collections" => "collection",
         "seq" => "sequence",
         "error" | "graph" | "grid" | "history" | "iter" | "matrix" | "music" |
-        "option" | "ranges" | "result" | "task" | "test" => module,
+        "option" | "ranges" | "result" | "stats" | "task" | "test" => module,
         "fs" | "io" => "file",
         _ => return Ok(None),
     };
