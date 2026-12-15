@@ -46,7 +46,51 @@ fn suffix(mut text label, text extra) -> text {
     label
 }
 
+struct Pair(text first, text second);
+enum Message { Value(text), Empty }
+
+fn duplicate(text label) -> Pair { Pair(label, label) }
+fn message(text label) -> Message { return Message::Value(label); }
+fn names(text first, text last) -> (text, text) { (first, last) }
+
+fn pass(list<int> items, int value, bool early) -> list<int> {
+    if early { return append(items, value); }
+    append(items, 7)
+}
+
+fn nested(text front, text back) -> option<Pair> {
+    return some(Pair(front, suffix(back, "!")));
+}
+
+fn capture(text saved) -> (text, text) {
+    let read: fn() -> text = || { return suffix(saved, "!"); };
+    (read(), read())
+}
+
+fn delayed_exit(list<int> items) -> result<list<int>> {
+    // The first argument must remain available if the second leaves the
+    // try block. The return runs only after all arguments are evaluated.
+    let status: result<unit> = try result {
+        return ok(repeat(items, checked([], true)?));
+    };
+    if is_ok(status) { return err("expected failure"); }
+    ok(items)
+}
+
 fn main() -> result<unit> {
+    let pair = duplicate("copy");
+    let Message::Value(value) = message("case") else { return err("enum"); };
+    let (first, last) = names("one", "two");
+    if pair.first != "copy" || pair.second != "copy" || value != "case" ||
+        first != "one" || last != "two" { return err("return slots"); }
+    if pass([2], 4, true) != [2, 4] || pass([2], 4, false) != [2, 7] {
+        return err("early return");
+    }
+    let some(result_pair) = nested("hi", "world") else { return err("wrapper"); };
+    if result_pair.first != "hi" || result_pair.second != "world!" ||
+        capture("again") != ("again!", "again!") || delayed_exit([8])? != [8] {
+        return err("nested return");
+    }
     let mut rows = [1, 2];
     let saved = rows;
     rows = append(rows, 3);

@@ -74,7 +74,10 @@ def check(stage, work):
         source.write_text('fn probe() -> bool { return true; } fn main() { let value = ' + expr + '; }')
         target = work / "factored.rs"
         subprocess.run([stage, "emit-module", source, "-o", target], check=True, timeout=10)
-        assert target.read_text().count("rv_probe(") == 2 and target.stat().st_size < 20_000
+        # Count the call in main. A direct scalar body and its async entry
+        # point also mention the function name before the match.
+        main = target.read_text().split("fn rv_main()", 1)[1]
+        assert main.count("rv_probe(") == 1 and target.stat().st_size < 20_000
     # First create thousands of disjoint spans, then bridge their gaps in
     # reverse order. The one remaining interval reaches the largest int.
     even = list(range(0, 4096, 2))

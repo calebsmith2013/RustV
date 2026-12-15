@@ -18,9 +18,19 @@ with TemporaryDirectory(prefix="RustV value transfer ") as folder:
     source = ROOT / "tests/value_transfers.rv"
     for mode in ("emit-sync", "emit-module"):
         code, = set(emitted(driver, source, mode) for driver in STAGES)
+        # emit-module builds records directly. The synchronous backend
+        # calls their constructors, with the same argument ownership.
+        duplicate, nested = (("rv_Pair(Clone::clone(&p_label),p_label)", "rv_Pair(p_front,")
+                             if mode == "emit-sync" else
+                             ("rv_Pair { p_first: Clone::clone(&p_label),p_second: p_label }",
+                              "rv_Pair { p_first: p_front,"))
         for call in ("rv_append(p_rows,3u64)", "rv_last(4u64,p_rows)", "p_add(p_rows,p_i)",
                      "rv_checked(p_rows,false)", "(p_log).rv_add(6u64)", "rv_suffix(p_line,",
-                     "Result::Ok(p_items)", "return p_items;"):
+                     "Result::Ok(p_items)", "return p_items;",
+                     duplicate, "rv_Message::v_Value(p_label)",
+                     "(p_first,p_last,)", "rv_append(p_items,p_value)", "rv_append(p_items,7u64)",
+                     nested, "rv_suffix(p_back,", "rv_suffix(Clone::clone(&p_saved),",
+                     "rv_repeat(Clone::clone(&p_items),"):
             assert call in code, (mode, call)
         for call in ("rv_checked(Clone::clone(&p_rows),true)", "rv_maybe(Clone::clone(&p_rows))",
                      "rv_repeat(Clone::clone(&p_rows),Clone::clone(&p_rows))",

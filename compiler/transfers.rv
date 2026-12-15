@@ -34,3 +34,40 @@ fn rebind_argument(list<text> tokens, int first) -> int {
     if type_token(tokens, pos) != ";" { return 0; }
     found
 }
+
+// The last read of each local may leave a function in a returned call or
+// tuple. A branch, closure, index or propagation can leave the other reads
+// unevaluated. Accept just nested positional calls over single-token values.
+// Bound the scan because the driver also checks each remaining suffix.
+fn return_end(list<text> tokens, int open, bool explicit) -> int {
+    let count = list_len(tokens);
+    let mut depth = 1;
+    let mut pos = open + 1;
+    let mut value = true;
+    while pos < count && pos - open <= 64 {
+        if tokens[pos] == "(" {
+            depth += 1;
+            value = true;
+        } else if tokens[pos] == ")" {
+            if depth == 0 { return 0; }
+            depth -= 1;
+            if depth == 0 {
+                pos += 1;
+                if pos >= count { return 0; }
+                if explicit {
+                    if tokens[pos] == ";" && pos + 1 < count && tokens[pos + 1] == "}" { return pos; }
+                } else if tokens[pos] == "}" { return pos; }
+                return 0;
+            }
+            value = false;
+        } else if tokens[pos] == "," {
+            value = true;
+        } else if value {
+            let head = token_first_byte(tokens[pos]);
+            if !letter(head) && !digit(head) && head != 34 { return 0; }
+            value = false;
+        } else { return 0; }
+        pos += 1;
+    }
+    0
+}

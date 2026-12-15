@@ -58,7 +58,7 @@
 
 - Type inference balances links between unresolved variables. `tools/bench_frontend.py --links 4000` measures how quickly a late annotation or assignment resolves a group of related types.
 
-- Simple updates such as `rows = append(rows, item);` can reuse storage across helper calls, callbacks and methods. Returning a final local can also avoid a copy. Saved snapshots still see their original values. `make bench-updates` measures these patterns.
+- Simple updates such as `rows = append(rows, item);` can reuse storage across helper calls, callbacks and methods. A function returning a call, tuple or constructor can also pass on the last use of each local. Saved snapshots still see their original values. `make bench-updates` measures these patterns.
 
 - Standalone checks now report `E0282` when a value or generic call still needs type information after all uses are known. Annotate empty values such as `let rows: list<int> = [];` or specify an argument such as `none::<text>()`.
 

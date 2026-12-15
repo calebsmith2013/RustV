@@ -618,8 +618,9 @@ raw samples and repeat on an idle host before drawing wider conclusions.
 
 ### Accumulating a list or text
 
-Run `make bench-updates` to compare direct `push`, a helper that takes and
-returns a list, a callback doing the same work, and a text builder.
+Run `make bench-updates` to compare direct `push`, list updates through
+a helper or a callback, and text appends. The `forward` and `forward_text`
+cases add a second helper between the caller and the update.
 To measure the same source with an earlier RustV compiler, run
 
 ```sh
@@ -636,6 +637,12 @@ With `rows = append(rows, item);`, RustV can transfer the old value to
 still keeps its snapshot. Editing that shared list copies its contents once
 so `saved` stays intact. A call such as `rows = append(rows, list_len(rows));`
 keeps both reads because the second argument also uses `rows`.
+
+A helper that ends in `append(rows, item)` can pass `rows` on without
+making another snapshot. This also works with explicit returns and nested
+constructors. For `return (name, name);`, the first slot gets a copy and
+the second takes the original. Reusable closures and expressions that can
+exit partway through a call keep their snapshots.
 
 ### Local Linux measurements
 

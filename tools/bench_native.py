@@ -20,7 +20,7 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[1]
 KERNEL = ROOT / "tools/kernels/native"
 CASES = ("arithmetic", "calls", "indexed", "records")
-UPDATES = ("push", "list", "callback", "text")
+UPDATES = ("push", "list", "callback", "forward", "text", "forward_text")
 
 
 def advance(value):
@@ -30,7 +30,7 @@ def advance(value):
 
 
 def oracle(name, count, seed):
-    if name == "text":
+    if name in {"text", "forward_text"}:
         return count * len(str(seed))
     if name in UPDATES:
         return count * seed + count * (count - 1) // 2
@@ -166,7 +166,7 @@ def main():
     parser.add_argument("--reference", type=Path, help="second RustV driver using its adjacent libraries")
     parser.add_argument("--rounds", type=int, default=9)
     parser.add_argument("--updates", action="store_true",
-                        help="measure RustV list and text accumulation, including callback handoffs")
+                        help="measure RustV list and text accumulation, including forwarded calls and callbacks")
     parser.add_argument("--count", type=int)
     parser.add_argument("--seed", type=int, default=314159)
     parser.add_argument("--output", type=Path)

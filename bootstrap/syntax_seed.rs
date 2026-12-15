@@ -83,6 +83,32 @@ pub(super) fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<u
     found.filter(|_| word(pos) == ";")
 }
 
+pub(super) fn return_end(words: Arc<Vec<String>>, open: usize, explicit: bool) -> usize {
+    let mut depth = 1;
+    let mut value = true;
+    for pos in open + 1..words.len().min(open + 65) {
+        match words[pos].as_str() {
+            "(" => { depth += 1; value = true; }
+            ")" if depth == 1 => {
+                let tail = &words[pos + 1..];
+                if explicit && matches!(tail, [semi, end, ..] if semi == ";" && end == "}")
+                    || !explicit && tail.first().is_some_and(|token| token == "}")
+                {
+                    return pos + 1;
+                }
+                return 0;
+            }
+            ")" if depth > 1 => { depth -= 1; value = false; }
+            "," => value = true,
+            word if value && word.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '"') => {
+                value = false;
+            }
+            _ => return 0,
+        }
+    }
+    0
+}
+
 fn assignment(words: &[String]) -> bool {
     let mut next = 1;
     loop {

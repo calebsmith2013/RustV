@@ -1837,6 +1837,10 @@ mod scanner {
         (pos != 0).then_some(pos)
     }
 
+    pub fn return_end(words: Arc<Vec<String>>, open: usize, explicit: bool) -> usize {
+        rv_return_end(RvList(words), open as u64, explicit) as usize
+    }
+
     pub fn statement(words: Arc<Vec<String>>, pos: usize, in_loop: bool) -> (rv_Statement, usize) {
         let parsed = rv_parse_statement(RvList(words), pos as u64, in_loop);
         (parsed.p_form, parsed.p_next as usize)

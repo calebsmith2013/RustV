@@ -40,6 +40,8 @@ A later run compared direct scalar calls against the compiler at `88214b5` with 
 
 For list and text updates, compare against `7d08a66` with `python3 tools/bench_native.py --updates --count 24000 --seed 73 --rounds 12 --reference previous/build/rustv1`. In all 12 rounds the transfer pass reduced CPU time for the helper, callback and text workloads. Median process CPU time for 24,000 list insertions through a helper fell from 2,211 to 14 ms, callback insertions from 1,938 to 13 ms and text appends from 332 to 18 ms. Direct `push` stayed near 12 ms. All outputs matched the independent formulas. Transferring the sole list reference avoids copying a growing vector on every iteration. These measurements include startup on a shared Linux host.
 
+To measure an extra layer of forwarding, use the same command with `cbfea6d` as the reference. For 24,000 updates, median process CPU time fell from 2,183 to 17 ms for `forward` and from 213 to 19 ms for `forward_text`. The forwarding cases were faster in all 12 pairs. The four controls had mixed results. Test the two forms with `python3 tests/value_transfers.py`, which also checks snapshots for duplicate arguments, early exits and repeated callbacks.
+
 ### Remaining work
 
 Planned work includes more compiler passes in RustV, diagnostics and editor tools, and a current reference. Verify with the six native SDK builds.

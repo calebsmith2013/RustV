@@ -11,6 +11,14 @@ fn extend(mut text line, text suffix) -> text {
     line
 }
 
+fn forward(list<int> rows, int value) -> list<int> {
+    insert(rows, value)
+}
+
+fn forward_text(text line, text suffix) -> text {
+    return extend(line, suffix);
+}
+
 fn through(int count, int seed, fn(list<int>, int) -> list<int> add) -> list<int> {
     let mut rows = list<int>();
     for i in 0..count {
@@ -46,6 +54,13 @@ fn main() -> result<unit> {
             print(int_text(total(rows)));
         }
         "callback" { print(int_text(total(through(count, seed, insert)))); }
+        "forward" { print(int_text(total(through(count, seed, forward)))); }
+        "forward_text" {
+            let mut line = "";
+            let suffix = int_text(seed);
+            for i in 0..count { line = forward_text(line, suffix); }
+            print(int_text(text.byte_len(line)));
+        }
         "text" {
             let mut line = "";
             let suffix = int_text(seed);

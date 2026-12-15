@@ -88,6 +88,7 @@ struct Scope {
     stored_body: bool,
     in_callback: bool,
     transfer: Option<usize>,
+    return_end: usize,
     output_hint: Option<std::rc::Rc<str>>,
     tail_type: super::inference::Id,
     receivers: HashMap<String, String>,
@@ -2273,7 +2274,11 @@ impl Parser {
                     self.declarations.typing.graph.remember(start, self.words.pos, ty);
                 }
                 let scalar = self.declarations.typing.graph.is_copy_scalar(ty);
-                if scalar || scope.transfer == Some(start)
+                // Use the last occurrence only. For f(x, x) the first
+                // argument must retain a snapshot until the call begins.
+                let last = start < scope.return_end && self.words.pos == start + 1
+                    && !self.words.all[start + 1..scope.return_end].contains(&token);
+                if scalar || last || scope.transfer == Some(start)
                     || (self.at(".") && !self.external.is_empty() && !self.declarations.methods.enabled()) || self.simple_index()
                     || scope.comparison_operand(&self.words.all[..start], self.words.as_slice())
                 {
@@ -2759,25 +2764,30 @@ impl Parser {
         self.probe(code);
         let first = self.words.pos;
         let offset = code.len();
-        // A bare value at the end of a function can leave by value. A
-        // branch, loop body or borrowed closure may still need the original.
-        if function && !scope.in_callback {
-            let words = self.words.as_slice();
-            let explicit = words.first().is_some_and(|w| w == "return");
-            let start = usize::from(explicit);
-            let input = &words[start..];
-            let wrapped = matches!(input, [name, open, _, close, ..]
-                if matches!(name.as_str(), "some" | "ok" | "err") && open == "(" && close == ")");
-            let end = if wrapped { 4 } else { 1 };
-            let tail = input.get(end..).unwrap_or_default();
-            if !explicit && tail.first().is_some_and(|w| w == "}")
-                || explicit && matches!(tail, [semi, close, ..] if semi == ";" && close == "}")
+        // Only a function tail or an explicit return leaves this scope for
+        // good. A callback can run again with the same captured bindings.
+        let explicit = self.at("return");
+        if (explicit || function) && !scope.in_callback {
+            let start = first + usize::from(explicit);
+            let input = self.words.all.get(start..).unwrap_or_default();
+            let open = match input {
+                [paren, ..] if paren == "(" => Some(start),
+                [name, paren, ..] if paren == "(" && name.starts_with(
+                    |c: char| c.is_ascii_alphabetic() || c == '_') => Some(start + 1),
+                [_, a, b, _, paren, ..] if a == ":" && b == ":" && paren == "(" => Some(start + 4),
+                _ => None,
+            };
+            if let Some(open) = open {
+                scope.return_end = syntax::return_end(self.words.all.clone(), open, explicit);
+            } else if !explicit && input.get(1).is_some_and(|w| w == "}")
+                || explicit && matches!(input, [_, semi, close, ..] if semi == ";" && close == "}")
             {
-                scope.transfer = Some(first + start + if wrapped { 2 } else { 0 });
+                scope.transfer = Some(start);
             }
         }
         self.statement_inner(scope, code)?;
         scope.transfer = None;
+        scope.return_end = 0;
         if let Some(trace) = &mut self.trace {
             trace.record(first..self.words.pos, &code[offset..]);
         }
