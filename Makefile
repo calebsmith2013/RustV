@@ -7,7 +7,7 @@ COMPILER_SOURCES += bootstrap/testing.rs bootstrap/benchmark.rs bootstrap/test_a
 COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests.rs web/preview.html $(wildcard bootstrap/starter_tests/*.rv)
 COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs bootstrap/methods.rs bootstrap/implementations.rs bootstrap/function_values.rs bootstrap/constraints.rs
-COMPILER_SOURCES += bootstrap/type_aliases.rs
+COMPILER_SOURCES += bootstrap/type_aliases.rs bootstrap/standard_types.rs bootstrap/standard.api
 COMPILER_SOURCES += bootstrap/syntax_seed.rs
 COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs) bootstrap/lsp/reference.css bootstrap/lsp/reference.js
 COMPILER_SOURCES += core/lantern_clock.rv core/lantern_rhythm.rv
@@ -351,6 +351,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/format_fields.py
 	python3 tests/patterns.py
 	python3 tests/pattern_coverage.py
+	python3 tools/standard_signatures.py
 	python3 tests/inference.py
 	python3 tests/synchronous.py
 	python3 tests/inline_modules.py

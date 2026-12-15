@@ -525,7 +525,12 @@ pub(super) fn conflicts<S: AsRef<str>>(
         } else {
             let Some((at, line)) = excerpt(path, source, issue.offset) else { continue };
             let mut out = format!("{at}: error[{}]: {}\n{line}", issue.code, issue.title);
-            if issue.code == "E0308" { numeric_hint(&mut out, &issue.title); }
+            if issue.code == "E0308" {
+                numeric_hint(&mut out, &issue.title);
+                if issue.result_matches {
+                    out.push_str("\n  = add `?` to propagate the error if the caller permits it, or handle both outcomes with `match`");
+                }
+            }
             out
         };
         if let Some((_, index, offset)) = call {

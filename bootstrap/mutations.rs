@@ -1,4 +1,4 @@
-use super::{Parser, Result, Scope};
+use super::{Parser, Place, Result, Scope};
 
 pub(super) enum Mutation {
     NoArgs(&'static str),
@@ -40,13 +40,28 @@ impl Mutation {
     }
 
     pub(super) fn parse(self, parser: &mut Parser, scope: &Scope) -> Result<String> {
+        let first = parser.words.pos - 1;
+        let target = format!("rv_{}", parser.words.all[first]);
+        let signature = parser.declarations.typing.interface(&target, Some(first));
+        let mut expected = signature.inputs.into_iter();
         parser.expect("(")?;
-        let (indices, place) = parser.place(scope)?;
+        let start = parser.words.pos;
+        let Place {
+            indices, place, ty, ..
+        } = parser.place_path(scope, false)?;
+        if let Some(receiver) = expected.next() {
+            parser.declarations.typing.graph.expect(start, receiver, ty);
+        }
         // An argument may read or update the same place. Evaluate arguments in
         // source order before borrowing the destination for the final update.
         let mut argument = || {
             parser.expect(",")?;
-            parser.expression(scope, 0)
+            let at = parser.words.pos;
+            let value = parser.expression(scope, 0)?;
+            if let Some(ty) = expected.next() {
+                parser.expect_expression(scope, at, ty);
+            }
+            Ok::<_, String>(value)
         };
         let code = match self {
             Self::NoArgs(method) => format!("{method}(&mut {place})"),
@@ -65,6 +80,15 @@ impl Mutation {
             }
         };
         parser.end_arguments()?;
-        Ok(if indices.is_empty() { code } else { format!("{{{indices}{code}}}") })
+        parser
+            .declarations
+            .typing
+            .graph
+            .remember(first, parser.words.pos, signature.output);
+        Ok(if indices.is_empty() {
+            code
+        } else {
+            format!("{{{indices}{code}}}")
+        })
     }
 }

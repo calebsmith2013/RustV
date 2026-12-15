@@ -557,6 +557,25 @@ fn main() {
         assert {c["label"] for c in choices if c["kind"] == 20} == {"Held", "Ready", "Waiting"}, choices
         edits = at_label("rename", "Ready(42)", newName="Full")["changes"][uri]
         assert len(edits) == 3, edits
+        sample = """use std json as data;
+use std math as numbers;
+struct Label(text title);
+fn main() {
+    let label = Label("📦");
+    let message: int = label.title;
+    let plan: bool = data.decode("[]");
+    print("🌿"); let value = numbers.pow(3.0, true);
+    let title = data.text(false);
+}"""
+        edit(38, sample)
+        errors = diagnostics(38)
+        assert len(errors) == 4, errors
+        for fragment, message in [("label.title", "expected `int`, found `text`"),
+                                  ("data.decode", "expected `bool`, found `result<_>`"),
+                                  ("true", "expected `f32`, found `bool`"),
+                                  ("false", "expected `json.Value`, found `bool`")]:
+            assert any(error["range"]["start"] == position(sample, fragment)
+                       and message in error["message"] for error in errors), errors
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

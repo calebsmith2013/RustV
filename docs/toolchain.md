@@ -352,6 +352,8 @@ The Rust seed emits the scanner, record-layout parser and renderer, binary-expre
 
 The [declaration index](../compiler/symbols.rv) locates functions, records, enums and type aliases across source files. It skips function bodies and tracks braces in parameter defaults. The [signature parser](../compiler/types.rv) discovers callback arguments across source files before reading bodies. It records the type and position of each parameter and checks the return type. A partial signature keeps the name positions so an earlier duplicate wins over a later syntax error.
 
+The [type checker](../compiler/inference.rv) follows types through calls, operators and collections. It checks unused functions and code inside branches that never run. The seed compiler, self-hosted compilers and language server use the same embedded standard library signatures. These checks work offline, before the host compiler checks remaining types and bounds.
+
 The [control-flow linter](../compiler/lints.rv) finds suspicious conditions, self-assignments and code following an unconditional exit. The driver uses the editor's binding index to qualify warnings and check proposed changes.
 
 The [format parser](../compiler/formats.rv) validates signs, base prefixes, widths, precision and numeric styles inside interpolated strings. It bounds the parsed numbers while reading the digits, even if a literal contains thousands of zeros.

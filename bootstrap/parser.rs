@@ -1027,7 +1027,7 @@ impl Parser {
             target.push_str(&suffix);
             path.push_str(&suffix);
             if self.at("(") {
-                return Ok(self.call_arguments(&target, scope)?.render(&path));
+                return Ok(self.call_arguments(&target, scope, self.words.pos - 1)?.render(&path));
             }
             if !self.at(":") {
                 self.declarations.value(pos, &target, Fields::Unit, false);
@@ -1061,7 +1061,7 @@ impl Parser {
     }
 
     fn call(&mut self, target: &str, scope: &Scope) -> Result<String> {
-        Ok(self.call_arguments(target, scope)?.render(target))
+        Ok(self.call_arguments(target, scope, self.words.pos - 1)?.render(target))
     }
 
     // Each slot specifies whether the callee may advance captured state.
@@ -1194,7 +1194,7 @@ impl Parser {
         Ok(format!("{prefix}|{}|{annotation} {body}", params.join(",")))
     }
 
-    fn call_arguments(&mut self, target: &str, scope: &Scope) -> Result<Arguments> {
+    fn call_arguments(&mut self, target: &str, scope: &Scope, first: usize) -> Result<Arguments> {
         let pos = self.words.pos - 1;
         let game = matches!(target, "lantern::rv_run" | "lantern::rv_sketch");
         self.game_loop |= game;
@@ -1239,7 +1239,7 @@ impl Parser {
         self.expect("(")?;
         let mut args = Vec::new();
         let mut order = Order::default();
-        let signature = self.declarations.typing.interface(target, true);
+        let signature = self.declarations.typing.interface(target, Some(pos));
         while !self.at(")") {
             let position = order.parameter(self, target, args.len())?;
             let declared = self.declarations.callback_slot(target, position);
@@ -1298,7 +1298,7 @@ impl Parser {
             self.discard()?;
         }
         self.expect(")")?;
-        self.declarations.typing.graph.remember(pos + 1, self.words.pos, signature.output);
+        self.declarations.typing.graph.remember(first, self.words.pos, signature.output);
         if let Some((count, _, hint)) = lantern {
             if args.len() != count {
                 return Err(format!("lantern.{lantern_name} expects {hint}"));
@@ -1336,11 +1336,6 @@ impl Parser {
 
     // Evaluate subscript expressions in source order before the RHS. The
     // generated mutable borrow starts only once all those values are ready.
-    fn place(&mut self, scope: &Scope) -> Result<(String, String)> {
-        let Place { indices, place, .. } = self.place_path(scope, false)?;
-        Ok((indices, place))
-    }
-
     fn place_path(&mut self, scope: &Scope, assignment: bool) -> Result<Place> {
         let local = self.name()?;
         if self.declarations.constants.contains_key(&local) {
@@ -1360,7 +1355,7 @@ impl Parser {
             if self.take()? == "." {
                 place.push('.');
                 let field = self.projection()?;
-                ty = self.declarations.typing.graph.tuple_field(self.words.pos - 1, ty, &field);
+                ty = self.declarations.typing.field(self.words.pos - 1, ty, &field);
                 place.push_str(&field);
             } else {
                 let pos = self.words.pos - 1;
@@ -1615,7 +1610,7 @@ impl Parser {
             return self.native_table(kind);
         }
         let start = self.words.pos + 1;
-        let Arguments { setup, values: args, omitted } = self.call_arguments(&target, scope)?;
+        let Arguments { setup, values: args, omitted } = self.call_arguments(&target, scope, pos)?;
         // A record can share a helper's name. Its constructor must take
         // precedence for a variable or field just as it does for a literal.
         if let Some(fields) = self.declarations.constructor_fields(&target) {
@@ -1893,7 +1888,7 @@ impl Parser {
                     self.discard()?;
                     place.push('.');
                     let field = self.projection()?;
-                    ty = self.declarations.typing.graph.tuple_field(self.words.pos - 1, ty, &field);
+                    ty = self.declarations.typing.field(self.words.pos - 1, ty, &field);
                     place.push_str(&field);
                 }
                 if self.words.pos > start + 1 {
@@ -1944,9 +1939,8 @@ impl Parser {
                 if let Some(name) = field.strip_prefix("p_").filter(|_| self.at("(") || self.has_type_arguments()) {
                     lhs = self.method_call(scope, first, lhs, name)?;
                 } else {
-                    let graph = &mut self.declarations.typing.graph;
-                    let ty = graph.tuple_field(self.words.pos - 1, receiver, &field);
-                    graph.remember(first, self.words.pos, ty);
+                    let ty = self.declarations.typing.field(self.words.pos - 1, receiver, &field);
+                    self.declarations.typing.graph.remember(first, self.words.pos, ty);
                     lhs = format!("({lhs}).{field}");
                 }
             } else if self.at("(") {
@@ -2821,7 +2815,7 @@ impl Parser {
             Vec::new()
         };
         let target = owner.map_or_else(|| format!("rv_{name}"), |owner| super::methods::key(owner, &name));
-        let interface = self.declarations.typing.interface(&target, false);
+        let interface = self.declarations.typing.interface(&target, None);
         let mut values = Parameters { interface, exported: abi.is_some(), ..Default::default() };
         if owner.is_none() { self.declarations.type_parameters(&name, parameters.len()); }
         self.expect("(")?;

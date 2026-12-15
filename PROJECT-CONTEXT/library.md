@@ -5,6 +5,7 @@
 - Keep `STANDARD_MODULES` sorted for `rustv --modules`. Run `python3 tests/sdk_cli.py` after adding a module.
 - Check the registry in `bootstrap/compiler.rs` and the target checks in `bootstrap/targets.rs`. Native modules live in `stdlib/modules`. RustV implementations under `core/` need host and browser build rules. Preserve the locked offline dependency mirror and test the portable SDK.
 - Add user-facing calls to `docs/api/<module>.md`. Each second-level heading has a paragraph and a complete RustV example, followed by a third-level heading per call. Mark browser examples `rustv playground` and include deterministic output where possible. Check `docs/standard.md`, `docs/api.md`, `tools/docs_guides.py` and `tools/docs_api.py` when adding a module.
+- After a signature change run `python3 tools/standard_signatures.py --write` and commit `bootstrap/standard.api` with the source. It uses `tools/docs_api.py` to collect core, standard and Lantern exports. Native ABI and Cargo SDK calls have separate conventions. `python3 tools/standard_signatures.py` verifies the checked-in table without writing. `check-bootstrap` runs this check.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/docs_api.cjs` and `python3 tests/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
 ## Sample statistics

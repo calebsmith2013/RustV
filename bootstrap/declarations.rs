@@ -218,6 +218,7 @@ impl Declarations {
                 "struct" if symbol.end < words.len() => {
                     if methods { self.methods.record(item, namespace); }
                     let fields = super::signatures::record_names(&words[symbol.first..=symbol.end]);
+                    self.typing.record(item, &fields, (file, starts[symbol.first]));
                     self.constructors.entry(format!("rv_{name}")).or_insert(fields);
                 }
                 _ => (),

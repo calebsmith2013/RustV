@@ -175,6 +175,7 @@ pub(super) struct Graph {
     calls: HashMap<usize, (usize, usize, usize)>,
     values: HashMap<usize, (usize, Id)>,
     requirements: Vec<(usize, Id, Requirement)>,
+    notes: Vec<(usize, &'static str, String)>,
 }
 
 pub(super) struct Issue {
@@ -182,6 +183,7 @@ pub(super) struct Issue {
     pub call: Option<(usize, usize, usize)>,
     pub code: &'static str,
     pub title: String,
+    pub result_matches: bool,
 }
 
 impl Graph {
@@ -217,6 +219,19 @@ impl Graph {
 
     pub fn fresh(&mut self) -> Id {
         self.term("?", vec![])
+    }
+
+    pub fn name(&self, id: Id) -> Option<&str> {
+        if id == UNKNOWN {
+            return None;
+        }
+        Some(self.terms[id as usize].name.as_str())
+    }
+
+    pub fn note(&mut self, pos: usize, code: &'static str, message: String) {
+        if self.notes.len() < 64 {
+            self.notes.push((pos, code, message));
+        }
     }
 
     pub fn expect(&mut self, pos: usize, expected: Id, actual: Id) {
@@ -416,11 +431,6 @@ impl Graph {
                 let variable = self.fresh();
                 self.term("option", vec![variable])
             }
-            [_, open, ..] if open == "(" => self
-                .values
-                .get(&(start + 1))
-                .filter(|(limit, _)| *limit == end)
-                .map_or(UNKNOWN, |(_, id)| *id),
             _ => UNKNOWN,
         }
     }
@@ -443,6 +453,9 @@ impl Graph {
             .iter()
             .map(|&arg| self.show(links, arg, budget))
             .collect::<Option<Vec<_>>>()?;
+        if term.name == "result" && args.len() == 2 && args[1] == "text" {
+            return Some(format!("result<{}>", args[0]));
+        }
         if term.name == "tuple" {
             let suffix = if args.len() == 1 { "," } else { "" };
             return Some(format!("({}{suffix})", args.join(", ")));
@@ -451,7 +464,7 @@ impl Graph {
     }
 
     pub fn finish(self, starts: &[usize]) -> Vec<Issue> {
-        if self.edges.is_empty() && self.requirements.is_empty() {
+        if self.edges.is_empty() && self.requirements.is_empty() && self.notes.is_empty() {
             return vec![];
         }
         let Solution { links, conflicts } = solve_types(&self.terms, &self.edges);
@@ -469,6 +482,13 @@ impl Graph {
                     call,
                     offset,
                     code: "E0308",
+                    result_matches: self.terms[right as usize].name == "result"
+                        && self.terms[right as usize]
+                            .args
+                            .first()
+                            .is_some_and(|&payload| {
+                                self.show(&links, payload, &mut 192).as_ref() == Some(&expected)
+                            }),
                     title: format!("expected `{expected}`, found `{found}`"),
                 })
             })
@@ -488,6 +508,7 @@ impl Graph {
                 issues.push(Issue {
                     offset: starts[pos],
                     call: None,
+                    result_matches: false,
                     code: match requirement {
                         Requirement::Tuple(_) => "E0609",
                         Requirement::Index | Requirement::Slice => "E0608",
@@ -500,8 +521,20 @@ impl Graph {
                 });
             }
         }
+        for (pos, code, title) in self.notes {
+            if let Some(&offset) = starts.get(pos) {
+                issues.push(Issue {
+                    offset,
+                    call: None,
+                    code,
+                    title,
+                    result_matches: false,
+                });
+            }
+        }
         issues.sort_by_key(|issue| issue.offset);
         issues.dedup_by_key(|issue| issue.offset);
+        issues.truncate(64);
         issues
     }
 }

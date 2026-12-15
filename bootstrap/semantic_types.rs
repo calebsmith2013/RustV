@@ -6,12 +6,16 @@ use super::inference::{Graph, Id, UNKNOWN};
 use super::signatures;
 use std::collections::HashMap;
 
+#[path = "standard_types.rs"]
+mod standard;
+
 #[derive(Default)]
 enum Shape {
     #[default]
     Opaque,
     Inferred,
     Scalar(&'static str),
+    Record(String),
     Parameter(usize),
     Composite(&'static str, Vec<Shape>),
 }
@@ -93,6 +97,7 @@ impl Shape {
             Self::Inferred => graph.fresh(),
             Self::Parameter(n) => parameters.get(*n).copied().unwrap_or(UNKNOWN),
             Self::Scalar(name) => graph.atom(name),
+            Self::Record(name) => graph.term(name, vec![]),
             Self::Composite(name, fields) => {
                 let parts = fields
                     .iter()
@@ -112,7 +117,7 @@ pub(super) struct Interface {
 }
 
 struct Header {
-    definition: (usize, usize),
+    definition: Option<(usize, usize)>,
     variables: usize,
     params: Vec<Shape>,
     output: Shape,
@@ -121,6 +126,7 @@ struct Header {
 #[derive(Default)]
 pub(super) struct Types {
     functions: HashMap<String, Header>,
+    records: HashMap<String, Vec<String>>,
     pub graph: Graph,
 }
 
@@ -164,22 +170,61 @@ impl Types {
                 Shape::read(words, &variables)
             })
             .collect();
-        let output = match &item[close + 1..] {
-            [dash, more, words @ ..] if dash == "-" && more == ">" => {
-                Shape::read(words, &variables)
+        let output = if item[0] == "struct" {
+            Shape::Record(item[1].clone())
+        } else {
+            match &item[close + 1..] {
+                [dash, more, words @ ..] if dash == "-" && more == ">" => {
+                    Shape::read(words, &variables)
+                }
+                [] => Shape::Scalar("unit"),
+                _ => Shape::Opaque,
             }
-            [] => Shape::Scalar("unit"),
-            _ => Shape::Opaque,
         };
         self.functions.insert(
             target.into(),
             Header {
-                definition,
+                definition: Some(definition),
                 variables: variables.len(),
                 params,
                 output,
             },
         );
+    }
+
+    pub fn record(&mut self, item: &[String], fields: &[String], definition: (usize, usize)) {
+        if item.get(2).is_none_or(|word| word != "(") {
+            return;
+        }
+        let name = &item[1];
+        self.declare(&format!("rv_{name}"), item, 2, false, definition);
+        self.records.insert(name.clone(), fields.to_vec());
+    }
+
+    pub fn field(&mut self, pos: usize, id: Id, field: &str) -> Id {
+        let Some(short) = field.strip_prefix("p_") else {
+            return self.graph.tuple_field(pos, id, field);
+        };
+        let Some(name) = self.graph.name(id) else {
+            return UNKNOWN;
+        };
+        let Some(labels) = self.records.get(name) else {
+            return UNKNOWN;
+        };
+        let Some(index) = labels.iter().position(|label| label == field) else {
+            let choices = labels.iter().filter_map(|label| label.strip_prefix("p_"));
+            let message = super::spelling::unknown("field", short, choices);
+            self.graph.note(pos, "E0609", message);
+            return UNKNOWN;
+        };
+        let Some(shape) = self
+            .functions
+            .get(&format!("rv_{name}"))
+            .and_then(|header| header.params.get(index))
+        else {
+            return UNKNOWN;
+        };
+        shape.instance(&mut self.graph, &[])
     }
 
     // Function types, including aliases, are opaque to the structural
@@ -194,8 +239,24 @@ impl Types {
         Shape::read(words, &[]).instance(&mut self.graph, &[])
     }
 
-    pub fn interface(&mut self, target: &str, call: bool) -> Interface {
-        let Some(header) = self.functions.get(target) else {
+    pub fn interface(&mut self, target: &str, site: Option<usize>) -> Interface {
+        let call = site.is_some();
+        let Some(header) =
+            self.functions.get(target).or_else(
+                || {
+                    if call {
+                        standard::header(target)
+                    } else {
+                        None
+                    }
+                },
+            )
+        else {
+            if let Some(pos) = site {
+                if let Some(message) = standard::misspelling(target) {
+                    self.graph.note(pos, "E0425", message);
+                }
+            }
             return Interface::default();
         };
         // A generic body must be valid for every T. Only a call introduces
@@ -216,7 +277,7 @@ impl Types {
         Interface {
             inputs,
             output,
-            definition: Some(header.definition),
+            definition: header.definition,
         }
     }
 }

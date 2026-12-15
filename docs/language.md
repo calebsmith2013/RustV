@@ -2205,6 +2205,13 @@ Each generic call gets its own type variables. Supplying an integer and
 a string for two parameters of the same type `T` reports a mismatch at
 the inconsistent value.
 
+The checker follows standard library calls even through an alias. After
+`use std math as numbers;`, the call `numbers.pow(2.0, false)` highlights
+`false` and asks for `f32`. In `let mut names = list<_>();` followed by
+`push(names, "oak");` the element type becomes `text`. A later
+`push(names, 12);` points to `12`. A local declaration takes priority
+over a standard function of the same name.
+
 RustV also checks operator operands and assignments to local variables.
 In `let mut count = 1 + 2 * 3;` the type of `count` is `int`. Assigning
 `false` to it points to the boolean with `E0308`. An operation such as

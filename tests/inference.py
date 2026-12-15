@@ -113,6 +113,47 @@ fn main() {}
         ("99;", "text", "int"), ("rows[0]", "bool", "int"), ("hidden;", "text", "int"),
         ("[1, 4]", "set<int>", "list<int>"), ("true,];", "int", "bool"),
     ])
+    check(work, """use std math as numbers;
+use std seq;
+fn mistakes() {
+    let mut table = map<text, _>();
+    put(table, "ok", 7);
+    put(table, false, "nine");
+    let x: text = option_unwrap_or(map_get(table, "ok"), 8);
+    let mut items = list<_>();
+    push(items, "abc");
+    let y: option<bool> = list_pop(items);
+    list_insert(items, "here", 9);
+    print(73);
+    let z = numbers.pow(3, true);
+    let a: int = numbers.pow(3.0, 1.0);
+    let b = seq.enumerate(false);
+    let c = text_join([7], " ");
+}
+fn main() {}
+""", [
+        ('false, "nine"', "text", "bool"), ('"nine"', "int", "text"),
+        ("option_unwrap_or", "text", "int"), ("list_pop", "bool", "text"),
+        ('"here"', "int", "text"), ("9);", "text", "int"), ("73", "text", "int"),
+        ("3, true", "f32", "int"), ("true);", "f32", "bool"),
+        ("numbers.pow(3.0", "int", "f32"), ("false);", "list<_>", "bool"),
+        ("[7]", "text", "int"),
+    ])
+    records = check(work, '''struct Label(text name, int count);
+fn mistakes() {
+    let mut label = Label("a", false);
+    label.count = true;
+    let name: bool = label.name;
+    let a: text = Label("b", 5).count;
+    let b = label.cout;
+}
+fn main() {}
+''', [
+        ("false", "int", "bool"), ("true", "int", "bool"),
+        ("label.name", "bool", "text"), ('Label("b"', "text", "int"),
+    ])
+    assert "input.rv:7:19: error[E0609]: unknown field cout" in records, records
+    assert "did you mean `count`?" in records, records
     reads = check(work, """fn passthrough<T>(T x) -> T { x }
 fn bad() -> result<int> {
     let mut rows = [[("pear", 9), ("berry", 2)]];
@@ -201,7 +242,9 @@ fn main() {
                            for text in proc.stderr.splitlines()), proc.stderr
 
     valid = work / "valid.rv"
-    valid.write_text('''type Note = text;
+    valid.write_text('''use std math as numbers;
+type Note = text;
+struct Boxed(text label, int count);
 fn identity<T>(T value) -> T { value }
 fn choose<T>(list<T> items, T otherwise) -> T { otherwise }
 fn render(Note value) -> text { value }
@@ -218,6 +261,15 @@ fn main() -> result<unit> {
     let name: text = identity(ok(row.0))?;
     if row.1 != 8 || sample != 170 || name[..2] != "pi" { return err("projection"); }
     let count: int = identity(5);
+    let mut names = list<_>();
+    push(names, "oak");
+    let mut counts = list<_>();
+    push(counts, count);
+    let mut box = Boxed(option_unwrap_or(list_pop(names), ""), 0);
+    box.count = option_unwrap_or(list_pop(counts), 0);
+    if box.count != count || box.label != "oak" || numbers.pow(2.0, 3.0) != 8.0 {
+        return err("typed calls");
+    }
     let empty: list<bool> = [];
     let yes: bool = choose(empty, true);
     let more: list<(_, int)> = [("oak", 2), row];
@@ -232,4 +284,4 @@ fn main() -> result<unit> {
     ok(())
 }''', encoding="utf-8")
     program(work, valid, "pine 4\n")
-print("RustV checked returns, calls, nested types, indexing, tuple fields and propagation before host compilation")
+print("RustV checked returns, standard calls, records, collection types, indexes and propagation before host compilation")
