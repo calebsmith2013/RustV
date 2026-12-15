@@ -20,7 +20,7 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[1]
 KERNEL = ROOT / "tools/kernels/native"
 CASES = ("arithmetic", "calls", "indexed", "records", "fields")
-UPDATES = ("push", "list", "callback", "forward", "text", "forward_text")
+UPDATES = ("push", "list", "deque", "priority", "callback", "forward", "text", "forward_text")
 
 
 def advance(value):
@@ -171,7 +171,7 @@ def main():
     parser.add_argument("--reference", type=Path, help="second RustV driver using its adjacent libraries")
     parser.add_argument("--rounds", type=int, default=9)
     parser.add_argument("--updates", action="store_true",
-                        help="measure RustV list and text accumulation, including forwarded calls and callbacks")
+                        help="measure RustV list, queue and text accumulation, including forwarded calls and callbacks")
     parser.add_argument("--count", type=int)
     parser.add_argument("--seed", type=int, default=314159)
     parser.add_argument("--output", type=Path)

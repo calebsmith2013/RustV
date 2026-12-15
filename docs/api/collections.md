@@ -62,7 +62,9 @@ Return a deque with the new item in front.
 
 ### `collections.push_back`
 
-Return a deque with the new item at the back.
+Return a deque with the new item at the back. In native and compiled web
+programs, `items = c.push_back(items, value);` can reuse the storage of an
+unshared deque. A copy saved earlier keeps its own order and contents.
 
 ### `collections.pop_front`
 
@@ -199,7 +201,7 @@ Append a value and keep at most `capacity` items, discarding older entries from 
 
 ### `collections.rotate`
 
-Move the front item to the back `steps` times, skipping full turns. An empty deque stays empty.
+Move the front item to the back `steps` times, skipping full turns. An empty deque stays empty. Use `values` for the logical order. A rotation can change how the elements are split between `left` and `right`.
 
 ## Ordered map entries
 

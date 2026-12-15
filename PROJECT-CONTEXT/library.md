@@ -281,6 +281,8 @@ crate, so this package requires a new kit.
 
 ## Collections
 
+In `core/collections.rv` update the owned deque fields directly. Copying one side to a local before a write can force a full list copy. Split an empty end's opposite stack before reversing it, trim a history in bulk and rotate by moving one suffix. Use `python3 tests/queue_storage.py` to count application-level clones with a synchronous host and check every split of deques up to length 24 against vectors. A saved queue must still be independent.
+
 The map operations in `core/collections.rv` use RustV comprehensions, typed callbacks and local propagation. `bootstrap/operations.rs` registers every public constructor and function in this module. Calls with callbacks keep boxed futures so a callback can recurse. Keep the list in sync with the RustV declarations. The browser executes the same code through the helper library. `python3 tests/queue_values.py` checks all stages, synchronous hosts, reference dictionaries and API output. Run `node tests/map_operations.cjs` for callback scope and failure cases. `tests/value_calls.py` checks the lowering of callback and value-only calls.
 
 `core/collections.rv` also defines `entries`, `from_entries` and `try_from_entries`. Key order follows the map's total ordering. The checked constructor reports the index of the first duplicate. `stdlib/modules/seq.rs` and `playground/seq.js` implement the list operations (`zip`, `zip_exact`, `unzip` and `enumerate`). The API index converts native tuple types in `tools/docs_api.py`. Verify nested tuple keys, unequal lengths, empty lists and snapshot isolation with `python3 tests/queue_values.py` and `node tests/tuples.cjs` after `make compiler build/rustv2 docs`.

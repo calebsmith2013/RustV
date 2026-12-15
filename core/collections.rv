@@ -12,10 +12,10 @@ fn size<T>(Deque<T> items) -> int {
     list_len(items.left) + list_len(items.right)
 }
 
-fn values<T>(Deque<T> items) -> list<T> {
-    let mut first = items.left;
-    list_reverse(first);
-    [..first, ..items.right]
+fn values<T>(mut Deque<T> items) -> list<T> {
+    list_reverse(items.left);
+    list_extend(items.left, items.right);
+    items.left
 }
 
 fn front<T>(Deque<T> items) -> option<T> {
@@ -34,43 +34,42 @@ fn back<T>(Deque<T> items) -> option<T> {
     }
 }
 
-fn push_front<T>(Deque<T> items, T value) -> Deque<T> {
-    let mut left = items.left;
-    push(left, value);
-    Deque(left, items.right)
+fn push_front<T>(mut Deque<T> items, T value) -> Deque<T> {
+    push(items.left, value);
+    items
 }
 
-fn push_back<T>(Deque<T> items, T value) -> Deque<T> {
-    let mut right = items.right;
-    push(right, value);
-    Deque(items.left, right)
+fn push_back<T>(mut Deque<T> items, T value) -> Deque<T> {
+    push(items.right, value);
+    items
 }
 
-fn pop_front<T>(Deque<T> items) -> option<Popped<T>> {
-    let mut left = items.left;
-    let mut right = items.right;
-    if list_len(left) == 0 {
-        let n = list_len(right);
-        if n == 0 {
-            return none();
-        }
-        let split = n / 2 + n % 2;
-        left = right[..split];
-        list_reverse(left);
-        right = right[split..];
+// Split before reversing. Mutating the owned fields directly lets a unique
+// deque keep its storage, while a saved copy still gets its own snapshot.
+fn pop_front<T>(mut Deque<T> items) -> option<Popped<T>> {
+    if list_len(items.left) == 0 {
+        let n = list_len(items.right);
+        if n == 0 { return none(); }
+        let tail = list_split_off(items.right, n / 2 + n % 2);
+        items.left = items.right;
+        items.right = tail;
+        list_reverse(items.left);
     }
-    let some(value) = list_pop(left) else {
-        return none();
-    };
-    some(Popped(value, Deque(left, right)))
+    let some(value) = list_pop(items.left) else { return none(); };
+    some(Popped(value, items))
 }
 
-fn pop_back<T>(Deque<T> items) -> option<Popped<T>> {
-    let flipped = Deque(items.right, items.left);
-    let some(item) = pop_front(flipped) else {
-        return none();
-    };
-    some(Popped(item.value, Deque(item.rest.right, item.rest.left)))
+fn pop_back<T>(mut Deque<T> items) -> option<Popped<T>> {
+    if list_len(items.right) == 0 {
+        let n = list_len(items.left);
+        if n == 0 { return none(); }
+        let tail = list_split_off(items.left, n / 2 + n % 2);
+        items.right = items.left;
+        items.left = tail;
+        list_reverse(items.right);
+    }
+    let some(value) = list_pop(items.right) else { return none(); };
+    some(Popped(value, items))
 }
 
 // The ordered map stores each priority once. No insertion counter needs
@@ -90,11 +89,11 @@ fn queued<T>(PriorityQueue<T> jobs) -> int {
     count
 }
 
-fn enqueue<T>(PriorityQueue<T> jobs, int priority, T value) -> PriorityQueue<T> {
-    let mut groups = jobs.groups;
-    let group = option_unwrap_or(map_take(groups, priority), deque(list<T>()));
-    put(groups, priority, push_back(group, value));
-    PriorityQueue(groups)
+fn enqueue<T>(mut PriorityQueue<T> jobs, int priority, T value) -> PriorityQueue<T> {
+    let mut group = option_unwrap_or(map_take(jobs.groups, priority), deque(list<T>()));
+    push(group.right, value);
+    put(jobs.groups, priority, group);
+    jobs
 }
 
 fn highest<T>(PriorityQueue<T> jobs) -> option<int> {
@@ -121,52 +120,52 @@ fn peek<T>(PriorityQueue<T> jobs) -> option<T> {
     front(group)
 }
 
-fn dequeue<T>(PriorityQueue<T> jobs) -> option<Job<T>> {
-    let mut groups = jobs.groups;
-    while let some(priority) = map_last_key(groups) {
-        let some(group) = map_take(groups, priority) else {
-            return none();
-        };
-        let some(item) = pop_front(group) else {
-            continue;
-        };
-        if size(item.rest) > 0 {
-            put(groups, priority, item.rest);
+fn dequeue<T>(mut PriorityQueue<T> jobs) -> option<Job<T>> {
+    while let some(priority) = map_last_key(jobs.groups) {
+        let some(Popped::{value, rest}) = pop_front(map_take(jobs.groups, priority)?) else { continue; };
+        if size(rest) > 0 {
+            put(jobs.groups, priority, rest);
         }
-        return some(Job(priority, item.value, PriorityQueue(groups)));
+        return some(Job(priority, value, jobs));
     }
     none()
 }
 
-// A fixed-size history can drop the oldest item without sliding a list.
-fn remember<T>(Deque<T> items, T value, int capacity) -> Deque<T> {
+// Remove the excess in one pass, even when the capacity drops sharply.
+// Move half the retained items to the front when the back alone is full.
+fn remember<T>(mut Deque<T> items, T value, int capacity) -> Deque<T> {
     if capacity == 0 { return deque(list<T>()); }
-    let mut saved = items;
-    while size(saved) >= capacity {
-        let some(item) = pop_front(saved) else { break; };
-        saved = item.rest;
+    let keep = capacity - 1;
+    let right = list_len(items.right);
+    if right > keep {
+        items.left = list_split_off(items.right, right - keep);
+        items.right = list_split_off(items.left, keep / 2 + keep % 2);
+        list_reverse(items.left);
+    } else {
+        list_truncate(items.left, keep - right);
     }
-    return push_back(saved, value);
+    push(items.right, value);
+    items
 }
 
-// A rotation moves the front toward the back. Take the shorter route.
-fn rotate<T>(Deque<T> items, int steps) -> Deque<T> {
+// The cut lies on one side of the deque. Reverse just the suffix on that
+// stack and append it to the other, preserving the logical order.
+fn rotate<T>(mut Deque<T> items, int steps) -> Deque<T> {
     let count = size(items);
     if count < 2 { return items; }
     let distance = steps % count;
-    let mut out = items;
-    if distance <= count / 2 {
-        for _ in 0..distance {
-            let some(item) = pop_front(out) else { break; };
-            out = push_back(item.rest, item.value);
-        }
+    if distance == 0 { return items; }
+    let left = list_len(items.left);
+    if distance <= left {
+        let mut moved = list_split_off(items.left, left - distance);
+        list_reverse(moved);
+        list_extend(items.right, moved);
     } else {
-        for _ in 0..(count - distance) {
-            let some(item) = pop_back(out) else { break; };
-            out = push_front(item.rest, item.value);
-        }
+        let mut moved = list_split_off(items.right, distance - left);
+        list_reverse(moved);
+        list_extend(items.left, moved);
     }
-    return out;
+    items
 }
 
 // Ordered maps iterate from the smallest key to the largest.

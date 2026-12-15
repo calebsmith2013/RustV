@@ -66,6 +66,8 @@
 
 ### Changed
 
+- [Deques and priority queues](docs/api/collections.md) can reuse unshared storage for insertion, removal and bounded histories. Rotation now moves a single suffix. The split between `left` and `right` can change. Use `collections.values` for the logical order. `make bench-updates` includes both queue workloads.
+
 - Reading `rows[i].field` can copy just the selected field. Simple indexed reads in text, byte, collection and JSON operations can borrow the input. Computed arguments still see their original snapshots. Use the `fields` case in [the native benchmark](docs/toolchain.md#native-execution-speed) to measure direct reads.
 
 - Embedded RustV modules now pick up dependencies directly from their source imports. A shared dependency is emitted once, regardless of import order.

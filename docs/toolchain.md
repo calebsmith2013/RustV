@@ -622,9 +622,11 @@ raw samples and repeat on an idle host before drawing wider conclusions.
 
 ### Accumulating a list or text
 
-Run `make bench-updates` to compare direct `push`, list updates through
-a helper or a callback, and text appends. The `forward` and `forward_text`
-cases add a second helper between the caller and the update.
+Run `make bench-updates` to compare direct `push`, updates through a helper
+or a callback, [queues](api/collections.md) and text appends. The `forward`
+and `forward_text` cases add a second helper between the caller and the
+update. The `deque` case appends each number at the back. The `priority`
+case distributes the same numbers among 31 priorities.
 To measure the same source with an earlier RustV compiler, run
 
 ```sh

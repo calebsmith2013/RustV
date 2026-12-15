@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std text;
+use std collections as c;
 
 fn insert(mut list<int> rows, int value) -> list<int> {
     push(rows, value);
@@ -52,6 +53,25 @@ fn main() -> result<unit> {
                 rows = insert(rows, value);
             }
             print(int_text(total(rows)));
+        }
+        "deque" {
+            let mut rows = c.deque(list<int>());
+            for i in 0..count {
+                let value = i + seed;
+                rows = c.push_back(rows, value);
+            }
+            print(int_text(total(c.values(rows))));
+        }
+        "priority" {
+            let mut jobs: c.PriorityQueue<int> = c.priority_queue();
+            for i in 0..count {
+                let value = i + seed;
+                let priority = i % 31;
+                jobs = c.enqueue(jobs, priority, value);
+            }
+            let mut sum = 0;
+            for group in map_iter_values(jobs.groups) { sum += total(c.values(group)); }
+            print(int_text(sum));
         }
         "callback" { print(int_text(total(through(count, seed, insert)))); }
         "forward" { print(int_text(total(through(count, seed, forward)))); }

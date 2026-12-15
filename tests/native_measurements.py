@@ -15,7 +15,7 @@ def compare(current, reference):
 
 for count in (1, 33, 487):
     for seed in (1, 12, 707):
-        for case in ("list", "callback", "push", "forward"):
+        for case in ("list", "callback", "push", "forward", "deque", "priority"):
             assert oracle(case, count, seed) == sum(range(seed, seed + count))
         for case in ("text", "forward_text"):
             assert oracle(case, count, seed) == len(str(seed) * count)
