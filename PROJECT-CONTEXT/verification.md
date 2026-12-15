@@ -43,6 +43,10 @@ controls the read-only attribute. In `tests/release_archives.py` compare
 the SDK tar mode to the source mode on Windows. ZIP execute bits depend
 on the name and the Lantern archive always uses regular data files.
 
+## Check changes against a tagged release
+
+Run `make build/rustv2` and `python3 tools/check_compatibility.py --reference /path/to/0.0.4/rustv1 --lint` from a checkout with the `v0.0.4` tag. Use `--revision` to compare a different local revision with its matching compiler. The [source comparison](../docs/toolchain.md#check-source-compatibility) records the resolved commit, accepted inputs, skips, lint rejections and differences in `build/source-compatibility.json`. `python3 tests/source_compatibility.py` checks that mismatched versions, emission failures, changed output and changed diagnostics are caught. A change in reference acceptance counts warrants investigation.
+
 ## Language and offline upgrade checks
 
 Run the `Verify native RustV SDKs` workflow on `main` with `targets=all`

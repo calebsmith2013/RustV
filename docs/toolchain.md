@@ -395,6 +395,30 @@ make compiler
 build/rustv1 emit-module examples/station_report.rv -o build/station_report.rs
 ```
 
+### Check source compatibility
+
+Use an installed compiler from a previous release to find the files that
+release could translate on their own. Run the comparison from a Git
+checkout with the corresponding tag available locally.
+
+```sh
+make build/rustv2
+python3 tools/check_compatibility.py --revision v0.0.4 \
+  --reference previous/build/rustv1 --lint
+```
+
+The command extracts the selected revision into a temporary directory.
+It checks the reference version and runs `emit-module` on each RustV
+source. Every input accepted by the reference must still translate in
+all three current stages. The current stages must agree byte for byte.
+Generated code may change between releases.
+
+The optional `--lint` compares diagnostics and exit codes across the
+current stages. A file that depends on types in another file can emit a
+module yet fail lint on its own. `build/source-compatibility.json` lists
+those files separately from inputs the reference skipped. Use the
+project tests to check linking and runtime behavior.
+
 ## Compile speed
 
 `make bench` times seven native builds per workload after a warm-up, then runs 2,000 sleeping children alongside a busy child. On Linux it samples process threads and resident memory. Run it after the SDK build on an otherwise idle machine. Measure cold SDK installation, first external Cargo build, source-only rebuild and warm native compilation separately. The V comparison in the initial study used V 0.5.3's default backend. Equivalent applications and matching cache conditions are needed for comparisons.
