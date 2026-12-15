@@ -38,6 +38,10 @@ For portable releases, build the manual once after changing `VERSION`. Use that 
 
 The packager checks `compiled/playground.json` against the kit so a stale development manual cannot break offline exports. Run `python3 tests/sdk_package_list.py` for the packaging checks. `tests/installers.py` exercises the scripts against a local distribution. Test installed commands from a fresh directory and include paths containing spaces. Check live download links separately after publication.
 
+## Bootstrap freshness
+
+`compile_staged` in `Makefile` writes executables and generated compiler stages to unique staging directories and stamps them with the time the build started. This lets a later `make` see inputs changed while a job was running. Run `python3 tests/staged_build.py` to simulate a late edit, an unchanged repeat and a failed link. Run `make bootstrap-report` after changing compiler inputs.
+
 ## Comparing the 0.0.5 frontend
 
 Use `v0.0.4`'s `compiler/` as the shared input for the benchmark above. On x86-64 Linux, two optimized stage-one comparisons after introducing synchronous translation, borrowed reads and small call lowering met the 25% aggregate reduction goal. The inputs had 43,611, 41,204 and 51,280 bytes. The compiler workload emitted 578 explicit clones and 144 pins, down from 840 and 171. Hardware instruction counts dropped about 30% on each workload. These are local measurements. Timings varied with machine load. Measure again on the release candidate, including full application builds separately.

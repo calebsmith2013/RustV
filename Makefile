@@ -80,12 +80,16 @@ build/toolchain.id: FORCE
 
 # Running the docs and native builds together can start two identical
 # rustc invocations. Give each linker its own object files, then install
-# only a completed executable. A failed build leaves the last one usable.
+# only a completed file. A failed build leaves the last one usable.
+# Date the output at the start of the job. An edit made during codegen
+# or linking must still be newer than the result on the next invocation.
 define compile_staged
 @set -eu; staged=$$(mktemp -d "$(@D)/.$(@F).XXXXXXXX"); \
 trap 'rm -rf "$$staged"' EXIT; \
 trap 'exit 1' HUP INT TERM; \
+: > "$$staged/started"; \
 $(1) -o "$$staged/$(@F)"; \
+touch -r "$$staged/started" "$$staged/$(@F)"; \
 mv -f "$$staged/$(@F)" "$@"
 endef
 
@@ -93,10 +97,10 @@ build/rustv0: $(COMPILER_SOURCES) build/toolchain.id
 	$(call compile_staged,rustc --edition=2021 bootstrap/compiler.rs)
 
 $(STAGE1): $(COMPONENTS) build/rustv0
-	build/rustv0 emit-sync --inline $(COMPONENTS) -o $@
+	$(call compile_staged,build/rustv0 emit-sync --inline $(COMPONENTS))
 
 $(STAGE2): $(COMPONENTS) build/rustv1
-	build/rustv1 emit-sync --inline $(COMPONENTS) -o $@
+	$(call compile_staged,build/rustv1 emit-sync --inline $(COMPONENTS))
 
 build/rustv1: $(COMPILER_SOURCES) $(STAGE1)
 	$(call compile_stage,)
@@ -331,6 +335,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/function_values.py
 	python3 tests/signatures.py
 	python3 tests/symbols.py
+	python3 tests/staged_build.py
 	python3 tests/value_calls.py
 	python3 tests/borrowed_reads.py
 	python3 tests/declarations.py

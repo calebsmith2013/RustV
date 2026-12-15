@@ -41,6 +41,7 @@
 
 ### Fixed
 
+- A compiler source edit made during an active build now triggers a rebuild on the next `make`. A failed bootstrap stage keeps the previous complete file.
 - A submitted task can use a captured comparator, sequence callback or retry operation. Cancelling a retry preserves changes already made to local variables.
 - Cancelling a function now cancels unfinished `spawn` children, including during the implicit join. An ordinary early return still waits for them.
 
