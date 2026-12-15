@@ -1804,11 +1804,11 @@ impl Parser {
                 return Ok(read);
             }
         }
-        let leaf = self.declarations.leaf(&target);
-        if scope.stored_body && leaf.is_some() {
+        let direct = self.declarations.direct_call(&target);
+        if scope.stored_body && direct.is_some() {
             self.deferred_calls.insert(target.clone());
         }
-        let builtin = setup.is_empty() && types.is_empty() && !omitted && leaf.is_none();
+        let builtin = setup.is_empty() && types.is_empty() && !omitted && direct.is_none();
         if builtin {
             let words = &self.words.all[start..self.words.pos - 1];
             if let Some(read) = scope.value_read(&target, words, &args) {
@@ -1866,7 +1866,7 @@ impl Parser {
         let call = self.test_call(pos, target, format!("{prefix}{target}{types}({args})"));
         let call = if self.synchronous || target.starts_with("::") {
             call
-        } else if leaf.unwrap_or_else(|| operations::value_call(target)) {
+        } else if direct.unwrap_or_else(|| operations::value_call(target)) {
             // Await the value directly. Keep indirection for possible
             // recursive calls, callbacks and tasks with an opaque frame.
             format!("{call}.await")

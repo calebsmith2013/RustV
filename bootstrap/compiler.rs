@@ -39,6 +39,7 @@ mod play;
 #[cfg(not(target_arch = "wasm32"))]
 mod web;
 mod parser;
+mod calls;
 mod signatures;
 mod symbols;
 mod methods;
@@ -368,6 +369,9 @@ fn compile_tokens<S: AsRef<str>>(
     for (index, (file, namespace)) in files.iter_mut().zip(&namespaces).enumerate() {
         declarations.typing.begin_file(&file.words);
         declarations.discover_calls(&mut file.words, namespace, methods, index, &file.starts);
+    }
+    if !libraries.synchronous && !libraries.frontend_only {
+        declarations.plan_calls(&files);
     }
     declarations.methods.link_defaults(&declarations.contracts);
     declarations.constants = constants::fold(&mut files).map_err(|(index, token, message)| {
@@ -1603,6 +1607,14 @@ mod scanner {
                 (c.p_edge as usize, c.p_expected, c.p_actual)
             }).collect(),
         }
+    }
+
+    pub(super) fn direct_calls(bodies: Vec<super::calls::Body>) -> Vec<u64> {
+        let bodies = bodies.into_iter().map(|body| rv_CallBody {
+            p_size: body.size,
+            p_callees: RvList::new(body.callees),
+        }).collect();
+        Arc::unwrap_or_clone(rv_direct_calls(RvList::new(bodies)).0)
     }
 
     pub(super) fn pattern_gap(axes: Vec<super::coverage::Axis>, count: usize, budget: usize)

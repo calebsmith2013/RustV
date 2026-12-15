@@ -39,26 +39,8 @@ enum Usage {
 
 struct Signature {
     layout: Layout,
-    leaf: bool,
-}
-
-// A small body without a call cannot recurse. Every form of invocation,
-// including methods and calls through a variable, needs an opening paren.
-// Conservatively keep indirection for grouped expressions too. The scan
-// is bounded so even malformed declarations keep linear discovery cost.
-fn leaf_body(body: &[String]) -> bool {
-    if !body.first().is_some_and(|word| word == "{") { return false; }
-    let mut depth = 0;
-    for word in body.iter().take(128) {
-        match word.as_str() {
-            "{" => depth += 1,
-            "}" if depth == 1 => return true,
-            "}" => depth -= 1,
-            "(" | "spawn" | "@{" => return false,
-            _ => (),
-        }
-    }
-    false
+    body: Option<(usize, usize)>,
+    direct: bool,
 }
 
 #[derive(Default)]
@@ -231,9 +213,9 @@ impl Declarations {
                             }
                         );
                     }
-                    let leaf = symbol.owner == 0 && shape.defaults.is_empty() && shape.slots.is_empty()
-                        && leaf_body(&words[symbol.end..]);
-                    self.signatures.insert(target, Signature { layout: shape, leaf });
+                    let body = (symbol.owner == 0 && shape.defaults.is_empty() && shape.slots.is_empty())
+                        .then_some((file, symbol.end));
+                    self.signatures.insert(target, Signature { layout: shape, body, direct: false });
                 }
                 "trait" => {
                     enclosing = (&[], &[]);
@@ -275,8 +257,18 @@ impl Declarations {
         self.signatures.contains_key(target)
     }
 
-    pub(super) fn leaf(&self, target: &str) -> Option<bool> {
-        self.signatures.get(target).map(|signature| signature.leaf)
+    pub(super) fn plan_calls(&mut self, files: &[super::constants::Source]) {
+        let items = self.signatures.iter_mut().collect::<Vec<_>>();
+        let names = items.iter().enumerate().map(|(index, (name, _))| (name.as_str(), index as u64))
+            .collect();
+        let bodies = items.iter().map(|(_, item)| super::calls::body(files, item.body, &names)).collect();
+        for ((_, item), cost) in items.into_iter().zip(super::calls::direct_calls(bodies)) {
+            item.direct = cost != 0;
+        }
+    }
+
+    pub(super) fn direct_call(&self, target: &str) -> Option<bool> {
+        self.signatures.get(target).map(|signature| signature.direct)
     }
 
     pub(super) fn callback_slot(&self, target: &str, position: usize) -> Option<CallbackSlot> {

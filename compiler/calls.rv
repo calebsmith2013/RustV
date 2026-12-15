@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A direct await embeds the callee's future in its caller. A cycle would
+// require an infinitely large future. Work up from leaves, using only the
+// previous round so that file order cannot change the nesting limit.
+struct CallBody(int size, list<int> callees);
+
+fn direct_calls(list<CallBody> bodies) -> list<int> {
+    let mut costs = [for body in bodies { 0 }];
+    for level in 0..4 {
+        let mut next = list<int>();
+        for body in bodies {
+            let mut cost = body.size;
+            for callee in body.callees {
+                let child = costs[callee];
+                if child == 0 || cost + child > 256 {
+                    cost = 0;
+                    break;
+                }
+                cost += child;
+            }
+            push(next, cost);
+        }
+        costs = next;
+    }
+    costs
+}
