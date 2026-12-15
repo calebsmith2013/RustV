@@ -24,6 +24,9 @@ with tempfile.TemporaryDirectory(prefix="buffer snapshots ") as tmp:
             assert "let p_item = RvList::element_ref(&" in body(name), body(name)
         for name in ("snapshot", "saved", "captured", "changed"):
             assert ".element(" in body(name), body(name)
+        assert "match String::as_str(&p_row.p_label)" in body("literal_cases")
+        assert "match String::as_str(&p_title)" in body("edit_body")
+        assert "match String::as_str(&(Clone::clone(&p_title)))" in body("edit_guard")
         assert "Clone::clone" not in body("predicates"), body("predicates")
         assert "String::as_str(&p_item.p_label)" in body("score"), body("score")
         assert "rv_starts_with(Clone::clone(&p_title)" in code

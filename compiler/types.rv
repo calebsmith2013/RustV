@@ -55,7 +55,8 @@ fn named_type(text base, list<text> tokens, int start, list<text> standard,
         if pos < end && tokens[pos] == ">" { break; }
     }
     if pos >= end || tokens[pos] != ">" { return expected_type_token(tokens, pos, ">"); }
-    return ParsedType(text_join([base, "<", text_join(args, ","), ">"], ""), pos + 1, "");
+    let parameters = text_join(args, ",");
+    return ParsedType(text_join([base, "<", parameters, ">"], ""), pos + 1, "");
 }
 
 fn parse_type(list<text> tokens, int start, list<text> standard, list<text> external,
@@ -66,8 +67,8 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         return ParsedType("", next, "type nesting exceeds 96 levels");
     }
     if start >= end { return type_name_at(tokens, start); }
-    let word = tokens[start];
-    if word == "fn" {
+    let mut name = tokens[start];
+    if name == "fn" {
         let mut cursor = start + 1;
         if cursor >= end || tokens[cursor] != "(" { return expected_type_token(tokens, cursor, "("); }
         cursor += 1;
@@ -88,14 +89,15 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         let result = if synchronous { output.code } else {
             text_join(["std::pin::Pin<Box<dyn std::future::Future<Output=", output.code, "> + Send>>"], "")
         };
-        return ParsedType(text_join(["std::sync::Arc<dyn Fn(", text_join(args, ","), ") -> ", result,
+        let parameters = text_join(args, ",");
+        return ParsedType(text_join(["std::sync::Arc<dyn Fn(", parameters, ") -> ", result,
             " + Send + Sync>"], ""), output.next, "");
     }
-    if word == "_" {
+    if name == "_" {
         if infer { return ParsedType("_", start + 1, ""); }
         return ParsedType("", start + 1, "a declaration needs a concrete type or a type parameter instead of _");
     }
-    if word == "(" {
+    if name == "(" {
         let mut cursor = start + 1;
         let mut fields = list<text>();
         while cursor < end && tokens[cursor] != ")" {
@@ -115,18 +117,16 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         let tuple = if list_len(fields) == 0 { "()" } else { "(" + text_join(fields, ",") + ",)" };
         return ParsedType(tuple, cursor + 1, "");
     }
-    if !letter(text_byte_at(word, 0)) { return type_name_at(tokens, start); }
+    if !letter(text_byte_at(name, 0)) { return type_name_at(tokens, start); }
     let mut pos = start + 1;
     let qualified = pos < end && tokens[pos] == ".";
-    let name = if qualified {
-        option_unwrap_or(map_get(aliases, word), word)
-    } else { word };
+    if qualified { name = option_unwrap_or(map_get(aliases, name), name); }
     let map_type = name == "map" || name == "map_key_view" || name == "map_value_view";
     if pos < end && tokens[pos] == "<" && (name == "box" || name == "list" || name == "set" || map_type || name == "option" || name == "result") {
         let value = parse_type(tokens, pos + 1, standard, external, aliases, synchronous, infer, depth + 1);
         if value.error != "" { return value; }
         pos = value.next;
-        let mut second = "String";
+        let mut second = "";
         if map_type || (name == "result" && pos < end && tokens[pos] == ",") {
             if pos >= end || tokens[pos] != "," { return expected_type_token(tokens, pos, ","); }
             let other = parse_type(tokens, pos + 1, standard, external, aliases, synchronous, infer, depth + 1);
@@ -140,7 +140,10 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
             let base = if name == "map_key_view" { "RvMapKeys" } else { if name == "map_value_view" { "RvMapValues" } else { "RvMap" } };
             code = text_join([base, "<", value.code, ",", second, ">"], "");
         }
-        else if name == "result" { code = text_join(["std::result::Result<", value.code, ",", second, ">"], ""); }
+        else if name == "result" {
+            if second == "" { second = "String"; }
+            code = text_join(["std::result::Result<", value.code, ",", second, ">"], "");
+        }
         else {
             let base = match name {
                 "box" { "RvBox" }
@@ -188,7 +191,8 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         // or the missing standard import at its original position.
         return ParsedType("", pos, "unknown type module");
     }
-    return named_type(text_join(["rv_", name], ""), tokens, pos, standard, external, aliases, synchronous, infer, depth);
+    let base = text_join(["rv_", name], "");
+    return named_type(base, tokens, pos, standard, external, aliases, synchronous, infer, depth);
 }
 
 // The driver keeps the declaration key. A call supplies concrete types,
@@ -246,21 +250,19 @@ fn parse_type_parameters(list<text> tokens, int start, text owner,
     while pos < end && tokens[pos] != ">" {
         let item = type_name_at(tokens, pos);
         if item.error != "" { return ParsedParameters(names, bounds, item.next, item.error); }
-        let name = item.code;
         pos = item.next;
-        if name == owner {
-            return ParsedParameters(names, bounds, pos, "type parameter " + name + " hides the enclosing type");
+        if item.code == owner {
+            return ParsedParameters(names, bounds, pos, "type parameter " + item.code + " hides the enclosing type");
         }
-        if reserved_type(name) {
-            return ParsedParameters(names, bounds, pos, "reserved type parameter " + name);
+        if reserved_type(item.code) {
+            return ParsedParameters(names, bounds, pos, "reserved type parameter " + item.code);
         }
-        if set_contains(seen, name) {
-            return ParsedParameters(names, bounds, pos, "duplicate type parameter " + name);
+        if !set_insert(seen, item.code) {
+            return ParsedParameters(names, bounds, pos, "duplicate type parameter " + item.code);
         }
-        set_insert(seen, name);
         let mut bound = "";
         if pos < end && tokens[pos] == ":" {
-            let parsed = parse_bounds(tokens, pos + 1, name, freestanding, traits);
+            let parsed = parse_bounds(tokens, pos + 1, item.code, freestanding, traits);
             if parsed.error != "" { return ParsedParameters(names, bounds, parsed.next, parsed.error); }
             bound = parsed.code;
             pos = parsed.next;
@@ -268,8 +270,8 @@ fn parse_type_parameters(list<text> tokens, int start, text owner,
                 return ParsedParameters(names, bounds, pos, "the json bound requires use std json;");
             }
         }
-        push(names, "rv_" + name);
-        push(bounds, "rv_" + name + ": Clone" + bound);
+        push(names, text_join(["rv_", item.code], ""));
+        push(bounds, text_join(["rv_", item.code, ": Clone", bound], ""));
         if pos >= end || tokens[pos] != "," { break; }
         pos += 1;
     }
@@ -370,7 +372,8 @@ fn parse_signature(list<text> tokens, int start, list<text> standard, list<text>
         if callback {
             let trait_name = if synchronous { "Fn" } else { "std::ops::AsyncFn" };
             let suffix = if writable { "Mut" } else { "" };
-            code = text_join(["impl ", trait_name, suffix, "(", text_join(inputs, ","), ") -> ", code], "");
+            let parameters = text_join(inputs, ",");
+            code = text_join(["impl ", trait_name, suffix, "(", parameters, ") -> ", code], "");
         }
         pos = name.next;
         push(params, SignatureParameter(name.code, code, writable, callback, list_len(inputs), pos));

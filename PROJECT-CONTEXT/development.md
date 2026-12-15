@@ -17,7 +17,15 @@ The [0.0.5 development snapshot](https://github.com/ktheindifferent/RustV/commit
 
 Run `python3 tools/bench_frontend.py --links 4000 --repetitions 6 --reference PREVIOUS build/rustv1` to exercise linked variables resolved by one final assignment. Ranking the variable groups during the solver rewrite took the median from 4,815 to 670 ms for that input. This compares unoptimized stage-one builds immediately before and after ranking. The generated code matched byte for byte.
 
-For a broader comparison, compile both drivers with `-Copt-level=2` and use `--compiler-sources` with the compiler directory from `511e65c`. On this x86-64 Linux host, `perf stat -r 4 -e instructions:u` for each `emit-module` counted 54.4, 67.7, 51.6 and 155.4 million instructions for the compiler, generic headers, comparisons and 4,000 links. The earlier snapshot used 52.8, 61.6, 50.5 and 153.3 million respectively. Sharing type names and avoiding unnecessary expansion work saved up to 5% over the first solver revision. Generic headers still cost more than the earlier snapshot.
+For a broader comparison, compile both drivers with `-Copt-level=2` and use `--compiler-sources` with the compiler directory from `511e65c`. On this x86-64 Linux host, `perf stat -r 4 -e instructions:u` counted the following millions of instructions per `emit-module` process.
+
+| Compiler | RustV sources | Generic headers | Comparisons | 4,000 links |
+| --- | ---: | ---: | ---: | ---: |
+| `511e65c` | 52.8 | 61.6 | 50.5 | 153.3 |
+| `cbfea6d` | 53.5 | 67.0 | 51.8 | 155.6 |
+| Shared argument lists and parser updates | 50.8 | 61.3 | 48.9 | 149.3 |
+
+The last row uses the public UTF-8 byte read, fewer temporary strings in `compiler/types.rv`, final-use transfers and shared argument lists in the solver. Valgrind DHAT counted 98,101 allocations on the generic headers, down from 126,282 before the SDK signature and parser work. Wall-clock and CPU timings varied on this shared machine. Use the instruction counts for a repeatable comparison of these inputs.
 
 ### Compiler startup on 2026-12-15
 

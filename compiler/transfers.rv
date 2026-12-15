@@ -37,7 +37,7 @@ fn rebind_argument(list<text> tokens, int first) -> int {
 
 // The last read of each local may leave a function in a returned call or
 // tuple. A branch, closure, index or propagation can leave the other reads
-// unevaluated. Accept just nested positional calls over single-token values.
+// unevaluated. Nested calls, enum constructors and sums are unconditional.
 // Bound the scan because the driver also checks each remaining suffix.
 fn return_end(list<text> tokens, int open, bool explicit) -> int {
     let count = list_len(tokens);
@@ -60,7 +60,11 @@ fn return_end(list<text> tokens, int open, bool explicit) -> int {
                 return 0;
             }
             value = false;
-        } else if tokens[pos] == "," {
+        } else if tokens[pos] == "," || (!value && (tokens[pos] == "+" || tokens[pos] == "-")) {
+            value = true;
+        } else if tokens[pos] == ":" && (tokens[pos - 1] == ":" || (pos + 1 < count && tokens[pos + 1] == ":")) {
+            // Accept both halves of an enum path. Named arguments have a
+            // single colon and keep their own evaluation plan.
             value = true;
         } else if value {
             let head = text_byte_at(tokens[pos], 0);

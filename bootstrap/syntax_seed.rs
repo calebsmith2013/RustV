@@ -100,6 +100,8 @@ pub(super) fn return_end(words: Arc<Vec<String>>, open: usize, explicit: bool) -
             }
             ")" if depth > 1 => { depth -= 1; value = false; }
             "," => value = true,
+            "+" | "-" if !value => value = true,
+            ":" if words[pos - 1] == ":" || words.get(pos + 1).is_some_and(|w| w == ":") => value = true,
             word if value && word.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '"') => {
                 value = false;
             }

@@ -28,6 +28,9 @@ with TemporaryDirectory(prefix="RustV value transfer ") as folder:
                      "rv_checked(p_rows,false)", "(p_log).rv_add(6u64)", "rv_suffix(p_line,",
                      "Result::Ok(p_items)", "return p_items;",
                      duplicate, "rv_Message::v_Value(p_label)",
+                     "(rv_Message::v_Value(p_label),RvAdd::rv_plus(p_pos,1u64),)",
+                     "(RvAdd::rv_plus(p_left,Clone::clone(&p_right)),p_right,)",
+                     "let __arg_1 = Clone::clone(&p_suffix); let __arg_0 = Clone::clone(&p_original);",
                      "(p_first,p_last,)", "rv_append(p_items,p_value)", "rv_append(p_items,7u64)",
                      nested, "rv_suffix(p_back,", "rv_suffix(Clone::clone(&p_saved),",
                      "rv_repeat(Clone::clone(&p_items),"):

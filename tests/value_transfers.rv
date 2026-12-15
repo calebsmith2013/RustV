@@ -77,7 +77,21 @@ fn delayed_exit(list<int> items) -> result<list<int>> {
     ok(items)
 }
 
+fn envelope(text label, int pos) -> (Message, int) {
+    return (Message::Value(label), pos + 1);
+}
+
+fn combine(text left, text right) -> (text, text) { (left + right, right) }
+
+fn reorder(text original, text suffix) -> text {
+    return join_parts(ending: suffix, beginning: original);
+}
+fn join_parts(text beginning, text ending) -> text { beginning + ending }
+
 fn main() -> result<unit> {
+    let (Message::Value(mark), next) = envelope("label", 6) else { return err("message"); };
+    if mark != "label" || next != 7 || combine("abc", "def") != ("abcdef", "def") ||
+        reorder("from", "to") != "fromto" { return err("tuple slots"); }
     let pair = duplicate("copy");
     let Message::Value(value) = message("case") else { return err("enum"); };
     let (first, last) = names("one", "two");

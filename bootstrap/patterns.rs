@@ -949,6 +949,7 @@ impl Parser {
         let pos = self.words.pos - 1;
         let mut value = self.expression(scope, 0)?;
         let input = self.expression_type(scope, pos + 1);
+        let end = self.words.pos;
         self.expect("{")?;
         let output = self.declarations.typing.graph.branch(pos);
         self.flow.push(FlowOp::v_Choice);
@@ -1023,7 +1024,12 @@ impl Parser {
             return Ok(lists::lower_match(value, arms));
         }
         if coverage.family == Some("text") {
-            value = format!("String::as_str(&({value}))");
+            // A guard can change the subject before a later arm sees it.
+            // Literal tests without captures finish before any body runs.
+            let borrowed = if arms.iter().all(|arm| arm.guard.is_none() && arm.names.is_empty()) {
+                scope.text_piece(&self.words.all[pos + 1..end])
+            } else { None };
+            value = borrowed.unwrap_or_else(|| format!("String::as_str(&({value}))"));
         }
         Ok(lower_match(value, arms))
     }

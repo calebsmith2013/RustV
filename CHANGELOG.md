@@ -58,9 +58,9 @@
 
 - Compiler startup does less work for short programs. The first library call looks up only the signatures, argument labels and record fields it needs. Compare five small programs in fresh compiler processes with [the startup benchmark](docs/toolchain.md#compile-speed).
 
-- Type inference balances links between unresolved variables. `tools/bench_frontend.py --links 4000` measures how quickly a late annotation or assignment resolves a group of related types.
+- Type inference balances links between unresolved variables and shares type arguments with the solver. The compiler also builds generic signatures with fewer temporary strings. `tools/bench_frontend.py --links 4000` measures how quickly a late annotation or assignment resolves a group of related types.
 
-- Simple updates such as `rows = append(rows, item);` can reuse storage across helper calls, callbacks and methods. A function returning a call, tuple or constructor can also pass on the last use of each local. Saved snapshots still see their original values. `make bench-updates` measures these patterns.
+- Simple updates such as `rows = append(rows, item);` can reuse storage across helper calls, callbacks and methods. A function returning a call, tuple or constructor can also pass on the last use of each local, including nested enums and sums. Saved snapshots still see their original values. `make bench-updates` measures these patterns.
 
 - Standalone checks now report `E0282` when a value or generic call still needs type information after all uses are known. Annotate empty values such as `let rows: list<int> = [];` or specify an argument such as `none::<text>()`.
 
@@ -72,7 +72,7 @@
 
 - The compiler derives standard callback positions and argument counts from the signature table it shares with the editor. It checks mutable retry callback payloads as well as read-only callbacks.
 
-- Text and byte lengths, prefixes, suffixes and simple text predicates read inputs directly. A short block that only reads fields of one indexed list entry can borrow it. Mutations, returned records and closures still get independent snapshots.
+- Text and byte lengths, prefixes, suffixes and simple text predicates read inputs directly. Matching literal text against a local or field also avoids a copy when there are no guards or captures. A short block that only reads fields of one indexed list entry can borrow it. Mutations, returned records and closures still get independent snapshots.
 
 - Optimized and debug native builds avoid a heap allocation when awaiting small helpers with grouped expressions and short chains of direct calls. Recursive, indirect and large calls retain indirection.
 

@@ -1621,9 +1621,7 @@ mod scanner {
         -> super::inference::Solution
     {
         use rv_TypeKind as Kind;
-        // Most terms are leaves. Share their empty list, and only intern
-        // the names that do not have a dedicated projection or binding rule.
-        let empty = RvList::new(Vec::new());
+        // Intern only names without a dedicated projection or binding rule.
         let mut names = std::collections::HashMap::new();
         let terms = RvList::new(terms.iter().map(|ty| rv_TypeTerm {
             p_kind: match ty.name.as_ref() {
@@ -1648,7 +1646,7 @@ mod scanner {
                     }
                 },
             },
-            p_args: if ty.args.is_empty() { empty.clone() } else { RvList::new(ty.args.clone()) },
+            p_args: RvList(ty.args.clone()),
         }).collect());
         use super::inference::Projection;
         let edges = RvList::new(edges.iter().map(|edge| rv_TypeEdge {

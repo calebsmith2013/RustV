@@ -4,6 +4,7 @@
 //! a fresh inference variable, never shared between different calls.
 use super::interpolation::Field;
 use std::borrow::Cow;
+use std::sync::Arc;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(super) type LocalTypes = BTreeMap<usize, String>;
@@ -42,7 +43,9 @@ pub(super) fn iterable(name: &str) -> bool {
 
 pub(super) struct Term {
     pub name: Cow<'static, str>,
-    pub args: Vec<Id>,
+    // The solver can be replayed after a deferred field is resolved.
+    // Reuse the immutable argument lists across the RustV boundary.
+    pub args: Arc<Vec<Id>>,
 }
 
 #[derive(Clone, Copy)]
@@ -126,7 +129,7 @@ fn solve_types(terms: &[Term], edges: &[Edge]) -> Solution {
             if id == variable { return BindingCheck::Recursive; }
             if id == UNKNOWN { return BindingCheck::Opaque; }
             let args = &terms[id as usize].args;
-            if !args.is_empty() && seen.insert(id) { pending.extend(args); }
+            if !args.is_empty() && seen.insert(id) { pending.extend(args.iter().copied()); }
         }
         BindingCheck::Valid
     }
@@ -441,10 +444,11 @@ impl Graph {
         if self.terms.is_empty() {
             self.terms.push(Term {
                 name: "_".into(),
-                args: vec![],
+                args: Arc::default(),
             });
         }
         let id = self.terms.len() as Id;
+        let args = if args.is_empty() { self.terms[0].args.clone() } else { Arc::new(args) };
         self.terms.push(Term { name, args });
         id
     }

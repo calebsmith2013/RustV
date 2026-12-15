@@ -41,7 +41,31 @@ fn predicates(text value, text part, bytes block, bytes bytes_part) -> bool {
     text_contains(value, part,) && strings.ascii_hex("A1") && !strings.ascii_digits(part) &&
     data.len(block) == 4 && data.starts_with(block, bytes_part,) && data.ends_with(block, bytes_part)
 }
+fn literal_cases(Row row) -> int {
+    match row.label {
+        "雪" | "ice" { 1 }
+        "other" { 2 }
+        _ { 0 }
+    }
+}
+fn edit_body(mut text title) -> text {
+    match title {
+        "old" { title = "updated"; }
+        _ {}
+    }
+    title
+}
+fn edit_guard(mut text title) -> text {
+    match title {
+        "old" if prefix(|| { title = "new"; "no" }) == "yes" { "failed guard" }
+        "old" { title }
+        _ { "lost snapshot" }
+    }
+}
+
 fn main() -> result<unit> {
+    if literal_cases(Row("ice", 3)) != 1 || edit_body("old") != "updated" ||
+        edit_guard("old") != "new" { return err("text matches"); }
     let rows = [Row("雪", 4), Row("abc", 5)];
     if score(Table(rows), 2) != 7 || sample(rows) != "雪" || snapshot(rows) != "雪" {
         return err("row snapshot");
