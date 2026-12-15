@@ -138,8 +138,13 @@ fn totals() -> result<list<int>> {
     task.gather(group)
 }
 fn test_pool() -> result<unit> {
-    let values = totals()?;
-    if values[31] != 63 { return err("bad result"); }
+    // A group returns results in completion order. Check every job once.
+    let mut values = totals()?;
+    if list_len(values) != 32 { return err("wrong job count"); }
+    list_sort(values);
+    for i in 0..32 {
+        if values[i] != i * 2 + 1 { return err("bad result"); }
+    }
     ok(())
 }
 ''')

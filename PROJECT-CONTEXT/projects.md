@@ -119,6 +119,8 @@ The importer sends `emit-sync --for-cargo` only when staging ordinary RustV file
 
 `rustv test --coverage` instruments statement starts and expression callbacks only in application sources. `bootstrap/parser.rs` registers token positions. `bootstrap/test_coverage.rs` converts these to source lines, groups repeated hits per test, checks the exact threshold and writes LCOV via a staged file. Test processes report atomic flags through `bootstrap/test_hits.rs` even on an unwinding panic. Missing data makes the run incomplete. Run `python3 tests/test_coverage.py` for project scope, filtering, CRLF, failed assertions, methods, concurrent jobs and report protection.
 
+`tests/test_coverage.py` checks the LCOV hits of a callback submitted to 32 jobs. Groups yield [completion order](../docs/api/task.md#choose-input-order-or-completion-order). Check the count and sorted values in the test body so completion order can vary without changing the covered application lines.
+
 ### Local dependency locks
 
 `rustv lock` records resolved dependency paths, manifests, sources and literal asset bytes in `RustV.lock`. `bootstrap/workspace.rs` retains canonical dependency paths during discovery. `bootstrap/lockfile.rs` makes them relative and sorted, then sends a NUL-delimited request to `rustv-import --hash-files` so the seed remains dependency-free. `--locked` verifies on project resolution. Explicit source lists and unlocked builds retain their behavior. Run `python3 tests/locks.py build/rustv1` for relocation, edits and protected outputs.
