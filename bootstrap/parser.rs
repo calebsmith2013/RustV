@@ -106,6 +106,7 @@ struct Scope {
     return_type: super::inference::Id,
     stored_body: bool,
     in_callback: bool,
+    callback_body: usize,
     transfer: Option<usize>,
     return_end: usize,
     output_hint: Option<std::rc::Rc<str>>,
@@ -1082,9 +1083,10 @@ impl Parser {
     }
 
     fn starts_library_type(&self, module: &str) -> bool {
-        if !self.at(".") || self.words.as_slice().get(2).is_none_or(|t| t != ":") {
-            return false;
-        }
+        self.at(".") && self.words.as_slice().get(2).is_some_and(|t| t == ":") && self.library_module(module)
+    }
+
+    fn library_module(&self, module: &str) -> bool {
         let module = self.aliases.get(module).map_or(module, String::as_str);
         module == "lantern" || self.standard.contains(module)
     }
@@ -1150,7 +1152,9 @@ impl Parser {
 
     // Each slot specifies whether the callee may advance captured state.
     // Reborrow a stateful parameter for one call so the owner can reuse it.
-    fn callback_argument(&mut self, scope: &Scope, arity: usize, inline: bool, writable: bool) -> Result<String> {
+    fn callback_argument(
+        &mut self, scope: &Scope, arity: usize, inline: bool, writable: bool, forward: bool,
+    ) -> Result<String> {
         if !self.at("|") && !self.at("||") {
             let pos = self.words.pos;
             let name = self.name()?;
@@ -1170,6 +1174,9 @@ impl Parser {
                     }
                     return Ok(format!("&mut p_{name}"));
                 }
+                if forward && !writable && self.move_callback(scope, pos, &name) {
+                    return Ok(format!("p_{name}"));
+                }
                 if !self.synchronous {
                     // Some runtime calls take Fn(...) -> Future. A borrowed AsyncFn
                     // alone doesn't implement that trait. Return its future from a
@@ -1180,9 +1187,24 @@ impl Parser {
                 return Ok(format!("&p_{name}"));
             }
             let callback = self.qualified(name)?;
-            self.declarations.typing.function_reference(&callback, pos, self.words.pos);
+            self.runtime_use(&callback)?;
+            let (suffix, slots) = if self.has_type_arguments() {
+                self.path_separator()?;
+                self.expect("<")?;
+                let (types, slots) = self.instantiation()?;
+                self.check_function_types(pos, &callback, types.len())?;
+                (format!("::<{}>", types.join(",")), slots)
+            } else {
+                (String::new(), Vec::new())
+            };
+            self.declarations.typing.function_reference(&callback, pos, self.words.pos, &slots);
             self.declarations.callback(pos, &callback, arity);
-            return Ok(callback);
+            if Self::uses_site(&callback) {
+                let args = (0..arity).map(|i| format!("arg{i}")).collect::<Vec<_>>();
+                let call = self.site_value(pos, &args);
+                return Ok(format!("|{}| {call}", args.join(",")));
+            }
+            return Ok(callback + &suffix);
         }
         if !inline {
             return Err("this call requires a named callback".into());
@@ -1264,7 +1286,7 @@ impl Parser {
         self.declarations.typing.graph.remember(first, self.words.pos, id);
         let body = if setup.is_empty() { body } else { format!("{{ {setup}{body} }}") };
         if !matches!(mode, ClosureMode::Borrowed { .. }) {
-            let captures = self.snapshot(scope, body_start)?;
+            let captures = self.snapshot(scope, body_start, false)?;
             if matches!(mode, ClosureMode::Job(_)) {
                 // Each job owns a fresh copy of its captures. Keep the
                 // concrete future type so a job can be spawned directly.
@@ -1282,8 +1304,9 @@ impl Parser {
             // A nested async closure that borrows its environment can make
             // an otherwise valid job fail the Send check. Give read-only
             // captures a snapshot once per callback, outside the inner loop.
-            // Forwarded callback parameters still borrow the original caller.
-            if let Ok(captures) = self.snapshot(scope, body_start) {
+            // A single-use callback can move in too. Reused or stateful
+            // parameters still borrow the original caller.
+            if let Ok(captures) = self.snapshot(scope, body_start, true) {
                 if !captures.is_empty() {
                     return Ok(format!("{{ {captures}async move |{}|{annotation} {body} }}", params.join(",")));
                 }
@@ -1303,12 +1326,10 @@ impl Parser {
         self.arguments_for(target, scope, first, signature)
     }
 
-    fn arguments_for(
-        &mut self, target: &str, scope: &Scope, first: usize, signature: super::semantic_types::Interface,
-    ) -> Result<Arguments> {
-        let pos = self.words.pos - 1;
-        let game = matches!(target, "lantern::rv_run" | "lantern::rv_sketch");
-        self.game_loop |= game;
+    // A function reference may execute far from its original name. Keep
+    // the same target checks and runtime requirements as a direct call.
+    fn runtime_use(&mut self, target: &str) -> Result<Option<(usize, usize, &'static str)>> {
+        self.game_loop |= matches!(target, "lantern::rv_run" | "lantern::rv_sketch");
         self.canvas |= target == "lantern::rv_frame";
         // Lantern callbacks are always last. Keep each argument count,
         // callback arity and missing-argument hint in the same entry.
@@ -1332,6 +1353,16 @@ impl Parser {
                 _ => {}
             }
         }
+        Ok(lantern)
+    }
+
+    fn arguments_for(
+        &mut self, target: &str, scope: &Scope, first: usize, signature: super::semantic_types::Interface,
+    ) -> Result<Arguments> {
+        let pos = self.words.pos - 1;
+        let game = matches!(target, "lantern::rv_run" | "lantern::rv_sketch");
+        let lantern = self.runtime_use(target)?;
+        let lantern_name = target.trim_start_matches("lantern::rv_");
         let standard = operations::lookup(target)?;
         let task = target.strip_prefix("rustv_modules::task::rv_");
         let job = matches!(task, Some("submit" | "parallel_map" | "map_limit" | "try_map"));
@@ -1380,7 +1411,10 @@ impl Parser {
                 } else if job && (self.at("|") || self.at("||")) {
                     self.closure(scope, ClosureMode::Job(arity))?
                 } else {
-                    self.callback_argument(scope, arity, inline, writable)?
+                    // User and library callbacks accept AsyncFn. A task
+                    // adapter may instead need Fn returning a fixed future.
+                    let forward = declared.is_some() || (standard.is_some() && task.is_none());
+                    self.callback_argument(scope, arity, inline, writable, forward)?
                 };
                 if declared.is_some() {
                     if let Some(trace) = &mut self.trace {
@@ -1638,7 +1672,7 @@ impl Parser {
         let stored = self.stored_argument(scope);
         let arity = if comparator { 2 } else { 1 };
         let key = if stored { self.forward_value(scope, arity)? }
-            else { self.callback_argument(scope, arity, true, false)? };
+            else { self.callback_argument(scope, arity, true, false, false)? };
         self.expect_expression(scope, callback_at, *callback);
         let wait = if self.synchronous { "" } else { ".await" };
         let call = if comparator {
@@ -1723,6 +1757,22 @@ impl Parser {
         Ok((types, slots))
     }
 
+    fn check_function_types(&mut self, pos: usize, target: &str, n: usize) -> Result<()> {
+        match target {
+            _ if target.starts_with("rv_") => self.declarations.type_arguments(pos, &target[3..], n),
+            _ => {
+                let Some((module, name, expected)) = super::semantic_types::explicit_parameters(target) else {
+                    return Err("explicit types require a generic declaration, an option or result constructor, or a JSON decoder".into());
+                };
+                if n != expected {
+                    let suffix = if expected == 1 { "" } else { "s" };
+                    return Err(format!("{module}.{name} expects {expected} type argument{suffix}, got {n}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
     // Keep the declaration key independent of the rendered path. Callback
     // slots, record fields and arity checks still use the unadorned name.
     fn explicit_call(&mut self, token: String, scope: &Scope) -> Result<String> {
@@ -1780,16 +1830,7 @@ impl Parser {
             | "rustv_modules::http::rv_read_json" => {
                 if n != 1 { return Err(format!("JSON decoding expects 1 type argument, got {n}")); }
             }
-            _ if target.starts_with("rv_") => self.declarations.type_arguments(pos, &target[3..], n),
-            _ => {
-                let Some((module, name, expected)) = super::semantic_types::explicit_parameters(&target) else {
-                    return Err("explicit types require a generic declaration, an option or result constructor, or a JSON decoder".into());
-                };
-                if n != expected {
-                    let suffix = if expected == 1 { "" } else { "s" };
-                    return Err(format!("{module}.{name} expects {expected} type argument{suffix}, got {n}"));
-                }
-            }
+            _ => self.check_function_types(pos, &target, n)?,
         }
         let suffix = format!("::<{}>", types.join(","));
         if self.at(".") {
@@ -1801,7 +1842,14 @@ impl Parser {
         if self.at(":") {
             return self.construct_named_type(target, scope, pos, &suffix, &slots);
         }
-        if !self.at("(") { return Err("expected a call or constructor after type arguments".into()); }
+        if !self.at("(") {
+            if target.starts_with("rv_") && !self.declarations.is_function(&target)
+                && !operations::prelude_value(&target)
+            {
+                return Err("expected a call or constructor after type arguments".into());
+            }
+            return self.stored_reference(pos, target, &suffix, &slots);
+        }
         self.resolved_call(pos, target, &suffix, &slots, scope, false)
     }
 
@@ -1828,6 +1876,25 @@ impl Parser {
         self.resolved_call(pos, target, "", &[], scope, loop_source)
     }
 
+    fn uses_site(target: &str) -> bool {
+        matches!(target, "rustv_modules::error::rv_here" | "rustv_modules::error::rv_trace")
+    }
+
+    fn site_value(&mut self, pos: usize, args: &[String]) -> String {
+        let call = self.source_site(pos, args);
+        if self.synchronous { call } else { format!("std::future::ready({call})") }
+    }
+
+    fn source_site(&mut self, pos: usize, args: &[String]) -> String {
+        let site = format!("__RUSTV_ERROR_SITES[{}]", self.error_sites.len());
+        self.error_sites.push(pos);
+        if args.is_empty() {
+            format!("rustv_modules::error::here({site})")
+        } else {
+            format!("rustv_modules::error::trace({},{site})", args.join(","))
+        }
+    }
+
     fn resolved_call(&mut self, pos: usize, target: String, types: &str, slots: &[super::inference::Id], scope: &Scope, loop_source: bool) -> Result<String> {
         if matches!(target.as_str(), "rv_sorted_by" | "rv_sorted_with")
             && !self.declarations.is_function(&target) && self.declarations.constructor_fields(&target).is_none()
@@ -1843,14 +1910,8 @@ impl Parser {
         }
         let start = self.words.pos + 1;
         let Arguments { setup, values: args, omitted } = self.call_arguments(&target, scope, pos, slots)?;
-        if matches!(target.as_str(), "rustv_modules::error::rv_here" | "rustv_modules::error::rv_trace") {
-            let site = format!("__RUSTV_ERROR_SITES[{}]", self.error_sites.len());
-            self.error_sites.push(pos);
-            let call = if args.is_empty() {
-                format!("rustv_modules::error::here({site})")
-            } else {
-                format!("rustv_modules::error::trace({},{site})", args.join(","))
-            };
+        if Self::uses_site(&target) {
+            let call = self.source_site(pos, &args);
             return Ok(named_arguments::with_setup(setup, call));
         }
         // A record can share a helper's name. Its constructor must take
@@ -2197,17 +2258,23 @@ impl Parser {
             _ if self.at(".") && self.words.as_slice().get(2).is_some_and(|t| t == "(") => {
                 return Err(self.unknown_module("value", &token));
             }
-            _ if self.declarations.is_function(&format!("rv_{token}")) => {
-                let target = format!("rv_{token}");
-                let arity = self.declarations.parameter_names(&target).unwrap().len();
-                self.deferred_calls.insert(target.clone());
-                self.declarations.typing.function_reference(&target, self.words.pos - 1, self.words.pos);
-                self.function_reference(&target, arity)
+            _ if self.at(".") && self.library_module(&token) => {
+                let first = self.words.pos - 1;
+                let target = self.qualified(token)?;
+                self.stored_reference(first, target, "", &[])?
             }
-            _ => match self.declarations.constants.get(&token) {
-                Some(value) => value.reference(&token),
-                None => return Err(self.unknown_value(scope, &token)),
-            },
+            _ => {
+                let target = format!("rv_{token}");
+                if !self.declarations.is_function(&target) {
+                    if let Some(value) = self.declarations.constants.get(&token) {
+                        return Ok(value.reference(&token));
+                    }
+                    if !operations::core_function(&target) {
+                        return Err(self.unknown_value(scope, &token));
+                    }
+                }
+                self.stored_reference(self.words.pos - 1, target, "", &[])?
+            }
         })
     }
 
@@ -2507,7 +2574,8 @@ impl Parser {
         Ok(body)
     }
 
-    fn body_with_prefix(&mut self, scope: Scope, result: Option<&str>, prefix: &str) -> Result<String> {
+    fn body_with_prefix(&mut self, mut scope: Scope, result: Option<&str>, prefix: &str) -> Result<String> {
+        scope.callback_body = self.words.pos;
         let mut body = String::new();
         let output = scope.return_type;
         self.write_block(scope, &mut body, prefix, output, true)?;

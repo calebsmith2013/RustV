@@ -14,7 +14,7 @@ mod type_requirements;
 pub(super) use type_requirements::ordered_key;
 #[path = "layout.rs"]
 pub(super) mod layout;
-pub(super) use standard::{comparison_bound, explicit_parameters, operation_layout, operation_names};
+pub(super) use standard::{comparison_bound, explicit_parameters, operation_layout, operation_names, reference_layout};
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) use standard::{editor_signatures, editor_types, sdk_package, standard_labels};
 
@@ -711,15 +711,16 @@ impl Types {
 
     // The final argument of a function term is its result, even when
     // the parameter list is empty. Each reference gets fresh generics.
-    pub fn function_reference(&mut self, target: &str, first: usize, end: usize) {
+    pub fn function_reference(&mut self, target: &str, first: usize, end: usize, slots: &[Id]) -> Id {
         if !self.model.functions.contains_key(target) && standard::header(target).is_none() {
-            return;
+            return UNKNOWN;
         }
-        let signature = self.interface(target, Some(first));
+        let signature = self.bind_signature(target, Some(first), slots, UNKNOWN, true);
         let mut parts = signature.inputs;
         parts.push(signature.output);
         let id = self.graph.term("fn", parts);
         self.graph.remember(first, end, id);
+        id
     }
 
     pub fn callable(&mut self, pos: usize, id: Id) -> Interface {
@@ -840,6 +841,12 @@ impl Types {
     }
 
     pub fn specialize(&mut self, target: &str, site: Option<usize>, slots: &[Id], receiver: Id) -> Interface {
+        self.bind_signature(target, site, slots, receiver, false)
+    }
+
+    fn bind_signature(
+        &mut self, target: &str, site: Option<usize>, slots: &[Id], receiver: Id, reference: bool,
+    ) -> Interface {
         let header = self
             .model
             .functions
@@ -903,7 +910,7 @@ impl Types {
         }
         if let Some(site) = site {
             for (index, &slot) in variables.iter().take(header.variables).enumerate() {
-                self.graph.generic_argument(site, index, slot);
+                self.graph.generic_argument(site, index, slot, reference);
             }
             for (index, bound) in &header.bounds {
                 if let Some(&id) = variables.get(*index) {

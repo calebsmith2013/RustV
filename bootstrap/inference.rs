@@ -285,7 +285,7 @@ impl Requirement {
 #[derive(Clone, Copy)]
 enum Need {
     Value(Id),
-    Argument(usize),
+    Argument { index: usize, reference: bool },
 }
 
 struct EmptyOption {
@@ -392,8 +392,8 @@ impl Graph {
         }
     }
 
-    pub fn generic_argument(&mut self, pos: usize, index: usize, slot: Id) {
-        self.need_shape(pos, slot, Need::Argument(index));
+    pub fn generic_argument(&mut self, pos: usize, index: usize, slot: Id, reference: bool) {
+        self.need_shape(pos, slot, Need::Argument { index, reference });
     }
 
     pub fn incomplete_value(&mut self, pos: usize, value: Id) {
@@ -450,7 +450,7 @@ impl Graph {
         }
         // A literal explains more than the anonymous slot of its enclosing
         // call. Emit a single diagnostic even after a chain of aliases.
-        requests.sort_by_key(|(pos, _, cause)| (matches!(cause, Need::Argument(_)), *pos));
+        requests.sort_by_key(|(pos, _, cause)| (matches!(cause, Need::Argument { .. }), *pos));
         let mut reported = HashSet::new();
         let mut sites = HashSet::new();
         for (pos, slot, cause) in requests {
@@ -461,7 +461,14 @@ impl Graph {
             if matches!(cause, Need::Value(_)) && !sites.insert(pos) { continue; }
             let binding = self.binding_for(links, pos, actual).map(|i| &words[i]);
             let message = match cause {
-                Need::Argument(index) => {
+                Need::Argument { index, reference: true } => {
+                    let hint = binding.map_or_else(
+                        || "supply a concrete function type".to_owned(),
+                        |name| format!("give `{name}` a concrete type"),
+                    );
+                    format!("cannot infer type argument {} for this function value\n  = {hint}", index + 1)
+                }
+                Need::Argument { index, reference: false } => {
                     let mut message = format!(
                         "cannot infer type argument {} at this call\n  = supply explicit type arguments with ::<...>", index + 1
                     );

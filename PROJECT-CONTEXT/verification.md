@@ -9,6 +9,8 @@ Run commands from the repository root. See [toolchain prerequisites](../docs/too
 | Translation benchmarks | `make bench-frontend` checks equal output across all stages and saves `build/bench-frontend.json`. The medians include process startup and warm output-file checks. Compare on the same host and build profile. Clone and pin counts describe the generated source. For a prior release use `python3 tools/bench_frontend.py --reference previous/build/rustv1 --compiler-sources previous/compiler --repetitions 15 build/rustv1`. Compare the recorded input hashes before comparing runs. |
 | Compiler startup | `python3 tools/bench_frontend.py --startup --repetitions 50 --reference previous/build/rustv1 build/rustv1` rotates short checks in new processes. Both compilers need `check --fast`. |
 | Seed and regenerated compiler | `make check-bootstrap` and `make check-language` |
+| Function values | `python3 tests/library_functions.py` checks native programs, synchronous hosts, explicit callbacks in `no_std` exports and diagnostics. `tests/language_programs.py --web` includes the same program. |
+| Library signatures | `python3 tests/library_catalog.py` checks function values across native modules and translates the synchronous engine references. Add `--engine build/lantern-local/lantern-engine` to compile the engine checks with the pinned library. |
 | Library and interop | `make check-standard` and `make check-interop` |
 | CLI and Lantern starters | `python3 tests/launch.py build` |
 | SDK diagnostics | `python3 tests/sdk_commands.py build/rustv1` |

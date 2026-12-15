@@ -111,8 +111,20 @@ Read-only async callbacks with local captures receive a snapshot outside the loo
 
 ### Recursive closures
 
-For a callback argument, `bootstrap/function_values.rs` distinguishes
-a named callback from a call that produces a stored function. Keep
+For a callback argument, `compiler/callbacks.rv` and the independent seed
+in `bootstrap/syntax_seed.rs` distinguish a named callback from a factory
+call. Skip nested type arguments, including function result arrows.
+`bootstrap/function_values.rs` binds core and module signatures at the
+reference site. Capture a source location there for error helpers.
+Box the selected asynchronous function's future directly so borrowed
+inputs live through the call. Synchronous hosts keep direct calls. In
+engine callbacks give `Canvas` and `Input` fresh lifetimes for each call.
+
+`callback_once` recognizes single-use, read-only parameters passed to
+another callback. Moving them into that call lets the native backend
+prove that a suspended grid or sequence operation can run on another
+thread. Repeatable scopes, mutable parameters and references in
+interpolated strings keep the existing borrow. Keep
 `semantic_types.rs` conservative for aliases and generic parameters.
 A field, index or `?` can extract a function even when the producing
 call returns a container. `tests/aliases.py` checks a later factory and

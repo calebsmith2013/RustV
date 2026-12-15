@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Distinguish a named callback from an expression producing one. Type
+// arguments may contain nested collections and function return arrows.
+fn callback_value(list<text> tokens, int first, bool local, bool declared, bool factory) -> bool {
+    let count = list_len(tokens);
+    if first >= count { return false; }
+    match tokens[first] {
+        "|" | "||" { return false; }
+        "if" | "match" | "(" { return true; }
+        _ {}
+    }
+    let mut pos = first + 1;
+    let qualified = pos < count && tokens[pos] == ".";
+    if qualified { pos += 2; }
+    if pos + 2 < count && tokens[pos] == ":" && tokens[pos + 1] == ":" && tokens[pos + 2] == "<" {
+        pos += 3;
+        let mut depth = 1;
+        while pos < count && depth != 0 {
+            if tokens[pos] == "<" { depth += 1; }
+            if tokens[pos] == ">" && tokens[pos - 1] != "-" { depth -= 1; }
+            pos += 1;
+        }
+    }
+    // Parenthesize a local that would otherwise name a declaration.
+    if !qualified && declared && pos < count && (tokens[pos] == "," || tokens[pos] == ")") {
+        return false;
+    }
+    if local { return true; }
+    if pos >= count { return false; }
+    if qualified { return tokens[pos] == "("; }
+    if tokens[pos] == "[" { return true; }
+    if tokens[pos] != "(" { return false; }
+    if factory { return true; }
+    // A call returning a container can still yield a function through
+    // indexing, a field or propagation. Leave ordinary draw() to the
+    // named-callback diagnostic if its declaration returns a plain value.
+    let mut depth = 1;
+    pos += 1;
+    while pos < count && depth != 0 {
+        if tokens[pos] == "(" { depth += 1; }
+        if tokens[pos] == ")" { depth -= 1; }
+        pos += 1;
+    }
+    if pos >= count { return false; }
+    match tokens[pos] {
+        "[" | "." | "?" | "(" { true }
+        _ { false }
+    }
+}
+
+// A read-only callback parameter with one use in the current function
+// can be forwarded by value. Never move out of repeating control flow.
+// A use inside an interpolated string may be hidden in a single token.
+fn callback_once(list<text> tokens, int body, int at, text name) -> bool {
+    if body >= at || at >= list_len(tokens) || tokens[body] != "{" || tokens[at] != name {
+        return false;
+    }
+    let mut depth = 1;
+    for pos in body + 1..list_len(tokens) {
+        match tokens[pos] {
+            "{" { depth += 1; }
+            "}" {
+                depth -= 1;
+                if depth == 0 { return pos > at; }
+            }
+            "while" | "for" | "loop" { if pos < at { return false; } }
+            _ {
+                if pos != at && tokens[pos] == name { return false; }
+                if text_contains(tokens[pos], "{") && text_contains(tokens[pos], name) { return false; }
+            }
+        }
+    }
+    false
+}

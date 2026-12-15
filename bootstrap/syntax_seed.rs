@@ -500,3 +500,73 @@ pub(super) fn pattern_field(words: Arc<Vec<String>>, start: usize) -> (rv_Patter
         Ok(name) => (v_Short(name), start + 1),
     }
 }
+
+// Mirror compiler/callbacks.rv without using the bootstrapped parser.
+pub(super) fn callback_value(
+    words: Arc<Vec<String>>, first: usize, local: bool, declared: bool, factory: bool,
+) -> bool {
+    let Some((name, mut tail)) = words.get(first..).and_then(|rest| rest.split_first()) else { return false };
+    match name.as_str() {
+        "|" | "||" => return false,
+        "if" | "match" | "(" => return true,
+        _ => {}
+    }
+    let qualified = tail.first().is_some_and(|token| token == ".");
+    if qualified { tail = tail.get(2..).unwrap_or_default(); }
+    if let [a, b, open, rest @ ..] = tail {
+        if a == ":" && b == ":" && open == "<" {
+            let mut depth = 1;
+            tail = &[];
+            for (i, token) in rest.iter().enumerate() {
+                match token.as_str() {
+                    "<" => depth += 1,
+                    ">" if i == 0 || rest[i - 1] != "-" => depth -= 1,
+                    _ => continue,
+                }
+                if depth == 0 {
+                    tail = &rest[i + 1..];
+                    break;
+                }
+            }
+        }
+    }
+    let next = tail.first().map(String::as_str);
+    if !qualified && declared && matches!(next, Some("," | ")")) { return false; }
+    if local { return true; }
+    if qualified { return next == Some("("); }
+    if next != Some("(") { return next == Some("["); }
+    if factory { return true; }
+    let mut depth = 0;
+    for (i, token) in tail.iter().enumerate() {
+        match token.as_str() {
+            "(" => depth += 1,
+            ")" => depth -= 1,
+            _ => continue,
+        }
+        if depth == 0 {
+            return tail.get(i + 1).is_some_and(|s| matches!(s.as_str(), "[" | "." | "?" | "("));
+        }
+    }
+    false
+}
+
+pub(super) fn callback_once(words: Arc<Vec<String>>, body: usize, at: usize, name: &str) -> bool {
+    if body >= at || at >= words.len() || words[body] != "{" || words[at] != name {
+        return false;
+    }
+    let mut depth = 1;
+    for (index, token) in words.iter().enumerate().skip(body + 1) {
+        match token.as_str() {
+            "{" => depth += 1,
+            "}" => {
+                depth -= 1;
+                if depth == 0 { return index > at; }
+            }
+            "while" | "for" | "loop" if index < at => return false,
+            _ if index != at && token == name => return false,
+            _ if token.contains('{') && token.contains(name) => return false,
+            _ => {}
+        }
+    }
+    false
+}

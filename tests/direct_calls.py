@@ -85,12 +85,17 @@ with tempfile.TemporaryDirectory(prefix="direct calls ") as folder:
             # Direct arithmetic skips construction and polling of a future.
             # A spawned call and a stored reference still obtain a future.
             assert "__scalar_rv_twice(p_n)" in code and "__scalar_rv_total(2u64)" in code
-            assert "let child = rv_twice(7u64)" in code and "rv_twice(arg0).await" in code
+            assert "let child = rv_twice(7u64)" in code
+            # Only the stored reference boxes the callee's future. A direct
+            # call still uses the scalar entry without an intermediate future.
+            stored = "Box::pin(rv_twice(arg0))"
+            assert code.count(stored) == 1 and "rv_twice(arg0).await" not in code
+            ordinary = code.replace(stored, "")
             for name in ("generic", "pause", "after", "mark", "left", "right", "defaulted",
                          "self_call", "indirect", "loop_read", "depth5", "wide"):
                 assert f"__scalar_rv_{name}(" not in code, name
             for name in ("twice", "total", "depth3", "depth4", "generic"):
-                assert f"rv_{name}(" in code and f"Box::pin(rv_{name}(" not in code, (stage, name)
+                assert f"rv_{name}(" in code and f"Box::pin(rv_{name}(" not in ordinary, (stage, name)
             for name in ("left", "right", "self_call", "map_len", "depth5", "indirect", "via",
                          "loop_read", "large", "wide", "__defaults_rv_defaulted"):
                 prefix = "" if name.startswith("_") else "rv_"

@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math as m;
+use std seq;
+use std iter as it;
+use std grid;
+use std error as issue;
+use std text as words;
+
+type Change<T> = fn(T) -> T;
+type Mapping = fn(list<int>, Change<int>) -> list<int>;
+struct Label(fn(text) -> text convert);
+struct Boxed(int field);
+
+fn boxed(int n) -> Boxed { Boxed(n) }
+fn twice<T: number>(T n) -> T { n + n }
+fn apply<T>(T x, fn(T) -> T transform) -> T { transform(x) }
+fn select(bool add) -> fn(i64, i64) -> i64 {
+    if add { m.saturating_add } else { m.saturating_sub }
+}
+fn step<T: integer + send>() -> fn(T, int) -> T { m.rotate_right::<T> }
+fn keep<T>(T x) -> T { x }
+
+fn via(list<int> xs, fn(int) -> int f) -> list<int> {
+    seq.map(xs, |n| f(n) + 1)
+}
+fn reuse(fn(int) -> int f) -> int {
+    let previous = seq.map([3], f);
+    let next = seq.map([4], |n| f(n));
+    previous[0] + next[0]
+}
+fn repeat(fn(int) -> int f) -> int {
+    let mut sum = 0;
+    for i in [1, 2] { sum += seq.map([i], f)[0]; }
+    sum
+}
+fn locate(fn() -> issue.Location here) -> issue.Location { here() }
+fn factory<T: send>() -> Change<T> { keep::<T> }
+fn main() -> result<unit> {
+    let length: fn(list<text>) -> int = list_len;
+    let render = int_text;
+    let empty = is_none::<int>;
+    let names = seq.map([0, 1, 2], render);
+    if length(names) != 3 || names[1] != "1" || !empty(none()) { return err("prelude"); }
+    let here = issue.here;
+    let stored = here();
+    let borrowed = locate(issue.here);
+    if stored.line == 0 || borrowed.line <= stored.line || stored.source != borrowed.source {
+        return err("locations");
+    }
+    if apply(7, factory::<int>()) != 7 || apply(6, keep::<fn(int) -> int>(twice::<int>)) != 12 {
+        return err("generic factories");
+    }
+    let increment: fn(i64, i64) -> i64 = m.saturating_add;
+    let cap = 9223372036854775807i64;
+    if increment(cap, 1i64) != cap || select(false)(-1i64, 2i64) != -3i64 {
+        return err("inferred arguments");
+    }
+    let width = m.count_ones::<i64>;
+    let swap = m.swap_bytes64::<int>;
+    let convert: Change<int> = twice::<_>;
+    if width(-1i64) != 64 || swap(0x10) != 0x1000_0000_0000_0000 ||
+       convert(21) != 42 || step::<int>()(2, 1) != 1 {
+        return err("explicit arguments");
+    }
+    let identity = keep::<list<option<int>>>;
+    if identity([none(), some(5)]) != [none(), some(5)] { return err("nested types"); }
+    let label = Label(words.upper);
+    let ops: list<fn(text) -> text> = [words.lower, words.upper];
+    if label.convert("hello") != "HELLO" || ops[0]("HEY") != "hey" { return err("callbacks"); }
+    let constant = m.pi;
+    if constant() != m.pi() || apply(9, twice::<int>) != 18 ||
+       seq.map([7, 8], m.count_ones::<int>) != [3, 1] { return err("borrowed"); }
+    let map: Mapping = seq.map;
+    let compute: fn(int, Change<int>) -> int = apply::<int>;
+    if map([2, 3], convert) != [4, 6] || compute(3, convert) != 6 {
+        return err("higher order");
+    }
+    let nested: Mapping = via;
+    if nested([2, 3], convert) != [5, 7] || reuse(convert) != 14 || repeat(convert) != 6 {
+        return err("forwarded callbacks");
+    }
+    let filled = grid.filled::<int>;
+    let board = filled(2, 1, 4)?;
+    if board.cells != [4, 4] { return err("nested grid callback"); }
+    let sum: fn(it.Iter<int>, fn(int, int) -> int) -> option<int> = it.reduce;
+    let plus = m.saturating_add::<int>;
+    if sum(it.from_list(board.cells), plus) != some(8) { return err("reduce"); }
+    let merge: fn(list<int>, list<int>, Change<int>) -> list<int> = seq.merge_by;
+    if merge([1, 2], [2, 3], keep::<int>) != [1, 2, 2, 3] { return err("merge"); }
+    let create = boxed;
+    let record = create(13);
+    if record.field != 13 { return err("record result"); }
+    let m = Boxed(9);
+    if m.field != 9 { return err("local field"); }
+    let say = print;
+    say("library functions ok");
+    ok(())
+}

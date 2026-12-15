@@ -106,9 +106,15 @@ pub async fn rv_merge_by<T: Clone, K: Ord>(
     right: RvList<T>,
     key: impl AsyncFn(T) -> K,
 ) -> RvList<T> {
-    let first = rv_map(left.clone(), &key).await;
-    let second = rv_map(right.clone(), key).await;
-    merge_sorted(&left, &right, first.as_slice(), second.as_slice())
+    // Keep one key buffer and one callback. A nested call borrowing key
+    // across suspension would prevent storing merge_by in a Send future.
+    let split = left.as_slice().len();
+    let mut keys = Vec::with_capacity(split + right.as_slice().len());
+    for item in left.elements().chain(right.elements()) {
+        keys.push(key(item).await);
+    }
+    let (first, second) = keys.split_at(split);
+    merge_sorted(&left, &right, first, second)
 }
 
 /// Move the start of a pattern forward or backward. Negative distances

@@ -47,7 +47,7 @@ fn main() {
         ("pair::<int, int, bool>(1, 2);", "pair expects 2 type arguments, got 3"),
         ("pair::<int, text>(3, true);", "found `bool`"),
         ("pair::<int, txt>(3, true);", "txt"),
-        ("pair::<int, int>;", "expected a call or constructor"),
+        ("Boxed::<int>;", "expected a call or constructor"),
         ("none::<int, int>();", "none expects 1 type argument"),
         ("ok::<int, int, int>(1);", "ok expects 1 or 2 type arguments"),
         ("json.decode::<int, text>(\"1\");", "JSON decoding expects 1 type argument"),

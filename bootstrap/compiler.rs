@@ -1841,6 +1841,16 @@ mod scanner {
         (parsed.p_form, parsed.p_next as usize)
     }
 
+    pub fn callback_once(words: Arc<Vec<String>>, body: usize, at: usize, name: &str) -> bool {
+        rv_callback_once(RvList(words), body as u64, at as u64, name.to_owned())
+    }
+
+    pub fn callback_value(
+        words: Arc<Vec<String>>, first: usize, local: bool, declared: bool, factory: bool,
+    ) -> bool {
+        rv_callback_value(RvList(words), first as u64, local, declared, factory)
+    }
+
     pub fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<usize> {
         let pos = rv_rebind_argument(RvList(words), first as u64) as usize;
         (pos != 0).then_some(pos)

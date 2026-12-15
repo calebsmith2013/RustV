@@ -636,6 +636,32 @@ fn main() {
 }
 ```
 
+A function name without parentheses gives you the function itself.
+You can store a [core function](api/core.md) or a function from an
+imported module in the same way. For a generic function, use the
+destination type to select its arguments or give the types explicitly.
+
+```rust
+use std math as m;
+use std seq;
+
+fn main() {
+    let add: fn(i64, i64) -> i64 = m.saturating_add;
+    let bits = m.count_ones::<i64>;
+    let show = int_text;
+    let counts = seq.map([add(3i64, 4i64), 8i64], bits);
+    print(show(counts[0])); // 3
+}
+```
+
+Here `bits` takes an `i64` and returns an `int`. You can also pass
+`m.count_ones::<i64>` straight to `seq.map`. A stored function has
+one concrete signature. Collection updates such as `push` and special
+forms such as `embed_bytes` still need call syntax. A stored function
+requires the same runtime as an ordinary call.
+For `error.here` and `error.trace`, the location is the place where
+the function name appears, including when another function calls it later.
+
 If a local and a declared function share a name, a direct call such
 as `double(2)` or a bare callback argument such as `apply(2, double)`
 uses the declared function. Parenthesize the local to choose its value,
@@ -796,6 +822,7 @@ comes from the arguments and the second must be `int`. Provide a slot for every 
 | `Boxed::<int>(42)` for `struct Boxed<T>(T item);` | `Boxed<int>` |
 | `Prize::<text>::Waiting` | `Prize<text>` |
 | `box::<list<int>>([])` | `box<list<int>>` |
+| `list_len::<text>` as a [function value](#function-values) | `fn(list<text>) -> int` |
 | `sorted_by::<_, int>(rows, priority, 10)` | The key must be an `int`. The list determines the row type. |
 | `map_get::<text, _>(scores, "Ada")` | An option with the value type of `scores` |
 | `none::<int>()` or `some::<int>(42)` | `option<int>` |

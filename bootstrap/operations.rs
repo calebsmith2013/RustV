@@ -36,6 +36,24 @@ pub(super) fn value_call(target: &str) -> bool {
             "encoding::rv_bytes" | "encoding::rv_text" | "encoding::rv_hex" |
             "encoding::rv_unhex" | "encoding::rv_sha256" | "encoding::rv_sha256_parts");
     }
+    prelude_value(target)
+}
+
+// Stored core functions need a real runtime entry point taking values.
+// Mutating operations and compiler syntax have no such entry point.
+pub(super) fn core_function(target: &str) -> bool {
+    prelude_value(target) || matches!(target,
+        "rv_print" | "rv_stderr" | "rv_sleep" | "rv_stdout_terminal" | "rv_args" |
+        "rv_mounts" | "rv_space" | "rv_space_with_timeout" | "rv_write_bytes" |
+        "rv_load_glb" | "rv_load_ppm" | "rv_load_png" | "rv_decode_png" | "rv_encode_png" |
+        "rv_image_bytes" | "rv_image_from_pixels" | "rv_image_height" | "rv_image_pixel" |
+        "rv_image_rgba" | "rv_image_width" | "rv_base_image" | "rv_base_uv_set" |
+        "rv_has_base_image" | "rv_index_count" | "rv_position_axis" | "rv_position_count" |
+        "rv_uv_axis" | "rv_vertex_channel" | "rv_vertex_index")
+}
+
+// These entry points can also use direct calls for value arguments.
+pub(super) fn prelude_value(target: &str) -> bool {
     matches!(target,
         "rv_f32_text" | "rv_byte_at" | "rv_text_byte_at" | "rv_whitespace_width" | "rv_int_text" | "rv_i64_text" | "rv_parse_i64" |
         "rv_csv_row" | "rv_json_string" | "rv_text_join" | "rv_text_split" | "rv_parse_int" | "rv_text_words" |
@@ -43,7 +61,7 @@ pub(super) fn value_call(target: &str) -> bool {
         "rv_box" | "rv_unbox" |
         "rv_is_some" | "rv_is_none" | "rv_is_ok" | "rv_is_err" | "rv_option_unwrap_or" |
         "rv_option_ok_or" | "rv_to_i64" | "rv_to_int" | "rv_sqrt" |
-        "rv_list_len" | "rv_list_first" | "rv_list_last" | "rv_list_contains" |
+        "rv_list_is_sorted" | "rv_list_len" | "rv_list_first" | "rv_list_last" | "rv_list_contains" |
         "rv_list_get" | "rv_list_get_range" | "rv_map_len" | "rv_map_contains" |
         "rv_map_get" | "rv_map_get_before" | "rv_map_first_key" | "rv_map_last_key" |
         "rv_map_keys" | "rv_map_values" | "rv_map_iter_keys" | "rv_map_iter_values" |

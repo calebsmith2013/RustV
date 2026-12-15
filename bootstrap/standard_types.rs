@@ -291,7 +291,9 @@ pub(crate) fn explicit_parameters(target: &str) -> Option<(&'static str, &'stati
     Some((entry.module, entry.name, declared.split(',').count()))
 }
 
-pub(crate) fn operation_layout(target: &str) -> Option<(usize, &'static [(usize, usize)])> {
+type OperationLayout = (usize, &'static [(usize, usize)]);
+
+pub(crate) fn operation_layout(target: &str) -> Option<OperationLayout> {
     let entry = signature(target)?;
     let inputs = &entry.header().params;
     let callbacks = entry.callbacks.get_or_init(|| {
@@ -310,6 +312,24 @@ pub(crate) fn operation_layout(target: &str) -> Option<(usize, &'static [(usize,
             .collect()
     });
     Some((inputs.len(), callbacks))
+}
+
+// A saved function needs its arity now, even in an embedded module
+// where unknown calls would normally be left for the host to resolve.
+pub(crate) fn reference_layout(target: &str) -> super::super::Result<OperationLayout> {
+    let Some((module, name)) = standard_name(target) else {
+        return Err("expected a RustV or standard library function".into());
+    };
+    if name.starts_with(|ch: char| ch.is_ascii_uppercase()) {
+        return Err(format!("construct `{module}.{name}` with its fields before using it as a value"));
+    }
+    operation_layout(target).ok_or_else(|| {
+        let mut message = format!("unknown function `{module}.{name}`");
+        if let Some(best) = super::super::spelling::closest(name, operation_names(module)) {
+            message.push_str(&format!("\n  = did you mean `{best}`?"));
+        }
+        message
+    })
 }
 
 pub(super) fn misspelling(target: &str) -> Option<String> {

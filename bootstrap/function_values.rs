@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! A function value owns snapshots. Existing callback parameters may still
 //! borrow a caller's locals, so they cannot escape into a stored closure.
+use super::super::{inference::Id, semantic_types};
 use super::{Binding, Parser, Result, Scope};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 fn arguments(n: usize) -> Vec<String> {
@@ -27,8 +28,13 @@ impl Parser {
         }
     }
 
-    pub(super) fn snapshot(&self, scope: &Scope, start: usize) -> Result<String> {
-        let mut captured = BTreeSet::new();
+    pub(super) fn move_callback(&self, scope: &Scope, at: usize, name: &str) -> bool {
+        !self.synchronous && !scope.in_callback && scope.loop_kind == super::LoopKind::Outside
+            && super::syntax::callback_once(self.words.all.clone(), scope.callback_body, at, name)
+    }
+
+    pub(super) fn snapshot(&self, scope: &Scope, start: usize, borrowed: bool) -> Result<String> {
+        let mut captured = BTreeMap::new();
         let words = &self.words.all;
         for i in start..self.words.pos {
             let name = &words[i];
@@ -39,14 +45,24 @@ impl Parser {
             if words.get(i + 1).is_some_and(|s| s == ":") && words.get(i + 2).is_some_and(|s| s != ":") {
                 continue;
             }
+            if borrowed && matches!(binding, Binding::Callback { writable: false, .. })
+                && self.move_callback(scope, i, name)
+            {
+                captured.insert(name, true);
+                continue;
+            }
             if matches!(binding, Binding::Callback { .. } | Binding::FrozenCallback) {
                 return Err(format!("stored function cannot capture borrowed callback {name}"));
             }
-            captured.insert(name);
+            captured.insert(name, false);
         }
         let mut setup = String::new();
-        for name in captured {
-            write!(setup, "let p_{name} = Clone::clone(&p_{name}); ").unwrap();
+        for (name, moved) in captured {
+            if moved {
+                write!(setup, "let p_{name} = p_{name}; ").unwrap();
+            } else {
+                write!(setup, "let p_{name} = Clone::clone(&p_{name}); ").unwrap();
+            }
         }
         Ok(setup)
     }
@@ -69,65 +85,81 @@ impl Parser {
         format!("{{ {captures}std::sync::Arc::new(move |{args}| -> {result} {inner}) }}")
     }
 
-    pub(super) fn function_reference(&self, target: &str, arity: usize) -> String {
-        let params = arguments(arity);
-        let wait = if self.synchronous { "" } else { ".await" };
-        let body = format!("{{ {target}({}){wait} }}", params.join(","));
-        let value = self.owned_function(&params, &body, None, "");
-        let inputs = vec!["_"; arity].join(",");
-        format!("({value} as std::sync::Arc<dyn Fn({inputs}) -> _ + Send + Sync>)")
+    pub(super) fn stored_reference(
+        &mut self, first: usize, target: String, suffix: &str, slots: &[Id],
+    ) -> Result<String> {
+        if self.freestanding {
+            return Err("a stored function needs an allocator. Pass the function directly to a callback parameter".into());
+        }
+        self.runtime_use(&target)?;
+        let local = self.declarations.is_function(&target);
+        let (arity, callbacks) = if local {
+            self.deferred_calls.insert(target.clone());
+            (self.declarations.parameter_names(&target).unwrap().len(), &[][..])
+        } else {
+            semantic_types::reference_layout(&target)?
+        };
+        let ty = self.declarations.typing.function_reference(&target, first, self.words.pos, slots);
+        let mut params = arguments(arity);
+        let mut args = params.clone();
+        for (i, param) in params.iter_mut().enumerate() {
+            let slot = self.declarations.callback_slot(&target, i).map(|slot| slot.arity)
+                .or_else(|| callbacks.iter().find(|(index, _)| *index == i).map(|(_, n)| *n));
+            if let Some(n) = slot {
+                // A stored callback is an Arc. The original declaration
+                // borrows a callable, so forward the owned value by closure.
+                let values = (0..n).map(|j| format!("item{j}")).collect::<Vec<_>>().join(",");
+                args[i] = format!("move |{values}| {param}({values})");
+                let inputs = vec!["_"; n].join(",");
+                let output = if self.synchronous { "_" }
+                    else { "std::pin::Pin<Box<dyn std::future::Future<Output=_> + Send>>" };
+                write!(param, ": std::sync::Arc<dyn Fn({inputs}) -> {output} + Send + Sync>").unwrap();
+            }
+        }
+        let mut call = if Self::uses_site(&target) {
+            self.site_value(first, &args)
+        } else {
+            format!("{target}{suffix}({})", args.join(","))
+        };
+        // Use the callee's future directly. A second async block forces
+        // the backend to prove Send across borrowed callback lifetimes.
+        let result = if self.synchronous { "_" } else {
+            call = format!("Box::pin({call})");
+            "std::pin::Pin<Box<dyn std::future::Future<Output=_> + Send>>"
+        };
+        let params = params.join(",");
+        let value = format!("std::sync::Arc::new(move |{params}| -> {result} {{ {call} }})");
+        let mut inputs = vec!["_"; arity];
+        if self.synchronous && self.standard.contains("engine") {
+            // Canvas and Input borrow their host for just one call. Name
+            // those types in Fn so each invocation gets fresh lifetimes.
+            let graph = &self.declarations.typing.graph;
+            if let Some(("fn", types)) = graph.parts(ty) {
+                for (input, &slot) in inputs.iter_mut().zip(types) {
+                    *input = match graph.parts(slot) {
+                        Some(("engine.Canvas", _)) => "rustv_modules::engine::Canvas",
+                        Some(("engine.Input", _)) => "rustv_modules::engine::Input",
+                        _ => "_",
+                    };
+                }
+            }
+        }
+        let inputs = inputs.join(",");
+        // A typed binding keeps the inferred output available for field
+        // access, even when the caller gave no annotation. A cast to the
+        // same trait object leaves the result unresolved until too late.
+        Ok(format!("{{ let callback: std::sync::Arc<dyn Fn({inputs}) -> _ + Send + Sync> = {value}; callback }}"))
     }
 
     pub(super) fn stored_argument(&self, scope: &Scope) -> bool {
-        let words = self.words.as_slice();
-        let Some(name) = words.first() else { return false };
-        // Bare callback names have always referred to declared functions
-        // even if a pattern or local happens to bind a same-named value.
-        // Parentheses explicitly select the local, as in apply(x, (f)).
-        if matches!(words.get(1).map(String::as_str), Some("," | ")"))
-            && self.declarations.is_function(&format!("rv_{name}"))
-        {
-            return false;
-        }
-        if matches!(scope.bindings.get(name), Some(Binding::Immutable | Binding::Mutable))
-            || matches!(name.as_str(), "if" | "match" | "(")
-        {
-            return true;
-        }
-        if matches!(name.as_str(), "|" | "||") {
-            return false;
-        }
-        match words.get(1).map(String::as_str) {
-            Some("[") => true,
-            Some(".") => words.get(3).is_some_and(|s| s == "("),
-            Some("(") => {
-                // A bare call in a callback slot needs a factory. Use the
-                // declaration index, which also includes later files. Keep
-                // the by-name hint for an accidental draw() or a typo.
-                if scope.bindings.contains_key(name)
-                    || name == "option_unwrap_or"
-                    || self.declarations.typing.may_return_function(&format!("rv_{name}"))
-                {
-                    return true;
-                }
-                // A call returning a container can still yield a function
-                // through indexing, a field or the propagation operator.
-                let mut depth = 0;
-                for (index, token) in words.iter().enumerate().skip(1) {
-                    match token.as_str() {
-                        "(" => depth += 1,
-                        ")" => depth -= 1,
-                        _ => continue,
-                    }
-                    if depth == 0 {
-                        return words.get(index + 1)
-                            .is_some_and(|s| matches!(s.as_str(), "[" | "." | "?" | "("));
-                    }
-                }
-                false
-            }
-            _ => false,
-        }
+        let Some(name) = self.words.as_slice().first() else { return false };
+        let binding = scope.bindings.get(name);
+        let local = matches!(binding, Some(Binding::Immutable | Binding::Mutable));
+        let target = format!("rv_{name}");
+        let declared = self.declarations.is_function(&target);
+        let factory = binding.is_some() || name == "option_unwrap_or"
+            || (declared && self.declarations.typing.may_return_function(&target));
+        super::syntax::callback_value(self.words.all.clone(), self.words.pos, local, declared, factory)
     }
 
     pub(super) fn forward_value(&mut self, scope: &Scope, arity: usize) -> Result<String> {
