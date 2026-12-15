@@ -64,6 +64,14 @@ impl Parser {
     pub(super) fn stored_argument(&self, scope: &Scope) -> bool {
         let words = self.words.as_slice();
         let Some(name) = words.first() else { return false };
+        // Bare callback names have always referred to declared functions
+        // even if a pattern or local happens to bind a same-named value.
+        // Parentheses explicitly select the local, as in apply(x, (f)).
+        if matches!(words.get(1).map(String::as_str), Some("," | ")"))
+            && self.declarations.is_function(&format!("rv_{name}"))
+        {
+            return false;
+        }
         matches!(scope.bindings.get(name), Some(Binding::Immutable | Binding::Mutable))
             || matches!(name.as_str(), "if" | "match" | "(")
             || words.get(1).is_some_and(|s| s == "(" || s == "[")

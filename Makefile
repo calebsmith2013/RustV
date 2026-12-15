@@ -26,9 +26,9 @@ COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs
 COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/option.rs stdlib/modules/result.rs
 COMPILER_SOURCES += bootstrap/starters.rs bootstrap/exercises.rs $(wildcard examples/lantern/*.rv examples/lantern/*.json)
 COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tutorials/ferry/* docs/tutorials/post/*)
-COMPONENTS := $(basename $(notdir $(sort $(wildcard compiler/*.rv))))
-STAGE1 := $(addprefix build/,$(addsuffix .rs,$(COMPONENTS)))
-STAGE2 := $(addprefix build/,$(addsuffix -stage2.rs,$(COMPONENTS)))
+COMPONENTS := $(sort $(wildcard compiler/*.rv))
+STAGE1 := build/scanner.rs
+STAGE2 := build/scanner-stage2.rs
 LIBRARIES := librustv_std.rlib librustv_modules.rlib librustv_audio.rlib librustv_parquet.rlib
 SDK_LIBS := $(LIBRARIES) librustv_lantern.rlib librustv_visual_check.rmeta librustv_visual_check.rlib
 SDK_GUIDES := stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv examples/embedded/*.rv examples/embedded/*.rs examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
@@ -89,11 +89,11 @@ endef
 build/rustv0: $(COMPILER_SOURCES) build/toolchain.id
 	$(call compile_staged,rustc --edition=2021 bootstrap/compiler.rs)
 
-$(STAGE1): build/%.rs: compiler/%.rv build/rustv0
-	build/rustv0 emit-module $< -o $@
+$(STAGE1): $(COMPONENTS) build/rustv0
+	build/rustv0 emit-sync --inline $(COMPONENTS) -o $@
 
-$(STAGE2): build/%-stage2.rs: compiler/%.rv build/rustv1
-	build/rustv1 emit-module $< -o $@
+$(STAGE2): $(COMPONENTS) build/rustv1
+	build/rustv1 emit-sync --inline $(COMPONENTS) -o $@
 
 build/rustv1: $(COMPILER_SOURCES) $(STAGE1)
 	$(call compile_stage,)
@@ -109,7 +109,7 @@ build/rustv2: $(COMPILER_SOURCES) $(STAGE2)
 	$(call compile_stage,-stage2)
 
 define compile_stage
-$(call compile_staged,$(foreach part,$(COMPONENTS),RUSTV_$(shell echo $(part) | tr a-z A-Z)_RS="$(abspath build/$(part)$(1).rs)") \
+$(call compile_staged,RUSTV_SCANNER_RS="$(abspath build/scanner$(1).rs)" \
 rustc --edition=2021 $(2) --cfg rv_scanner bootstrap/compiler.rs)
 endef
 
@@ -330,6 +330,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/pattern_coverage.py
 	python3 tests/inference.py
 	python3 tests/synchronous.py
+	python3 tests/inline_modules.py
 	python3 tests/native_library.py
 	python3 tests/assets.py build/rustv2
 	build/rustv2 emit-sync --slices $(SDL_KERNELS) -o build/sdl_slices-stage2.rs

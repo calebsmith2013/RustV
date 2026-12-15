@@ -22,11 +22,6 @@ def inspect(source, stages, folder):
     if len(set(emitted)) != 1:
         mismatch = next(i for i, value in enumerate(emitted) if value != emitted[0])
         raise SystemExit(f"{source.name} differs between {stages[0].name} and {stages[mismatch].name}")
-    for suffix in ("", "-stage2"):
-        built = BUILD / f"{source.stem}{suffix}.rs"
-        if not built.is_file() or built.read_bytes() != emitted[0]:
-            raise SystemExit(f"Rebuilt {source.name} differs from {built.name}. Check the stage inputs.")
-    target.replace(BUILD / f"{source.stem}-stage3.rs")
     # Count directly declared functions. Source size alone isn't a measure
     # of how much compiler behavior is independent of the host.
     return {
@@ -48,10 +43,25 @@ def main():
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         folder = Path(tmp)
         results = [inspect(source, stages, folder) for source in sources]
+        # The installed compiler runs the assembled synchronous frontend.
+        # Verify that exact input as well as each asynchronous module above.
+        bundles = []
+        for stage in stages:
+            target = folder / f"frontend-{stage.name}.rs"
+            subprocess.run([stage, "emit-sync", "--inline", *sources, "-o", target], check=True)
+            bundles.append(target.read_bytes())
+        if len(set(bundles)) != 1:
+            raise SystemExit("The assembled synchronous frontend differs between stages")
+        for suffix in ("", "-stage2"):
+            built = BUILD / f"scanner{suffix}.rs"
+            if not built.is_file() or built.read_bytes() != bundles[0]:
+                raise SystemExit(f"Rebuilt frontend differs from {built.name}. Check the stage inputs.")
+        target.replace(BUILD / "scanner-stage3.rs")
         report = {
             "version": (ROOT / "VERSION").read_text().strip(),
             "stages": [stage.name for stage in stages],
             "components": results,
+            "frontend_sha256": hashlib.sha256(bundles[0]).hexdigest(),
             "totals": {field: sum(row[field] for row in results)
                        for field in ("functions", "code_lines", "generated_bytes")},
         }

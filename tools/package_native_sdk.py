@@ -159,7 +159,8 @@ def native_build(stage, work, target, profile, compiler, version):
     seed = work / ("rustv0" + exe)
     common = [compiler, "--edition=2021"]
     subprocess.run([*common, ROOT / "bootstrap/compiler.rs", "-o", seed], check=True)
-    modules = {name: ROOT / "compiler" / (name + ".rv") for name in COMPILER_MODULES}
+    sources = [ROOT / "compiler" / (name + ".rv") for name in COMPILER_MODULES]
+    modules = {}
     if profile == "gitbox":
         modules.update({name: ROOT / "core" / (name + ".rv") for name in ("csv", "glob", "time")})
         modules["gitbox_research"] = ROOT / "ports/gitbox/storage/research.rv"
@@ -169,6 +170,9 @@ def native_build(stage, work, target, profile, compiler, version):
         modules["lantern"] = lantern
     env = {**os.environ, "RUSTC": str(compiler), "RUSTV_LIBGIT2_WORKTREE_MODES": "1"}
     env.pop("LIBGIT2_NO_VENDOR", None)
+    scanner = work / "scanner.rs"
+    subprocess.run([seed, "emit-sync", "--inline", *sources, "-o", scanner], check=True)
+    env["RUSTV_SCANNER_RS"] = str(scanner)
     for name, source in modules.items():
         emitted = work / (name + ".rs")
         subprocess.run([seed, "emit-module", source, "-o", emitted], check=True)

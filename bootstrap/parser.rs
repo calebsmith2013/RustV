@@ -1440,7 +1440,9 @@ impl Parser {
             let call = self.call(&format!("p_{token}"), scope)?;
             return Ok(if self.synchronous { call } else { format!("Box::pin({call}).await") });
         }
-        if self.at("(") && scope.bindings.contains_key(&token) {
+        if self.at("(") && scope.bindings.contains_key(&token)
+            && !self.declarations.is_function(&format!("rv_{token}"))
+        {
             return self.invoke_value(&format!("p_{token}"), scope);
         }
         if self.at("(") {

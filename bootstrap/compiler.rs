@@ -267,6 +267,7 @@ struct Libraries {
     assets: assets::Assets,
     playground: Option<PlaygroundCalls>,
     synchronous: bool,
+    inline: bool,
     abi: Option<abi::Interface>,
     sdk_only: bool,
     packages: std::collections::BTreeSet<String>,
@@ -910,15 +911,20 @@ fn compile_command(
     if application && !checking {
         workspace::build(&mut args)?;
     }
-    let source_map = args.first().is_some_and(|arg| arg == "emit-sync")
-        && args.get(1).is_some_and(|arg| arg == "--source-map");
-    if source_map {
-        args.remove(1);
-    }
-    let slices = args.first().is_some_and(|arg| arg == "emit-sync")
-        && args.get(1).is_some_and(|arg| arg == "--slices");
-    if slices {
-        args.remove(1);
+    let (mut source_map, mut inline, mut slices) = (false, false, false);
+    if args.first().is_some_and(|arg| arg == "emit-sync") {
+        while let Some(flag) = args.get(1) {
+            let selected = match flag.to_str().unwrap_or_default() {
+                "--source-map" => &mut source_map,
+                "--inline" => &mut inline,
+                "--slices" => &mut slices,
+                _ => break,
+            };
+            if *selected { return Err(format!("duplicate emit-sync option {}", flag.to_string_lossy())); }
+            *selected = true;
+            args.remove(1);
+        }
+        if inline && slices { return Err("--inline and --slices cannot be combined".into()); }
     }
     let native = slices || args.first().is_some_and(|arg| arg == "build-lib" || arg == "emit-header");
     if args.len() < 4
@@ -927,7 +933,7 @@ fn compile_command(
         || !(native || application || args[0] == "emit-sync" || args[0] == "emit-module")
     {
         return Err(
-            "usage: rustv1 build [--sdk-only] [-O|--optimize] [--lantern-host HOST.rs [--test]] SOURCE.rv|SOURCE.rs [SOURCE ...] -o OUTPUT | check [--lib] PROJECT | run [-O] SOURCE... [-- ARG...] | preview [--frame N] SOURCE... -o IMAGE.png | new --lantern DIRECTORY | emit-module SOURCE.rv [SOURCE ...] -o OUTPUT | emit-sync [--slices]|emit-header|build-lib SOURCE.rv [SOURCE ...] -o OUTPUT"
+            "usage: rustv1 build [--sdk-only] [-O|--optimize] [--lantern-host HOST.rs [--test]] SOURCE.rv|SOURCE.rs [SOURCE ...] -o OUTPUT | check [--lib] PROJECT | run [-O] SOURCE... [-- ARG...] | preview [--frame N] SOURCE... -o IMAGE.png | new --lantern DIRECTORY | emit-module SOURCE.rv [SOURCE ...] -o OUTPUT | emit-sync [--inline|--slices]|emit-header|build-lib SOURCE.rv [SOURCE ...] -o OUTPUT"
                 .into(),
         );
     }
@@ -940,7 +946,7 @@ fn compile_command(
         check_output(file, output)?;
     }
     let synchronous = native || host.is_some() || args[0] == "emit-sync";
-    let mut libraries = Libraries { sdk_only, synchronous, abi: native.then(|| abi::Interface::new(slices)), ..Default::default() };
+    let mut libraries = Libraries { sdk_only, synchronous, inline, abi: native.then(|| abi::Interface::new(slices)), ..Default::default() };
     #[cfg(portable_sdk)]
     if options.incremental.is_some() {
         libraries.incremental_project = options.program_manifest.as_deref()
@@ -1419,22 +1425,9 @@ fn main() {
 #[cfg(rv_scanner)]
 #[allow(unused, nonstandard_style)]
 mod scanner {
-    include!("runtime.rs");
+    // The compiler components cannot suspend. Compile the whole set as
+    // one synchronous RustV module in the scope containing these adapters.
     include!(env!("RUSTV_SCANNER_RS"));
-
-    include!(env!("RUSTV_RECORDS_RS"));
-
-    include!(env!("RUSTV_EXPRESSIONS_RS"));
-
-    include!(env!("RUSTV_TYPES_RS"));
-
-    include!(env!("RUSTV_SYNTAX_RS"));
-
-    include!(env!("RUSTV_PATTERNS_RS"));
-    include!(env!("RUSTV_SYMBOLS_RS"));
-    include!(env!("RUSTV_CONSTRAINTS_RS"));
-    include!(env!("RUSTV_COVERAGE_RS"));
-    include!(env!("RUSTV_INFERENCE_RS"));
 
     pub(super) fn solve_types(terms: &[super::inference::Term], edges: &[(u64, u64)])
         -> super::inference::Solution
@@ -1447,7 +1440,7 @@ mod scanner {
             p_expected: expected,
             p_actual: actual,
         }).collect());
-        let result = block_on(rv_infer_types(terms, edges));
+        let result = rv_infer_types(terms, edges);
         super::inference::Solution {
             links: Arc::unwrap_or_clone(result.p_links.0),
             conflicts: result.p_conflicts.0.iter().map(|c| {
@@ -1465,7 +1458,7 @@ mod scanner {
             p_low: RvList::new(a.low),
             p_high: RvList::new(a.high),
         }).collect();
-        let answer = block_on(rv_pattern_gap(RvList::new(items), count as u64, budget as u64));
+        let answer = rv_pattern_gap(RvList::new(items), count as u64, budget as u64);
         match answer.p_state {
             0 => Decision::Covered,
             1 => Decision::Missing(Arc::unwrap_or_clone(answer.p_path.0)),
@@ -1484,7 +1477,7 @@ mod scanner {
                 p_labels: RvList::new(m.labels.clone()),
             }).collect())
         };
-        let issue = block_on(rv_check_contract(name.to_owned(), convert(required), convert(provided)));
+        let issue = rv_check_contract(name.to_owned(), convert(required), convert(provided));
         (!issue.p_message.is_empty()).then_some((issue.p_index as usize, issue.p_message))
     }
 
@@ -1492,7 +1485,7 @@ mod scanner {
         // Move the source into a shared RustV list for the scan without
         // allocating a second copy of every token.
         let source = RvList::new(std::mem::take(words));
-        let symbols = block_on(rv_source_symbols(source.clone()));
+        let symbols = rv_source_symbols(source.clone());
         *words = Arc::unwrap_or_clone(source.0);
         symbols.0.iter().map(|s| super::symbols::Symbol {
             first: s.p_first as usize,
@@ -1503,33 +1496,33 @@ mod scanner {
 
     pub fn pattern_head(words: Arc<Vec<String>>, pos: usize, depth: usize,
                         constant: bool, imported: bool, library: bool) -> (rv_PatternHead, usize) {
-        let parsed = block_on(rv_parse_pattern_head(RvList(words), pos as u64, depth as u64,
-                                                    constant, imported, library));
+        let parsed = rv_parse_pattern_head(RvList(words), pos as u64, depth as u64,
+                                                    constant, imported, library);
         (parsed.p_form, parsed.p_next as usize)
     }
 
     pub fn pattern_path(words: Arc<Vec<String>>, pos: usize) -> (rv_PatternPath, usize) {
-        let parsed = block_on(rv_parse_pattern_path(RvList(words), pos as u64));
+        let parsed = rv_parse_pattern_path(RvList(words), pos as u64);
         (parsed.p_form, parsed.p_next as usize)
     }
 
     pub fn pattern_field(words: Arc<Vec<String>>, pos: usize) -> (rv_PatternField, usize) {
-        let parsed = block_on(rv_parse_pattern_field(RvList(words), pos as u64));
+        let parsed = rv_parse_pattern_field(RvList(words), pos as u64);
         (parsed.p_form, parsed.p_next as usize)
     }
 
-    async fn rv_token_first_byte(word: String) -> u64 {
+    fn rv_token_first_byte(word: String) -> u64 {
         word.as_bytes().first().map_or(256, |b| u64::from(*b))
     }
 
     pub fn statement(words: Arc<Vec<String>>, pos: usize, in_loop: bool) -> (rv_Statement, usize) {
-        let parsed = block_on(rv_parse_statement(RvList(words), pos as u64, in_loop));
+        let parsed = rv_parse_statement(RvList(words), pos as u64, in_loop);
         (parsed.p_form, parsed.p_next as usize)
     }
 
     pub fn primary(words: Arc<Vec<String>>, pos: usize, bound: bool, external: bool,
                    synchronous: bool) -> (rv_Primary, usize) {
-        let parsed = block_on(rv_parse_primary(RvList(words), pos as u64, bound, external, synchronous));
+        let parsed = rv_parse_primary(RvList(words), pos as u64, bound, external, synchronous);
         (parsed.p_form, parsed.p_next as usize)
     }
 
@@ -1564,7 +1557,7 @@ mod scanner {
         imports: &TypeImports,
         infer: bool,
     ) -> (usize, super::Result<String>) {
-        let parsed = block_on(rv_parse_type(
+        let parsed = rv_parse_type(
             RvList(words),
             start as u64,
             imports.standard.clone(),
@@ -1573,7 +1566,7 @@ mod scanner {
             imports.synchronous,
             infer,
             0,
-        ));
+        );
         let result = if parsed.p_error.is_empty() {
             Ok(parsed.p_code)
         } else {
@@ -1587,10 +1580,10 @@ mod scanner {
         start: usize,
         imports: &TypeImports,
     ) -> (usize, super::Result<Vec<String>>) {
-        let parsed = block_on(rv_parse_type_arguments(
+        let parsed = rv_parse_type_arguments(
             RvList(words), start as u64,
             imports.standard.clone(), imports.external.clone(), imports.aliases.clone(), imports.synchronous,
-        ));
+        );
         let result = if parsed.p_error.is_empty() {
             Ok(Arc::unwrap_or_clone(parsed.p_types.0))
         } else { Err(parsed.p_error) };
@@ -1598,16 +1591,16 @@ mod scanner {
     }
 
     pub fn reserved_type(name: &str) -> bool {
-        block_on(rv_reserved_type(name.to_owned()))
+        rv_reserved_type(name.to_owned())
     }
 
     pub fn parse_type_parameters(
         words: Arc<Vec<String>>, start: usize, owner: &str, freestanding: bool, has_json: bool,
         traits: Vec<String>,
     ) -> (usize, super::Result<(Vec<String>, Vec<String>)>) {
-        let parsed = block_on(rv_parse_type_parameters(
+        let parsed = rv_parse_type_parameters(
             RvList(words), start as u64, owner.to_owned(), freestanding, has_json, RvList::new(traits),
-        ));
+        );
         let result = if parsed.p_error.is_empty() {
             Ok((Arc::unwrap_or_clone(parsed.p_names.0), Arc::unwrap_or_clone(parsed.p_bounds.0)))
         } else { Err(parsed.p_error) };
@@ -1615,7 +1608,7 @@ mod scanner {
     }
 
     pub fn signature_layout(header: &[String]) -> super::signatures::Layout {
-        let shape = block_on(rv_signature_layout(RvList::new(header.to_vec())));
+        let shape = rv_signature_layout(RvList::new(header.to_vec()));
         super::signatures::Layout {
             count: shape.p_count as usize,
             names: Arc::unwrap_or_clone(shape.p_names.0),
@@ -1637,7 +1630,7 @@ mod scanner {
         synchronous: bool,
         exported: bool,
     ) -> (Vec<rv_SignatureParameter>, usize, super::Result<String>) {
-        let parsed = block_on(rv_parse_signature(
+        let parsed = rv_parse_signature(
             RvList(words),
             start as u64,
             imports.standard.clone(),
@@ -1645,7 +1638,7 @@ mod scanner {
             imports.aliases.clone(),
             synchronous,
             exported,
-        ));
+        );
         let output = parsed.p_output;
         let result = if output.p_error.is_empty() {
             Ok(output.p_code)
@@ -1656,21 +1649,21 @@ mod scanner {
     }
 
     pub fn precedence(op: &str) -> u8 {
-        block_on(rv_precedence(op.into())) as u8
+        rv_precedence(op.into()) as u8
     }
 
     pub fn binary_expression(values: Vec<String>, ops: Vec<String>) -> String {
-        block_on(rv_binary_expression(
+        rv_binary_expression(
             RvList::new(values),
             RvList::new(ops),
             0,
             1,
-        ))
+        )
         .p_code
     }
 
     pub fn record_fields(tokens: Vec<String>) -> Option<Vec<usize>> {
-        let fields = block_on(rv_record_layout(RvList::new(tokens)))?;
+        let fields = rv_record_layout(RvList::new(tokens))?;
         Some(fields.elements().map(|index| index as usize).collect())
     }
 
@@ -1683,7 +1676,7 @@ mod scanner {
         args: Vec<String>,
         names: Vec<String>,
     ) -> String {
-        block_on(rv_render_record(
+        rv_render_record(
             name,
             attrs,
             declaration,
@@ -1691,12 +1684,12 @@ mod scanner {
             RvList::new(fields),
             RvList::new(args),
             RvList::new(names),
-        ))
+        )
     }
 
     pub fn tokens(source: &str, starts: &mut Vec<usize>) -> super::Result<Vec<String>> {
         let bytes: Arc<[u8]> = Arc::from(source.as_bytes());
-        let spans = block_on(rv_scan_tokens(bytes));
+        let spans = rv_scan_tokens(bytes);
         let mut tokens = Vec::with_capacity(spans.0.len());
         for span in spans.elements() {
             let start = usize::try_from(span.p_start).map_err(|_| "invalid span")?;

@@ -81,11 +81,11 @@ fn bytes_module() -> String {
 pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Result<String> {
     // RustV's explicit returns, expression precedence and decimal notation
     // survive lowering. Exempt only the generated module from style checks.
-    let mut code = String::from(
+    let mut code = if libraries.inline { String::new() } else { String::from(
         "#[allow(unused, nonstandard_style)]\n\
          #[allow(clippy::style, clippy::complexity, clippy::excessive_precision)]\n\
          #[forbid(unsafe_code)]\npub mod rustv {\n",
-    );
+    ) };
     code.push_str(&support());
     code.push_str("\nmod rustv_modules {\n");
     // No C layout is involved here. Keep the slice implementation and
@@ -227,7 +227,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         code.push_str(include_str!("exit_status.rs"));
         code.push_str("pub fn entry() -> std::process::ExitCode { rv_main().exit_status() }\n");
     }
-    code.push_str("\n}\n");
+    if !libraries.inline { code.push_str("\n}\n"); }
     Ok(code)
 }
 

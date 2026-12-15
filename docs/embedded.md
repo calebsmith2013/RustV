@@ -57,12 +57,29 @@ rustc --edition=2024 motion-example/caller.rs -o motion
 
 `emit-sync` generates Rust source, so type checking finishes when the host compiles it. A library can omit `main`. For Cargo projects, write the generated file under `OUT_DIR` in `build.rs` and include it once from the crate root. Track every input and the RustV compiler with `cargo:rerun-if-changed`. A browser host can compile that same source for its WebAssembly target. It supplies its own platform bindings and any engine dependencies. The documentation playground runs the portable subset in a worker and has no native host.
 
+When your host already defines the enclosing module, use
+`rustv1 emit-sync --inline motion.rv -o motion.rs`. This places the functions
+and their runtime directly inside the module you choose. Set the module's
+visibility and lint attributes in Rust. For instance, a host that defines
+`host` alongside `motion` can call `motion::rv_main()`.
+
+```rust
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+mod motion {
+    include!("motion.rs");
+}
+```
+
+Keep each generated file in its own module to avoid duplicate runtime names.
+The `--slices` adapter has its own layout and cannot use `--inline`.
+
 For editor integration, `rustv1 emit-sync --source-map motion.rv -o motion.rs`
 writes four space-separated integers per line to stdout. Each row gives the
 start and end of a generated range followed by the start and end of its
 RustV source range. Offsets are zero-based UTF-8 bytes and ends are exclusive.
 Take the first range containing the reported offset for the most specific
-origin. This option accepts one input and can precede `--slices`. The
+origin. This option accepts one input and works with `--slices` or `--inline`. The
 generated module is identical with or without the map. See
 [project diagnostics](native-projects.md#show-editor-locations) for Cargo.
 

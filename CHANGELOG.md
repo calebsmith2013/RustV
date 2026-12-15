@@ -4,6 +4,7 @@
 
 ### Added
 
+- [`emit-sync --inline`](docs/embedded.md#existing-rust-or-webassembly-application) emits RustV functions directly into a Rust module you name. It works with source maps.
 - [Typed JSON and streaming](docs/api/json.md) report nested error paths and RustV types. Decode selected fields, update values by JSON Pointer, read JSON Lines or feed a stream of UTF-8 chunks. These calls work natively and in compiled WebAssembly.
 
 - [Type checks before code generation](docs/language.md#read-a-compiler-error) catch mismatches in function returns, defaults, arguments, local annotations, conditions and lists, including unused code. The CLI, editor, `emit-module` and `emit-sync` share these checks.
@@ -17,10 +18,11 @@
 
 ### Changed
 
-- RustV now indexes declaration headers before reading function bodies. The bootstrap report compares ten compiler components across all three stages. SDK builders discover the same compiler sources automatically.
+- RustV now indexes declaration headers before reading function bodies. The compiler runs its ten RustV components synchronously, avoiding task allocation in the frontend. The bootstrap report compares each component and the combined output across all three stages. SDK builders discover the same sources automatically.
 
 ### Fixed
 
+- A local binding can share a name with a declared function used as a callback, including after record destructuring. Use parentheses to select the stored local function explicitly.
 - The manual links generic calls such as `json.decode_at::<int>(doc, key)` to their API entries, including calls with nested type arguments.
 
 - A tuple or grouped expression can follow a standalone `if`, `match` or `loop` again. This keeps list comprehensions such as `collections.changes` working with first-class functions.

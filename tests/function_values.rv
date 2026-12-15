@@ -40,6 +40,9 @@ fn main() -> result<unit> {
         (n, n + 3)
     }];
     if pairs != [(0, 3), (2, 5)] { return err("tuple after if"); }
+    let double: Change = |n| n + 10;
+    if double(2) != 4 || apply(2, double) != 4 { return err("named function"); }
+    if (double)(2) != 12 || apply(2, (double)) != 12 { return err("local function"); }
     let keep: Change = choose(true);
     if after_match(true) != (2, 5) || immediate(false) != 12 { return err("statement boundaries"); }
     if keep(4) != 8 || choose(false)(7) != 12 { return err("conditional"); }

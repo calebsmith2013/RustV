@@ -538,6 +538,12 @@ fn main() {
 }
 ```
 
+If a local and a declared function share a name, a direct call such
+as `double(2)` or a bare callback argument such as `apply(2, double)`
+uses the declared function. Parenthesize the local to choose its value,
+as in `(double)(2)` or `apply(2, (double))`. A callback parameter still
+takes precedence over the declared function.
+
 To call the result of a branch at the start of a statement, group it.
 For instance, `(if fast { double } else { add_five })(2)` calls the
 selected function. A standalone `if`, `match` or `loop` can then be
