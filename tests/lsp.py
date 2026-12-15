@@ -320,7 +320,7 @@ fn main() {
         sig = at_label("signatureHelp", "3);")
         assert sig["signatures"][0]["parameters"] == [{"label": "int by = 2"}], sig
         choices = at_label("completion", "scaled(by:")
-        assert {c["label"] for c in choices} == {"scaled", "twice"}, choices
+        assert {c["label"] for c in choices} == {"scaled", "twice", "x"}, choices
         refs = at_label("references", "scaled(by:", context=dict(includeDeclaration=True))
         assert len(refs) == 3, refs
         sample = """trait Priced { fn price(self, int tax) -> int; }
@@ -374,6 +374,68 @@ fn main() {
         for field, message in [("show(true)", "the + sign"), ("0.5", "formats need int"), ("9:", "precision needs f32")]:
             assert any(error["range"]["start"] == position(sample, field)
                        and message in error["message"] for error in errors), errors
+        sample = """struct Label(text name, int size);
+struct Card(Label tag);
+struct Other(text name);
+impl Label {
+    fn upper(self) -> text { self.name }
+}
+fn rank(int n) -> int { n + 1 }
+fn get(Card card) -> text { card.tag.name }
+fn main() {
+    let rank = rank(4);
+    let tag = Label::{size: rank, name: "hello"};
+    let item = Card(tag);
+    let value = item.tag;
+    let other = Other("world");
+    print(f"{value.upper()} {item.tag.size} {other.name}");
+}"""
+        edit(29, sample)
+        assert diagnostics(29) == []
+        assert at_label("definition", "rank(4)")["range"]["start"] == position(sample, "rank(int")
+        assert at_label("definition", "rank, name:")["range"]["start"] == position(sample, "rank =")
+        for use, declaration in [("name: ", "name, int"), ("name }", "name, int"),
+                                 ("size: rank", "size);"), ("size}", "size);"),
+                                 ("upper()", "upper(self"), ("tag.name", "tag);")]:
+            found = at_label("definition", use)
+            assert found and found["range"]["start"] == position(sample, declaration), (use, found)
+        members = at_label("completion", "upper()")
+        assert {item["label"]: item["kind"] for item in members} == {"name": 5, "size": 5, "upper": 2}, members
+        refs = at_label("references", "name: ", context=dict(includeDeclaration=True))
+        assert len(refs) == 4, refs
+        sample = """fn combine(int first, int second = 2, int third = 3) -> int { first + second + third }
+fn main() {
+    let output = combine(combine(first: 4, second: 2), third: 8, second: 1);
+    let other = combine(4, third: 8,  );
+    let nested = combine(combine(first: 4, second: 2),  8, third: 5);
+}"""
+        edit(30, sample)
+        for use in [");\n    let nested", "8, third: 5"]:
+            args = [item for item in at_label("completion", use) if item["label"].endswith(":")]
+            assert len(args) == 1 and args[0]["label"] == "second:" and args[0]["insertText"] == "second: ", args
+        if catalog.exists():
+            sample = '// Copyright\r\nfn main(){ print(text.trim(" ok ")); }'
+            edit(31, sample)
+            trim = next(item for item in at_label("completion", "trim(") if item["label"] == "trim")
+            start = dict(line=1, character=0)
+            assert trim["additionalTextEdits"] == [dict(range=dict(start=start, end=start),
+                                                         newText="use std text;\r\n")], trim
+            sample = """use std http as h;
+fn status_code(h.Response response) -> int { response.status }
+fn fetch(map<text, text> headers) -> result<int> {
+    let r = h.get("example", headers, 5)?;
+    ok(r.status)
+}
+fn main() {}"""
+            edit(32, sample)
+            assert diagnostics(32) == []
+            for use in ["status }", "status)"]:
+                members = at_label("completion", use)
+                assert {"body", "status"} <= {m["label"] for m in members if m["kind"] == 5}, members
+            sample = """struct Label(text name);
+fn main() { let text = Label("hello"); print(text.name); }"""
+            edit(33, sample)
+            assert [i["label"] for i in at_label("completion", "name); }")] == ["name"]
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

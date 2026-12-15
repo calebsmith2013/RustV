@@ -51,28 +51,31 @@ pub(super) fn suggestion(doc: &Document, i: usize, message: &str) -> Option<(Str
                 Edit::new(doc.offset(i)..doc.end(i), name),
             ));
         }
-        if line == format!("add `use std {old};` at the top of this file")
-            && STANDARD_MODULES.iter().any(|(m, _)| *m == old)
-            && !doc.imports.contains_key(old)
-        {
-            let newline = if doc.text.contains("\r\n") {
-                "\r\n"
-            } else {
-                "\n"
-            };
-            let (at, text) = if doc.namespace.is_empty() {
-                let start = doc.offset(0);
-                let line = doc.text[..start].rfind('\n').map_or(0, |i| i + 1);
-                (line, format!("use std {old};{newline}"))
-            } else if doc.word(2) == ";" {
-                (doc.end(2), format!("{newline}use std {old};"))
-            } else {
-                continue;
-            };
-            return Some((format!("Import std {old}"), Edit::new(at..at, text)));
+        if line == format!("add `use std {old};` at the top of this file") {
+            return Some((format!("Import std {old}"), import(doc, old)?));
         }
     }
     None
+}
+
+pub(super) fn import(doc: &Document, name: &str) -> Option<Edit> {
+    if !STANDARD_MODULES.iter().any(|(m, _)| *m == name) || doc.imports.contains_key(name) {
+        return None;
+    }
+    let newline = if doc.text.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let (at, text) = if doc.namespace.is_empty() {
+        let line = doc.text[..doc.offset(0)].rfind('\n').map_or(0, |i| i + 1);
+        (line, format!("use std {name};{newline}"))
+    } else if doc.word(2) == ";" {
+        (doc.end(2), format!("{newline}use std {name};"))
+    } else {
+        return None;
+    };
+    Some(Edit::new(at..at, text))
 }
 
 fn compiler_hint(project: &Project, error: &str) -> Option<(PathBuf, String, Edit)> {

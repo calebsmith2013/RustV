@@ -148,6 +148,7 @@ The CLI uses the same source index as the editor. `bootstrap/lsp/project.rs` tra
 The native driver starts the stdio server with `rustv lsp`. See [editor support](../docs/toolchain.md#editor-support) for configuration.
 
 - `bootstrap/lsp/protocol.rs` handles byte framing, UTF-16 positions and local file URIs. The symbol index uses the shared scanner and project resolver. Keep its incomplete-source handling useful during an edit.
+- `index.rs` maps field uses and record literal labels by module and owner. Bindings first become visible after their initializer. `features.rs` shares the call-site walk for argument labels, signature help and parameter references. Offer an import edit from `fixes.rs` only for an unbound standard module name.
 - `catalog.rs` reads `compiled/manual.js` from the selected SDK. Run `make docs` after API changes. A compiler built without the manual still supports project symbols, diagnostics and formatting.
 - `check.rs` sends the selected files and unsaved contents to an isolated compiler over stdin. It uses the real paths for assets and diagnostic locations. Snapshots force SDK-only checks so editor requests cannot start Cargo scripts. Diagnostics are versioned and discarded when superseded. Keep quick fixes limited to the exact identified token.
 - `.vscode/extensions/rustv` is a dependency-free workspace extension. Keep the syntax grammar usable in restricted mode. Only start the server from PATH or a machine-level absolute path and only in trusted workspaces.

@@ -108,6 +108,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             } else {
                 let path = format!("{module}.");
                 for (key, item) in api
+                    .entries
                     .range(path.clone()..)
                     .take_while(|(key, _)| key.starts_with(&path))
                 {
@@ -115,13 +116,51 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                     completion(&mut list, name, 3, &item.signature, &item.summary);
                 }
             }
-        } else if let Some(end) = doc.starts.partition_point(|&n| n < before.len()).checked_sub(2) {
+        } else if let Some(end) = doc
+            .starts
+            .partition_point(|&n| n < before.len())
+            .checked_sub(2)
+        {
+            if doc.binding_at(alias, end).is_none()
+                && !alias.is_empty()
+                && !index.files.values().any(|f| {
+                    f.definitions
+                        .iter()
+                        .any(|d| d.kind != 13 && d.name == alias)
+                })
+            {
+                if let Some(import) = super::fixes::import(doc, alias) {
+                    let range = doc
+                        .lines
+                        .range(&doc.text, import.span.start, import.span.end);
+                    let path = format!("{alias}.");
+                    for (key, item) in api
+                        .entries
+                        .range(path.clone()..)
+                        .take_while(|(k, _)| k.starts_with(&path))
+                    {
+                        let name = &key[path.len()..];
+                        let detail = format!("{} (import std {alias})", item.signature);
+                        list.insert(name.to_owned(), format!(
+                            r#"{{"label":{},"kind":3,"detail":{},"documentation":{},"additionalTextEdits":[{{"range":{range},"newText":{}}}]}}"#,
+                            quote(name), quote(&detail), quote(&item.summary), quote(&import.text)
+                        ));
+                    }
+                }
+            }
+            if let Some(fields) = standard_fields(api, doc, end) {
+                for (field, ty) in fields {
+                    completion(&mut list, field, 5, &format!("{ty} {field}"), "");
+                }
+            }
             for (ns, owner) in index.receivers(doc, end) {
                 for file in index.files.values().filter(|d| d.namespace == ns) {
                     for d in &file.definitions {
-                        if matches!(&d.key, Key::Method(_, ty, _) if ty == &owner)
-                            && (d.public || doc.namespace == ns) {
-                            completion(&mut list, &d.name, 2, &d.detail, &d.docs);
+                        if matches!(&d.key, Key::Method(_, ty, _) | Key::Field(_, ty, _) if ty == &owner)
+                            && (d.public || doc.namespace == ns)
+                        {
+                            let kind = if d.kind == 8 { 5 } else { 2 };
+                            completion(&mut list, &d.name, kind, &d.detail, &d.docs);
                         }
                     }
                 }
@@ -131,7 +170,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         for (name, _) in &doc.imports {
             completion(&mut list, name, 9, "Imported module", "");
         }
-        for (key, item) in api.iter().filter(|(k, _)| !k.contains('.')) {
+        for (key, item) in api.entries.iter().filter(|(k, _)| !k.contains('.')) {
             completion(&mut list, key, 3, &item.signature, &item.summary);
         }
         for name in [
@@ -166,16 +205,132 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             }
         }
         for d in &doc.definitions {
-            if d.kind == 13 && d.index <= i && i <= d.limit {
+            if d.kind == 13 && doc.visible(d, i) {
                 completion(&mut list, &d.name, 6, &d.detail, &d.docs);
             }
         }
+        let at = doc.starts.partition_point(|&n| n < before.len());
+        argument_names(&mut list, index, doc, at);
     }
     array(
         list.into_iter()
             .filter(|(s, _)| s.starts_with(prefix))
             .map(|(_, v)| v),
     )
+}
+
+// A named argument is useful at the start of an argument slot. Exclude
+// positional arguments already filled and labels already supplied.
+fn argument_names(list: &mut BTreeMap<String, String>, index: &Index, doc: &Document, at: usize) {
+    if at == 0 || !matches!(doc.word(at - 1), "(" | ",") {
+        return;
+    }
+    let Some((callee, count, first)) = call_site(doc, at) else {
+        return;
+    };
+    if at != first || label_at(doc, at) {
+        return;
+    }
+    let Some(key) = index.resolve(doc, callee) else {
+        return;
+    };
+    let Some((source, def)) = index.find(&key) else {
+        return;
+    };
+    if !matches!(def.kind, 6 | 12) || (source.uri == doc.uri && def.index == callee) {
+        return;
+    }
+    let mut labels = Vec::new();
+    let mut positional = count;
+    // Ignore labels in nested calls. Include later arguments when
+    // completing at an earlier slot in an existing call.
+    let mut depth = 0usize;
+    for i in callee + 1..doc.names.len() {
+        match doc.word(i) {
+            "(" => depth += 1,
+            ")" if depth <= 1 => break,
+            ")" => depth -= 1,
+            ";" if depth == 1 => break,
+            _ if depth == 1
+                && label_at(doc, i)
+                && call_site(doc, i).is_some_and(|(slot, _, _)| slot == callee) =>
+            {
+                labels.push(doc.word(i));
+                if i < at {
+                    positional = positional.saturating_sub(1);
+                }
+            }
+            _ => (),
+        }
+    }
+    for param in def.params.iter().skip(positional) {
+        let Some(name) = param
+            .split('=')
+            .next()
+            .and_then(|p| p.split_whitespace().last())
+        else {
+            continue;
+        };
+        if !labels.contains(&name) {
+            let label = format!("{name}:");
+            list.insert(
+                label.clone(),
+                format!(
+                    r#"{{"label":{},"kind":5,"detail":{},"documentation":"","insertText":{}}}"#,
+                    quote(&label),
+                    quote(param),
+                    quote(&format!("{label} "))
+                ),
+            );
+        }
+    }
+}
+
+fn standard_fields<'a>(
+    api: &'a Catalog,
+    doc: &Document,
+    end: usize,
+) -> Option<&'a BTreeMap<String, String>> {
+    let qualified = |i: usize| {
+        let (local, module) = doc.imports.get(doc.word(i))?;
+        (!*local && doc.word(i + 1) == ".").then(|| format!("{module}.{}", doc.word(i + 2)))
+    };
+    let mut last = end;
+    if let Some(binding) = doc.binding_at(doc.word(end), end) {
+        let i = binding.index;
+        if doc.word(i + 1) == ":" {
+            return api.fields.get(&qualified(i + 2)?);
+        }
+        if doc.word(i + 1) != "=" {
+            return api.fields.get(&qualified(i.checked_sub(3)?)?);
+        }
+        last = doc.initializer_last(i)?;
+    }
+    let unwrap = doc.word(last) == "?";
+    if unwrap {
+        last = last.checked_sub(1)?;
+    }
+    if doc.word(last) != ")" {
+        return None;
+    }
+    let mut depth = 1;
+    while depth > 0 {
+        last = last.checked_sub(1)?;
+        match doc.word(last) {
+            ")" => depth += 1,
+            "(" => depth -= 1,
+            _ => (),
+        }
+    }
+    let name = qualified(last.checked_sub(3)?)?;
+    let mut ty = api.entries.get(&name)?.output.as_str();
+    if unwrap {
+        ty = ty
+            .strip_prefix("result<")
+            .or_else(|| ty.strip_prefix("option<"))?
+            .strip_suffix('>')?;
+    }
+    api.fields.get(ty.split('<').next()?)
 }
 
 fn completion_kind(symbol: u8) -> u8 {
@@ -193,8 +348,10 @@ fn completion_kind(symbol: u8) -> u8 {
 
 // Skip type arguments on calls and collection literals. A comparison or right
 // shift in a neighboring expression must not hide the enclosing call.
-fn type_arguments_start(doc: &Document, close: usize) -> Option<usize> {
-    if doc.word(close) != ">" { return None; }
+pub(super) fn type_arguments_start(doc: &Document, close: usize) -> Option<usize> {
+    if doc.word(close) != ">" {
+        return None;
+    }
     let mut depth = 1;
     for i in (0..close).rev() {
         match doc.word(i) {
@@ -255,7 +412,7 @@ fn label_at(doc: &Document, i: usize) -> bool {
         && doc.word(i + 1) == ":" && doc.word(i + 2) != ":"
 }
 
-fn reference_key(index: &Index, doc: &Document, i: usize) -> Option<Key> {
+pub(super) fn reference_key(index: &Index, doc: &Document, i: usize) -> Option<Key> {
     if label_at(doc, i) {
         if let Some((callee, _, _)) = call_site(doc, i) {
             let key = index.resolve(doc, callee)?;
@@ -277,7 +434,9 @@ fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Str
     let (label, params, docs) = if let Some((_, d)) = index.find(&key) {
         (&d.detail, &d.params, &d.docs)
     } else if let Key::Api(name) = key {
-        let Some(item) = api.get(&name) else { return "null".into() };
+        let Some(item) = api.entries.get(&name) else {
+            return "null".into();
+        };
         (&item.signature, &item.params, &item.summary)
     } else {
         return "null".into();
@@ -297,7 +456,9 @@ fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Str
 fn reference_matches(index: &Index, doc: &Document, key: &Key, declare: bool) -> Vec<String> {
     let mut found = vec![];
     let spelling = match key {
-        Key::Item(_, name) | Key::Method(_, _, name) => Some(name.as_str()),
+        Key::Item(_, name) | Key::Method(_, _, name) | Key::Field(_, _, name) => {
+            Some(name.as_str())
+        }
         Key::Api(name) => name.rsplit('.').next(),
         Key::Binding(uri, i) if uri == &doc.uri => Some(doc.word(*i)),
         Key::Binding(..) => index.find(key).map(|(_, d)| d.name.as_str()),
@@ -424,7 +585,7 @@ pub(super) fn request(
                     format!("{}\n\n{}", d.detail, d.docs)
                 }
             } else if let Key::Api(name) = key {
-                let Some(item) = api.get(&name) else {
+                let Some(item) = api.entries.get(&name) else {
                     return Ok("null".into());
                 };
                 let target = if item.browser {

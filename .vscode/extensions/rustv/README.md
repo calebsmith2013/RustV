@@ -2,7 +2,7 @@
 
 Edit RustV applications and Lantern games in Visual Studio Code. Open any `.rv` file for syntax highlighting. Install a development RustV SDK with the `lsp` command to enable the language tools.
 
-- Complete standard-library and Lantern calls, local imports, constants and functions. Hover for signatures, nearby comments and playground support. Type a comma inside a call to see the active argument.
+- Complete standard-library and Lantern calls, record fields, methods and named arguments. Select a standard function after a module name to insert a missing import. Hover for signatures, nearby comments and playground support. Type a comma inside a call to see the active argument.
 - Use **Go to Definition**, **Find All References** and the Outline view across local project files.
 - Check unsaved sources for compiler errors, apply spelling and import quick fixes and run **Format Document**.
 - Create a Lantern game from a starter, run its tests and preview it from the editor toolbar.

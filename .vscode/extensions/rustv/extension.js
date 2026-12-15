@@ -13,7 +13,7 @@ const location = l => new vscode.Location(vscode.Uri.parse(l.uri), range(l.range
 const textDocument = d => ({ uri: d.uri.toString() });
 const active = d => d.languageId === selector.language && d.uri.scheme === selector.scheme;
 const completionKinds = {
-    3: 'Function', 6: 'Variable', 9: 'Module', 13: 'Enum',
+    2: 'Method', 3: 'Function', 5: 'Field', 6: 'Variable', 8: 'Interface', 9: 'Module', 13: 'Enum',
     14: 'Keyword', 21: 'Constant', 22: 'Struct', 25: 'TypeParameter',
 };
 let server;
@@ -164,6 +164,11 @@ async function activate(context) {
                     const item = new vscode.CompletionItem(r.label, vscode.CompletionItemKind[completionKinds[r.kind]]);
                     item.detail = r.detail;
                     item.documentation = r.documentation;
+                    if (r.insertText) item.insertText = r.insertText;
+                    if (r.additionalTextEdits) {
+                        item.additionalTextEdits = r.additionalTextEdits.map(e =>
+                            vscode.TextEdit.replace(range(e.range), e.newText));
+                    }
                     return item;
                 });
             }
