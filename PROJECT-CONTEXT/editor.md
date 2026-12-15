@@ -139,6 +139,10 @@ inside a trusted workspace. The user chooses whether to preview.
 Run `node tests/editor_games.cjs build/rustv1` for the prompts and generated
 files. The VSIX allowlist lives in `tools/package_extension.py`.
 
+## Project inspection
+
+The CLI uses the same source index as the editor. `bootstrap/lsp/project.rs` tracks selected sources separately from dependencies. `lint.rs` adds warnings after checking the frontend. `fixes.rs` applies only exact hints about standard modules and operations, or local edits with no ambiguous source spans. Verify the combined buffers with `check::compiler` before writing. Keep the SDK-only restriction on snapshot checks. The formatter's staged replacement checks for concurrent edits. `tests/inspection.py` covers preview, check-only mode, failed verification, CRLF and local dependencies.
+
 ## Native language server
 
 The native driver starts the stdio server with `rustv lsp`. See [editor support](../docs/toolchain.md#editor-support) for configuration.

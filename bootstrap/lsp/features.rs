@@ -337,52 +337,9 @@ fn quick_fix(doc: &Document, d: &Value) -> Option<String> {
     if start != doc.offset(i) || end != doc.end(i) {
         return None;
     }
-    let old = doc.word(i);
-    let mut lines = string("message")?.lines();
-    if !lines
-        .next()?
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .any(|s| s == old)
-    {
-        return None;
-    }
-    let (title, range, text) = lines.find_map(|line| {
-        if let Some(hint) = line
-            .strip_prefix("did you mean `")
-            .and_then(|s| s.strip_suffix("`?"))
-        {
-            let name = hint.rsplit('.').next()?;
-            if name == old
-                || name.is_empty()
-                || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            {
-                return None;
-            }
-            return Some((
-                format!("Replace {old} with {name}"),
-                doc.range(i),
-                name.to_owned(),
-            ));
-        }
-        if line == format!("add `use std {old};` at the top of this file")
-            && STANDARD_MODULES.iter().any(|(m, _)| *m == old)
-            && !doc.imports.contains_key(old)
-        {
-            let (at, insert) = if doc.namespace.is_empty() {
-                (0, format!("use std {old};\n"))
-            } else if doc.word(2) == ";" {
-                (doc.end(2), format!("\nuse std {old};"))
-            } else {
-                return None;
-            };
-            return Some((
-                format!("Import std {old}"),
-                doc.lines.range(&doc.text, at, at),
-                insert,
-            ));
-        }
-        None
-    })?;
+    let (title, edit) = super::fixes::suggestion(doc, i, string("message")?)?;
+    let range = doc.lines.range(&doc.text, edit.span.start, edit.span.end);
+    let text = edit.text;
     let edit = format!(r#"{{"range":{range},"newText":{}}}"#, quote(&text));
     let changes = format!(r#"{{{}:[{edit}]}}"#, quote(&doc.uri));
     Some(format!(

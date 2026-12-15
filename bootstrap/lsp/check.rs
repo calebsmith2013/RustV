@@ -44,7 +44,7 @@ pub(super) fn snapshot() -> Result<()> {
     super::super::run_compiler(args, None, Some(&files))
 }
 
-fn check(index: &Index) -> Result<String> {
+pub(super) fn compiler(index: &Index) -> Result<std::process::Output> {
     let mut body = String::from("[");
     for path in &index.paths {
         let file = index.files.get(path).ok_or("missing project file")?;
@@ -68,7 +68,11 @@ fn check(index: &Index) -> Result<String> {
     let sent = compiler.stdin.take().unwrap().write_all(body.as_bytes());
     let output = compiler.wait_with_output().map_err(|e| e.to_string())?;
     sent.map_err(|e| e.to_string())?;
-    Ok(String::from_utf8_lossy(&output.stderr).into_owned())
+    Ok(output)
+}
+
+fn check(index: &Index) -> Result<String> {
+    Ok(String::from_utf8_lossy(&compiler(index)?.stderr).into_owned())
 }
 
 fn diagnostic(doc: &Document, line: usize, col: usize, message: &str) -> String {

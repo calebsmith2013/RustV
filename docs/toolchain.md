@@ -93,6 +93,25 @@ Run `rustv fmt` to update the package's source files, sibling `*_test.rv` or `*.
 
 Use `rustv fmt --check` in CI to list files that need formatting and exit with a failure status without writing. Use `rustv fmt --stdout main.rv` to preview the result for one file. The formatter preserves comments, literal spellings and the file's LF or CRLF convention. It scans the result again before writing to check that the program's tokens are unchanged. Run `rustv check` separately to check syntax and types.
 
+### Inspect and fix code
+
+```sh
+rustv lint
+rustv lint --deny-warnings
+rustv lint --json src/main.rv src/util.rv
+rustv fix --dry-run
+rustv fix --check
+rustv fix
+```
+
+`rustv lint` checks the selected sources and reports unused imports, local bindings, unnecessary `mut` and unused private functions. It also flags statements after an unconditional exit, assignment of a variable to itself, constant conditions and redundant boolean tests. A name beginning with `_` marks an intentionally unused binding. The analysis keeps uncertain uses and never deletes a function. Use `rustv check` for the full native type check.
+
+Warnings include a file, line and column. `--json` returns an array with `path`, one-based `line` and `column`, `code`, `message` and `fixable`. Columns count Unicode characters. Use `--deny-warnings` to make warnings fail the command.
+
+`rustv fix --dry-run` previews verified edits. `--check` also exits unsuccessfully when edits are available. Running `rustv fix` applies those edits. It can add a missing standard import, accept a compiler spelling hint for a standard module or operation, remove an unused import or `mut`, prefix an unused local with `_` and simplify conditions such as `if ready == false`. Initializers still run. The command leaves ambiguous cases, self-assignments, unreachable code and constant conditions for review.
+
+A directory includes package sources and tests. Local dependencies are read for checking and left untouched. An explicit source list selects just those files. RustV checks the proposed edits together in memory with the SDK-only compiler before writing any source. Files that require Cargo cannot pass that verification. If verification fails the command leaves the sources unchanged. Review the diff and rerun the tests after applying fixes.
+
 ### Run tests and benchmarks
 
 Start with a working example in the installed SDK.
@@ -287,6 +306,8 @@ For a local web viewer, import [loopback HTTP](local-http.md) with `use sdk loca
 The Rust seed emits the scanner, record-layout parser and renderer, binary-expression parser, type parser and function signature parser from `compiler/*.rv`. Stage one runs those components when compiling applications. RustV's binary-expression parser implements precedence and left associativity, including short-circuit expressions. The RustV type parser resolves built-ins, nested collection and result types, and qualified standard, Lantern and Rust crate types to their Rust representations. It reads the shared token list and returns the next token position so malformed types retain their source location.
 
 The [declaration index](../compiler/symbols.rv) locates functions, records, enums and type aliases across source files. It skips function bodies and tracks braces in parameter defaults. The [signature parser](../compiler/types.rv) discovers callback arguments across source files before reading bodies. It records the type and position of each parameter and checks the return type. A partial signature keeps the name positions so an earlier duplicate wins over a later syntax error.
+
+The [control-flow linter](../compiler/lints.rv) finds suspicious conditions, self-assignments and code following an unconditional exit. The driver uses the editor's binding index to qualify warnings and check proposed changes.
 
 The [format parser](../compiler/formats.rv) validates signs, base prefixes, widths, precision and numeric styles inside interpolated strings. It bounds the parsed numbers while reading the digits, even if a literal contains thousands of zeros.
 

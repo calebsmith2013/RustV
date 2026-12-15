@@ -316,6 +316,11 @@ enum ClosureMode {
     Job(usize),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn mutates_argument(name: &str) -> bool {
+    Mutation::named(name).is_some()
+}
+
 pub(super) struct Parser {
     pub(super) declarations: Declarations,
     pub(super) trace: Option<super::diagnostics::Trace>,

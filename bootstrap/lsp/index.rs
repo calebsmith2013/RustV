@@ -88,6 +88,9 @@ impl Document {
     pub fn end(&self, i: usize) -> usize {
         self.offset(i) + self.word(i).len()
     }
+    pub fn gap(&self, i: usize) -> Option<&str> {
+        self.text.get(self.end(i)..self.offset(i + 1))
+    }
     pub fn range(&self, i: usize) -> String {
         self.lines.range(&self.text, self.offset(i), self.end(i))
     }

@@ -16,6 +16,13 @@ mod check;
 mod features;
 mod index;
 mod protocol;
+mod project;
+mod lint;
+mod fixes;
+
+pub(super) fn inspect(args: &[OsString], fix: bool) -> Result<()> {
+    lint::run(args, fix)
+}
 
 #[derive(Clone)]
 struct Open {

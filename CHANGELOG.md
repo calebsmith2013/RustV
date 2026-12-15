@@ -4,6 +4,7 @@
 
 ### Added
 
+- [`rustv lint` and `rustv fix`](docs/toolchain.md#inspect-and-fix-code) find unused code and suspicious control flow. Preview automatic edits or require a clean check in CI. RustV verifies proposed changes together before applying them.
 - [`rustv bench`](docs/toolchain.md#compare-benchmarks) measures median times over multiple samples. Save named reports, list previous measurements and check per-case changes against a regression limit.
 - [Line coverage](docs/toolchain.md#measure-line-coverage) in `rustv test` reports missed RustV lines per file. Use `--filter` to measure selected tests, `--lcov FILE` to save a report and `--min-coverage PERCENT` to enforce a minimum.
 - [Parameterized tests and generated inputs](docs/api/test.md#check-rows-of-data) support named cases, seeded trials and automatic reduction of failing inputs. The failure record preserves the original input and the seed for replay.

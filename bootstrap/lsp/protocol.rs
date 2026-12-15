@@ -153,6 +153,11 @@ impl Lines {
                 .nth(col.saturating_sub(1))
                 .map_or(row.len(), |(i, _)| i)
     }
+    pub fn human(&self, src: &str, offset: usize) -> (usize, usize) {
+        let offset = src.floor_char_boundary(offset.min(src.len()));
+        let line = self.0.partition_point(|&n| n <= offset) - 1;
+        (line + 1, src[self.0[line]..offset].chars().count() + 1)
+    }
     pub fn at(&self, src: &str, offset: usize) -> Position {
         let offset = src.floor_char_boundary(offset.min(src.len()));
         let line = self.0.partition_point(|&n| n <= offset) - 1;
