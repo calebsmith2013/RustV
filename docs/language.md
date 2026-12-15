@@ -544,6 +544,11 @@ uses the declared function. Parenthesize the local to choose its value,
 as in `(double)(2)` or `apply(2, (double))`. A callback parameter still
 takes precedence over the declared function.
 
+Pass `double` directly when the callee should call it later. Write
+`offset(5)` when the argument itself needs to produce a function.
+RustV checks declarations throughout the project, so the factory
+can follow its caller or live in another file.
+
 To call the result of a branch at the start of a statement, group it.
 For instance, `(if fast { double } else { add_five })(2)` calls the
 selected function. A standalone `if`, `match` or `loop` can then be

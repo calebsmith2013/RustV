@@ -47,6 +47,14 @@ Read-only async callbacks with local captures receive a snapshot outside the loo
 
 ### Recursive closures
 
+For a callback argument, `bootstrap/function_values.rs` distinguishes
+a named callback from a call that produces a stored function. Keep
+`semantic_types.rs` conservative for aliases and generic parameters.
+A field, index or `?` can extract a function even when the producing
+call returns a container. `tests/aliases.py` checks a later factory and
+the by-name diagnostic. `tests/function_values.py` also checks the
+synchronous output and qualified calls.
+
 The parser records calls inside stored functions separately from ordinary recursion. `bootstrap/function_values.rs` gives a factory called by its own stored closure an explicit `Future + Send` return bound. This breaks a circular auto-trait proof while retaining the host's safety checks. Coerce the tail and early returns to the declared type so separate closures can share one signature. Keep the synchronous code path direct. Rebuild the stages and run `python3 tests/function_values.py` and `python3 tests/methods.py`.
 
 ## Callback patterns

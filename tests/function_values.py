@@ -19,6 +19,7 @@ pub fn neg(bool value) -> bool { !value }
 """, encoding="utf-8")
     sample.write_text("""use local numbers as math;
 use std seq;
+use std option;
 fn apply(int n, fn(int) -> int f) -> int { f(n) }
 fn make(int n) -> fn(int) -> int { print("function"); math.plus(n) }
 fn read() -> int { print("argument"); 6 }
@@ -26,6 +27,9 @@ fn main() {
     let invert = math.neg;
     let xs = seq.map([1, 2, 3], math.plus(10));
     let yes = invert(false);
+    let plus = math.plus(4);
+    let selected = apply(5, option.unwrap_or_else(some(plus), || plus));
+    if selected != 9 { print("optional callback failed"); }
     let total = apply(f: make(3), n: read());
     print(f"{xs[1]} {yes} {total}");
     let report: fn(int) -> unit = |n| { print(f"job {n}"); };

@@ -13,6 +13,13 @@ fn main() -> result<unit> {
     if twice(4) != 8 || one(2) != 3 || also(5) != 6 { return err("locals"); }
     if alias(2) != 7 || add(1) != 6 || offset(2)(7) != 9 { return err("factory"); }
     if apply(3, twice) != 6 || apply(7, offset(2)) != 9 { return err("callbacks"); }
+    let optional = some(twice);
+    if apply(3, option_unwrap_or(optional, one)) != 6 || apply(3, same(twice)) != 6 {
+        return err("generic callback");
+    }
+    if apply(3, methods()[0]) != 6 || apply(3, checked_method()?) != 6 {
+        return err("extracted callback");
+    }
     let mut prefix = "start";
     let greet: fn(text) -> text = |word| f"{prefix} {word}";
     prefix = "now";
@@ -60,6 +67,9 @@ fn main() -> result<unit> {
     ok(())
 }
 
+fn same<T>(T value) -> T { value }
+fn methods() -> list<Change> { [double] }
+fn checked_method() -> result<Change> { ok(double) }
 fn double(int value) -> int { value * 2 }
 fn triple(int value) -> int { value * 3 }
 fn apply(int value, fn(int) -> int transform) -> int { transform(value) }

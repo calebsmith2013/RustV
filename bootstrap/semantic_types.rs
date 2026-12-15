@@ -177,6 +177,14 @@ impl Types {
         );
     }
 
+    // Function types, including aliases, are opaque to the structural
+    // checker. A generic result can also be instantiated with a function.
+    pub fn may_return_function(&self, target: &str) -> bool {
+        self.functions.get(target).is_some_and(|header| {
+            matches!(header.output, Shape::Opaque | Shape::Parameter(_))
+        })
+    }
+
     pub fn annotation(&mut self, words: &[String]) -> Id {
         Shape::read(words, &[]).instance(&mut self.graph, &[])
     }

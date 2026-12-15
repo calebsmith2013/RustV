@@ -89,10 +89,45 @@ impl Parser {
         {
             return false;
         }
-        matches!(scope.bindings.get(name), Some(Binding::Immutable | Binding::Mutable))
+        if matches!(scope.bindings.get(name), Some(Binding::Immutable | Binding::Mutable))
             || matches!(name.as_str(), "if" | "match" | "(")
-            || words.get(1).is_some_and(|s| s == "(" || s == "[")
-                && !matches!(name.as_str(), "|" | "||")
+        {
+            return true;
+        }
+        if matches!(name.as_str(), "|" | "||") {
+            return false;
+        }
+        match words.get(1).map(String::as_str) {
+            Some("[") => true,
+            Some(".") => words.get(3).is_some_and(|s| s == "("),
+            Some("(") => {
+                // A bare call in a callback slot needs a factory. Use the
+                // declaration index, which also includes later files. Keep
+                // the by-name hint for an accidental draw() or a typo.
+                if scope.bindings.contains_key(name)
+                    || name == "option_unwrap_or"
+                    || self.declarations.typing.may_return_function(&format!("rv_{name}"))
+                {
+                    return true;
+                }
+                // A call returning a container can still yield a function
+                // through indexing, a field or the propagation operator.
+                let mut depth = 0;
+                for (index, token) in words.iter().enumerate().skip(1) {
+                    match token.as_str() {
+                        "(" => depth += 1,
+                        ")" => depth -= 1,
+                        _ => continue,
+                    }
+                    if depth == 0 {
+                        return words.get(index + 1)
+                            .is_some_and(|s| matches!(s.as_str(), "[" | "." | "?" | "("));
+                    }
+                }
+                false
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn forward_value(&mut self, scope: &Scope, arity: usize) -> Result<String> {

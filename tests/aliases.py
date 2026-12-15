@@ -43,6 +43,15 @@ fn aim(list<gfx.Vec2> path) -> f32 { return m.abs(gfx.length(path[0])); }''')
         source.write_text("use native as n; export fn count(n.View bytes) -> int { return n.length(bytes); }")
         run("emit-header", source, "-o", module)
         assert "rv_count(RustV_View p_bytes)" in module.read_text()
+        # The factory can follow its caller, or live in another source.
+        source.write_text("""use lantern as g;
+fn main() -> result<unit> { g.sketch("Check", 2, 2, make_draw()) }
+""")
+        other.write_text("""use lantern as g;
+fn make_draw() -> fn(g.Frame, g.Input) -> result<unit> { paint }
+fn paint(g.Frame frame, g.Input input) -> result<unit> { ok(()) }
+""")
+        run("check", source, other)
         for text, expected in [
             ("use std math as x; use std text as x;", "duplicate or reserved module alias x"),
             ("use std math as text; use std text;", "conflicts with an earlier alias"),
@@ -64,6 +73,11 @@ fn aim(list<gfx.Vec2> path) -> f32 { return m.abs(gfx.length(path[0])); }''')
             ("use lantern as g; fn paint() {} fn f() { g.sketch(\"A\", 2, 2, paint); }",
              "callback paint must take 2 arguments"),
             ("use lantern as g; fn f() { g.sketch(\"A\", 2, 2, paint()); }", "callback by name"),
+            ('use lantern as g; fn f() { g.sketch("A", 2, 2, paint()); } '
+             'fn paint(g.Frame frame, g.Input event) -> result<unit> { ok(()) }', "callback by name"),
+            ('use std seq; fn f() { seq.map([1], wrong(3)); }', "pass the callback"),
+            ('fn f() { apply(3, double()); } fn double(int n) -> int { n * 2 } '
+             'fn apply(int n, fn(int) -> int f) -> int { f(n) }', "pass a function by name"),
         ]:
             source.write_text(text)
             run("emit-module", source, "-o", module, error=expected)
