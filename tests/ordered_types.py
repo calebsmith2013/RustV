@@ -69,6 +69,12 @@ with TemporaryDirectory(prefix="RustV ordering ") as folder:
     work = Path(folder)
     fixture = ROOT / "tests/ordered_types.rv"
     program(work, fixture, "ordered records and variants ok\n")
+    program(work, ROOT / "tests/ordered_library.rv", "library keys ok\n")
+    check("use std geo; fn bad(set<geo.Point> points) {}", "totally ordered")
+    check("use std geo; fn bad(geo.Point a, geo.Point b) -> bool { a < b }", "requires a type with an ordering")
+    check("use std grid; struct Plain(int n); fn bad(grid.Grid<Plain> g) -> bool { g == g }", "comparable type")
+    check("use std graph; fn bad(graph.Graph<int> g) -> bool { g == g }", "comparable type")
+    check("use std grid as b; fn same(b.Grid<b.Cell> g) -> bool { g == g }")
     rendered = {subprocess.check_output([stage, "fmt", "--stdout", fixture], text=True) for stage in STAGES}
     formatted, = rendered
     assert "ord enum Ticket" in formatted and "ord struct Tagged<T>" in formatted, formatted

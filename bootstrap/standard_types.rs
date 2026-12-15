@@ -36,13 +36,16 @@ pub(super) struct LibraryType {
     pub name: String,
     pub bounds: Vec<(usize, String)>,
     pub defaults: Vec<&'static str>,
+    comparison: Option<&'static str>,
     slots: usize,
 }
 
 pub(super) fn library_type(module: &str, name: &str) -> Option<&'static LibraryType> {
     TYPES.find(module, name, |(module, name, declaration)| {
+        let (declaration, comparison) = declaration.split_once('\t')
+            .map_or((declaration, None), |(params, kind)| (params, Some(kind)));
         let mut entry = LibraryType {
-            name: format!("{module}.{name}"), bounds: vec![], defaults: vec![], slots: 0,
+            name: format!("{module}.{name}"), bounds: vec![], defaults: vec![], comparison, slots: 0,
         };
         if declaration != "-" {
             for slot in declaration.split(',') {
@@ -58,6 +61,15 @@ pub(super) fn library_type(module: &str, name: &str) -> Option<&'static LibraryT
         }
         entry
     })
+}
+
+// The catalog records declarations written in RustV. Native handles
+// without a declared comparison still rely on their backend implementation.
+pub(crate) fn comparison_bound(name: &str, bound: &str) -> Option<bool> {
+    if !matches!(bound, "eq" | "ord" | "<=") { return None; }
+    let (module, name) = name.split_once('.')?;
+    let kind = library_type(module, name)?.comparison?;
+    Some(kind == "ord" || bound == "eq" && kind == "eq")
 }
 
 pub(super) fn check_type(
@@ -82,6 +94,7 @@ pub(super) fn check_type(
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn editor_types() -> impl Iterator<Item = (String, String)> {
     TYPES.iter().map(|(module, name, params)| {
+        let (params, comparison) = params.split_once('\t').unwrap_or((params, ""));
         let path = format!("{module}.{name}");
         let detail = if params == "-" {
             path.clone()
@@ -89,6 +102,7 @@ pub(crate) fn editor_types() -> impl Iterator<Item = (String, String)> {
             let slots = params.replace(',', ", ").replace(':', ": ").replace('=', " = ");
             format!("{path}<{slots}>")
         };
+        let detail = if comparison == "ord" { format!("ord {detail}") } else { detail };
         (path, detail)
     })
 }

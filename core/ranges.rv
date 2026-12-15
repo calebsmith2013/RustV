@@ -2,8 +2,8 @@
 // Half-open offsets. Empty and reversed spans contribute no positions.
 use std math;
 
-copy struct Span(int start, int end);
-copy struct Band(int start, int end, int count);
+copy ord struct Span(int start, int end);
+copy ord struct Band(int start, int end, int count);
 struct Index(list<Span> spans, list<int> offsets);
 
 fn from_length(int start, int size) -> option<Span> {

@@ -7,7 +7,7 @@ copy struct Point(f64 lat, f64 lon);
 copy struct Pixel(f64 x, f64 y);
 copy struct View(Point center, f64 span_lat);
 copy struct Bounds(f64 south, f64 west, f64 north, f64 east);
-copy struct Tile(int x, int y, int zoom);
+copy ord struct Tile(int x, int y, int zoom);
 
 // Use the short longitude difference. Near an antipode the usual
 // haversine rounds to 1. Measure the small remaining angle directly.

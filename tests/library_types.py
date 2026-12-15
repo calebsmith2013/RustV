@@ -22,11 +22,11 @@ def report(stage, path, source):
 def inventory(driver):
     modules = set(subprocess.check_output([driver, "--modules"], text=True).splitlines())
     imports = set()
-    definitions = []
+    definitions, errors = [], []
     for line in (ROOT / "bootstrap/library_types.api").read_text(encoding="utf-8").splitlines():
         if line.startswith("#"):
             continue
-        module, name, params = line.split("\t")
+        module, name, params, *comparison = line.split("\t")
         if module == "lantern":
             imports.add("use lantern as lib_lantern;")
         elif module in modules:
@@ -34,9 +34,25 @@ def inventory(driver):
         else:
             continue  # Host, native ABI and SDK bindings have separate checks.
         arguments = "" if params == "-" else "<" + ", ".join("int" for _ in params.split(",")) + ">"
-        definitions.append(f"fn accept_{len(definitions)}(lib_{module}.{name}{arguments} value) {{}}")
+        reference = f"lib_{module}.{name}{arguments}"
+        if comparison:
+            kind, = comparison
+            assert kind in {"ord", "eq", "none"}
+            for op, allowed in [("==", kind != "none"), ("<", kind == "ord")]:
+                dest = definitions if allowed else errors
+                dest.append(f"fn compare_{len(dest)}({reference} x) -> bool {{ x {op} x }}")
+        if comparison == ["ord"]:
+            reference = f"set<{reference}>"
+        definitions.append(f"fn accept_{len(definitions)}({reference} value) {{}}")
     assert len(definitions) > 200
-    return "\n".join([*sorted(imports), *definitions]), len(definitions)
+    # The compiler reports up to 20 independent errors. Keep these probes
+    # in small groups so one extra diagnostic cannot mask a missing one.
+    prefix = sorted(imports)
+    rejected = []
+    for first in range(0, len(errors), 16):
+        batch = errors[first:first + 16]
+        rejected.append(("\n".join(prefix + batch), range(len(prefix) + 1, len(prefix) + 1 + len(batch))))
+    return "\n".join(prefix + definitions), sum(s.startswith("fn accept_") for s in definitions), rejected
 
 
 valid = """use std task as jobs;
@@ -74,14 +90,14 @@ expected = [
 
 with tempfile.TemporaryDirectory(prefix="RustV library types ") as folder:
     path = Path(folder) / "types.rv"
-    source, count = inventory(STAGES[0])
+    source, count, rejected = inventory(STAGES[0])
     # The engine import makes both namespaces visible. The native views
     # and engine handles are available only in host modules.
     embedded = ["use native as raw;", "use lantern engine as game;", "fn vector(lantern.Vec3 v) {}"]
     for line in (ROOT / "bootstrap/library_types.api").read_text(encoding="utf-8").splitlines():
         if line.startswith("#"):
             continue
-        owner, name, params = line.split("\t")
+        owner, name, params, *_ = line.split("\t")
         if owner in {"engine", "native"}:
             module = "raw" if owner == "native" else "game"
             assert params == "-"
@@ -94,6 +110,10 @@ with tempfile.TemporaryDirectory(prefix="RustV library types ") as folder:
         for case in (source, valid):
             issues = report(stage, path, case)
             assert not issues, (stage, issues[:3])
+        for text, lines in rejected:
+            issues = report(stage, path, text)
+            assert [i["location"]["line"] for i in issues] == list(lines), (stage, issues)
+            assert all(i["code"] == "E0369" for i in issues), issues
         issues = report(stage, path, invalid)
         assert len(issues) == len(expected), (stage, issues)
         for issue, (token, code, message) in zip(issues, expected, strict=True):

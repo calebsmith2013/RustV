@@ -162,7 +162,7 @@ Use an existing flat list and derive its height. The width must be positive and 
 
 ### `grid.Cell`
 
-Create a pair of column and row coordinates. The pair has no board attached. Pass its `x` and `y` to `grid.index` or `grid.get` to check bounds.
+Create a pair of column and row coordinates. The pair has no board attached. Pass its `x` and `y` to `grid.index` or `grid.get` to check bounds. Cells work as [graph nodes](graph.md) and set elements. They sort by `x` first, then `y`. To follow the grid’s row order instead, sort by the cell index.
 
 ### `grid.index`
 

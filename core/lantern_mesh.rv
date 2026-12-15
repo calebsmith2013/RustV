@@ -4,7 +4,7 @@
 // are never selectable.
 use std math;
 
-copy struct MeshTriangle(int a, int b, int c);
+copy ord struct MeshTriangle(int a, int b, int c);
 
 fn mesh_triangle_count(int vertices, int indices) -> int {
     return if indices == 0 { vertices / 3 } else { indices / 3 };

@@ -131,6 +131,12 @@ def module_sources(source, directory):
 RUSTV_MODULES = ("collections", "editing", "geo", "graph", "grid", "history", "io", "iter", "matrix", "music", "option", "pcm", "ranges", "resample", "result", "stats", "test", "tween")
 
 
+def lantern_sources():
+    core = ROOT / "core"
+    yield from sorted(core.glob("lantern*.rv"))
+    yield core / "texture_pixel.rv"
+
+
 def rustv_headers(code):
     """Return public declarations and their type parameters in source order."""
     for match in re.finditer(r"^(fn|(?:(?:copy|eq|ord) )*struct) (\w+)(?:<([^>]+)>)?\(", code, re.MULTILINE):
@@ -354,7 +360,7 @@ def collect(*, records=None):
         ("rust_result", ["value"], ["result<T,E>"], "result<T>"),
         ("await_rust", ["future"], ["Future<T>"], "T"),
     ], "core")
-    for source in [*sorted((ROOT / "core").glob("lantern*.rv")), ROOT / "core/texture_pixel.rv"]:
+    for source in lantern_sources():
         add("lantern", rustv_exports(source), "core")
     for source in bindings(ROOT):
         add_rust("lantern", source.read_text(), "engine")

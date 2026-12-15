@@ -2,7 +2,7 @@
 // heading for the same destination. A distance of ~0 means unreachable.
 use std grid;
 
-copy struct GridPoint(int x, int y);
+copy ord struct GridPoint(int x, int y);
 struct GridRoutes(int width, int height, GridPoint goal, list<int> distances);
 
 fn grid_neighbor(int index, int width, int cells, int side) -> option<int> {

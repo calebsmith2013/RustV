@@ -127,7 +127,7 @@ quarter turn
 ### `geo.Tile`
 
 Construct an XYZ tile from a column, row and zoom level. Use `geo.tile_bounds`
-to validate a manually constructed tile.
+to validate a manually constructed tile. A tile works as a map key. Ordering compares `x`, then `y`, then `zoom`, so two zoom levels stay distinct.
 
 ### `geo.tile`
 

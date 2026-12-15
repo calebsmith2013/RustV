@@ -34,9 +34,10 @@ def check_catalog(complete):
     for line in (root / "bootstrap/library_types.api").read_text(encoding="utf-8").splitlines():
         if not line or line.startswith("#"):
             continue
-        group, name, params = line.split("\t")
+        group, name, params, *comparison = line.split("\t")
         args = "" if params == "-" else "<" + params.replace(",", ", ").replace(":", ": ").replace("=", " = ") + ">"
-        types.setdefault(group, {})[name] = f"{group}.{name}{args}"
+        prefix = "ord " if comparison == ["ord"] else ""
+        types.setdefault(group, {})[name] = f"{prefix}{group}.{name}{args}"
     for group, entries in types.items():
         statement = import_line(group, "")
         found = complete(f"{statement}\nfn consume(list<{group}.completion_point> value) {{}}")

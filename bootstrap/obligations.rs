@@ -180,7 +180,10 @@ impl Rules {
             }
             let facts = self.declarations.get(term.name.as_ref());
             let conditions = facts.and_then(|set| set.get(bound));
-            match bound_rule(&term.name, bound, facts.is_some(), conditions.is_some()) {
+            let library = super::semantic_types::comparison_bound(&term.name, bound);
+            let declared = facts.is_some() || library.is_some();
+            let implemented = conditions.is_some() || library == Some(true);
+            match bound_rule(&term.name, bound, declared, implemented) {
                 Rule::Accept => {
                     for (slot, constraint) in conditions.into_iter().flatten().rev() {
                         if let Some(arg) = term.args.get(*slot) {

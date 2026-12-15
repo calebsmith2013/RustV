@@ -2013,7 +2013,7 @@ fn main() -> result<unit> {
 
 ### `lantern.GridPoint`
 
-Create a zero-based column and row. In this map, moving east increases `x` and moving south increases `y`.
+Create a zero-based column and row. In this map, moving east increases `x` and moving south increases `y`. Track visited cells in a `set<lantern.GridPoint>`. Points sort by `x`, then `y`.
 
 ### `lantern.routes_to`
 
@@ -3538,7 +3538,7 @@ fn main() {
 
 ### `lantern.MeshTriangle`
 
-Group three vertex indices in winding order. These are positions in a vertex buffer. Use `lantern.Triangle` when you have three spatial points instead.
+Group three vertex indices in winding order. A set compares indices in the order `a`, `b`, `c`, so reversing the winding gives a distinct key when the indices differ. These are positions in a vertex buffer. Use `lantern.Triangle` when you have three spatial points instead.
 
 ### `lantern.mesh_triangle_count`
 

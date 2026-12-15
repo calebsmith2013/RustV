@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std grid as board;
+use std graph;
+use std geo;
+use std ranges as r;
+use lantern;
+
+ord struct Location(int level, board.Cell cell);
+
+fn main() -> result<unit> {
+    let a = board.Cell(0, 2);
+    let b = board.Cell(1, 0);
+    let c = board.Cell(1, 1);
+    let paths = graph.directed([(b, c), (a, b)]);
+    if graph.nodes(paths) != [a, b, c] || graph.shortest_path(paths, a, c) != some([a, b, c]) {
+        return err("cell graph");
+    }
+    let floors = set_from([Location(3, b), Location(2, c), Location(2, a), Location(2, c)]);
+    if set_values(floors) != [Location(2, a), Location(2, c), Location(3, b)] {
+        return err("nested order");
+    }
+    let mut bookings = map<r.Span, text>();
+    put(bookings, r.Span(1, 3), "second");
+    put(bookings, r.Span(1, 2), "first");
+    if map_get_before(bookings, r.Span(1, 3)) != some("first") { return err("spans"); }
+    let mut bands = [r.Band(0, 3, 2), r.Band(0, 3, 1), r.Band(0, 2, 9)];
+    list_sort(bands);
+    if bands != [r.Band(0, 2, 9), r.Band(0, 3, 1), r.Band(0, 3, 2)] { return err("bands"); }
+    let tiles = set_from([geo.Tile(0, 0, 3), geo.Tile(0, 0, 2), geo.Tile(0, 0, 2)]);
+    if set_values(tiles) != [geo.Tile(0, 0, 2), geo.Tile(0, 0, 3)] { return err("zoom"); }
+    let mut visited = set<lantern.GridPoint>();
+    set_insert(visited, lantern.GridPoint(1, 0));
+    set_insert(visited, lantern.GridPoint(0, 1));
+    if set_values(visited) != [lantern.GridPoint(0, 1), lantern.GridPoint(1, 0)] {
+        return err("grid order");
+    }
+    let triangles = set_from([lantern.MeshTriangle(0, 1, 2), lantern.MeshTriangle(0, 2, 1)]);
+    if set_len(triangles) != 2 { return err("winding order"); }
+    print("library keys ok");
+    ok(())
+}

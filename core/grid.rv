@@ -5,7 +5,7 @@ use std math;
 use std seq;
 
 eq struct Grid<T>(int width, int height, list<T> cells);
-copy struct Cell(int x, int y);
+copy ord struct Cell(int x, int y);
 
 fn valid<T>(Grid<T> board) -> bool {
     let n = list_len(board.cells);

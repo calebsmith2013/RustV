@@ -33,7 +33,7 @@ moved 8..12, shared 12..14
 
 ### `ranges.Span`
 
-Create a half-open span with `start` and `end` fields. The constructor preserves both endpoints as supplied.
+Create a half-open span with `start` and `end` fields. The constructor preserves both endpoints as supplied. Spans sort by start, then end. A `map<ranges.Span, text>` can label two spans that start at the same offset.
 
 ### `ranges.from_length`
 
@@ -206,7 +206,7 @@ busy 2..5
 
 ### `ranges.Band`
 
-Create a coverage record with `start`, `end` and `count` fields.
+Create a coverage record with `start`, `end` and `count` fields. Bands sort by start, then end, then count. Bands with different counts stay distinct in a set.
 
 ### `ranges.coverage`
 
