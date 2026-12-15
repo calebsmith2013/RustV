@@ -125,6 +125,11 @@ const MUSIC: &[Group] = &[
     (&["Step", "keys_at", "transpose"], 2, &[]),
 ];
 
+const FILE_CALLBACKS: &[Group] = &[
+    (&["build_dir"], 2, &[(1, 1)]),
+    (&["update_text"], 3, &[(2, 1)]),
+];
+
 const TASK: &[Group] = &[
     (&["cancellation", "cpu_count", "group", "signals", "slot"], 0, &[]),
     (&["cache", "cache_clear", "cache_keys", "cancel", "cancel_group", "channel", "channel_of",
@@ -257,6 +262,7 @@ pub(super) fn lookup(target: &str) -> Result<Option<Operation<'_>>> {
     };
     let (kind, groups) = match module {
         "collections" => ("collection", COLLECTIONS),
+        "fs" if FILE_CALLBACKS.iter().any(|&(names, _, _)| names.contains(&name)) => ("file", FILE_CALLBACKS),
         "graph" => ("graph", GRAPH),
         "grid" => ("grid", GRID),
         "music" => ("music", MUSIC),

@@ -503,6 +503,8 @@ pub mod process;
 
 pub mod bytes;
 
+mod fs_copy;
+mod fs_directory;
 mod scoped_fs;
 mod file_stream;
 mod watch;
@@ -510,9 +512,11 @@ mod file_stamp;
 mod stamped_read;
 mod staged_text;
 pub mod fs {
+    pub use super::fs_copy::*;
+    pub use super::fs_directory::*;
     pub use super::file_stream::*;
     pub use super::stamped_read::{rv_find_stamped, rv_read_range_stamped, rv_read_stamped, rv_sha256_stamped};
-    pub use super::staged_text::{StagedText, rv_stage_text, rv_publish_staged};
+    pub use super::staged_text::{StagedText, rv_stage_text, rv_publish_staged, rv_update_text};
     pub use super::file_stamp::{DirectoryEntry, FileStamp, rv_entries, rv_entry_exists, rv_file_stamp, rv_remove_stamped};
     pub use super::watch::*;
     pub use super::scoped_fs::*;
@@ -588,7 +592,7 @@ pub mod fs {
     pub(super) fn read_limited(file: impl std::io::Read, maximum: u64) -> Result<Arc<[u8]>, String> {
         read_limited_vec(file, maximum).map(Arc::from)
     }
-    fn read_limited_vec(file: impl std::io::Read, maximum: u64) -> Result<Vec<u8>, String> {
+    pub(super) fn read_limited_vec(file: impl std::io::Read, maximum: u64) -> Result<Vec<u8>, String> {
         use std::io::Read;
         let mut data = Vec::new();
         file.take(maximum.saturating_add(1))

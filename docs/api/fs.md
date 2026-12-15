@@ -532,3 +532,123 @@ fn main() -> result<unit> {
 ### `fs.read_text_bounded`
 
 Read a regular file up to `maximum` bytes and decode UTF-8. Invalid UTF-8, a larger file, a directory or a final symbolic link returns an error. The byte limit applies before decoding and includes line endings.
+
+## Own a temporary directory
+
+Keep the handle for as long as you use the directory. Here the retained subdirectory belongs to a larger temporary workspace. Removing the workspace cleans up both.
+
+```rustv
+use std fs;
+
+fn main() -> result<unit> {
+    let root = fs.temporary()?;
+    let job = fs.temporary_in(root.path)?;
+    let output = fs.keep_dir(job)?;
+    print(f"kept {fs.is_directory(output)?}");
+    fs.discard_dir(root)?;
+    print(f"removed {!fs.entry_exists(output)?}");
+    ok(())
+}
+```
+
+### `fs.temporary`
+
+Create a uniquely named directory under the system temporary directory and return a [shared handle](../api-types.md#fstempdir). The last handle attempts to remove the directory and its contents. Copying `handle.path` alone does not keep the directory alive.
+
+### `fs.temporary_in`
+
+Create a temporary directory in an existing parent. Use a parent you control, particularly when preparing a result for publication. On Unix the directory requests owner-only permissions.
+
+### `fs.keep_dir`
+
+Stop automatic cleanup and return the permanent path. Success consumes ownership across all copies of the handle.
+
+### `fs.discard_dir`
+
+Remove the temporary directory and its contents explicitly. This reports cleanup errors that an automatic drop cannot report. Close any open files first. A consumed handle cannot remove the directory a second time.
+
+## Publish a complete directory
+
+Prepare several related files before making their directory visible. This example publishes one prepared directory manually and uses a callback to build another. Both destinations must be new names on the same filesystem as their respective workspaces.
+
+```rustv
+use std fs;
+
+fn main() -> result<unit> {
+    let root = fs.temporary()?;
+    let pending = fs.temporary_in(root.path)?;
+    fs.create_text(fs.join(pending.path, "notes"), "one")?;
+    fs.publish_dir(pending, fs.join(root.path, "archive"))?;
+    let output = fs.join(root.path, "report");
+    fs.build_dir(output, |folder| -> result<unit> {
+        fs.create_text(fs.join(folder, "title"), "June")?;
+        fs.create_text(fs.join(folder, "count"), "3")?;
+        ok(())
+    })?;
+    print(f"ready {list_len(fs.entries(output)?)}");
+    ok(())
+}
+```
+
+### `fs.publish_dir`
+
+Move a temporary directory into place in one rename. An existing destination, including an empty directory, prevents publication. Success consumes the handle. A failed rename leaves the workspace available for another attempt.
+
+### `fs.build_dir`
+
+Create a temporary sibling of the destination, pass the temporary path to the callback and publish on success. Returning an error discards the staged directory. Keep all work inside that directory and finish writing before returning. The operation cannot roll back side effects elsewhere.
+
+## Copy files and trees
+
+Supply byte limits and a maximum number of entries below the source root. An existing destination is left alone. The source and destination parents should remain stable during the copy.
+
+```rustv
+use std fs;
+
+fn main() -> result<unit> {
+    let work = fs.temporary()?;
+    let source = fs.join(work.path, "source");
+    fs.create_dirs(fs.join(source, "empty"))?;
+    let note = fs.join(source, "note");
+    fs.create_text(note, "June")?;
+    let size = fs.copy_file(note, fs.join(work.path, "backup"), 64)?;
+    let report = fs.copy_tree(source, fs.join(work.path, "snapshot"), 20, 1024)?;
+    print(f"{size} bytes");
+    print(f"{report.files} file in {report.directories} directory");
+    ok(())
+}
+```
+
+### `fs.copy_file`
+
+Copy a regular file to a new name, returning its size in bytes. A link, a special file, a detected change during the copy or a size above `maximum_bytes` returns an error. RustV writes a temporary file first. On Unix the copy is private and retains the owner's execute bit.
+
+### `fs.copy_tree`
+
+Recursively copy regular files and directories, including empty directories. Return a [copy report](../api-types.md#fscopyreport) after publishing the finished tree. The entry limit counts files and directories below the root. The byte limit covers all file contents combined. Reject links, special files and a destination inside the source. The copy checks individual files as it reads them. Pause writers for a consistent snapshot of the whole tree.
+
+## Edit a text file transactionally
+
+The callback receives `none()` for a missing file and `some("")` for an empty file. It can reject an edit by returning an error. Only the completed replacement becomes visible at the destination.
+
+```rustv
+use std fs;
+
+fn main() -> result<unit> {
+    let work = fs.temporary()?;
+    let file = fs.join(work.path, "color");
+    let changed = fs.update_text(file, 32, |old| -> result<text> {
+        if old == some("locked") { return err("settings are locked"); }
+        ok("blue")
+    })?;
+    print(f"changed {changed}");
+    print(fs.read_text_bounded(file, 32)?);
+    ok(())
+}
+```
+
+### `fs.update_text`
+
+Read a regular UTF-8 file or start with a missing name, call the transformation once and verify the original revision and contents again before replacing it. The same byte limit applies to input and output. Return `true` on publication and `false` for an unchanged file. On Unix existing ordinary permission bits are preserved. New files request owner-only access.
+
+A callback error, invalid text, an exceeded limit or a detected competing edit stops publication. Concurrent updates through this API in one process serialize the final check and rename. Coordinate separate processes and other writers with a shared lock. An error syncing the parent directory after the rename can mean the replacement is already visible.

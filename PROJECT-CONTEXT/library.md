@@ -281,6 +281,12 @@ The TCP read half owns a queue of incomplete bytes. Drain only when an exact rea
 
 ## Files
 
+`stdlib/modules/fs_directory.rs` shares the no-overwrite directory rename with Git checkout. A temporary handle checks directory identity before cleanup. Keep the handle alive for as long as its path is in use. `fs_copy.rs` rejects links, streams regular files with a stamp check and counts every descendant and byte before publishing. `same-file` and `walkdir` were already in the locked SDK. Source trees need to stay stable for a consistent snapshot.
+
+`staged_text.rs` takes an optimistic snapshot before invoking the `fs.update_text` callback. A process-local commit lock covers the final check and publication for staged writes. Use external coordination for other writers. The callback must run outside that lock. `AsyncFnOnce` also permits captured closures inside submitted jobs. The operation checks both the original stamp and its bytes. On Unix a directory sync can fail after publication.
+
+Run `python3 tests/file_ops.py` for competing edits, native names, exchanged temporary directories, bounds, link and special file rejection, and reference examples. `python3 tests/standard.py` exercises the original staged publication API.
+
 `fs.read_text_bounded` decodes the owned buffer from a regular file after the same one-byte limit probe as `read_regular_bounded`. `stdlib/modules/file_stream.rs` uses the shared `io.Reader` and a bounded task queue. The producer waits for space outside the blocking worker. Bad input sends a final error before closing. `stdlib/modules/watch.rs` shares one notification queue between `watch_change` (coalesced) and `watch_next` (one event). If detail is lost the consumer gets a rescan request. Run `python3 tests/file_streams.py` and `python3 tests/streams.py`.
 
 ## Tasks

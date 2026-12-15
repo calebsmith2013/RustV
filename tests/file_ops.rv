@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std io;
+use std task;
+
+fn abandoned(path root) -> result<path> {
+    let tmp = fs.temporary_in(root)?;
+    fs.create_text(fs.join(tmp.path, "remove me"), "scratch")?;
+    ok(tmp.path)
+}
+
+fn directories(path root) -> result<unit> {
+    let tmp: fs.TempDir = fs.temporary()?;
+    let alias = tmp;
+    fs.discard_dir(tmp)?;
+    if fs.entry_exists(alias.path)? { return err("directory cleanup"); }
+    if let ok(_) = fs.keep_dir(alias) { return err("discarded twice"); }
+    if fs.entry_exists(abandoned(root)?)? { return err("unowned directory"); }
+    let owned = fs.temporary_in(root)?;
+    let kept = fs.keep_dir(owned)?;
+    if !fs.is_directory(kept)? { return err("lost retained directory"); }
+    if let ok(_) = fs.discard_dir(owned) { return err("removed a retained directory"); }
+    let stage = fs.temporary_in(root)?;
+    fs.create_text(fs.join(stage.path, "ok"), "data")?;
+    if let ok(_) = fs.publish_dir(stage, kept) { return err("replaced an empty directory"); }
+    if !fs.entry_exists(stage.path)? { return err("failed publication consumed handle"); }
+    let ready = fs.join(root, "ready");
+    fs.publish_dir(stage, ready)?;
+    if fs.entry_exists(stage.path)? || fs.read_text_bounded(fs.join(ready, "ok"), 4)? != "data" {
+        return err("staging");
+    }
+    if let ok(_) = fs.publish_dir(stage, fs.join(root, "again")) { return err("double publication"); }
+    let batch = fs.join(root, "batch");
+    let before = list_len(fs.entries(root)?);
+    let failed = fs.build_dir(batch, |dir| -> result<unit> {
+        fs.create_text(fs.join(dir, "partial"), "fail")?;
+        err("rejected")
+    });
+    if failed != err("rejected") || fs.entry_exists(batch)? || list_len(fs.entries(root)?) != before {
+        return err("failed transaction left files");
+    }
+    fs.build_dir(batch, |dir| -> result<unit> {
+        if fs.entry_exists(batch)? { return err("premature publication"); }
+        fs.create_text(fs.join(dir, "a"), "one")?;
+        fs.create_text(fs.join(dir, "b"), "two")?;
+        ok(())
+    })?;
+    if list_len(fs.entries(batch)?) != 2 { return err("incomplete batch"); }
+    ok(())
+}
+
+fn copies(path root) -> result<unit> {
+    let source = fs.join(root, "source");
+    let target = fs.join(root, "copy");
+    let file = fs.join(source, "script");
+    let cloned = fs.join(root, "script-copy");
+    if let ok(_) = fs.copy_file(file, cloned, 2) { return err("copied oversized file"); }
+    if fs.entry_exists(cloned)? || fs.copy_file(file, cloned, 3)? != 3 ||
+       fs.read_text_bounded(cloned, 3)? != "run" { return err("copy file"); }
+    if let ok(_) = fs.copy_file(file, cloned, ~0) { return err("overwrote a file"); }
+    if let ok(_) = fs.copy_tree(source, fs.join(source, "child"), 50, 50) { return err("recursive copy"); }
+    if let ok(_) = fs.copy_tree(source, target, 4, ~0) { return err("entry limit"); }
+    if let ok(_) = fs.copy_tree(source, target, 5, 7) { return err("byte limit"); }
+    if fs.entry_exists(target)? { return err("partial tree"); }
+    let report: fs.CopyReport = fs.copy_tree(source, target, 5, 8)?;
+    if report.files != 3 || report.directories != 2 || report.bytes != 8 {
+        return err(f"totals {report.files} {report.directories} {report.bytes}");
+    }
+    if let ok(_) = fs.copy_tree(source, target, ~0, ~0) { return err("overwrote tree"); }
+    let empty = fs.join(source, "empty");
+    let zero = fs.copy_tree(empty, fs.join(root, "nothing"), 0, 0)?;
+    if zero.files != 0 || zero.directories != 0 || zero.bytes != 0 { return err("empty tree"); }
+    let bad = fs.join(root, "bad");
+    if fs.entry_exists(bad)? {
+        if let ok(_) = fs.copy_tree(bad, fs.join(root, "forbidden"), ~0, ~0) { return err("link"); }
+        if let ok(_) = fs.copy_file(fs.join(bad, "alias"), fs.join(root, "leak"), 100) {
+            return err("followed a file link");
+        }
+        if let ok(_) = fs.update_text(fs.join(bad, "alias"), 100, |_| -> result<text> { ok("bad") }) {
+            return err("edited through link");
+        }
+    }
+    let pipes = fs.join(root, "pipes");
+    if fs.entry_exists(pipes)? {
+        if let ok(_) = fs.copy_tree(pipes, fs.join(root, "pipe"), ~0, ~0) { return err("special file"); }
+    }
+    ok(())
+}
+
+fn edits(path root) -> result<unit> {
+    let output = fs.join(root, "text");
+    let fresh = fs.update_text(output, 0, |old| -> result<text> {
+        if old != none() { return err("unexpected existing file"); }
+        ok("")
+    })?;
+    if !fresh { return err("empty creation"); }
+    let stamp = fs.file_stamp(output)?;
+    let changed = fs.update_text(output, 1, |old| -> result<text> {
+        if old != some("") { return err("lost empty input"); }
+        ok("")
+    })?;
+    if changed || fs.file_stamp(output)? != stamp { return err("rewrote unchanged file"); }
+    if let ok(_) = fs.update_text(output, 1, |_| -> result<text> { ok("é") }) { return err("output limit"); }
+    if fs.update_text(output, 1, |_| -> result<text> { err("abort") }) != err("abort") {
+        return err("callback failure");
+    }
+    let stale = fs.update_text(output, 16, |_| -> result<text> {
+        fs.replace_text(output, "concurrent")?;
+        ok("stale")
+    });
+    if let ok(_) = stale { return err("stale update"); }
+    if fs.read_text_bounded(output, 16)? != "concurrent" { return err("lost competing edit"); }
+    if let ok(_) = fs.update_text(output, 9, |_| -> result<text> { ok("short") }) { return err("input limit"); }
+    let binary = fs.join(root, "binary");
+    if let ok(_) = fs.update_text(binary, 10, |_| -> result<text> { ok("lost data") }) { return err("utf8"); }
+    fs.update_text(fs.join(root, "mode"), 8, |_| -> result<text> { ok("after") })?;
+    ok(())
+}
+
+fn race(path file) -> result<unit> {
+    let ready: task.Channel<int> = task.channel_of(2)?;
+    let start = task.cancellation();
+    let writers: task.Group<result<bool>> = task.group();
+    for i in [1, 2] {
+        task.submit(writers, i, |index| {
+            fs.update_text(file, 24, |old| -> result<text> {
+                task.send(ready.sender, index)?;
+                task.wait_cancelled(start);
+                ok(f"writer {index}")
+            })
+        });
+    }
+    task.receive(ready.receiver);
+    task.receive(ready.receiver);
+    task.cancel(start);
+    let mut winners = 0;
+    for attempt in task.gather(writers)? {
+        if attempt == ok(true) { winners += 1; }
+    }
+    if winners != 1 { return err(f"publication race {winners}"); }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let root = args()[0];
+    if list_len(args()) == 2 {
+        let scratch = fs.temporary_in(root)?;
+        print(fs.display(scratch.path));
+        io.read_line()?;
+        if let ok(_) = fs.discard_dir(scratch) { return err("removed another directory"); }
+        return ok(());
+    }
+    directories(root)?;
+    copies(root)?;
+    edits(root)?;
+    race(fs.join(root, "new-race"))?;
+    for i in 0..10 {
+        let file = fs.join(root, "existing-race");
+        fs.replace_text(file, "original")?;
+        race(file)?;
+    }
+    print("files");
+    ok(())
+}

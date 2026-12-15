@@ -359,28 +359,7 @@ fn clone_repository(
         } else {
             builtin().map_err(|e|e.to_string())?;
         }
-        #[cfg(any(target_os="linux", target_os="macos"))]
-        rustix::fs::renameat_with(
-            rustix::fs::CWD,
-            &checkout,
-            rustix::fs::CWD,
-            &destination,
-            rustix::fs::RenameFlags::NOREPLACE,
-        )
-        .map_err(|e| e.to_string())?;
-        #[cfg(windows)]
-        {
-            use std::os::windows::ffi::OsStrExt;
-            use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
-            let from:Vec<_>=checkout.as_os_str().encode_wide().chain([0]).collect();
-            let to:Vec<_>=destination.as_os_str().encode_wide().chain([0]).collect();
-            // No REPLACE_EXISTING flag: a concurrent publisher retains its checkout.
-            if unsafe {MoveFileExW(from.as_ptr(),to.as_ptr(),MOVEFILE_WRITE_THROUGH)}==0 {
-                return Err(std::io::Error::last_os_error().to_string());
-            }
-        }
-        #[cfg(not(any(target_os="linux",target_os="macos",windows)))]
-        return Err("atomic checkout publication is unavailable on this target".into());
+        super::fs_directory::publish_new(&checkout, &destination).map_err(|e| e.to_string())?;
         Ok(())
     }))
 }

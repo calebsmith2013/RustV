@@ -58,6 +58,9 @@ assert manual["apiFields"]["collections.Deque"]["left"] == "list<T>"
 assert api["collections.dequeue"]["returns"] == "option<collections.Job<T>>"
 assert api["collections.stack_pop_many"]["returns"] == "option<(list<T>, collections.Stack<T>)>"
 assert manual["apiFields"]["collections.MultiMap"]["groups"] == "map<K, list<V>>"
+assert api["fs.update_text"]["types"] == ["path", "int", "fn(option<text>) -> result<text>"]
+assert manual["apiFields"]["fs.TempDir"]["path"] == "path"
+assert manual["apiFields"]["fs.CopyReport"]["bytes"] == "int"
 assert api["task.try_map"]["types"] == ["list<T>", "int", "fn(T) -> result<U>"]
 assert api["task.retry"]["types"][-1] == "mut fn(int) -> result<T>"
 assert api["task.try_gather"]["types"] == ["task.Group<result<T>>"]

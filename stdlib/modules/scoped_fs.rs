@@ -8,8 +8,7 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-fn confined_file(root: &Path, relative: &str) -> io::Result<File> {
-    let path = Path::new(relative);
+pub(super) fn confined_file(root: &Path, path: &Path) -> io::Result<File> {
     if path.as_os_str().is_empty() || !path.components().all(|c| matches!(c, Component::Normal(_)))
     {
         return Err(io::Error::other("expected a repository-relative path"));
@@ -59,7 +58,7 @@ pub fn rv_scoped_file_info(
 ) -> TaskFuture<Result<ScopedFileInfo, String>> {
     Box::pin(worker(move || {
         use sha1::{Digest, Sha1};
-        let file = confined_file(&root, &relative).map_err(|e| e.to_string())?;
+        let file = confined_file(&root, Path::new(&relative)).map_err(|e| e.to_string())?;
         let m = file.metadata().map_err(|e| e.to_string())?;
         let mut digest = Sha1::new();
         digest.update(m.len().to_le_bytes());
@@ -93,7 +92,7 @@ pub fn rv_read_scoped_regular(
     maximum: u64,
 ) -> TaskFuture<Result<Arc<[u8]>, String>> {
     Box::pin(worker(move || {
-        let file = confined_file(&root, &relative).map_err(|e| e.to_string())?;
+        let file = confined_file(&root, Path::new(&relative)).map_err(|e| e.to_string())?;
         if file.metadata().map_err(|e| e.to_string())?.len() > maximum {
             return Err("file exceeds size limit".into());
         }

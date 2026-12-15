@@ -584,6 +584,18 @@ The size in bytes and lowercase SHA-1 digest of a regular file read by `fs.diges
 
 `int size` · `text sha1`
 
+### `fs.TempDir`
+
+An owned [temporary directory](api/fs.md#own-a-temporary-directory). Copies of the handle share the same lifetime. A path by itself does not keep the directory alive. Use `fs.keep_dir`, `fs.publish_dir` or `fs.discard_dir` to end that ownership explicitly.
+
+`path path`
+
+### `fs.CopyReport`
+
+Counts for a completed [recursive copy](api/fs.md#copy-files-and-trees). Directories exclude the source root and include empty subdirectories. Bytes count file contents.
+
+`int files` · `int directories` · `int bytes`
+
 ### `fs.FileStamp`
 
 A snapshot of a regular file’s identity and modification metadata. Only the byte size is public. Keep the whole stamp for `fs.read_stamped`, `fs.stage_text` or `fs.remove_stamped`.

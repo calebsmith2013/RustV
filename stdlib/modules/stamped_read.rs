@@ -14,7 +14,7 @@ use std::{
     sync::Arc,
 };
 
-fn with_file<T>(
+pub(super) fn with_file<T>(
     path: &Path,
     stamp: &FileStamp,
     read: impl FnOnce(&mut File) -> Result<T, String>,

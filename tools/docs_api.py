@@ -176,7 +176,7 @@ def type_name(group, raw):
     word = word.removeprefix("super::").removeprefix("std::path::").removeprefix("std::sync::")
     if word in ATOMIC:
         return ATOMIC[word]
-    if word.startswith(("implAsyncFn(", "implAsyncFnMut(", "implFn(", "fn(")):
+    if word.startswith(("implAsyncFn(", "implAsyncFnOnce(", "implAsyncFnMut(", "implFn(", "fn(")):
         params, output = arguments_after(word)
         inputs = ", ".join(type_name(group, raw) for raw in split_args(params))
         mode = "mut " if word.startswith("implAsyncFnMut(") else ""
