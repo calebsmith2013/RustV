@@ -113,7 +113,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         // application hasn't imported those dependencies itself.
         let needed = match name {
             "random" => libraries.lantern,
-            "seq" => libraries.lantern || libraries.standard.contains("grid"),
+            "seq" => libraries.lantern || libraries.standard.contains("grid") || libraries.standard.contains("matrix"),
             _ => false,
         };
         if !libraries.standard.contains(name) && !needed { continue; }
@@ -155,6 +155,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         ("collections", include_str!("../core/collections.rv"), include_str!("../stdlib/modules/collections_types.rs")),
         ("history", include_str!("../core/history.rv"), include_str!("../stdlib/modules/history_types.rs")),
         ("iter", include_str!("../core/iter.rv"), include_str!("../stdlib/modules/iter_types.rs")),
+        ("matrix", include_str!("../core/matrix.rv"), include_str!("../stdlib/modules/matrix_types.rs")),
         ("music", include_str!("../core/music.rv"), include_str!("../stdlib/modules/music_types.rs")),
         ("pcm", include_str!("../core/pcm.rv"), include_str!("../stdlib/modules/pcm_types.rs")),
         ("resample", include_str!("../core/resample.rv"), include_str!("../stdlib/modules/resample_types.rs")),

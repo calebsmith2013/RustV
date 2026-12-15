@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std matrix as m;
+use std math;
+
+fn main() -> result<unit> {
+    let y = [2f64, -3f64, 7f64];
+    for mask in 0..512 {
+        let cells = [for i in 0..9 { math.real((mask >> i) & 1) }];
+        let a = m.Matrix(3, 3, cells);
+        let d = m.determinant(a)?;
+        let some(factors) = m.lu(a)? else {
+            if d != 0f64 { return err("nonzero singular determinant"); }
+            print("singular");
+            continue;
+        };
+        let x = m.solve_lu(factors, y)?;
+        if m.multiply(a, m.inverse(a)?)? != m.identity(3)? ||
+           m.transform(a, x)? != y || a.data != cells { return err(f"bad system {mask}"); }
+        print(f"{d:.0} {x[0]:.1} {x[1]:.1} {x[2]:.1}");
+    }
+
+    // Fit a line to small integer samples, then rescale each design column.
+    for seed in 1..65 {
+        let mut basis = list<list<f64>>();
+        let mut observations = list<f64>();
+        for k in 0..9 {
+            push(basis, [1e-80f64, math.real(k) * 1e80f64]);
+            push(observations, math.real((k * k + 11 * k * seed + seed) % 31));
+        }
+        let result = m.least_squares(m.from_rows(basis)?, observations)?;
+        let intercept = result[0] * 1e-80f64;
+        let slope = result[1] * 1e80f64;
+        print(f"{intercept:.13} {slope:.13}");
+    }
+    ok(())
+}

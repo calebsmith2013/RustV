@@ -6,6 +6,12 @@
 - Add user-facing calls to `docs/api/<module>.md`. Each second-level heading has a paragraph and a complete RustV example, followed by a third-level heading per call. Mark browser examples `rustv playground` and include deterministic output where possible. Check `docs/standard.md`, `docs/api.md`, `tools/docs_guides.py` and `tools/docs_api.py` when adding a module.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/docs_api.cjs` and `python3 tests/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Linear algebra
+
+`core/matrix.rv` uses row-major `f64`, compensated dot products and partial row pivoting. LU reports a zero pivot as `ok(none())`. Least squares applies Givens rotations to the design matrix and target together. Check dimensions before indexing raw records. Embedded modules also need `seq` for allocation and row grouping.
+
+Run `python3 tests/matrix.py` to compare all 512 binary matrices of order three with exact arithmetic and 64 scaled line fits with rational coefficients. It also checks the reference examples, imported record types, malformed shapes and embedded output. `tests/lantern_component.py` runs the compiled web fixture.
+
 ## Unicode boundaries
 
 `stdlib/modules/unicode.rs` shares pinned normalization, segmentation and width crates between the native and compiled WebAssembly libraries. Keep existing `text` scalar and byte operations available in freestanding synchronous embeds. A Unicode range is half-open and counts extended grapheme clusters. Byte conversion accepts the final boundary. For column formatting, measure clusters with the same rule used when splitting.

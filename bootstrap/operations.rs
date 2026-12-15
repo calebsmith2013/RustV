@@ -87,6 +87,14 @@ const ITER: &[Group] = &[
     (&["fold", "try_fold"], 3, &[(2, 2)]),
 ];
 
+const MATRIX: &[Group] = &[
+    (&["valid", "from_rows", "identity", "diagonal", "rows", "transpose", "norm", "normalize",
+       "lu", "inverse", "determinant"], 1, &[]),
+    (&["zeros", "row", "column", "dot", "outer", "add", "scale", "subtract", "transform",
+       "multiply", "power", "solve_lu", "solve", "least_squares"], 2, &[]),
+    (&["Matrix", "LU", "get"], 3, &[]),
+];
+
 const GRID: &[Group] = &[
     (&["valid", "from_rows", "rows", "columns", "transpose", "regions"], 1, &[]),
     (&["Cell", "from_cells", "cell", "row", "column", "rotated", "neighbor_counts"], 2, &[]),
@@ -236,6 +244,7 @@ pub(super) fn lookup(target: &str) -> Result<Option<Operation<'_>>> {
         "music" => ("music", MUSIC),
         "history" => ("history", HISTORY),
         "iter" => ("iter", ITER),
+        "matrix" => ("matrix", MATRIX),
         "seq" => ("sequence", SEQ),
         "option" => ("option", OPTION),
         "result" => ("result", RESULT),

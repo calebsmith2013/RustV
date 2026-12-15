@@ -105,6 +105,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`iter` · Read values on demand](api/iter.md)
 - [`log` · Write task diagnostics](api/log.md)
 - [`math` · Calculate with integers and floats](api/math.md)
+- [`matrix` · Calculate with vectors and matrices](api/matrix.md)
 - [`option` · Work with optional values](api/option.md)
 - [`random` · Draw random values](api/random.md)
 - [`result` · Handle success and failure](api/result.md)

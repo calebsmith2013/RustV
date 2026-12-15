@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Dense, nonempty real matrices. Entry (i, j) is data[i * columns + j].
+// The scalar functions use f64 even when an input came from a narrower source.
+use std math;
+use std seq;
+
+eq struct Matrix(int rows, int columns, list<f64> data);
+eq struct LU(Matrix combined, list<int> permutation, bool odd);
+
+fn valid(Matrix a) -> bool {
+    let size = list_len(a.data);
+    if a.rows == 0 || a.columns == 0 || size / a.columns != a.rows || size % a.columns != 0 {
+        return false;
+    }
+    for x in a.data { if !math.finite64(x) { return false; } }
+    true
+}
+
+fn from_rows(list<list<f64>> values) -> result<Matrix> {
+    let some(first) = list_first(values) else { return err("matrix needs at least one row"); };
+    let width = list_len(first);
+    if width == 0 { return err("matrix rows cannot be empty"); }
+    for i, cells in values {
+        if list_len(cells) != width { return err(f"matrix row {i} needs {width} entries"); }
+        for j, x in cells {
+            if !math.finite64(x) { return err(f"matrix entry ({i}, {j}) must be finite"); }
+        }
+    }
+    ok(Matrix(list_len(values), width, seq.flatten(values)))
+}
+
+fn zeros(int rows, int columns) -> result<Matrix> {
+    if rows == 0 || columns == 0 { return err("matrix dimensions must be positive"); }
+    if columns > ~0 / rows { return err("matrix dimensions overflow"); }
+    ok(Matrix(rows, columns, seq.generate(rows * columns, |_| 0f64)?))
+}
+
+fn identity(int size) -> result<Matrix> {
+    let mut a = zeros(size, size)?;
+    for i in 0..size { a.data[i * size + i] = 1f64; }
+    ok(a)
+}
+
+fn diagonal(list<f64> values) -> result<Matrix> {
+    let size = list_len(values);
+    let mut a = zeros(size, size)?;
+    for i, x in values {
+        if !math.finite64(x) { return err("diagonal entries must be finite"); }
+        a.data[i * size + i] = x;
+    }
+    ok(a)
+}
+
+fn rows(Matrix a) -> result<list<list<f64>>> {
+    if !valid(a) { return err("expected a finite rectangular matrix"); }
+    seq.chunks(a.data, a.columns)
+}
+
+fn get(Matrix a, int row, int column) -> option<f64> {
+    if row >= a.rows || column >= a.columns { return none(); }
+    // Check the shape in constant time even for a raw Matrix constructor.
+    let size = list_len(a.data);
+    if size / a.columns != a.rows || size % a.columns != 0 { return none(); }
+    let x = a.data[row * a.columns + column];
+    if math.finite64(x) { some(x) } else { none() }
+}
+
+fn row(Matrix a, int index) -> option<list<f64>> {
+    if index >= a.rows || !valid(a) { return none(); }
+    let first = index * a.columns;
+    some(a.data[first..first + a.columns])
+}
+
+fn column(Matrix a, int index) -> option<list<f64>> {
+    if index >= a.columns || !valid(a) { return none(); }
+    some([for i in 0..a.rows { a.data[i * a.columns + index] }])
+}
+
+fn transpose(Matrix a) -> result<Matrix> {
+    if !valid(a) { return err("expected a finite rectangular matrix"); }
+    let mut cells = list<f64>();
+    for j in 0..a.columns {
+        for i in 0..a.rows { push(cells, a.data[i * a.columns + j]); }
+    }
+    ok(Matrix(a.columns, a.rows, cells))
+}
+
+// Neumaier compensation preserves low-order terms during cancellation.
+fn dot(list<f64> left, list<f64> right) -> result<f64> {
+    if list_len(left) != list_len(right) { return err("dot product needs equal lengths"); }
+    let mut sum = 0f64;
+    let mut lost = 0f64;
+    for i, x in left {
+        let product = x * right[i];
+        let next = sum + product;
+        if math.abs64(sum) >= math.abs64(product) {
+            lost += (sum - next) + product;
+        } else {
+            lost += (product - next) + sum;
+        }
+        sum = next;
+    }
+    let result = sum + lost;
+    if !math.finite64(result) { return err("dot product must be finite"); }
+    ok(result)
+}
+
+fn norm(list<f64> values) -> result<f64> {
+    let mut size = 0f64;
+    for x in values { size = math.hypot64(size, x); }
+    if !math.finite64(size) { return err("vector norm must be finite"); }
+    ok(size)
+}
+
+fn normalize(list<f64> values) -> result<list<f64>> {
+    let size = norm(values)?;
+    if size == 0f64 { return err("cannot normalize a zero vector"); }
+    ok([for x in values { x / size }])
+}
+
+fn outer(list<f64> left, list<f64> right) -> result<Matrix> {
+    let mut out = zeros(list_len(left), list_len(right))?;
+    for i, x in left {
+        for j, y in right { out.data[i * out.columns + j] = x * y; }
+    }
+    if !valid(out) { return err("outer product must be finite"); }
+    ok(out)
+}
+
+fn add(Matrix a, Matrix b) -> result<Matrix> {
+    if a.rows != b.rows || a.columns != b.columns { return err("matrix shapes must agree"); }
+    if !valid(a) || !valid(b) { return err("expected finite rectangular matrices"); }
+    let values = [for i, x in a.data { x + b.data[i] }];
+    let out = Matrix(a.rows, a.columns, values);
+    if !valid(out) { return err("matrix sum must be finite"); }
+    ok(out)
+}
+
+fn scale(Matrix a, f64 factor) -> result<Matrix> {
+    if !valid(a) { return err("expected a finite rectangular matrix"); }
+    let out = Matrix(a.rows, a.columns, [for x in a.data { x * factor }]);
+    if !valid(out) { return err("scaled matrix must be finite"); }
+    ok(out)
+}
+
+fn subtract(Matrix a, Matrix b) -> result<Matrix> {
+    add(a, scale(b, -1f64)?)
+}
+
+fn transform(Matrix a, list<f64> vector) -> result<list<f64>> {
+    if a.columns != list_len(vector) { return err("vector length must match the matrix columns"); }
+    let mut result = list<f64>();
+    for values in rows(a)? { push(result, dot(values, vector)?); }
+    ok(result)
+}
+
+fn multiply(Matrix a, Matrix b) -> result<Matrix> {
+    if a.columns != b.rows { return err("matrix inner dimensions must agree"); }
+    let left = rows(a)?;
+    let right = rows(transpose(b)?)?;
+    let mut out = zeros(a.rows, b.columns)?;
+    for i, x in left {
+        for j, y in right { out.data[i * b.columns + j] = dot(x, y)?; }
+    }
+    ok(out)
+}
+
+fn power(Matrix a, int exponent) -> result<Matrix> {
+    if a.rows != a.columns || !valid(a) { return err("matrix power needs a finite square matrix"); }
+    let mut out = identity(a.rows)?;
+    let mut base = a;
+    let mut remaining = exponent;
+    while remaining > 0 {
+        if remaining % 2 != 0 { out = multiply(out, base)?; }
+        remaining /= 2;
+        if remaining > 0 { base = multiply(base, base)?; }
+    }
+    ok(out)
+}
+
+// Partial pivoting. P * A = L * U. The unit diagonal of L is implicit.
+// Store the multipliers below U so callers can reuse the same factors.
+fn lu(Matrix a) -> result<option<LU>> {
+    if a.rows != a.columns || !valid(a) { return err("LU needs a finite square matrix"); }
+    let n = a.rows;
+    let mut data = a.data;
+    let mut order = [for i in 0..n { i }];
+    let mut odd = false;
+    for k in 0..n {
+        let mut pivot = k;
+        let mut size = math.abs64(data[k * n + k]);
+        let next = k + 1;
+        for i in next..n {
+            let candidate = math.abs64(data[i * n + k]);
+            if candidate > size { size = candidate; pivot = i; }
+        }
+        if size == 0f64 { return ok(none()); }
+        if pivot != k {
+            for j in 0..n {
+                let saved = data[k * n + j];
+                data[k * n + j] = data[pivot * n + j];
+                data[pivot * n + j] = saved;
+            }
+            let previous = order[k];
+            order[k] = order[pivot];
+            order[pivot] = previous;
+            odd = !odd;
+        }
+        for i in next..n {
+            let factor = data[i * n + k] / data[k * n + k];
+            data[i * n + k] = factor;
+            for j in next..n {
+                let x = data[i * n + j] - factor * data[k * n + j];
+                if !math.finite64(x) { return err("LU elimination overflow"); }
+                data[i * n + j] = x;
+            }
+        }
+    }
+    ok(some(LU(Matrix(n, n, data), order, odd)))
+}
+
+fn solve_lu(LU factors, list<f64> target) -> result<list<f64>> {
+    let a = factors.combined;
+    let n = a.rows;
+    if !valid(a) || n != a.columns || list_len(factors.permutation) != n {
+        return err("invalid LU shape");
+    }
+    if list_len(target) != n { return err("right side length must match the matrix rows"); }
+    let mut solution = list<f64>();
+    let mut used = set<int>();
+    for i, source in factors.permutation {
+        if source >= n || !set_insert(used, source) { return err("invalid LU permutation"); }
+        let mut value = target[source];
+        for j in 0..i { value -= a.data[i * n + j] * solution[j]; }
+        if !math.finite64(value) { return err("forward substitution must be finite"); }
+        push(solution, value);
+    }
+    for back in 0..n {
+        let i = n - 1 - back;
+        let pivot = a.data[i * n + i];
+        if pivot == 0f64 { return err("singular matrix"); }
+        let mut value = solution[i];
+        for j in (i + 1)..n { value -= a.data[i * n + j] * solution[j]; }
+        let x = value / pivot;
+        if !math.finite64(x) { return err("back substitution must be finite"); }
+        solution[i] = x;
+    }
+    ok(solution)
+}
+
+fn solve(Matrix a, list<f64> target) -> result<list<f64>> {
+    let some(factors) = lu(a)? else { return err("singular matrix"); };
+    solve_lu(factors, target)
+}
+
+fn inverse(Matrix a) -> result<Matrix> {
+    let some(factors) = lu(a)? else { return err("singular matrix"); };
+    let mut output = zeros(a.rows, a.rows)?;
+    let mut unit = seq.generate(a.rows, |_| 0f64)?;
+    for j in 0..a.rows {
+        unit[j] = 1f64;
+        let values = solve_lu(factors, unit)?;
+        for i, x in values { output.data[i * a.rows + j] = x; }
+        unit[j] = 0f64;
+    }
+    ok(output)
+}
+
+fn determinant(Matrix a) -> result<f64> {
+    let some(factors) = lu(a)? else { return ok(0f64); };
+    let mut product = if factors.odd { -1f64 } else { 1f64 };
+    // Balance values above and below one to avoid needless intermediate
+    // overflow when the diagonal contains very different scales.
+    let mut small = list<f64>();
+    let mut large = list<f64>();
+    for i in 0..a.rows {
+        let x = factors.combined.data[i * a.rows + i];
+        if math.abs64(x) < 1f64 { push(small, x); } else { push(large, x); }
+    }
+    for _ in 0..a.rows {
+        if list_len(small) > 0 && (list_len(large) == 0 || math.abs64(product) > 1f64) {
+            if let some(x) = list_pop(small) { product *= x; }
+        } else {
+            if let some(x) = list_pop(large) { product *= x; }
+        }
+    }
+    if product == 0f64 || !math.finite64(product) { return err("determinant outside f64 range"); }
+    ok(product)
+}
+
+// Apply Givens rotations to the right side along with the matrix. This
+// avoids forming A^T A, which would square the condition number.
+fn least_squares(Matrix a, list<f64> target) -> result<list<f64>> {
+    if !valid(a) || a.rows < a.columns {
+        return err("least squares needs at least as many rows as columns");
+    }
+    if a.rows != list_len(target) { return err("right side length must match the matrix rows"); }
+    for x in target { if !math.finite64(x) { return err("right side must be finite"); } }
+    let n = a.columns;
+    let mut data = a.data;
+    let mut rhs = target;
+    let tolerance = math.real(a.rows) * 2.220446049250313e-16f64;
+    for k in 0..n {
+        let mut original = 0f64;
+        for i in 0..a.rows { original = math.hypot64(original, a.data[i * n + k]); }
+        for i in (k + 1)..a.rows {
+            let y = data[i * n + k];
+            if y == 0f64 { continue; }
+            let x = data[k * n + k];
+            let radius = math.hypot64(x, y);
+            if !math.finite64(radius) { return err("least squares rotation overflow"); }
+            let cosine = x / radius;
+            let sine = y / radius;
+            data[k * n + k] = radius;
+            data[i * n + k] = 0f64;
+            for j in (k + 1)..n {
+                let top = data[k * n + j];
+                let bottom = data[i * n + j];
+                data[k * n + j] = cosine * top + sine * bottom;
+                data[i * n + j] = cosine * bottom - sine * top;
+            }
+            let top = rhs[k];
+            let bottom = rhs[i];
+            rhs[k] = cosine * top + sine * bottom;
+            rhs[i] = cosine * bottom - sine * top;
+            if !math.finite64(rhs[k]) || !math.finite64(rhs[i]) { return err("least squares overflow"); }
+        }
+        if math.abs64(data[k * n + k]) <= tolerance * original { return err("dependent columns"); }
+    }
+    let mut output = rhs[0..n];
+    for back in 0..n {
+        let i = n - 1 - back;
+        let mut value = output[i];
+        for j in (i + 1)..n { value -= data[i * n + j] * output[j]; }
+        let x = value / data[i * n + i];
+        if !math.finite64(x) { return err("least squares solution must be finite"); }
+        output[i] = x;
+    }
+    ok(output)
+}

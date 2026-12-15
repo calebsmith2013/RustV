@@ -146,6 +146,18 @@ The next job and all remaining work after taking it from the queue.
 
 `int priority` · `T value` · [`collections.PriorityQueue<T> rest`](#collectionspriorityqueue)
 
+### `matrix.Matrix`
+
+A [rectangular matrix](api/matrix.md) of finite numbers in row-major order. The first value of row `i` is `data[i * columns]`. Use `matrix.from_rows` to check the shape and entries.
+
+`int rows` · `int columns` · `list<f64> data`
+
+### `matrix.LU`
+
+A [factorization](api/matrix.md#solve-for-unknowns) with row pivoting. For each permuted row `i`, `permutation[i]` gives the original row. The diagonal and upper triangle store U. The strict lower triangle stores the entries below the implicit unit diagonal of L. An odd number of row exchanges sets `odd`.
+
+`matrix.Matrix combined` · `list<int> permutation` · `bool odd`
+
 ### `grid.Cell`
 
 A column and row in a [grid](api/grid.md). Coordinates start at zero in

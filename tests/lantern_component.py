@@ -95,6 +95,7 @@ process.stdout.write(result.stdout);'''
                                    input=report.read_bytes(), timeout=60) == expected.encode("utf-8")
     for fixture, expected in (
         ("format_fields", "read 0\nread 1\n+12.5% ···12.5%\n".encode("utf-8")),
+        ("matrix", b"det -4 fit 0.90 0.90\n"),
         ("unicode", "é 5 9\n".encode("utf-8")),
         ("csv_typed", b'CSV record 3 field "count": expected an integer\ntyped CSV ok\n'),
         ("borrowed_reads", b"11\n"),
