@@ -192,8 +192,9 @@ core	args	list<path>
 core	await_rust	T	Future<T>
 core	base_image	image	model	int	int
 core	base_uv_set	int	model	int	int
-core	bool_then_some	option<T>	bool	T
+core	bool_then_some	<T>	option<T>	bool	T
 core	borrow	&T	T
+core	box	<T>	box<T>	T
 core	byte_at	int	bytes	int
 core	byte_replace	option<int>	bytes	int	int
 core	clamp	f32	f32	f32	f32
@@ -214,22 +215,22 @@ core	image_rgba	result<image>	int	int	bytes
 core	image_width	int	image
 core	index_count	int	model	int	int
 core	int_text	text	int
-core	is_err	bool	result<T, E>
-core	is_none	bool	option<T>
-core	is_ok	bool	result<T, E>
-core	is_some	bool	option<T>
+core	is_err	<T,E>	bool	result<T, E>
+core	is_none	<T>	bool	option<T>
+core	is_ok	<T,E>	bool	result<T, E>
+core	is_some	<T>	bool	option<T>
 core	json_string	text	text
 core	list	list<T>
-core	list_contains	bool	list<T>	T
+core	list_contains	<T:eq>	bool	list<T>	T
 core	list_dedup	unit	list<T>
 core	list_extend	unit	list<T>	list<T>
-core	list_first	option<T>	list<T>
-core	list_get	option<T>	list<T>	int
-core	list_get_range	option<list<T>>	list<T>	int	option<int>	bool
+core	list_first	<T>	option<T>	list<T>
+core	list_get	<T>	option<T>	list<T>	int
+core	list_get_range	<T>	option<list<T>>	list<T>	int	option<int>	bool
 core	list_insert	unit	list<T>	int	T
-core	list_is_sorted	bool	list<T>
-core	list_last	option<T>	list<T>
-core	list_len	int	list<T>
+core	list_is_sorted	<T:ord>	bool	list<T>
+core	list_last	<T>	option<T>	list<T>
+core	list_len	<T>	int	list<T>
 core	list_pop	option<T>	list<T>
 core	list_remove	T	list<T>	int
 core	list_replace	option<T>	list<T>	int	T
@@ -245,23 +246,23 @@ core	load_png	image	text
 core	load_ppm	image	text
 core	map	map<K, V>
 core	map_clear	unit	map<K, V>
-core	map_contains	bool	map<K, V>	K
-core	map_first_key	option<K>	map<K, V>
-core	map_get	option<V>	map<K, V>	K
-core	map_get_before	option<V>	map<K, V>	K
-core	map_iter_keys	map_key_view<K, V>	map<K, V>
-core	map_iter_values	map_value_view<K, V>	map<K, V>
-core	map_keys	list<K>	map<K, V>
-core	map_last_key	option<K>	map<K, V>
-core	map_len	int	map<K, V>
+core	map_contains	<K:ord,V>	bool	map<K, V>	K
+core	map_first_key	<K:ord,V>	option<K>	map<K, V>
+core	map_get	<K:ord,V>	option<V>	map<K, V>	K
+core	map_get_before	<K:ord,V>	option<V>	map<K, V>	K
+core	map_iter_keys	<K:ord,V>	map_key_view<K, V>	map<K, V>
+core	map_iter_values	<K:ord,V>	map_value_view<K, V>	map<K, V>
+core	map_keys	<K:ord,V>	list<K>	map<K, V>
+core	map_last_key	<K:ord,V>	option<K>	map<K, V>
+core	map_len	<K:ord,V>	int	map<K, V>
 core	map_set	option<V>	map<K, V>	K	V
 core	map_take	option<V>	map<K, V>	K
-core	map_values	list<V>	map<K, V>
+core	map_values	<K:ord,V>	list<V>	map<K, V>
 core	mounts	result<list<Mount>>
 core	none	option<T>
 core	ok	result<T, E>	T
-core	option_ok_or	result<T, E>	option<T>	E
-core	option_unwrap_or	T	option<T>	T
+core	option_ok_or	<T,E>	result<T, E>	option<T>	E
+core	option_unwrap_or	<T>	T	option<T>	T
 core	owned	U	&T
 core	parse_i64	result<i64>	text
 core	parse_int	result<int>	text
@@ -276,18 +277,18 @@ core	rust_result	result<T>	result<T, E>
 core	sdk_path	path
 core	set	set<T>
 core	set_clear	unit	set<T>
-core	set_contains	bool	set<T>	T
-core	set_difference	set<T>	set<T>	set<T>
-core	set_from	set<T>	list<T>
+core	set_contains	<T:ord>	bool	set<T>	T
+core	set_difference	<T:ord>	set<T>	set<T>	set<T>
+core	set_from	<T:ord>	set<T>	list<T>
 core	set_insert	bool	set<T>	T
-core	set_intersection	set<T>	set<T>	set<T>
-core	set_is_disjoint	bool	set<T>	set<T>
-core	set_is_subset	bool	set<T>	set<T>
-core	set_len	int	set<T>
+core	set_intersection	<T:ord>	set<T>	set<T>	set<T>
+core	set_is_disjoint	<T:ord>	bool	set<T>	set<T>
+core	set_is_subset	<T:ord>	bool	set<T>	set<T>
+core	set_len	<T:ord>	int	set<T>
 core	set_remove	bool	set<T>	T
-core	set_symmetric_difference	set<T>	set<T>	set<T>
-core	set_union	set<T>	set<T>	set<T>
-core	set_values	list<T>	set<T>
+core	set_symmetric_difference	<T:ord>	set<T>	set<T>	set<T>
+core	set_union	<T:ord>	set<T>	set<T>	set<T>
+core	set_values	<T:ord>	list<T>	set<T>
 core	sleep	unit	int
 core	some	option<T>	T
 core	sorted_by	list<T>	list<T>	fn(T) -> K	int
@@ -307,6 +308,7 @@ core	text_split	list<text>	text	text
 core	text_words	list<text>	text
 core	to_i64	option<i64>	int
 core	to_int	option<int>	i64
+core	unbox	<T>	T	box<T>
 core	uv_axis	f32	model	int	int	int	int	int
 core	vertex_channel	f32	model	int	int	int	int	int
 core	vertex_index	int	model	int	int	int

@@ -246,7 +246,7 @@ impl Types {
                 .map(|&id| sites[id].name.as_str())
                 .collect::<Vec<_>>()
                 .join(" -> ");
-            let message = format!("recursive value has no finite size: {path}\n  = put a recursive field behind a list or another indirect type");
+            let message = format!("recursive value has no finite size: {path}\n  = wrap a recursive field in box<T> or store children in list<T>");
             return Some((site.file, site.offset, message));
         }
         for (i, site) in sites.iter().enumerate() {

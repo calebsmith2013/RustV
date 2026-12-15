@@ -38,6 +38,7 @@ pub(super) fn value_call(target: &str) -> bool {
         "rv_f32_text" | "rv_byte_at" | "rv_whitespace_width" | "rv_int_text" | "rv_i64_text" | "rv_parse_i64" |
         "rv_csv_row" | "rv_json_string" | "rv_text_join" | "rv_text_split" | "rv_parse_int" | "rv_text_words" |
         "rv_text_contains" | "rv_text_replace" | "rv_clamp" | "rv_bool_then_some" |
+        "rv_box" | "rv_unbox" |
         "rv_is_some" | "rv_is_none" | "rv_is_ok" | "rv_is_err" | "rv_option_unwrap_or" |
         "rv_option_ok_or" | "rv_to_i64" | "rv_to_int" | "rv_sqrt" |
         "rv_list_len" | "rv_list_first" | "rv_list_last" | "rv_list_contains" |

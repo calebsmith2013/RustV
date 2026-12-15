@@ -68,7 +68,7 @@ const SIMPLE_TYPES: &[&str] = &[
     "image", "model",
 ];
 const CONTAINERS: &[&str] = &[
-    "list", "option", "result", "map", "set", "map_key_view", "map_value_view",
+    "list", "option", "result", "box", "map", "set", "map_key_view", "map_value_view",
 ];
 
 // The type parser already checked the syntax. Count top-level arguments
@@ -293,6 +293,9 @@ impl Declarations {
     }
 
     fn declare(&mut self, name: &str, decl: Declaration) -> Result<()> {
+        if SIMPLE_TYPES.contains(&name) || CONTAINERS.contains(&name) {
+            return Err(format!("reserved type name {name}"));
+        }
         if self.contracts.members.contains_key(name) || self.types.insert(name.to_owned(), decl).is_some() {
             return Err(format!("duplicate type {name}"));
         }
@@ -447,7 +450,12 @@ impl Declarations {
                 }
             }
             Usage::TypeArguments(name, actual) => {
-                let expected = self.arities.get(&name).copied().unwrap_or(0);
+                let expected = if self.functions.contains_key(&name) || self.types.contains_key(&name) {
+                    self.arities.get(&name).copied().unwrap_or(0)
+                } else {
+                    super::semantic_types::explicit_parameters(&format!("rv_{name}"))
+                        .map_or(0, |(_, _, count)| count)
+                };
                 check_arity(&name, expected, actual)?;
             }
             Usage::Value {

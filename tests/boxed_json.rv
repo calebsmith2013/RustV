@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+json struct Node<T>(T value, option<box<Node<T>>> next);
+
+fn main() -> result<unit> {
+    let tail: Node<int> = Node(2, none());
+    let chain = box(Node(1, some(box(tail))));
+    let encoded = json.encode_record(chain)?;
+    let decoded = json.decode::<box<Node<int>>>(encoded)?;
+    let head = unbox(decoded);
+    let some(last) = head.next else { return err("lost next"); };
+    if head.value != 1 || unbox(last).value != 2 { return err("bad contents"); }
+    print(encoded);
+    ok(())
+}

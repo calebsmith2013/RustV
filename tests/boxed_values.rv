@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+enum Expr<T> { Value(T), Plus(box<Expr<T>>, box<Expr<T>>) }
+
+fn sum(Expr<int> term) -> int {
+    match term {
+        Expr::Value(n) { n }
+        Expr::Plus(left, right) { sum(unbox(left)) + sum(unbox(right)) }
+    }
+}
+
+struct Link(int item, option<box<Link>> next);
+fn chain(int count) -> int {
+    let mut head: option<box<Link>> = none();
+    for item in 0..count { head = some(box(Link(item, head))); }
+    let mut total = 0;
+    while let some(current) = head {
+        let step = unbox(current);
+        total += step.item;
+        head = step.next;
+    }
+    total
+}
+
+fn map_box<T, U>(box<T> value, fn(T) -> U f) -> box<U> { box(f(unbox(value))) }
+
+fn main() -> result<unit> {
+    let a = box(Expr::Value(7));
+    let pair = box(Expr::Plus(a, a));
+    let result = sum(Expr::Plus(pair, pair));
+    if result != 28 || chain(1000) != 499500 { return err("recursion"); }
+    let original = box([1, 2, 3]);
+    let saved = original;
+    let mut changed = unbox(original);
+    changed[0] = 42;
+    if saved != box([1, 2, 3]) || changed[0] != 42 { return err("value semantics"); }
+    let nested = box::<option<box<text>>>(some(box("hello")));
+    let some(inner) = unbox(nested) else { return err("missing"); };
+    let greeting = map_box(inner, |x| x + "!");
+    let table = set_from([box(3), box(1), box(3)]);
+    if set_values(table) != [box(1), box(3)] { return err("order"); }
+    let box = unbox(greeting);
+    print(f"{result} {box}");
+    ok(())
+}

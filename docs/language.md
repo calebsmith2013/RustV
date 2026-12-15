@@ -728,6 +728,8 @@ comes from the arguments and the second must be `int`. Provide a slot for every 
 | `empty::<(text, int)>()` for `fn empty<T>() -> list<T>` | `list<(text, int)>` |
 | `Boxed::<int>(42)` for `struct Boxed<T>(T item);` | `Boxed<int>` |
 | `Prize::<text>::Waiting` | `Prize<text>` |
+| `box::<list<int>>([])` | `box<list<int>>` |
+| `map_get::<text, _>(scores, "Ada")` | An option with the value type of `scores` |
 | `none::<int>()` or `some::<int>(42)` | `option<int>` |
 | `ok::<int>(42)` or `err::<int>("missing")` | `result<int>` with the default `text` error |
 | `err::<int, bool>(false)` | `result<int, bool>` |
@@ -737,7 +739,7 @@ comes from the arguments and the second must be `int`. Provide a slot for every 
 
 These forms work with user declarations across local modules, including
 generic record and enum constructors. Library functions defined in RustV
-also accept explicit types. For a host operation without explicit type
+also accept explicit types. Built-in value functions such as `list_get`, `map_get`, `set_from` and `unbox` accept them in the same order as their [signatures](api/core.md). For a host operation without explicit type
 parameters, annotate the result or an input to guide inference. Keep the usual `list<T>()`, `set<T>()`
 and `map<K, V>()` spelling for empty collections.
 
@@ -985,6 +987,8 @@ feature. A `history.Timeline<bytes>` can remember a drawing and a
 ### Recursive data
 
 Every record and enum needs a finite size. In `struct Node(option<Node> next);`, the optional field would need space for another complete `Node` inside each node. Tuples, results and records that store a value directly have the same restriction. RustV traces the cycle through aliases and generic fields and reports the path at the declaration.
+
+Use [`box<T>`](api/core.md#store-one-recursive-child) for one child. An optional link can use `option<box<Node>>`. A binary expression can use `enum Expr { Number(int), Add(box<Expr>, box<Expr>) }`. Create a link with `box(value)` and read it with `unbox(link)`.
 
 A list stores its elements separately. A tree can hold any number of children with `struct Tree<T>(T label, list<Tree<T>> children);`. The `label` gives the type parameter a use outside the recursive references. If the tree carries no data of type `T`, omit the parameter.
 

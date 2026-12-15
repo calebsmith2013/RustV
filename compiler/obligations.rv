@@ -20,7 +20,7 @@ fn bound_rule(text name, text bound, bool declared, bool implemented) -> BoundRu
     }
     if bound == "send" { return BoundRule::Accept; }
     let composite = name == "option" || name == "result" || name == "tuple" ||
-        name == "list" || name == "set";
+        name == "list" || name == "set" || name == "box";
     if bound == "ord" {
         if composite { return BoundRule::Elements; }
         if name == "int" || name == "i64" || name == "bool" || name == "unit" ||

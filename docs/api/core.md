@@ -74,6 +74,37 @@ Read UTF-8 text into the program during compilation. Use a quoted literal path r
 
 Include a file as immutable bytes. The compiler tracks changes to the file when reusing builds. In the playground attach the data under **Files** before running.
 
+## Store one recursive child
+
+A `box<T>` keeps its contents in a separate allocation. Use it when a [recursive value](../language.md#recursive-data) has a fixed number of child slots. Each link below holds either one boxed successor or the end of the chain.
+
+```rustv
+struct Link(text name, option<box<Link>> next);
+
+fn main() {
+    let tail = Link("blue", none());
+    let head = Link("green", some(box(tail)));
+    if let some(child) = head.next {
+        let next = unbox(child);
+        print(f"{head.name} to {next.name}");
+    }
+}
+```
+
+```text
+green to blue
+```
+
+For an arbitrary number of children, use `list<T>`. Both forms keep a finite record size. Very deep chains can exhaust the stack during recursive traversal or cleanup. Store nodes in a flat list and use indices when depth is unbounded.
+
+### `box`
+
+Put a value in an immutable box. Copying a box shares its storage. Equality and ordering compare the contents when the inner type supports the operation. JSON uses the representation of the inner value.
+
+### `unbox`
+
+Get the value stored in a box. The runtime takes it out when it owns the last reference and clones it when other references remain. Changing a returned list or record leaves the boxed value intact.
+
 ## Handle absence separately from failure
 
 An option models a value that may be missing. A result carries either a value or an error. Use `?` when an enclosing function should return the first failure to its caller.

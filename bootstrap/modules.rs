@@ -103,6 +103,7 @@ fn valid(name: &str) -> bool {
                 | "map"
                 | "set"
                 | "option"
+                | "box"
                 | "result"
                 | "bytes"
                 | "path"

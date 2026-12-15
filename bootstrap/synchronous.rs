@@ -20,7 +20,7 @@ fn support() -> String {
         // Match the native prelude. Import helpers by glob so a user
         // function or record can take precedence in the enclosing module.
         "mod __rustv_prelude {\nuse super::Arc;\n",
-        "pub use super::{RvList, RvMap, RvSet};\n",
+        "pub use super::{RvBox, RvList, RvMap, RvSet};\n",
         "use std::convert::{TryFrom as _, TryInto as _};\n",
         include_str!("scalar.rs"),
         include_str!("pure.rs"),

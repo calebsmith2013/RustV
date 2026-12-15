@@ -13,6 +13,7 @@ args	base_image	asset	mesh	primitive
 args	base_uv_set	asset	mesh	primitive
 args	bool_then_some	condition	value
 args	borrow	value
+args	box	value
 args	byte_at	data	index
 args	byte_replace	data	index	value
 args	bytes.all_in_set	value	set
@@ -2034,6 +2035,7 @@ args	tween.remap	value	low	high	start	end
 args	tween.repeat	phase
 args	tween.smooth	amount
 args	tween.smoother	amount
+args	unbox	value
 args	unicode.at	value	index
 args	unicode.count	value
 args	unicode.ellipsize	value	columns	marker

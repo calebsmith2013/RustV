@@ -44,7 +44,7 @@ use super::scanner::bound_rule;
 #[cfg(not(rv_scanner))]
 fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> Rule {
     let numeric = matches!(name, "int" | "i64" | "f32" | "f64");
-    let composite = matches!(name, "option" | "result" | "tuple" | "list" | "set");
+    let composite = matches!(name, "option" | "result" | "tuple" | "box" | "list" | "set");
     let problem = match bound {
         "number" if !numeric => "the `number` bound requires int, i64, f32 or f64",
         "add" if !numeric && name != "text" => "the `add` bound requires text or numbers",

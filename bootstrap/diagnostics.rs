@@ -629,6 +629,7 @@ fn spelling(rust: &str) -> String {
             "String" => "text",
             "u64" => "int",
             "RvList" => "list",
+            "RvBox" => "box",
             "RvMap" => "map",
             "RvSet" => "set",
             "Option" => "option",

@@ -119,6 +119,7 @@ impl Shape {
                     "iter.Mapper" => "iter.Mapper",
                     "iter.Reducer" => "iter.Reducer",
                     "list" => "list",
+                    "box" => "box",
                     "set" => "set",
                     "map" => "map",
                     "map_key_view" => "map_key_view",
@@ -254,7 +255,26 @@ impl Model {
             return UNKNOWN;
         };
         let Some((target, labels)) = self.records.get(name) else {
-            let Some(fields) = standard::fields(name) else { return UNKNOWN };
+            let Some(fields) = standard::fields(name) else {
+                // Leave host types open. Built-in values have no named fields,
+                // and enums expose their payload only through a pattern.
+                let hint = match name {
+                    "box" => "access its contents with unbox first",
+                    "option" | "result" => "match the value first",
+                    _ if self.enums.contains(name) => "match a variant first",
+                    "int" | "i64" | "f32" | "f64" | "text" | "bytes" | "bool" | "unit"
+                    | "path" | "list" | "map" | "set" | "tuple" | "fn" | "map_key_view"
+                    | "map_value_view" => "",
+                    _ => return UNKNOWN,
+                };
+                let mut message = format!("type {name} has no field {short}");
+                if !hint.is_empty() {
+                    message.push_str("\n  = ");
+                    message.push_str(hint);
+                }
+                graph.note(pos, "E0609", message);
+                return UNKNOWN;
+            };
             let Some((_, shape)) = fields.iter().find(|(label, _)| *label == short) else {
                 let message = super::spelling::unknown("field", short, fields.iter().map(|(name, _)| *name));
                 graph.note(pos, "E0609", message);

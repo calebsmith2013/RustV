@@ -200,13 +200,13 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         ] {
             completion(&mut list, name, 14, "RustV keyword", "");
         }
-        // list, set, map and path double as constructors. Keep their call
+        // box, list, set, map and path double as constructors. Keep their call
         // signatures visible in expressions and the type in annotations.
         let context = before.trim_end();
         let annotation = context.ends_with([':', '<']) || context.ends_with("->");
         for name in [
             "int", "i64", "f32", "f64", "text", "bool", "path", "bytes", "unit", "list", "map",
-            "set", "result", "option", "Mount", "Space",
+            "set", "result", "option", "box", "Mount", "Space",
         ] {
             if annotation || !api.entries.contains_key(name) {
                 completion(&mut list, name, 25, "RustV type", "");

@@ -851,11 +851,15 @@ impl Parser {
             "path" => "std::path::PathBuf".into(),
             "Mount" => "RvMount".into(),
             "Space" => "RvSpace".into(),
-            "list" | "set" if self.at("<") => {
+            "list" | "set" | "box" if self.at("<") => {
                 self.expect("<")?;
                 let element = self.seed_type(infer, depth + 1)?;
                 self.expect(">")?;
-                let base = if name == "set" { "RvSet" } else { "RvList" };
+                let base = match name.as_str() {
+                    "box" => "RvBox",
+                    "set" => "RvSet",
+                    _ => "RvList",
+                };
                 format!("{base}<{element}>")
             }
             "text" => "String".into(),
@@ -943,7 +947,7 @@ impl Parser {
                 return Err(format!("duplicate field {field} in {name}"));
             }
             if format == Some("csv") {
-                if ty.starts_with("RvList<") || ty.starts_with("RvSet<") || ty.starts_with("RvMap<")
+                if ty.starts_with("RvBox<") || ty.starts_with("RvList<") || ty.starts_with("RvSet<") || ty.starts_with("RvMap<")
                     || ty.starts_with("Option<Option<") || ty.starts_with('(')
                 {
                     return Err(format!("CSV field {field} must be a scalar or optional scalar"));
@@ -3063,7 +3067,7 @@ impl Parser {
     fn reserved_type(name: &str) -> bool {
         Self::reserved_name(name) || matches!(name, "int" | "i64" | "bool"
             | "f32" | "f64" | "bytes" | "text" | "path" | "image" | "model" | "Space"
-            | "Mount" | "option" | "result" | "list" | "set" | "map" | "map_key_view"
+            | "Mount" | "option" | "result" | "box" | "list" | "set" | "map" | "map_key_view"
             | "map_value_view")
     }
 

@@ -42,6 +42,10 @@ A sequence of octets. A mutable binding supports indexed writes and `byte_replac
 
 A native filesystem name. Construct one with `path("data.csv")` or read one from `args()`. Keep this value for file operations, since `fs.display` can replace non-Unicode parts of the name.
 
+### `box`
+
+A `box<T>` stores one `T` separately so a recursive record or enum can have a fixed size. [`box(value)` and `unbox(link)`](api/core.md#store-one-recursive-child) create and read boxes. Copies share immutable storage.
+
 ### `option`
 
 A value that can be present or absent. Match `some(value)` to read a `T` from `option<T>`. Use `none()` for absence and `option_ok_or` to turn missing data into a failure. The [option guide](api/option.md) shows how to transform a present value or compute a fallback only when needed.

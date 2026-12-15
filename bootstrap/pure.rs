@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Value operations shared by task-based programs and synchronous modules.
+pub async fn rv_box<T>(value: T) -> RvBox<T> {
+    RvBox(Arc::new(value))
+}
+
+pub async fn rv_unbox<T: Clone>(value: RvBox<T>) -> T {
+    Arc::unwrap_or_clone(value.0)
+}
+
 impl RvAdd for String {
     #[inline]
     fn rv_add_assign(&mut self, rhs: String) {

@@ -7,6 +7,12 @@ macro_rules! rustv_value_types {
         #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
         pub struct RvList<T>(Arc<Vec<T>>);
 
+        // A dedicated wrapper prevents implicit field access through
+        // Arc's Deref implementation. A copy shares only immutable storage.
+        $(#[$sequence])*
+        #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+        pub struct RvBox<T>(Arc<T>);
+
         // Both lists and ordered sets serialize as sequences.
         $(#[$sequence])*
         #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]

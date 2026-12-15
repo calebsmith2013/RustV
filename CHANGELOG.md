@@ -4,6 +4,8 @@
 
 ### Added
 
+- [`box<T>`](docs/api/core.md#store-one-recursive-child) supports recursive records and enums with a fixed number of children. `box(value)` shares immutable storage and `unbox(link)` returns the contained value. Typed JSON uses the inner representation.
+
 - [`rustv check --fast --json`](docs/toolchain.md#read-source-diagnostics-as-json) returns source ranges, error codes, help and related declarations. The editor links argument errors to the function definition and highlights numeric literals with their original spelling.
 
 - [`rustv types`](docs/toolchain.md#inspect-inferred-types) reports inferred local types as text or JSON without a native build. Editor inlay hints and hover use the same compiler results, including types inferred from later calls and unsaved files.
@@ -20,7 +22,7 @@
 
 - The [option](docs/api/option.md#locate-gaps-in-a-batch) and [result](docs/api/result.md#report-every-invalid-row) modules gain 31 operations in RustV. Track missing values, validate every row with its index, or use [`result.using`](docs/api/result.md#release-a-resource-on-either-outcome) to clean up a resource and keep both errors if the work and cleanup fail.
 
-- [Explicit type arguments](docs/language.md#explicit-type-arguments) now work on generic RustV library functions and constructors such as `graph.directed::<text>([])`. Mixed placeholders use each declaration’s actual parameter order, including iterators with multiple element types.
+- [Explicit type arguments](docs/language.md#explicit-type-arguments) now work on generic RustV library functions and constructors such as `graph.directed::<text>([])`. Mixed placeholders use each declaration’s actual parameter order, including iterators with multiple element types. Built-in functions such as `list_first::<int>([])` and `map_get::<text, _>(scores, name)` accept explicit arguments too.
 
 - [Structured errors](docs/api/error.md#follow-an-error-through-a-program) keep a cause chain, codes and locations. `error.trace` adds the RustV file, line and column to a failure. `error.here()` returns the current location. The same operations work in native applications, synchronous modules and compiled WebAssembly.
 
@@ -41,6 +43,8 @@
 - RustV checks [generic bounds](docs/language.md#generic-constraints) on inferred and explicit arguments before calling Rust. Errors point to calls, constructors and enum variants, including through aliases and across local modules.
 
 ### Changed
+
+- Built-in type names are reserved for record and enum declarations as well as aliases. Rename a conflicting declaration, for example from `struct list` to `struct Items`. The checker also diagnoses invalid field reads on built-in values and enums.
 
 - Rebuilding the compiler preserves generated SDK files when their contents match. Frontend changes that leave library code unchanged now skip the Cargo SDK rebuild. A failed translation leaves the last successful file in place.
 

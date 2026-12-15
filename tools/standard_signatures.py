@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Keep compiler and language server signatures in sync with RustV's public API."""
 import argparse
+import re
 from pathlib import Path
 
 from docs_api import ROOT, RUSTV_MODULES, collect, rustv_headers
@@ -10,10 +11,26 @@ EDITOR = DESTINATION.parent / "lsp/catalog.api"
 RECORDS = DESTINATION.parent / "records.api"
 
 
+def core_parameters():
+    # Only free value helpers can be called with explicit types. Mutating
+    # operations and constructors have their own lowering in the parser.
+    bounds = {"Clone": "", "Ord": "ord", "PartialEq": "eq"}
+    for part in ("scalar", "pure", "collections", "maps", "sets", "sorting"):
+        source = (ROOT / "bootstrap" / f"{part}.rs").read_text(encoding="utf-8")
+        for match in re.finditer(r"(?m)^pub async fn rv_(\w+)<([^>]+)>\(", source):
+            slots = []
+            for slot in match[2].split(","):
+                name, _, traits = slot.strip().partition(":")
+                required = [bounds[t.strip()] for t in traits.split("+") if t.strip()]
+                suffix = "+".join(filter(None, required))
+                slots.append(name + (":" + suffix if suffix else ""))
+            yield ("core", match[1]), ",".join(slots)
+
+
 def render(api):
     # Preserve the original parameter order and bounds. Inferring these
     # from the first occurrence in a return type loses both facts.
-    parameters = {}
+    parameters = dict(core_parameters())
     for module in RUSTV_MODULES:
         source = (ROOT / "core" / f"{module}.rv").read_text(encoding="utf-8")
         for match, names in rustv_headers(source):

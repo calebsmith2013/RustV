@@ -413,6 +413,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/inference.py
 	python3 tests/control_paths.py
 	python3 tests/layouts.py
+	python3 tests/boxed_values.py
 	python3 tests/synchronous.py
 	python3 tests/inline_modules.py
 	python3 tests/native_library.py

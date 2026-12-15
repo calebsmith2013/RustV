@@ -122,7 +122,7 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         option_unwrap_or(map_get(aliases, word), word)
     } else { word };
     let map_type = name == "map" || name == "map_key_view" || name == "map_value_view";
-    if pos < end && tokens[pos] == "<" && (name == "list" || name == "set" || map_type || name == "option" || name == "result") {
+    if pos < end && tokens[pos] == "<" && (name == "box" || name == "list" || name == "set" || map_type || name == "option" || name == "result") {
         let value = parse_type(tokens, pos + 1, standard, external, aliases, synchronous, infer, depth + 1);
         if value.error != "" { return value; }
         pos = value.next;
@@ -142,7 +142,12 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         }
         else if name == "result" { code = text_join(["std::result::Result<", value.code, ",", second, ">"], ""); }
         else {
-            let base = if name == "list" { "RvList" } else if name == "set" { "RvSet" } else { "Option" };
+            let base = match name {
+                "box" { "RvBox" }
+                "list" { "RvList" }
+                "set" { "RvSet" }
+                _ { "Option" }
+            };
             code = text_join([base, "<", value.code, ">"], "");
         }
         return ParsedType(code, pos + 1, "");
@@ -219,7 +224,7 @@ fn reserved_type(text name) -> bool {
         "_" | "lantern" | "as" | "use" | "fn" | "mut" | "let" | "const" |
         "struct" | "enum" | "copy" | "return" | "spawn" | "if" | "else" | "match" |
         "for" | "in" | "while" | "break" | "continue" | "true" | "false" |
-        "option" | "result" | "list" | "set" | "map" | "map_key_view" | "map_value_view" { true }
+        "option" | "result" | "box" | "list" | "set" | "map" | "map_key_view" | "map_value_view" { true }
         _ { false }
     };
 }
