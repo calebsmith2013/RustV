@@ -175,7 +175,7 @@ integer boundary, independent results and computed argument order.
 
 ## Comparison operands and imports
 
-`Scope::comparison_operand` in `bootstrap/parser.rs` allows Rust to borrow simple operands directly. Require full expression boundaries and preserve snapshots for calls, indexing, arithmetic and other computed expressions. Check generated code and mutation order with `python3 tests/binary_expressions.py` and `node tests/tuples.cjs`. The driver also caches the RustV representation of each file's imports after its header and skips callback discovery for headers without `fn`. Verify with `python3 tests/signatures.py`, `python3 tests/value_calls.py` and `make bench-frontend`.
+`Scope::comparison_operand` in `bootstrap/parser.rs` allows Rust to borrow simple operands directly. Require full expression boundaries. `Parser::subscript` can borrow a known list element via `RvList::element_ref` when the receiver is a simple place, `Scope::pure_offset` identifies a safe index and the other operand is also a simple read. Test both an index and another operand that mutate the list with `python3 tests/borrowed_reads.py`. Keep snapshots for calls and other computed values. Check generated code and mutation order with `python3 tests/binary_expressions.py` and `node tests/tuples.cjs`. The driver also caches the RustV representation of each file's imports after its header and skips callback discovery for headers without `fn`. Verify with `python3 tests/signatures.py`, `python3 tests/value_calls.py` and `make bench-frontend`.
 
 ## Literal option comparisons
 

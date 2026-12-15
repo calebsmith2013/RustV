@@ -36,9 +36,13 @@ impl<T: Clone> RvList<T> {
         Self(Arc::new(values))
     }
 
-    pub fn element(&self, index: u64) -> T {
+    pub fn element_ref(&self, index: u64) -> &T {
         let i = usize::try_from(index).expect("list index exceeds platform size");
-        self.0.get(i).expect("list index out of bounds").clone()
+        self.0.get(i).expect("list index out of bounds")
+    }
+
+    pub fn element(&self, index: u64) -> T {
+        self.element_ref(index).clone()
     }
 
     pub fn get_range(self, start: u64, end: Option<u64>, inclusive: bool) -> Option<Self> {

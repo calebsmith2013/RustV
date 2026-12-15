@@ -23,6 +23,10 @@ with tempfile.TemporaryDirectory() as tmp:
         for name, target in [("byte_at", "data"), ("list_get", "names"),
                              ("map_get", "table"), ("set_contains", "colors")]:
             assert f"rv_{name}(Clone::clone(&p_{target})," in module, name
+        assert module.count("RvList::element_ref(&p_page.p_names,") == 2
+        assert module.count("RvList::element_ref(&p_words,") == 3
+        assert "(p_words).element(0u64)" in module
+        assert "(Clone::clone(&p_words)).element(" in module
         assert "Box::pin(rv_fixed(" not in module
         assert "Box::pin(rv_index(" in module
         assert "Clone::clone(&p_pick)" not in module

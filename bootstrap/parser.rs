@@ -196,13 +196,7 @@ impl Scope {
         };
         let numeric = |s: &String| s.as_bytes().first().is_some_and(u8::is_ascii_digit);
         let second = if by_index {
-            // Common offsets, e.g. byte_at(data, position + 1).
-            match key {
-                [word] if numeric(word) => (),
-                [name, op, offset] if self.bindings.contains_key(name)
-                    && matches!(op.as_str(), "+" | "-") && numeric(offset) => (),
-                _ => { self.simple_place(key)?; }
-            }
+            if !self.pure_offset(key) { return None; }
             args[1].clone()
         } else if matches!(key, [word] if numeric(word) || word.starts_with('"')
             || matches!(word.as_str(), "true" | "false"))
@@ -212,6 +206,18 @@ impl Scope {
             format!("&{}", self.simple_place(key)?)
         };
         Some(format!("RvRead::{target}(&{first},{second})"))
+    }
+
+    // Computing this offset cannot modify the receiver. Include the
+    // common case of a cursor plus or minus a constant.
+    fn pure_offset(&self, key: &[String]) -> bool {
+        let numeric = |s: &String| s.as_bytes().first().is_some_and(u8::is_ascii_digit);
+        match key {
+            [word] => numeric(word) || self.bindings.contains_key(word),
+            [name, op, offset] if self.bindings.contains_key(name)
+                && matches!(op.as_str(), "+" | "-") && numeric(offset) => true,
+            _ => self.simple_place(key).is_some(),
+        }
     }
 
     // A field path with no evaluation of its own. A value computed by a
@@ -1426,6 +1432,15 @@ impl Parser {
                 format!("Some({})", self.index_expression(scope)?)
             };
             format!("RvSlice::slice({value},{start},{end},{inclusive})")
+        } else if self.at("]")
+            && matches!(self.declarations.typing.graph.parts(receiver), Some(("list", _)))
+            && scope.comparison_operand(&self.words.all[..first], &self.words.all[self.words.pos + 1..])
+            && scope.pure_offset(&self.words.all[pos + 1..self.words.pos])
+            && scope.simple_place(&self.words.all[first..pos]).is_some()
+        {
+            // Comparison borrows both operands. Keep the ordinary owned
+            // read if the index or the other operand can change the list.
+            format!("(*RvList::element_ref(&{value},{start}))")
         } else {
             format!("({value}).element({start})")
         };

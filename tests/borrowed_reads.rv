@@ -29,6 +29,12 @@ fn main() -> result<unit> {
     let mut data = page.data;
     let first = byte_at(data, index(|| { data = b"b"; 0 }));
     if first != 97 || byte_at(data, 0) != 98 { return err("byte snapshot"); }
+    if page.names[at + 1] != key || "red" != page.names[at] { return err("indexed fields"); }
+    let mut words = ["yes", "no"];
+    if words[0] != "yes" || "no" != words[1] { return err("indexed reads"); }
+    if words[0] != select_key(|| { words[0] = "no"; "yes" }) { return err("changed by comparison"); }
+    if words[index(|| { words[0] = "yes"; 0 })] != "no" { return err("changed by index"); }
+    if words[0] != "yes" { return err("comparison order"); }
     let mut names = page.names;
     let second = list_get(names, index(|| { names[1] = "green"; 1 }));
     if second != some(key) || list_last(names) != some("green") { return err("list snapshot"); }
