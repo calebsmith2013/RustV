@@ -579,6 +579,14 @@ To compare another RustV driver with its adjacent SDK, run
 python3 tools/bench_native.py --reference previous/build/rustv1 --rounds 12
 ```
 
+With `--reference`, the last columns compare RustV drivers in each round.
+Positive percentages mean less time with the current compiler. The report
+uses the median of the individual reductions, so a change in machine load
+between rounds has less influence. `faster` counts the pairs where the
+current driver’s program took less time. The JSON includes both quartiles
+for each metric. A pair with a zero timer reading is excluded. Inspect the
+raw samples and repeat on an idle host before drawing wider conclusions.
+
 ### Local Linux measurements
 
 On the x86-64 Linux development host with rustc 1.99.0-nightly (8ab9fdff5), application build times included emitting Rust, compiling and linking the executable. Both columns use warm filesystem caches and an already-built compiler.

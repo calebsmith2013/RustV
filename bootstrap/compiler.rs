@@ -1681,10 +1681,11 @@ mod scanner {
         (result.p_cycle.0.iter().map(|&n| n as usize).collect(), Arc::unwrap_or_clone(result.p_active.0))
     }
 
-    pub(super) fn direct_calls(bodies: Vec<super::calls::Body>) -> Vec<u64> {
+    pub(super) fn direct_calls(bodies: Vec<super::calls::Body>) -> Vec<(u64, bool)> {
         let bodies = bodies.into_iter().map(|body| rv_CallBody {
             p_size: body.size,
             p_callees: RvList::new(body.callees),
+            p_scalar: body.scalar,
         }).collect();
         Arc::unwrap_or_clone(rv_direct_calls(RvList::new(bodies)).0)
     }

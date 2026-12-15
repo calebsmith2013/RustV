@@ -7,6 +7,7 @@ use std::collections::HashMap;
 pub(super) struct Body {
     pub size: u64,
     pub callees: Vec<u64>,
+    pub scalar: bool,
 }
 
 #[cfg(rv_scanner)]
@@ -15,21 +16,23 @@ pub(super) use super::scanner::direct_calls;
 // A size of zero keeps the indirection. Charge each use separately to
 // bound branching as well as depth, even on a dense acyclic graph.
 #[cfg(not(rv_scanner))]
-pub(super) fn direct_calls(bodies: Vec<Body>) -> Vec<u64> {
-    let mut costs = vec![0; bodies.len()];
+pub(super) fn direct_calls(bodies: Vec<Body>) -> Vec<(u64, bool)> {
+    let mut costs = vec![(0, false); bodies.len()];
     for _ in 0..4 {
         costs = bodies
             .iter()
             .map(|body| {
                 let mut cost = body.size;
+                let mut scalar = body.scalar;
                 for &callee in &body.callees {
-                    let child = costs[callee as usize];
+                    let (child, immediate) = costs[callee as usize];
+                    scalar &= immediate;
                     if child == 0 || cost + child > 256 {
-                        return 0;
+                        return (0, false);
                     }
                     cost += child;
                 }
-                cost
+                (cost, cost != 0 && scalar)
             })
             .collect();
     }
@@ -43,6 +46,7 @@ pub(super) fn body(
     files: &[Source],
     start: Option<(usize, usize)>,
     names: &HashMap<&str, u64>,
+    scalar: bool,
 ) -> Body {
     let Some((file, pos)) = start else {
         return Body::default();
@@ -60,6 +64,7 @@ pub(super) fn body(
                 return Body {
                     size: i as u64 + 1,
                     callees,
+                    scalar,
                 }
             }
             "}" => depth -= 1,

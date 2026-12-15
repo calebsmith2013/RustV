@@ -9,6 +9,13 @@ from module_examples import STAGES, SUFFIX
 MAIN = """
 fn main() -> result<unit> {
     let n = total(2);
+    spawn twice(7);
+    let op: fn(int) -> int = twice;
+    if op(4) != 8 || branch(3, true) != 7 || branch(3, false) != 6 {
+        return err("entry selection");
+    }
+    if tagged(second: mark(4), first: mark(2)) != 24 { return err("named arguments"); }
+    if pause(7) != 7 || after(6) != 6 || ratio(9.0) != 4.5 { return err("suspension"); }
     if n != 11 || depth4(2) != 11 || depth5(2) != 11 { return err("direct"); }
     if left(3) != 3 || self_call(4) != 4 || map_len(3) != 3 { return err("cycle"); }
     if via(3) != 5 || indirect(3, twice) != 6 { return err("callback"); }
@@ -18,6 +25,16 @@ fn main() -> result<unit> {
     print("ok");
     ok(())
 }
+fn branch(mut int n, bool more) -> int {
+    n = twice(n);
+    if more { return n + 1; }
+    n
+}
+fn mark(int n) -> int { print(int_text(n)); n }
+fn tagged(int first, int second) -> int { first * 10 + second }
+fn pause(int n) -> int { sleep(1); n }
+fn after(int n) -> int { pause(n) }
+fn ratio(f32 n) -> f32 { n / 2.0 }
 fn depth5(int n) -> int { depth4(n) }
 fn depth4(int n) -> int { depth3(n) }
 fn total(int n) -> int { twice(n) + twice(n + 1) + 1 }
@@ -63,6 +80,15 @@ with tempfile.TemporaryDirectory(prefix="direct calls ") as folder:
             subprocess.run([stage, "emit-module", *sources, "-o", result], check=True)
             code = result.read_text(encoding="utf-8")
             assert expected.setdefault(sources, code) == code, stage
+            for name in ("twice", "total", "depth3", "depth4", "branch", "ratio", "tagged"):
+                assert f"pub fn __scalar_rv_{name}(" in code and f"pub async fn rv_{name}(" in code
+            # Direct arithmetic skips construction and polling of a future.
+            # A spawned call and a stored reference still obtain a future.
+            assert "__scalar_rv_twice(p_n)" in code and "__scalar_rv_total(2u64)" in code
+            assert "let child = rv_twice(7u64)" in code and "rv_twice(arg0).await" in code
+            for name in ("generic", "pause", "after", "mark", "left", "right", "defaulted",
+                         "self_call", "indirect", "loop_read", "depth5", "wide"):
+                assert f"__scalar_rv_{name}(" not in code, name
             for name in ("twice", "total", "depth3", "depth4", "generic"):
                 assert f"rv_{name}(" in code and f"Box::pin(rv_{name}(" not in code, (stage, name)
             for name in ("left", "right", "self_call", "map_len", "depth5", "indirect", "via",
@@ -70,5 +96,5 @@ with tempfile.TemporaryDirectory(prefix="direct calls ") as folder:
                 prefix = "" if name.startswith("_") else "rv_"
                 assert f"Box::pin({prefix}{name}(" in code, (stage, name)
         subprocess.run([stage, "build", "-O", first, second, "-o", app], check=True)
-        assert subprocess.check_output([app], timeout=10).strip() == b"ok", stage
-print("Direct grouped calls and bounded forward chains retain boxes for cycles and indirect calls")
+        assert subprocess.check_output([app], timeout=10).splitlines() == [b"4", b"2", b"ok"], stage
+print("Direct scalar trees, async entry points, indirect calls and recursive futures passed")

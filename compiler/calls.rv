@@ -2,23 +2,28 @@
 // A direct await embeds the callee's future in its caller. A cycle would
 // require an infinitely large future. Work up from leaves, using only the
 // previous round so that file order cannot change the nesting limit.
-struct CallBody(int size, list<int> callees);
+// A scalar function with no possible suspension also has a synchronous
+// entry for ordinary calls. Its async entry stays available to spawn and
+// callbacks. Propagate this fact only through proved call trees.
+struct CallBody(int size, list<int> callees, bool scalar);
 
-fn direct_calls(list<CallBody> bodies) -> list<int> {
-    let mut costs = [for body in bodies { 0 }];
+fn direct_calls(list<CallBody> bodies) -> list<(int, bool)> {
+    let mut costs = [for body in bodies { (0, false) }];
     for level in 0..4 {
-        let mut next = list<int>();
+        let mut next = list<(int, bool)>();
         for body in bodies {
             let mut cost = body.size;
+            let mut scalar = body.scalar;
             for callee in body.callees {
-                let child = costs[callee];
+                let (child, immediate) = costs[callee];
+                scalar = scalar && immediate;
                 if child == 0 || cost + child > 256 {
                     cost = 0;
                     break;
                 }
                 cost += child;
             }
-            push(next, cost);
+            push(next, (cost, cost != 0 && scalar));
         }
         costs = next;
     }

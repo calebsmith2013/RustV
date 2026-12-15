@@ -41,6 +41,7 @@ struct Signature {
     layout: Layout,
     body: Option<(usize, usize)>,
     direct: bool,
+    scalar: bool,
 }
 
 #[derive(Default)]
@@ -219,7 +220,7 @@ impl Declarations {
                     }
                     let body = (symbol.owner == 0 && shape.defaults.is_empty() && shape.slots.is_empty())
                         .then_some((file, symbol.end));
-                    self.signatures.insert(target, Signature { layout: shape, body, direct: false });
+                    self.signatures.insert(target, Signature { layout: shape, body, direct: false, scalar: false });
                 }
                 "trait" => {
                     enclosing = (&[], &[]);
@@ -265,10 +266,17 @@ impl Declarations {
         let items = self.signatures.iter_mut().collect::<Vec<_>>();
         let names = items.iter().enumerate().map(|(index, (name, _))| (name.as_str(), index as u64))
             .collect();
-        let bodies = items.iter().map(|(_, item)| super::calls::body(files, item.body, &names)).collect();
-        for ((_, item), cost) in items.into_iter().zip(super::calls::direct_calls(bodies)) {
+        let bodies = items.iter().map(|(name, item)| {
+            super::calls::body(files, item.body, &names, self.typing.scalar_signature(name))
+        }).collect();
+        for ((_, item), (cost, scalar)) in items.into_iter().zip(super::calls::direct_calls(bodies)) {
             item.direct = cost != 0;
+            item.scalar = scalar;
         }
+    }
+
+    pub(super) fn scalar_call(&self, target: &str) -> bool {
+        self.signatures.get(target).is_some_and(|signature| signature.scalar)
     }
 
     pub(super) fn direct_call(&self, target: &str) -> Option<bool> {

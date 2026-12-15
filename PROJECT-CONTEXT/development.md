@@ -26,6 +26,8 @@ On a shared x86-64 Linux host, [the native benchmark](verification.md#native-run
 
 The host was also building other software. Clock rates and absolute times varied considerably across samples. Compare drivers within a run and repeat on an idle host before drawing conclusions about other applications.
 
+A later run compared direct scalar calls against the compiler at `88214b5` with the same SDK. With five million iterations and 20 rounds on two fixed logical CPUs, median within-round CPU time reductions were 11.8% for helper calls, 34.0% for indexed reads and 23.9% for records. The new programs won 20, 20 and 18 pairs, respectively. The unchanged arithmetic case was 0.1% slower with 10 wins. A separate 12-round run without affinity gave 10.9%, 31.5% and 26.8% improvements. Machine speed changed enough to make the ratio of independent medians misleading for record reads. Use `python3 tools/bench_native.py --reference PREVIOUS --rounds 20` to see paired reductions, quartiles and raw samples.
+
 ### Remaining work
 
 Planned work includes more compiler passes in RustV, diagnostics and editor tools, and a current reference. Verify with the six native SDK builds.

@@ -65,6 +65,22 @@ def median(samples, key):
     return round(statistics.median(sample[key] for sample in samples), 3)
 
 
+def paired_reduction(samples, key):
+    """Compare adjacent rounds before combining measurements from a busy machine."""
+    changes = []
+    for current, before in zip(samples["RustV"], samples["Reference"], strict=True):
+        # A short run can be below the resolution of a CPU timer.
+        if current[key] > 0 and before[key] > 0:
+            changes.append(100 * (1 - current[key] / before[key]))
+    if not changes:
+        return None
+    quartiles = (statistics.quantiles(changes, n=4, method="inclusive")
+                 if len(changes) > 1 else changes * 3)
+    return {"pairs": len(changes), "faster": sum(value > 0 for value in changes),
+            "p25": round(quartiles[0], 3), "median": round(quartiles[1], 3),
+            "p75": round(quartiles[2], 3)}
+
+
 def measure(options, work):
     rustc = os.environ.get("RUSTC", "rustc")
     compilers = {
@@ -97,7 +113,8 @@ def measure(options, work):
     labels = list(binaries)
     metric = "cpu_ms" if resource else "wall_ms"
     print(f"Median {metric}, {options.rounds} rounds of {options.count:,} iterations, including startup")
-    print(f"{'case':14}" + "".join(f"{label:>13}" for label in labels))
+    heading = f"{'case':14}" + "".join(f"{label:>13}" for label in labels)
+    print(heading + ("    paired reduction      faster" if options.reference else ""))
     for case in CASES:
         # Check all targets against Python independently, even when a timed run
         # would require hundreds of millions of Python operations.
@@ -119,8 +136,18 @@ def measure(options, work):
                 if turn >= 0:
                     samples[label].append(times)
         medians = {label: {key: median(runs, key) for key in runs[0]} for label, runs in samples.items()}
-        report["cases"][case] = {"checksum": checksum, "median": medians, "samples": samples}
-        print(f"{case:14}" + "".join(f"{medians[label][metric]:13.3f}" for label in labels), flush=True)
+        row = {"checksum": checksum, "median": medians, "samples": samples}
+        line = f"{case:14}" + "".join(f"{medians[label][metric]:13.3f}" for label in labels)
+        if options.reference:
+            row["paired_reduction_pct"] = changes = {
+                key: paired_reduction(samples, key) for key in medians["RustV"]
+            }
+            if pairs := changes[metric]:
+                line += f"  {pairs['median']:+17.1f}%  {pairs['faster']:>6}/{pairs['pairs']}"
+            else:
+                line += "    below timer resolution"
+        report["cases"][case] = row
+        print(line, flush=True)
     if report["cases"]["arithmetic"]["checksum"] != report["cases"]["calls"]["checksum"]:
         raise ValueError("helper and inline computations differ")
     return report

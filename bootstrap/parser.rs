@@ -1956,6 +1956,12 @@ impl Parser {
             &target
         };
         let prefix = if omitted { "__defaults_" } else { "" };
+        // The async entry remains the only one used by spawn and by
+        // function values. A direct call can skip constructing the future
+        // once the whole bounded scalar tree is known not to suspend.
+        if direct == Some(true) && self.declarations.scalar_call(target) {
+            return Ok(named_arguments::with_setup(setup, format!("__scalar_{target}{types}({args})")));
+        }
         let call = self.test_call(pos, target, format!("{prefix}{target}{types}({args})"));
         let call = if self.synchronous || target.starts_with("::") {
             call
@@ -3276,6 +3282,14 @@ impl Parser {
         }
         if defaults.is_empty() {
             let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
+            if self.declarations.scalar_call(&target) {
+                self.exports.push(format!("__scalar_{target}"));
+                let args = names.iter().map(|name| format!("p_{name}")).collect::<Vec<_>>().join(",");
+                return Ok(format!(
+                    "#[inline] #[doc(hidden)] pub fn __scalar_{entry} -> {result} {body}\n\
+                     {signature} {entry} -> {result} {{ __scalar_{target}({args}) }}\n"
+                ));
+            }
             return Ok(self.definition(&target, signature, &entry, &result, &body));
         }
         // Keep the full arity entry point for function references, callbacks

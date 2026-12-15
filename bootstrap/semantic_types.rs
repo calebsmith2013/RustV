@@ -541,6 +541,17 @@ impl Types {
         }
     }
 
+    // Shared numeric signatures need no borrowed parameters, generic
+    // forwarding or coercion to a stored function. Constructors, methods
+    // and main keep their original entry points.
+    pub fn scalar_signature(&self, target: &str) -> bool {
+        let Some(header) = self.model.functions.get(target) else { return false };
+        target != "rv_main" && header.variables == 0 && header.member.is_none()
+            && header.params.iter().chain([&header.output]).all(|shape| {
+                matches!(shape, Shape::Scalar("int" | "i64" | "bool" | "f32" | "f64" | "unit"))
+            })
+    }
+
     pub fn has_field(&self, field: &str) -> bool {
         let label = format!("p_{field}");
         self.model
