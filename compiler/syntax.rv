@@ -18,10 +18,6 @@ enum Statement {
 }
 struct ParsedStatement(Statement form, int next);
 
-fn identifier_token(text word) -> bool {
-    return letter(token_first_byte(word));
-}
-
 // A subscript on an assignment target can itself contain several indices.
 // Stop at the end of the place, before parsing the right-hand expression.
 fn assignment_at(list<text> tokens, int start) -> bool {
@@ -55,7 +51,7 @@ fn binding_statement(list<text> tokens, int start) -> ParsedStatement {
         return ParsedStatement(Statement::Failure("unexpected end of file"), pos);
     }
     let next = type_token(tokens, pos + 1);
-    let head = token_first_byte(name);
+    let head = text_byte_at(name, 0);
     let pattern = name == "true" || name == "false" || name == "-" || name == "[" || name == "(" ||
         digit(head) || head == 34 || (name == "_" && (next == "=" || next == "as")) || next == "(" ||
         (next == ":" && type_token(tokens, pos + 2) == ":");
@@ -140,7 +136,7 @@ fn collection_at(list<text> tokens, int start, bool bound) -> bool {
                 let after = type_token(tokens, i + 1);
                 return after == "[" || (after == "(" && type_token(tokens, i + 2) == ")");
             }
-        } else if word != "," && word != "." && word != "(" && word != ")" && !identifier_token(word) {
+        } else if word != "," && word != "." && word != "(" && word != ")" && !letter(text_byte_at(word, 0)) {
             return false;
         }
     }
@@ -181,7 +177,7 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
     }
     if word == "true" || word == "false" { return ParsedPrimary(Primary::Code(word), next); }
     if word == "if" { return ParsedPrimary(Primary::Conditional, next); }
-    let first = token_first_byte(word);
+    let first = text_byte_at(word, 0);
     if digit(first) { return ParsedPrimary(Primary::Number(word), next); }
     // Most names need only a comparison with the following delimiter.
     // Read the entire next word only for forms that use its value.
@@ -199,7 +195,7 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
     if word == "~" { return wrap_primary("(!RvInteger::bits(", "))", true, next); }
     if word == "-" {
         let after = type_token(tokens, next);
-        if digit(token_first_byte(after)) {
+        if digit(text_byte_at(after, 0)) {
             let parts = text_split(after, "i64");
             if list_len(parts) > 1 && parts[list_len(parts) - 1] == "" {
                 return ParsedPrimary(Primary::Negative(after), next + 1);
@@ -211,7 +207,7 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
         let code = literal_code(tokens, pos, word, type_token(tokens, next), external);
         return ParsedPrimary(Primary::Code(code), next);
     }
-    if (word == "b" || word == "hex") && next < end && token_first_byte(tokens[next]) == 34 {
+    if (word == "b" || word == "hex") && next < end && text_byte_at(tokens[next], 0) == 34 {
         return ParsedPrimary(Primary::Bytes::{value: tokens[next], hex: word == "hex"}, next + 1);
     }
     if !bound && (word == "map" || word == "set") && next < end && tokens[next] == "[" {

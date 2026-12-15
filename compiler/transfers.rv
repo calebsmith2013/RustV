@@ -7,10 +7,10 @@ fn rebind_argument(list<text> tokens, int first) -> int {
     let target = type_token(tokens, first);
     let mut pos = first + 2;
     let name = type_token(tokens, pos);
-    if !identifier_token(name) { return 0; }
+    if !letter(text_byte_at(name, 0)) { return 0; }
     let mut found = 0;
     if type_token(tokens, pos + 1) == "." {
-        if !identifier_token(type_token(tokens, pos + 2)) { return 0; }
+        if !letter(text_byte_at(type_token(tokens, pos + 2), 0)) { return 0; }
         if name == target { found = pos; }
         pos += 2;
     } else if name == target { return 0; }
@@ -18,7 +18,7 @@ fn rebind_argument(list<text> tokens, int first) -> int {
     pos += 2;
     while type_token(tokens, pos) != ")" {
         let word = type_token(tokens, pos);
-        let head = token_first_byte(word);
+        let head = text_byte_at(word, 0);
         if !letter(head) && !digit(head) && head != 34 { return 0; }
         if word == target {
             if found != 0 { return 0; }
@@ -63,7 +63,7 @@ fn return_end(list<text> tokens, int open, bool explicit) -> int {
         } else if tokens[pos] == "," {
             value = true;
         } else if value {
-            let head = token_first_byte(tokens[pos]);
+            let head = text_byte_at(tokens[pos], 0);
             if !letter(head) && !digit(head) && head != 34 { return 0; }
             value = false;
         } else { return 0; }

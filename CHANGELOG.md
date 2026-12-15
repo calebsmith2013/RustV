@@ -4,6 +4,8 @@
 
 ### Added
 
+- [`text_byte_at(input, index)`](docs/api/core.md#text_byte_at) reads one UTF-8 byte without creating a separate byte buffer. Out-of-range indices return 256, just like `byte_at`. The compiler now uses the same function to classify tokens.
+
 - [Ordered records and enums](docs/language.md#ordered-records-and-enums) support sorting, comparisons, map keys, sets and graph nodes. Use `ord struct` or `ord enum` to compare fields and variants in declaration order. Add `copy` for copyable values. [Grid cells](docs/api/grid.md), map tiles, spans, coverage bands, Lantern grid points and mesh triangles now work as ordered keys. The compiler also checks equality and ordering on imported RustV records.
 
 - [Typed host functions](docs/embedded.md#typed-host-functions) let embedded RustV modules declare a Rust implementation with `host fn`. Fast library checks validate calls before linking. The compiler checks the Rust implementation when the host builds. The statistics module now passes a standalone source check.

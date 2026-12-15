@@ -1828,10 +1828,6 @@ mod scanner {
         (parsed.p_form, parsed.p_next as usize)
     }
 
-    fn rv_token_first_byte(word: String) -> u64 {
-        word.as_bytes().first().map_or(256, |b| u64::from(*b))
-    }
-
     pub fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<usize> {
         let pos = rv_rebind_argument(RvList(words), first as u64) as usize;
         (pos != 0).then_some(pos)

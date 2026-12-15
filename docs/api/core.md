@@ -801,6 +801,13 @@ fn main() {
 
 Read one octet at a zero-based index. Return 256 for an invalid index so the caller can distinguish it from every valid byte. Use `bytes.get` for an option.
 
+### `text_byte_at`
+
+Read one byte from the UTF-8 representation of text. The index counts bytes
+from zero. For example, `text_byte_at("é", 0)` gives `195`, index `1` gives
+`169` and index `2` gives `256`. An index outside the text always gives
+`256`. Use `text.byte_len` to find the number of bytes.
+
 ## Scan UTF-8 bytes
 
 Find a whitespace character without decoding a whole buffer. This example starts with a space, a nonbreaking space and an em space. The next byte is invalid UTF-8.

@@ -2021,6 +2021,7 @@ args	text.truncate_utf8	value	bytes
 args	text.upper	value
 args	text.wrap	value	width
 args	text_append	value	suffix
+args	text_byte_at	input	index
 args	text_clear	value
 args	text_contains	text	part
 args	text_join	parts	separator

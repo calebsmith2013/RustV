@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct Label(text name);
+
+fn index(mut fn() -> int action) -> int { action() }
+
+fn check(fn(text, int) -> int read) -> bool {
+    read("é", 0) == 195 && read("é", 1) == 169 && read("é", 2) == 256
+}
+
+fn main() -> result<unit> {
+    let label = Label("A雪🌱");
+    let bytes = [65, 233, 155, 170, 240, 159, 140, 177, 256];
+    for i in 0..list_len(bytes) {
+        if text_byte_at(label.name, i) != bytes[i] { return err("UTF-8 byte"); }
+    }
+    let input = "z";
+    if text_byte_at("", 0) != 256 || text_byte_at(input, 4294967296) != 256 ||
+        text_byte_at(input, 18446744073709551615) != 256 || !check(text_byte_at) {
+        return err("boundary");
+    }
+    let mut word = "a";
+    let first = text_byte_at(word, index(|| { word = "b"; 0 }));
+    if first != 97 || text_byte_at(word, 0) != 98 { return err("argument order"); }
+    print("UTF-8 bytes ok");
+    ok(())
+}

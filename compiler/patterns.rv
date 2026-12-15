@@ -34,7 +34,7 @@ fn parse_pattern_head(list<text> tokens, int start, int depth, bool constant, bo
     if word == "true" || word == "false" {
         return ParsedPattern(PatternHead::Boolean(word == "true"), pos);
     }
-    let first = token_first_byte(word);
+    let first = text_byte_at(word, 0);
     if first == 34 { return ParsedPattern(PatternHead::Literal, pos); }
     if word == "-" || digit(first) { return ParsedPattern(PatternHead::Integer, pos); }
     if !letter(first) {

@@ -268,7 +268,7 @@ impl Scope {
                 let first = self.simple_place(words)?;
                 return Some(format!("RvRead::{target}(&{first})"));
             }
-            ("rv_list_get" | "rv_byte_at" | "rv_whitespace_width", 2) => true,
+            ("rv_list_get" | "rv_byte_at" | "rv_text_byte_at" | "rv_whitespace_width", 2) => true,
             ("rv_list_contains" | "rv_set_contains" | "rv_map_contains" | "rv_map_get", 2) => false,
             _ => return None,
         };

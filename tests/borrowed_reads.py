@@ -40,9 +40,18 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "let text = Clone::clone(&p_title)" in module
     program(work, source, "11\n")
 
+    text_bytes = ROOT / "tests/text_bytes.rv"
+    for stage in STAGES:
+        subprocess.run([stage, "emit-module", text_bytes, "-o", generated], check=True)
+        module = generated.read_text(encoding="utf-8")
+        assert "RvRead::rv_text_byte_at(&p_label.p_name,p_i)" in module
+        assert "rv_text_byte_at(Clone::clone(&p_word)," in module
+    program(work, text_bytes, "UTF-8 bytes ok\n")
+
     shadow = work / "shadow.rv"
     shadow.write_text("""
 fn byte_at(int i, int n) -> int { if i == 0 { n } else { byte_at(i - 1, n + 1) } }
+fn text_byte_at(text s, int n) -> int { n + 1 }
 fn map_len(text s) -> int { 3 }
 fn set_len(int n) -> bool { n == 5 }
 fn text_join(list<text> parts, text sep) -> text { "user" }
@@ -50,7 +59,7 @@ fn main() -> result<unit> {
     let i = 2;
     let s = "word";
     let n = byte_at(i, 3);
-    if !set_len(n) || map_len(s) != 3 { return err("shadowed"); }
+    if text_byte_at(s, 2) != 3 || !set_len(n) || map_len(s) != 3 { return err("shadowed"); }
     if text_join([s, s], "-") != "user" { return err("join shadowed"); }
     ok(())
 }

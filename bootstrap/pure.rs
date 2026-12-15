@@ -27,9 +27,23 @@ pub async fn rv_byte_at(data: Arc<[u8]>, index: u64) -> u64 {
     RvRead::rv_byte_at(&data, index)
 }
 
+pub async fn rv_text_byte_at(input: String, index: u64) -> u64 {
+    RvRead::rv_text_byte_at(&input, index)
+}
+
 impl RvRead {
     #[inline]
     pub fn rv_byte_at(data: &Arc<[u8]>, index: u64) -> u64 {
+        Self::byte_at(data, index)
+    }
+
+    #[inline]
+    pub fn rv_text_byte_at(input: &str, index: u64) -> u64 {
+        Self::byte_at(input.as_bytes(), index)
+    }
+
+    #[inline]
+    fn byte_at(data: &[u8], index: u64) -> u64 {
         usize::try_from(index)
             .ok()
             .and_then(|i| data.get(i))

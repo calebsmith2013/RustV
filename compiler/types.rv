@@ -10,7 +10,7 @@ fn type_token(list<text> tokens, int pos) -> text {
 fn type_name_at(list<text> tokens, int pos) -> ParsedType {
     let word = type_token(tokens, pos);
     if word == "" { return ParsedType("", pos, "unexpected end of file"); }
-    if !identifier_token(word) {
+    if !letter(text_byte_at(word, 0)) {
         return ParsedType("", pos + 1, text_join(["expected identifier, got ", word], ""));
     }
     return ParsedType(word, pos + 1, "");
@@ -115,7 +115,7 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         let tuple = if list_len(fields) == 0 { "()" } else { "(" + text_join(fields, ",") + ",)" };
         return ParsedType(tuple, cursor + 1, "");
     }
-    if !identifier_token(word) { return type_name_at(tokens, start); }
+    if !letter(text_byte_at(word, 0)) { return type_name_at(tokens, start); }
     let mut pos = start + 1;
     let qualified = pos < end && tokens[pos] == ".";
     let name = if qualified {

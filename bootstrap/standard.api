@@ -299,6 +299,7 @@ core	sqrt	f32	f32
 core	stderr	unit	text
 core	stdout_terminal	bool
 core	text_append	unit	text	text
+core	text_byte_at	int	text	int
 core	text_clear	unit	text
 core	text_contains	bool	text	text
 core	text_join	text	list<text>	text
