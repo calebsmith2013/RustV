@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 pub(super) enum Key {
     Module(String),
     Item(String, String),
+    Method(String, String, String),
     Binding(String, usize),
     Api(String),
 }
@@ -265,6 +266,14 @@ impl Document {
                 _ => (),
             }
         }
+        let mut methods = BTreeMap::new();
+        if self.names.iter().any(|n| n == "impl" || n == "trait") {
+            for symbol in super::super::symbols::source_symbols(&mut self.names) {
+                if symbol.owner > 0 && self.word(symbol.first) == "fn" {
+                    methods.insert(symbol.first, self.word(symbol.owner).to_owned());
+                }
+            }
+        }
         let mut blocks = vec![];
         let mut i = 0;
         while i < count {
@@ -302,9 +311,10 @@ impl Document {
                     });
                 }
                 "fn" | "struct" | "enum" | "const" | "type"
-                    if blocks.is_empty() && identifier(self.word(i + 1)) =>
+                    if (blocks.is_empty() || methods.contains_key(&i)) && identifier(self.word(i + 1)) =>
                 {
                     let kind = match kw {
+                        "fn" if methods.contains_key(&i) => 6,
                         "fn" => 12,
                         "struct" => 23,
                         "enum" => 10,
@@ -326,7 +336,7 @@ impl Document {
                         .find(|&j| matches!(self.word(j), "{" | ";"))
                         .unwrap_or(count);
                     let mut params = vec![];
-                    if kind == 12 || kind == 23 {
+                    if matches!(kind, 6 | 12 | 23) {
                         if let Some(open) = (i + 2..end).find(|&j| self.word(j) == "(") {
                             if closing[open] < count && closing[open] > end {
                                 end = (closing[open] + 1..count)
@@ -336,15 +346,23 @@ impl Document {
                             let close = closing[open].min(end);
                             for param in super::super::signatures::parameters(&self.names, open, close) {
                                 let detail = self.text_span(param.start, param.end);
-                                if kind == 12 && param.name > param.start {
-                                    let limit = closing.get(end).copied().unwrap_or(count);
+                                let limit = closing.get(end).copied().unwrap_or(count);
+                                if kind == 6 && self.word(param.name) == "self" && params.is_empty() {
+                                    self.binding(param.name, limit, format!("{} self", methods[&i]));
+                                    continue;
+                                }
+                                if matches!(kind, 6 | 12) && param.name > param.start {
                                     self.binding(param.name, limit, detail.clone());
                                 }
                                 params.push(detail);
                             }
                         }
                     }
-                    let key = Key::Item(self.namespace.clone(), name.clone());
+                    let key = if let Some(owner) = methods.remove(&i) {
+                        Key::Method(self.namespace.clone(), owner, name.clone())
+                    } else {
+                        Key::Item(self.namespace.clone(), name.clone())
+                    };
                     self.definitions.push(Definition {
                         key,
                         name,
@@ -414,6 +432,11 @@ impl Document {
         let name = self.word(i);
         if !identifier(name) {
             return None;
+        }
+        if i > 0 && self.word(i - 1) == "fn" {
+            if let Some(def) = self.definitions.iter().find(|d| d.index == i) {
+                return Some(def.key.clone());
+            }
         }
         if i >= 2 && self.word(i - 1) == "." {
             let (local, module) = self.imports.get(self.word(i - 2))?;
@@ -494,6 +517,12 @@ impl Index {
         })
     }
     pub fn resolve(&self, doc: &Document, i: usize) -> Option<Key> {
+        if i >= 2 && doc.word(i - 1) == "." && !doc.imports.contains_key(doc.word(i - 2)) {
+            let (module, owner) = self.receiver(doc, i - 2, 0)?;
+            let key = Key::Method(module, owner, doc.word(i).to_owned());
+            let (file, def) = self.find(&key)?;
+            return (def.public || file.namespace == doc.namespace).then_some(key);
+        }
         let mut key = doc.key(i)?;
         if let Key::Item(ns, name) = &key {
             if !ns.is_empty() && doc.word(i.saturating_sub(1)) != "." && self.find(&key).is_none() {
@@ -506,5 +535,98 @@ impl Index {
             }
         }
         Some(key)
+    }
+}
+
+// Resolve receivers against the current editor buffers, including incomplete
+// calls. Limit traversal through aliases and bindings in a malformed buffer.
+impl Index {
+    fn declared_type(&self, doc: &Document, pos: usize, depth: usize) -> Option<(String, String)> {
+        if depth > 32 { return None; }
+        let (ns, name) = if let Some((true, module)) = doc.imports.get(doc.word(pos))
+            .filter(|_| doc.word(pos + 1) == ".") {
+            (module.clone(), doc.word(pos + 2).to_owned())
+        } else {
+            (doc.namespace.clone(), doc.word(pos).to_owned())
+        };
+        let key = Key::Item(ns.clone(), name.clone());
+        let (file, item) = self.find(&key)?;
+        match item.kind {
+            10 | 23 => Some((ns, name)),
+            26 => {
+                let equal = (item.index..item.limit).find(|&i| file.word(i) == "=")?;
+                self.declared_type(file, equal + 1, depth + 1)
+            }
+            6 | 12 => self.return_type(file, item, depth + 1),
+            _ => None,
+        }
+    }
+
+    fn return_type(&self, doc: &Document, item: &Definition, depth: usize) -> Option<(String, String)> {
+        let arrow = (item.index..item.limit).rev()
+            .find(|&i| doc.word(i) == "-" && doc.word(i + 1) == ">")?;
+        self.declared_type(doc, arrow + 2, depth + 1)
+    }
+
+    pub fn receiver(&self, doc: &Document, mut end: usize, depth: usize) -> Option<(String, String)> {
+        if depth > 32 { return None; }
+        if doc.word(end) == ")" {
+            let mut level = 1;
+            while level > 0 {
+                end = end.checked_sub(1)?;
+                match doc.word(end) {
+                    ")" => level += 1,
+                    "(" => level -= 1,
+                    _ => (),
+                }
+            }
+            end = end.checked_sub(1)?;
+            if end >= 2 && doc.word(end - 1) == "." {
+                if doc.imports.contains_key(doc.word(end - 2)) {
+                    return self.declared_type(doc, end - 2, depth);
+                }
+                let (module, owner) = self.receiver(doc, end - 2, depth + 1)?;
+                let key = Key::Method(module, owner, doc.word(end).to_owned());
+                let (file, method) = self.find(&key)?;
+                return self.return_type(file, method, depth);
+            }
+        }
+        let Some(binding) = doc.binding_at(doc.word(end), end) else {
+            return self.declared_type(doc, end, depth);
+        };
+        let i = binding.index;
+        if binding.name == "self" {
+            return Some((doc.namespace.clone(), binding.detail.split_whitespace().next()?.into()));
+        }
+        match doc.word(i + 1) {
+            ":" => self.declared_type(doc, i + 2, depth),
+            "=" if i > 0 && matches!(doc.word(i - 1), "let" | "mut") => {
+                let start = i + 2;
+                let last = (start..doc.names.len()).find(|&j| doc.word(j) == ";");
+                if let Some(j) = last.filter(|&j| j > start && j < end) {
+                    if doc.word(j - 1) == ")" && doc.word(start + 1) == "." {
+                        return self.receiver(doc, j - 1, depth + 1);
+                    }
+                }
+                self.declared_type(doc, start, depth).or_else(|| self.receiver(doc, start, depth + 1))
+            }
+            _ => {
+                let mut pos = i.checked_sub(1)?;
+                if doc.word(pos) == ">" {
+                    let mut nested = 1;
+                    while nested > 0 {
+                        pos = pos.checked_sub(1)?;
+                        match doc.word(pos) {
+                            ">" => nested += 1,
+                            "<" => nested -= 1,
+                            _ => (),
+                        }
+                    }
+                    pos = pos.checked_sub(1)?;
+                }
+                if pos >= 2 && doc.word(pos - 1) == "." { pos -= 2; }
+                self.declared_type(doc, pos, depth)
+            }
+        }
     }
 }

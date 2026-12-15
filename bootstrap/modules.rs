@@ -340,7 +340,8 @@ pub(super) fn bind(files: &mut [Source]) -> Checked<()> {
             if matches!(name, "}" | ")" | "]") {
                 braces.pop();
             }
-            if i >= h.body && !after_path && !h.literal_names.contains(&i) {
+            let method = prev == "fn" && !braces.is_empty();
+            if i >= h.body && !after_path && !method && !h.literal_names.contains(&i) {
                 if at(i + 1) == "." {
                     if let Some((module, _)) = h.imports.get(name) {
                         let member = at(i + 2);

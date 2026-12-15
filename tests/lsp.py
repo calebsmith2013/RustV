@@ -295,6 +295,34 @@ fn main() { let total = combine(extra: 42); }"""
         assert at_label("definition", "extra:")["range"]["start"] == position(sample, "extra =")
         help = at_label("signatureHelp", "42)")
         assert help["activeParameter"] == 3 and len(help["signatures"][0]["parameters"]) == 4, help
+        sample = """struct Point(int x);
+struct Word(text value);
+impl Point {
+    fn scaled(self, int by = 2) -> Point { Point(self.x * by) }
+    fn twice(self) -> Point { self.scaled() }
+}
+impl Word {
+    fn scaled(self, text suffix = "!") -> text { self.value + suffix }
+}
+fn main() {
+    let origin = Point(12);
+    let triple = origin.scaled(by: 3);
+    let again = triple.twice();
+    let word = Word("abc").scaled(suffix: "?");
+}"""
+        edit(23, sample)
+        assert diagnostics(23) == []
+        for usage, declaration in [("scaled(by:", "scaled(self, int"), ("scaled()", "scaled(self, int"),
+                                   ("scaled(suffix:", "scaled(self, text"), ("twice()", "twice(self"),
+                                   ("by: 3", "by = 2")]:
+            result = at_label("definition", usage)
+            assert result and result["range"]["start"] == position(sample, declaration), (usage, result)
+        sig = at_label("signatureHelp", "3);")
+        assert sig["signatures"][0]["parameters"] == [{"label": "int by = 2"}], sig
+        choices = at_label("completion", "scaled(by:")
+        assert {c["label"] for c in choices} == {"scaled", "twice"}, choices
+        refs = at_label("references", "scaled(by:", context=dict(includeDeclaration=True))
+        assert len(refs) == 3, refs
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

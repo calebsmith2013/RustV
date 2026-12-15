@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn main() -> result<unit> {
+    let origin = Point(4.0, 6.0);
+    let double = origin.scaled();
+    let triple = origin.scaled(factor: 3.0);
+    if double.x != 8.0 || double.y != 12.0 || triple.y != 18.0 { return err("scaled"); }
+    let label = Label("ok");
+    let label2 = label.scaled(suffix: "!");
+    if label2 != "ok!" || origin.x != 4.0 { return err("dispatch"); }
+    let copy = origin.shifted(1.0).scaled();
+    if copy.x != 10.0 || origin.x != 4.0 { return err("value receiver"); }
+    if Step::Ready(9).amount() != 9 || Step::Waiting.amount() != 0 { return err("enum"); }
+    let r = Wrapper(Point(1.0, 2.0));
+    if r.value.scaled(factor: 5.0).x != 5.0 { return err("field"); }
+    let box = Boxed(3);
+    if box.get() != 3 || box.apply::<int>(|n| n * 4) != 12 { return err("generic"); }
+    let a = make().digits(last: mark(3), first: mark(1));
+    if a != 123 { return err("order"); }
+    if label.loud() != "ok!" { return err("method call on self"); }
+    print(f"{label2} {a}");
+    ok(())
+}
+
+impl Point {
+    fn scaled(self, f32 factor = 2.0) -> Point {
+        Point(self.x * factor, self.y * factor)
+    }
+    fn shifted(mut self, f32 distance) -> Point { self.x += distance; self }
+    fn digits(self, int first, int mid = mark(first + 1), int last = 0) -> int {
+        first * 100 + mid * 10 + last
+    }
+}
+
+struct Point(f32 x, f32 y);
+struct Wrapper(Point value);
+struct Label(text value);
+impl Label {
+    fn scaled(self, text suffix = self.value) -> text { self.value + suffix }
+    fn loud(self) -> text { self.scaled("!") }
+}
+
+enum Step { Waiting, Ready(int) }
+impl Step {
+    fn amount(self) -> int {
+        match self { Step::Waiting { 0 } Step::Ready(n) { n } }
+    }
+}
+
+struct Boxed<T>(T value);
+impl<T> Boxed<T> {
+    fn get(self) -> T { self.value }
+    fn apply<U>(self, fn(T) -> U f) -> U { f(self.value) }
+}
+
+fn make() -> Point { print("receiver"); Point(1.0, 2.0) }
+fn mark(int n) -> int { print(f"{n}"); n }

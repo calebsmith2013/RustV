@@ -33,6 +33,7 @@ mod web;
 mod parser;
 mod signatures;
 mod symbols;
+mod methods;
 pub(crate) mod spelling;
 mod synchronous;
 #[cfg(portable_sdk)]
@@ -308,13 +309,18 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
             .map_err(|message| source_error(input, source, starts.last().copied().unwrap_or(0), message))?;
         Ok(constants::Source { words, starts })
     }).collect::<Result<Vec<_>>>()?;
+    let mut namespaces = files.iter().map(|f| match f.words.as_slice() {
+        [keyword, name, ..] if keyword == "module" => name.clone(),
+        _ => String::new(),
+    }).collect::<Vec<_>>();
     modules::bind(&mut files).map_err(|(index, token, message)| {
         let (input, source) = &sources[index];
         let source = source.as_ref();
         source_error(input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
     })?;
-    for file in &mut files {
-        declarations.discover_calls(&mut file.words);
+    let methods = files.iter().any(|f| f.words.iter().any(|t| t == "impl" || t == "trait"));
+    for (file, namespace) in files.iter_mut().zip(&namespaces) {
+        declarations.discover_calls(&mut file.words, namespace, methods);
     }
     declarations.constants = constants::fold(&mut files).map_err(|(index, token, message)| {
         let (input, source) = &sources[index];
@@ -330,6 +336,7 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
             (Some(root), Some(_)) => Some(portable_reuse::module_id(root, input, &mut used)),
             _ => unit,
         };
+        declarations.namespace = std::mem::take(&mut namespaces[index]);
         let (code, pending) = compile_file(input, source.as_ref(), file, libraries, unit, &mut declarations)?;
         items.push_str(&code);
         checks.push(pending);

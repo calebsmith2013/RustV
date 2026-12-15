@@ -28,6 +28,10 @@ The signature scan in `compiler/types.rv` and `bootstrap/signatures.rs` collects
 
 The native compiler parses default expressions in the declaration scope. The RustV header scan in `compiler/types.rv` and the seed in `bootstrap/signatures.rs` skip nested expressions to find the next parameter. `bootstrap/parser.rs` keeps a full-arity entry point for callbacks and hosts. Calls with omissions use a second entry point that takes `Option<T>` per default and evaluates each missing value after the preceding bindings. Explicit `none()` stays distinct. Verify both output modes, diagnostics and editor navigation with `python3 tests/default_arguments.py`, `python3 tests/signatures.py` and `python3 tests/lsp.py`. Playground support is deferred.
 
+## Methods
+
+The symbol index identifies each method's enclosing type before code generation. `bootstrap/methods.rs` indexes method signatures separately from free functions. `bootstrap/implementations.rs` parses `impl` and evaluates the receiver before any named-argument temporaries. `self` is an owned RustV value and `mut self` changes the local copy. Keep generated method names, receiver types, module access checks and LSP keys in sync. Run `python3 tests/methods.py` and `python3 tests/lsp.py` after rebuilding all stages.
+
 ## Callback patterns
 
 `bootstrap/patterns.rs` parses callback parameters at the same pattern depth as loop items. A parameter must always match. Plain tuples and records lower directly to closure parameters. A capture or list view needs extraction in the body so it can borrow the argument and clone bound values. `playground/runtime.js` uses the existing `bindPattern` for each invocation. Check `tests/callback_patterns.rv` with `python3 tests/tuples.py` and `node tests/tuples.cjs`. Both cover nested destructuring and mutable captures. `tests/lsp.py` checks parameter scope and signature commas, and `tests/completion.cjs` checks field inference.

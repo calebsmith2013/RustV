@@ -980,6 +980,46 @@ Read this table from tightest binding to loosest.
 
 Try the [bit fields lesson](index.html#play/masks).
 
+### Methods on records and enums
+
+Attach a method to a record or enum in an `impl` block. Its first parameter
+is `self`. Call it with a dot, supplying only the remaining arguments.
+
+```rust
+struct Point(f32 x, f32 y);
+
+impl Point {
+    fn scaled(self, f32 factor = 2.0) -> Point {
+        Point(self.x * factor, self.y * factor)
+    }
+
+    fn shifted(mut self, f32 distance) -> Point {
+        self.x += distance;
+        self
+    }
+}
+
+fn main() {
+    let origin = Point(4.0, 6.0);
+    let double = origin.scaled();
+    let triple = origin.scaled(factor: 3.0);
+    let next = origin.shifted(1.0).scaled();
+    print(f"{origin.x} {double.x} {triple.x} {next.x}");
+}
+```
+
+Each method receives a value. With `mut self` the method can edit its own
+copy. Here `shifted` returns that copy, so the last call doubles 5 and
+`origin.x` stays 4. The receiver runs once, before the arguments.
+Methods support [defaults](#default-arguments), named arguments,
+callbacks and generic parameters. For a generic type write
+`impl<T> Boxed<T> { fn get(self) -> T { self.value } }`.
+
+Define methods in the type's module. Use `pub fn` inside the block to
+expose a method to other modules. Two types may use the same method
+name. If a call has more than one possible receiver, add a type to the
+local binding, as in `let point: Point = load_point()?;`.
+
 ## Control flow
 
 `if`, `else if`, `else`, `while`, `for` and `loop` use blocks.

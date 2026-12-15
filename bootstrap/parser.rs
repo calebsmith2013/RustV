@@ -75,6 +75,7 @@ enum LoopKind {
 #[derive(Clone, Default)]
 struct Scope {
     bindings: HashMap<String, Binding>,
+    receivers: HashMap<String, String>,
     loop_kind: LoopKind,
     loop_target: Option<usize>,
     try_target: Option<usize>,
@@ -286,6 +287,9 @@ pub(super) struct Parser {
 #[path = "collection_literals.rs"]
 mod collection_literals;
 use collection_literals::Collection;
+
+#[path = "implementations.rs"]
+mod implementations;
 
 #[path = "named_arguments.rs"]
 mod named_arguments;
@@ -1574,7 +1578,7 @@ impl Parser {
     // Only the name form needs the current scope, import and callback tables.
     fn primary_name(&mut self, token: String, scope: &Scope, loop_source: bool) -> Result<String> {
         Ok(match token.as_str() {
-            _ if self.has_type_arguments() => self.explicit_call(token, scope)?,
+            _ if self.has_type_arguments() && !(self.at(".") && scope.bindings.contains_key(&token)) => self.explicit_call(token, scope)?,
             _ if self.at(":") => self.construct_named_type(format!("rv_{token}"), scope, "")?,
             _ if self.starts_imported_variant(&token) => self.imported_variant(&token)?,
             _ if self.starts_library_type(&token) => {
@@ -1592,12 +1596,12 @@ impl Parser {
                 }
                 let start = self.words.pos - 1;
                 let mut place = format!("p_{token}");
-                while self.at(".") && self.words.as_slice().get(2).is_none_or(|next| next != "(") {
+                while self.at(".") && !self.has_type_arguments() && self.words.as_slice().get(2).is_none_or(|next| next != "(") {
                     self.take()?;
                     place.push('.');
                     place.push_str(&self.projection()?);
                 }
-                if (self.at(".") && !self.external.is_empty()) || self.simple_index()
+                if (self.at(".") && !self.external.is_empty() && !self.declarations.methods.enabled()) || self.simple_index()
                     || scope.comparison_operand(&self.words.all[..start], self.words.as_slice())
                 {
                     place
@@ -1631,8 +1635,8 @@ impl Parser {
             if self.at(".") {
                 self.take()?;
                 let field = self.projection()?;
-                if let Some(name) = field.strip_prefix("p_").filter(|_| self.at("(") && !self.external.is_empty()) {
-                    lhs = self.call(&format!("({lhs}).{name}"), scope)?;
+                if let Some(name) = field.strip_prefix("p_").filter(|_| self.at("(") || self.has_type_arguments()) {
+                    lhs = self.method_call(scope, first, lhs, name)?;
                 } else {
                     lhs = format!("({lhs}).{field}");
                 }
@@ -1743,6 +1747,8 @@ impl Parser {
                 out.push_str(&self.declarations.constants[&name].declaration(&name));
             } else if self.at("type") {
                 out.push_str(&self.type_alias()?);
+            } else if self.at("impl") {
+                out.push_str(&self.implementation()?);
             } else if self.at("enum") || self.at("struct") {
                 // Only transform generated declaration headers. In particular,
                 // string literals in function bodies must survive unchanged.
@@ -1775,7 +1781,7 @@ impl Parser {
                 // collections, text and callbacks. C libraries use raw views.
                 let borrowed = abi.as_deref().map_or_else(
                     || self.standard.contains("native"), Interface::uses_slices);
-                out.push_str(&self.function(abi.as_deref_mut().filter(|_| export), borrowed)?);
+                out.push_str(&self.function(abi.as_deref_mut().filter(|_| export), borrowed, None)?);
             }
             if let Some(trace) = &mut self.trace {
                 trace.record(first..self.words.pos, &out[offset..]);
@@ -2024,7 +2030,14 @@ impl Parser {
                     String::new()
                 };
                 self.expect("=")?;
+                let start = self.words.pos;
                 let value = self.expression(scope, 0)?;
+                if self.declarations.methods.enabled() {
+                    let owner = annotation.strip_prefix(": ").filter(|ty| *ty != "_")
+                        .map(|ty| super::methods::receiver_name(ty).to_owned())
+                        .or_else(|| self.declarations.methods.receiver(&self.words.all[start..self.words.pos], &scope.receivers));
+                    if let Some(owner) = owner { scope.receivers.insert(local.clone(), owner); }
+                }
                 if scope.bindings.insert(local.clone(), binding).is_some() {
                     return Err(format!("duplicate binding {local}"));
                 }
@@ -2166,6 +2179,9 @@ impl Parser {
             values.external.push((format!("p_{param}"), ty.clone()));
         }
         let prefix = if matches!(binding, Binding::Mutable | Binding::Callback { writable: true, .. }) { "mut " } else { "" };
+        if self.declarations.methods.enabled() {
+            values.scope.receivers.insert(param.clone(), super::methods::receiver_name(&ty).to_owned());
+        }
         values.params.push(format!("{prefix}p_{param}: {ty}"));
         values.names.push(param);
         Ok(())
@@ -2173,7 +2189,6 @@ impl Parser {
 
     #[cfg(not(rv_scanner))]
     fn signature(&mut self, values: &mut Parameters) -> Result<String> {
-        self.expect("(")?;
         while !self.at(")") {
             let writable = self.at("mut");
             if writable { self.take()?; }
@@ -2325,11 +2340,15 @@ impl Parser {
         }
     }
 
-    fn function(&mut self, abi: Option<&mut Interface>, borrowed: bool) -> Result<String> {
+    fn function(&mut self, abi: Option<&mut Interface>, borrowed: bool, owner: Option<&str>) -> Result<String> {
         self.expect("fn")?;
         let name = self.name()?;
-        self.exports.push(format!("rv_{name}"));
-        if Mutation::named(&name).is_some() || [
+        if let Some(owner) = owner {
+            self.declarations.methods.define(owner, &name)?;
+        } else {
+            self.exports.push(format!("rv_{name}"));
+        }
+        if owner.is_none() && (Mutation::named(&name).is_some() || [
             "list_len",
             "is_some",
             "is_none",
@@ -2346,12 +2365,12 @@ impl Parser {
             "sqrt",
             "f32_text",
         ]
-        .contains(&name.as_str())
+        .contains(&name.as_str()))
         {
             return Err("reserved function name".into());
         }
         let mut parameters = if self.at("<") {
-            if name == "main" {
+            if owner.is_none() && name == "main" {
                 return Err("main cannot have type parameters".into());
             }
             if abi.is_some() {
@@ -2362,37 +2381,57 @@ impl Parser {
             Vec::new()
         };
         let mut values = Parameters { exported: abi.is_some(), ..Default::default() };
-        self.declarations.type_parameters(&name, parameters.len());
+        if owner.is_none() { self.declarations.type_parameters(&name, parameters.len()); }
+        self.expect("(")?;
+        let mut prefix = String::new();
+        let mut receiver = "";
+        if let Some(owner) = owner {
+            let writable = self.at("mut");
+            if writable { self.take()?; }
+            if self.take()? != "self" {
+                return Err("a method needs self as its first parameter".into());
+            }
+            let binding = if writable { Binding::Mutable } else { Binding::Immutable };
+            values.scope.bindings.insert("self".into(), binding);
+            values.scope.receivers.insert("self".into(), owner.into());
+            prefix.push_str(if writable { "let mut p_self = self;\n" } else { "let p_self = self;\n" });
+            receiver = "self,";
+            if !self.at(")") { self.expect(",")?; }
+        }
         let mut result = self.signature(&mut values)?;
         let Parameters { mut params, names, defaults, external: external_params, scope, .. } = values;
         if let Some(abi) = abi {
             abi.export(&name, external_params, &result)?;
         }
-        self.declarations.function(&name, params.len())?;
+        if owner.is_none() { self.declarations.function(&name, params.len())?; }
         if borrowed {
             if let Some(lifetime) = Interface::slice_borrows(&mut params, &mut result) {
                 parameters.insert(0, lifetime.into());
             }
         }
         let generics = if parameters.is_empty() { String::new() } else { format!("<{}>", parameters.join(",")) };
-        if name == "main" && (!params.is_empty() || !matches!(result.as_str(),
+        if owner.is_none() && name == "main" && (!params.is_empty() || !matches!(result.as_str(),
             "()" | "u64" | "std::result::Result<(),String>" | "std::result::Result<u64,String>")) {
             return Err("expected fn main()".into());
         }
         // Hosts often call small numerical kernels from a separate crate.
         // Make the body available there, leaving the cost decision to rustc.
         let signature = if self.synchronous { "#[inline] pub fn" } else { "pub async fn" };
-        let header = format!("{signature} rv_{name}{generics}({}) -> {result}", params.join(","));
+        let header = format!("{signature} rv_{name}{generics}({receiver}{}) -> {result}", params.join(","));
         if defaults.is_empty() {
-            let body = self.callable_body(scope, Some(&result))?;
+            let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
             return Ok(format!("{header} {body}"));
         }
         // Keep the full arity entry point for function references, callbacks
         // and synchronous hosts. Omission has its own entry point so even
         // option<T> parameters distinguish a missing value from explicit none().
         let helper = format!("__defaults_rv_{name}");
-        self.exports.push(helper.clone());
-        let mut prefix = String::new();
+        let call_site = if owner.is_some() {
+            "self."
+        } else {
+            self.exports.push(helper.clone());
+            ""
+        };
         let mut args = names.iter().map(|n| format!("p_{n}")).collect::<Vec<_>>();
         for (i, value) in defaults {
             let (binding, ty) = params[i].split_once(": ").unwrap();
@@ -2408,7 +2447,7 @@ impl Parser {
         let types = if types.is_empty() { String::new() } else { format!("::<{}>", types.join(",")) };
         let wait = if self.synchronous { "" } else { ".await" };
         Ok(format!(
-            "{header} {{ {helper}{types}({}){wait} }}\n{signature} {helper}{generics}({}) -> {result} {body}",
+            "{header} {{ {call_site}{helper}{types}({}){wait} }}\n{signature} {helper}{generics}({receiver}{}) -> {result} {body}",
             args.join(","), params.join(",")
         ))
     }

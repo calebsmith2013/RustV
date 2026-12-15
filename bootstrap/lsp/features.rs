@@ -101,6 +101,17 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                     completion(&mut list, name, 3, &item.signature, &item.summary);
                 }
             }
+        } else if let Some(end) = doc.starts.partition_point(|&n| n < before.len()).checked_sub(2) {
+            if let Some((ns, owner)) = index.receiver(doc, end, 0) {
+                for file in index.files.values().filter(|d| d.namespace == ns) {
+                    for d in &file.definitions {
+                        if matches!(&d.key, Key::Method(_, ty, _) if ty == &owner)
+                            && (d.public || doc.namespace == ns) {
+                            completion(&mut list, &d.name, 2, &d.detail, &d.docs);
+                        }
+                    }
+                }
+            }
         }
     } else {
         for (name, _) in &doc.imports {
@@ -110,7 +121,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             completion(&mut list, key, 3, &item.signature, &item.summary);
         }
         for name in [
-            "fn", "const", "let", "mut", "copy", "eq", "struct", "enum", "type", "use", "std", "local",
+            "fn", "impl", "self", "const", "let", "mut", "copy", "eq", "struct", "enum", "type", "use", "std", "local",
             "module", "pub", "for", "while", "loop", "try", "if", "else", "in", "match", "return", "continue",
             "break", "spawn", "true", "false",
         ] {
@@ -234,7 +245,7 @@ fn reference_key(index: &Index, doc: &Document, i: usize) -> Option<Key> {
         if let Some((callee, _, _)) = call_site(doc, i) {
             let key = index.resolve(doc, callee)?;
             let (source, owner) = index.find(&key)?;
-            if owner.kind != 12 { return None; }
+            if !matches!(owner.kind, 6 | 12) { return None; }
             let body = owner.limit;
             return source.definitions.iter()
                 .find(|d| d.index > owner.index && d.index < body && d.name == doc.word(i))
@@ -271,7 +282,7 @@ fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Str
 fn reference_matches(index: &Index, doc: &Document, key: &Key, declare: bool) -> Vec<String> {
     let mut found = vec![];
     let spelling = match key {
-        Key::Item(_, name) => Some(name.as_str()),
+        Key::Item(_, name) | Key::Method(_, _, name) => Some(name.as_str()),
         Key::Api(name) => name.rsplit('.').next(),
         Key::Binding(uri, i) if uri == &doc.uri => Some(doc.word(*i)),
         Key::Binding(..) => index.find(key).map(|(_, d)| d.name.as_str()),

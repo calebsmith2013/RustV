@@ -311,10 +311,8 @@ struct ParsedSignature(list<SignatureParameter> params, ParsedType output);
 fn parse_signature(list<text> tokens, int start, list<text> standard, list<text> external,
                    map<text, text> aliases, bool synchronous, bool exported) -> ParsedSignature {
     let mut params = list<SignatureParameter>();
-    if type_token(tokens, start) != "(" {
-        return ParsedSignature(params, expected_type_token(tokens, start, "("));
-    }
-    let mut pos = start + 1;
+    // The driver consumes the opening parenthesis and any method receiver.
+    let mut pos = start;
     while type_token(tokens, pos) != ")" {
         let first = type_token(tokens, pos);
         let writable = first == "mut";

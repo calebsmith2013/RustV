@@ -39,6 +39,8 @@ enum Usage {
 pub(super) struct Declarations {
     pub(super) constants: super::constants::Values,
     pub(super) complete_types: bool,
+    pub(super) namespace: String,
+    pub(super) methods: super::methods::Methods,
     aliases: type_aliases::Aliases,
     types: HashMap<String, Declaration>,
     type_arities: HashMap<String, usize>,
@@ -135,18 +137,38 @@ impl Declarations {
     // A caller may precede the function or live in another source file. Scan
     // for the position, arity and capture permissions of each callback.
     // The regular parser checks types and reports malformed signatures.
-    pub(super) fn discover_calls(&mut self, words: &mut Vec<String>) {
+    pub(super) fn discover_calls(&mut self, words: &mut Vec<String>, namespace: &str, methods: bool) {
         for symbol in super::symbols::source_symbols(words) {
             let item = &words[symbol.first..symbol.end];
             let name = &item[1];
             match item[0].as_str() {
-                "fn" if symbol.owner == 0 => {
+                "fn" => {
                     let Some(open) = item.iter().position(|t| t == "(") else { continue };
-                    let shape = super::signatures::signature(&item[open + 1..]);
-                    self.signatures.insert(format!("rv_{name}"), shape);
+                    let mut header = &item[open + 1..];
+                    let target = if methods {
+                        let owner = (symbol.owner != 0).then(|| words[symbol.owner].as_str());
+                        if owner.is_some() {
+                            if header.first().is_some_and(|t| t == "mut") { header = &header[1..]; }
+                            if let [receiver, rest @ ..] = header {
+                                if receiver == "self" {
+                                    header = if rest.first().is_some_and(|t| t == ",") { &rest[1..] } else { rest };
+                                }
+                            }
+                        }
+                        let public = symbol.first > 0 && words[symbol.first - 1] == "pub";
+                        self.methods.function(item, owner, public)
+                    } else {
+                        format!("rv_{name}")
+                    };
+                    self.signatures.insert(target, super::signatures::signature(header));
                 }
-                "type" => self.aliases.discover(item),
+                "type" => {
+                    if methods { self.methods.alias(item); }
+                    self.aliases.discover(item);
+                }
+                "enum" if methods => self.methods.record(item, namespace),
                 "struct" if symbol.end < words.len() => {
+                    if methods { self.methods.record(item, namespace); }
                     let fields = super::signatures::record_names(&words[symbol.first..=symbol.end]);
                     self.constructors.entry(format!("rv_{name}")).or_insert(fields);
                 }
