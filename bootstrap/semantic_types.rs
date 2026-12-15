@@ -184,10 +184,38 @@ impl Shape {
 
 #[derive(Default)]
 struct Model {
+    functions: HashMap<String, Header>,
     records: HashMap<String, (String, Vec<String>)>,
     enums: HashSet<String>,
     variants: HashMap<String, Vec<String>>,
     aliases: HashMap<String, (usize, Shape)>,
+}
+
+impl Model {
+    fn record_field(&self, graph: &mut Graph, pos: usize, id: Id, field: &str) -> Id {
+        let short = field.strip_prefix("p_").unwrap_or(field);
+        let Some((name, parameters)) = graph.parts(id) else {
+            return UNKNOWN;
+        };
+        let Some((target, labels)) = self.records.get(name) else {
+            return UNKNOWN;
+        };
+        let Some(index) = labels.iter().position(|label| label == field) else {
+            let choices = labels.iter().filter_map(|label| label.strip_prefix("p_"));
+            let message = super::spelling::unknown("field", short, choices);
+            graph.note(pos, "E0609", message);
+            return UNKNOWN;
+        };
+        let Some(shape) = self
+            .functions
+            .get(target)
+            .and_then(|header| header.params.get(index))
+        else {
+            return UNKNOWN;
+        };
+        let parameters = parameters.to_vec();
+        shape.instance(graph, self, &parameters)
+    }
 }
 
 #[derive(Default)]
@@ -209,7 +237,6 @@ struct Header {
 
 #[derive(Default)]
 pub(super) struct Types {
-    functions: HashMap<String, Header>,
     model: Model,
     pub graph: Graph,
 }
@@ -273,7 +300,7 @@ impl Types {
                 _ => Shape::Opaque,
             }
         };
-        self.functions.insert(
+        self.model.functions.insert(
             target.into(),
             Header {
                 definition: Some(Definition {
@@ -346,7 +373,7 @@ impl Types {
             }
             let arguments = (0..variables.len()).map(Shape::Parameter).collect();
             self.model.variants.insert(target.clone(), fields);
-            self.functions.insert(
+            self.model.functions.insert(
                 target,
                 Header {
                     definition: Some(Definition {
@@ -380,35 +407,26 @@ impl Types {
     }
 
     pub fn field(&mut self, pos: usize, id: Id, field: &str) -> Id {
-        let Some(short) = field.strip_prefix("p_") else {
+        if !field.starts_with("p_") {
             return self.graph.tuple_field(pos, id, field);
-        };
-        let Some((name, parameters)) = self.graph.parts(id) else {
-            return UNKNOWN;
-        };
-        let Some((target, labels)) = self.model.records.get(name) else {
-            return UNKNOWN;
-        };
-        let Some(index) = labels.iter().position(|label| label == field) else {
-            let choices = labels.iter().filter_map(|label| label.strip_prefix("p_"));
-            let message = super::spelling::unknown("field", short, choices);
-            self.graph.note(pos, "E0609", message);
-            return UNKNOWN;
-        };
-        let Some(shape) = self
-            .functions
-            .get(target)
-            .and_then(|header| header.params.get(index))
-        else {
-            return UNKNOWN;
-        };
-        let parameters = parameters.to_vec();
-        shape.instance(&mut self.graph, &self.model, &parameters)
+        }
+        if matches!(self.graph.parts(id), Some(("?", _))) {
+            return self.graph.defer_field(pos, id, field);
+        }
+        self.model.record_field(&mut self.graph, pos, id, field)
+    }
+
+    pub fn finish(&mut self, starts: &[usize]) -> Vec<super::inference::Issue> {
+        let graph = std::mem::take(&mut self.graph);
+        graph.finish(starts, |graph, pos, id, field| {
+            self.model.record_field(graph, pos, id, field)
+        })
     }
 
     // A generic result or an alias can also be instantiated with a function.
     pub fn may_return_function(&self, target: &str) -> bool {
-        self.functions
+        self.model
+            .functions
             .get(target)
             .is_some_and(|header| match &header.output {
                 Shape::Named(name, _) => {
@@ -422,7 +440,7 @@ impl Types {
     // The final argument of a function term is its result, even when
     // the parameter list is empty. Each reference gets fresh generics.
     pub fn function_reference(&mut self, target: &str, first: usize, end: usize) {
-        if !self.functions.contains_key(target) && standard::header(target).is_none() {
+        if !self.model.functions.contains_key(target) && standard::header(target).is_none() {
             return;
         }
         let signature = self.interface(target, Some(first));
@@ -472,6 +490,7 @@ impl Types {
 
     pub fn instantiate(&mut self, target: &str, site: Option<usize>, slots: &[Id]) -> Interface {
         let header = self
+            .model
             .functions
             .get(target)
             .or_else(|| site.and_then(|_| standard::header(target)));

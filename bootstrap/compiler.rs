@@ -568,7 +568,7 @@ fn compile_file(
     });
     *declarations = parser.declarations;
     let checks = declarations.finish_file(&starts);
-    let issues = std::mem::take(&mut declarations.typing.graph).finish(&starts);
+    let issues = declarations.typing.finish(&starts);
     libraries.game_loop |= parser.game_loop;
     libraries.playground = parser.playground;
     libraries.canvas |= parser.canvas;

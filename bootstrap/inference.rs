@@ -182,6 +182,7 @@ pub(super) struct Graph {
     pub(super) expanded: HashMap<(String, Vec<Id>), Id>,
     records: HashSet<Id>,
     initializers: HashMap<Id, (usize, usize)>,
+    deferred_fields: Vec<(usize, Id, String)>,
     // Edges preserve source order, independently of reordered named arguments.
     edges: Vec<Edge>,
     positions: Vec<usize>,
@@ -389,6 +390,22 @@ impl Graph {
         self.project(pos, id, Projection::Item(byte))
     }
 
+    // The record behind a generic result may be unknown until a call
+    // argument or a previous field resolves. Reserve this read's place
+    // before any later annotation can constrain its result.
+    pub fn defer_field(&mut self, pos: usize, receiver: Id, field: &str) -> Id {
+        let result = self.fresh();
+        self.deferred_fields
+            .push((self.edges.len(), receiver, field.into()));
+        self.edges.push(Edge {
+            expected: result,
+            actual: UNKNOWN,
+            access: Projection::Direct,
+        });
+        self.positions.push(pos);
+        result
+    }
+
     pub fn tuple_field(&mut self, pos: usize, id: Id, field: &str) -> Id {
         if id == UNKNOWN {
             return UNKNOWN;
@@ -561,11 +578,50 @@ impl Graph {
         Some(format!("{}<{}>", term.name, args.join(", ")))
     }
 
-    pub fn finish(self, starts: &[usize]) -> Vec<Issue> {
+    pub fn finish(
+        mut self,
+        starts: &[usize],
+        resolve: impl Fn(&mut Graph, usize, Id, &str) -> Id,
+    ) -> Vec<Issue> {
         if self.edges.is_empty() && self.requirements.is_empty() && self.notes.is_empty() {
             return vec![];
         }
-        let Solution { links, conflicts } = solve_types(&self.terms, &self.edges);
+        let mut solution = solve_types(&self.terms, &self.edges);
+        // Batch deferred reads. The bound limits work on incomplete edits
+        // that alternate between field access and other projections.
+        let mut fields = std::mem::take(&mut self.deferred_fields);
+        for _ in 0..16 {
+            if fields.is_empty() {
+                break;
+            }
+            let mut changed = false;
+            let mut previous = (UNKNOWN, UNKNOWN);
+            fields.retain(|&(edge, receiver, ref label)| {
+                // A chain like keep(row).data.name can use the preceding
+                // field immediately. A newly instantiated term has no link
+                // until the next solve, so it is still its own root.
+                let source = if previous.0 == receiver { previous.1 } else { receiver };
+                let id = if source < solution.links.len() as Id {
+                    root(&solution.links, source)
+                } else {
+                    source
+                };
+                if id == UNKNOWN || self.terms[id as usize].name == "?" {
+                    return true;
+                }
+                let pos = self.positions[edge];
+                let value = resolve(&mut self, pos, id, label);
+                self.edges[edge].actual = value;
+                previous = (self.edges[edge].expected, value);
+                changed |= value != UNKNOWN;
+                false
+            });
+            if !changed {
+                break;
+            }
+            solution = solve_types(&self.terms, &self.edges);
+        }
+        let Solution { links, conflicts } = solution;
         let mut issues: Vec<_> = conflicts
             .into_iter()
             .filter_map(|(edge, left, right)| {

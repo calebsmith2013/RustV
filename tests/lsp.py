@@ -615,6 +615,22 @@ fn main() {
                        and message in error["message"] for error in errors), errors
         edit(42, sample.replace('"bad"', '3').replace('ok: 7', 'ok: true'))
         assert diagnostics(42) == []
+        sample = """struct Row<T>(T entry, int count);
+fn keep<T>(T value) -> T { value }
+fn main() {
+    let row = Row("tree", 2);
+    let label: bool = keep([row])[0].entry;
+    let n = keep(row).cout;
+}"""
+        edit(43, sample)
+        errors = diagnostics(43)
+        assert len(errors) == 2, errors
+        for fragment, message in [("keep([row])", "expected `bool`, found `text`"),
+                                  ("cout", "unknown field cout")]:
+            assert any(error["range"]["start"] == position(sample, fragment)
+                       and message in error["message"] for error in errors), errors
+        edit(44, sample.replace("label: bool", "label: text").replace(".cout", ".count"))
+        assert diagnostics(44) == []
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

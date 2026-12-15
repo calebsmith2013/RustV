@@ -2245,6 +2245,12 @@ success value of `?`. For example, if `rows` has type `list<(text, int)>`,
 both `false` and `"five"`. A missing tuple field such as `rows[0].2`
 reports `E0609`. List and byte bounds are checked when the program runs.
 
+A field keeps its declared type through a generic call. Given
+`struct Row<T>(T entry);` and `fn keep<T>(T value) -> T { value }`,
+`keep([Row(7)])[0].entry` is an `int`. Assigning it to a `text` binding
+reports `E0308`. The compiler checks fields inside callbacks once
+the input type is known.
+
 The host compiler checks the remaining cases, including operations on
 imported types and trait implementations.
 

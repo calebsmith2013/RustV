@@ -348,6 +348,43 @@ pub fn boxed<T>(T value) -> Item<T> { Boxed(value) }
 """)
     assert "no field `.1` on `inventory.Boxed<text>`" in local, local
     assert "__rv_local_" not in local, local
+    projected = check(work, """use std seq;
+struct Entry<T>(T value, int count);
+type Row<T> = Entry<T>;
+fn pass<T>(T row) -> T { row }
+fn increasing(int key) -> bool { key > 0 }
+fn unused() -> result<unit> {
+    let item: Row<text> = Entry("oak", 4);
+    let a: int = pass(item).value;
+    let b: text = pass([item])[0].count;
+    let c: bool = pass(Entry(item, 5)).value.value;
+    let d = pass(item).cout;
+    let e: bool = pass(ok([item]))?[0].count;
+    let f = pass(Entry(increasing, 8)).value("bad");
+    let g: text = pass(Entry(2, 1)).value;
+    let h: int = pass([Entry(("plain", 42), 0)])[0].value.0;
+    let i: int = pass(Entry(item, 3)).value.value;
+    let field = |v| pass(v).value;
+    let j: bool = field(Entry(42, 1));
+    let k: list<bool> = seq.map([item], |v| v.value);
+    let wrap: fn(Row<int>) -> text = |v| v.value;
+    ok(())
+}
+fn main() {}
+""", [
+        ("pass(item).value", "int", "text"), ("pass([item])", "text", "int"),
+        ("pass(Entry(item, 5))", "bool", "text"), ("pass(ok(", "bool", "int"),
+        ('"bad"', "int", "text"), ("pass(Entry(2,", "text", "int"),
+        ("pass([Entry", "int", "text"), ("pass(Entry(item, 3))", "int", "text"),
+        ("field(Entry", "bool", "int"), ("seq.map([item]", "bool", "text"),
+        ("v.value;", "text", "int"),
+    ])
+    assert "error[E0609]: unknown field cout" in projected and "did you mean `count`?" in projected, projected
+    # A contiguous field chain should resolve without a new solve at each dot.
+    nested = "struct Cell<T>(T inner);\nfn keep<T>(T v) -> T { v }\nfn main() {\n    let a0 = 7;\n"
+    nested += "".join(f"    let a{i + 1} = Cell(a{i});\n" for i in range(24))
+    nested += "    let wrong: text = keep(a24)" + ".inner" * 24 + ";\n}"
+    check(work, nested, [("keep(a24)", "text", "int")])
     reads = check(work, """fn passthrough<T>(T x) -> T { x }
 fn bad() -> result<int> {
     let mut rows = [[("pear", 9), ("berry", 2)]];
@@ -481,6 +518,9 @@ fn main() -> result<unit> {
     if box.count != count || box.label != "oak" || numbers.pow(2.0, 3.0) != 8.0 {
         return err("typed calls");
     }
+    let nested = identity([twin(box)])[0].left;
+    let projected_count: int = identity(twin(nested)).right.count;
+    if projected_count != count || nested.label != "oak" { return err("projected fields"); }
     let empty: list<bool> = [];
     let yes: bool = choose(empty, true);
     let more: list<(_, int)> = [("oak", 2), row];
