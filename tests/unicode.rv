@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std unicode as u;
+use std text;
+use std iter;
+
+fn main() -> result<unit> {
+    let accent = "é";
+    let family = "👩‍👩‍👧‍👦";
+    let flag = "🇮🇪";
+    let hand = "👍🏽";
+    let combined = f"{accent}{family}{flag}{hand}茶";
+    if text.char_count(accent) != 2 || u.count(accent) != 1 ||
+       u.normalize(accent, "nfc")? != "é" || u.normalize("é", "NFD")? != accent ||
+       !u.equivalent("Å", "Å") || u.equivalent("ﬁ", "fi") || u.equivalent("A", "a") ||
+       !u.is_normalized("é", "NFC")? || u.is_normalized(accent, "NFC")? ||
+       u.normalize("①Ａ", "NFKC")? != "1A" || u.normalize("ﬁé", "NFKD")? != f"fi{accent}" {
+        return err("normalization");
+    }
+    if let ok(_) = u.normalize("", "wrong") { return err("bad form"); }
+    if let ok(_) = u.is_normalized("ok", "") { return err("missing form"); }
+    let expected = [accent, family, flag, hand, "茶"];
+    if u.graphemes(combined) != expected || u.count(combined) != 5 ||
+       u.reverse(combined) != f"茶{hand}{flag}{family}{accent}" ||
+       u.graphemes("\r\n") != ["\r\n"] || u.count("") != 0 { return err("clusters"); }
+    let clusters = u.iter_graphemes(combined);
+    let mut offset = 0;
+    for index, item in clusters {
+        if item != expected[index] || u.offset(combined, index) != some(offset) ||
+           u.index(combined, offset) != some(index) || u.at(combined, index) != some(item) ||
+           u.slice(combined, index, index + 1) != some(item) { return err("index"); }
+        let end = offset + text.byte_len(item);
+        for at in (offset + 1)..end {
+            if u.index(combined, at) != none() { return err("partial cluster"); }
+        }
+        offset = end;
+    }
+    if [for item in clusters { item }] != expected ||
+       iter.collect(iter.take(iter.from_list(expected), 2)) != [accent, family] ||
+       u.index(combined, offset) != some(5) || u.offset(combined, 5) != some(offset) ||
+       u.slice("", 0, 0) != some("") || u.slice(combined, 5, 5) != some("") ||
+       u.replace(combined, 1, 4, "!") != some(f"{accent}!茶") ||
+       u.replace(combined, 5, 5, "!") != some(f"{combined}!") ||
+       u.replace(combined, 4, 1, "") != none() || u.offset(combined, 6) != none() ||
+       u.at(combined, 5) != none() || u.slice(combined, 0, 6) != none() ||
+       u.at(combined, 18446744073709551615) != none() ||
+       u.index(combined, 18446744073709551615) != none() ||
+       u.offset(combined, 18446744073709551615) != none() ||
+       u.slice(combined, 1, 18446744073709551615) != none() { return err("bounds"); }
+
+    let phrase = "We can't pay €3.25 yet.";
+    let words = u.words(phrase);
+    if words != ["We", "can't", "pay", "3.25", "yet"] { return err("words"); }
+    for i, (start, end) in u.word_spans(phrase) {
+        if text.get_range(phrase, start, some(end), false) != some(words[i]) { return err("word position"); }
+    }
+    if u.sentences("One! Two?  Three.") != ["One!", "Two?", "Three."] { return err("sentences"); }
+    if u.width(accent) != 1 || u.width("茶") != 2 || u.width(family) != 2 ||
+       u.width("·") != 1 || u.width_cjk("·") != 2 ||
+       u.truncate(combined, 3) != f"{accent}{family}" || u.truncate(hand, 1) != "" ||
+       u.ellipsize(combined, 4, "…") != f"{accent}{family}…" ||
+       u.ellipsize("abc", 1, "...") != "." || u.ellipsize("a", 1, "!!") != "a" ||
+       u.pad("茶", 5, "center")? != " 茶  " || u.pad("茶", 1, "left")? != "茶" ||
+       u.pad(accent, 2, "right")? != f" {accent}" { return err("columns"); }
+    if let ok(_) = u.pad("x", 8, "outside") { return err("alignment"); }
+    if let ok(_) = u.pad("", 18446744073709551615, "left") { return err("padding"); }
+    if let ok(_) = u.wrap("x", 0) { return err("zero width"); }
+    if u.wrap("茶ab\r\n\nc\n", 2)? != ["茶", "ab", "", "c", ""] ||
+       u.wrap(f"z{family}x", 1)? != ["z", family, "x"] ||
+       u.wrap("", 5)? != [""] { return err("wrap"); }
+    let normalized = u.normalize(accent, "NFC")?;
+    print(f"{normalized} {u.count(combined)} {u.width(combined)}");
+    ok(())
+}

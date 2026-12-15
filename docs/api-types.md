@@ -182,6 +182,10 @@ One complex value in a [Fourier transform](api/pcm.md#recover-the-original-sampl
 
 `f64 real` · `f64 imaginary`
 
+### `unicode.Graphemes`
+
+A [view of extended grapheme clusters](api/unicode.md#walk-visible-characters). Each pass yields text one cluster at a time. The indexed loop gives the cluster number.
+
 ### `history.Timeline`
 
 A [bounded undo history](api/history.md) for a value of type `T`. The next

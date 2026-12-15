@@ -1,6 +1,6 @@
 # Search and format Unicode text
 
-RustV text contains UTF-8. Search positions and range bounds count bytes, while character operations count Unicode scalar values. For raw input, see [byte buffers](bytes.md). For search patterns, see [regular expressions](regex.md).
+RustV text contains UTF-8. Search positions and range bounds count bytes, while character operations count Unicode scalar values. For edits that keep a base character and combining marks together, see [grapheme clusters](unicode.md). For raw input, see [byte buffers](bytes.md). For search patterns, see [regular expressions](regex.md).
 
 ## Find a range around a character
 

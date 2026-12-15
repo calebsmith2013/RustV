@@ -81,6 +81,8 @@ pub mod option;
 pub mod result;
 #[path = "../stdlib/modules/text.rs"]
 pub mod text;
+#[path = "../stdlib/modules/unicode.rs"]
+pub mod unicode;
 #[path = "../stdlib/modules/tween.rs"]
 pub mod tween;
 #[path = "../stdlib/modules/editing.rs"]

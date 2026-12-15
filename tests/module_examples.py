@@ -14,7 +14,7 @@ SUFFIX = ".exe" if os.name == "nt" else ""
 def run(work, source, driver=None):
     app = work / ("example" + SUFFIX)
     subprocess.run([driver or STAGES[-1], "build", source, "-o", app], check=True, timeout=180)
-    return subprocess.check_output([app], text=True, timeout=30)
+    return subprocess.check_output([app], encoding="utf-8", timeout=30)
 
 
 def program(work, source, expected):
@@ -33,7 +33,7 @@ def program(work, source, expected):
         app = work / ("host" + SUFFIX)
         subprocess.run(["rustc", "--edition=2021", "-A", "warnings", host, "-o", app],
                        check=True, timeout=120)
-        assert subprocess.check_output([app], text=True, timeout=30) == expected
+        assert subprocess.check_output([app], encoding="utf-8", timeout=30) == expected
 
 
 def examples(work, module, minimum):

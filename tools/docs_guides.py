@@ -13,7 +13,7 @@ GROUPS = {
     "Language and tasks": ["core", "collections", "error", "graph", "grid", "history", "iter", "log", "math", "option", "random", "result",
                            "seq", "task", "test", "time", "tween"],
     "Text and data": ["bytes", "crypto", "csv", "editing", "encoding", "hash", "ids", "json", "parquet",
-                      "regex", "stats", "syntax", "text", "toml", "uuid", "xml"],
+                      "regex", "stats", "syntax", "text", "toml", "unicode", "uuid", "xml"],
     "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "storage", "terminal"],
     "Network and repositories": ["git", "http", "lfs", "net", "url"],
     "Graphics and sound": ["audio", "color", "engine", "geo", "lantern", "music", "pcm", "qr", "raster", "resample", "sdl", "wav"],

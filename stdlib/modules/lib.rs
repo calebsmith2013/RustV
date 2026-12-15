@@ -549,6 +549,7 @@ pub mod error {
 }
 
 pub mod text;
+pub mod unicode;
 
 #[cfg(feature = "full")]
 pub mod archive;
