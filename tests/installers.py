@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 from portable_release import qualify, ROOT
+from portable_sdk import check_profile
 from play_server import verify as verify_preview
 sys.path.insert(0, str(ROOT / "tools"))
 from package_portable_release import HOSTS
@@ -145,6 +146,7 @@ def exercise(dist, target, *, language_only=False, previous=None):
         primary = kit / "rustv.exe" if windows else prefix / "bin/rustv"
         assert subprocess.check_output([primary, "--version"], text=True).strip() == f"rustv {version}"
         assert driver.is_file() and (kit / "site/index.html").is_file()
+        check_profile(primary, [kit], work, os.environ)
         subprocess.run([sys.executable, ROOT / "tests/lsp.py", primary], cwd=work,
                        check=True, timeout=180)
         subprocess.run([sys.executable, ROOT / "tests/task_channels.py", primary], cwd=work,

@@ -2,6 +2,19 @@
 
 The SDK supplies option parsing, native paths, byte streams and BLAKE3. A RustV application imports those modules directly. Use `rustv1 --modules` to list the standard modules in an installation. Use `rustv1 --version` to check the driver.
 
+## List available imports
+
+Use these commands with the 0.0.6 development compiler. Each list is sorted by the name you use in `use std`.
+
+| Command | Standard modules shown |
+| --- | --- |
+| `rustv --modules` | Native modules in this SDK. Portable kits show the modules shared by the installed target packs. |
+| `rustv --modules --sync` | Imports accepted by [synchronous Rust modules](embedded.md#scope). |
+| `rustv --modules --web` | Imports supported by the compiled WebAssembly target. |
+| `rustv --modules --json` | All three lists in a JSON object with the keys `native`, `synchronous` and `compiledWeb`. |
+
+The last two target lists describe which imports the compiler accepts. A web build still needs the [Lantern component](portable-sdk.md). Individual calls can have additional platform requirements. For example, `io` is available in compiled web programs, where streams use the application's console.
+
 ## Read files or standard input
 
 Build the [checksum example](../examples/checksum.rv) and compare a pipe with a file.

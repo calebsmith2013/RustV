@@ -2,6 +2,7 @@
 //! Synchronous modules for fixed-step engines and other callback hosts. The
 //! generated module needs only Rust's standard library on its target.
 use super::{compile_sources, Libraries, Result};
+use std::collections::{HashMap, HashSet};
 use std::{fs, path::Path, process::Command};
 
 // Specialize only the compiler's own value helpers. Application expressions
@@ -88,6 +89,71 @@ fn synchronous_values(source: &str) -> String {
         .replace(".await", "")
 }
 
+// Declare each embedded RustV module once, alongside its host type aliases.
+// The frontend can test import names without retaining the source strings.
+macro_rules! embedded_modules {
+    ($($name:literal => $types:expr),* $(,)?) => {
+        pub(super) fn supports(name: &str) -> bool {
+            matches!(name, "bytes" | "error" | "math" | "random" | "seq" | "text" $(| $name)*)
+        }
+
+        const EMBEDDED: &[(&str, &str, &str)] = &[
+            $(($name, include_str!(concat!("../core/", $name, ".rv")), $types)),*
+        ];
+    };
+}
+
+embedded_modules! {
+    "editing" => include_str!("../stdlib/modules/editing_types.rs"),
+    "geo" => include_str!("../stdlib/modules/geo_types.rs"),
+    "graph" => include_str!("../stdlib/modules/graph_types.rs"),
+    "grid" => include_str!("../stdlib/modules/grid_types.rs"),
+    "binary" => include_str!("../stdlib/modules/binary_types.rs"),
+    "collections" => include_str!("../stdlib/modules/collections_types.rs"),
+    "history" => include_str!("../stdlib/modules/history_types.rs"),
+    "iter" => include_str!("../stdlib/modules/iter_types.rs"),
+    "matrix" => include_str!("../stdlib/modules/matrix_types.rs"),
+    "music" => include_str!("../stdlib/modules/music_types.rs"),
+    "option" => include_str!("../stdlib/modules/option_values.rs"),
+    "pcm" => include_str!("../stdlib/modules/pcm_types.rs"),
+    "ranges" => include_str!("../stdlib/modules/ranges_types.rs"),
+    "resample" => include_str!("../stdlib/modules/resample_types.rs"),
+    "result" => include_str!("../stdlib/modules/result_values.rs"),
+    "stats" => include_str!("../stdlib/modules/stats_series.rs"),
+    "tween" => "",
+}
+
+// A RustV library can import other libraries. Follow their declarations
+// until no import is new. Compile each module once, including self-imports
+// for host functions. Emit by registry order, never by hash iteration.
+fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str, String>> {
+    let mut modules = HashMap::new();
+    loop {
+        let before = imports.len();
+        for &(name, source, _) in EMBEDDED {
+            if !imports.contains(name) || modules.contains_key(name) {
+                continue;
+            }
+            let filename = format!("core/{name}.rv");
+            let mut dependencies = Libraries {
+                synchronous: true,
+                host_declarations: true,
+                ..Default::default()
+            };
+            let mut inputs = vec![(Path::new(&filename), source)];
+            if name == "music" {
+                inputs.push((Path::new("core/notes.rv"), include_str!("../core/notes.rv")));
+            }
+            let items = compile_sources(&inputs, &mut dependencies)?;
+            modules.insert(name, items);
+            imports.extend(dependencies.standard);
+        }
+        if before == imports.len() {
+            return Ok(modules);
+        }
+    }
+}
+
 pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Result<String> {
     // RustV's explicit returns, expression precedence and decimal notation
     // survive lowering. Exempt only the generated module from style checks.
@@ -110,122 +176,13 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         code.push_str(include_str!("abi_arrays.rs"));
         code.push_str("\n}\n");
     }
-    for (name, source) in [
-        ("error", include_str!("../stdlib/modules/error.rs")),
-        ("random", include_str!("../stdlib/modules/seeded.rs")),
-        ("seq", include_str!("../stdlib/modules/seq.rs")),
-    ] {
-        // Include dependencies of the embedded RustV modules even when the
-        // application hasn't imported those dependencies itself.
-        let needed = match name {
-            "random" => libraries.lantern,
-            "seq" => libraries.lantern || libraries.standard.contains("grid") || libraries.standard.contains("matrix")
-                || libraries.standard.contains("stats"),
-            _ => false,
-        };
-        if !libraries.standard.contains(name) && !needed { continue; }
-        code.push_str(&format!("pub mod {name} {{\n"));
-        code.push_str(&synchronous_values(source));
-        // Keep the SDK file's inner documentation at the top of the module.
-        if name == "seq" {
-            code.push_str("\nuse std::convert::TryFrom as _;\n");
-        }
-        code.push_str("\n}\n");
-    }
-    let text = libraries.standard.contains("text")
-        || libraries.standard.contains("editing")
-        || libraries.standard.contains("music");
-    let bytes = libraries.standard.contains("bytes") || libraries.standard.contains("binary");
-    if text || bytes {
-        code.push_str("use super::RvList;\n");
-    }
-    if bytes {
-        code.push_str("pub mod bytes {\n");
-        code.push_str(&bytes_module());
-        code.push_str("\n}\n");
-    }
-    if text {
-        code.push_str("pub mod text {\n");
-        code.push_str(&text_module());
-        code.push_str("\nuse std::convert::{TryFrom as _, TryInto as _};\n");
-        code.push_str("\n}\n");
-    }
-    let mut needs_math = libraries.lantern || libraries.standard.contains("math");
-    for (name, source, types) in [
-        ("editing", include_str!("../core/editing.rv"), include_str!("../stdlib/modules/editing_types.rs")),
-        ("geo", include_str!("../core/geo.rv"), include_str!("../stdlib/modules/geo_types.rs")),
-        ("graph", include_str!("../core/graph.rv"), include_str!("../stdlib/modules/graph_types.rs")),
-        ("grid", include_str!("../core/grid.rv"), include_str!("../stdlib/modules/grid_types.rs")),
-        ("binary", include_str!("../core/binary.rv"), include_str!("../stdlib/modules/binary_types.rs")),
-        ("collections", include_str!("../core/collections.rv"), include_str!("../stdlib/modules/collections_types.rs")),
-        ("history", include_str!("../core/history.rv"), include_str!("../stdlib/modules/history_types.rs")),
-        ("iter", include_str!("../core/iter.rv"), include_str!("../stdlib/modules/iter_types.rs")),
-        ("matrix", include_str!("../core/matrix.rv"), include_str!("../stdlib/modules/matrix_types.rs")),
-        ("music", include_str!("../core/music.rv"), include_str!("../stdlib/modules/music_types.rs")),
-        ("option", include_str!("../core/option.rv"), include_str!("../stdlib/modules/option_values.rs")),
-        ("pcm", include_str!("../core/pcm.rv"), include_str!("../stdlib/modules/pcm_types.rs")),
-        ("ranges", include_str!("../core/ranges.rv"), include_str!("../stdlib/modules/ranges_types.rs")),
-        ("resample", include_str!("../core/resample.rv"), include_str!("../stdlib/modules/resample_types.rs")),
-        ("result", include_str!("../core/result.rv"), include_str!("../stdlib/modules/result_values.rs")),
-        ("stats", include_str!("../core/stats.rv"), include_str!("../stdlib/modules/stats_series.rs")),
-        ("tween", include_str!("../core/tween.rv"), ""),
-    ] {
-        let needed = libraries.lantern && name == "grid"
-            || name == "matrix" && libraries.standard.contains("stats");
-        if !libraries.standard.contains(name) && !needed {
-            continue;
-        }
-        let filename = format!("core/{name}.rv");
-        let mut dependencies = Libraries { synchronous: true, host_declarations: true, ..Default::default() };
-        let mut inputs = vec![(Path::new(&filename), source)];
-        if name == "music" {
-            inputs.push((Path::new("core/notes.rv"), include_str!("../core/notes.rv")));
-        }
-        let items = compile_sources(&inputs, &mut dependencies)?;
-        needs_math |= dependencies.standard.contains("math");
-        code.push_str(&format!(
-            "pub mod {name} {{ use super::super::{{__rustv_prelude::*, rustv_modules}};\n"
-        ));
-        // Keep the inner docs of the host helpers inside their own module.
-        if matches!(name, "option" | "result" | "stats") {
-            code.push_str("mod host {\n");
-            code.push_str(&synchronous_values(types).replace("use super::super::RvList;", "use super::RvList;"));
-            code.push_str("\n}\npub use self::host::*;\n");
-            if name == "stats" {
-                code.push_str("pub type Line = rv_Line;\n");
-            }
-        } else if name == "iter" {
-            code.push_str(&synchronous_values(types));
-        } else {
-            code.push_str(types);
-        }
-        code.push_str(&items);
-        code.push_str("\n}\n");
-    }
-    if needs_math {
-        code.push_str("pub mod math {\n");
-        code.push_str(
-            &include_str!("../stdlib/modules/math.rs").replace("pub async fn ", "pub fn "),
-        );
-        code.push_str("\nuse std::convert::TryFrom as _;\n");
-        code.push_str("\n}\n");
-    }
-    if libraries.standard.contains("host") {
-        code.push_str("pub(super) use super::super::host;\n");
-    }
-    if libraries.standard.contains("engine") {
-        code.push_str("pub use super::engine;\n");
-    }
-    code.push_str("}\n");
-    if libraries.standard.contains("native") {
-        code.push_str("pub use self::rustv_modules::native;\n");
-    }
-    if libraries.lantern {
+    let mut imports = libraries.standard.clone();
+    let lantern = if libraries.lantern {
         let mut core = Libraries {
             synchronous: true,
             ..Default::default()
         };
-        let math = compile_sources(
+        let code = compile_sources(
             &[
                 (Path::new("core/lantern_math.rv"), include_str!("../core/lantern_math.rv")),
                 (Path::new("core/lantern_collision.rv"), include_str!("../core/lantern_collision.rv")),
@@ -245,6 +202,80 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
             ],
             &mut core,
         )?;
+        imports.extend(core.standard);
+        Some(code)
+    } else { None };
+    let mut embedded = compile_imports(&mut imports)?;
+    for (name, source) in [
+        ("error", include_str!("../stdlib/modules/error.rs")),
+        ("random", include_str!("../stdlib/modules/seeded.rs")),
+        ("seq", include_str!("../stdlib/modules/seq.rs")),
+    ] {
+        if !imports.contains(name) { continue; }
+        code.push_str(&format!("pub mod {name} {{\n"));
+        code.push_str(&synchronous_values(source));
+        // Keep the SDK file's inner documentation at the top of the module.
+        if name == "seq" {
+            code.push_str("\nuse std::convert::TryFrom as _;\n");
+        }
+        code.push_str("\n}\n");
+    }
+    let text = imports.contains("text");
+    let bytes = imports.contains("bytes");
+    if text || bytes {
+        code.push_str("use super::RvList;\n");
+    }
+    if bytes {
+        code.push_str("pub mod bytes {\n");
+        code.push_str(&bytes_module());
+        code.push_str("\n}\n");
+    }
+    if text {
+        code.push_str("pub mod text {\n");
+        code.push_str(&text_module());
+        code.push_str("\nuse std::convert::{TryFrom as _, TryInto as _};\n");
+        code.push_str("\n}\n");
+    }
+    for &(name, _, types) in EMBEDDED {
+        let Some(items) = embedded.remove(name) else { continue };
+        code.push_str(&format!(
+            "pub mod {name} {{ use super::super::{{__rustv_prelude::*, rustv_modules}};\n"
+        ));
+        // Keep the inner docs of the host helpers inside their own module.
+        if matches!(name, "option" | "result" | "stats") {
+            code.push_str("mod host {\n");
+            code.push_str(&synchronous_values(types).replace("use super::super::RvList;", "use super::RvList;"));
+            code.push_str("\n}\npub use self::host::*;\n");
+            if name == "stats" {
+                code.push_str("pub type Line = rv_Line;\n");
+            }
+        } else if name == "iter" {
+            code.push_str(&synchronous_values(types));
+        } else {
+            code.push_str(types);
+        }
+        code.push_str(&items);
+        code.push_str("\n}\n");
+    }
+    if imports.contains("math") {
+        code.push_str("pub mod math {\n");
+        code.push_str(
+            &include_str!("../stdlib/modules/math.rs").replace("pub async fn ", "pub fn "),
+        );
+        code.push_str("\nuse std::convert::TryFrom as _;\n");
+        code.push_str("\n}\n");
+    }
+    if libraries.standard.contains("host") {
+        code.push_str("pub(super) use super::super::host;\n");
+    }
+    if libraries.standard.contains("engine") {
+        code.push_str("pub use super::engine;\n");
+    }
+    code.push_str("}\n");
+    if libraries.standard.contains("native") {
+        code.push_str("pub use self::rustv_modules::native;\n");
+    }
+    if let Some(math) = lantern {
         code.push_str("pub mod lantern { use super::{__rustv_prelude::*, rustv_modules};\n");
         code.push_str(&math);
         code.push_str("\n}\n");

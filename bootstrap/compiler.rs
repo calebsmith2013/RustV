@@ -552,10 +552,11 @@ fn compile_file(
             "std" | "rust" | "sdk" => {
                 let module = parser.name().map_err(|e| parse_error(&parser, e))?;
                 imported = module.clone();
-                if libraries.synchronous && (kind != "std" || !matches!(module.as_str(),
-                    "binary" | "bytes" | "collections" | "editing" | "error" | "geo" | "graph" | "grid" | "history" | "iter" | "math" | "matrix" | "music" | "option" | "pcm" | "random" | "ranges" | "resample" | "result" | "seq" | "stats" | "text" | "tween")) {
-                    return Err(parse_error(&parser,
-                        "synchronous modules support use std math, use std matrix, use std stats, use std seq, use std text, use std bytes, use std binary, use std collections, use std editing, use std error, use std graph, use std grid, use std history, use std iter, use std music, use std tween, use std geo, use std pcm, use std resample, use std random, use std ranges, use std option, use std result, use lantern, use lantern engine and use host".into()));
+                if libraries.synchronous && (kind != "std" || !synchronous::supports(&module)) {
+                    return Err(parse_error(&parser, format!(
+                        "cannot embed `use {kind} {module};`\n  = synchronous modules support a subset of std, \
+                         use native, use lantern, use lantern engine and use host\n  = list imports with `rustv --modules --sync`"
+                    )));
                 }
                 if module == "lantern" && kind == "std" {
                     return Err(parse_error(&parser,
@@ -921,16 +922,9 @@ fn compile_command(
         println!("rustv {}", include_str!("../VERSION").trim());
         return Ok(());
     }
-    if args.len() == 1 && args[0] == "--modules" {
-        #[cfg(portable_sdk)]
-        return targets::installed_modules();
-        #[cfg(not(portable_sdk))]
-        {
-            for (module, _) in STANDARD_MODULES {
-                println!("{module}");
-            }
-            return Ok(());
-        }
+    #[cfg(not(target_arch = "wasm32"))]
+    if args.first().is_some_and(|arg| arg == "--modules") {
+        return launch::list_modules(&args[1..]);
     }
     if args.len() == 1 && args[0] == "--sdl" {
         let exe = driver_path()?;

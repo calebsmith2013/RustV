@@ -724,6 +724,7 @@ The tests execute only binaries matching the host triple.
 ## Module coverage
 
 Run `rustv1 --modules` to list the standard modules shared by the installed packs.
+The development compiler also [lists imports by target](cli.md#list-available-imports) with `rustv1 --modules --json`.
 These include `cli`, `csv`, `fs`, `grid`, `hash`, `math`, `music`, `seq`,
 `text`, `time` and `url`. Existing platform limits on individual operations
 still apply. Compressed JSON snapshots require the full profile.

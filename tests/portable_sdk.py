@@ -2,6 +2,7 @@
 """Exercise a prepared portable SDK. Run binaries only on a matching host."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import struct
@@ -61,7 +62,14 @@ def check_profile(driver, packs, work, env):
     graphics = {"qr", "raster", "sdl"}
     modules = set(subprocess.check_output([driver, "--modules"], cwd=work, env=env,
                                           text=True, timeout=30).splitlines())
-    assert {"json", "math", "fs", "text"} <= modules
+    assert {"binary", "json", "math", "fs", "text"} <= modules
+    profiles = json.loads(subprocess.check_output([driver, "--modules", "--json"], cwd=work, env=env,
+                                                  text=True, timeout=30))
+    assert profiles["native"] == sorted(modules)
+    for mode, key in (("--sync", "synchronous"), ("--web", "compiledWeb")):
+        actual = subprocess.check_output([driver, "--modules", mode], cwd=work, env=env, text=True, timeout=30)
+        assert actual.splitlines() == profiles[key] and "binary" in profiles[key], (mode, actual)
+    assert "sdl" in profiles["compiledWeb"] and "sdl" not in profiles["synchronous"]
     headless = []
     for pack in packs:
         lines = (pack / "sdk.version").read_text(encoding="utf-8").splitlines()

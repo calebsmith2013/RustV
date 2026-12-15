@@ -24,7 +24,7 @@ This page describes 0.0.6-dev on the main branch. The released 0.0.4 SDK has a s
 
 ## Find a library
 
-Run `rustv --modules` for the standard module names in your compiler. The [built-in functions](api/core.md), [Lantern](api/lantern.md), [precompiled SDK packages](toolchain.md#precompiled-sdk-packages) such as [SQLite](sqlite.md) and [Cargo imports](toolchain.md#importing-a-cargo-dependency) are separate. Check each guide for target requirements.
+Run `rustv --modules` for your native SDK. Compare [target support](cli.md#list-available-imports) with `rustv --modules --json`. The [built-in functions](api/core.md), [Lantern](api/lantern.md), [precompiled SDK packages](toolchain.md#precompiled-sdk-packages) such as [SQLite](sqlite.md) and [Cargo imports](toolchain.md#importing-a-cargo-dependency) are separate. Check each guide for target requirements.
 
 | Task | Standard modules |
 | --- | --- |

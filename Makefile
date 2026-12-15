@@ -618,6 +618,7 @@ check-standard: compiler build/rustv0 build/rustv2
 		build/test-gzip; \
 	done
 	python3 tests/sdk_cli.py
+	python3 tests/module_targets.py
 	python3 tests/checksums.py
 	python3 tests/http_server.py
 	python3 tests/http_client.py

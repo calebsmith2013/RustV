@@ -27,7 +27,7 @@ pub(super) fn help() {
     println!("{}", super::rust_host::USAGE);
     println!("{}", programs::USAGE);
     println!("{}", target_export::USAGE);
-    println!("Use --out-dir with multiple targets. Run rustv1 --modules to list standard modules.");
+    println!("Use --out-dir with multiple targets. List standard modules with rustv1 --modules [--sync | --web | --json].");
     if headless().unwrap_or(false) {
         println!("Headless SDK. Run rustv1 doctor to check installed target packs.");
     } else {
@@ -53,14 +53,14 @@ pub(super) fn headless() -> Result<bool> {
     Ok(installed && installed_packs(kit, &[])?.iter().any(|pack| pack.headless))
 }
 
-pub(super) fn installed_modules() -> Result<()> {
+pub(super) fn installed_modules() -> Result<Vec<&'static str>> {
     let headless = headless()?;
-    for (module, _) in super::STANDARD_MODULES {
-        if supports(module) && !(headless && GRAPHICS.contains(module)) {
-            println!("{module}");
-        }
-    }
-    Ok(())
+    Ok(super::STANDARD_MODULES
+        .iter()
+        .filter_map(|&(name, _)| {
+            (supports(name) && !(headless && GRAPHICS.contains(&name))).then_some(name)
+        })
+        .collect())
 }
 
 /// An embedded backend is relative to the native driver. Packs can live

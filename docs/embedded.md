@@ -398,6 +398,8 @@ works in a [portable Rust host](toolchain.md) with `--rust-host`.
 
 ## Scope
 
+Run `rustv --modules --sync` to list the standard modules accepted by `emit-sync`. A generated module includes the dependencies of those imports automatically. For example, `use std stats;` brings in matrix operations and the sequence functions that they use. Your own source still needs an import to call another module directly.
+
 Synchronous code supports value operations, records, enums, lists, sets, maps, sorting, `print` and `stderr`. Calls return directly. A host can pass data into a callback and handle I/O after it returns.
 
 | Task | Available imports |

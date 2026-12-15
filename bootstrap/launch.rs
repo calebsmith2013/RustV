@@ -17,6 +17,50 @@ pub(super) const FLIGHT_TEST: &[u8] = include_bytes!("starter_tests/flight_test.
 
 const USAGE: &str = "usage: rustv1 new --lantern [--template NAME] [--with-demo] [--with-tests] DIRECTORY | new --lantern --list [--json] | run [-O] SOURCE... [-- ARG...] | preview [-O] [--frame N] SOURCE... -o IMAGE.png [-- ARG...]";
 
+// A native list describes the installed SDK. The other lists describe
+// source imports accepted by the emitters, even before installing a target.
+pub(super) fn list_modules(options: &[OsString]) -> Result<()> {
+    use super::{json::quote, synchronous, web, STANDARD_MODULES};
+    use std::io::Write;
+
+    #[cfg(portable_sdk)]
+    use super::targets::installed_modules;
+    #[cfg(not(portable_sdk))]
+    fn installed_modules() -> Result<Vec<&'static str>> {
+        Ok(STANDARD_MODULES.iter().map(|&(name, _)| name).collect())
+    }
+
+    let embedded = || {
+        STANDARD_MODULES
+            .iter()
+            .filter_map(|&(name, _)| synchronous::supports(name).then_some(name))
+            .collect::<Vec<_>>()
+    };
+    let array = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| quote(name))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let output = match options {
+        [] => installed_modules()?.join("\n"),
+        [flag] if flag == "--sync" => embedded().join("\n"),
+        [flag] if flag == "--web" => web::MODULES.join("\n"),
+        [flag] if flag == "--json" => format!(
+            "{{\"native\":[{}],\"synchronous\":[{}],\"compiledWeb\":[{}]}}",
+            array(&installed_modules()?),
+            array(&embedded()),
+            array(web::MODULES)
+        ),
+        _ => return Err("usage: rustv --modules [--sync | --web | --json]".into()),
+    };
+    match writeln!(std::io::stdout().lock(), "{output}") {
+        Err(e) if e.kind() != ErrorKind::BrokenPipe => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(not(portable_sdk))]
 pub(super) fn help() {
     println!(
@@ -63,7 +107,8 @@ Port a Cargo project (local Rust toolchain)
   rustv1 project build|check|test|run DIRECTORY [-- CARGO_ARGS...]
 
 Inspect the SDK
-  rustv1 --version | --modules | --lantern | --sdl",
+  rustv1 --modules [--sync | --web | --json]
+  rustv1 --version | --lantern | --sdl",
         include_str!("../VERSION").trim()
     );
 }

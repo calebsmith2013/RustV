@@ -4,6 +4,8 @@
 
 ### Added
 
+- [`rustv --modules`](docs/cli.md#list-available-imports) lists synchronous imports with `--sync`, compiled WebAssembly imports with `--web` and all three target lists with `--json`. Unsupported embedded imports now name the failing module and point to the list.
+
 - [Numeric generic bounds](docs/language.md#generic-constraints) let one function work with integer masks and ranges (`T: integer`), negation (`T: signed`) or decimal precision (`T: float`). These names are now reserved for built-in bounds. Rename any user trait that used one of them.
 
 - [`std binary`](docs/api/binary.md) reads and writes fixed-width integers in either byte order, unsigned LEB128, signed ZigZag integers and length-prefixed records. Bounded sections share the original buffer. Decode errors identify the failing byte offset.
@@ -61,6 +63,8 @@
 - RustV checks [generic bounds](docs/language.md#generic-constraints) on inferred and explicit arguments before calling Rust. Errors point to calls, constructors and enum variants, including through aliases and across local modules.
 
 ### Changed
+
+- Embedded RustV modules now pick up dependencies directly from their source imports. A shared dependency is emitted once, regardless of import order.
 
 - The compiler avoids temporary lists for expressions with a single operator and for simple pairs inside longer expressions. The three stages check precedence and grouping against 1,694 integer and boolean expressions.
 
