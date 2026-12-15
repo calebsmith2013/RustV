@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std task;
+use std seq;
 
 struct File(text name, int size);
 
@@ -105,7 +106,16 @@ fn maps() -> result<unit> {
     ok(())
 }
 
+fn second(int n) -> result<int> {
+    if n == 1 { return err("again"); }
+    ok(n)
+}
+
 fn attempts() -> result<unit> {
+    let stored: fn(int) -> result<int> = second;
+    if task.retry(2, 0, 0, second)? != 2 || task.retry(2, 0, 0, stored)? != 2 {
+        return err("retry a function value");
+    }
     let mut seen = list<int>();
     let value = task.retry(4, 0, 1, |n| -> result<int> {
         push(seen, n);
@@ -129,11 +139,52 @@ fn attempts() -> result<unit> {
     ok(())
 }
 
+fn named_job(int x) -> result<int> {
+    let scaled = seq.map([2, 4], |n| n * x);
+    let mut count = 0;
+    let v = task.retry(2, 0, 1, |attempt| -> result<int> {
+        count += 1;
+        if attempt == 1 { return err("retry"); }
+        ok(scaled[1])
+    })?;
+    ok(v + count)
+}
+
+fn nested() -> result<unit> {
+    let group: task.Group<result<int>> = task.group();
+    task.submit(group, 2, named_job);
+    if task.try_gather(group)? != [10] { return err("named job"); }
+    let suffix = "!";
+    task.submit(group, "fox", |name| -> result<int> {
+        let stamped = seq.map(["a", "b"], |prefix| f"{prefix}{name}{suffix}");
+        let order = sorted_with([1,0], |a,b| stamped[a] < stamped[b]);
+        if order != [0,1] { return err("job comparator"); }
+        let first = task.timeout(4, 2000, |n| f"{name}{n}");
+        if first != some("fox4") || stamped != ["afox!", "bfox!"] || name != "fox" {
+            return err("nested snapshots");
+        }
+        let mut log = list<int>();
+        let token = task.cancellation();
+        let response = task.retry_until(token, 4, 0, 2, |i| -> result<int> {
+            push(log, i);
+            if i == 1 { return err("transient"); }
+            task.cancel(token);
+            sleep(10000);
+            ok(i)
+        })?;
+        if response != none() || log != [1, 2] { return err("cancelled callback lost writes"); }
+        ok(list_len(log))
+    });
+    if task.try_gather(group)? != [2] || suffix != "!" { return err("inline job"); }
+    ok(())
+}
+
 fn main() -> result<unit> {
     tokens()?;
     groups()?;
     maps()?;
     attempts()?;
+    nested()?;
     print("tasks");
     ok(())
 }

@@ -33,6 +33,7 @@
 
 ### Fixed
 
+- A submitted task can use a captured comparator, sequence callback or retry operation. Cancelling a retry preserves changes already made to local variables.
 - Cancelling a function now cancels unfinished `spawn` children, including during the implicit join. An ordinary early return still waits for them.
 
 - A stored function can call its own enclosing function or method, including through a function reference. Closures after an early-return `if` and different closures returned along separate paths keep the declared function type.

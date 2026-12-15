@@ -8,10 +8,7 @@ use std::{fs, path::Path, process::Command};
 // and calls use the normal parser, which emits direct calls in this mode.
 fn support() -> String {
     let sort = include_str!("sorting.rs")
-        .replace(", F: Future<Output = K>", "")
-        .replace(", F: Future<Output = bool>", "")
-        .replace("Fn(T) -> F", "Fn(T) -> K")
-        .replace("Fn(T, T) -> F", "Fn(T, T) -> bool")
+        .replace("impl AsyncFn(", "impl Fn(")
         .replace(".await", "");
     [
         "use std::sync::Arc;\n",

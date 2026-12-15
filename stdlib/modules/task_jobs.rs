@@ -171,7 +171,7 @@ where
 pub async fn rv_timeout<T, U>(
     value: T,
     milliseconds: u64,
-    function: impl AsyncFn(T) -> U,
+    function: impl AsyncFnOnce(T) -> U,
 ) -> Option<U> {
     tokio::time::timeout(Duration::from_millis(milliseconds), function(value))
         .await
@@ -181,7 +181,7 @@ pub async fn rv_timeout<T, U>(
 pub async fn rv_run_until<T, U>(
     value: T,
     token: Cancellation,
-    function: impl AsyncFn(T) -> U,
+    function: impl AsyncFnOnce(T) -> U,
 ) -> Option<U> {
     tokio::select! {
         biased;
@@ -190,30 +190,73 @@ pub async fn rv_run_until<T, U>(
     }
 }
 
+// Keep a concrete closure in the same future as its caller. Routing a
+// lending AsyncFnMut through another generic async function can prevent
+// the backend from proving that a submitted job is Send. The normal API
+// and inline calls share this loop and evaluate every input just once.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __rustv_attempts {
+    ($attempts:expr, $delay:expr, $maximum:expr, $callback:expr) => {{
+        let attempts: u64 = $attempts;
+        let first: u64 = $delay;
+        let cap: u64 = $maximum;
+        #[allow(unused_mut)]
+        let mut callback = $callback;
+        async move {
+            if attempts == 0 {
+                return Err(String::from("retry needs a positive attempt count"));
+            }
+            let mut delay = first.min(cap);
+            for attempt in 1..=attempts {
+                let outcome: Result<_, String> = callback(attempt).await;
+                match outcome {
+                    Err(_) if attempt < attempts => {
+                        $crate::task::backoff(delay).await;
+                        delay = delay.saturating_mul(2).min(cap);
+                    }
+                    result => return result,
+                }
+            }
+            unreachable!()
+        }
+    }};
+    ($token:expr, $attempts:expr, $delay:expr, $max:expr, $callback:expr) => {
+        $crate::task::cancellable(
+            $token,
+            $crate::__rustv_attempts!($attempts, $delay, $max, $callback),
+        )
+    };
+}
+
+#[doc(hidden)]
+pub async fn backoff(delay: u64) {
+    if delay == 0 {
+        tokio::task::yield_now().await;
+    } else {
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+    }
+}
+
+#[doc(hidden)]
+pub async fn cancellable<T>(
+    token: Cancellation,
+    job: impl Future<Output = Result<T, String>>,
+) -> Result<Option<T>, String> {
+    tokio::select! {
+        biased;
+        _ = token.wait() => Ok(None),
+        outcome = job => outcome.map(Some),
+    }
+}
+
 pub async fn rv_retry<T>(
     attempts: u64,
     delay_ms: u64,
     maximum_ms: u64,
-    mut function: impl AsyncFnMut(u64) -> Result<T, String>,
+    function: impl AsyncFnMut(u64) -> Result<T, String>,
 ) -> Result<T, String> {
-    if attempts == 0 {
-        return Err("retry needs a positive attempt count".into());
-    }
-    let mut delay = delay_ms.min(maximum_ms);
-    for attempt in 1..=attempts {
-        match function(attempt).await {
-            Err(_) if attempt < attempts => {
-                if delay == 0 {
-                    tokio::task::yield_now().await;
-                } else {
-                    tokio::time::sleep(Duration::from_millis(delay)).await;
-                }
-                delay = delay.saturating_mul(2).min(maximum_ms);
-            }
-            outcome => return outcome,
-        }
-    }
-    unreachable!()
+    __rustv_attempts!(attempts, delay_ms, maximum_ms, function).await
 }
 
 pub async fn rv_retry_until<T>(
@@ -223,9 +266,5 @@ pub async fn rv_retry_until<T>(
     maximum_ms: u64,
     function: impl AsyncFnMut(u64) -> Result<T, String>,
 ) -> Result<Option<T>, String> {
-    tokio::select! {
-        biased;
-        _ = token.wait() => Ok(None),
-        outcome = rv_retry(attempts, delay_ms, maximum_ms, function) => outcome.map(Some),
-    }
+    __rustv_attempts!(token, attempts, delay_ms, maximum_ms, function).await
 }

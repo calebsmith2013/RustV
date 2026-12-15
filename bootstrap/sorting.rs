@@ -16,9 +16,9 @@ pub async fn rv_list_is_sorted<T: Ord>(values: RvList<T>) -> bool {
     values.0.is_sorted()
 }
 
-pub async fn rv_sort_keys<T: Clone, K: Ord, F: Future<Output = K>>(
+pub async fn rv_sort_keys<T: Clone, K: Ord>(
     list: RvList<T>,
-    key: impl Fn(T) -> F,
+    key: impl AsyncFn(T) -> K,
 ) -> RvList<T> {
     let mut keyed = Vec::with_capacity(list.0.len());
     for item in list.elements() {
@@ -29,9 +29,9 @@ pub async fn rv_sort_keys<T: Clone, K: Ord, F: Future<Output = K>>(
     RvList::new(keyed.into_iter().map(|(_, v)| v).collect())
 }
 
-pub async fn rv_sort_keys_limit<T: Clone, K: Ord, F: Future<Output = K>>(
+pub async fn rv_sort_keys_limit<T: Clone, K: Ord>(
     list: RvList<T>,
-    key: impl Fn(T) -> F,
+    key: impl AsyncFn(T) -> K,
     limit: u64,
 ) -> RvList<T> {
     let limit = usize::try_from(limit).unwrap_or(usize::MAX);
@@ -61,9 +61,9 @@ pub async fn rv_sort_keys_limit<T: Clone, K: Ord, F: Future<Output = K>>(
 /// Stable bottom-up merge sort. Evaluate the RustV callback in order, without
 /// blocking the executor or requiring a nested runtime. Reorder only indices
 /// until the last pass so large items stay in the source list.
-pub async fn rv_sort_with<T: Clone, F: Future<Output = bool>>(
+pub async fn rv_sort_with<T: Clone>(
     values: RvList<T>,
-    before: impl Fn(T, T) -> F,
+    before: impl AsyncFn(T, T) -> bool,
 ) -> RvList<T> {
     let n = values.len();
     if n < 2 {

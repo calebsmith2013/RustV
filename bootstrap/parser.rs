@@ -1173,8 +1173,19 @@ impl Parser {
             }
             return Ok(self.owned_function(&params, &body, result.as_deref(), &captures));
         }
-        let prefix = if self.synchronous { "" } else { "async " };
         let annotation = result.map_or_else(String::new, |ty| format!(" -> {ty}"));
+        if !self.synchronous && !writable {
+            // A nested async closure that borrows its environment can make
+            // an otherwise valid job fail the Send check. Give read-only
+            // captures a snapshot once per callback, outside the inner loop.
+            // Forwarded callback parameters still borrow the original caller.
+            if let Ok(captures) = self.snapshot(scope, body_start) {
+                if !captures.is_empty() {
+                    return Ok(format!("{{ {captures}async move |{}|{annotation} {body} }}", params.join(",")));
+                }
+            }
+        }
+        let prefix = if self.synchronous { "" } else { "async " };
         Ok(format!("{prefix}|{}|{annotation} {body}", params.join(",")))
     }
 
@@ -1616,6 +1627,14 @@ impl Parser {
             }
         }
         let args = args.join(",");
+        // A mutable retry callback may borrow locals across suspension.
+        // Expand its loop alongside the concrete callback in the caller.
+        if types.is_empty() && matches!(target.as_str(),
+            "rustv_modules::task::rv_retry" | "rustv_modules::task::rv_retry_until")
+        {
+            let retry = format!("Box::pin(rustv_modules::__rustv_attempts!({args})).await");
+            return Ok(named_arguments::with_setup(setup, retry));
+        }
         // Inspect fields directly. Cloning a record's text or collection to
         // test its discriminant would make polling a large result expensive.
         let inspect = match target.as_str() {
