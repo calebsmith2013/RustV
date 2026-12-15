@@ -1027,7 +1027,7 @@ impl Parser {
             target.push_str(&suffix);
             path.push_str(&suffix);
             if self.at("(") {
-                return Ok(self.call_arguments(&target, scope, self.words.pos - 1)?.render(&path));
+                return Ok(self.call_arguments(&target, scope, self.words.pos - 1, &[])?.render(&path));
             }
             if !self.at(":") {
                 self.declarations.value(pos, &target, Fields::Unit, false);
@@ -1061,7 +1061,7 @@ impl Parser {
     }
 
     fn call(&mut self, target: &str, scope: &Scope) -> Result<String> {
-        Ok(self.call_arguments(target, scope, self.words.pos - 1)?.render(target))
+        Ok(self.call_arguments(target, scope, self.words.pos - 1, &[])?.render(target))
     }
 
     // Each slot specifies whether the callee may advance captured state.
@@ -1194,7 +1194,7 @@ impl Parser {
         Ok(format!("{prefix}|{}|{annotation} {body}", params.join(",")))
     }
 
-    fn call_arguments(&mut self, target: &str, scope: &Scope, first: usize) -> Result<Arguments> {
+    fn call_arguments(&mut self, target: &str, scope: &Scope, first: usize, types: &[super::inference::Id]) -> Result<Arguments> {
         let pos = self.words.pos - 1;
         let game = matches!(target, "lantern::rv_run" | "lantern::rv_sketch");
         self.game_loop |= game;
@@ -1239,7 +1239,7 @@ impl Parser {
         self.expect("(")?;
         let mut args = Vec::new();
         let mut order = Order::default();
-        let signature = self.declarations.typing.interface(target, Some(pos));
+        let signature = self.declarations.typing.instantiate(target, Some(pos), types);
         while !self.at(")") {
             let position = order.parameter(self, target, args.len())?;
             let declared = self.declarations.callback_slot(target, position);
@@ -1510,6 +1510,18 @@ impl Parser {
         Ok(types)
     }
 
+    // Keep source types alongside their lowered spelling. The signature
+    // ranges skip commas inside tuples, nested generics and callbacks.
+    fn instantiation(&mut self) -> Result<(Vec<String>, Vec<super::inference::Id>)> {
+        let open = self.words.pos - 1;
+        let types = self.call_types()?;
+        let slots = super::signatures::parameters(&self.words.all, open, self.words.pos - 1)
+            .into_iter()
+            .map(|arg| self.declarations.typing.annotation(&self.words.all[arg.start..arg.end]))
+            .collect();
+        Ok((types, slots))
+    }
+
     // Keep the declaration key independent of the rendered path. Callback
     // slots, record fields and arity checks still use the unadorned name.
     fn explicit_call(&mut self, token: String, scope: &Scope) -> Result<String> {
@@ -1517,7 +1529,7 @@ impl Parser {
         let target = self.qualified(token)?;
         self.path_separator()?;
         self.expect("<")?;
-        let mut types = self.call_types()?;
+        let (mut types, mut slots) = self.instantiation()?;
         let n = types.len();
         match target.as_str() {
             "rv_some" | "rv_none" | "rv_ok" | "rv_err" => {
@@ -1528,16 +1540,26 @@ impl Parser {
                 }
                 if !option {
                     if n > 2 { return Err(format!("{name} expects 1 or 2 type arguments, got {n}")); }
-                    if n == 1 { types.push("String".into()); }
+                    if n == 1 {
+                        types.push("String".into());
+                        slots.push(self.declarations.typing.graph.atom("text"));
+                    }
                 }
                 self.expect("(")?;
                 let path = types.join(",");
+                let expected = slots.get(usize::from(name == "err")).copied().unwrap_or_default();
+                let kind = if option { "option" } else { "result" };
+                let output = self.declarations.typing.graph.term(kind, slots);
                 if name == "none" {
                     self.expect(")")?;
+                    self.declarations.typing.graph.remember(pos, self.words.pos, output);
                     return Ok(format!("Option::<{path}>::None"));
                 }
+                let start = self.words.pos;
                 let value = self.expression(scope, 0)?;
+                self.expect_expression(scope, start, expected);
                 self.end_arguments()?;
+                self.declarations.typing.graph.remember(pos, self.words.pos, output);
                 return Ok(match name {
                     "some" => format!("Option::<{path}>::Some({value})"),
                     "ok" => format!("Result::<{path}>::Ok({value})"),
@@ -1576,7 +1598,7 @@ impl Parser {
             return self.construct_named_type(target, scope, &suffix);
         }
         if !self.at("(") { return Err("expected a call or constructor after type arguments".into()); }
-        self.resolved_call(pos, target, &suffix, scope, false)
+        self.resolved_call(pos, target, &suffix, &slots, scope, false)
     }
 
     fn named_call(&mut self, token: String, scope: &Scope, loop_source: bool) -> Result<String> {
@@ -1602,15 +1624,15 @@ impl Parser {
         }
         let pos = self.words.pos - 1;
         let target = self.qualified(token)?;
-        self.resolved_call(pos, target, "", scope, loop_source)
+        self.resolved_call(pos, target, "", &[], scope, loop_source)
     }
 
-    fn resolved_call(&mut self, pos: usize, target: String, types: &str, scope: &Scope, loop_source: bool) -> Result<String> {
+    fn resolved_call(&mut self, pos: usize, target: String, types: &str, slots: &[super::inference::Id], scope: &Scope, loop_source: bool) -> Result<String> {
         if let Some(kind) = target.strip_prefix("rustv_modules::native::rv_table_") {
             return self.native_table(kind);
         }
         let start = self.words.pos + 1;
-        let Arguments { setup, values: args, omitted } = self.call_arguments(&target, scope, pos)?;
+        let Arguments { setup, values: args, omitted } = self.call_arguments(&target, scope, pos, slots)?;
         // A record can share a helper's name. Its constructor must take
         // precedence for a variable or field just as it does for a literal.
         if let Some(fields) = self.declarations.constructor_fields(&target) {

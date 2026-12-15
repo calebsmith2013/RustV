@@ -113,15 +113,16 @@ impl Parser {
             }
             Err(message) => return Err(message),
         };
-        let types = if self.at(":") {
+        let (types, slots) = if self.at(":") {
             self.path_separator()?;
             self.expect("<")?;
-            format!("::<{}>", self.call_types()?.join(","))
+            let (types, slots) = self.instantiation()?;
+            (format!("::<{}>", types.join(",")), slots)
         } else {
-            String::new()
+            (String::new(), Vec::new())
         };
         if scope.stored_body { self.deferred_calls.insert(target.clone()); }
-        let Arguments { setup, values, omitted } = self.call_arguments(&target, scope, first)?;
+        let Arguments { setup, values, omitted } = self.call_arguments(&target, scope, first, &slots)?;
         let expected = self.declarations.parameter_names(&target).unwrap().len();
         if values.len() != expected {
             return Err(format!("method {name} expects {}, got {}",

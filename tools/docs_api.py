@@ -128,11 +128,18 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
+def rustv_headers(code):
+    """Return public declarations and their type parameters in source order."""
+    for match in re.finditer(r"^(fn|(?:(?:copy|eq) )?struct) (\w+)(?:<([^>]+)>)?\(", code, re.MULTILINE):
+        params = [arg.partition(":")[0].strip() for arg in split_args(match[3] or "")]
+        yield match, params
+
+
 def rustv_exports(source):
     # Match balanced callback parentheses before looking for the return type.
     # A positional record also contributes a callable constructor.
     code = source.read_text()
-    for match in re.finditer(r"^(fn|(?:(?:copy|eq) )?struct) (\w+)(?:<([^>]+)>)?\(", code, re.MULTILINE):
+    for match, params in rustv_headers(code):
         end = code.index("{" if match[1] == "fn" else ";", match.end())
         args, result = arguments_after(code[match.end() - 1:end])
         names, types = [], []
@@ -142,8 +149,7 @@ def rustv_exports(source):
             types.append(typ.removeprefix("mut "))
         if match[1] != "fn":
             result = match[2]
-            if match[3]:
-                params = [arg.partition(":")[0].strip() for arg in split_args(match[3])]
+            if params:
                 result += "<" + ", ".join(params) + ">"
         yield match[2], names, types, result
 

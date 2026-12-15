@@ -34,8 +34,11 @@ fn catalog() -> &'static [Signature] {
 
 fn parse(types: &str) -> Header {
     // The public catalog uses single capital letters for generic slots.
-    // Qualified record names, callbacks and native types remain opaque.
-    let mut variables = Vec::new();
+    // A source parameter list takes precedence over the order of use.
+    let (mut variables, types) = match types.strip_prefix('<').and_then(|s| s.split_once(">\t")) {
+        Some((names, rest)) => (names.split(',').collect::<Vec<_>>(), rest),
+        None => (Vec::new(), types),
+    };
     for word in types.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
         if word.len() == 1 && word.as_bytes()[0].is_ascii_uppercase() && !variables.contains(&word)
         {
@@ -43,9 +46,6 @@ fn parse(types: &str) -> Header {
         }
     }
     let mut fields = types.split('\t').map(|field| {
-        if field == "json.Value" {
-            return Shape::Scalar("json.Value");
-        }
         let Ok(tokens) = super::super::lex(field, &mut Vec::new()) else {
             return Shape::Opaque;
         };

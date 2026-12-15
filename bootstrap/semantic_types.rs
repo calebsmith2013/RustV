@@ -43,6 +43,17 @@ impl Shape {
         if let Some(index) = names.iter().position(|&n| n == name) {
             return Some(Self::Parameter(index));
         }
+        let name = if words.get(*pos).is_some_and(|w| w == ".") {
+            let member = words.get(*pos + 1)?;
+            *pos += 2;
+            match (name, member.as_str()) {
+                ("json", "Value") => return Some(Self::Scalar("json.Value")),
+                ("iter", "Iter") => "iter.Iter",
+                _ => return Some(Self::Opaque),
+            }
+        } else {
+            name
+        };
         const SCALARS: &[&str] = &[
             "int", "i64", "f32", "f64", "bool", "unit", "text", "bytes", "path",
         ];
@@ -58,6 +69,7 @@ impl Shape {
             *pos += 1;
             (
                 match name {
+                    "iter.Iter" => "iter.Iter",
                     "list" => "list",
                     "set" => "set",
                     "map" => "map",
@@ -97,7 +109,7 @@ impl Shape {
             Self::Inferred => graph.fresh(),
             Self::Parameter(n) => parameters.get(*n).copied().unwrap_or(UNKNOWN),
             Self::Scalar(name) => graph.atom(name),
-            Self::Record(name) => graph.term(name, vec![]),
+            Self::Record(name) => graph.term(name, parameters.to_vec()),
             Self::Composite(name, fields) => {
                 let parts = fields
                     .iter()
@@ -193,11 +205,14 @@ impl Types {
     }
 
     pub fn record(&mut self, item: &[String], fields: &[String], definition: (usize, usize)) {
-        if item.get(2).is_none_or(|word| word != "(") {
+        let Some(open) = item.iter().position(|word| word == "(" || word == "{") else {
+            return;
+        };
+        if open < 2 || item[open] != "(" {
             return;
         }
         let name = &item[1];
-        self.declare(&format!("rv_{name}"), item, 2, false, definition);
+        self.declare(&format!("rv_{name}"), item, open, false, definition);
         self.records.insert(name.clone(), fields.to_vec());
     }
 
@@ -205,7 +220,7 @@ impl Types {
         let Some(short) = field.strip_prefix("p_") else {
             return self.graph.tuple_field(pos, id, field);
         };
-        let Some(name) = self.graph.name(id) else {
+        let Some((name, parameters)) = self.graph.parts(id) else {
             return UNKNOWN;
         };
         let Some(labels) = self.records.get(name) else {
@@ -224,7 +239,8 @@ impl Types {
         else {
             return UNKNOWN;
         };
-        shape.instance(&mut self.graph, &[])
+        let parameters = parameters.to_vec();
+        shape.instance(&mut self.graph, &parameters)
     }
 
     // Function types, including aliases, are opaque to the structural
@@ -240,18 +256,15 @@ impl Types {
     }
 
     pub fn interface(&mut self, target: &str, site: Option<usize>) -> Interface {
-        let call = site.is_some();
-        let Some(header) =
-            self.functions.get(target).or_else(
-                || {
-                    if call {
-                        standard::header(target)
-                    } else {
-                        None
-                    }
-                },
-            )
-        else {
+        self.instantiate(target, site, &[])
+    }
+
+    pub fn instantiate(&mut self, target: &str, site: Option<usize>, slots: &[Id]) -> Interface {
+        let header = self
+            .functions
+            .get(target)
+            .or_else(|| site.and_then(|_| standard::header(target)));
+        let Some(header) = header else {
             if let Some(pos) = site {
                 if let Some(message) = standard::misspelling(target) {
                     self.graph.note(pos, "E0425", message);
@@ -261,9 +274,15 @@ impl Types {
         };
         // A generic body must be valid for every T. Only a call introduces
         // fresh variables. Never bind a declaration to its first use.
-        let variables = if call {
+        let variables = if site.is_some() {
             (0..header.variables)
-                .map(|_| self.graph.fresh())
+                .map(|i| {
+                    slots
+                        .get(i)
+                        .copied()
+                        .filter(|id| *id != UNKNOWN)
+                        .unwrap_or_else(|| self.graph.fresh())
+                })
                 .collect::<Vec<_>>()
         } else {
             vec![]

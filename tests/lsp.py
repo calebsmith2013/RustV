@@ -560,17 +560,23 @@ fn main() {
         sample = """use std json as data;
 use std math as numbers;
 struct Label(text title);
-fn main() {
+fn main() -> result<unit> {
     let label = Label("📦");
     let message: int = label.title;
     let plan: bool = data.decode("[]");
     print("🌿"); let value = numbers.pow(3.0, true);
     let title = data.text(false);
+    let payload = data.decode::<list<int>>("[]")?;
+    let first: bool = payload[0];
+    let failed = err::<int, bool>("reason");
+    ok(())
 }"""
         edit(38, sample)
         errors = diagnostics(38)
-        assert len(errors) == 4, errors
-        for fragment, message in [("label.title", "expected `int`, found `text`"),
+        assert len(errors) == 6, errors
+        for fragment, message in [('"reason"', "expected `bool`, found `text`"),
+                                  ("payload[0]", "expected `bool`, found `int`"),
+                                  ("label.title", "expected `int`, found `text`"),
                                   ("data.decode", "expected `bool`, found `result<_>`"),
                                   ("true", "expected `f32`, found `bool`"),
                                   ("false", "expected `json.Value`, found `bool`")]:

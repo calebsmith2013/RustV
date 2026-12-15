@@ -699,6 +699,11 @@ These forms work with user declarations across local modules, including
 generic record and enum constructors. Keep the usual `list<T>()`, `set<T>()`
 and `map<K, V>()` spelling for empty collections.
 
+RustV checks explicit arguments at the call site. For example,
+`Boxed::<text>(42)` points to `42` because the constructor needs `text`.
+The checker carries that type into field reads and also checks explicit
+method arguments and the error type in `err::<int, bool>(false)`.
+
 ### Partial type inference
 
 Use `_` where surrounding code determines a type. Each occurrence creates

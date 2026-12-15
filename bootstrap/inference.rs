@@ -221,11 +221,12 @@ impl Graph {
         self.term("?", vec![])
     }
 
-    pub fn name(&self, id: Id) -> Option<&str> {
+    pub fn parts(&self, id: Id) -> Option<(&str, &[Id])> {
         if id == UNKNOWN {
             return None;
         }
-        Some(self.terms[id as usize].name.as_str())
+        let term = &self.terms[id as usize];
+        Some((&term.name, &term.args))
     }
 
     pub fn note(&mut self, pos: usize, code: &'static str, message: String) {

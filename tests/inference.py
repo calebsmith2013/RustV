@@ -139,6 +139,42 @@ fn main() {}
         ("numbers.pow(3.0", "int", "f32"), ("false);", "list<_>", "bool"),
         ("[7]", "text", "int"),
     ])
+    check(work, """use std iter as it;
+struct Wrap<T>(T item);
+impl<T> Wrap<T> {
+    fn choose<A>(self, A value) -> A { value }
+}
+fn head<T>(list<T> values) -> T { values[0] }
+fn pair<A,B>(A left, B right) -> (A,B) { (left, right) }
+fn main() {
+    let v = Wrap::<text>(23);
+    let wrong: int = v.item;
+    let invalid = v.choose::<int>(true);
+    let z: bool = pair::<(int, text), _>((99, "ok"), 0).0.1;
+    let x = head::<int>(["blue"]);
+    let mut more = list<_>();
+    push(more, head::<int>([2]));
+    push(more, "more");
+    let bad: option<int> = none::<text>();
+    let a = err::<int>(11);
+    let b: result<bool> = ok::<text>(false);
+    let start = it.from_list::<int>(["one"]);
+    let end: list<int> = it.collect(it.empty::<bool>());
+    let fold: result<text, text> = it.try_fold::<text, int, bool>(
+        it.empty::<int>(), 63, |s, n| ok(s));
+    let arg = some::<int>("missing");
+    let flag = err::<int, bool>("no");
+    if false { let n = head::<bool>([56]); }
+}
+""", [
+        ("23)", "text", "int"), ("v.item", "int", "text"), ("true);", "int", "bool"),
+        ("pair::<", "bool", "text"), ('["blue"]', "int", "text"),
+        ('"more"', "int", "text"), ("none::<", "int", "text"), ("11);", "text", "int"),
+        ("ok::<", "bool", "text"), ("false);", "text", "bool"),
+        ('["one"]', "int", "text"), ("it.collect", "int", "bool"),
+        ("it.try_fold", "text", "bool"), ("63,", "text", "int"),
+        ('"missing"', "int", "text"), ('"no"', "bool", "text"), ("[56]", "bool", "int"),
+    ])
     records = check(work, '''struct Label(text name, int count);
 fn mistakes() {
     let mut label = Label("a", false);
