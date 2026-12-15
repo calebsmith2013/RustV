@@ -254,6 +254,8 @@ The Rust seed emits the scanner, record-layout parser and renderer, binary-expre
 
 The [declaration index](../compiler/symbols.rv) locates functions, records, enums and type aliases across source files. It skips function bodies and tracks braces in parameter defaults. The [signature parser](../compiler/types.rv) discovers callback arguments across source files before reading bodies. It records the type and position of each parameter and checks the return type. A partial signature keeps the name positions so an earlier duplicate wins over a later syntax error.
 
+The [format parser](../compiler/formats.rv) validates signs, base prefixes, widths, precision and numeric styles inside interpolated strings. It bounds the parsed numbers while reading the digits, even if a literal contains thousands of zeros.
+
 The [constraint checker](../compiler/constraints.rv) resolves built-in and user-defined generic bounds. It checks that each implementation provides the methods and parameter labels promised by its trait. The seed uses [the same rules](../bootstrap/constraints.rs).
 
 The [syntax parser](../compiler/syntax.rv) identifies statements, recognizes assignments through nested indices and parses binding and return forms. It reads primary expressions such as literals, prefix operations and constructors. Each result carries the first unread token, including on errors. The [pattern parser](../compiler/patterns.rv) reads pattern heads, variant paths and record fields. The driver can then enter a nested scope or read a function's arguments. The seed uses a [Rust implementation](../bootstrap/syntax_seed.rs) of the same interface. Rust still handles local module qualification, nested control flow, scope checks, backend invocation and native type checks.

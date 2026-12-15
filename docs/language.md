@@ -989,10 +989,26 @@ Pip   | 0007 | 3.12s | #006BAC
 | `{color:06X}`, `{color:x}`, `{score:b}`, `{score:o}` | Show hexadecimal in either case, binary or octal. Negative `i64` values show their 64-bit two’s complement representation. |
 
 Use a width of 1 to 1024 Unicode scalar values. A wide glyph can occupy
-more than one terminal cell. Choose either space alignment or zero padding.
+more than one terminal cell. For display columns, use [Unicode formatting](api/unicode.md#fit-text-into-columns). Choose either explicit alignment or numeric zero padding.
 Use 0 to 20 decimal places with `f32` or `f64`. The width and precision
 are written as digits in the source. For precision chosen at run time,
 use [text.fixed](api/text.md#control-decimal-precision).
+
+### Signs, prefixes and percentages
+
+In compiled programs, an optional fill character goes before the alignment. Put `+` for a decimal sign or `#` for a base prefix before the width. A percentage multiplies a float by 100 and includes the percent sign in the width.
+
+| Input | Field | Result |
+| --- | --- | --- |
+| `42` | `{n:+05}` | `+0042` |
+| `42` | `{n:#06x}` | `0x002a` |
+| `9` | `{n:#b}` | `0b1001` |
+| `"tea"` | `{name:·^7}` | `··tea··` |
+| `0.125f64` | `{ratio:%}` | `12%` |
+| `0.125f64` | `{ratio:+.1%}` | `+12.5%` |
+| `0.125f64` | `{ratio:.<7.1%}` | `12.5%..` |
+
+An omitted percentage precision means zero decimal places. Ties use the same rounding as `.0`. A fill is one Unicode scalar. Control characters, braces, colons, double quotes and backslashes cannot serve as fills. Each field evaluates its expression once.
 
 ## Embed a file
 

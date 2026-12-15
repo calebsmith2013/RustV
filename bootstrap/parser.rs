@@ -1665,17 +1665,7 @@ impl Parser {
                     // The scanner supplies a validated, static format. The
                     // conversion also checks which RustV values support it.
                     let token = self.take()?;
-                    let spec = &token[2..];
-                    let convert = if spec.contains('.') {
-                        "RvFloatPart::decimal"
-                    } else if spec.ends_with(['x', 'X', 'o', 'b']) {
-                        "RvIntegerPart::integer"
-                    } else {
-                        "RvTextPart::display"
-                    };
-                    code.push_str(&format!(
-                        "{{ use ::std::fmt::Write as _; let part = {convert}({field}); write!(output, \"{{:{spec}}}\", part).unwrap(); }}"
-                    ));
+                    code.push_str(&super::interpolation::formatted(&field, &token[2..]));
                 } else {
                     code.push_str(&format!("RvTextPart::append_to({field}, &mut output);"));
                 }

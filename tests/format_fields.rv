@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn ratio(int i) -> result<f64> {
+    print(f"read {i}");
+    if i > 1 { return err("late"); }
+    ok(0.125f64)
+}
+
+fn check_sign<T: number + show>(T n) -> text { f"{n:+}" }
+
+fn main() -> result<unit> {
+    let label = "tea";
+    if f"{label:.<6} {label:->6} {label:☆^7}" != "tea... ---tea ☆☆tea☆☆" ||
+       f"{8:0>3} {true:_^6} {1:*<4}" != "008 _true_ 1***" { return err("fill"); }
+    if f"{12:+05} {-12i64:+05} {0:+} {3.5:+.1}" != "+0012 -0012 +0 +3.5" ||
+       f"{1.25f64:>+7.2} {1.25f64:+.2E}" != "  +1.25 +1.25E0" ||
+       check_sign(3) != "+3" || check_sign(-4i64) != "-4" { return err("sign"); }
+    if f"{42:#06x} {42:#X} {9:#b} {9:#o}" != "0x002a 0x2A 0b1001 0o11" ||
+       f"{3:·^#6b}" != "·0b11·" || f"{-1i64:#x}" != "0xffffffffffffffff" { return err("prefix"); }
+    let x = 0.125f64;
+    if f"{x:%} {x:.1%} {x:+.2%}" != "12% 12.5% +12.50%" ||
+       f"{x:7.1%}|{x:.<7.1%}|{x:_^9.1%}" != "  12.5%|12.5%..|__12.5%__" ||
+       f"{x:+08.1%} {-0.125f64:08.1%} {x:01%}" != "+0012.5% -0012.5% 12%" {
+        return err("percent");
+    }
+    let line = f"{ratio(0)?:+06.1%} {ratio(1)?:·>8.1%}";
+    if line != "+12.5% ···12.5%" { return err(line); }
+    print(line);
+    ok(())
+}

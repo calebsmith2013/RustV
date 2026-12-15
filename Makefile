@@ -333,6 +333,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/literals.py
 	python3 tests/constants.py
 	python3 tests/interpolation.py
+	python3 tests/format_fields.py
 	python3 tests/patterns.py
 	python3 tests/pattern_coverage.py
 	python3 tests/inference.py

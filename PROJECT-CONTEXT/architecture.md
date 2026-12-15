@@ -16,6 +16,8 @@
 
 `bootstrap/interpolation.rs` hides nested quoted values from both outer scanners and the formatter using byte-for-byte padding. Restore the original bytes only when scanning each expression. This preserves source coordinates, escape layers and compatibility with `\"`. Colons inside calls, subscripts and records belong to the expression. `docs/highlight.js` tracks the same boundaries in UTF-16 for editor selections. Run `python3 tests/interpolation.py`, `node tests/docs_api.cjs` and `node tests/docs_worker.cjs <<< '[]'` after rebuilding the compiler and manual.
 
+`compiler/formats.rv` validates the static suffix after any fill and alignment. Keep it equivalent to `seed_format_tail` in `bootstrap/interpolation.rs`, including diagnostic priority on malformed input. Build format literals only from validated tokens and quote the final literal. Bind each field once and count the percent sign in both numeric padding and alignment. Run `python3 tests/format_fields.py` for stage agreement, compiled examples and Python comparisons.
+
 ## Local propagation
 
 The seed and `compiler/syntax.rv` recognize `try option` and `try result` as expression prefixes. `bootstrap/parser.rs` gives each block a local destination for `RvPropagate::branch` and uses explicit loop targets when necessary. This preserves the surrounding task, return and loop scopes. Reset both targets inside callbacks. In the worker, `Propagated` also exits an ordinary call but is the only signal a try block handles. Cover nested control flow, custom errors, synchronous hosts and typed JSON with `python3 tests/syntax.py` and `node tests/try_blocks.cjs`.

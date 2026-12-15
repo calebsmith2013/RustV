@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Parse the static part after any fill and alignment. Only the canonical
+// result may be inserted in a format literal. The seed implements this
+// independently in bootstrap/interpolation.rs.
+fn format_digits(bytes input, int start, int limit) -> (int, int) {
+    let mut i = start;
+    let mut value = 0;
+    loop {
+        let digit = byte_at(input, i);
+        if digit < 48 || digit > 57 { return (i, value); }
+        // Consume the entire run without overflowing on long inputs.
+        if value <= limit { value = value * 10 + digit - 48; }
+        i += 1;
+    }
+}
+
+fn format_tail(bytes input, bool aligned) -> result<text> {
+    let invalid = "invalid interpolation format. Try :04, :>8, :.2 or :06X";
+    let signed = byte_at(input, 0) == 43;
+    let prefix = byte_at(input, 0) == 35;
+    let start = if signed || prefix { 1 } else { 0 };
+    let mut output = if signed { "+" } else if prefix { "#" } else { "" };
+    let (end, width) = format_digits(input, start, 1024);
+    let style = byte_at(input, end);
+    if end == start {
+        if aligned || (style == 256 && !signed && !prefix) { return err(invalid); }
+    } else {
+        if byte_at(input, start) == 48 {
+            if aligned { return err("choose either alignment or zero padding in an interpolation field"); }
+            output += "0";
+        }
+        if width == 0 || width > 1024 { return err("interpolation width must be between 1 and 1024"); }
+        output += int_text(width);
+    }
+    let base = style == 120 || style == 88 || style == 98 || style == 111;
+    if prefix && !base { return err("the # prefix needs a binary, octal or hexadecimal format"); }
+    if signed && base { return err("the + sign needs a decimal format"); }
+    if style == 256 { return ok(output); }
+    if style == 46 {
+        let (next, places) = format_digits(input, end + 1, 20);
+        let last = byte_at(input, next);
+        let allowed = last == 256 || last == 102 || last == 101 || last == 69 || last == 37;
+        if next == end + 1 || !allowed || byte_at(input, next + 1) != 256 {
+            return err("interpolation precision needs digits after the decimal point, as in :.2");
+        }
+        if places > 20 { return err("interpolation precision must be between 0 and 20"); }
+        output += "." + int_text(places);
+        if last == 101 { output += "e"; }
+        if last == 69 { output += "E"; }
+        if last == 37 { output += "%"; }
+        return ok(output);
+    }
+    if byte_at(input, end + 1) != 256 { return err(invalid); }
+    if style == 37 { return ok(output + ".0%"); }
+    if style == 120 { return ok(output + "x"); }
+    if style == 88 { return ok(output + "X"); }
+    if style == 98 { return ok(output + "b"); }
+    if style == 111 { return ok(output + "o"); }
+    err(invalid)
+}

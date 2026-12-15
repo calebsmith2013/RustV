@@ -269,24 +269,50 @@ fn field_end(bytes: &[u8], mut i: usize) -> Option<(usize, Option<usize>)> {
     None
 }
 
-// Parse the entire suffix before it can reach a Rust format string. No
-// argument indexes, dynamic widths, nested fields or arbitrary fill bytes.
-// Reconstruct a canonical, bounded token shared with the playground.
+// A single fill character can precede alignment. Exclude the field and
+// literal delimiters. The surrounding string scanner owns those bytes.
+fn alignment(spec: &str) -> (&str, &str) {
+    let mut chars = spec.chars();
+    let Some(first) = chars.next() else { return ("", spec); };
+    let aligned = |c| matches!(c, '<' | '^' | '>');
+    if chars.next().is_some_and(aligned)
+        && !first.is_control() && !matches!(first, '{' | '}' | ':' | '"' | '\\')
+    {
+        spec.split_at(first.len_utf8() + 1)
+    } else if aligned(first) {
+        spec.split_at(1)
+    } else {
+        ("", spec)
+    }
+}
+
+// Only canonical static widths, precisions and numeric styles may reach
+// a Rust format literal. No argument numbers, dynamic widths or nested fields.
 fn format_spec(spec: &str) -> Result<String> {
+    let (align, tail) = alignment(spec);
+    #[cfg(rv_scanner)]
+    let body = super::scanner::rv_format_tail(std::sync::Arc::from(tail.as_bytes()), !align.is_empty())?;
+    #[cfg(not(rv_scanner))]
+    let body = seed_format_tail(tail, !align.is_empty())?;
+    Ok(format!("{align}{body}"))
+}
+
+#[cfg(not(rv_scanner))]
+fn seed_format_tail(spec: &str, aligned: bool) -> Result<String> {
     let invalid = "invalid interpolation format. Try :04, :>8, :.2 or :06X";
-    let (align, rest) = match spec.as_bytes().first() {
-        Some(b'<' | b'>' | b'^') => (&spec[..1], &spec[1..]),
+    let (flag, rest) = match spec.as_bytes().first() {
+        Some(b'+' | b'#') => (&spec[..1], &spec[1..]),
         _ => ("", spec),
     };
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
     let (width, style) = rest.split_at(digits);
-    if width.is_empty() && (!align.is_empty() || style.is_empty()) {
+    if width.is_empty() && (aligned || spec.is_empty()) {
         return Err(invalid.into());
     }
-    let mut result = String::from(align);
+    let mut result = String::from(flag);
     if !width.is_empty() {
         if width.starts_with('0') {
-            if !align.is_empty() {
+            if aligned {
                 return Err("choose either alignment or zero padding in an interpolation field".into());
             }
             result.push('0');
@@ -295,8 +321,15 @@ fn format_spec(spec: &str) -> Result<String> {
             .ok_or("interpolation width must be between 1 and 1024")?;
         result.push_str(&size.to_string());
     }
+    let base = style.starts_with(['x', 'X', 'o', 'b']);
+    if flag == "#" && !base {
+        return Err("the # prefix needs a binary, octal or hexadecimal format".into());
+    }
+    if flag == "+" && base {
+        return Err("the + sign needs a decimal format".into());
+    }
     if let Some(tail) = style.strip_prefix('.') {
-        let places = tail.strip_suffix(['e', 'E', 'f']).unwrap_or(tail);
+        let places = tail.strip_suffix(['e', 'E', 'f', '%']).unwrap_or(tail);
         if places.is_empty() || !places.bytes().all(|b| b.is_ascii_digit()) {
             return Err("interpolation precision needs digits after the decimal point, as in :.2".into());
         }
@@ -304,13 +337,53 @@ fn format_spec(spec: &str) -> Result<String> {
             .ok_or("interpolation precision must be between 0 and 20")?;
         result.push('.');
         result.push_str(&precision.to_string());
-        if tail.ends_with(['e', 'E']) {
+        if tail.ends_with(['e', 'E', '%']) {
             result.push_str(&tail[places.len()..]);
         }
+    } else if style == "%" {
+        result.push_str(".0%");
     } else if matches!(style, "" | "b" | "o" | "x" | "X") {
         result.push_str(style);
     } else {
         return Err(invalid.into());
     }
     Ok(result)
+}
+
+// Field expressions may suspend, return or have side effects. Bind the
+// converted value once before passing formatting arguments to write!.
+pub(super) fn formatted(field: &str, spec: &str) -> String {
+    let (align, tail) = alignment(spec);
+    let mut setup = String::from("{ use ::std::fmt::Write as _; ");
+    let (value, literal) = if let Some(percent) = tail.strip_suffix('%') {
+        let (prefix, precision) = percent.split_once('.').unwrap();
+        let width = prefix.trim_start_matches('+');
+        let sign = &prefix[..prefix.len() - width.len()];
+        let value = format!("(RvFloatPart::decimal({field}) * 100.0f64)");
+        // Numeric padding belongs inside the sign. Otherwise align the
+        // whole spelling, including the percent symbol.
+        if width.starts_with('0') {
+            let digits = width.parse::<usize>().unwrap() - 1;
+            (value, format!("{{:{sign}0{digits}.{precision}}}%"))
+        } else if width.is_empty() {
+            (value, format!("{{:{sign}.{precision}}}%"))
+        } else {
+            let value = format!("format!(\"{{:{sign}.{precision}}}%\", {value})");
+            let align = if align.is_empty() { ">" } else { align };
+            (value, format!("{{:{align}{width}}}"))
+        }
+    } else {
+        let value = if tail.contains('.') {
+            format!("RvFloatPart::decimal({field})")
+        } else if tail.ends_with(['x', 'X', 'o', 'b']) {
+            format!("RvIntegerPart::integer({field})")
+        } else if tail.starts_with('+') {
+            setup.push_str("fn signed<T: RvNumber>(value: T) -> T { value } ");
+            format!("RvTextPart::display(signed({field}))")
+        } else {
+            format!("RvTextPart::display({field})")
+        };
+        (value, format!("{{:{spec}}}"))
+    };
+    format!("{setup}let part = {value}; write!(output, {literal:?}, part).unwrap(); }}")
 }
