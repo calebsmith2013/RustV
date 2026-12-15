@@ -326,20 +326,28 @@ fn source_error(input: &Path, source: &str, offset: usize, message: String) -> S
     format!("{}:{line}:{column}: {message}", input.display())
 }
 
+fn tokenize_file(input: &Path, source: &str) -> Result<constants::Source> {
+    let mut starts = Vec::new();
+    let words = tokens(source, &mut starts)
+        .map_err(|message| source_error(input, source, starts.last().copied().unwrap_or(0), message))?;
+    Ok(constants::Source { words, starts })
+}
+
 fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Libraries) -> Result<String> {
+    let files = sources.iter().map(|(input, source)| tokenize_file(input, source.as_ref()))
+        .collect::<Result<Vec<_>>>()?;
+    compile_tokens(sources, libraries, files)
+}
+
+fn compile_tokens<S: AsRef<str>>(
+    sources: &[(&Path, S)], libraries: &mut Libraries, mut files: Vec<constants::Source>,
+) -> Result<String> {
     let mut declarations = declarations::Declarations::default();
     declarations.complete_types = libraries.complete_types;
     declarations.typing.standalone = libraries.frontend_only;
     let mut items = String::new();
     let mut checks = Vec::new();
     let mut conflicts = Vec::new();
-    let mut files = sources.iter().map(|(input, source)| {
-        let source = source.as_ref();
-        let mut starts = Vec::new();
-        let words = tokens(source, &mut starts)
-            .map_err(|message| source_error(input, source, starts.last().copied().unwrap_or(0), message))?;
-        Ok(constants::Source { words, starts })
-    }).collect::<Result<Vec<_>>>()?;
     let mut namespaces = files.iter().map(|f| match f.words.as_slice() {
         [keyword, name, ..] if keyword == "module" => name.clone(),
         _ => String::new(),
@@ -1663,6 +1671,18 @@ mod scanner {
     pub(super) fn flow_warnings(words: &[String]) -> Vec<(usize, u8)> {
         let warnings = rv_flow_warnings(RvList::new(words.to_vec()));
         warnings.0.iter().map(|&(pos, kind)| (pos as usize, kind as u8)).collect()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn function_bodies(words: &mut Vec<String>, openings: Vec<usize>) -> Vec<super::frontend::Body> {
+        let source = RvList::new(std::mem::take(words));
+        let bodies = rv_function_bodies(source.clone(), RvList::new(openings.into_iter().map(|i| i as u64).collect()));
+        *words = Arc::unwrap_or_clone(source.0);
+        bodies.0.iter().map(|body| super::frontend::Body {
+            open: body.p_opening as usize,
+            close: body.p_closing as usize,
+            external: body.p_external_input,
+        }).collect()
     }
 
     pub(super) fn source_symbols(words: &mut Vec<String>) -> Vec<super::symbols::Symbol> {

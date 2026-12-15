@@ -6,7 +6,7 @@ use super::{parser, spelling, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Source {
     pub words: Vec<String>,
     pub starts: Vec<usize>,

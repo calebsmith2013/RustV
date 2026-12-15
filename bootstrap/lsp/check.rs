@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Debounce diagnostics on a single worker. Each check happens in a short-lived
-//! compiler process with the actual paths, so relative embeds and source maps
-//! work for edited buffers without saving a copy of the project.
+//! Debounce diagnostics on a single worker. An isolated frontend process
+//! retains the most recent successful check. Verification of edits still
+//! uses a fresh full compiler. Neither process writes to the source tree.
 use super::{
     driver_path,
     index::{Document, Index},
@@ -10,23 +10,32 @@ use super::{
     Buffers, Result,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
+
+const LIMIT: usize = 64 * 1024 * 1024;
 
 pub(super) fn snapshot() -> Result<()> {
     let mut data = vec![];
     std::io::stdin()
-        .take(64 * 1024 * 1024 + 1)
+        .take(LIMIT as u64 + 1)
         .read_to_end(&mut data)
         .map_err(|e| e.to_string())?;
-    if data.len() > 64 * 1024 * 1024 {
+    if data.len() > LIMIT {
         return Err("editor project exceeds 64 MiB".into());
     }
+    let files = decode(&data)?;
+    let mut args = vec!["check".into(), "--lib".into()];
+    args.extend(files.keys().map(|p| p.as_os_str().to_owned()));
+    super::super::run_compiler(args, None, Some(&files))
+}
+
+fn decode(data: &[u8]) -> Result<BTreeMap<PathBuf, String>> {
     let mut files = BTreeMap::new();
-    for entry in json::parse(&data)?.list()? {
+    for entry in json::parse(data)?.list()? {
         let [name, src] = entry.list()? else {
             return Err("expected a file and its text".into());
         };
@@ -39,12 +48,10 @@ pub(super) fn snapshot() -> Result<()> {
     if files.is_empty() {
         return Err("empty editor snapshot".into());
     }
-    let mut args = vec!["check".into(), "--lib".into()];
-    args.extend(files.keys().map(|p| p.as_os_str().to_owned()));
-    super::super::run_compiler(args, None, Some(&files))
+    Ok(files)
 }
 
-pub(super) fn compiler(index: &Index) -> Result<std::process::Output> {
+fn encode(index: &Index) -> Result<String> {
     let mut body = String::from("[");
     for path in &index.paths {
         let file = index.files.get(path).ok_or("missing project file")?;
@@ -58,6 +65,14 @@ pub(super) fn compiler(index: &Index) -> Result<std::process::Output> {
         ));
     }
     body.push(']');
+    if body.len() > LIMIT {
+        return Err("editor project exceeds 64 MiB".into());
+    }
+    Ok(body)
+}
+
+pub(super) fn compiler(index: &Index) -> Result<std::process::Output> {
+    let body = encode(index)?;
     let mut compiler = Command::new(driver_path()?)
         .args(["lsp", "--check-snapshot"])
         .stdin(Stdio::piped())
@@ -71,8 +86,80 @@ pub(super) fn compiler(index: &Index) -> Result<std::process::Output> {
     Ok(output)
 }
 
-fn check(index: &Index) -> Result<String> {
-    Ok(String::from_utf8_lossy(&compiler(index)?.stderr).into_owned())
+pub(super) fn stream() -> Result<()> {
+    let mut input = std::io::stdin().lock();
+    let mut session = super::super::frontend::Session::default();
+    while let Some(data) = protocol::read_limit(&mut input, LIMIT)? {
+        let files = decode(&data)?;
+        let args: Vec<_> = files
+            .keys()
+            .map(|path| path.as_os_str().to_owned())
+            .collect();
+        let errors = session
+            .check(&args, true, Some(&files))
+            .err()
+            .unwrap_or_default();
+        protocol::send(&format!(
+            r#"{{"errors":{},"reused":{}}}"#,
+            quote(&errors),
+            session.reused
+        ))?;
+    }
+    Ok(())
+}
+
+struct Frontend {
+    child: Child,
+    output: BufReader<ChildStdout>,
+}
+
+impl Frontend {
+    fn start() -> Result<Self> {
+        let mut child = Command::new(driver_path()?)
+            .args(["lsp", "--check-stream"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let output = BufReader::new(child.stdout.take().unwrap());
+        Ok(Self { child, output })
+    }
+
+    fn request(&mut self, body: &str) -> Result<String> {
+        protocol::write_message(self.child.stdin.as_mut().unwrap(), body)?;
+        let reply = protocol::read_limit(&mut self.output, LIMIT)?.ok_or("frontend stopped")?;
+        Ok(json::parse(&reply)?.field("errors")?.text()?.to_owned())
+    }
+}
+
+impl Drop for Frontend {
+    fn drop(&mut self) {
+        self.child.stdin.take();
+        let _ = self.child.wait();
+    }
+}
+
+fn check(index: &Index, frontend: &mut Option<Frontend>) -> Result<String> {
+    // The SDK can supply types beyond the source checker's catalog. Never
+    // start Cargo from an editor request, including in a mixed project.
+    if index.files.values().any(|doc| {
+        doc.names
+            .windows(2)
+            .any(|pair| pair[0] == "use" && matches!(pair[1].as_str(), "sdk" | "rust"))
+    }) {
+        return Ok(String::from_utf8_lossy(&compiler(index)?.stderr).into_owned());
+    }
+    let body = encode(index)?;
+    if frontend.is_none() {
+        *frontend = Some(Frontend::start()?);
+    }
+    let reply = frontend.as_mut().unwrap().request(&body);
+    if reply.is_err() {
+        // A rejected frame can leave a writer blocked in a full pipe.
+        let _ = frontend.as_mut().unwrap().child.kill();
+        *frontend = None;
+    }
+    reply
 }
 
 fn diagnostic(doc: &Document, line: usize, col: usize, message: &str) -> String {
@@ -164,8 +251,10 @@ impl Checker {
             .name("rustv-check".into())
             .spawn(move || {
                 let mut previous = BTreeSet::<String>::new();
+                let mut frontend = None;
+                let mut documents = BTreeMap::new();
                 while inbox.recv().is_ok() {
-                    while inbox.recv_timeout(Duration::from_millis(140)).is_ok() {}
+                    while inbox.recv_timeout(Duration::from_millis(60)).is_ok() {}
                     let (generation, open) = {
                         let now = shared.lock().unwrap();
                         if now.stopped {
@@ -175,6 +264,7 @@ impl Checker {
                     };
                     let mut reports = Reports::new();
                     let mut seen = BTreeSet::new();
+                    let mut refreshed = BTreeMap::new();
                     for (path, doc) in &open {
                         reports.entry(doc.uri.clone()).or_default().0 = Some(doc.version);
                         if seen.contains(path) {
@@ -183,12 +273,17 @@ impl Checker {
                         if shared.lock().unwrap().generation != generation {
                             break;
                         }
-                        let index = Index::new(path, &open);
+                        let index = Index::refresh(path, &open, &mut documents);
                         seen.extend(index.paths.iter().cloned());
-                        match check(&index) {
+                        match check(&index, &mut frontend) {
                             Ok(output) => collect(&index, &output, &mut reports),
                             Err(e) => eprintln!("rustv lsp: {e}"),
                         }
+                        refreshed.extend(index.files);
+                    }
+                    documents = refreshed;
+                    if documents.is_empty() {
+                        frontend = None;
                     }
                     let now = shared.lock().unwrap();
                     if now.stopped {

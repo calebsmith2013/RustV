@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Only function interiors may be omitted from an incremental check. Keep
+// both braces in the interface to distinguish a default from a required
+// method. The declaration pass supplies the opening brace of each body.
+struct FunctionBody(int opening, int closing, bool external_input);
+
+fn function_bodies(list<text> words, list<int> openings) -> list<FunctionBody> {
+    let mut bodies = list<FunctionBody>();
+    for start in openings {
+        let mut depth = 1;
+        let mut pos = start + 1;
+        let mut external = false;
+        while pos < list_len(words) {
+            let token = words[pos];
+            if token == "{" { depth += 1; }
+            if token == "}" {
+                depth -= 1;
+                if depth == 0 { break; }
+            }
+            if token == "embed_bytes" || token == "embed_text" { external = true; }
+            pos += 1;
+        }
+        // An incomplete edit is checked in full so the parser can report it.
+        if depth != 0 { return list<FunctionBody>(); }
+        push(bodies, FunctionBody(start, pos, external));
+    }
+    bodies
+}

@@ -13,6 +13,7 @@ rustv check --fast
 rustv check --fast src/main.rv src/config.rv
 rustv check --fast --lib ./library
 rustv check --fast --locked ./app
+rustv watch check --fast ./app
 ```
 
 A single driver can check loose RustV files or discover siblings beside
@@ -254,6 +255,15 @@ see [the link cache](portable-sdk.md#reuse-unchanged-target-links).
 
 Run `rustv watch` to check the project and repeat after a change. Use `rustv watch --lib` for libraries. Choose `rustv watch build`, `rustv watch test` or `rustv watch run` to repeat another command. The watcher waits for each command to finish and picks up edits made while that command was running.
 
+Use `rustv watch check --fast` to keep a RustV checker in memory.
+After a successful check, editing a function body checks that function
+again and skips unchanged bodies. Changing a signature, default argument,
+import, constant, type or file list rechecks the whole project. Functions
+that embed files always check their inputs. A failed edit leaves the last
+successful snapshot intact. The cache disappears when you stop watching.
+Use `--lib` or `--locked` as needed. The separate `--incremental-dir`
+option applies to native checks and builds.
+
 The watcher follows source files, local dependencies, manifests, `RustV.lock`, new sibling files and paths named by `embed_text` and `embed_bytes`. Watching tests also includes test files and literal fixture names. It compares file contents, so touching a source file without editing it skips a rebuild. For assets larger than 128 KiB it uses file size and modification time.
 
 - `rustv watch test --filter parse` runs tests whose names contain `parse`.
@@ -278,7 +288,14 @@ Use **Go to Symbol in Workspace** to search the project's source files, local li
 
 **Rename Symbol** (F2 in VS Code) updates a declaration and its uses, including named arguments, interpolated expressions and matching trait implementations. The server checks for changes in name resolution and asks the compiler to verify the edited project, including test files. Review the proposed edits in the editor. Other projects that import a public name need a separate update. The entry point, module names, standard APIs and dependencies are outside the rename scope.
 
-Background checks never run the application or an external Cargo build. Run `rustv check` explicitly for projects using `use rust`. In VS Code, **RustV Language Tools** starts the server in trusted workspaces. Set `rustv.server.path` to the absolute path of a development compiler if it isn't on PATH. Set `rustv.server.enabled` to false for highlighting alone.
+While you type, the editor uses the same incremental RustV checks as
+`watch check --fast`. Run `rustv check` to include native diagnostics.
+SDK imports use the SDK checker. Background checks never run the application
+or an external Cargo build. Run `rustv check` explicitly for projects using
+`use rust`. In VS Code, **RustV Language Tools** starts the server in trusted
+workspaces. Set `rustv.server.path` to the absolute path of a development
+compiler if it isn't on PATH. Set `rustv.server.enabled` to false for
+highlighting alone.
 
 To make a game in VS Code, open a trusted workspace folder and choose **RustV: New Lantern Game** from the Command Palette. The picker searches the installed compiler's starters. Pick **Pearlight**, enter a new folder name and choose **Play with Tests**. Open `harvest_test.rv` to [try changing the score](lantern-web.md#check-the-harvest-in-pearlight). The command works from an empty folder and leaves existing folders alone.
 

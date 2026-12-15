@@ -351,6 +351,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/generic_bounds.py
 	python3 tests/obligations.py
 	python3 tests/fast_check.py
+	python3 tests/edit_sessions.py
 	python3 tests/literals.py
 	python3 tests/constants.py
 	python3 tests/interpolation.py

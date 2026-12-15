@@ -57,13 +57,19 @@ fn identifier(s: &str) -> bool {
 
 impl Document {
     pub fn read(path: &Path, open: &super::Buffers) -> Option<Self> {
-        if let Some(doc) = open.get(path) {
-            Some(Self::new(doc.uri.clone(), doc.text.clone()))
-        } else {
-            Some(Self::new(
-                sdk::file_url(path).ok()?,
-                std::fs::read_to_string(path).ok()?,
-            ))
+        Self::refresh(path, open, None)
+    }
+
+    fn refresh(path: &Path, open: &super::Buffers, old: Option<Self>) -> Option<Self> {
+        let (uri, text) = match open.get(path) {
+            Some(doc) => (doc.uri.clone(), doc.text.clone()),
+            None => (sdk::file_url(path).ok()?, std::fs::read_to_string(path).ok()?),
+        };
+        // Read the live text every time. File timestamps do not tell us
+        // whether a close, save or filesystem edit changed the document.
+        match old {
+            Some(doc) if doc.uri == uri && doc.text == text => Some(doc),
+            _ => Some(Self::new(uri, text)),
         }
     }
 
@@ -652,6 +658,14 @@ pub(super) struct Index {
 
 impl Index {
     pub fn new(path: &Path, open: &BTreeMap<PathBuf, Open>) -> Self {
+        Self::refresh(path, open, &mut BTreeMap::new())
+    }
+
+    pub fn refresh(
+        path: &Path,
+        open: &BTreeMap<PathBuf, Open>,
+        previous: &mut BTreeMap<PathBuf, Document>,
+    ) -> Self {
         let mut selected = BTreeSet::new();
         let mut paths = vec![];
         let mut owned = BTreeSet::new();
@@ -703,7 +717,7 @@ impl Index {
         selected.insert(path.to_owned());
         let mut files = BTreeMap::new();
         for p in selected {
-            if let Some(doc) = Document::read(&p, open) {
+            if let Some(doc) = Document::refresh(&p, open, previous.remove(&p)) {
                 files.insert(p, doc);
             } else {
                 complete = false;

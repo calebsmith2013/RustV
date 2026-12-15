@@ -7,6 +7,10 @@ use std::path::PathBuf;
 pub(super) use super::json::quote;
 
 pub(super) fn read(input: &mut impl BufRead) -> Result<Option<Vec<u8>>> {
+    read_limit(input, 16 * 1024 * 1024)
+}
+
+pub(super) fn read_limit(input: &mut impl BufRead, limit: usize) -> Result<Option<Vec<u8>>> {
     let mut length = None;
     let mut head = String::new();
     loop {
@@ -43,7 +47,7 @@ pub(super) fn read(input: &mut impl BufRead) -> Result<Option<Vec<u8>>> {
         }
     }
     let size = length
-        .filter(|n| *n <= 16 * 1024 * 1024)
+        .filter(|n| *n <= limit)
         .ok_or("missing or oversized Content-Length")?;
     let mut data = vec![0; size];
     input.read_exact(&mut data).map_err(|e| e.to_string())?;
@@ -51,7 +55,10 @@ pub(super) fn read(input: &mut impl BufRead) -> Result<Option<Vec<u8>>> {
 }
 
 pub(super) fn send(data: &str) -> Result<()> {
-    let mut out = std::io::stdout().lock();
+    write_message(&mut std::io::stdout().lock(), data)
+}
+
+pub(super) fn write_message(out: &mut impl Write, data: &str) -> Result<()> {
     write!(out, "Content-Length: {}\r\n\r\n{data}", data.len())
         .and_then(|_| out.flush())
         .map_err(|e| e.to_string())

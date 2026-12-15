@@ -229,6 +229,7 @@ fn serve() -> Result<()> {
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
     match args {
+        [option] if option == "--check-stream" => check::stream(),
         [option] if option == "--check-snapshot" => check::snapshot(),
         [option] if option == "--stdio" => serve(),
         [] => serve(),

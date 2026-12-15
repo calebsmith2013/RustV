@@ -5,6 +5,7 @@ Run commands from the repository root. See [toolchain prerequisites](../docs/too
 | Area | Start with |
 | --- | --- |
 | Compiler and SDK | `make compiler`, then `build/rustv1 --version` |
+| Edit latency | `python3 tools/bench_edits.py --rounds 12 old/build/rustv1 build/rustv1` sends edits over stdio and validates the returned diagnostic version and error. Use the same optimization level for both binaries. Repeat with `--frontend` on a current build to exclude editor indexing and delay. |
 | Translation benchmarks | `make bench-frontend` checks equal output across all stages and saves `build/bench-frontend.json`. The medians include process startup and warm output-file checks. Compare on the same host and build profile. Clone and pin counts describe the generated source. For a prior release use `python3 tools/bench_frontend.py --reference previous/build/rustv1 --compiler-sources previous/compiler --repetitions 15 build/rustv1`. Compare the recorded input hashes before comparing runs. |
 | Seed and regenerated compiler | `make check-bootstrap` and `make check-language` |
 | Library and interop | `make check-standard` and `make check-interop` |

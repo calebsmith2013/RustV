@@ -13,6 +13,12 @@
 - Ordinary source files share declarations but keep their imports local. Explicit namespaces begin with `module name;`. `bootstrap/modules.rs` binds file-local imports, checks visibility and preserves source offsets before callback discovery and constant folding. The browser interpreter receives these same tokens. Keep user-facing diagnostics and test case names readable. Exercise both paths with `python3 tests/local_modules.py build/rustv1` and `node tests/local_modules.cjs` after rebuilding the manual.
 - The compiler sorts inputs to keep module identities stable. `tools/rust-import/` also handles Cargo migration. Its existing `RustV.toml` workspace settings are described in [native projects](../docs/native-projects.md).
 
+## Incremental source checks
+
+`bootstrap/frontend.rs` keeps only the last successful source snapshot per session. `compiler/interfaces.rv` and its seed use the declaration scanner's opening braces to identify function bodies and embedded inputs. Retain everything outside function interiors with original offsets. Replay name binding, signatures, defaults and type checking against those headers plus changed bodies. Reuse requires identical file sets, identical interface tokens across all files, and byte-identical body text. Changing a constant, import, signature or default invalidates the project. Keep body elision out of translation, native metadata and verified rewrite paths.
+
+Run `python3 tests/edit_sessions.py` for cold versus incremental diagnostics and watch mode. `python3 tools/bench_edits.py --frontend build/rustv1` times the isolated checker without the editor delay. Compare the body and signature cases to measure the effect of invalidation.
+
 ## Interpolated text
 
 `bootstrap/interpolation.rs` hides nested quoted values from both outer scanners and the formatter using byte-for-byte padding. Restore the original bytes only when scanning each expression. This preserves source coordinates, escape layers and compatibility with `\"`. Colons inside calls, subscripts and records belong to the expression. `docs/highlight.js` tracks the same boundaries in UTF-16 for editor selections. Run `python3 tests/interpolation.py`, `node tests/docs_api.cjs` and `node tests/docs_worker.cjs <<< '[]'` after rebuilding the compiler and manual.

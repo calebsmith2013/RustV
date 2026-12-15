@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Time an edit through versioned RustV diagnostics over the real LSP transport."""
+import argparse
+import json
+from math import ceil
+from pathlib import Path
+from queue import Queue
+from statistics import median
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Thread
+from time import perf_counter
+
+
+def project(root, files, functions):
+    for f in range(files - 1):
+        (root / f"lib{f}.rv").write_text("".join(f"""
+fn sample_{f}_{i}(int value) -> int {{
+    let points = [value, value + 1, value + 2];
+    let mut total = {i};
+    for item in points {{
+        if item > 0 {{ total += item; }}
+    }}
+    total
+}}
+""" for i in range(functions)), encoding="utf-8")
+    entry = root / "main.rv"
+    entry.write_text("fn main() { print(int_text(sample_0_0(1))); }\n", encoding="utf-8")
+    return entry
+
+
+def trial(compiler, entry, rounds, frontend=False):
+    messages = Queue()
+    timings = {"open": [], "edit": [], "error": [], "repair": [], "signature": []}
+    mode = "--check-stream" if frontend else "--stdio"
+    proc = subprocess.Popen([compiler, "lsp", mode], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+    def read():
+        try:
+            while line := proc.stdout.readline():
+                size = int(line.split(b":")[1])
+                assert proc.stdout.readline() == b"\r\n"
+                messages.put(json.loads(proc.stdout.read(size)))
+        finally:
+            messages.put(None)
+
+    def packet(payload):
+        data = json.dumps(payload).encode()
+        proc.stdin.write(f"Content-Length: {len(data)}\r\n\r\n".encode() + data)
+        proc.stdin.flush()
+
+    def send(method, params=None, **extra):
+        packet(dict(jsonrpc="2.0", method=method, params=params, **extra))
+
+    def receive(predicate):
+        while True:
+            item = messages.get(timeout=60)
+            if item is None:
+                raise RuntimeError("RustV language server closed the transport")
+            if predicate(item):
+                return item
+
+    inputs = [[str(p), p.read_text(encoding="utf-8")] for p in sorted(entry.parent.glob("lib*.rv"))]
+    uri = entry.as_uri()
+    version = 0
+
+    def change(kind, text):
+        nonlocal version
+        version += 1
+        doc = dict(uri=uri, version=version)
+        start = perf_counter()
+        if frontend:
+            packet([*inputs, [str(entry), text]])
+            item = receive(lambda msg: "errors" in msg)
+            timings[kind].append((perf_counter() - start) * 1000)
+            reuse = kind not in {"open", "signature"}
+            assert (item["reused"] > 0) == reuse, item
+            if kind == "error":
+                assert "expected `int`" in item["errors"], item
+            else:
+                assert not item["errors"], item
+            return
+        if kind == "open":
+            send("textDocument/didOpen", dict(textDocument=dict(doc, languageId="rustv", text=text)))
+        else:
+            send("textDocument/didChange", dict(textDocument=doc, contentChanges=[dict(text=text)]))
+        item = receive(lambda x: x.get("method") == "textDocument/publishDiagnostics"
+                       and x["params"]["uri"] == uri and x["params"].get("version") == version)
+        timings[kind].append((perf_counter() - start) * 1000)
+        errors = item["params"]["diagnostics"]
+        if kind == "error":
+            assert len(errors) == 1 and "expected `int`" in errors[0]["message"], item
+        else:
+            assert not errors, item
+
+    Thread(target=read, daemon=True).start()
+    try:
+        if not frontend:
+            send("initialize", dict(rootUri=entry.parent.as_uri(), capabilities={}), id=1)
+            assert "result" in receive(lambda m: m.get("id") == 1)
+            send("initialized", {})
+        source = entry.read_text(encoding="utf-8")
+        change("open", source)
+        for i in range(rounds):
+            change("edit", source.replace("(1)", f"({i + 2})"))
+            change("error", source.replace("(1)", '("bad")'))
+            change("repair", source.replace("(1)", f"({i + 99})"))
+        for i in range(rounds):
+            change("signature", source + f"fn another_{i}() {{}}\n")
+        if not frontend:
+            send("shutdown", id=2)
+            assert receive(lambda m: m.get("id") == 2).get("result") is None
+            send("exit")
+        proc.stdin.close()
+        assert proc.wait(timeout=10) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    return timings
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("compilers", nargs="+", type=Path)
+    parser.add_argument("--files", type=int, default=12)
+    parser.add_argument("--functions", type=int, default=16, help="functions per library file")
+    parser.add_argument("--rounds", type=int, default=10)
+    parser.add_argument("--frontend", action="store_true", help="measure the frontend alone with no debounce")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    if args.files < 2 or args.rounds < 1 or args.functions < 1:
+        parser.error("choose at least two files, one function and one round")
+    with TemporaryDirectory(prefix="RustV edits ") as tmp:
+        entry = project(Path(tmp).resolve(), args.files, args.functions)
+        for compiler in args.compilers:
+            result = trial(compiler.resolve(), entry, args.rounds, args.frontend)
+            if args.json:
+                print(json.dumps(dict(compiler=str(compiler), files=args.files, functions=args.functions,
+                                      frontend=args.frontend, milliseconds=result)), flush=True)
+            else:
+                mode = "frontend only" if args.frontend else "includes editor debounce"
+                print(f"{compiler} • {args.files} files • {args.rounds} rounds • {mode}")
+                for name, samples in result.items():
+                    p95 = sorted(samples)[ceil(len(samples) * 0.95) - 1]
+                    print(f"{name:12s} {median(samples):8.1f} ms median {p95:8.1f} ms p95", flush=True)
+
+
+if __name__ == "__main__":
+    main()

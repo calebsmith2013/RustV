@@ -8,7 +8,10 @@ Keep the source preview in [the README](../README.md) separate from the stable i
 
 The [0.0.5 development snapshot](https://github.com/ktheindifferent/RustV/commit/511e65c) is part of main and has no release tag. Use it as a performance baseline. Backward compatibility becomes a goal at 1.0. Until then prioritize language semantics, the compiler architecture, library design and speed. Record intentional source changes in the changelog. Keep the three compiler stages in agreement and verify current programs on native and compiled WebAssembly. Leave playground changes, new games and tutorials on hold.
 
-Planned work includes RustV type checking without a host compiler, generic and trait checking, associated functions, default trait methods, user iterables, more compiler passes in RustV, incremental checks, streaming and collection APIs, diagnostics and editor tools, multi-package workspaces and a current reference. Verify with the six native SDK builds.
+- RustV now checks sources without a backend, resolves inferred generic bounds, and supports associated functions and default trait methods. The incremental checker brings the compiler to 15 RustV components. [Architecture](architecture.md#incremental-source-checks)
+- On 2026-12-15, two stage-one compilers built with `-Copt-level=2` ran the [edit benchmark](../tools/bench_edits.py) on a shared Linux host. Over 12 rounds with 12 files and 176 library functions, median valid edit time fell from 1,414 ms at `511e65c` to 73 ms. Errors took 233 ms and 72 ms respectively. This includes the switch to source checks and the editor delay changing from 140 to 60 ms. The current frontend alone took 9 ms per body edit and 35 ms per signature change over 20 rounds. Treat these as workload observations. Native compilation is separate.
+
+Planned work includes user iterables, more compiler passes in RustV, streaming and collection APIs, diagnostics and editor tools, multi-package workspaces and a current reference. Verify with the six native SDK builds.
 
 ## 0.0.5 development
 

@@ -1,22 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Source-only check for an application, a library or an editor snapshot.
-//! No scratch directory, native metadata, Cargo invocation or host compiler.
-use super::{compile_sources, Libraries, Result};
+//! A source-only check for applications, libraries and editor snapshots.
+//! Only watch and editor processes retain a last successful interface.
+use super::{compile_sources, compile_tokens, constants::Source, tokenize_file, Libraries, Result};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-pub(super) fn check(
-    args: &[OsString],
-    library: bool,
-    buffers: Option<&BTreeMap<PathBuf, String>>,
-) -> Result<()> {
+type Buffers = BTreeMap<PathBuf, String>;
+
+fn load<'a>(args: &'a [OsString], buffers: Option<&Buffers>) -> Result<Vec<(&'a Path, String)>> {
     let mut paths: Vec<_> = args.iter().map(Path::new).collect();
     paths.sort_by(|a, b| a.file_name().cmp(&b.file_name()).then_with(|| a.cmp(b)));
     if paths.is_empty() {
         return Err("check --fast needs a RustV project or source file".into());
     }
-    let files = paths
+    paths
         .into_iter()
         .map(|file| {
             if file.extension().is_none_or(|ext| ext != "rv") {
@@ -34,16 +33,224 @@ pub(super) fn check(
             };
             Ok((file, source))
         })
-        .collect::<Result<Vec<_>>>()?;
-    let mut libraries = Libraries {
+        .collect()
+}
+
+fn options() -> Libraries {
+    Libraries {
         frontend_only: true,
         complete_types: true,
         sdk_only: true,
         ..Libraries::default()
-    };
-    compile_sources(&files, &mut libraries)?;
+    }
+}
+
+fn entry_point(library: bool, libraries: &Libraries) -> Result<()> {
     if !library && !libraries.has_main {
         return Err("expected fn main(). Use rustv check --fast --lib to check functions without an entry point.".into());
     }
     Ok(())
+}
+
+pub(super) fn check(args: &[OsString], library: bool, buffers: Option<&Buffers>) -> Result<()> {
+    let mut libraries = options();
+    compile_sources(&load(args, buffers)?, &mut libraries)?;
+    entry_point(library, &libraries)
+}
+
+pub(super) struct Body {
+    pub open: usize,
+    pub close: usize,
+    pub external: bool,
+}
+
+#[cfg(rv_scanner)]
+use super::scanner::function_bodies;
+
+#[cfg(not(rv_scanner))]
+fn function_bodies(words: &mut Vec<String>, openings: Vec<usize>) -> Vec<Body> {
+    let mut result = vec![];
+    for open in openings {
+        let mut depth = 1;
+        let mut external = false;
+        let mut close = open + 1;
+        while let Some(word) = words.get(close) {
+            match word.as_str() {
+                "{" => depth += 1,
+                "}" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                "embed_text" | "embed_bytes" => external = true,
+                _ => (),
+            }
+            close += 1;
+        }
+        if depth != 0 {
+            return vec![];
+        }
+        result.push(Body {
+            open,
+            close,
+            external,
+        });
+    }
+    result
+}
+
+// Store exact source and byte ranges instead of trusting hashes or mtimes.
+// The interface is a token list with the original source offsets. It retains
+// constants, types, imports, defaults and the braces delimiting each function.
+struct Snapshot {
+    text: String,
+    interface: Source,
+    bodies: Vec<Range<usize>>,
+    external: bool,
+}
+
+struct Edit {
+    file: Source,
+    bodies: Vec<Body>,
+    snapshot: Snapshot,
+}
+
+impl Edit {
+    fn read(path: &Path, text: &str) -> Result<Self> {
+        let mut file = tokenize_file(path, text)?;
+        let openings = super::symbols::source_symbols(&mut file.words)
+            .into_iter()
+            .filter(|item| {
+                file.words[item.first] == "fn"
+                    && file.words.get(item.end).is_some_and(|word| word == "{")
+            })
+            .map(|item| item.end)
+            .collect();
+        let bodies = function_bodies(&mut file.words, openings);
+        let mut interface = Source::default();
+        let mut ranges = Vec::with_capacity(bodies.len());
+        let mut first = 0;
+        for body in &bodies {
+            interface
+                .words
+                .extend_from_slice(&file.words[first..=body.open]);
+            interface
+                .starts
+                .extend_from_slice(&file.starts[first..=body.open]);
+            ranges.push(file.starts[body.open]..file.starts[body.close]);
+            first = body.close;
+        }
+        interface.words.extend_from_slice(&file.words[first..]);
+        interface.starts.extend_from_slice(&file.starts[first..]);
+        let snapshot = Snapshot {
+            text: text.to_owned(),
+            interface,
+            bodies: ranges,
+            external: bodies.iter().any(|body| body.external),
+        };
+        Ok(Self {
+            file,
+            bodies,
+            snapshot,
+        })
+    }
+
+    fn omit_unchanged(&mut self, old: &Snapshot) -> usize {
+        let mut reuse = 0;
+        let mut first = 0;
+        let mut out = Source::default();
+        for ((body, before), after) in self
+            .bodies
+            .iter()
+            .zip(&old.bodies)
+            .zip(&self.snapshot.bodies)
+        {
+            if !body.external && old.text[before.clone()] == self.snapshot.text[after.clone()] {
+                out.words.extend(
+                    self.file.words[first..=body.open]
+                        .iter_mut()
+                        .map(std::mem::take),
+                );
+                out.starts
+                    .extend_from_slice(&self.file.starts[first..=body.open]);
+                first = body.close;
+                reuse += 1;
+            }
+        }
+        if reuse > 0 {
+            out.words.extend(self.file.words.drain(first..));
+            out.starts.extend_from_slice(&self.file.starts[first..]);
+            self.file = out;
+        }
+        reuse
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Session {
+    clean: BTreeMap<PathBuf, Snapshot>,
+    pub reused: usize,
+}
+
+impl Session {
+    pub fn check(
+        &mut self,
+        args: &[OsString],
+        library: bool,
+        buffers: Option<&Buffers>,
+    ) -> Result<()> {
+        self.reused = 0;
+        let files = load(args, buffers)?;
+        let mut same = files.len() == self.clean.len();
+        let mut edits = Vec::with_capacity(files.len());
+        for (path, text) in &files {
+            let old = self.clean.get(*path);
+            if old.is_some_and(|o| !o.external && o.text == *text) {
+                edits.push(None);
+                continue;
+            }
+            let edit = Edit::read(path, text)?;
+            same &= old.is_some_and(|o| {
+                o.interface.words == edit.snapshot.interface.words
+                    && o.bodies.len() == edit.bodies.len()
+            });
+            edits.push(Some(edit));
+        }
+        // A changed declaration may affect any other body, including a
+        // caller earlier in the file. Recheck everything in that case.
+        let mut tokens = Vec::with_capacity(files.len());
+        for ((path, text), change) in files.iter().zip(&mut edits) {
+            let file = match change {
+                Some(edit) => {
+                    if same {
+                        self.reused += edit.omit_unchanged(&self.clean[*path]);
+                    }
+                    std::mem::take(&mut edit.file)
+                }
+                None if same => {
+                    let old = &self.clean[*path];
+                    self.reused += old.bodies.len();
+                    old.interface.clone()
+                }
+                None => tokenize_file(path, text)?,
+            };
+            tokens.push(file);
+        }
+        let mut libraries = options();
+        compile_tokens(&files, &mut libraries, tokens)?;
+        entry_point(library, &libraries)?;
+        // Failed edits never replace the last valid project.
+        self.clean = files
+            .into_iter()
+            .zip(edits)
+            .map(|((path, _), edit)| {
+                let snapshot = edit
+                    .map(|e| e.snapshot)
+                    .unwrap_or_else(|| self.clean.remove(path).unwrap());
+                (path.to_owned(), snapshot)
+            })
+            .collect();
+        Ok(())
+    }
 }

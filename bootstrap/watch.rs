@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-pub(super) const USAGE: &str = "rustv watch [check | build | test | run] [PROJECT] [--lib] [--locked] [--filter TEXT] [--incremental-dir DIR] [--interval MS] [--once]";
+pub(super) const USAGE: &str = "rustv watch [check | build | test | run] [PROJECT] [--lib] [--fast] [--locked] [--filter TEXT] [--incremental-dir DIR] [--interval MS] [--once]";
 
 // Sources and dependency locks must work on filesystems with coarse clocks
 // and when an editor preserves timestamps. Stream a bounded snapshot so a
@@ -175,12 +175,13 @@ pub(super) fn take(args: &mut Vec<OsString>, name: &str) -> bool {
 
 pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("usage: {USAGE}\n  --lib selects a library check. --filter selects tests by name.\n  --locked verifies RustV.lock on each pass.\n  --incremental-dir reuses compiler data in the given directory.");
+        println!("usage: {USAGE}\n  --lib selects a library check. --filter selects tests by name.\n  --fast rechecks changed RustV bodies without a native backend.\n  --locked verifies RustV.lock on each pass.\n  --incremental-dir reuses compiler data in the given directory.");
         return Ok(());
     }
     let interval = interval(&mut args)?;
     let once = take(&mut args, "--once");
     let library = take(&mut args, "--lib");
+    let fast = take(&mut args, "--fast");
     let locked = take(&mut args, "--locked");
     let filter = option(&mut args, "--filter")?;
     let incremental = option(&mut args, "--incremental-dir")?;
@@ -193,7 +194,8 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
         OsString::from("check")
     };
     let tests = action == "test";
-    if library && action != "check"
+    if fast && (action != "check" || incremental.is_some())
+        || library && action != "check"
         || filter.is_some() && !tests
         || incremental.as_ref().is_some_and(|path| path.is_empty())
         || args
@@ -224,13 +226,30 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
         }
     }
     cmd.args(&args);
+    let mut session = super::frontend::Session::default();
     loop {
         println!("Running rustv {}", action.to_string_lossy());
-        let result = cmd
-            .status()
-            .map_err(|e| format!("cannot run the compiler: {e}"))?;
+        let success = if fast {
+            let mut sources = args.clone();
+            if locked {
+                sources.push("--locked".into());
+            }
+            match workspace::expand(&mut sources, None)
+                .and_then(|_| session.check(&sources, library, None))
+            {
+                Ok(()) => true,
+                Err(message) => {
+                    eprintln!("rustv: {message}");
+                    false
+                }
+            }
+        } else {
+            cmd.status()
+                .map_err(|e| format!("cannot run the compiler: {e}"))?
+                .success()
+        };
         if once {
-            return if result.success() {
+            return if success {
                 Ok(())
             } else {
                 Err(format!("{} failed", action.to_string_lossy()))
@@ -238,7 +257,7 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
         }
         println!(
             "{} · watching for changes (Ctrl+C to stop)",
-            if result.success() { "Passed" } else { "Failed" }
+            if success { "Passed" } else { "Failed" }
         );
         loop {
             std::thread::sleep(interval);
