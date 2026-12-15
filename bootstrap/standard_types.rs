@@ -32,13 +32,32 @@ fn catalog() -> &'static [Signature] {
     })
 }
 
+fn columns(types: &str) -> (Option<&str>, &str) {
+    match types.strip_prefix('<').and_then(|s| s.split_once(">\t")) {
+        Some((names, rest)) => (Some(names), rest),
+        None => (None, types),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn editor_signatures() -> impl Iterator<Item = (String, &'static str)> {
+    catalog().iter().map(|entry| {
+        let name = if entry.module == "core" {
+            entry.name.to_owned()
+        } else {
+            format!("{}.{}", entry.module, entry.name)
+        };
+        (name, columns(entry.types).1)
+    })
+}
+
 fn parse(types: &str) -> Header {
     // The public catalog uses single capital letters for generic slots.
     // A source parameter list takes precedence over the order of use.
-    let (mut variables, types) = match types.strip_prefix('<').and_then(|s| s.split_once(">\t")) {
-        Some((names, rest)) => (names.split(',').collect::<Vec<_>>(), rest),
-        None => (Vec::new(), types),
-    };
+    let (declared, types) = columns(types);
+    let mut variables = declared
+        .map(|names| names.split(',').collect::<Vec<_>>())
+        .unwrap_or_default();
     for word in types.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
         if word.len() == 1 && word.as_bytes()[0].is_ascii_uppercase() && !variables.contains(&word)
         {

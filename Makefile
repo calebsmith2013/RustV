@@ -9,7 +9,7 @@ COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests
 COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs bootstrap/methods.rs bootstrap/implementations.rs bootstrap/function_values.rs bootstrap/constraints.rs
 COMPILER_SOURCES += bootstrap/type_aliases.rs bootstrap/standard_types.rs bootstrap/standard.api
 COMPILER_SOURCES += bootstrap/syntax_seed.rs
-COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs) bootstrap/lsp/reference.css bootstrap/lsp/reference.js
+COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs) bootstrap/lsp/catalog.api bootstrap/lsp/reference.css bootstrap/lsp/reference.js
 COMPILER_SOURCES += core/lantern_clock.rv core/lantern_rhythm.rv
 COMPILER_SOURCES += core/lantern_scene.rv core/lantern_motion.rv core/lantern_animation.rv
 COMPILER_SOURCES += core/lantern_burst.rv core/lantern_sparks.rv
@@ -322,7 +322,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/resample.rs build/resample-stage2.rs
 	python3 tests/aliases.py
 	python3 tests/local_modules.py
-	python3 tests/lsp.py
+	python3 tests/lsp.py --catalog
 	python3 tests/import_paths.py
 	python3 tests/type_parser.py
 	python3 tests/tuples.py

@@ -172,7 +172,7 @@ To build the full SDK from this working tree, run `make sdk-linux-full` and extr
 ## Visual Studio Code and language servers
 
 1. In VS Code 1.89 or newer, choose **Extensions → Install from VSIX** and select [RustV Language Tools 0.4.0](https://github.com/ktheindifferent/RustV/releases/download/v0.0.4/rustv-0.4.0.vsix). The [extension](.vscode/extensions/rustv) also runs from this checkout.
-2. Install the portable SDK and restart VS Code so it can find `rustv` on PATH. For a source checkout, run `make compiler docs` and set `rustv.server.path` to the absolute path of `build/rustv1`. Syntax highlighting works without a compiler.
+2. Install the portable SDK and restart VS Code so it can find `rustv` on PATH. For a source checkout, run `make compiler` and set `rustv.server.path` to the absolute path of `build/rustv1`. Syntax highlighting works without a compiler.
 3. In a trusted workspace open [examples/modules/main.rv](examples/modules/main.rv), hover over `day.score`, press F12 to visit its declaration, or try **Format Document**. The editor checks unsaved changes. Use Quick Fix to accept a suggested name or import.
 
 To start a game, open a trusted folder and choose **RustV: New Lantern Game** in the Command Palette. Try **Pearlight**, give it a new folder name and choose **Play with Tests**. The compiler adds the test files and a demo recording when available.

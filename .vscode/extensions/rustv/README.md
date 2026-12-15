@@ -11,11 +11,11 @@ Edit RustV applications and Lantern games in Visual Studio Code. Open any `.rv` 
 
 ## Start
 
-1. Put `rustv` on PATH or set `rustv.server.path` in user settings to the absolute path of your RustV executable. For a source checkout run `make compiler` and select `build/rustv1`. Run `make docs` for the complete offline API catalog.
+1. Put `rustv` on PATH or set `rustv.server.path` in user settings to the absolute path of your RustV executable. For a source checkout run `make compiler` and select `build/rustv1`. The compiler includes API completions and signature help.
 2. Open a trusted RustV project and a `.rv` file. Try [the local modules example](https://github.com/ktheindifferent/RustV/tree/main/examples/modules) and jump from `day.score` to its definition.
 3. After switching compilers choose **RustV: Restart Language Server**. Check the RustV output channel if the compiler is unavailable.
 
-The server uses local files and the SDK's offline manual. It does not run your program or Cargo build scripts. Check projects with external Rust imports explicitly from a terminal. Syntax highlighting works with the server disabled, including in restricted mode.
+The server uses local files. A matching SDK manual adds descriptions to standard calls. It does not run your program or Cargo build scripts. Check projects with external Rust imports explicitly from a terminal. Syntax highlighting works with the server disabled, including in restricted mode.
 
 ## Make a Lantern game
 

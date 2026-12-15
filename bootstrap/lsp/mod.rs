@@ -211,8 +211,7 @@ fn serve() -> Result<()> {
             | "textDocument/completion"
             | "textDocument/signatureHelp"
             | "textDocument/formatting" => {
-                let api = catalog
-                    .get_or_insert_with(|| catalog::load().unwrap_or_else(|_| catalog::fallback()));
+                let api = catalog.get_or_insert_with(catalog::load);
                 feature(method, params, &open, api)
             }
             _ => {

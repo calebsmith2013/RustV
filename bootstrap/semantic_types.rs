@@ -8,6 +8,8 @@ use std::collections::{HashMap, HashSet};
 
 #[path = "standard_types.rs"]
 mod standard;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use standard::editor_signatures;
 
 // Source qualifications are local to one file. The standard catalog
 // already spells its module paths in full.

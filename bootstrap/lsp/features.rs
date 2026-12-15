@@ -159,7 +159,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                     }
                 }
             }
-            if let Some(fields) = standard_fields(api, doc, end) {
+            if let Some(fields) = standard_fields(api, index, doc, end) {
                 for (field, ty) in fields {
                     completion(&mut list, field, 5, &format!("{ty} {field}"), "");
                 }
@@ -191,11 +191,17 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         ] {
             completion(&mut list, name, 14, "RustV keyword", "");
         }
+        // list, set, map and path double as constructors. Keep their call
+        // signatures visible in expressions and the type in annotations.
+        let context = before.trim_end();
+        let annotation = context.ends_with([':', '<']) || context.ends_with("->");
         for name in [
             "int", "i64", "f32", "f64", "text", "bool", "path", "bytes", "unit", "list", "map",
-            "set", "result", "option",
+            "set", "result", "option", "Mount", "Space",
         ] {
-            completion(&mut list, name, 25, "RustV type", "");
+            if annotation || !api.entries.contains_key(name) {
+                completion(&mut list, name, 25, "RustV type", "");
+            }
         }
         let i = doc.starts.partition_point(|&n| n < offset);
         for file in index
@@ -299,21 +305,29 @@ fn argument_names(list: &mut BTreeMap<String, String>, index: &Index, doc: &Docu
 
 fn standard_fields<'a>(
     api: &'a Catalog,
+    index: &Index,
     doc: &Document,
     end: usize,
 ) -> Option<&'a BTreeMap<String, String>> {
-    let qualified = |i: usize| {
-        let (local, module) = doc.imports.get(doc.word(i))?;
-        (!*local && doc.word(i + 1) == ".").then(|| format!("{module}.{}", doc.word(i + 2)))
+    // Resolve the final name for both core types and module paths. A
+    // project function called space must still shadow the core operation.
+    let standard = |i| match index.resolve(doc, i)? {
+        Key::Api(name) => Some(name),
+        _ => None,
     };
     let mut last = end;
     if let Some(binding) = doc.binding_at(doc.word(end), end) {
         let i = binding.index;
         if doc.word(i + 1) == ":" {
-            return api.fields.get(&qualified(i + 2)?);
+            let name = if doc.word(i + 3) == "." { i + 4 } else { i + 2 };
+            return api.fields.get(&standard(name)?);
         }
         if doc.word(i + 1) != "=" {
-            return api.fields.get(&qualified(i.checked_sub(3)?)?);
+            let mut name = i.checked_sub(1)?;
+            if doc.word(name) == ">" {
+                name = type_open(doc, name)?.checked_sub(1)?;
+            }
+            return api.fields.get(&standard(name)?);
         }
         last = doc.initializer_last(i)?;
     }
@@ -333,7 +347,13 @@ fn standard_fields<'a>(
             _ => (),
         }
     }
-    let name = qualified(last.checked_sub(3)?)?;
+    let before_args = last.checked_sub(1)?;
+    let callee = if doc.word(before_args) == ">" {
+        type_arguments_start(doc, before_args)?.checked_sub(1)?
+    } else {
+        before_args
+    };
+    let name = standard(callee)?;
     let mut ty = api.entries.get(&name)?.output.as_str();
     if unwrap {
         ty = ty
@@ -360,21 +380,27 @@ fn completion_kind(symbol: u8) -> u8 {
 // Skip type arguments on calls and collection literals. A comparison or right
 // shift in a neighboring expression must not hide the enclosing call.
 pub(super) fn type_arguments_start(doc: &Document, close: usize) -> Option<usize> {
+    let i = type_open(doc, close)?;
+    if i > 0 && matches!(doc.word(i - 1), "map" | "list" | "set") {
+        return Some(i);
+    }
+    (i >= 3 && doc.word(i - 1) == ":" && doc.word(i - 2) == ":").then(|| i - 2)
+}
+
+// Also used in type positions, where generic records take plain brackets.
+fn type_open(doc: &Document, close: usize) -> Option<usize> {
     if doc.word(close) != ">" {
         return None;
     }
     let mut depth = 1;
     for i in (0..close).rev() {
         match doc.word(i) {
+            ">" if i > 0 && doc.word(i - 1) == "-" => (),
             ">" => depth += 1,
             "<" => {
                 depth -= 1;
                 if depth == 0 {
-                    if i > 0 && matches!(doc.word(i - 1), "map" | "list" | "set") {
-                        return Some(i);
-                    }
-                    return (i >= 3 && doc.word(i - 1) == ":" && doc.word(i - 2) == ":")
-                        .then(|| i - 2);
+                    return Some(i);
                 }
             }
             ";" | "{" | "}" | "=" => break,
@@ -608,12 +634,19 @@ pub(super) fn request(
                 let Some(item) = api.entries.get(&name) else {
                     return Ok("null".into());
                 };
-                let target = if item.browser {
-                    "Playground supported"
-                } else {
-                    "Outside the playground"
-                };
-                format!("{}\n\n{}\n\n{target}", item.signature, item.summary)
+                let mut text = item.signature.clone();
+                if !item.summary.is_empty() {
+                    text.push_str("\n\n");
+                    text.push_str(&item.summary);
+                }
+                if let Some(supported) = item.browser {
+                    text.push_str(if supported {
+                        "\n\nPlayground supported"
+                    } else {
+                        "\n\nOutside the playground"
+                    });
+                }
+                text
             } else {
                 return Ok("null".into());
             };

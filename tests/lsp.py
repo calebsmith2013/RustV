@@ -3,6 +3,7 @@
 from pathlib import Path
 from queue import Queue
 from threading import Thread
+import argparse
 import json
 import os
 import subprocess
@@ -10,9 +11,11 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-driver = Path(sys.argv[1] if len(sys.argv) > 1 else root / "build/rustv").resolve()
-site = Path(os.environ.get("RUSTV_DOCS", driver.with_name("site")))
-catalog = site / "compiled/manual.js"
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("driver", nargs="?", type=Path, default=root / "build/rustv")
+parser.add_argument("--catalog", action="store_true", help="compare all completions with the source exports")
+cli = parser.parse_args()
+driver = cli.driver.resolve()
 
 
 def position(text, word, n=0):
@@ -20,7 +23,34 @@ def position(text, word, n=0):
     return dict(line=prefix.count("\n"), character=len(prefix.split("\n")[-1].encode("utf-16-le")) // 2)
 
 
-def exercise(folder):
+def check_catalog(complete):
+    """Exercise each module and record over stdio, including calls with the same name as a type."""
+    sys.path.insert(0, str(root / "tools"))
+    from docs_api import collect, import_line
+
+    records, modules = {}, {}
+    api = collect(records=records)
+    for entry in api:
+        group, _, name = entry["name"].rpartition(".")
+        params = ", ".join(f"{ty} {key}" for ty, key in zip(entry["types"], entry["args"], strict=True))
+        modules.setdefault(group, {})[name] = f"{entry['name']}({params}) -> {entry['returns']}"
+    for group, calls in modules.items():
+        statement = import_line(group, "") if group else ""
+        prefix = group + "." if group else ""
+        found = complete(f"{statement}\nfn main() {{ {prefix}completion_point(); }}")
+        for name, signature in calls.items():
+            assert found.get(name, {}).get("detail") == signature, (signature, found.get(name))
+    for name, fields in records.items():
+        group, _, _ = name.rpartition(".")
+        statement = import_line(group, "") if group else ""
+        found = complete(f"{statement}\nfn main() {{ let value: {name} = stub(); value.completion_point; }}")
+        for field in fields:
+            key = field.rsplit(" ", 1)[-1]
+            assert found.get(key, {}).get("detail") == field, (name, field, found.get(key))
+    print(f"Verified {len(api)} call signatures and {sum(map(len, records.values()))} record fields over stdio")
+
+
+def exercise(folder, *, manual=None, description=""):
     main = folder / "main.rv"
     day = folder / "day.rv"
     night = folder / "night.rv"
@@ -53,7 +83,10 @@ fn bonus() -> int { return 2; }
     (folder / "RustV.toml").write_text('[package]\nname = "editor"\n')
     inbox = Queue()
     pending = []
-    proc = subprocess.Popen([driver, "lsp", "--stdio"], cwd=folder, stdin=subprocess.PIPE,
+    env = os.environ.copy()
+    if manual is not None:
+        env["RUSTV_DOCS"] = str(manual)
+    proc = subprocess.Popen([driver, "lsp", "--stdio"], cwd=folder, env=env, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def reader():
@@ -106,6 +139,11 @@ fn bonus() -> int { return 2; }
         send("textDocument/didChange", dict(textDocument=dict(uri=uri, version=version),
                                            contentChanges=[dict(text=text, **other)]))
 
+    def shutdown():
+        assert ask("shutdown") is None
+        send("exit")
+        assert proc.wait(timeout=10) == 0, proc.stderr.read().decode()
+
     try:
         packet(b"{")
         assert wait(lambda r: r.get("id") is None)["error"]["code"] == -32700
@@ -122,6 +160,83 @@ fn bonus() -> int { return 2; }
         ask("unknown", error=-32601)
         ask("textDocument/hover", dict(textDocument=dict(uri="file://remote/a.rv")), error=-32602)
         send("textDocument/didOpen", dict(textDocument=dict(uri=uri, version=1, languageId="rustv", text=src)))
+        entries = feature("completion", "lists.map", 6)
+        signature = "seq.map(list<T> items, fn(T) -> U transform) -> list<U>"
+        assert any(c["label"] == "map" and c["detail"] == signature for c in entries), entries[:3]
+        assert not any(c["label"] == "foreign_name" for c in entries)
+        hover = feature("hover", "lists.map", 7)["contents"]["value"]
+        assert hover.splitlines()[0] == signature, hover
+        hint = feature("signatureHelp", ",day.score", 1)
+        assert hint["activeParameter"] == 1 and hint["signatures"][0]["parameters"] == [
+            {"label": "list<T> items"}, {"label": "fn(T) -> U transform"}], hint
+        if manual is not None:
+            assert hover == signature + description, hover
+            sample = """use std iter as it;
+use std http as h;
+use sdk gzip;
+use std grid as g;
+fn status(h.Response r) -> int { r.status }
+fn view(g.Grid<list<int>> board) -> int { board.width }
+fn location(Mount m) -> path { m.root }
+fn main() -> result<unit> {
+    let p: path = path(".");
+    let report = space(p)?;
+    let free = report.available;
+    let value: Space = report;
+    let n = value.blocks;
+    let filled = g.filled::<int>(2, 1, 0)?;
+    let rows = filled.height;
+    let seq = it.scan(it.once(1), "", |s, n| s + int_text(n));
+    let out = gzip.compress(b"hello", 5);
+    let t = text.trim(" x ");
+    ok(())
+}"""
+            edit(2, sample)
+
+            def members(word):
+                result = ask("textDocument/completion", dict(textDocument=doc, position=position(sample, word)))
+                return {item["label"]: item for item in result}
+
+            scan = members("scan(")["scan"]
+            assert scan["detail"] == ("iter.scan(iter.Iter<T> source, A initial, "
+                                       "iter.Reducer<A, T> combine) -> iter.Iter<A>"), scan
+            assert "stale" not in str(scan)
+            assert "gzip.compress(bytes data, int level)" in members("compress(")["compress"]["detail"]
+            fields = members("status }")
+            assert fields["status"]["detail"] == "int status" and "bogus" not in fields, fields
+            assert members("path =")["path"]["kind"] == 25
+            calls = members('path(".")')
+            for name in ("path", "map", "list", "set"):
+                assert calls[name]["detail"].startswith(name + "("), calls[name]
+            for word, ty in [("width }", "int"), ("height;", "int"), ("root }", "path"),
+                             ("available;", "int"), ("blocks;", "int")]:
+                field = word.rstrip(" };")
+                found = members(word)
+                assert found.get(field, {}).get("detail") == ty + " " + field, (word, found)
+            trim = members("trim(")["trim"]
+            assert trim["additionalTextEdits"][0]["newText"] == "use std text;\n", trim
+            sample = """struct Place(text title);
+fn space(path file) -> result<Place> { ok(Place("local")) }
+fn main() -> result<unit> {
+    let place = space(path("."))?;
+    print(place.title);
+    ok(())
+}"""
+            edit(3, sample)
+            assert "available" not in members("title);\n    ok")
+            if cli.catalog and not manual.exists():
+                version = 3
+
+                def complete(text):
+                    nonlocal sample, version
+                    version += 1
+                    sample = text
+                    edit(version, sample)
+                    return members("completion_point")
+
+                check_catalog(complete)
+            shutdown()
+            return
         result = diagnostics(1)
         assert not result, result
         found = feature("definition", "day.score", 5)
@@ -151,12 +266,6 @@ fn bonus() -> int { return 2; }
         for name in ["3bad", "not valid", "fn", "_", "bonus", "bad🌱", "new.name"]:
             ask("textDocument/rename", dict(textDocument=doc, position=position(src, "day.score", 7),
                                             newName=name), error=-32602)
-        if catalog.exists():
-            entries = feature("completion", "lists.map", 6)
-            assert any(c["label"] == "map" and "list<U>" in c["detail"] for c in entries), entries[:3]
-            hover = feature("hover", "lists.map", 7)["contents"]["value"]
-            assert "seq.map" in hover and "Playground supported" in hover, hover
-            assert feature("signatureHelp", ",day.score", 1)["activeParameter"] == 1
         formatted = feature("formatting", options=dict(tabSize=4, insertSpaces=True))[0]["newText"]
         assert "let total = 4;" in formatted and "fn main() {" in formatted
 
@@ -456,29 +565,28 @@ fn main() {
         for use in [");\n    let nested", "8, third: 5"]:
             args = [item for item in at_label("completion", use) if item["label"].endswith(":")]
             assert len(args) == 1 and args[0]["label"] == "second:" and args[0]["insertText"] == "second: ", args
-        if catalog.exists():
-            sample = '// Copyright\r\nfn main(){ print(text.trim(" ok ")); }'
-            edit(31, sample)
-            trim = next(item for item in at_label("completion", "trim(") if item["label"] == "trim")
-            start = dict(line=1, character=0)
-            assert trim["additionalTextEdits"] == [dict(range=dict(start=start, end=start),
-                                                         newText="use std text;\r\n")], trim
-            sample = """use std http as h;
+        sample = '// Copyright\r\nfn main(){ print(text.trim(" ok ")); }'
+        edit(31, sample)
+        trim = next(item for item in at_label("completion", "trim(") if item["label"] == "trim")
+        start = dict(line=1, character=0)
+        assert trim["additionalTextEdits"] == [dict(range=dict(start=start, end=start),
+                                                     newText="use std text;\r\n")], trim
+        sample = """use std http as h;
 fn status_code(h.Response response) -> int { response.status }
 fn fetch(map<text, text> headers) -> result<int> {
     let r = h.get("example", headers, 5)?;
     ok(r.status)
 }
 fn main() {}"""
-            edit(32, sample)
-            assert diagnostics(32) == []
-            for use in ["status }", "status)"]:
-                members = at_label("completion", use)
-                assert {"body", "status"} <= {m["label"] for m in members if m["kind"] == 5}, members
-            sample = """struct Label(text name);
+        edit(32, sample)
+        assert diagnostics(32) == []
+        for use in ["status }", "status)"]:
+            members = at_label("completion", use)
+            assert {"body", "status"} <= {m["label"] for m in members if m["kind"] == 5}, members
+        sample = """struct Label(text name);
 fn main() { let text = Label("hello"); print(text.name); }"""
-            edit(33, sample)
-            assert [i["label"] for i in at_label("completion", "name); }")] == ["name"]
+        edit(33, sample)
+        assert [i["label"] for i in at_label("completion", "name); }")] == ["name"]
         sample = """use local sunrise as day;
 fn total(int amount) -> int { amount + 1 }
 fn main() {
@@ -730,16 +838,34 @@ fn main() {
         assert at_label("definition", "double")["uri"] == (dep / "lib.rv").as_uri()
         ask("textDocument/rename", dict(textDocument=doc, position=position(sample, "double"),
                                          newName="twice"), error=-32602)
-        assert ask("shutdown") is None
-        send("exit")
-        assert proc.wait(timeout=10) == 0, proc.stderr.read().decode()
+        shutdown()
     finally:
         if proc.poll() is None:
             proc.kill()
         proc.wait()
 
 
+with tempfile.TemporaryDirectory(prefix="RustV catalog ") as tmp:
+    folder = Path(tmp).resolve()
+    manual = folder / "manual"
+    exercise(folder, manual=manual)
+    data = manual / "compiled/manual.js"
+    data.parent.mkdir(parents=True)
+    data.write_text("const MANUAL = invalid;", encoding="utf-8")
+    exercise(folder, manual=manual)
+    doc = dict(name="seq.map", args=["items", "transform"], types=["list<T>", "fn(T) -> U"],
+               returns="list<U>", summary="Current documentation", browser=True)
+    for version, description in [("0.0.0", ""), ((root / "VERSION").read_text().strip(),
+                                               "\n\nCurrent documentation\n\nPlayground supported")]:
+        saved = dict(version=version, api=[
+            None, dict(doc, name="seq.foreign_name"), doc,
+            dict(doc, name="iter.scan", summary="stale"),
+            dict(doc, args=["sequence", "transform"], summary="renamed argument"),
+            dict(doc, returns="list<T>", summary="different return type"),
+        ], apiFields={"http.Response": {"bogus": "int"}})
+        data.write_text("const MANUAL = " + json.dumps(saved) + ";", encoding="utf-8")
+        exercise(folder, manual=manual, description=description)
+print("Embedded signatures, auto-imports and fields passed with absent, broken, stale and matching manuals")
 with tempfile.TemporaryDirectory(prefix="RustV editor # 🌙 ") as tmp:
     exercise(Path(tmp).resolve())
-print("LSP search, verified project renames, UTF-16 navigation, unsaved diagnostics and formatting passed",
-      "with the offline API catalog" if catalog.exists() else "without the optional manual")
+print("LSP search, verified project renames, UTF-16 navigation, unsaved diagnostics and formatting passed")
