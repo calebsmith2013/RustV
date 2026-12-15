@@ -11,7 +11,7 @@ use std::process::Command;
 use std::time::Instant;
 
 const USAGE: &str =
-    "usage: rustv test [PROJECT | SOURCE...] [--filter TEXT] [--list] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--bench [--iterations N]]";
+    "usage: rustv test [--workspace [--package NAME]] [PROJECT | SOURCE...] [--filter TEXT] [--list] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--bench [--iterations N]]";
 
 pub(super) struct Case {
     location: String,
@@ -194,6 +194,7 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
     for arg in args {
         match arg.to_str() {
             Some("--locked") => paths.push(arg),
+            Some("--workspace" | "--package") if !direct => paths.push(arg),
             Some("--list") if !list => list = true,
             Some("--history") if direct && !history => history = true,
             Some("--coverage") if !measure => measure = true,
@@ -218,7 +219,7 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
     {
         return Err("use --history or --list separately from benchmark measurements".into());
     }
-    let mut iterations = match count {
+    let iterations = match count {
         Some(arg) if bench => Some(
             arg.to_str()
                 .and_then(|s| s.parse::<u64>().ok())
@@ -228,22 +229,97 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
         Some(_) => return Err("--iterations needs --bench".into()),
         None => (bench && !direct).then_some(100),
     };
-    let (mut files, root, owned, production) = if let Some(p) = workspace::resolve(&paths)? {
+    let request = Request {
+        direct,
+        history,
+        filter,
+        list,
+        bench,
+        measure,
+        lcov,
+        minimum,
+        iterations,
+    };
+    if workspace::Group::requested(&paths) {
+        if request.lcov.is_some() {
+            return Err(
+                "choose a single project for --lcov. Use --coverage for per-member reports".into(),
+            );
+        }
+        let group = workspace::Group::load(&paths)?;
+        let mut matched = 0;
+        group.each(if list { "Listing" } else { "Testing" }, |project| {
+            let checked = group.test_inputs(project)?;
+            matched += suite(
+                &request,
+                None,
+                Some(checked.as_ref().unwrap_or(project)),
+                &[],
+            )?;
+            Ok(())
+        })?;
+        if let Some(text) = &request.filter {
+            if matched == 0 {
+                return Err(format!("no cases matched {text:?}"));
+            }
+        }
+        return Ok(());
+    }
+    if paths.iter().any(|arg| arg == "--package") {
+        return Err("--package needs --workspace".into());
+    }
+    let project = workspace::resolve(&paths)?;
+    if suite(&request, options, project.as_ref(), &paths)? == 0 {
+        if let Some(text) = request.filter {
+            return Err(format!("no cases matched {text:?}"));
+        }
+    }
+    Ok(())
+}
+
+struct Request {
+    direct: bool,
+    history: bool,
+    filter: Option<String>,
+    list: bool,
+    bench: bool,
+    measure: bool,
+    lcov: Option<OsString>,
+    minimum: Option<OsString>,
+    iterations: Option<u64>,
+}
+
+fn suite(
+    request: &Request,
+    options: Option<benchmark::Options>,
+    project: Option<&workspace::Project>,
+    paths: &[OsString],
+) -> Result<usize> {
+    let Request {
+        direct,
+        history,
+        list,
+        bench,
+        measure,
+        mut iterations,
+        ..
+    } = *request;
+    let (mut files, root, owned, production) = if let Some(p) = project {
         let tests = p.tests()?;
-        let mut files = p.files;
+        let mut files = p.files.clone();
         files.splice(p.owned..p.owned, tests.iter().cloned());
-        (files, p.root, p.owned + tests.len(), p.owned)
+        (files, p.root.clone(), p.owned + tests.len(), p.owned)
     } else {
         let n = paths.len();
         (
-            paths.into_iter().map(PathBuf::from).collect(),
+            paths.iter().map(PathBuf::from).collect(),
             PathBuf::from("."),
             n,
             n,
         )
     };
     if history {
-        return benchmark::history(&root);
+        return benchmark::history(&root).map(|_| 0);
     }
     let mut cases = BTreeMap::new();
     for file in &files[..owned] {
@@ -258,17 +334,17 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
             &mut cases,
         )?;
     }
-    if let Some(text) = filter {
-        cases.retain(|name, _| name.contains(&text));
+    if let Some(text) = &request.filter {
+        cases.retain(|name, _| name.contains(text));
         if cases.is_empty() {
-            return Err(format!("no cases matched {text:?}"));
+            return Ok(0);
         }
     }
     if list {
-        for (name, case) in cases {
+        for (name, case) in &cases {
             println!("{name}  {}", case.location);
         }
-        return Ok(());
+        return Ok(cases.len());
     }
     let mut measurements = if let Some(options) = options {
         if cases.is_empty() {
@@ -285,7 +361,10 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
             return Err("coverage needs at least one test".into());
         }
         Some(test_coverage::Coverage::new(
-            &files, production, lcov, minimum,
+            &files,
+            production,
+            request.lcov.clone(),
+            request.minimum.clone(),
         )?)
     } else {
         None
@@ -370,5 +449,5 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
     if let Some(plan) = measurements {
         plan.finish(&root)?;
     }
-    Ok(())
+    Ok(cases.len())
 }

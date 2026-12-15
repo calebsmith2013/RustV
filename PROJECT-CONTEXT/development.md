@@ -6,7 +6,7 @@ Keep the source preview in [the README](../README.md) separate from the stable i
 
 ## 0.0.6 development
 
-The editor catalog now indexes 2,205 calls. The library adds structured errors, streaming I/O, graph analysis, fallible values and interval operations. See [library verification](library.md).
+The editor catalog now indexes 2,205 calls. All 571 API examples passed full checks. [Native workspaces](projects.md#native-workspaces) group packages for checks, tests, dependency reports and lock updates. The library adds structured errors, streaming I/O, graph analysis, fallible values and interval operations. See [library verification](library.md).
 
 The [0.0.5 development snapshot](https://github.com/ktheindifferent/RustV/commit/511e65c) is part of main and has no release tag. Use it as a performance baseline. Backward compatibility becomes a goal at 1.0. Until then prioritize language semantics, the compiler architecture, library design and speed. Record intentional source changes in the changelog. Keep the three compiler stages in agreement and verify current programs on native and compiled WebAssembly. Leave playground changes, new games and tutorials on hold.
 
@@ -28,7 +28,7 @@ The host was also building other software. Clock rates and absolute times varied
 
 ### Remaining work
 
-Planned work includes more compiler passes in RustV, streaming and collection APIs, diagnostics and editor tools, multi-package workspaces and a current reference. Verify with the six native SDK builds.
+Planned work includes more compiler passes in RustV, diagnostics and editor tools, and a current reference. Verify with the six native SDK builds.
 
 ## 0.0.5 development
 

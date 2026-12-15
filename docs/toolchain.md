@@ -57,7 +57,7 @@ sources = ["src/score.rv"]
 music = { path = "../music" }
 ```
 
-Paths start at the manifest directory. Listing `sources` switches off sibling discovery. The entry is always included, even with `sources = []`. A dependency points to a local library directory or a single `.rv` file. RustV follows nested dependencies, shares duplicate sources, and reports cycles and conflicting paths. It does not download packages or run build scripts to discover source files. The separate [Cargo migration workflow](native-projects.md) uses `[workspace]` and `rustv project`.
+Paths start at the manifest directory. Listing `sources` switches off sibling discovery. The entry is always included, even with `sources = []`. A dependency points to a local library directory or a single `.rv` file. RustV follows nested dependencies, shares duplicate sources, and reports cycles and conflicting paths. It does not download packages or run build scripts to discover source files. Use [native workspaces](#work-with-several-packages) to run a command across packages.
 
 Keep names from different libraries separate with [local modules](language.md#local-modules).
 A dependency key selects files. Import the name declared in those files with
@@ -87,6 +87,46 @@ to accept them. A changed path, a new sibling source or different line
 endings can change a checksum. Moving the workspace as a whole preserves
 the relative paths. The lock tracks local dependencies only. Keep
 `Cargo.lock` too when using external Cargo packages.
+
+### Work with several packages
+
+A workspace groups RustV packages for checks, tests and lock updates. Place a `RustV.toml` above the package directories and list them in the order you want to visit them.
+
+```toml
+[workspace]
+members = ["libraries/units", "libraries/report", "viewer"]
+```
+
+Give every member its own `RustV.toml` and a unique package name. For example, `viewer/RustV.toml` can select one of the libraries.
+
+```toml
+[package]
+name = "viewer"
+
+[dependencies]
+report = "../libraries/report"
+```
+
+Only declared dependencies contribute source files. If `report` needs `units`, declare `units = "../units"` under `[dependencies]` in `libraries/report/RustV.toml`. Use `rustv tree` in a package to show each dependency name and resolved path. Repeated paths are marked `(*)` and expanded once per package. Use `--json` for a list of packages with a name, path and edges. Each edge has `from`, `alias` and `path`. Paths are relative to the selected package or workspace root.
+
+```sh
+rustv tree --workspace
+rustv tree --workspace --json
+rustv sources --workspace --package viewer
+rustv check --fast --workspace
+rustv lock --workspace
+rustv lock --check --workspace
+rustv check --workspace --locked
+rustv test --workspace --locked --filter totals
+```
+
+With no path, `--workspace` searches upward from your current directory through the nearest Git root. You can also give the workspace directory or its `RustV.toml` explicitly. Add `--package NAME` to select a single member. Ordinary commands in a member directory still operate on that package. A `lib.rv` entry selects library checking automatically under `--workspace`. Pass `--lib` to check custom library entry names.
+
+Each package runs its own tests with its own working directory and fixtures. Test names can repeat across packages. A filter only needs a match in one selected package. A failing package leaves the others free to run. Use `--coverage` for separate reports and choose an individual package directory for `--lcov`.
+
+Commit a `RustV.lock` in each package. RustV prepares every selected lock before replacing any file. Each replacement is atomic. An interruption during publication can leave some packages updated. Run `rustv lock --check --workspace` to verify them all. With `--locked`, all selected locks must pass before the first test runs. The runner checks each lock again before starting its suite.
+
+A workspace manifest contains only `[workspace]` with 1 to 256 member directories. Use relative paths with forward slashes inside the workspace. Keep symlinks, wildcards and parent components out of member paths. The separate [Cargo migration commands](native-projects.md) use `siblings` and `mounts` in their own manifests.
 
 ### Start a practice project
 

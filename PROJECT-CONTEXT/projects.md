@@ -43,6 +43,12 @@ available target headers. Only the exact native binary runs.
 
 ## Project selection and commands
 
+### Native workspaces
+
+`tools/rust-import/src/manifest.rs` accepts a virtual `[workspace]` with explicit `members` for native RustV commands. Cargo migration retains its separate `siblings` and `mounts` protocol. `bootstrap/workspace/group.rs` checks member paths and names before invoking isolated project commands. `--package` selects by name. Keep `workspace::Project` responsible for dependencies and source order. `bootstrap/workspace/tree.rs` reads its edges directly and uses the lockfile path format for relocatable JSON.
+
+Each member owns its lock. `bootstrap/lockfile.rs` stages all selected updates before publishing per-file replacements. Locked suites verify the group first, then resolve and verify each package again in case earlier tests changed an input. Run `python3 tests/workspaces.py` for three-stage checks, retained source ownership, repeated dependencies, independent fixtures, failed publications, relocation and Git boundaries. See [the command reference](../docs/toolchain.md#work-with-several-packages).
+
 ### Standalone checks
 
 `bootstrap/frontend.rs` runs the same project selection, declaration, body and inference passes as a build. Enter it after resolving sources and before allocating a temporary directory or importing native code. Keep `Libraries::frontend_only` independent of raw backend error settings. The standard catalog is complete for applications. An emitted module can still call host functions. `rustv-import` supplies TOML parsing and lock hashes when present. Run `python3 tests/fast_check.py`, `python3 tests/locks.py` and `python3 tests/docs_api.py --from-source --fast`. Run the last command with `--check` in place of `--fast` to include the host-specific examples.

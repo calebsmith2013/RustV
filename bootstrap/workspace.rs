@@ -8,11 +8,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod group;
+pub(super) use group::Group;
+pub(super) mod tree;
+
 const MANIFEST: &str = "RustV.toml";
 const LIMIT: usize = 1024;
 
 #[derive(Default)]
 struct Package {
+    members: Vec<PathBuf>,
     name: Option<String>,
     entry: Option<PathBuf>,
     explicit: bool,
@@ -46,6 +51,7 @@ fn read_manifest(path: &Path) -> Result<Package> {
     while let Some(key) = values.next() {
         let value = values.next().ok_or("incomplete manifest data")?;
         match key {
+            "member" => package.members.push(value.into()),
             "name" => package.name = Some(value.to_owned()),
             "entry" => package.entry = Some(value.into()),
             "version" => (),
@@ -177,10 +183,12 @@ pub(super) struct Project {
     pub manifests: Vec<PathBuf>,
     pub bindings: BTreeMap<String, PathBuf>,
     pub dependencies: BTreeSet<PathBuf>,
+    edges: BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
 }
 
 #[derive(Default)]
 struct Graph {
+    edges: BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
     active: Vec<PathBuf>,
     seen: BTreeSet<PathBuf>,
     bindings: BTreeMap<String, PathBuf>,
@@ -230,6 +238,12 @@ impl Graph {
         let path = root.join(MANIFEST);
         let package = if path.try_exists().map_err(|e| e.to_string())? {
             let info = read_manifest(&path)?;
+            if !info.members.is_empty() {
+                return Err(format!(
+                    "{} is a workspace. Use --workspace or select a member directory",
+                    path.display()
+                ));
+            }
             self.manifests.push(path);
             info
         } else {
@@ -262,6 +276,10 @@ impl Graph {
         for (dep, relative) in package.dependencies {
             let path = root.join(&relative);
             let target = canonical(&path).map_err(|e| format!("local dependency {dep}: {e}"))?;
+            self.edges
+                .entry(id.clone())
+                .or_default()
+                .insert(dep.clone(), target.clone());
             if let Some(previous) = self.bindings.insert(dep.clone(), target.clone()) {
                 if previous != target {
                     return Err(format!(
@@ -332,6 +350,7 @@ impl Project {
         let mut graph = Graph::default();
         let (name, entry, owned) = graph.visit(root)?;
         Ok(Self {
+            edges: graph.edges,
             root: root.to_owned(),
             name,
             entry,
@@ -394,7 +413,17 @@ pub(super) fn artifact_dir(root: &Path, folder: &str, create: bool) -> Result<Pa
 }
 
 pub(super) fn describe(args: &[OsString]) -> Result<()> {
-    let project = resolve(args)?.ok_or("usage: rustv sources [PROJECT]")?;
+    if Group::requested(args) {
+        for project in Group::load(args)?.projects {
+            describe_project(&project);
+        }
+    } else {
+        describe_project(&resolve(args)?.ok_or("usage: rustv sources [PROJECT]")?);
+    }
+    Ok(())
+}
+
+fn describe_project(project: &Project) {
     println!("{}", project.name);
     for (index, file) in project.files.iter().enumerate() {
         let kind = if *file == project.entry {
@@ -406,7 +435,6 @@ pub(super) fn describe(args: &[OsString]) -> Result<()> {
         };
         println!("{kind} {}", file.display());
     }
-    Ok(())
 }
 
 pub(super) fn resolve(args: &[OsString]) -> Result<Option<Project>> {
@@ -416,7 +444,8 @@ pub(super) fn resolve(args: &[OsString]) -> Result<Option<Project>> {
         if rest.iter().any(|a| a == "--locked") {
             return Err("duplicate --locked".into());
         }
-        let project = resolve(&rest)?.ok_or("--locked requires a project directory or RustV.toml")?;
+        let project =
+            resolve(&rest)?.ok_or("--locked requires a project directory or RustV.toml")?;
         super::lockfile::verify(&project)?;
         return Ok(Some(project));
     }

@@ -55,10 +55,6 @@ fn package_name(name: &str) -> bool {
 
 fn parse(raw: &str) -> Result<Vec<u8>, String> {
     let root = raw.parse::<Table>().map_err(|e| e.to_string())?;
-    if root.contains_key("workspace") {
-        return Err("this is a Cargo migration workspace. Use rustv project check".into());
-    }
-    fields(&root, &["package", "dependencies"], "manifest")?;
     let mut output = vec![];
     let mut pair = |key: &str, value: &str| {
         output.extend_from_slice(key.as_bytes());
@@ -66,6 +62,37 @@ fn parse(raw: &str) -> Result<Vec<u8>, String> {
         output.extend_from_slice(value.as_bytes());
         output.push(0);
     };
+    if let Some(workspace) = root.get("workspace") {
+        let table = workspace.as_table().ok_or("expected a [workspace] table")?;
+        if !table.contains_key("members")
+            && table
+                .keys()
+                .all(|key| matches!(key.as_str(), "siblings" | "mounts"))
+        {
+            return Err("this is a Cargo migration workspace. Use rustv project check".into());
+        }
+        fields(&root, &["workspace"], "workspace manifest")?;
+        fields(table, &["members"], "workspace")?;
+        let members = table
+            .get("members")
+            .and_then(Value::as_array)
+            .filter(|items| (1..=256).contains(&items.len()))
+            .ok_or("workspace.members must list between 1 and 256 directories")?;
+        for item in members {
+            let name = string(item, "workspace.members")?;
+            if name.contains(['\\', ':'])
+                || name.split('/').any(|s| matches!(s, "" | "." | ".."))
+                || Path::new(name).is_absolute()
+            {
+                return Err(
+                    "workspace.members needs relative directories inside the workspace".into(),
+                );
+            }
+            pair("member", name);
+        }
+        return Ok(output);
+    }
+    fields(&root, &["package", "dependencies"], "manifest")?;
     if let Some(package) = root.get("package") {
         let package = package.as_table().ok_or("expected a [package] table")?;
         fields(package, &["name", "version", "entry", "sources"], "package")?;
@@ -218,7 +245,9 @@ pub fn hash_files() -> Result<(), String> {
     use sha2::{Digest, Sha256};
     use std::io::{self, Read};
     let mut request = String::new();
-    io::stdin().read_to_string(&mut request).map_err(|e| e.to_string())?;
+    io::stdin()
+        .read_to_string(&mut request)
+        .map_err(|e| e.to_string())?;
     let mut lines = String::new();
     for name in request.split_terminator('\0') {
         let mut file = std::fs::File::open(name).map_err(|e| format!("{name}: {e}"))?;

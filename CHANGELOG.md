@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Native workspaces](docs/toolchain.md#work-with-several-packages) run checks, tests and lock updates across packages. Use `--workspace` with `--package NAME` to select a member. `rustv tree` prints local dependencies in text or JSON.
+
 - The new [ranges module](docs/api/ranges.md) provides 34 operations in RustV for half-open spans. Combine selections, find gaps, measure simultaneous use, schedule requests and look up positions in a sparse selection.
 
 - [Scoped readers and writers](docs/api/io.md#publish-validated-output) close on return, expire aliases and discard staged output when a callback fails. The native `io` module adds 22 calls, including bounded records, [typed JSON Lines](docs/api/io.md#stream-typed-json-lines), byte offsets and streaming folds in RustV.

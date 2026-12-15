@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub(super) const NAME: &str = "RustV.lock";
@@ -157,46 +157,91 @@ pub(super) fn verify(project: &workspace::Project) -> Result<()> {
     ))
 }
 
+// Stage every selected lock before publishing the first. Bad manifests,
+// missing assets and unrecognized existing locks cannot partially update
+// a workspace. Each individual rename or new-file link is atomic.
+struct Prepared {
+    path: PathBuf,
+    count: usize,
+    update: Option<(Work, Option<String>)>,
+}
+
+impl Prepared {
+    fn stage(project: &workspace::Project) -> Result<Self> {
+        let path = project.root.join(NAME);
+        let old = previous(&path)?;
+        let raw = contents(project)?;
+        if raw.len() > 16 * 1024 * 1024 {
+            return Err("dependency lock exceeds 16 MiB".into());
+        }
+        let update = if old.as_ref() == Some(&raw) {
+            None
+        } else {
+            let work = Work::new(&project.root)?;
+            fs::write(work.0.join(NAME), raw).map_err(|e| e.to_string())?;
+            Some((work, old))
+        };
+        Ok(Self {
+            path,
+            count: project.bindings.len(),
+            update,
+        })
+    }
+
+    fn publish(self) -> Result<()> {
+        let path = self.path;
+        if let Some((work, old)) = self.update {
+            let staged = work.0.join(NAME);
+            if old.is_some() {
+                if previous(&path)? != old {
+                    return Err(format!("{} changed while generating it", path.display()));
+                }
+                fs::rename(staged, &path).map_err(|e| e.to_string())?;
+            } else {
+                // Publish without clobbering an unrelated file created concurrently.
+                fs::hard_link(&staged, &path)
+                    .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+            }
+        }
+        println!(
+            "Locked {} local dependencies in {}",
+            self.count,
+            path.display()
+        );
+        Ok(())
+    }
+}
+
 pub(super) fn run(args: &[OsString]) -> Result<()> {
     let mut args = args.to_vec();
     let check = super::watch::take(&mut args, "--check");
-    if args
-        .iter()
-        .any(|arg| arg.as_encoded_bytes().starts_with(b"-"))
-    {
-        return Err(USAGE.into());
-    }
-    let project = workspace::resolve(&args)?.ok_or(USAGE)?;
-    let path = project.root.join(NAME);
+    let projects = if workspace::Group::requested(&args) {
+        if args.iter().any(|a| a == "--locked") {
+            return Err("use lock --check to verify workspace dependencies".into());
+        }
+        workspace::Group::load(&args)?.projects
+    } else {
+        if args
+            .iter()
+            .any(|arg| arg.as_encoded_bytes().starts_with(b"-"))
+        {
+            return Err(USAGE.into());
+        }
+        vec![workspace::resolve(&args)?.ok_or(USAGE)?]
+    };
     if check {
-        verify(&project)?;
-        println!("Verified {}", path.display());
+        for project in &projects {
+            verify(project)?;
+            println!("Verified {}", project.root.join(NAME).display());
+        }
         return Ok(());
     }
-    let old = previous(&path)?;
-    let raw = contents(&project)?;
-    if raw.len() > 16 * 1024 * 1024 {
-        return Err("dependency lock exceeds 16 MiB".into());
+    let staged = projects
+        .iter()
+        .map(Prepared::stage)
+        .collect::<Result<Vec<_>>>()?;
+    for lock in staged {
+        lock.publish()?;
     }
-    if old.as_ref() != Some(&raw) {
-        let work = Work::new(&project.root)?;
-        let staged = work.0.join(NAME);
-        fs::write(&staged, raw).map_err(|e| e.to_string())?;
-        if old.is_some() {
-            if previous(&path)? != old {
-                return Err("RustV.lock changed while generating it".into());
-            }
-            fs::rename(staged, &path).map_err(|e| e.to_string())?;
-        } else {
-            // Publish without clobbering an unrelated file created concurrently.
-            fs::hard_link(&staged, &path)
-                .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
-        }
-    }
-    println!(
-        "Locked {} local dependencies in {}",
-        project.bindings.len(),
-        path.display()
-    );
     Ok(())
 }
