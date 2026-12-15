@@ -185,7 +185,11 @@ impl Declarations {
             let item = &words[symbol.first..symbol.end];
             let name = &item[1];
             if matches!(item[0].as_str(), "struct" | "enum") {
-                let modifier = symbol.first.checked_sub(1).map_or("", |i| words[i].as_str());
+                let modifier = match &words[..symbol.first] {
+                    [.., format, sparse] if format == "json" && sparse == "sparse" => "json",
+                    [.., word] => word.as_str(),
+                    [] => "",
+                };
                 self.typing.rules.declare(name, modifier);
             }
             match item[0].as_str() {

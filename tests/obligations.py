@@ -104,4 +104,23 @@ impl Scored for Order { fn score(self) -> int { self.price } }
         subprocess.run([stage, "emit-module", main, library, "-o", root / "accepted.rs"],
                        env=env, check=True, timeout=30)
         subprocess.run([stage, "check", main, library], check=True, timeout=60)
+    library.write_text("""use std json;
+json sparse struct Label<T>(T value, option<text> note);
+""")
+    main.write_text("""use std json;
+fn store<T: json>(T data) -> result<text> { json.encode_record(data) }
+fn main() -> result<unit> {
+    print(store(Label(12, none()))?);
+    ok(())
+}
+""")
+    for stage in STAGES:
+        for files in ([main, library], [library, main]):
+            subprocess.run([stage, "check", "--fast", *files], env=env, check=True, timeout=30)
+        subprocess.run([stage, "check", main, library], check=True, timeout=60)
+    main.write_text("""use std json;
+struct Unencoded(int id);
+fn main() { let value = json.encode_record(Label(Unencoded(2), none())); }
+""")
+    rejected([main, library], "expected a JSON-compatible type, found `Unencoded`", sync=False)
 print("Generic requirements agree on records, variants, aliases, containers and cross-file calls")

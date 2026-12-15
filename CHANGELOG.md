@@ -26,6 +26,8 @@
 
 ### Fixed
 
+- A `json sparse struct` now satisfies the `json` bound, including when nested inside a generic record in another source file. The checker still validates the types of generic fields.
+
 - Standalone checks now diagnose misspelled fields and type mismatches in nested library and Lantern records. Calls into RustV library modules preserve their declared generic bounds and parameter order, even through import aliases.
 
 - RustV checks generic function and method bodies against their declared parameters, even when unused. It diagnoses concrete defaults and return values that cannot work for every caller, mixed-up parameters and missing bounds on forwarded calls.
