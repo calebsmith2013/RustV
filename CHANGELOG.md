@@ -4,6 +4,7 @@
 
 ### Added
 
+- [Line coverage](docs/toolchain.md#measure-line-coverage) in `rustv test` reports missed RustV lines per file. Use `--filter` to measure selected tests, `--lcov FILE` to save a report and `--min-coverage PERCENT` to enforce a minimum.
 - [Parameterized tests and generated inputs](docs/api/test.md#check-rows-of-data) support named cases, seeded trials and automatic reduction of failing inputs. The failure record preserves the original input and the seed for replay.
 - [HTTP clients](docs/api/http.md#reuse-a-client) reuse connections and support typed JSON, form and binary requests. Inspect headers, stream a response with a byte limit or close it early. Each request shares one deadline across the queue, headers and body.
 - [File operations](docs/api/fs.md#own-a-temporary-directory) support owned temporary directories, staged directory publication, byte-limited file and tree copies, and transactional UTF-8 edits. A failed callback leaves the previous content in place. Concurrent edits through `fs.update_text` in the same process detect conflicts.

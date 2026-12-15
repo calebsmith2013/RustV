@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Check RustV coverage against source lines, isolated cases and LCOV files."""
+from pathlib import Path
+import os
+import subprocess
+import tempfile
+
+from module_examples import STAGES
+
+
+def invoke(driver, *args, error=None):
+    result = subprocess.run([driver, "test", *args], cwd=work, capture_output=True,
+                            text=True, encoding="utf-8", timeout=180)
+    text = result.stdout + result.stderr
+    if error is None:
+        assert result.returncode == 0, text
+    else:
+        assert result.returncode and error in text, text
+    return text
+
+
+def records(path):
+    data = {}
+    for record in path.read_text(encoding="utf-8").strip().split("end_of_record"):
+        if not record.strip():
+            continue
+        name, file, *hits, total, covered = record.strip().splitlines()
+        assert name == "TN:RustV" and file.startswith("SF:"), record
+        lines = {int(k): int(v) for k, v in (hit[3:].split(",") for hit in hits)}
+        assert len(lines) == len(hits) and total == f"LF:{len(hits)}", record
+        assert covered == f"LH:{sum(n > 0 for n in lines.values())}", record
+        source = Path(file[3:])
+        assert source.is_absolute() and source.is_file(), source
+        data[source.resolve()] = lines
+    return data
+
+
+with tempfile.TemporaryDirectory(prefix="RustV line coverage ") as temp:
+    work = Path(temp).resolve()
+    package = work / "measure"
+    package.mkdir()
+    tests = package / "tests"
+    tests.mkdir()
+    library = work / "other"
+    library.mkdir()
+    (library / "lib.rv").write_text("fn twice(int x) -> int { x * 2 }\n")
+    (package / "RustV.toml").write_text('[dependencies]\nmath = "../other"\n')
+    main, module = package / "lib.rv", package / "branch.rv"
+    main.write_text('''use local branch;
+fn choose(int n) -> int {
+    let mut base = 0;
+    for i in 0..n {
+        base += 1;
+    }
+    if n == 0 {
+        return branch.zero();
+    }
+    twice(base)
+}
+fn never() {
+    let text = "never";
+    print(text);
+}
+fn test_empty() -> bool { choose(0) == 7 }
+fn bench_skip() { never(); }
+''', encoding="utf-8")
+    module.write_bytes('''module branch;
+// 🍎
+pub fn zero() -> int {
+    let plus: fn(int) -> int = |n|
+        n + 1;
+    plus(6)
+}
+fn test_inline() -> bool { zero() == 7 }
+'''.replace("\n", "\r\n").encode("utf-8"))
+    (package / "numbers_test.rv").write_text("fn test_n() -> bool { choose(4) == 8 }\n")
+    (tests / "another.rv").write_text('''fn test_many() {
+    for i in 1..10 { choose(i); }
+}
+fn helper_in_tests() { print("not measured"); }
+''')
+    report = work / "line counts.info"
+    expected = {
+        main: {3: 3, 4: 3, 5: 2, 7: 3, 8: 1, 10: 2, 13: 0, 14: 0},
+        module: {4: 2, 5: 2, 6: 2},
+    }
+    for driver in STAGES:
+        result = invoke(driver, package, "--coverage", "--lcov", report, "--min-coverage", "81")
+        assert "4 passed" in result and "Total  9/11 lines (81.82%)" in result, result
+        assert "lib.rv  6/8  missed 13-14" in result and "other" not in result, result
+        assert records(report) == expected, (report.read_text(), expected)
+    driver = STAGES[-1]
+    result = invoke(driver, package, "--filter", "test_empty", "--min-coverage", "64",
+                    "--lcov", report, error="coverage below the required 64%")
+    assert "7/11 lines (63.64%)" in result and "missed 5, 10, 13-14" in result, result
+    assert records(report)[main] == {3: 1, 4: 1, 5: 0, 7: 1, 8: 1, 10: 0, 13: 0, 14: 0}
+    invoke(driver, package, "--coverage", "--list", error="cannot be combined")
+    invoke(driver, package, "--coverage", "--bench", error="cannot be combined")
+    invoke(driver, package, "--min-coverage", "101", error="0 to 100")
+    invoke(driver, package, "--lcov", main, error="aliases source")
+    other = work / "important.info"
+    other.write_bytes(b"unrelated")
+    invoke(driver, package, "--lcov", other, error="not a RustV coverage report")
+    assert other.read_bytes() == b"unrelated"
+    if os.name != "nt":
+        alias = work / "alias.info"
+        alias.symlink_to(report)
+        invoke(driver, package, "--lcov", alias, error="not a RustV coverage report")
+        assert alias.is_symlink()
+    invoke(driver, library, "--coverage", error="at least one test")
+    explicit = work / "inline.rv"
+    explicit.write_text('''use std test;
+fn add(int x) -> int { let y = x + 1; y }
+fn test_fails() { test.equal(add(0), 2); }
+fn test_still_runs() -> bool { add(8) == 9 }
+''')
+    failed = invoke(driver, explicit, "--lcov", report, error="expected 2, received 1")
+    assert "1 passed, 1 failed" in failed and "1/1 lines (100.00%)" in failed, failed
+    assert records(report) == {explicit: {2: 2}}, report.read_text()
+    explicit.write_text('''use std task;
+enum Step { Ready(int), Waiting }
+impl Step {
+    fn score(self, int factor = 2) -> int {
+        match self {
+            Step::Ready(n) { n * factor }
+            Step::Waiting { 0 }
+        }
+    }
+}
+fn totals() -> result<list<int>> {
+    let group: task.Group<int> = task.group();
+    for i in 0..32 {
+        task.submit(group, Step::Ready(i), |job| {
+            let points = job.score();
+            points + 1
+        });
+    }
+    task.gather(group)
+}
+fn test_pool() -> result<unit> {
+    let values = totals()?;
+    if values[31] != 63 { return err("bad result"); }
+    ok(())
+}
+''')
+    invoke(driver, explicit, "--lcov", report)
+    assert records(report) == {explicit: {5: 1, 6: 1, 7: 0, 12: 1, 13: 1, 14: 1, 15: 1, 16: 1, 19: 1}}
+    explicit.write_text("fn test_empty() {}\n")
+    invoke(driver, explicit, "--coverage", error="no executable RustV lines")
+print("Line coverage, missed ranges, thresholds, failed tests, project scope and LCOV passed")

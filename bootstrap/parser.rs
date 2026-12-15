@@ -320,6 +320,7 @@ pub(super) struct Parser {
     pub(super) declarations: Declarations,
     pub(super) trace: Option<super::diagnostics::Trace>,
     pub(super) assertion_sites: Option<Vec<usize>>,
+    pub(super) probes: Option<(usize, Vec<usize>)>,
     pub(super) assets: super::assets::Assets,
     pub(super) playground: Option<super::PlaygroundCalls>,
     pub(super) asset_source: Option<std::path::PathBuf>,
@@ -1156,6 +1157,7 @@ impl Parser {
         let body = if self.at("{") {
             self.callable_body(inner, result.as_deref())?
         } else {
+            self.probe(&mut setup);
             format!("{{ {} }}", self.expression(&inner, 0)?)
         };
         let body = if setup.is_empty() { body } else { format!("{{ {setup}{body} }}") };
@@ -2060,7 +2062,15 @@ impl Parser {
                 // collections, text and callbacks. C libraries use raw views.
                 let borrowed = abi.as_deref().map_or_else(
                     || self.standard.contains("native"), Interface::uses_slices);
+                // Inline test and benchmark functions don't measure the code under test.
+                let skipped = self.probes.is_some() && self.words.as_slice().get(1).is_some_and(|name| {
+                    let name = super::modules::display(name.clone());
+                    let short = name.rsplit('.').next().unwrap();
+                    short.starts_with("test_") || short.starts_with("bench_")
+                });
+                let saved = if skipped { self.probes.take() } else { None };
                 out.push_str(&self.function(abi.as_deref_mut().filter(|_| export), borrowed, FunctionKind::Free)?);
+                if skipped { self.probes = saved; }
             }
             if let Some(trace) = &mut self.trace {
                 trace.record(first..self.words.pos, &out[offset..]);
@@ -2226,7 +2236,15 @@ impl Parser {
         Ok(())
     }
 
+    fn probe(&mut self, code: &mut String) {
+        if let Some((base, positions)) = &mut self.probes {
+            code.push_str(&format!("__rustv_hit({}); ", *base + positions.len()));
+            positions.push(self.words.pos);
+        }
+    }
+
     fn statement(&mut self, scope: &mut Scope, code: &mut String) -> Result<()> {
+        self.probe(code);
         let first = self.words.pos;
         let offset = code.len();
         self.statement_inner(scope, code)?;

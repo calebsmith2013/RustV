@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Discover RustV cases without executing the application. Compile once, then
 //! isolate each case in a fresh process so one failure cannot stop the suite.
-use super::{launch, tokens, workspace, Result};
+use super::{launch, test_coverage, tokens, workspace, Result, TestHarness};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write;
@@ -11,7 +11,7 @@ use std::process::Command;
 use std::time::Instant;
 
 const USAGE: &str =
-    "usage: rustv test [PROJECT | SOURCE...] [--filter TEXT] [--list] [--bench [--iterations N]]";
+    "usage: rustv test [PROJECT | SOURCE...] [--filter TEXT] [--list] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--bench [--iterations N]]";
 
 pub(super) struct Case {
     location: String,
@@ -126,13 +126,25 @@ pub(super) fn with_sites(
     items
 }
 
-fn harness(cases: &BTreeMap<String, Case>, iterations: Option<u64>) -> String {
+fn harness(cases: &BTreeMap<String, Case>, iterations: Option<u64>, coverage: bool) -> String {
     let mut code = String::from(include_str!("test_assertions.rs"));
     code.push_str(
         r#"
 fn main() -> std::process::ExitCode {
     use std::process::ExitCode;
     __rustv_assertion_diagnostics();
+"#,
+    );
+    if coverage {
+        writeln!(
+            code,
+            "let _hits = __RustvHits(std::env::var_os({:?}).unwrap().into());",
+            test_coverage::HITS
+        )
+        .unwrap();
+    }
+    code.push_str(
+        r#"
     let name = std::env::var("RUSTV_TEST_CASE").unwrap_or_default();
     run_app(Box::pin(async move {
         let start = std::time::Instant::now();
@@ -169,12 +181,15 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         .transpose()
         .map_err(|_| "expected a UTF-8 test name")?;
     let count = launch::option(&mut args, "--iterations")?;
-    let (mut list, mut bench) = (false, false);
+    let lcov = launch::option(&mut args, "--lcov")?;
+    let minimum = launch::option(&mut args, "--min-coverage")?;
+    let (mut list, mut bench, mut measure) = (false, false, false);
     let mut paths = vec![];
     for arg in args {
         match arg.to_str() {
             Some("--locked") => paths.push(arg),
             Some("--list") if !list => list = true,
+            Some("--coverage") if !measure => measure = true,
             Some("--bench") if !bench => bench = true,
             Some("--help" | "-h") => {
                 println!("{USAGE}");
@@ -183,6 +198,10 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             Some(s) if s.starts_with('-') => return Err(USAGE.into()),
             _ => paths.push(arg),
         }
+    }
+    measure |= lcov.is_some() || minimum.is_some();
+    if measure && (list || bench) {
+        return Err("coverage cannot be combined with --list or --bench".into());
     }
     let iterations = match count {
         Some(arg) if bench => Some(
@@ -194,16 +213,17 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         Some(_) => return Err("--iterations needs --bench".into()),
         None => bench.then_some(100),
     };
-    let (mut files, root, owned) = if let Some(p) = workspace::resolve(&paths)? {
+    let (mut files, root, owned, production) = if let Some(p) = workspace::resolve(&paths)? {
         let tests = p.tests()?;
         let mut files = p.files;
         files.splice(p.owned..p.owned, tests.iter().cloned());
-        (files, p.root, p.owned + tests.len())
+        (files, p.root, p.owned + tests.len(), p.owned)
     } else {
         let n = paths.len();
         (
             paths.into_iter().map(PathBuf::from).collect(),
             PathBuf::from("."),
+            n,
             n,
         )
     };
@@ -232,6 +252,16 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         }
         return Ok(());
     }
+    let coverage = if measure {
+        if cases.is_empty() {
+            return Err("coverage needs at least one test".into());
+        }
+        Some(test_coverage::Coverage::new(
+            &files, production, lcov, minimum,
+        )?)
+    } else {
+        None
+    };
     let scratch = launch::Work::new(&std::env::temp_dir())?;
     let program = scratch
         .0
@@ -243,18 +273,33 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     build.extend(files.drain(..).map(PathBuf::into_os_string));
     build.push("-o".into());
     build.push(program.clone().into());
-    super::run_args(build, Some(harness(&cases, iterations)))?;
+    let mut runner = TestHarness {
+        code: harness(&cases, iterations, measure),
+        coverage,
+    };
+    super::run_args(build, Some(&mut runner))?;
     let kind = if bench { "benchmark" } else { "test" };
     let plural = if cases.len() == 1 { "" } else { "s" };
     println!("Running {} {kind}{plural}", cases.len());
     let start = Instant::now();
     let mut failed = 0;
-    for (name, case) in &cases {
-        let status = Command::new(&program)
-            .current_dir(&root)
-            .env("RUSTV_TEST_CASE", name)
+    let mut incomplete = None;
+    for (index, (name, case)) in cases.iter().enumerate() {
+        let mut command = Command::new(&program);
+        command.current_dir(&root).env("RUSTV_TEST_CASE", name);
+        let hits = scratch.0.join(format!("hits-{index}"));
+        if measure {
+            command.env(test_coverage::HITS, &hits);
+        }
+        let status = command
             .status()
             .map_err(|e| format!("cannot run {name}: {e}"))?;
+        if let Some(coverage) = &mut runner.coverage {
+            if let Err(error) = coverage.collect(&hits) {
+                incomplete.get_or_insert(format!("{name}: {error}"));
+            }
+            let _ = fs::remove_file(&hits);
+        }
         if status.success() {
             if !bench {
                 println!("ok  {name}");
@@ -269,6 +314,12 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         cases.len() - failed,
         start.elapsed().as_secs_f64()
     );
+    if let Some(reason) = incomplete {
+        return Err(format!("incomplete coverage: {reason}"));
+    }
+    if let Some(coverage) = runner.coverage {
+        coverage.report(&root)?;
+    }
     if failed > 0 {
         return Err("test suite failed".into());
     }

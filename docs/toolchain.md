@@ -135,6 +135,22 @@ fn bench_double() -> bool {
 
 Run `rustv test --bench --iterations 1000` for an optimized build. RustV measures the repeated calls inside the process and reports the mean time in nanoseconds. The default is 100 iterations. Keep setup and printing out of the case when comparing timings. Optimizers can simplify constant expressions like the one above.
 
+### Measure line coverage
+
+```sh
+rustv test --coverage
+rustv test --filter parse --coverage
+rustv test --lcov coverage.info --min-coverage 80
+```
+
+The native test runner shows the number of covered RustV lines in each file, the missed line ranges and the project total. `--lcov` and `--min-coverage` turn coverage on automatically. The minimum is a whole percentage from 0 to 100. RustV checks it against the exact fraction after writing the report. For example, 7 of 11 lines falls short of 64%.
+
+A line counts when a statement or a single-expression callback starts there. A loop executed repeatedly and several statements on one line count once per test. A covered line can still contain an untested branch. Split branches across lines for a clearer report. Declarations, empty bodies, blank lines and comments alone add no lines.
+
+A project measures its own sources. Dedicated test files, inline `test_` and `bench_` functions and local dependencies stay out of the total. For explicit source lists, `*_test.rv` and `*.test.rv` files also stay out. Use `--filter` to measure selected tests. Coverage needs at least one test and one executable source line. It cannot run with `--bench` or `--list`.
+
+LCOV stores absolute source paths and the number of tests that reached each line. A relative report filename resolves from the command's working directory. Use a new file or an existing RustV coverage report. Ordinary assertion failures still produce a report and a failing exit status. If a test exits without returning coverage data, the runner reports incomplete coverage and preserves the previous file.
+
 ### Watch for changes
 
 Run `rustv watch` to check the project and repeat after a change. Use `rustv watch --lib` for libraries. Choose `rustv watch build`, `rustv watch test` or `rustv watch run` to repeat another command. The watcher waits for each command to finish and picks up edits made while that command was running.

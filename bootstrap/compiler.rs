@@ -21,6 +21,8 @@ mod lsp;
 #[cfg(not(target_arch = "wasm32"))]
 mod testing;
 #[cfg(not(target_arch = "wasm32"))]
+mod test_coverage;
+#[cfg(not(target_arch = "wasm32"))]
 mod sdk;
 #[cfg(not(target_arch = "wasm32"))]
 mod update;
@@ -257,6 +259,12 @@ fn check_output(input: &Path, output: &Path) -> Result<()> {
     Ok(())
 }
 
+struct TestHarness {
+    code: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    coverage: Option<test_coverage::Coverage>,
+}
+
 #[derive(Default)]
 struct Libraries {
     #[cfg(portable_sdk)]
@@ -268,6 +276,8 @@ struct Libraries {
     // Emitted modules can refer to types supplied later by their host.
     complete_types: bool,
     test_harness: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    coverage: Option<test_coverage::Coverage>,
     assets: assets::Assets,
     playground: Option<PlaygroundCalls>,
     synchronous: bool,
@@ -399,6 +409,10 @@ fn compile_file(
         declarations: std::mem::take(declarations),
         trace: libraries.origins.is_some().then(diagnostics::Trace::default),
         assertion_sites: libraries.test_harness.then(Vec::new),
+        #[cfg(not(target_arch = "wasm32"))]
+        probes: libraries.coverage.as_ref().and_then(|c| c.begin(input)),
+        #[cfg(target_arch = "wasm32")]
+        probes: None,
         assets: std::mem::take(&mut libraries.assets),
         playground: libraries.playground.take(),
         asset_source: libraries.abi.is_none().then(|| input.to_owned()),
@@ -533,6 +547,10 @@ fn compile_file(
     libraries.lantern |= imports_lantern;
     libraries.standard.extend(parser.standard.iter().cloned());
     let items = parser.items(libraries.abi.as_mut()).map_err(|e| parse_error(&parser, e))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let (Some(coverage), Some((_, positions))) = (&mut libraries.coverage, parser.probes) {
+        coverage.register(input, source, &starts, positions);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     let items = match parser.assertion_sites {
         Some(sites) if !sites.is_empty() => testing::with_sites(items, input, source, &starts, sites),
@@ -698,13 +716,13 @@ fn run() -> Result<()> {
     run_args(args, None)
 }
 
-fn run_args(args: Vec<std::ffi::OsString>, harness: Option<String>) -> Result<()> {
+fn run_args(args: Vec<std::ffi::OsString>, harness: Option<&mut TestHarness>) -> Result<()> {
     run_compiler(args, harness, None)
 }
 
 fn run_compiler(
     args: Vec<std::ffi::OsString>,
-    harness: Option<String>,
+    harness: Option<&mut TestHarness>,
     buffers: Option<&std::collections::BTreeMap<std::path::PathBuf, String>>,
 ) -> Result<()> {
     #[cfg(portable_sdk)]
@@ -714,7 +732,7 @@ fn run_compiler(
 
 fn compile_command(
     args: Vec<std::ffi::OsString>,
-    harness: Option<String>,
+    harness: Option<&mut TestHarness>,
     buffers: Option<&std::collections::BTreeMap<std::path::PathBuf, String>>,
     #[cfg(portable_sdk)] options: targets::Options,
 ) -> Result<()> {
@@ -743,7 +761,7 @@ fn compile_command(
         launch::help();
         println!("\nWatch and share\n  {}\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]", watch::USAGE);
         println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]");
-        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--bench [--iterations N]]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv build [-O] [--locked] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
+        println!("\nProjects\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--bench [--iterations N]]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv build [-O] [--locked] [PROJECT] [-o PROGRAM]\n  rustv run [PROJECT] [-- ARG...]\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.");
         return Ok(());
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -958,6 +976,12 @@ fn compile_command(
             .and_then(Path::parent).map(Path::to_owned);
     }
     libraries.test_harness = harness.is_some();
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut harness = harness;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(runner) = harness.as_deref_mut() {
+        libraries.coverage = runner.coverage.take();
+    }
     if source_map {
         if args.len() != 4 || input.extension().is_none_or(|s| s != "rv") {
             return Err("emit-sync --source-map expects one .rv source".into());
@@ -1096,7 +1120,12 @@ fn compile_command(
         code.push_str("async fn rv_sdk_path() -> std::path::PathBuf { std::env::var_os(\"RUSTV_SDK\").map(Into::into).unwrap_or_else(|| std::path::PathBuf::from(env!(\"RUSTV_BUILD_SDK\"))) }");
     }
     if let Some(runner) = harness {
-        code.push_str(&runner);
+        code.push_str(&runner.code);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(coverage) = libraries.coverage.take() {
+            coverage.runtime(&mut code);
+            runner.coverage = Some(coverage);
+        }
     } else if module_only {
         // The Cargo bridge also checks a binary target. Its entry point
         // should not impose a main function on a collection of helpers.
