@@ -2243,11 +2243,12 @@ impl Parser {
                         v_Loop => (self.loop_expression(scope)?, true),
                         _ => unreachable!(),
                     };
-                    // An if without else cannot produce a collection. A
-                    // comprehension cannot be a subscript of a branch either.
+                    // A tuple or parenthesized expression can immediately
+                    // follow a standalone block. Group a function-valued
+                    // branch to call it in this position.
                     // Keep indexing a complete conditional, e.g. if a { x }
                     // else { y }[0], working as before.
-                    if self.at("[") && (!can_index || self.words.as_slice().get(1).is_some_and(|w| w == "for")) {
+                    if self.at("(") || self.at("[") && (!can_index || self.words.as_slice().get(1).is_some_and(|w| w == "for")) {
                         code.push_str(&branch);
                         return Ok(());
                     }

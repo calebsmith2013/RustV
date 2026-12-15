@@ -38,7 +38,7 @@ The symbol index identifies each method's enclosing type before code generation.
 
 ## Stored functions
 
-`compiler/types.rv` and the seed distinguish inline callback parameters from owned `fn(...) -> T` values. `bootstrap/function_values.rs` snapshots captures at creation and again per async call. A type alias in parameter position requests an owned function, keeping ordinary `impl AsyncFn` and synchronous borrowing compatible. Forward a stored expression to a callback with a closure and preserve source order when labels move. `RvAdd::rv_plus` in both expression parsers lets an addition constrain an inferred argument. Verify with `python3 tests/function_values.py`, `python3 tests/binary_expressions.py` and `python3 tests/synchronous.py`.
+`compiler/types.rv` and the seed distinguish inline callback parameters from owned `fn(...) -> T` values. At a statement boundary, `bootstrap/parser.rs` keeps a following parenthesis separate from an ungrouped branch to preserve tuple tails such as `core/collections.rv`. `bootstrap/function_values.rs` snapshots captures at creation and again per async call. A type alias in parameter position requests an owned function, keeping ordinary `impl AsyncFn` and synchronous borrowing compatible. Forward a stored expression to a callback with a closure and preserve source order when labels move. `RvAdd::rv_plus` in both expression parsers lets an addition constrain an inferred argument. Verify with `python3 tests/function_values.py`, `python3 tests/binary_expressions.py` and `python3 tests/synchronous.py`.
 
 ## Callback patterns
 

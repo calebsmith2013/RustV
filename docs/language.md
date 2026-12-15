@@ -538,6 +538,11 @@ fn main() {
 }
 ```
 
+To call the result of a branch at the start of a statement, group it.
+For instance, `(if fast { double } else { add_five })(2)` calls the
+selected function. A standalone `if`, `match` or `loop` can then be
+followed by a tuple on the next line without an extra semicolon.
+
 The first operation keeps `amount` after `offset` returns. It adds 5
 to 16 and the second doubles 21. A stored closure takes a read-only
 snapshot of the values it uses when you create it. Changing a local

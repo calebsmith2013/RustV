@@ -17,6 +17,10 @@
 
 - RustV now indexes declaration headers before reading function bodies. The bootstrap report compares ten compiler components across all three stages. SDK builders discover the same compiler sources automatically.
 
+### Fixed
+
+- A tuple or grouped expression can follow a standalone `if`, `match` or `loop` again. This keeps list comprehensions such as `collections.changes` working with first-class functions.
+
 ## [0.0.4](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.4) — 2026-12-14
 
 ### Added

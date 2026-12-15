@@ -35,7 +35,13 @@ fn main() -> result<unit> {
     if selector.title(rule) != rule.name || label()(rule) != rule.name { return err("type context"); }
     let more: list<fn(int) -> int> = [|n| n + 1, |n| n * 3];
     if more[1](6) != 18 { return err("list of functions"); }
+    let pairs = [for n in [0, 1, 2] {
+        if n == 1 { continue; }
+        (n, n + 3)
+    }];
+    if pairs != [(0, 3), (2, 5)] { return err("tuple after if"); }
     let keep: Change = choose(true);
+    if after_match(true) != (2, 5) || immediate(false) != 12 { return err("statement boundaries"); }
     if keep(4) != 8 || choose(false)(7) != 12 { return err("conditional"); }
     let select: fn(int, int) -> int = |a, b| -> int { if a > b { return a; } b };
     if select(7, 5) != 7 || select(6, 8) != 8 { return err("pair"); }
@@ -56,3 +62,12 @@ fn choose(bool condition) -> Change { if condition { double } else { offset(5) }
 fn compose(Change f, Change g) -> Change { |n| g(f(n)) }
 fn label() -> fn(Rule) -> text { |rule| rule.name }
 fn reduce(Combine f = |a, b| a + b) -> int { f(3, 4) }
+
+fn after_match(bool read) -> (int, int) {
+    match read { false { return (0, 0); } true {} }
+    (2, 5)
+}
+
+fn immediate(bool flag) -> int {
+    (if flag { choose(true) } else { choose(false) })(7)
+}
