@@ -68,6 +68,7 @@ fn main() -> int {
     let cells = [absent, report.sample];
     if cells[1] == none() || none() != cells[0] { return 7; }
     if (if true { report.sample } else { absent }) == none() { return 8; }
+    if 1 + 2 * 3 - 4 + 1 << 1 + 1 != 16 || absent != none() && none() == report.sample { return 9; }
     if let some(entry) = report.sample { print(entry.label); }
     return 0;
 }

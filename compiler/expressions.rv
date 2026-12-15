@@ -11,13 +11,33 @@ fn precedence(text op) -> int {
     if op == "*" || op == "/" || op == "%" { return 9; }
     return 0;
 }
+
+// Left-associative operators open in the reverse order of evaluation.
+// The reduction list already records the operators and their left slots.
+// A different slot belongs to a nested expression with its own prefix.
+fn binary_prefix(list<text> operators, list<(int, int)> order, int start, int first, int end) -> text {
+    let mut prefix = "";
+    let mut pos = end;
+    while pos > first {
+        pos -= 1;
+        let pair = order[pos];
+        if pair.0 != start { continue; }
+        if operators[pair.1] == "+" {
+            text_append(prefix, "RvAdd::rv_plus(");
+        } else {
+            text_append(prefix, "(");
+        }
+    }
+    prefix
+}
+
 // Each pair reduces two operand slots after all tighter operators on
 // the right. Type checking follows the exact same order as lowering.
 struct Expression(text code, int next, list<(int, int)> order);
 fn binary_expression(list<text> values, list<text> operators, list<int> levels,
                      int start, int minimum) -> Expression {
     let mut lhs = values[start];
-    let mut opens = list<text>();
+    let mut closed = 0;
     let mut order = list<(int, int)>();
     let mut i = start;
     while i < list_len(operators) {
@@ -38,26 +58,27 @@ fn binary_expression(list<text> values, list<text> operators, list<int> levels,
         // A literal none() inspects the variant. It never compares payloads.
         // Close earlier operators before wrapping the complete operand.
         if (op == "==" || op == "!=") && (lhs == "Option::None" || rhs == "Option::None") {
+            let first = closed;
+            closed = list_len(order);
             if lhs == "Option::None" && rhs == "Option::None" {
                 lhs = if op == "==" { "true" } else { "false" };
                 i = next;
                 continue;
             }
             let method = if op == "==" { "is_none" } else { "is_some" };
-            list_reverse(opens);
-            let value = if lhs == "Option::None" { rhs } else { text_join([text_join(opens, ""), lhs], "") };
+            let value = if lhs == "Option::None" { rhs } else {
+                let prefix = binary_prefix(operators, order, start, first, closed - 1);
+                text_join([prefix, lhs], "")
+            };
             lhs = text_join(["::core::option::Option::", method, "(&(", value, "))"], "");
-            opens = list<text>();
             i = next;
             continue;
         }
         // Left-associative operators each wrap the entire prefix once.
         if op == "+" {
             // An associated call lets the RHS constrain the receiver type.
-            push(opens, "RvAdd::rv_plus(");
             text_append(lhs, ",");
         } else {
-            push(opens, "(");
             text_append(lhs, " ");
             text_append(lhs, op);
             text_append(lhs, " ");
@@ -76,7 +97,7 @@ fn binary_expression(list<text> values, list<text> operators, list<int> levels,
         text_append(lhs, ")");
         i = next;
     }
-    if i == start { return Expression(lhs, i, order); }
-    list_reverse(opens);
-    return Expression(text_join([text_join(opens, ""), lhs], ""), i, order);
+    if closed == list_len(order) { return Expression(lhs, i, order); }
+    let prefix = binary_prefix(operators, order, start, closed, list_len(order));
+    return Expression(text_join([prefix, lhs], ""), i, order);
 }
