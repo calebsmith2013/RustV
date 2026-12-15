@@ -177,6 +177,10 @@ sdk: compiler build/sdk-deps.list
 bench: compiler
 	python3 tools/bench.py
 
+.PHONY: bench-native
+bench-native: compiler
+	python3 tools/bench_native.py
+
 .PHONY: bench-frontend
 bench-frontend: build/rustv2
 	python3 tools/bench_frontend.py

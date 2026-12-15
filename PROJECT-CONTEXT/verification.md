@@ -121,3 +121,7 @@ At `edb1c6f`, four x86-64 Linux comparisons used optimized stage-one drivers (`-
 | CPU | 23.10% | 41.08% | 25.56% | 38.75% | 32.2% |
 
 The elapsed median exceeded the 25% goal. One run fell below it. Machine load affected timings. On the same inputs, summing `perf stat -e instructions:u,cycles:u -r 5` counts gave 148.2 million user instructions, down from 250.4 million. The compiler workload emitted 347 explicit clones and 144 pins, down from 840 and 171. These figures cover translation. Measure full native builds, including the backend and linker, separately.
+
+## Native runtime measurements
+
+Run `make bench-native` for the [native kernels](../docs/toolchain.md#native-execution-speed). Keep `tools/kernels/native.rv`, `.rs` and `.c` aligned with the Python oracle in `tools/bench_native.py`. Use `--reference` to rotate the earlier and current RustV drivers alongside the other languages in the same run. Choose rounds divisible by the number of compilers for balanced ordering. Report the host, iteration count and metric. Avoid timing gates on shared runners.

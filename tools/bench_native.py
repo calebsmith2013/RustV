@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Compare matched native RustV, Rust and C loops, checking every answer."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import statistics
+import subprocess
+import tempfile
+from time import perf_counter_ns
+
+try:
+    import resource
+except ImportError:
+    resource = None
+
+ROOT = Path(__file__).resolve().parents[1]
+KERNEL = ROOT / "tools/kernels/native"
+CASES = ("arithmetic", "calls", "indexed", "records")
+
+
+def advance(value):
+    value ^= (value << 13) & 0xffffffff
+    value ^= value >> 17
+    return value ^ ((value << 5) & 0xffffffff)
+
+
+def oracle(name, count, seed):
+    if name in {"arithmetic", "calls"}:
+        for _ in range(count):
+            seed = advance(seed)
+        return seed
+    size = 131072 if name == "indexed" else 4096
+    table = []
+    for _ in range(size):
+        seed = advance(seed)
+        table.append(seed if name == "indexed" else seed + len(str(seed)))
+    total = 0
+    for _ in range(count):
+        seed = advance(seed)
+        total += table[seed & (size - 1)]
+    return total
+
+
+def cpu_ms():
+    if resource:
+        usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+        return (usage.ru_utime + usage.ru_stime) * 1000
+
+
+def invoke(binary, case, count, seed):
+    cpu = cpu_ms()
+    start = perf_counter_ns()
+    answer = subprocess.check_output([binary, case, str(count), str(seed)], timeout=180)
+    times = {"wall_ms": (perf_counter_ns() - start) / 1e6}
+    if cpu is not None:
+        times["cpu_ms"] = cpu_ms() - cpu
+    return int(answer), times
+
+
+def median(samples, key):
+    return round(statistics.median(sample[key] for sample in samples), 3)
+
+
+def measure(options, work):
+    rustc = os.environ.get("RUSTC", "rustc")
+    compilers = {
+        "RustV": [options.driver, "build", "-O", KERNEL.with_suffix(".rv")],
+        "Rust": [rustc, "--edition=2021", "-Copt-level=3", "-Coverflow-checks=yes",
+                 "-Cstrip=debuginfo", KERNEL.with_suffix(".rs")],
+        "C": [os.environ.get("CC", "cc"), "-std=c11", "-O3", KERNEL.with_suffix(".c")],
+    }
+    if options.reference:
+        compilers["Reference"] = [options.reference, *compilers["RustV"][1:]]
+    report = {
+        "system": platform.system(), "machine": platform.machine(),
+        "count": options.count, "rounds": options.rounds, "seed": options.seed,
+        "compilers": {}, "cases": {},
+    }
+    binaries = {}
+    for label, command in compilers.items():
+        binary = work / (label + (".exe" if os.name == "nt" else ""))
+        subprocess.run([*command, "-o", binary], check=True, timeout=240)
+        version = subprocess.check_output([command[0], "--version"], text=True).splitlines()[0]
+        metadata = {"version": version, "flags": command[1:-1], "size": binary.stat().st_size,
+                    "source_sha256": hashlib.sha256(command[-1].read_bytes()).hexdigest()}
+        if command[-1].suffix == ".rv":
+            output = work / "translated.rs"
+            subprocess.run([command[0], "emit-module", command[-1], "-o", output], check=True)
+            generated = output.read_text(encoding="utf-8")
+            metadata.update(pins=generated.count("Box::pin("), clones=generated.count("Clone::clone("))
+        report["compilers"][label] = metadata
+        binaries[label] = binary
+    labels = list(binaries)
+    metric = "cpu_ms" if resource else "wall_ms"
+    print(f"Median {metric}, {options.rounds} rounds of {options.count:,} iterations, including startup")
+    print(f"{'case':14}" + "".join(f"{label:>13}" for label in labels))
+    for case in CASES:
+        # Check all targets against Python independently, even when a timed run
+        # would require hundreds of millions of Python operations.
+        expected = oracle(case, 113, options.seed)
+        for label, binary in binaries.items():
+            short, _ = invoke(binary, case, 113, options.seed)
+            if short != expected:
+                raise ValueError(f"{case} {label} gave {short}, expected {expected}")
+        samples = {label: [] for label in labels}
+        checksum = None
+        for turn in range(-1, options.rounds):
+            offset = turn % len(labels)
+            for label in labels[offset:] + labels[:offset]:
+                answer, times = invoke(binaries[label], case, options.count, options.seed)
+                if checksum is None:
+                    checksum = answer
+                if answer != checksum:
+                    raise ValueError(f"{case} {label} gave {answer}, expected {checksum}")
+                if turn >= 0:
+                    samples[label].append(times)
+        medians = {label: {key: median(runs, key) for key in runs[0]} for label, runs in samples.items()}
+        report["cases"][case] = {"checksum": checksum, "median": medians, "samples": samples}
+        print(f"{case:14}" + "".join(f"{medians[label][metric]:13.3f}" for label in labels), flush=True)
+    if report["cases"]["arithmetic"]["checksum"] != report["cases"]["calls"]["checksum"]:
+        raise ValueError("helper and inline computations differ")
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("driver", type=Path, nargs="?", default=ROOT / "build/rustv1")
+    parser.add_argument("--reference", type=Path, help="second RustV driver using its adjacent libraries")
+    parser.add_argument("--rounds", type=int, default=9)
+    parser.add_argument("--count", type=int, default=5_000_000)
+    parser.add_argument("--seed", type=int, default=314159)
+    parser.add_argument("--output", type=Path, default=ROOT / "build/bench-native.json")
+    options = parser.parse_args()
+    if not (1 <= options.count <= 1_000_000_000 and 1 <= options.seed < 2**32 and options.rounds > 0):
+        parser.error("use 1..10^9 iterations, a nonzero 32-bit seed and positive rounds")
+    options.output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        report = measure(options, Path(tmp))
+    options.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

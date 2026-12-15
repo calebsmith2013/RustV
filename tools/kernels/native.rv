@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the low 32 bits after each left shift, including in the inlined loop.
+use std text;
+
+fn advance(int state) -> int {
+    let a = state ^ ((state << 13) & 4294967295);
+    let b = a ^ (a >> 17);
+    b ^ ((b << 5) & 4294967295)
+}
+
+fn arithmetic(int count, int seed) -> int {
+    let mut state = seed;
+    for i in 0..count {
+        let a = state ^ ((state << 13) & 4294967295);
+        let b = a ^ (a >> 17);
+        state = b ^ ((b << 5) & 4294967295);
+    }
+    state
+}
+
+fn calls(int count, int seed) -> int {
+    let mut state = seed;
+    for i in 0..count { state = advance(state); }
+    state
+}
+
+fn indexed(int count, int seed) -> int {
+    let mut table = list<int>();
+    let mut state = seed;
+    for i in 0..131072 {
+        state = advance(state);
+        push(table, state);
+    }
+    let mut answer = 0;
+    for i in 0..count {
+        state = advance(state);
+        answer += table[state & 131071];
+    }
+    answer
+}
+
+struct Entry(text name, int code);
+
+fn records(int count, int seed) -> int {
+    let mut entries = list<Entry>();
+    let mut state = seed;
+    for i in 0..4096 {
+        state = advance(state);
+        push(entries, Entry(int_text(state), state));
+    }
+    let mut answer = 0;
+    for i in 0..count {
+        state = advance(state);
+        let item = entries[state & 4095];
+        answer += item.code + text.byte_len(item.name);
+    }
+    answer
+}
+
+fn main() -> result<unit> {
+    let arguments = args();
+    let name = path_text(arguments[0])?;
+    let count = parse_int(path_text(arguments[1])?)?;
+    let seed = parse_int(path_text(arguments[2])?)?;
+    match name {
+        "arithmetic" { print(int_text(arithmetic(count, seed))); }
+        "calls" { print(int_text(calls(count, seed))); }
+        "indexed" { print(int_text(indexed(count, seed))); }
+        "records" { print(int_text(records(count, seed))); }
+        _ { return err("unknown kernel"); }
+    }
+    ok(())
+}

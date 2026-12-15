@@ -487,6 +487,30 @@ Earlier versions could include an extra polling delay on Unix. Positive reductio
 mean the new driver took less time. Totals add the three medians. They
 exclude the Rust backend and linker.
 
+### Native execution speed
+
+Run `make bench-native` with rustc and a GCC-compatible C compiler on PATH.
+It builds the same four small programs in RustV, Rust and C at optimization
+level 3. The arithmetic loop and a call to a helper compute the same result.
+The other two loops read random positions in a list of integers or a list of
+records with a decimal string and a number. Rust and C borrow the record.
+The RustV program uses an ordinary local binding. C allocates its arrays at
+their final size. All inputs keep the unsigned sums within 64 bits.
+
+The harness checks short runs against Python, warms each executable, rotates
+their order and verifies every checksum. Each measurement includes process
+startup, table construction and printing the answer. Build time is separate.
+`build/bench-native.json` records the flags, compiler versions, input hashes,
+binary sizes, wall time and, where available, child CPU time. These four
+workloads measure specific operations. An application with I/O or scheduling
+needs its own measurements.
+
+To compare another RustV driver with its adjacent SDK, run
+
+```sh
+python3 tools/bench_native.py --reference previous/build/rustv1 --rounds 12
+```
+
 ### Local Linux measurements
 
 On the x86-64 Linux development host with rustc 1.99.0-nightly (8ab9fdff5), application build times included emitting Rust, compiling and linking the executable. Both columns use warm filesystem caches and an already-built compiler.
