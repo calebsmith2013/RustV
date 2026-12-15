@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std ranges as r;
+
+fn subset(int mask) -> list<r.Span> {
+    let mut pieces = list<r.Span>();
+    for i in 0..6 {
+        if (mask & (1 << i)) != 0 { push(pieces, r.Span(i, i + 1)); }
+    }
+    list_reverse(pieces);
+    pieces
+}
+
+fn show(list<r.Span> spans) -> text {
+    text_join([for span in spans { f"{span.start}{span.end}" }], "")
+}
+
+fn main() -> result<unit> {
+    for a in 0..64 {
+        let left = subset(a);
+        let data = r.index(left);
+        for b in 0..64 {
+            let right = subset(b);
+            let mut all = left;
+            list_extend(all, right);
+            let mut row = [show(r.normalize(all)), show(r.intersection(left, right)),
+                           show(r.subtract(left, right)), show(r.symmetric_difference(left, right)),
+                           show(r.gaps(all, r.Span(1, 5))), show(r.coalesce(all, 1)),
+                           show(r.at_least(all, 2)), int_text(r.total(all))];
+            let band = [for item in r.coverage(all) { f"{item.start}{item.end}{item.count}" }];
+            push(row, text_join(band, ""));
+            let fit = r.first_fit(all, r.Span(0, 6), 2);
+            push(row, if let some(span) = fit { int_text(span.start) } else { "-" });
+            for i in 0..7 {
+                push(row, int_text(option_unwrap_or(r.rank(data, i), 9)));
+                push(row, int_text(option_unwrap_or(r.select(data, i), 9)));
+            }
+            if r.union(left, right) != r.normalize(all) { return err("union"); }
+            print(text_join(row, "|"));
+        }
+    }
+    for seed in 0..512 {
+        let mut state = seed;
+        let mut requests = list<r.Span>();
+        for i in 0..9 {
+            state = (state * 151 + 7) % 8191;
+            let a = state % 9;
+            let b = a + (state / 9) % 7;
+            push(requests, r.Span(a, b));
+        }
+        let accepted = r.schedule(requests);
+        let histogram = r.histogram(requests);
+        let mut fields = [int_text(list_len(accepted)), int_text(r.peak(requests))];
+        for k in 1..10 { push(fields, int_text(option_unwrap_or(map_get(histogram, k), 0))); }
+        let mut last = 0;
+        for span in accepted {
+            if span.end <= span.start || span.start < last || !list_contains(requests, span) {
+                return err("schedule");
+            }
+            last = span.end;
+        }
+        print(text_join(fields, "|"));
+    }
+    ok(())
+}

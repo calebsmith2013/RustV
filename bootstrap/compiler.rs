@@ -121,6 +121,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("process", StandardLibrary::Modules),
     ("qr", StandardLibrary::Modules),
     ("random", StandardLibrary::Modules),
+    ("ranges", StandardLibrary::Modules),
     ("raster", StandardLibrary::Modules),
     ("regex", StandardLibrary::Modules),
     ("resample", StandardLibrary::Modules),
@@ -509,9 +510,9 @@ fn compile_file(
                 let module = parser.name().map_err(|e| parse_error(&parser, e))?;
                 imported = module.clone();
                 if libraries.synchronous && (kind != "std" || !matches!(module.as_str(),
-                    "bytes" | "collections" | "editing" | "error" | "geo" | "graph" | "grid" | "history" | "iter" | "math" | "matrix" | "music" | "option" | "pcm" | "random" | "resample" | "result" | "seq" | "text" | "tween")) {
+                    "bytes" | "collections" | "editing" | "error" | "geo" | "graph" | "grid" | "history" | "iter" | "math" | "matrix" | "music" | "option" | "pcm" | "random" | "ranges" | "resample" | "result" | "seq" | "text" | "tween")) {
                     return Err(parse_error(&parser,
-                        "synchronous modules support use std math, use std matrix, use std seq, use std text, use std bytes, use std collections, use std editing, use std error, use std graph, use std grid, use std history, use std iter, use std music, use std tween, use std geo, use std pcm, use std resample, use std random, use std option, use std result, use lantern, use lantern engine and use host".into()));
+                        "synchronous modules support use std math, use std matrix, use std seq, use std text, use std bytes, use std collections, use std editing, use std error, use std graph, use std grid, use std history, use std iter, use std music, use std tween, use std geo, use std pcm, use std resample, use std random, use std ranges, use std option, use std result, use lantern, use lantern engine and use host".into()));
                 }
                 if module == "lantern" && kind == "std" {
                     return Err(parse_error(&parser,

@@ -13,6 +13,7 @@ The compatibility boundary is the RustV spelling, value types, error behavior an
 | [`cli`](api/cli.md) | Declare arguments, parse native paths, inspect diagnostics and generate [completion scripts](cli.md#declare-the-interface). |
 | [`editing`](api/editing.md) | [Move a caret and edit a selection](api/editing.md) with Unicode scalar positions and a size limit. |
 | [`graph`](api/graph.md) | Construct directed or undirected graphs. Find shortest paths, [schedule dependencies](api/graph.md#schedule-dependencies) and [explain cycles](api/graph.md#explain-circular-dependencies). |
+| [`ranges`](api/ranges.md) | Combine half-open spans, [find available slots](api/ranges.md#find-time-for-a-task), count overlaps and index sparse selections. |
 | [`grid`](api/grid.md) | Build a [rectangular board](api/grid.md), [route around walls](api/grid.md#find-a-path-around-walls), visit adjacent cells, fill a connected region or [stamp a design](api/grid.md#print-a-border-with-one-stamp). |
 | [`collections`](api/collections.md) | Work with stacks, deques, priority queues, ordered maps and multimaps. Compare snapshots or combine groups of values. |
 | [`iter`](api/iter.md) | Pull values on demand. Transform a stream, stop early or collect a finite result. |

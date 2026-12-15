@@ -158,6 +158,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         ("music", include_str!("../core/music.rv"), include_str!("../stdlib/modules/music_types.rs")),
         ("option", include_str!("../core/option.rv"), include_str!("../stdlib/modules/option_values.rs")),
         ("pcm", include_str!("../core/pcm.rv"), include_str!("../stdlib/modules/pcm_types.rs")),
+        ("ranges", include_str!("../core/ranges.rv"), include_str!("../stdlib/modules/ranges_types.rs")),
         ("resample", include_str!("../core/resample.rv"), include_str!("../stdlib/modules/resample_types.rs")),
         ("result", include_str!("../core/result.rv"), include_str!("../stdlib/modules/result_values.rs")),
         ("tween", include_str!("../core/tween.rv"), ""),

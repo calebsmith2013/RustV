@@ -95,6 +95,8 @@ pub mod tween;
 pub mod editing;
 #[path = "../stdlib/modules/graph.rs"]
 pub mod graph;
+#[path = "../stdlib/modules/ranges.rs"]
+pub mod ranges;
 #[path = "../stdlib/modules/grid.rs"]
 pub mod grid;
 #[path = "../stdlib/modules/history.rs"]

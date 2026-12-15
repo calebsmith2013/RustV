@@ -1570,6 +1570,40 @@ random	shuffled	list<T>	list<T>	int
 random	tile_noise	result<f32>	int	f32	f32	int	int
 random	unit_at	f32	int	int
 random	weighted_index	result<int>	list<int>	int	int
+ranges	Band	ranges.Band	int	int	int
+ranges	Index	ranges.Index	list<ranges.Span>	list<int>
+ranges	Span	ranges.Span	int	int
+ranges	at_least	list<ranges.Span>	list<ranges.Span>	int
+ranges	bounds	option<ranges.Span>	list<ranges.Span>
+ranges	coalesce	list<ranges.Span>	list<ranges.Span>	int
+ranges	contains	bool	ranges.Span	int
+ranges	coverage	list<ranges.Band>	list<ranges.Span>
+ranges	encloses	bool	ranges.Span	ranges.Span
+ranges	first_fit	option<ranges.Span>	list<ranges.Span>	ranges.Span	int
+ranges	from_length	option<ranges.Span>	int	int
+ranges	gaps	list<ranges.Span>	list<ranges.Span>	ranges.Span
+ranges	gather	<T>	result<list<T>>	list<T>	list<ranges.Span>
+ranges	histogram	map<int, int>	list<ranges.Span>
+ranges	index	ranges.Index	list<ranges.Span>
+ranges	intersection	list<ranges.Span>	list<ranges.Span>	list<ranges.Span>
+ranges	length	int	ranges.Span
+ranges	locate	option<int>	ranges.Index	int
+ranges	normalize	list<ranges.Span>	list<ranges.Span>
+ranges	overlap	option<ranges.Span>	ranges.Span	ranges.Span
+ranges	overlaps	bool	ranges.Span	ranges.Span
+ranges	peak	int	list<ranges.Span>
+ranges	rank	option<int>	ranges.Index	int
+ranges	remove	<T>	list<T>	list<T>	list<ranges.Span>
+ranges	runs	<T>	list<ranges.Span>	list<T>	fn(T) -> bool
+ranges	schedule	list<ranges.Span>	list<ranges.Span>
+ranges	select	option<int>	ranges.Index	int
+ranges	shift	option<ranges.Span>	ranges.Span	i64
+ranges	split	option<(ranges.Span, ranges.Span)>	ranges.Span	int
+ranges	subtract	list<ranges.Span>	list<ranges.Span>	list<ranges.Span>
+ranges	symmetric_difference	list<ranges.Span>	list<ranges.Span>	list<ranges.Span>
+ranges	total	int	list<ranges.Span>
+ranges	touches	bool	ranges.Span	ranges.Span
+ranges	union	list<ranges.Span>	list<ranges.Span>	list<ranges.Span>
 raster	blur	result<image>	image	int
 raster	crop	result<image>	image	int	int	int	int
 raster	decode	result<image>	bytes

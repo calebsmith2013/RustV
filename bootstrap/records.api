@@ -145,6 +145,9 @@ record	pcm.Bin	f64 real	f64 imaginary
 record	pressure_metrics.Group	bool non_root	pressure_metrics.Pressure pressure	option<text> memory_current	option<text> memory_max	option<text> cpu_max	option<text> cpu_stat
 record	pressure_metrics.Pressure	option<text> cpu	option<text> memory	option<text> io
 record	process.CapturedOutput	bool success	text stdout	text stderr
+record	ranges.Band	int start	int end	int count
+record	ranges.Index	list<ranges.Span> spans	list<int> offsets
+record	ranges.Span	int start	int end
 record	regex.Match	text text	int start	int end
 record	resample.Tap	int index	f64 weight
 record	resample.Window	int extent	int count	f64 center	f64 first	f64 step	resample.Filter filter

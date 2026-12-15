@@ -8,6 +8,12 @@
 - After changing an export run `python3 tools/standard_signatures.py --write`. Commit `bootstrap/standard.api`, `bootstrap/records.api` and `bootstrap/lsp/catalog.api` with the source. All three use `tools/docs_api.py`. The compiler and editor share generic signatures and field layouts. The editor table adds parameter names and full signatures for native ABI and Cargo SDK calls. `check-bootstrap` runs `python3 tools/standard_signatures.py` to check all three tables and `python3 tests/lsp.py --catalog` to verify completions.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/docs_api.cjs` and `python3 tests/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Intervals and selections
+
+`core/ranges.rv` uses unsigned half-open spans. Set operations discard empty spans and merge touching neighbors. Coverage counts duplicates and scheduling keeps actual requests. The sparse index holds normalized spans with prefix offsets. `stdlib/modules/ranges_types.rs` supplies host definitions for native and synchronous imports.
+
+Run `python3 tests/ranges.py` for boundary cases, native and synchronous examples, all 4,096 pairs of six-position sets and a maximum schedule oracle over 512 request lists.
+
 ## Optional and fallible values
 
 `core/option.rv` and `core/result.rv` supply callback operations and batch validation. Host primitives live in `stdlib/modules/{option,result}_values.rs`. Both the native wrappers and synchronous backend include those primitives and the generated RustV modules. Keep these files in the portable SDK.

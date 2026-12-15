@@ -120,6 +120,24 @@ A [breadth-first search](api/graph.md#reuse-a-shortest-path-search) from one sta
 
 `K start` · `list<K> order` · `map<K, K> previous` · `map<K, int> distances`
 
+### `ranges.Span`
+
+A [half-open interval](api/ranges.md#describe-a-span) of unsigned positions. It includes the start and excludes the end. A span is empty when its end is at or before its start.
+
+`int start` · `int end`
+
+### `ranges.Band`
+
+A [region of constant coverage](api/ranges.md#measure-simultaneous-use). The count tells how many input spans include each position in the region.
+
+`int start` · `int end` · `int count`
+
+### `ranges.Index`
+
+An [index over a sparse selection](api/ranges.md#index-a-sparse-selection). Build it with `ranges.index`. Each offset counts selected positions before the matching normalized span.
+
+`list<ranges.Span> spans` · `list<int> offsets`
+
 ### `collections.Deque`
 
 A [double-ended queue](api/collections.md). The front half is stored in

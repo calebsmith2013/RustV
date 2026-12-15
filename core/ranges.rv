@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Half-open offsets. Empty and reversed spans contribute no positions.
+use std math;
+
+copy struct Span(int start, int end);
+copy struct Band(int start, int end, int count);
+struct Index(list<Span> spans, list<int> offsets);
+
+fn from_length(int start, int size) -> option<Span> {
+    some(Span(start, math.checked_add(start, size)?))
+}
+
+fn length(Span span) -> int {
+    if span.end <= span.start { return 0; }
+    span.end - span.start
+}
+
+fn contains(Span span, int point) -> bool {
+    span.start <= point && point < span.end
+}
+
+fn encloses(Span outer, Span inner) -> bool {
+    inner.start >= inner.end || (outer.start <= inner.start && inner.end <= outer.end)
+}
+
+fn overlaps(Span a, Span b) -> bool {
+    a.start < a.end && b.start < b.end && a.start < b.end && b.start < a.end
+}
+
+fn touches(Span a, Span b) -> bool {
+    a.start < a.end && b.start < b.end && (a.start == b.end || b.start == a.end)
+}
+
+fn overlap(Span a, Span b) -> option<Span> {
+    if !overlaps(a, b) { return none(); }
+    let start = if a.start > b.start { a.start } else { b.start };
+    let end = if a.end < b.end { a.end } else { b.end };
+    some(Span(start, end))
+}
+
+fn shift(Span span, i64 delta) -> option<Span> {
+    let by = math.magnitude(delta);
+    if delta < 0i64 {
+        return some(Span(math.checked_sub(span.start, by)?, math.checked_sub(span.end, by)?));
+    }
+    some(Span(math.checked_add(span.start, by)?, math.checked_add(span.end, by)?))
+}
+
+fn split(Span span, int point) -> option<(Span, Span)> {
+    if point < span.start || point > span.end { return none(); }
+    some((Span(span.start, point), Span(point, span.end)))
+}
+
+// Merge adjacent or overlapping intervals, optionally bridging short gaps.
+// Avoid adding the tolerance to an endpoint close to the integer limit.
+fn coalesce(list<Span> spans, int gap) -> list<Span> {
+    let mut output = list<Span>();
+    let mut start = 0;
+    let mut end = 0;
+    for span in sorted_by(spans, |s| s.start) {
+        if span.start >= span.end { continue; }
+        if end == 0 {
+            start = span.start;
+        } else if span.start > end && span.start - end > gap {
+            push(output, Span(start, end));
+            start = span.start;
+        }
+        if span.end > end { end = span.end; }
+    }
+    if end > 0 { push(output, Span(start, end)); }
+    output
+}
+
+fn normalize(list<Span> spans) -> list<Span> {
+    coalesce(spans, 0)
+}
+
+fn union(mut list<Span> left, list<Span> right) -> list<Span> {
+    list_extend(left, right);
+    normalize(left)
+}
+
+fn intersection(list<Span> left, list<Span> right) -> list<Span> {
+    let a = normalize(left);
+    let b = normalize(right);
+    let mut output = list<Span>();
+    let mut i = 0;
+    let mut j = 0;
+    while i < list_len(a) && j < list_len(b) {
+        let first = a[i];
+        let second = b[j];
+        if let some(piece) = overlap(first, second) { push(output, piece); }
+        if first.end <= second.end { i += 1; }
+        if second.end <= first.end { j += 1; }
+    }
+    output
+}
+
+fn subtract(list<Span> left, list<Span> right) -> list<Span> {
+    let cuts = normalize(right);
+    let mut output = list<Span>();
+    let mut j = 0;
+    for span in normalize(left) {
+        let mut at = span.start;
+        while j < list_len(cuts) {
+            let cut = cuts[j];
+            if cut.start >= span.end { break; }
+            if cut.start > at { push(output, Span(at, cut.start)); }
+            if cut.end > at { at = cut.end; }
+            if at >= span.end { break; }
+            j += 1;
+        }
+        if at < span.end { push(output, Span(at, span.end)); }
+    }
+    output
+}
+
+fn symmetric_difference(list<Span> a, list<Span> b) -> list<Span> {
+    union(subtract(a, b), subtract(b, a))
+}
+
+fn gaps(list<Span> occupied, Span bounds) -> list<Span> {
+    subtract([bounds], occupied)
+}
+
+fn first_fit(list<Span> occupied, Span bounds, int size) -> option<Span> {
+    if size == 0 { return none(); }
+    for slot in gaps(occupied, bounds) {
+        if length(slot) >= size { return some(Span(slot.start, slot.start + size)); }
+    }
+    none()
+}
+
+fn total(list<Span> spans) -> int {
+    let mut count = 0;
+    for item in normalize(spans) { count += length(item); }
+    count
+}
+
+fn bounds(list<Span> spans) -> option<Span> {
+    let mut first = 0;
+    let mut last = 0;
+    for span in spans {
+        if span.start >= span.end { continue; }
+        if last == 0 || span.start < first { first = span.start; }
+        if span.end > last { last = span.end; }
+    }
+    if last == 0 { return none(); }
+    some(Span(first, last))
+}
+
+// Prefix offsets let a caller move between absolute and dense coordinates
+// without materializing any of the covered points.
+fn index(list<Span> spans) -> Index {
+    let ordered = normalize(spans);
+    let mut offsets = list<int>();
+    let mut count = 0;
+    for item in ordered {
+        push(offsets, count);
+        count += length(item);
+    }
+    Index(ordered, offsets)
+}
+
+fn locate(Index data, int point) -> option<int> {
+    let mut lo = 0;
+    let mut hi = list_len(data.spans);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let span = data.spans[mid];
+        if point < span.start { hi = mid; }
+        else if point >= span.end { lo = mid + 1; }
+        else { return some(mid); }
+    }
+    none()
+}
+
+fn rank(Index data, int point) -> option<int> {
+    let i = locate(data, point)?;
+    math.checked_add(list_get(data.offsets, i)?, point - data.spans[i].start)
+}
+
+fn select(Index data, int offset) -> option<int> {
+    let mut lo = 0;
+    let mut hi = list_len(data.offsets);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if data.offsets[mid] > offset { hi = mid; } else { lo = mid + 1; }
+    }
+    if lo == 0 { return none(); }
+    let item = list_get(data.spans, lo - 1)?;
+    let distance = offset - data.offsets[lo - 1];
+    if distance >= length(item) { return none(); }
+    some(item.start + distance)
+}
+
+// Count starts and ends at the same coordinate together. A zero net event
+// leaves the same count across the boundary and does not split a band.
+fn coverage(list<Span> spans) -> list<Band> {
+    let mut events = map<int, (int, int)>();
+    for item in spans {
+        if item.start >= item.end { continue; }
+        let (a, b) = option_unwrap_or(map_get(events, item.start), (0, 0));
+        put(events, item.start, (a + 1, b));
+        let (c, d) = option_unwrap_or(map_get(events, item.end), (0, 0));
+        put(events, item.end, (c, d + 1));
+    }
+    let mut groups = list<Band>();
+    let mut active = 0;
+    let mut start = 0;
+    for at, change in events {
+        let (added, removed) = change;
+        if added == removed { continue; }
+        if active > 0 { push(groups, Band(start, at, active)); }
+        active = active - removed + added;
+        start = at;
+    }
+    groups
+}
+
+fn peak(list<Span> spans) -> int {
+    let mut maximum = 0;
+    for band in coverage(spans) {
+        if band.count > maximum { maximum = band.count; }
+    }
+    maximum
+}
+
+fn at_least(list<Span> spans, int count) -> list<Span> {
+    let mut output = list<Span>();
+    for band in coverage(spans) {
+        if band.count >= count { push(output, Span(band.start, band.end)); }
+    }
+    normalize(output)
+}
+
+fn histogram(list<Span> spans) -> map<int, int> {
+    let mut totals = map<int, int>();
+    for band in coverage(spans) {
+        let amount = option_unwrap_or(map_get(totals, band.count), 0);
+        put(totals, band.count, amount + (band.end - band.start));
+    }
+    totals
+}
+
+// Earliest finish time gives a maximum-cardinality subset. Break ties by
+// start so results are stable across permutations of the same input.
+fn schedule(list<Span> requests) -> list<Span> {
+    let mut accepted = list<Span>();
+    let mut finish = 0;
+    for request in sorted_by(requests, |s| (s.end, s.start)) {
+        if request.start < finish || request.start >= request.end { continue; }
+        push(accepted, request);
+        finish = request.end;
+    }
+    accepted
+}
+
+fn runs<T>(list<T> items, fn(T) -> bool keep) -> list<Span> {
+    let mut output = list<Span>();
+    let mut start = none::<int>();
+    for i, value in items {
+        if keep(value) {
+            if is_none(start) { start = some(i); }
+        } else if let some(at) = start {
+            push(output, Span(at, i));
+            start = none();
+        }
+    }
+    if let some(at) = start { push(output, Span(at, list_len(items))); }
+    output
+}
+
+fn gather<T>(list<T> items, list<Span> spans) -> result<list<T>> {
+    let mut output = list<T>();
+    for span in normalize(spans) {
+        if span.end > list_len(items) { return err("selection exceeds list length"); }
+        list_extend(output, items[span.start..span.end]);
+    }
+    ok(output)
+}
+
+fn remove<T>(list<T> items, list<Span> spans) -> list<T> {
+    let mut output = list<T>();
+    for span in gaps(spans, Span(0, list_len(items))) {
+        list_extend(output, items[span.start..span.end]);
+    }
+    output
+}

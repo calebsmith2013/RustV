@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std ranges as r;
+
+fn main() -> result<unit> {
+    let a = r.Span(4, 8);
+    let b = r.Span(6, 9);
+    let tail = r.Span(9, 10);
+    let empty = r.Span(8, 8);
+    let reversed = r.Span(10, 5);
+    if r.length(a) != 4 || r.length(reversed) != 0 || !r.contains(a, 4) || r.contains(a, 8) ||
+       !r.encloses(a, empty) || r.encloses(a, b) || !r.overlaps(a, b) || r.overlaps(b, tail) ||
+       !r.touches(b, tail) || r.touches(empty, a) || r.overlap(a, b) != some(r.Span(6, 8)) ||
+       r.overlap(a, reversed) != none() { return err("boundaries"); }
+    let maximum = 18446744073709551615;
+    let high = r.Span(maximum - 4, maximum);
+    if r.from_length(maximum, 1) != none() || r.from_length(maximum - 4, 4) != some(high) ||
+       r.shift(high, 1i64) != none() || r.shift(a, -5i64) != none() ||
+       r.shift(a, -4i64) != some(r.Span(0, 4)) || r.shift(a, 2i64) != some(r.Span(6, 10)) ||
+       r.shift(high, -9223372036854775808i64) != some(r.Span(9223372036854775803, 9223372036854775807)) {
+        return err("overflow");
+    }
+    if r.split(a, 8) != some((a, empty)) || r.split(a, 9) != none() ||
+       r.split(a, 5) != some((r.Span(4, 5), r.Span(5, 8))) { return err("split"); }
+    let spans = [high, tail, empty, b, a, reversed, b];
+    if r.normalize(spans) != [r.Span(4, 10), high] || r.bounds(spans) != some(r.Span(4, maximum)) ||
+       r.bounds([reversed]) != none() || r.coalesce(spans, maximum) != [r.Span(4, maximum)] ||
+       r.total(spans) != 10 || r.total([r.Span(0, maximum), high]) != maximum {
+        return err("union");
+    }
+    let data = r.index(spans);
+    if r.locate(data, 4) != some(0) || r.locate(data, 10) != none() ||
+       r.rank(data, maximum - 1) != some(9) || r.select(data, 9) != some(maximum - 1) ||
+       r.select(data, maximum) != none() || r.rank(data, maximum) != none() ||
+       r.rank(r.Index([a], []), 4) != none() || r.select(r.Index([], [0]), 0) != none() {
+        return err("sparse positions");
+    }
+    if r.gaps(spans, r.Span(0, 12)) != [r.Span(0, 4), r.Span(10, 12)] ||
+       r.first_fit(spans, r.Span(0, maximum), 5) != some(r.Span(10, 15)) ||
+       r.first_fit(spans, a, 1) != none() || r.first_fit([], high, 4) != some(high) ||
+       r.first_fit([], high, 0) != none() { return err("free space"); }
+    if r.coverage([b, tail, b]) != [r.Band(6, 9, 2), r.Band(9, 10, 1)] ||
+       r.coverage([b, tail]) != [r.Band(6, 10, 1)] ||
+       r.peak(spans) != 3 || r.at_least(spans, 3) != [r.Span(6, 8)] ||
+       map_get(r.histogram(spans), 1) != some(7) { return err("concurrency"); }
+    let chosen = r.schedule([r.Span(0, 8), r.Span(0, 4), b, a, tail, reversed]);
+    if chosen != [r.Span(0, 4), a, tail] { return err("schedule"); }
+    let names = ["a", "", "", "b", ""];
+    let runs = r.runs(names, |name| name != "");
+    if runs != [r.Span(0, 1), r.Span(3, 4)] || r.gather(names, runs)? != ["a", "b"] ||
+       r.remove(names, runs) != ["", "", ""] || r.remove(names, [a]) != names[0..4] ||
+       is_ok(r.gather(names, [a])) { return err("selection"); }
+    print("ranges ok");
+    ok(())
+}

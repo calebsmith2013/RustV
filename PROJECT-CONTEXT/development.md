@@ -6,6 +6,8 @@ Keep the source preview in [the README](../README.md) separate from the stable i
 
 ## 0.0.6 development
 
+The editor catalog now indexes 2,205 calls. The library adds structured errors, streaming I/O, graph analysis, fallible values and interval operations. See [library verification](library.md).
+
 The [0.0.5 development snapshot](https://github.com/ktheindifferent/RustV/commit/511e65c) is part of main and has no release tag. Use it as a performance baseline. Backward compatibility becomes a goal at 1.0. Until then prioritize language semantics, the compiler architecture, library design and speed. Record intentional source changes in the changelog. Keep the three compiler stages in agreement and verify current programs on native and compiled WebAssembly. Leave playground changes, new games and tutorials on hold.
 
 - RustV now checks sources without a backend, resolves inferred generic bounds, and supports associated functions and default trait methods. User-defined iteration and 35 more iterator operations work on main. The compiler has 18 RustV components, including argument planning, generic body checks, incremental edits and native call planning. [Architecture](architecture.md#incremental-source-checks)

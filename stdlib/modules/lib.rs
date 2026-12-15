@@ -405,6 +405,7 @@ pub mod log;
 mod random_stream;
 mod seeded;
 pub mod random;
+pub mod ranges;
 pub mod time;
 mod task_cache;
 mod task_channels;

@@ -1530,6 +1530,40 @@ args	random.shuffled	items	seed
 args	random.tile_noise	seed	x	y	columns	rows
 args	random.unit_at	seed	index
 args	random.weighted_index	weights	seed	index
+args	ranges.Band	start	end	count
+args	ranges.Index	spans	offsets
+args	ranges.Span	start	end
+args	ranges.at_least	spans	count
+args	ranges.bounds	spans
+args	ranges.coalesce	spans	gap
+args	ranges.contains	span	point
+args	ranges.coverage	spans
+args	ranges.encloses	outer	inner
+args	ranges.first_fit	occupied	bounds	size
+args	ranges.from_length	start	size
+args	ranges.gaps	occupied	bounds
+args	ranges.gather	items	spans
+args	ranges.histogram	spans
+args	ranges.index	spans
+args	ranges.intersection	left	right
+args	ranges.length	span
+args	ranges.locate	data	point
+args	ranges.normalize	spans
+args	ranges.overlap	a	b
+args	ranges.overlaps	a	b
+args	ranges.peak	spans
+args	ranges.rank	data	point
+args	ranges.remove	items	spans
+args	ranges.runs	items	keep
+args	ranges.schedule	requests
+args	ranges.select	data	offset
+args	ranges.shift	span	delta
+args	ranges.split	span	point
+args	ranges.subtract	left	right
+args	ranges.symmetric_difference	a	b
+args	ranges.total	spans
+args	ranges.touches	a	b
+args	ranges.union	left	right
 args	raster.blur	source	radius
 args	raster.crop	source	x	y	width	height
 args	raster.decode	data
