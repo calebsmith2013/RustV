@@ -47,50 +47,22 @@ pub(super) fn record_names(record: &[String]) -> Vec<String> {
         .into_iter().map(|index| format!("p_{}", record[index])).collect()
 }
 
-pub(super) fn discover(words: &[String], mut register: impl FnMut(String, Layout)) {
-    let mut input = words;
-    while let [keyword, name, open, tail @ ..] = input {
-        if keyword != "fn" || !matches!(open.as_str(), "(" | "<") {
-            input = &input[1..];
-            continue;
-        }
-        let mut parens = usize::from(open == "(");
-        let end = tail.iter().position(|t| {
-            match t.as_str() {
-                "(" => parens += 1,
-                ")" => parens = parens.saturating_sub(1),
-                "{" | "}" | ";" if parens == 0 => return true,
-                _ => (),
-            }
-            false
-        }).unwrap_or(tail.len());
-        let (header, rest) = tail.split_at(end);
-        input = rest;
-        // Skip the type parameters and their bounds before counting slots.
-        let header = if open == "<" {
-            let Some(index) = header.iter().position(|word| word == "(") else {
-                continue;
-            };
-            &header[index + 1..]
-        } else {
-            header
-        };
-        #[cfg(rv_scanner)]
-        let mut shape = super::scanner::signature_layout(header);
-        #[cfg(not(rv_scanner))]
-        let mut shape = layout(header);
-        debug_assert!(shape.slots.iter().all(|slot| slot.position < shape.count));
-        for parameter in &mut shape.names {
-            // A parameter shadowing an item in its module was qualified
-            // together with its local uses. Callers use its original name.
-            if parameter.starts_with("__rv_local_") {
-                if let Some((_, local)) = super::modules::display(parameter.clone()).split_once('.') {
-                    *parameter = local.to_owned();
-                }
+pub(super) fn signature(header: &[String]) -> Layout {
+    #[cfg(rv_scanner)]
+    let mut shape = super::scanner::signature_layout(header);
+    #[cfg(not(rv_scanner))]
+    let mut shape = layout(header);
+    debug_assert!(shape.slots.iter().all(|slot| slot.position < shape.count));
+    for parameter in &mut shape.names {
+        // A parameter shadowing an item in its module was qualified
+        // together with its local uses. Callers use its original name.
+        if parameter.starts_with("__rv_local_") {
+            if let Some((_, local)) = super::modules::display(parameter.clone()).split_once('.') {
+                *parameter = local.to_owned();
             }
         }
-        register(format!("rv_{name}"), shape);
     }
+    shape
 }
 
 // Default expressions can contain argument lists, branches and generics.

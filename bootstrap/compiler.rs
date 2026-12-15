@@ -32,6 +32,7 @@ mod play;
 mod web;
 mod parser;
 mod signatures;
+mod symbols;
 pub(crate) mod spelling;
 mod synchronous;
 #[cfg(portable_sdk)]
@@ -312,8 +313,8 @@ fn compile_sources<S: AsRef<str>>(sources: &[(&Path, S)], libraries: &mut Librar
         let source = source.as_ref();
         source_error(input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
     })?;
-    for file in &files {
-        declarations.discover_calls(&file.words);
+    for file in &mut files {
+        declarations.discover_calls(&mut file.words);
     }
     declarations.constants = constants::fold(&mut files).map_err(|(index, token, message)| {
         let (input, source) = &sources[index];
@@ -1400,6 +1401,20 @@ mod scanner {
     include!(env!("RUSTV_SYNTAX_RS"));
 
     include!(env!("RUSTV_PATTERNS_RS"));
+    include!(env!("RUSTV_SYMBOLS_RS"));
+
+    pub(super) fn source_symbols(words: &mut Vec<String>) -> Vec<super::symbols::Symbol> {
+        // Move the source into a shared RustV list for the scan without
+        // allocating a second copy of every token.
+        let source = RvList::new(std::mem::take(words));
+        let symbols = block_on(rv_source_symbols(source.clone()));
+        *words = Arc::unwrap_or_clone(source.0);
+        symbols.0.iter().map(|s| super::symbols::Symbol {
+            first: s.p_first as usize,
+            owner: s.p_owner as usize,
+            end: s.p_end as usize,
+        }).collect()
+    }
 
     pub fn pattern_head(words: Arc<Vec<String>>, pos: usize, depth: usize,
                         constant: bool, imported: bool, library: bool) -> (rv_PatternHead, usize) {

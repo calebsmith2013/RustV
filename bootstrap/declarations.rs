@@ -135,22 +135,23 @@ impl Declarations {
     // A caller may precede the function or live in another source file. Scan
     // for the position, arity and capture permissions of each callback.
     // The regular parser checks types and reports malformed signatures.
-    pub(super) fn discover_calls(&mut self, words: &[String]) {
-        super::signatures::discover(words, |name, signature| {
-            self.signatures.insert(name, signature);
-        });
-        for statement in words.split_inclusive(|token| token == ";") {
-            self.aliases.discover(statement);
-            // The preceding function can end in a tail expression. A field
-            // or parameter named `struct` there is not a record header.
-            let Some(index) = statement.windows(3).position(|header| {
-                header[0] == "struct" && super::modules::ident(&header[1])
-                    && matches!(header[2].as_str(), "(" | "<")
-            }) else { continue };
-            let record = &statement[index..];
-            let name = &record[1];
-            let fields = super::signatures::record_names(record);
-            self.constructors.entry(format!("rv_{name}")).or_insert(fields);
+    pub(super) fn discover_calls(&mut self, words: &mut Vec<String>) {
+        for symbol in super::symbols::source_symbols(words) {
+            let item = &words[symbol.first..symbol.end];
+            let name = &item[1];
+            match item[0].as_str() {
+                "fn" if symbol.owner == 0 => {
+                    let Some(open) = item.iter().position(|t| t == "(") else { continue };
+                    let shape = super::signatures::signature(&item[open + 1..]);
+                    self.signatures.insert(format!("rv_{name}"), shape);
+                }
+                "type" => self.aliases.discover(item),
+                "struct" if symbol.end < words.len() => {
+                    let fields = super::signatures::record_names(&words[symbol.first..=symbol.end]);
+                    self.constructors.entry(format!("rv_{name}")).or_insert(fields);
+                }
+                _ => (),
+            }
         }
     }
 

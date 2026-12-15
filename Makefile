@@ -6,7 +6,7 @@ COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs bootst
 COMPILER_SOURCES += bootstrap/testing.rs bootstrap/test_assertions.rs bootstrap/named_arguments.rs
 COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests.rs web/preview.html $(wildcard bootstrap/starter_tests/*.rv)
-COMPILER_SOURCES += bootstrap/modules.rs
+COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs
 COMPILER_SOURCES += bootstrap/type_aliases.rs
 COMPILER_SOURCES += bootstrap/syntax_seed.rs
 COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs)
@@ -26,7 +26,7 @@ COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs
 COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/option.rs stdlib/modules/result.rs
 COMPILER_SOURCES += bootstrap/starters.rs bootstrap/exercises.rs $(wildcard examples/lantern/*.rv examples/lantern/*.json)
 COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tutorials/ferry/* docs/tutorials/post/*)
-COMPONENTS := scanner records expressions types syntax patterns
+COMPONENTS := $(basename $(notdir $(sort $(wildcard compiler/*.rv))))
 STAGE1 := $(addprefix build/,$(addsuffix .rs,$(COMPONENTS)))
 STAGE2 := $(addprefix build/,$(addsuffix -stage2.rs,$(COMPONENTS)))
 LIBRARIES := librustv_std.rlib librustv_modules.rlib librustv_audio.rlib librustv_parquet.rlib
@@ -109,12 +109,7 @@ build/rustv2: $(COMPILER_SOURCES) $(STAGE2)
 	$(call compile_stage,-stage2)
 
 define compile_stage
-$(call compile_staged,RUSTV_SCANNER_RS="$(abspath build/scanner$(1).rs)" \
-RUSTV_RECORDS_RS="$(abspath build/records$(1).rs)" \
-RUSTV_TYPES_RS="$(abspath build/types$(1).rs)" \
-RUSTV_EXPRESSIONS_RS="$(abspath build/expressions$(1).rs)" \
-RUSTV_SYNTAX_RS="$(abspath build/syntax$(1).rs)" \
-RUSTV_PATTERNS_RS="$(abspath build/patterns$(1).rs)" \
+$(call compile_staged,$(foreach part,$(COMPONENTS),RUSTV_$(shell echo $(part) | tr a-z A-Z)_RS="$(abspath build/$(part)$(1).rs)") \
 rustc --edition=2021 $(2) --cfg rv_scanner bootstrap/compiler.rs)
 endef
 
@@ -319,6 +314,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/named_arguments.py
 	python3 tests/default_arguments.py
 	python3 tests/signatures.py
+	python3 tests/symbols.py
 	python3 tests/value_calls.py
 	python3 tests/declarations.py
 	python3 tests/binary_expressions.py

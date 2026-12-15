@@ -6,6 +6,10 @@
 
 - [Default arguments](docs/language.md#default-arguments) can use earlier parameters and calls in the declaring module. Supply overrides by name or position. Signature help and navigation follow parameter names through default expressions.
 
+### Changed
+
+- RustV now indexes declaration headers before reading function bodies. The bootstrap report compares seven compiler components across all three stages. SDK builders discover the same compiler sources automatically.
+
 ## [0.0.4](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.4) — 2026-12-14
 
 ### Added
