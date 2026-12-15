@@ -1,4 +1,6 @@
-//! Scalar numeric operations for algorithms using IEEE binary32 and binary64.
+//! Scalar operations on 64-bit integers and IEEE binary32 and binary64.
+use rustv_std::RvInteger;
+
 pub async fn rv_from_int(value: u64) -> f32 { value as f32 }
 pub async fn rv_real(value: u64) -> f64 { value as f64 }
 pub async fn rv_real_i64(value: i64) -> f64 { value as f64 }
@@ -82,7 +84,9 @@ pub async fn rv_i64_bits(value: i64) -> u64 { value as u64 }
 pub async fn rv_i64_from_bits(bits: u64) -> i64 { bits as i64 }
 pub async fn rv_swap_bytes16(bits: u64) -> u64 { u64::from((bits as u16).swap_bytes()) }
 pub async fn rv_swap_bytes32(bits: u64) -> u64 { u64::from((bits as u32).swap_bytes()) }
-pub async fn rv_swap_bytes64(bits: u64) -> u64 { bits.swap_bytes() }
+pub async fn rv_swap_bytes64<T: RvInteger>(bits: T) -> T {
+    T::rv_from_bits(bits.integer().swap_bytes())
+}
 pub async fn rv_abs64(value: f64) -> f64 { value.abs() }
 pub async fn rv_min64(a: f64, b: f64) -> f64 { a.min(b) }
 pub async fn rv_max64(a: f64, b: f64) -> f64 { a.max(b) }
@@ -95,9 +99,44 @@ pub async fn rv_saturating_int64(value: f64) -> u64 { value as u64 }
 pub async fn rv_pi64() -> f64 { core::f64::consts::PI }
 pub async fn rv_radians64(degrees: f64) -> f64 { degrees.to_radians() }
 pub async fn rv_degrees64(radians: f64) -> f64 { radians.to_degrees() }
-pub async fn rv_checked_add(a: u64, b: u64) -> Option<u64> { a.checked_add(b) }
-pub async fn rv_checked_sub(a: u64, b: u64) -> Option<u64> { a.checked_sub(b) }
-pub async fn rv_checked_mul(a: u64, b: u64) -> Option<u64> { a.checked_mul(b) }
+pub async fn rv_checked_add<T: RvInteger>(a: T, b: T) -> Option<T> { a.checked_add(b) }
+pub async fn rv_checked_sub<T: RvInteger>(a: T, b: T) -> Option<T> { a.checked_sub(b) }
+pub async fn rv_checked_mul<T: RvInteger>(a: T, b: T) -> Option<T> { a.checked_mul(b) }
+pub async fn rv_checked_div<T: RvInteger>(a: T, b: T) -> Option<T> { a.checked_div(b) }
+pub async fn rv_checked_rem<T: RvInteger>(a: T, b: T) -> Option<T> { a.checked_rem(b) }
+pub async fn rv_checked_div_euclid<T: RvInteger>(a: T, b: T) -> Option<T> { a.checked_div_euclid(b) }
+pub async fn rv_checked_rem_euclid<T: RvInteger>(a: T, b: T) -> Option<T> { a.checked_rem_euclid(b) }
+pub async fn rv_saturating_add<T: RvInteger>(a: T, b: T) -> T { a.saturating_add(b) }
+pub async fn rv_saturating_sub<T: RvInteger>(a: T, b: T) -> T { a.saturating_sub(b) }
+pub async fn rv_saturating_mul<T: RvInteger>(a: T, b: T) -> T { a.saturating_mul(b) }
+pub async fn rv_wrapping_add<T: RvInteger>(a: T, b: T) -> T { a.wrapping_add(b) }
+pub async fn rv_wrapping_sub<T: RvInteger>(a: T, b: T) -> T { a.wrapping_sub(b) }
+pub async fn rv_wrapping_mul<T: RvInteger>(a: T, b: T) -> T { a.wrapping_mul(b) }
+pub async fn rv_overflowing_add<T: RvInteger>(a: T, b: T) -> (T, bool) { a.overflowing_add(b) }
+pub async fn rv_overflowing_sub<T: RvInteger>(a: T, b: T) -> (T, bool) { a.overflowing_sub(b) }
+pub async fn rv_overflowing_mul<T: RvInteger>(a: T, b: T) -> (T, bool) { a.overflowing_mul(b) }
+pub async fn rv_abs_diff<T: RvInteger>(a: T, b: T) -> u64 { a.abs_diff(b) }
+
+pub async fn rv_checked_shl<T: RvInteger>(value: T, count: u64) -> Option<T> {
+    (count < 64).then(|| value << count)
+}
+pub async fn rv_checked_shr<T: RvInteger>(value: T, count: u64) -> Option<T> {
+    (count < 64).then(|| value >> count)
+}
+pub async fn rv_count_ones<T: RvInteger>(value: T) -> u64 { value.integer().count_ones() as u64 }
+pub async fn rv_count_zeros<T: RvInteger>(value: T) -> u64 { value.integer().count_zeros() as u64 }
+pub async fn rv_leading_zeros<T: RvInteger>(value: T) -> u64 { value.integer().leading_zeros() as u64 }
+pub async fn rv_trailing_zeros<T: RvInteger>(value: T) -> u64 { value.integer().trailing_zeros() as u64 }
+pub async fn rv_reverse_bits<T: RvInteger>(value: T) -> T {
+    T::rv_from_bits(value.integer().reverse_bits())
+}
+pub async fn rv_rotate_left<T: RvInteger>(value: T, count: u64) -> T {
+    T::rv_from_bits(value.integer().rotate_left((count & 63) as u32))
+}
+pub async fn rv_rotate_right<T: RvInteger>(value: T, count: u64) -> T {
+    T::rv_from_bits(value.integer().rotate_right((count & 63) as u32))
+}
+
 pub async fn rv_isqrt(value: u64) -> u64 { value.isqrt() }
 pub async fn rv_hypot_int(x: u64, y: u64) -> Option<u64> {
     let (x, y) = (u128::from(x), u128::from(y));
@@ -126,9 +165,6 @@ pub async fn rv_signum(value: f32) -> f32 { value.signum() }
 pub async fn rv_from_i64(value: i64) -> f32 { value as f32 }
 pub async fn rv_saturating_int(value: f32) -> u64 { value as u64 }
 pub async fn rv_saturating_i64(value: f32) -> i64 { value as i64 }
-pub async fn rv_wrapping_add(a: u64, b: u64) -> u64 { a.wrapping_add(b) }
-pub async fn rv_wrapping_sub(a: u64, b: u64) -> u64 { a.wrapping_sub(b) }
-pub async fn rv_wrapping_mul(a: u64, b: u64) -> u64 { a.wrapping_mul(b) }
 
 /// Require an exact nonnegative integer. u64::MAX as f64 is 2^64.
 pub async fn rv_integer(value: f64) -> Option<u64> {

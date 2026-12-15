@@ -8,6 +8,12 @@
 - After changing an export run `python3 tools/standard_signatures.py --write`. Commit `bootstrap/standard.api`, `bootstrap/records.api`, `bootstrap/library_types.api` and `bootstrap/lsp/catalog.api` with the source. All four use `tools/docs_api.py`. The compiler and editor share generic signatures and field layouts. The editor table adds parameter names and full signatures for native ABI calls. Public SDK package signatures live alongside the standard signatures under `sdk/`. `check-bootstrap` runs `python3 tools/standard_signatures.py` to check all four tables and `python3 tests/lsp.py --catalog` to verify completions.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/docs_api.cjs` and `python3 tests/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Integer arithmetic
+
+The `integer` bound and its host traits in `bootstrap/scalar.rs` cover both `int` and `i64`. `stdlib/modules/math.rs` delegates overflow decisions to the matching integer primitive. Keep integer operations above the hosted floating-point boundary for `no_std` slices. Both embedded emitters map the trait import into the generated module. Register generic host functions with `native_parameters` in `tools/standard_signatures.py` so both the solver and editor know their bounds.
+
+Run `python3 tests/integer_math.py` for three-stage equality, 4,096 pairs on each type against a wide-integer reference, shifts up to the largest `int`, and freestanding code. Use `python3 tests/native_library.py` for C99 and C++17 and `tests/language_programs.py` for native and compiled WebAssembly.
+
 ## UTF-8 byte reads
 
 `text_byte_at` and `byte_at` in `bootstrap/pure.rs` share a checked index conversion. Keep values beyond `usize::MAX` out of bounds on compiled WebAssembly. The parser borrows a local or field only for a simple offset. A computed offset may change the original binding. `tests/borrowed_reads.py` and `tests/text_bytes.rv` cover both paths, callbacks and shadowing. The RustV syntax and type parsers use this public operation in place of a private host function.

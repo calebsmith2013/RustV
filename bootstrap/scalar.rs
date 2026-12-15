@@ -137,10 +137,45 @@ pub trait RvFloat: RvSigned + RvFloatPart {}
 impl RvFloat for f32 {}
 impl RvFloat for f64 {}
 
+// The two integer types use the same primitive operations and return
+// shapes. Keep their overflow rules in the underlying integer intrinsics.
+macro_rules! integer_arithmetic {
+    ($($op:ident -> $result:ty),+ $(,)?) => {
+        pub trait RvIntegerArithmetic: Sized {
+            $(fn $op(self, other: Self) -> $result;)+
+        }
+        impl RvIntegerArithmetic for u64 {
+            $(#[inline] fn $op(self, other: Self) -> $result { u64::$op(self, other) })+
+        }
+        impl RvIntegerArithmetic for i64 {
+            $(#[inline] fn $op(self, other: Self) -> $result { i64::$op(self, other) })+
+        }
+    };
+}
+integer_arithmetic! {
+    checked_add -> Option<Self>,
+    checked_sub -> Option<Self>,
+    checked_mul -> Option<Self>,
+    checked_div -> Option<Self>,
+    checked_rem -> Option<Self>,
+    checked_div_euclid -> Option<Self>,
+    checked_rem_euclid -> Option<Self>,
+    saturating_add -> Self,
+    saturating_sub -> Self,
+    saturating_mul -> Self,
+    wrapping_add -> Self,
+    wrapping_sub -> Self,
+    wrapping_mul -> Self,
+    overflowing_add -> (Self, bool),
+    overflowing_sub -> (Self, bool),
+    overflowing_mul -> (Self, bool),
+    abs_diff -> u64,
+}
+
 // The concrete endpoints select a standard range iterator. This keeps
 // generic loops portable without requiring the unstable Step trait.
 pub trait RvInteger:
-    RvNumber + Ord + RvIntegerPart + core::ops::Not<Output = Self>
+    RvNumber + Ord + RvIntegerPart + RvIntegerArithmetic + core::ops::Not<Output = Self>
     + core::ops::BitAnd<Output = Self> + core::ops::BitAndAssign
     + core::ops::BitOr<Output = Self> + core::ops::BitOrAssign
     + core::ops::BitXor<Output = Self> + core::ops::BitXorAssign
@@ -149,6 +184,7 @@ pub trait RvInteger:
 {
     type Open: Iterator<Item = Self> + Send;
     type Closed: Iterator<Item = Self> + Send;
+    fn rv_from_bits(bits: u64) -> Self;
     fn rv_range(self, end: Self) -> Self::Open;
     fn rv_range_inclusive(self, end: Self) -> Self::Closed;
 
@@ -172,6 +208,8 @@ macro_rules! integer_ranges {
         impl RvInteger for $int {
             type Open = core::ops::Range<Self>;
             type Closed = core::ops::RangeInclusive<Self>;
+            #[inline]
+            fn rv_from_bits(bits: u64) -> Self { bits as Self }
             #[inline]
             fn rv_range(self, end: Self) -> Self::Open { self..end }
             #[inline]

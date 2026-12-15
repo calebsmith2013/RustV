@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Integer math](docs/api/math.md#choose-an-overflow-policy) adds 20 operations for `int`, `i64` and `T: integer`. Choose saturation or a wrapping result with an overflow flag, divide safely, measure unsigned distance, check shifts, rotate and count bits. Checked and wrapping addition, subtraction, multiplication and `swap_bytes64` also accept both types. These operations work in freestanding libraries.
+
 - Editor [quick fixes](docs/toolchain.md#editor-support) can add or strengthen missing generic bounds on functions, methods and enclosing implementations. Only the current compiler report can offer an edit. The command-line fixer leaves generic declarations unchanged.
 
 - [`rustv --modules`](docs/cli.md#list-available-imports) lists synchronous imports with `--sync`, compiled WebAssembly imports with `--web` and all three target lists with `--json`. Unsupported embedded imports now name the failing module and point to the list.

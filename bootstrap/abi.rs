@@ -11,11 +11,11 @@ const VIEW: &str = "rustv_modules::native::View";
 const BUFFER: &str = "rustv_modules::native::Buffer";
 
 // C and borrowed-slice interfaces cannot depend on a string allocator.
-fn scalar_math() -> &'static str {
+fn scalar_math() -> String {
     include_str!("../stdlib/modules/math.rs")
         .split_once("// Text formatting requires an allocator.")
         .expect("missing allocating math boundary")
-        .0
+        .0.replace("use rustv_std::", "use super::super::")
 }
 
 // A Rust slice host can be a no_std library. Even an unused function must
@@ -282,7 +282,7 @@ impl Interface {
         code.push_str(include_str!("abi_arrays.rs"));
         code.push_str("\n} pub mod math {\n");
         code.push_str(&slice_support(
-            scalar_math(),
+            &scalar_math(),
             items,
             "rustv_modules::math::",
         ));

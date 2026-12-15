@@ -1336,6 +1336,7 @@ log	info	unit	text
 log	warn	unit	text
 math	abs	f32	f32
 math	abs64	f64	f64
+math	abs_diff	<T:integer>	int	T	T
 math	acos	f32	f32
 math	acos64	f64	f64
 math	add_i64	option<i64>	i64	i64
@@ -1348,12 +1349,20 @@ math	bits	int	f32
 math	bits64	int	f64
 math	ceil	f32	f32
 math	ceil64	f64	f64
-math	checked_add	option<int>	int	int
-math	checked_mul	option<int>	int	int
-math	checked_sub	option<int>	int	int
+math	checked_add	<T:integer>	option<T>	T	T
+math	checked_div	<T:integer>	option<T>	T	T
+math	checked_div_euclid	<T:integer>	option<T>	T	T
+math	checked_mul	<T:integer>	option<T>	T	T
+math	checked_rem	<T:integer>	option<T>	T	T
+math	checked_rem_euclid	<T:integer>	option<T>	T	T
+math	checked_shl	<T:integer>	option<T>	T	int
+math	checked_shr	<T:integer>	option<T>	T	int
+math	checked_sub	<T:integer>	option<T>	T	T
 math	clamp64	f64	f64	f64	f64
 math	cos	f32	f32
 math	cos64	f64	f64
+math	count_ones	<T:integer>	int	T
+math	count_zeros	<T:integer>	int	T
 math	degrees	f32	f32
 math	degrees64	f64	f64
 math	div_euclid_i64	option<i64>	i64	i64
@@ -1387,6 +1396,7 @@ math	is_infinite64	bool	f64
 math	is_nan	bool	f32
 math	is_nan64	bool	f64
 math	isqrt	int	int
+math	leading_zeros	<T:integer>	int	T
 math	ln	f32	f32
 math	ln64	f64	f64
 math	ln_1p	f32	f32
@@ -1403,6 +1413,9 @@ math	min64	f64	f64	f64
 math	mul_div	option<int>	int	int	int
 math	mul_i64	option<i64>	i64	i64
 math	narrow	f32	f64
+math	overflowing_add	<T:integer>	(T, bool)	T	T
+math	overflowing_mul	<T:integer>	(T, bool)	T	T
+math	overflowing_sub	<T:integer>	(T, bool)	T	T
 math	pi	f32
 math	pi64	f64
 math	pow	f32	f32	f32
@@ -1415,11 +1428,17 @@ math	rem_euclid	f32	f32	f32
 math	rem_euclid64	f64	f64	f64
 math	rem_euclid_i64	option<i64>	i64	i64
 math	rem_i64	option<i64>	i64	i64
+math	reverse_bits	<T:integer>	T	T
+math	rotate_left	<T:integer>	T	T	int
+math	rotate_right	<T:integer>	T	T	int
 math	round	f32	f32
 math	round64	f64	f64
+math	saturating_add	<T:integer>	T	T	T
 math	saturating_i64	i64	f32
 math	saturating_int	int	f32
 math	saturating_int64	int	f64
+math	saturating_mul	<T:integer>	T	T	T
+math	saturating_sub	<T:integer>	T	T	T
 math	signum	f32	f32
 math	sin	f32	f32
 math	sin64	f64	f64
@@ -1428,17 +1447,18 @@ math	sqrt64	f64	f64
 math	sub_i64	option<i64>	i64	i64
 math	swap_bytes16	int	int
 math	swap_bytes32	int	int
-math	swap_bytes64	int	int
+math	swap_bytes64	<T:integer>	T	T
 math	tan	f32	f32
 math	tan64	f64	f64
 math	total_less	bool	f32	f32
 math	total_less64	bool	f64	f64
+math	trailing_zeros	<T:integer>	int	T
 math	trunc_i64	i64	f64
 math	truncate_u64	option<int>	f64
 math	widen	f64	f32
-math	wrapping_add	int	int	int
-math	wrapping_mul	int	int	int
-math	wrapping_sub	int	int	int
+math	wrapping_add	<T:integer>	T	T	T
+math	wrapping_mul	<T:integer>	T	T	T
+math	wrapping_sub	<T:integer>	T	T	T
 matrix	LU	matrix.LU	matrix.Matrix	list<int>	bool
 matrix	Matrix	matrix.Matrix	int	int	list<f64>
 matrix	add	result<matrix.Matrix>	matrix.Matrix	matrix.Matrix

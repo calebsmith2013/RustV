@@ -259,9 +259,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
     }
     if imports.contains("math") {
         code.push_str("pub mod math {\n");
-        code.push_str(
-            &include_str!("../stdlib/modules/math.rs").replace("pub async fn ", "pub fn "),
-        );
+        code.push_str(&synchronous_values(include_str!("../stdlib/modules/math.rs")));
         code.push_str("\nuse std::convert::TryFrom as _;\n");
         code.push_str("\n}\n");
     }

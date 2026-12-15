@@ -1300,6 +1300,7 @@ args	map_take	entries	key
 args	map_values	values
 args	math.abs	value
 args	math.abs64	value
+args	math.abs_diff	a	b
 args	math.acos	value
 args	math.acos64	value
 args	math.add_i64	a	b
@@ -1313,11 +1314,19 @@ args	math.bits64	value
 args	math.ceil	value
 args	math.ceil64	value
 args	math.checked_add	a	b
+args	math.checked_div	a	b
+args	math.checked_div_euclid	a	b
 args	math.checked_mul	a	b
+args	math.checked_rem	a	b
+args	math.checked_rem_euclid	a	b
+args	math.checked_shl	value	count
+args	math.checked_shr	value	count
 args	math.checked_sub	a	b
 args	math.clamp64	value	lower	upper
 args	math.cos	angle
 args	math.cos64	angle
+args	math.count_ones	value
+args	math.count_zeros	value
 args	math.degrees	radians
 args	math.degrees64	radians
 args	math.div_euclid_i64	a	b
@@ -1351,6 +1360,7 @@ args	math.is_infinite64	value
 args	math.is_nan	value
 args	math.is_nan64	value
 args	math.isqrt	value
+args	math.leading_zeros	value
 args	math.ln	value
 args	math.ln64	value
 args	math.ln_1p	value
@@ -1367,6 +1377,9 @@ args	math.min64	a	b
 args	math.mul_div	value	multiplier	divisor
 args	math.mul_i64	a	b
 args	math.narrow	value
+args	math.overflowing_add	a	b
+args	math.overflowing_mul	a	b
+args	math.overflowing_sub	a	b
 args	math.pi
 args	math.pi64
 args	math.pow	value	exponent
@@ -1379,11 +1392,17 @@ args	math.rem_euclid	value	divisor
 args	math.rem_euclid64	value	divisor
 args	math.rem_euclid_i64	a	b
 args	math.rem_i64	a	b
+args	math.reverse_bits	value
+args	math.rotate_left	value	count
+args	math.rotate_right	value	count
 args	math.round	value
 args	math.round64	value
+args	math.saturating_add	a	b
 args	math.saturating_i64	value
 args	math.saturating_int	value
 args	math.saturating_int64	value
+args	math.saturating_mul	a	b
+args	math.saturating_sub	a	b
 args	math.signum	value
 args	math.sin	angle
 args	math.sin64	angle
@@ -1397,6 +1416,7 @@ args	math.tan	angle
 args	math.tan64	angle
 args	math.total_less	a	b
 args	math.total_less64	a	b
+args	math.trailing_zeros	value
 args	math.trunc_i64	value
 args	math.truncate_u64	value
 args	math.widen	value

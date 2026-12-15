@@ -581,6 +581,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/graph_analysis.py
 	python3 tests/ranges.py
 	python3 tests/binary.py
+	python3 tests/integer_math.py
 	python3 tests/iter.py
 	python3 tests/iter_pipelines.py
 	python3 tests/validation.py

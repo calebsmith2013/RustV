@@ -65,7 +65,7 @@ the interpreted player and artifact uploads. The default release path
 still requires the complete version-matched manual. Both paths use
 the same native kit builder, archive writer, checksum handling and
 installed compiler checks. `tests/installers.py` runs `source_diagnostics.py`,
-`inference_holes.py`, `value_transfers.py` and `indexed_reads.py` from a
+`inference_holes.py`, `value_transfers.py`, `indexed_reads.py` and `integer_math.py` from a
 temporary working directory with the installed command. Keep those checks
 usable with a single compiler argument on Windows, Linux and macOS.
 

@@ -908,7 +908,10 @@ Rain count 2
   multiplication, division and remainder, including compound assignment.
 * Use `T: integer` for `int` and `i64`. It includes `number` and `ord`,
   [bit operations](#integer-bits-and-precedence), integer ranges and
-  binary, octal and hexadecimal formatting. Shift counts always use `int`.
+  binary, octal and hexadecimal formatting. The [integer math functions](api/math.md#choose-an-overflow-policy)
+  accept either type. For example, `math.checked_mul(a, b)` returns
+  `option<T>` and `math.abs_diff(a, b)` returns `int` even for `i64`.
+  Shift counts always use `int`.
 * Use `T: signed` for unary negation and arithmetic on `i64`, `f32` and
   `f64`. Combine `signed + integer` for signed integer operations.
 * Use `T: float` for `f32` and `f64`. It includes `signed` and allows

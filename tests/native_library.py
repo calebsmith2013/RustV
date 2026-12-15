@@ -97,6 +97,10 @@ export fn real_turn(f64 angle) -> i64 {
 export fn checked(int a) -> int { return a + 1; }
 export fn ratio(i64 a, i64 b) -> i64 { return a / b; }
 export fn wrap(int a) -> int { return math.wrapping_add(a, 1); }
+export fn rotate_sum(i64 a, i64 b, int shift) -> i64 {
+    let (sum, overflow) = math.overflowing_add(a, b);
+    math.rotate_left(if overflow { math.saturating_add(a, b) } else { sum }, shift)
+}
 export fn nothing() {}
 
 fn lo(f32 a, f32 b) -> f32 { return if b < a { b } else { a }; }
@@ -424,6 +428,9 @@ int main(int argc, char **argv) {
     assert(rv_distance(t.p_a) == 10.0f && t.p_b.p_y == -1.0f);
     assert(rv_ratio(-5, 2) == -2 && rv_blend(3.0f, 2.0f) == 13.0f);
     assert(rv_wrap(UINT64_MAX) == 0 && rv_double_log(1) == 0);
+    assert(rv_rotate_sum(INT64_MAX, 1, 1) == -2);
+    assert(rv_rotate_sum(INT64_MIN, -1, 65) == 1);
+    assert(rv_rotate_sum(1, 2, UINT64_MAX) == INT64_MIN + 1);
     assert(rv_common_log(100.0) == 2.0);
     assert(rv_small_change(1e-9f) == 1e-9f);
     assert(rv_small_change64(1e-20) == 1e-20);

@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math as m;
+
+type Change<T> = (option<T>, T, T, (T, bool));
+fn changes<T: integer>(T a, T b) -> (Change<T>, Change<T>, Change<T>, int) {
+    let add = (m.checked_add(a, b), m.saturating_add(a, b), m.wrapping_add(a, b), m.overflowing_add(a, b));
+    let sub = (m.checked_sub(a, b), m.saturating_sub(a, b), m.wrapping_sub(a, b), m.overflowing_sub(a, b));
+    let mul = (m.checked_mul(a, b), m.saturating_mul(a, b), m.wrapping_mul(a, b), m.overflowing_mul(a, b));
+    (add, sub, mul, m.abs_diff(a, b))
+}
+
+fn divide<T: integer>(T a, T b) -> (option<T>, option<T>, option<T>, option<T>) {
+    (m.checked_div(a, b), m.checked_rem(a, b), m.checked_div_euclid(a, b), m.checked_rem_euclid(a, b))
+}
+
+fn bits<T: integer>(T x, int n) -> (option<T>, option<T>, T, T, T, T, int, int, int, int) {
+    (m.checked_shl(x, n), m.checked_shr(x, n), m.rotate_left(x, n), m.rotate_right(x, n),
+     m.reverse_bits(x), m.swap_bytes64(x), m.count_ones(x), m.count_zeros(x),
+     m.leading_zeros(x), m.trailing_zeros(x))
+}
+
+fn main() -> result<unit> {
+    let limit = 18446744073709551615;
+    let low = -9223372036854775808i64;
+    let high = 9223372036854775807i64;
+    let (add, sub, mul, distance) = changes(low, -1i64);
+    if add != (none(), low, high, (high, true)) || sub != (some(low + 1i64), low + 1i64, low + 1i64, (low + 1i64, false)) ||
+       mul != (none(), high, low, (low, true)) || distance != 9223372036854775807 {
+        return err("signed overflow");
+    }
+    let (sum, diff, product, gap) = changes(limit, 2);
+    if sum != (none(), limit, 1, (1, true)) || diff != (some(limit - 2), limit - 2, limit - 2, (limit - 2, false)) ||
+       product != (none(), limit, limit - 1, (limit - 1, true)) || gap != limit - 2 {
+        return err("unsigned overflow");
+    }
+    let clamp: fn(i64, i64) -> i64 = |x, y| m.saturating_add(x, y);
+    if clamp(high, 1i64) != high || m.saturating_sub(0, 1) != 0 ||
+       m.saturating_mul(low, -1i64) != high || m.abs_diff(low, high) != limit ||
+       m.abs_diff(3, 8) != 5 || m.checked_add::<i64>(b: 1i64, a: high) != none() {
+        return err("saturation and distance");
+    }
+    if divide(9, 0) != (none(), none(), none(), none()) ||
+       divide(low, -1i64) != (none(), none(), none(), none()) ||
+       divide(-17i64, -5i64) != (some(3i64), some(-2i64), some(4i64), some(3i64)) {
+        return err("division");
+    }
+    if bits(0, 64) != (none(), none(), 0, 0, 0, 0, 0, 64, 64, 64) ||
+       bits(low, 63) != (some(0i64), some(-1i64), 0x4000_0000_0000_0000i64, 1i64, 1i64, 128i64, 1, 63, 0, 63) ||
+       m.count_ones(-2i64) != 63 || m.rotate_right(1i64, 65) != low ||
+       m.rotate_left(1, limit) != 0x8000_0000_0000_0000 || m.checked_shr(low, limit) != none() {
+        return err("bits");
+    }
+    print("integer math ok");
+    ok(())
+}

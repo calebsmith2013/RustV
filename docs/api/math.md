@@ -1,6 +1,6 @@
 # Calculate with integers and floats
 
-Choose checked or wrapping arithmetic for unsigned integers. Signed `i64` helpers report invalid operations with options. Decimal literals default to `f32` and accept the `f64` suffix for double precision. See [numeric precision](../language.md#numeric-precision).
+Use `int` for unsigned integers and `i64` for signed integers. Both support [checked arithmetic](#check-sizes-before-allocating), [saturation and overflow flags](#choose-an-overflow-policy), [wrapping](#wrap-a-64-bit-counter) and [bit operations](#shift-and-rotate-a-word). Both operands must have the same type. Shift and rotation counts always use `int`. Decimal literals default to `f32` and accept the `f64` suffix for double precision. See [numeric precision](../language.md#numeric-precision).
 
 ## Check sizes before allocating
 
@@ -27,15 +27,15 @@ Change the fallback in `option_unwrap_or` from `0` to `99`. The second line now 
 
 ### `math.checked_mul`
 
-Multiply two unsigned integers and return `none()` if the product exceeds the 64-bit range. Multiplication by zero returns `some(0)`.
+Multiply two integers and return `none()` if the product falls outside their type's range. Multiplication by zero always succeeds.
 
 ### `math.checked_add`
 
-Return the sum of two unsigned integers if it fits in 64 bits. An overflow yields `none()`.
+Return the sum of two integers if it fits their type. An overflow yields `none()`.
 
 ### `math.checked_sub`
 
-Subtract `b` from `a` as unsigned integers. If `b` exceeds `a`, the result is `none()`.
+Subtract `b` from `a`. If the difference is outside the type's range, the result is `none()`.
 
 ## Calculate a percentage with large totals
 
@@ -105,7 +105,7 @@ the range of `int`. Both functions work in freestanding slice modules.
 
 ## Wrap a 64-bit counter
 
-Wrapping operations keep the low 64 bits. Subtracting one from zero produces the largest `int` and adding one to that value returns zero.
+Wrapping operations keep the low 64 bits. For `i64` these bits represent a signed two's complement value. Subtracting one from zero produces the largest `int` and adding one to that value returns zero.
 
 ```rustv playground
 use std math;
@@ -124,15 +124,191 @@ fn main() {
 
 ### `math.wrapping_sub`
 
-Compute unsigned subtraction modulo 2⁶⁴, wrapping through the maximum value on underflow.
+Compute subtraction modulo 2⁶⁴. Subtracting one from the smallest value gives the largest value of that type.
 
 ### `math.wrapping_add`
 
-Compute unsigned addition modulo 2⁶⁴. The carry beyond the highest bit is discarded.
+Compute addition modulo 2⁶⁴. The carry beyond the highest bit is discarded.
 
 ### `math.wrapping_mul`
 
 Compute the product modulo 2⁶⁴. Use this when the algorithm explicitly discards high bits of a multiplication.
+
+## Choose an overflow policy
+
+For a running total, saturate at a type limit. For a counter that loops, keep the low 64 bits and check whether the operation crossed the boundary. Both choices work in a generic function with `T: integer`.
+
+```rustv
+use std math as m;
+
+fn main() {
+    let high = 9223372036854775807i64;
+    let low = -9223372036854775808i64;
+    let (sum, overflow) = m.overflowing_add(high, 1i64);
+    let (left, underflow) = m.overflowing_sub(0, 1);
+    let (product, crossed) = m.overflowing_mul(low, -1i64);
+    print(f"{sum} {overflow} {m.saturating_add(high, 1i64)}");
+    print(f"{left} {underflow} {m.saturating_sub(0, 1)}");
+    print(f"{product} {crossed} {m.saturating_mul(low, -1i64)}");
+    print(f"{m.abs_diff(low, high)}");
+}
+```
+
+```text
+-9223372036854775808 true 9223372036854775807
+18446744073709551615 true 0
+-9223372036854775808 true 9223372036854775807
+18446744073709551615
+```
+
+### `math.saturating_add`
+
+Add two integers. Clamp a sum outside their type's range to the nearest limit.
+
+### `math.saturating_sub`
+
+Subtract `b` from `a` and clamp the difference. For `int` the lower limit is zero.
+
+### `math.saturating_mul`
+
+Multiply and clamp. The smallest `i64` times `-1i64` yields the largest `i64`.
+
+### `math.overflowing_add`
+
+Return the wrapping sum and a flag that is true if the exact sum was out of range.
+
+### `math.overflowing_sub`
+
+Return the wrapping difference and an overflow flag. For `int` the flag indicates a borrow.
+
+### `math.overflowing_mul`
+
+Return the wrapping product and a flag that is true if the exact product was out of range.
+
+### `math.abs_diff`
+
+Return the absolute distance as an unsigned `int`. The full distance from the smallest to the largest `i64` fits.
+
+## Divide negative values
+
+A truncated quotient rounds toward zero. A Euclidean division gives a nonnegative remainder even when the dividend or divisor is negative. All four functions return `none()` for zero divisors and for the smallest `i64` divided by `-1i64`. This includes both remainder functions.
+
+```rustv
+use std math;
+
+fn main() -> result<unit> {
+    let x = -17i64;
+    let y = 5i64;
+    let q = option_ok_or(math.checked_div(x, y), "division")?;
+    let r = option_ok_or(math.checked_rem(x, y), "remainder")?;
+    let slots = option_ok_or(math.checked_div_euclid(x, y), "division")?;
+    let offset = option_ok_or(math.checked_rem_euclid(x, y), "remainder")?;
+    print(f"{q} {r}");
+    print(f"{slots} {offset}");
+    ok(())
+}
+```
+
+```text
+-3 -2
+-4 3
+```
+
+### `math.checked_div`
+
+Divide two integers of the same type and return the truncated quotient if valid.
+
+### `math.checked_rem`
+
+Return the remainder paired with `checked_div`. A nonzero remainder has the sign of the dividend.
+
+### `math.checked_div_euclid`
+
+Return the integer quotient that gives a nonnegative remainder. With `int` inputs this agrees with `checked_div`.
+
+### `math.checked_rem_euclid`
+
+Return a remainder in the range from zero up to, but excluding, the magnitude of the divisor.
+
+## Shift and rotate a word
+
+Checked shifts validate the count. Shifting out a set bit is allowed. Rotations use the low six bits of the `int` count, so rotating by 65 has the same effect as rotating by one.
+
+```rustv
+use std math;
+
+fn main() {
+    let high = math.rotate_right(1, 1);
+    let sign = option_unwrap_or(math.checked_shr(-8i64, 2), 0i64);
+    let invalid = math.checked_shl(1, 64);
+    print(f"{high:#x} {math.rotate_left(high, 65)}");
+    print(f"{sign}");
+    if invalid == none() { print("count too large"); }
+}
+```
+
+```text
+0x8000000000000000 1
+-2
+count too large
+```
+
+### `math.checked_shl`
+
+Shift left, filling low bits with zero. Counts of 64 or more return `none()`.
+
+### `math.checked_shr`
+
+Shift right. For `i64`, copy the sign bit into the vacated positions. For `int`, fill those positions with zero. Counts of 64 or more return `none()`.
+
+### `math.rotate_left`
+
+Move bits left, bringing bits that leave the high end back at the low end.
+
+### `math.rotate_right`
+
+Move bits right, wrapping the low bits around to the high end. Rotating left by the same amount restores the original value.
+
+## Inspect bits
+
+All 64 bits participate, including the sign bit for `i64`. Zero has 64 leading and 64 trailing zeros.
+
+```rustv
+use std math as m;
+
+fn main() {
+    let mask = 0b1011000;
+    print(f"{m.count_ones(mask)} set, {m.count_zeros(mask)} clear");
+    print(f"{m.leading_zeros(mask)} leading, {m.trailing_zeros(mask)} trailing");
+    print(f"{m.reverse_bits(1i64)}");
+}
+```
+
+```text
+3 set, 61 clear
+57 leading, 3 trailing
+-9223372036854775808
+```
+
+### `math.count_ones`
+
+Count the set bits and return an `int`.
+
+### `math.count_zeros`
+
+Count the clear bits. The two counts always add up to 64.
+
+### `math.leading_zeros`
+
+Count consecutive zero bits starting at the most significant end.
+
+### `math.trailing_zeros`
+
+Count consecutive zero bits starting at the least significant end.
+
+### `math.reverse_bits`
+
+Reverse the order of all 64 bits and preserve the input type. To reverse only the order of the bytes, use [`swap_bytes64`](#reverse-byte-order).
 
 ## Adjust a signed measurement
 
@@ -794,7 +970,7 @@ Reverse the four bytes of the low 32 bits. The upper half of the input is discar
 
 ### `math.swap_bytes64`
 
-Reverse all eight bytes of a 64-bit integer. The least significant byte becomes the most significant byte.
+Reverse all eight bytes of an `int` or `i64`, preserving its type. The least significant byte becomes the most significant byte.
 
 ## Place a point on a circle with double precision
 

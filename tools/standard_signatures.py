@@ -12,12 +12,15 @@ RECORDS = DESTINATION.parent / "records.api"
 TYPES = DESTINATION.parent / "library_types.api"
 
 
-def core_parameters():
+def native_parameters():
     # Only free value helpers can be called with explicit types. Mutating
     # operations and constructors have their own lowering in the parser.
-    bounds = {"Clone": "", "Ord": "ord", "PartialEq": "eq"}
-    for part in ("scalar", "pure", "collections", "maps", "sets", "sorting"):
-        source = (ROOT / "bootstrap" / f"{part}.rs").read_text(encoding="utf-8")
+    bounds = {"Clone": "", "Ord": "ord", "PartialEq": "eq", "RvInteger": "integer"}
+    parts = ("scalar", "pure", "collections", "maps", "sets", "sorting")
+    sources = [("core", ROOT / "bootstrap" / f"{part}.rs") for part in parts]
+    sources.append(("math", ROOT / "stdlib/modules/math.rs"))
+    for module, path in sources:
+        source = path.read_text(encoding="utf-8")
         for match in re.finditer(r"(?m)^pub async fn rv_(\w+)<([^>]+)>\(", source):
             slots = []
             for slot in match[2].split(","):
@@ -25,13 +28,13 @@ def core_parameters():
                 required = [bounds[t.strip()] for t in traits.split("+") if t.strip()]
                 suffix = "+".join(filter(None, required))
                 slots.append(name + (":" + suffix if suffix else ""))
-            yield ("core", match[1]), ",".join(slots)
+            yield (module, match[1]), ",".join(slots)
 
 
 def render(api):
     # Preserve the original parameter order and bounds. Inferring these
     # from the first occurrence in a return type loses both facts.
-    parameters = dict(core_parameters())
+    parameters = dict(native_parameters())
     # The key and comparator callbacks have custom evaluation order. Keep
     # the public names separate from the runtime helper names.
     parameters["core", "sorted_by"] = parameters["core", "sort_keys"]
