@@ -1257,6 +1257,19 @@ fn link(
         // Keep integer overflow behavior independent of the optimizer.
         backend.args(["-Copt-level=3", "-Coverflow-checks=yes"]);
     }
+    if optimize && !native && !host && !libraries.external {
+        // An SDK can bring in large debug sections from its host standard
+        // library. Keep symbols for backtraces in optimized applications.
+        backend.arg("-Cstrip=debuginfo");
+        #[cfg(portable_sdk)]
+        let msvc = target.ends_with("-windows-msvc");
+        #[cfg(not(portable_sdk))]
+        let msvc = cfg!(target_env = "msvc");
+        if msvc {
+            // Replace the PE linker timestamp with a content-based value.
+            backend.arg("-Clink-arg=/Brepro");
+        }
+    }
     // Multi-file applications have independent modules for rustc to check.
     // The SDK records support for parallel frontend queries when it is built.
     if partition && !libraries.external {

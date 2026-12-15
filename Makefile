@@ -336,6 +336,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/signatures.py
 	python3 tests/symbols.py
 	python3 tests/staged_build.py
+	python3 tests/reproducible.py
 	python3 tests/value_calls.py
 	python3 tests/borrowed_reads.py
 	python3 tests/declarations.py

@@ -418,7 +418,9 @@ Use `rustv1 build -O main.rv -o app` or `build --optimize` to optimize
 the application. The option belongs immediately after `build`. The backend
 keeps integer overflow checks enabled in both modes. Optimization takes
 longer to compile and helps with compute-heavy loops such as formatting
-binary data. The precompiled SDK stays unchanged. A packaged compiler
+binary data. In 0.0.5, optimized SDK applications also drop debug sections
+and retain function symbols for backtraces. Use the default build for
+debugging. The precompiled SDK stays unchanged. A packaged compiler
 tracks the selected mode in the executable's build receipt.
 
 Pass all source paths in one invocation. Each file declares its own imports. Functions and records share an application namespace. The compiler emits each input file as a Rust module with explicit exports so the backend can partition code generation at file boundaries. Filenames determine module order, with the supplied path breaking ties. Reordering the same inputs preserves the module numbers that enter the executable. When the matched Rust backend supports parallel frontend queries, multi-file builds use up to eight available workers. Single-file builds retain the backend default. A direct Rust import selects Cargo for the whole application and the driver locates the manifest from the first source path on the command line.

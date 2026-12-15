@@ -42,6 +42,10 @@ The packager checks `compiled/playground.json` against the kit so a stale develo
 
 `compile_staged` in `Makefile` writes executables and generated compiler stages to unique staging directories and stamps them with the time the build started. This lets a later `make` see inputs changed while a job was running. Run `python3 tests/staged_build.py` to simulate a late edit, an unchanged repeat and a failed link. Run `make bootstrap-report` after changing compiler inputs.
 
+## Repeated optimized builds
+
+`python3 tests/reproducible.py build/rustv1` compares optimized SDK applications from independent source roots using the same compiler and libraries. The fixture includes a local dependency and a text asset. `bootstrap/compiler.rs` retains function names and requests a reproducible timestamp on MSVC. Compare binaries within the same target and SDK installation. A packaged Linux SDK can have installation-specific loader paths.
+
 ## Comparing the 0.0.5 frontend
 
 Use `v0.0.4`'s `compiler/` as the shared input for the benchmark above. On x86-64 Linux, two optimized stage-one comparisons after introducing synchronous translation, borrowed reads and small call lowering met the 25% aggregate reduction goal. The inputs had 43,611, 41,204 and 51,280 bytes. The compiler workload emitted 578 explicit clones and 144 pins, down from 840 and 171. Hardware instruction counts dropped about 30% on each workload. These are local measurements. Timings varied with machine load. Measure again on the release candidate, including full application builds separately.
