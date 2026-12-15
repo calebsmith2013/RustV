@@ -181,7 +181,8 @@ impl Parser {
     ) -> Result<String> {
         let before = self.words.pos - 2;
         let methods = &self.declarations.methods;
-        if !methods.named(name) && self.at("(") && self.declarations.has_field(name) {
+        if self.at("(") && (self.declarations.typing.has_standard_field(ty, name)
+            || !methods.named(name) && self.declarations.has_field(name)) {
             let field = self.declarations.typing.field(self.words.pos - 1, ty, &format!("p_{name}"));
             self.declarations.typing.graph.remember(first, self.words.pos, field);
             return self.invoke_value(first, &format!("({receiver}).p_{name}"), scope);

@@ -23,6 +23,7 @@ fn builtins() -> Catalog {
     let mut api = Catalog::default();
     for line in include_str!("catalog.api")
         .lines()
+        .chain(include_str!("../records.api").lines())
         .filter(|s| !s.starts_with('#'))
     {
         let mut row = line.split('\t');

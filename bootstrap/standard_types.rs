@@ -5,6 +5,59 @@
 use super::{Header, Shape};
 use std::sync::OnceLock;
 
+struct Record {
+    name: &'static str,
+    fields: &'static str,
+    parsed: OnceLock<Vec<(&'static str, Shape)>>,
+}
+
+// Avoid parsing every SDK field at startup. Recursive fields such as the
+// iterator tail look up the name only, never the containing layout.
+fn record(name: &str) -> Option<&'static Record> {
+    if !name.contains('.') && !matches!(name, "Space" | "Mount") {
+        return None;
+    }
+    static RECORDS: OnceLock<Vec<Record>> = OnceLock::new();
+    let table = RECORDS.get_or_init(|| {
+        include_str!("records.api")
+            .lines()
+            .filter_map(|line| {
+                let (name, fields) = line.strip_prefix("record\t")?.split_once('\t')?;
+                Some(Record {
+                    name,
+                    fields,
+                    parsed: OnceLock::new(),
+                })
+            })
+            .collect()
+    });
+    let index = table.binary_search_by_key(&name, |r| r.name).ok()?;
+    Some(&table[index])
+}
+
+pub(super) fn record_name(module: &str, member: &str) -> Option<&'static str> {
+    record(&format!("{module}.{member}")).map(|entry| entry.name)
+}
+
+pub(super) fn fields(name: &str) -> Option<&'static [(&'static str, Shape)]> {
+    let record = record(name)?;
+    Some(record.parsed.get_or_init(|| {
+        let mut variables = vec![];
+        collect_parameters(record.fields, &mut variables);
+        record
+            .fields
+            .split('\t')
+            .map(|field| {
+                let (ty, label) = field.rsplit_once(' ').unwrap();
+                let shape = super::super::lex(ty, &mut vec![])
+                    .map(|tokens| Shape::read(&tokens, &variables, None))
+                    .unwrap_or_default();
+                (label, shape)
+            })
+            .collect()
+    }))
+}
+
 struct Signature {
     module: &'static str,
     name: &'static str,
@@ -51,19 +104,32 @@ pub(crate) fn editor_signatures() -> impl Iterator<Item = (String, &'static str)
     })
 }
 
-fn parse(types: &str) -> Header {
-    // The public catalog uses single capital letters for generic slots.
-    // A source parameter list takes precedence over the order of use.
-    let (declared, types) = columns(types);
-    let mut variables = declared
-        .map(|names| names.split(',').collect::<Vec<_>>())
-        .unwrap_or_default();
+fn collect_parameters<'a>(types: &'a str, variables: &mut Vec<&'a str>) {
     for word in types.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
         if word.len() == 1 && word.as_bytes()[0].is_ascii_uppercase() && !variables.contains(&word)
         {
             variables.push(word);
         }
     }
+}
+
+fn parse(types: &str) -> Header {
+    // The public catalog uses single capital letters for generic slots.
+    // A source parameter list takes precedence over the order of use.
+    let (declared, types) = columns(types);
+    let mut variables = vec![];
+    let mut bounds = vec![];
+    if let Some(declared) = declared {
+        for (slot, parameter) in declared.split(',').enumerate() {
+            if let Some((name, required)) = parameter.split_once(':') {
+                variables.push(name);
+                bounds.extend(required.split('+').map(|bound| (slot, bound.to_owned())));
+            } else {
+                variables.push(parameter);
+            }
+        }
+    }
+    collect_parameters(types, &mut variables);
     let mut fields = types.split('\t').map(|field| {
         let Ok(tokens) = super::super::lex(field, &mut Vec::new()) else {
             return Shape::Opaque;
@@ -75,7 +141,7 @@ fn parse(types: &str) -> Header {
         parameter_names: vec![],
         definition: None,
         variables: variables.len(),
-        bounds: vec![],
+        bounds,
         member: None,
         params: fields.collect(),
         output,

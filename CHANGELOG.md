@@ -24,6 +24,8 @@
 
 ### Fixed
 
+- Standalone checks now diagnose misspelled fields and type mismatches in nested library and Lantern records. Calls into RustV library modules preserve their declared generic bounds and parameter order, even through import aliases.
+
 - RustV checks generic function and method bodies against their declared parameters, even when unused. It diagnoses concrete defaults and return values that cannot work for every caller, mixed-up parameters and missing bounds on forwarded calls.
 
 - The offline manual builds again with the stack and multimap reference. The three examples now show their expected output.

@@ -128,6 +128,9 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
+RUSTV_MODULES = ("collections", "editing", "geo", "graph", "grid", "history", "iter", "matrix", "music", "pcm", "resample", "stats", "test", "tween")
+
+
 def rustv_headers(code):
     """Return public declarations and their type parameters in source order."""
     for match in re.finditer(r"^(fn|(?:(?:copy|eq) )?struct) (\w+)(?:<([^>]+)>)?\(", code, re.MULTILINE):
@@ -294,7 +297,7 @@ def collect(*, records=None):
         if group in ("glob", "csv", "time"):
             selected = {"glob": "paths", "csv": "row", "time": "now_rfc3339"}[group]
             add(group, (entry for entry in rustv_exports(ROOT / "core" / f"{group}.rv") if entry[0] == selected))
-        if group in ("collections", "editing", "geo", "graph", "grid", "history", "iter", "matrix", "music", "pcm", "resample", "stats", "test", "tween"):
+        if group in RUSTV_MODULES:
             add(group, rustv_exports(ROOT / "core" / f"{group}.rv"))
         if group == "time":
             add(group, [("sleep", ["ms"], ["int"], "unit")])

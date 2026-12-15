@@ -99,60 +99,60 @@ cli	summary	cli.Argument	cli.Argument	text
 cli	value	cli.Argument	text	text	text	text
 cli	values	list<text>	cli.Matches	text
 cli	visible_alias	cli.Argument	cli.Argument	text	text
-collections	Deque	collections.Deque<T>	list<T>	list<T>
-collections	Job	collections.Job<T>	int	T	collections.PriorityQueue<T>
-collections	MultiMap	collections.MultiMap<K, V>	map<K, list<V>>
-collections	Popped	collections.Popped<T>	T	collections.Deque<T>
-collections	PriorityQueue	collections.PriorityQueue<T>	map<int, collections.Deque<T>>
-collections	Stack	collections.Stack<T>	list<T>
-collections	back	option<T>	collections.Deque<T>
-collections	changes	list<(K, option<V>, option<V>)>	map<K, V>	map<K, V>
-collections	deque	collections.Deque<T>	list<T>
-collections	dequeue	option<collections.Job<T>>	collections.PriorityQueue<T>
-collections	enqueue	collections.PriorityQueue<T>	collections.PriorityQueue<T>	int	T
-collections	entries	list<(K, V)>	map<K, V>
-collections	filter_map_values	map<K, U>	map<K, V>	fn(K, V) -> option<U>
-collections	from_entries	map<K, V>	list<(K, V)>
-collections	front	option<T>	collections.Deque<T>
-collections	highest	option<int>	collections.PriorityQueue<T>
-collections	keys_by_value	map<V, list<K>>	map<K, V>
-collections	map_values	map<K, U>	map<K, V>	fn(K, V) -> U
-collections	merge_with	map<K, V>	map<K, V>	map<K, V>	fn(K, V, V) -> V
-collections	multi_add	collections.MultiMap<K, V>	collections.MultiMap<K, V>	K	V
-collections	multi_contains	bool	collections.MultiMap<K, V>	K	V
-collections	multi_count	int	collections.MultiMap<K, V>
-collections	multi_entries	list<(K, V)>	collections.MultiMap<K, V>
-collections	multi_extend	collections.MultiMap<K, V>	collections.MultiMap<K, V>	K	list<V>
-collections	multi_get	list<V>	collections.MultiMap<K, V>	K
-collections	multi_invert	collections.MultiMap<V, K>	collections.MultiMap<K, V>
-collections	multi_keys	list<K>	collections.MultiMap<K, V>
-collections	multi_merge	collections.MultiMap<K, V>	collections.MultiMap<K, V>	collections.MultiMap<K, V>
-collections	multi_remove	collections.MultiMap<K, V>	collections.MultiMap<K, V>	K	V
-collections	multi_take	(list<V>, collections.MultiMap<K, V>)	collections.MultiMap<K, V>	K
-collections	multimap	collections.MultiMap<K, V>	list<(K, V)>
-collections	peek	option<T>	collections.PriorityQueue<T>
-collections	pop_back	option<collections.Popped<T>>	collections.Deque<T>
-collections	pop_front	option<collections.Popped<T>>	collections.Deque<T>
-collections	priority_queue	collections.PriorityQueue<T>
-collections	push_back	collections.Deque<T>	collections.Deque<T>	T
-collections	push_front	collections.Deque<T>	collections.Deque<T>	T
-collections	queued	int	collections.PriorityQueue<T>
-collections	remember	collections.Deque<T>	collections.Deque<T>	T	int
-collections	rotate	collections.Deque<T>	collections.Deque<T>	int
-collections	size	int	collections.Deque<T>
-collections	stack_extend	collections.Stack<T>	collections.Stack<T>	list<T>
-collections	stack_peek	option<T>	collections.Stack<T>
-collections	stack_pop	option<(T, collections.Stack<T>)>	collections.Stack<T>
-collections	stack_pop_many	option<(list<T>, collections.Stack<T>)>	collections.Stack<T>	int
-collections	stack_push	collections.Stack<T>	collections.Stack<T>	T
-collections	stack_replace	option<(T, collections.Stack<T>)>	collections.Stack<T>	T
-collections	stack_size	int	collections.Stack<T>
-collections	stack_swap	option<collections.Stack<T>>	collections.Stack<T>
-collections	try_from_entries	result<map<K, V>>	list<(K, V)>
-collections	try_map_values	result<map<K, U>, E>	map<K, V>	fn(K, V) -> result<U, E>
-collections	try_merge_with	result<map<K, V>, E>	map<K, V>	map<K, V>	fn(K, V, V) -> result<V, E>
-collections	update	map<K, V>	map<K, V>	K	fn(option<V>) -> option<V>
-collections	values	list<T>	collections.Deque<T>
+collections	Deque	<T>	collections.Deque<T>	list<T>	list<T>
+collections	Job	<T>	collections.Job<T>	int	T	collections.PriorityQueue<T>
+collections	MultiMap	<K:ord,V>	collections.MultiMap<K, V>	map<K, list<V>>
+collections	Popped	<T>	collections.Popped<T>	T	collections.Deque<T>
+collections	PriorityQueue	<T>	collections.PriorityQueue<T>	map<int, collections.Deque<T>>
+collections	Stack	<T>	collections.Stack<T>	list<T>
+collections	back	<T>	option<T>	collections.Deque<T>
+collections	changes	<K:ord,V:eq>	list<(K, option<V>, option<V>)>	map<K, V>	map<K, V>
+collections	deque	<T>	collections.Deque<T>	list<T>
+collections	dequeue	<T>	option<collections.Job<T>>	collections.PriorityQueue<T>
+collections	enqueue	<T>	collections.PriorityQueue<T>	collections.PriorityQueue<T>	int	T
+collections	entries	<K:ord,V>	list<(K, V)>	map<K, V>
+collections	filter_map_values	<K:ord,V,U>	map<K, U>	map<K, V>	fn(K, V) -> option<U>
+collections	from_entries	<K:ord,V>	map<K, V>	list<(K, V)>
+collections	front	<T>	option<T>	collections.Deque<T>
+collections	highest	<T>	option<int>	collections.PriorityQueue<T>
+collections	keys_by_value	<K:ord,V:ord>	map<V, list<K>>	map<K, V>
+collections	map_values	<K:ord,V,U>	map<K, U>	map<K, V>	fn(K, V) -> U
+collections	merge_with	<K:ord,V>	map<K, V>	map<K, V>	map<K, V>	fn(K, V, V) -> V
+collections	multi_add	<K:ord,V>	collections.MultiMap<K, V>	collections.MultiMap<K, V>	K	V
+collections	multi_contains	<K:ord,V:eq>	bool	collections.MultiMap<K, V>	K	V
+collections	multi_count	<K:ord,V>	int	collections.MultiMap<K, V>
+collections	multi_entries	<K:ord,V>	list<(K, V)>	collections.MultiMap<K, V>
+collections	multi_extend	<K:ord,V>	collections.MultiMap<K, V>	collections.MultiMap<K, V>	K	list<V>
+collections	multi_get	<K:ord,V>	list<V>	collections.MultiMap<K, V>	K
+collections	multi_invert	<K:ord,V:ord>	collections.MultiMap<V, K>	collections.MultiMap<K, V>
+collections	multi_keys	<K:ord,V>	list<K>	collections.MultiMap<K, V>
+collections	multi_merge	<K:ord,V>	collections.MultiMap<K, V>	collections.MultiMap<K, V>	collections.MultiMap<K, V>
+collections	multi_remove	<K:ord,V:eq>	collections.MultiMap<K, V>	collections.MultiMap<K, V>	K	V
+collections	multi_take	<K:ord,V>	(list<V>, collections.MultiMap<K, V>)	collections.MultiMap<K, V>	K
+collections	multimap	<K:ord,V>	collections.MultiMap<K, V>	list<(K, V)>
+collections	peek	<T>	option<T>	collections.PriorityQueue<T>
+collections	pop_back	<T>	option<collections.Popped<T>>	collections.Deque<T>
+collections	pop_front	<T>	option<collections.Popped<T>>	collections.Deque<T>
+collections	priority_queue	<T>	collections.PriorityQueue<T>
+collections	push_back	<T>	collections.Deque<T>	collections.Deque<T>	T
+collections	push_front	<T>	collections.Deque<T>	collections.Deque<T>	T
+collections	queued	<T>	int	collections.PriorityQueue<T>
+collections	remember	<T>	collections.Deque<T>	collections.Deque<T>	T	int
+collections	rotate	<T>	collections.Deque<T>	collections.Deque<T>	int
+collections	size	<T>	int	collections.Deque<T>
+collections	stack_extend	<T>	collections.Stack<T>	collections.Stack<T>	list<T>
+collections	stack_peek	<T>	option<T>	collections.Stack<T>
+collections	stack_pop	<T>	option<(T, collections.Stack<T>)>	collections.Stack<T>
+collections	stack_pop_many	<T>	option<(list<T>, collections.Stack<T>)>	collections.Stack<T>	int
+collections	stack_push	<T>	collections.Stack<T>	collections.Stack<T>	T
+collections	stack_replace	<T>	option<(T, collections.Stack<T>)>	collections.Stack<T>	T
+collections	stack_size	<T>	int	collections.Stack<T>
+collections	stack_swap	<T>	option<collections.Stack<T>>	collections.Stack<T>
+collections	try_from_entries	<K:ord,V>	result<map<K, V>>	list<(K, V)>
+collections	try_map_values	<K:ord,V,U,E>	result<map<K, U>, E>	map<K, V>	fn(K, V) -> result<U, E>
+collections	try_merge_with	<K:ord,V,E>	result<map<K, V>, E>	map<K, V>	map<K, V>	fn(K, V, V) -> result<V, E>
+collections	update	<K:ord,V>	map<K, V>	map<K, V>	K	fn(option<V>) -> option<V>
+collections	values	<T>	list<T>	collections.Deque<T>
 color	ansi	text	color.Value	bool
 color	ansi_index	int	color.Value
 color	brightness	f64	color.Value
@@ -630,68 +630,68 @@ glob	matches_segments	bool	text	text
 glob	next	result<option<path>>	glob.Paths
 glob	open	result<glob.Paths>	text
 glob	paths	result<list<path>>	text
-graph	Graph	graph.Graph<K>	map<K, set<K>>
-graph	Routes	graph.Routes<K>	K	list<K>	map<K, K>	map<K, int>
-graph	add_node	graph.Graph<K>	graph.Graph<K>	K
-graph	components	list<list<K>>	graph.Graph<K>
-graph	connect	graph.Graph<K>	graph.Graph<K>	K	K
-graph	depth_first	list<K>	graph.Graph<K>	K
-graph	directed	graph.Graph<K>	list<(K, K)>
-graph	disconnect	graph.Graph<K>	graph.Graph<K>	K	K
-graph	distance	option<int>	graph.Routes<K>	K
-graph	edges	list<(K, K)>	graph.Graph<K>
-graph	has_edge	bool	graph.Graph<K>	K	K
-graph	has_node	bool	graph.Graph<K>	K
-graph	neighbors	list<K>	graph.Graph<K>	K
-graph	nodes	list<K>	graph.Graph<K>
-graph	path	option<list<K>>	graph.Routes<K>	K
-graph	remove_node	graph.Graph<K>	graph.Graph<K>	K
-graph	routes	graph.Routes<K>	graph.Graph<K>	K
-graph	shortest_path	option<list<K>>	graph.Graph<K>	K	K
-graph	strong_components	list<list<K>>	graph.Graph<K>
-graph	topological	result<list<K>>	graph.Graph<K>
-graph	transpose	graph.Graph<K>	graph.Graph<K>
-graph	undirected	graph.Graph<K>	list<(K, K)>
+graph	Graph	<K:ord>	graph.Graph<K>	map<K, set<K>>
+graph	Routes	<K:ord>	graph.Routes<K>	K	list<K>	map<K, K>	map<K, int>
+graph	add_node	<K:ord>	graph.Graph<K>	graph.Graph<K>	K
+graph	components	<K:ord>	list<list<K>>	graph.Graph<K>
+graph	connect	<K:ord>	graph.Graph<K>	graph.Graph<K>	K	K
+graph	depth_first	<K:ord>	list<K>	graph.Graph<K>	K
+graph	directed	<K:ord>	graph.Graph<K>	list<(K, K)>
+graph	disconnect	<K:ord>	graph.Graph<K>	graph.Graph<K>	K	K
+graph	distance	<K:ord>	option<int>	graph.Routes<K>	K
+graph	edges	<K:ord>	list<(K, K)>	graph.Graph<K>
+graph	has_edge	<K:ord>	bool	graph.Graph<K>	K	K
+graph	has_node	<K:ord>	bool	graph.Graph<K>	K
+graph	neighbors	<K:ord>	list<K>	graph.Graph<K>	K
+graph	nodes	<K:ord>	list<K>	graph.Graph<K>
+graph	path	<K:ord>	option<list<K>>	graph.Routes<K>	K
+graph	remove_node	<K:ord>	graph.Graph<K>	graph.Graph<K>	K
+graph	routes	<K:ord>	graph.Routes<K>	graph.Graph<K>	K
+graph	shortest_path	<K:ord>	option<list<K>>	graph.Graph<K>	K	K
+graph	strong_components	<K:ord>	list<list<K>>	graph.Graph<K>
+graph	topological	<K:ord>	result<list<K>>	graph.Graph<K>
+graph	transpose	<K:ord>	graph.Graph<K>	graph.Graph<K>
+graph	undirected	<K:ord>	graph.Graph<K>	list<(K, K)>
 grid	Cell	grid.Cell	int	int
-grid	Grid	grid.Grid<T>	int	int	list<T>
+grid	Grid	<T>	grid.Grid<T>	int	int	list<T>
 grid	Routes	grid.Routes	grid.Cell	grid.Grid<int>
-grid	cell	option<grid.Cell>	grid.Grid<T>	int
-grid	column	option<list<T>>	grid.Grid<T>	int
-grid	columns	result<list<list<T>>>	grid.Grid<T>
-grid	crop	option<grid.Grid<T>>	grid.Grid<T>	int	int	int	int
+grid	cell	<T>	option<grid.Cell>	grid.Grid<T>	int
+grid	column	<T>	option<list<T>>	grid.Grid<T>	int
+grid	columns	<T>	result<list<list<T>>>	grid.Grid<T>
+grid	crop	<T>	option<grid.Grid<T>>	grid.Grid<T>	int	int	int	int
 grid	distance	option<int>	grid.Routes	grid.Cell
-grid	filled	result<grid.Grid<T>>	int	int	T
-grid	find	option<grid.Cell>	grid.Grid<T>	fn(T) -> bool
-grid	flipped	result<grid.Grid<T>>	grid.Grid<T>	bool	bool
-grid	flood_fill	option<grid.Grid<T>>	grid.Grid<T>	int	int	T
-grid	from_cells	result<grid.Grid<T>>	int	list<T>
-grid	from_rows	result<grid.Grid<T>>	list<list<T>>
-grid	generate	result<grid.Grid<T>>	int	int	fn(int, int) -> T
-grid	get	option<T>	grid.Grid<T>	int	int
-grid	index	option<int>	grid.Grid<T>	int	int
-grid	line	list<grid.Cell>	grid.Grid<T>	grid.Cell	grid.Cell
-grid	map_indexed	result<grid.Grid<U>>	grid.Grid<T>	fn(int, int, T) -> U
-grid	neighbor_counts	result<grid.Grid<int>>	grid.Grid<T>	T
-grid	neighbors4	list<grid.Cell>	grid.Grid<T>	int	int
-grid	neighbors8	list<grid.Cell>	grid.Grid<T>	int	int
+grid	filled	<T>	result<grid.Grid<T>>	int	int	T
+grid	find	<T>	option<grid.Cell>	grid.Grid<T>	fn(T) -> bool
+grid	flipped	<T>	result<grid.Grid<T>>	grid.Grid<T>	bool	bool
+grid	flood_fill	<T:eq>	option<grid.Grid<T>>	grid.Grid<T>	int	int	T
+grid	from_cells	<T>	result<grid.Grid<T>>	int	list<T>
+grid	from_rows	<T>	result<grid.Grid<T>>	list<list<T>>
+grid	generate	<T>	result<grid.Grid<T>>	int	int	fn(int, int) -> T
+grid	get	<T>	option<T>	grid.Grid<T>	int	int
+grid	index	<T>	option<int>	grid.Grid<T>	int	int
+grid	line	<T>	list<grid.Cell>	grid.Grid<T>	grid.Cell	grid.Cell
+grid	map_indexed	<T,U>	result<grid.Grid<U>>	grid.Grid<T>	fn(int, int, T) -> U
+grid	neighbor_counts	<T:eq>	result<grid.Grid<int>>	grid.Grid<T>	T
+grid	neighbors4	<T>	list<grid.Cell>	grid.Grid<T>	int	int
+grid	neighbors8	<T>	list<grid.Cell>	grid.Grid<T>	int	int
 grid	next_step	option<grid.Cell>	grid.Routes	grid.Cell
-grid	overlay	result<grid.Grid<T>>	grid.Grid<T>	i64	i64	grid.Grid<T>	fn(T) -> bool
-grid	paste	option<grid.Grid<T>>	grid.Grid<T>	int	int	grid.Grid<T>
+grid	overlay	<T>	result<grid.Grid<T>>	grid.Grid<T>	i64	i64	grid.Grid<T>	fn(T) -> bool
+grid	paste	<T>	option<grid.Grid<T>>	grid.Grid<T>	int	int	grid.Grid<T>
 grid	path	option<list<grid.Cell>>	grid.Routes	grid.Cell
-grid	positions	list<grid.Cell>	grid.Grid<T>	fn(T) -> bool
-grid	region	list<grid.Cell>	grid.Grid<T>	int	int
-grid	regions	list<list<grid.Cell>>	grid.Grid<T>
-grid	rotated	result<grid.Grid<T>>	grid.Grid<T>	int
-grid	routes_for	option<grid.Routes>	grid.Grid<T>	grid.Cell	fn(T) -> bool
+grid	positions	<T>	list<grid.Cell>	grid.Grid<T>	fn(T) -> bool
+grid	region	<T:eq>	list<grid.Cell>	grid.Grid<T>	int	int
+grid	regions	<T:eq>	list<list<grid.Cell>>	grid.Grid<T>
+grid	rotated	<T>	result<grid.Grid<T>>	grid.Grid<T>	int
+grid	routes_for	<T>	option<grid.Routes>	grid.Grid<T>	grid.Cell	fn(T) -> bool
 grid	routes_to	option<grid.Routes>	grid.Grid<bool>	grid.Cell
-grid	row	option<list<T>>	grid.Grid<T>	int
-grid	rows	result<list<list<T>>>	grid.Grid<T>
-grid	transpose	result<grid.Grid<T>>	grid.Grid<T>
-grid	trim	option<grid.Grid<T>>	grid.Grid<T>	fn(T) -> bool
-grid	valid	bool	grid.Grid<T>
-grid	with_cell	option<grid.Grid<T>>	grid.Grid<T>	int	int	T
-grid	with_cells	option<grid.Grid<T>>	grid.Grid<T>	list<grid.Cell>	T
-grid	zip_with	result<grid.Grid<V>>	grid.Grid<T>	grid.Grid<U>	fn(T, U) -> V
+grid	row	<T>	option<list<T>>	grid.Grid<T>	int
+grid	rows	<T>	result<list<list<T>>>	grid.Grid<T>
+grid	transpose	<T>	result<grid.Grid<T>>	grid.Grid<T>
+grid	trim	<T>	option<grid.Grid<T>>	grid.Grid<T>	fn(T) -> bool
+grid	valid	<T>	bool	grid.Grid<T>
+grid	with_cell	<T>	option<grid.Grid<T>>	grid.Grid<T>	int	int	T
+grid	with_cells	<T>	option<grid.Grid<T>>	grid.Grid<T>	list<grid.Cell>	T
+grid	zip_with	<T,U,V>	result<grid.Grid<V>>	grid.Grid<T>	grid.Grid<U>	fn(T, U) -> V
 hash	adler32	int	bytes
 hash	adler32_append	int	int	bytes
 hash	blake3	hash.Blake3
@@ -706,17 +706,17 @@ hash	output	result<bytes>	hash.Blake3	int	int
 hash	pool	result<hash.Pool>	int
 hash	read	result<hash.Blake3>	hash.Blake3	io.Reader
 hash	update	hash.Blake3	hash.Blake3	bytes
-history	Timeline	history.Timeline<T>	list<T>	T	list<T>	int
-history	can_redo	bool	history.Timeline<T>
-history	can_undo	bool	history.Timeline<T>
-history	clear	history.Timeline<T>	history.Timeline<T>
-history	edit	history.Timeline<T>	history.Timeline<T>	fn(T) -> T
-history	record	history.Timeline<T>	history.Timeline<T>	T
-history	record_if_changed	history.Timeline<T>	history.Timeline<T>	T
-history	redo	history.Timeline<T>	history.Timeline<T>
-history	start	history.Timeline<T>	T	int
-history	try_edit	result<history.Timeline<T>, E>	history.Timeline<T>	fn(T) -> result<T, E>
-history	undo	history.Timeline<T>	history.Timeline<T>
+history	Timeline	<T>	history.Timeline<T>	list<T>	T	list<T>	int
+history	can_redo	<T>	bool	history.Timeline<T>
+history	can_undo	<T>	bool	history.Timeline<T>
+history	clear	<T>	history.Timeline<T>	history.Timeline<T>
+history	edit	<T>	history.Timeline<T>	history.Timeline<T>	fn(T) -> T
+history	record	<T>	history.Timeline<T>	history.Timeline<T>	T
+history	record_if_changed	<T:eq>	history.Timeline<T>	history.Timeline<T>	T
+history	redo	<T>	history.Timeline<T>	history.Timeline<T>
+history	start	<T>	history.Timeline<T>	T	int
+history	try_edit	<T,E>	result<history.Timeline<T>, E>	history.Timeline<T>	fn(T) -> result<T, E>
+history	undo	<T>	history.Timeline<T>	history.Timeline<T>
 http	bytes_body	http.Call	http.Call	bytes
 http	client	result<http.Client>	int	int
 http	close	unit	http.Stream
@@ -804,72 +804,72 @@ io	write	result<unit>	io.Writer	bytes
 io	write_bytes	result<unit>	bytes
 io	write_line	result<unit>	text
 io	write_text	result<unit>	text
-iter	Iter	iter.Iter<T>	fn() -> option<(T, iter.Iter<T>)>
-iter	all	bool	iter.Iter<T>	iter.Mapper<T, bool>
-iter	any	bool	iter.Iter<T>	iter.Mapper<T, bool>
-iter	chain	iter.Iter<T>	iter.Iter<T>	iter.Iter<T>
-iter	chunks	iter.Iter<list<T>>	iter.Iter<T>	int
-iter	collect	list<T>	iter.Iter<T>
-iter	contains	bool	iter.Iter<T>	T
-iter	count	int	iter.Iter<T>
-iter	count_if	int	iter.Iter<T>	fn(T) -> bool
-iter	cycle	iter.Iter<T>	iter.Iter<T>
-iter	dedup	iter.Iter<T>	iter.Iter<T>
-iter	dedup_by	<T,K>	iter.Iter<T>	iter.Iter<T>	iter.Mapper<T, K>
-iter	empty	iter.Iter<T>
-iter	enumerate	iter.Iter<(int, T)>	iter.Iter<T>
-iter	filter	iter.Iter<T>	iter.Iter<T>	iter.Mapper<T, bool>
-iter	filter_map	<T,U>	iter.Iter<U>	iter.Iter<T>	iter.Mapper<T, option<U>>
-iter	find	option<T>	iter.Iter<T>	iter.Mapper<T, bool>
-iter	find_map	<T,U>	option<U>	iter.Iter<T>	fn(T) -> option<U>
-iter	first	option<T>	iter.Iter<T>
-iter	flat_map	<T,U>	iter.Iter<U>	iter.Iter<T>	iter.Mapper<T, list<U>>
-iter	flatten	iter.Iter<T>	iter.Iter<list<T>>
-iter	fold	<A,T>	A	iter.Iter<T>	A	fn(A, T) -> A
-iter	for_each	unit	iter.Iter<T>	fn(T) -> unit
-iter	from_index	iter.Iter<T>	list<T>	int
-iter	from_list	iter.Iter<T>	list<T>
-iter	inspect	iter.Iter<T>	iter.Iter<T>	iter.Mapper<T, unit>
-iter	interleave	iter.Iter<T>	iter.Iter<T>	iter.Iter<T>
-iter	intersperse	iter.Iter<T>	iter.Iter<T>	T
-iter	iterate	iter.Iter<T>	T	iter.Mapper<T, T>
-iter	last	option<T>	iter.Iter<T>
-iter	map	<T,U>	iter.Iter<U>	iter.Iter<T>	iter.Mapper<T, U>
-iter	map_while	<T,U>	iter.Iter<U>	iter.Iter<T>	iter.Mapper<T, option<U>>
-iter	minmax_by	<T,K>	option<(T, T)>	iter.Iter<T>	fn(T) -> K
-iter	next	option<(T, iter.Iter<T>)>	iter.Iter<T>
-iter	nth	option<T>	iter.Iter<T>	int
-iter	once	iter.Iter<T>	T
-iter	pairwise	iter.Iter<(T, T)>	iter.Iter<T>
-iter	partition	(list<T>, list<T>)	iter.Iter<T>	fn(T) -> bool
-iter	position	option<int>	iter.Iter<T>	fn(T) -> bool
+iter	Iter	<T:send>	iter.Iter<T>	fn() -> option<(T, iter.Iter<T>)>
+iter	all	<T:send>	bool	iter.Iter<T>	iter.Mapper<T, bool>
+iter	any	<T:send>	bool	iter.Iter<T>	iter.Mapper<T, bool>
+iter	chain	<T:send>	iter.Iter<T>	iter.Iter<T>	iter.Iter<T>
+iter	chunks	<T:send>	iter.Iter<list<T>>	iter.Iter<T>	int
+iter	collect	<T:send>	list<T>	iter.Iter<T>
+iter	contains	<T:send+eq>	bool	iter.Iter<T>	T
+iter	count	<T:send>	int	iter.Iter<T>
+iter	count_if	<T:send>	int	iter.Iter<T>	fn(T) -> bool
+iter	cycle	<T:send>	iter.Iter<T>	iter.Iter<T>
+iter	dedup	<T:eq+send>	iter.Iter<T>	iter.Iter<T>
+iter	dedup_by	<T:send,K:eq+send>	iter.Iter<T>	iter.Iter<T>	iter.Mapper<T, K>
+iter	empty	<T:send>	iter.Iter<T>
+iter	enumerate	<T:send>	iter.Iter<(int, T)>	iter.Iter<T>
+iter	filter	<T:send>	iter.Iter<T>	iter.Iter<T>	iter.Mapper<T, bool>
+iter	filter_map	<T:send,U:send>	iter.Iter<U>	iter.Iter<T>	iter.Mapper<T, option<U>>
+iter	find	<T:send>	option<T>	iter.Iter<T>	iter.Mapper<T, bool>
+iter	find_map	<T:send,U>	option<U>	iter.Iter<T>	fn(T) -> option<U>
+iter	first	<T:send>	option<T>	iter.Iter<T>
+iter	flat_map	<T:send,U:send>	iter.Iter<U>	iter.Iter<T>	iter.Mapper<T, list<U>>
+iter	flatten	<T:send>	iter.Iter<T>	iter.Iter<list<T>>
+iter	fold	<A,T:send>	A	iter.Iter<T>	A	fn(A, T) -> A
+iter	for_each	<T:send>	unit	iter.Iter<T>	fn(T) -> unit
+iter	from_index	<T:send>	iter.Iter<T>	list<T>	int
+iter	from_list	<T:send>	iter.Iter<T>	list<T>
+iter	inspect	<T:send>	iter.Iter<T>	iter.Iter<T>	iter.Mapper<T, unit>
+iter	interleave	<T:send>	iter.Iter<T>	iter.Iter<T>	iter.Iter<T>
+iter	intersperse	<T:send>	iter.Iter<T>	iter.Iter<T>	T
+iter	iterate	<T:send>	iter.Iter<T>	T	iter.Mapper<T, T>
+iter	last	<T:send>	option<T>	iter.Iter<T>
+iter	map	<T:send,U:send>	iter.Iter<U>	iter.Iter<T>	iter.Mapper<T, U>
+iter	map_while	<T:send,U:send>	iter.Iter<U>	iter.Iter<T>	iter.Mapper<T, option<U>>
+iter	minmax_by	<T:send,K:ord>	option<(T, T)>	iter.Iter<T>	fn(T) -> K
+iter	next	<T:send>	option<(T, iter.Iter<T>)>	iter.Iter<T>
+iter	nth	<T:send>	option<T>	iter.Iter<T>	int
+iter	once	<T:send>	iter.Iter<T>	T
+iter	pairwise	<T:send>	iter.Iter<(T, T)>	iter.Iter<T>
+iter	partition	<T:send>	(list<T>, list<T>)	iter.Iter<T>	fn(T) -> bool
+iter	position	<T:send>	option<int>	iter.Iter<T>	fn(T) -> bool
 iter	range	iter.Iter<int>	int	int
-iter	reduce	option<T>	iter.Iter<T>	fn(T, T) -> T
-iter	repeat	iter.Iter<T>	T
-iter	repeat_n	iter.Iter<T>	T	int
-iter	scan	<A,T>	iter.Iter<A>	iter.Iter<T>	A	iter.Reducer<A, T>
-iter	skip	iter.Iter<T>	iter.Iter<T>	int
-iter	skip_while	iter.Iter<T>	iter.Iter<T>	iter.Mapper<T, bool>
-iter	split_at	(list<T>, iter.Iter<T>)	iter.Iter<T>	int
-iter	step_by	iter.Iter<T>	iter.Iter<T>	int
-iter	successors	iter.Iter<T>	T	iter.Mapper<T, option<T>>
-iter	take	iter.Iter<T>	iter.Iter<T>	int
-iter	take_until	iter.Iter<T>	iter.Iter<T>	iter.Mapper<T, bool>
-iter	take_while	iter.Iter<T>	iter.Iter<T>	iter.Mapper<T, bool>
-iter	try_collect	<T,E>	result<list<T>, E>	iter.Iter<result<T, E>>
-iter	try_filter	<T,E>	iter.Iter<result<T, E>>	iter.Iter<T>	iter.Mapper<T, result<bool, E>>
-iter	try_filter_map	<T,U,E>	iter.Iter<result<U, E>>	iter.Iter<T>	iter.Mapper<T, result<option<U>, E>>
-iter	try_fold	<A,T,E>	result<A, E>	iter.Iter<T>	A	fn(A, T) -> result<A, E>
-iter	try_for_each	<T,E>	result<unit, E>	iter.Iter<T>	fn(T) -> result<unit, E>
-iter	try_map	<T,U,E>	iter.Iter<result<U, E>>	iter.Iter<T>	iter.Mapper<T, result<U, E>>
-iter	try_reduce	<T,E>	result<option<T>, E>	iter.Iter<T>	fn(T, T) -> result<T, E>
-iter	unfold	<S,T>	iter.Iter<T>	S	iter.Mapper<S, option<(T, S)>>
-iter	unique_by	<T,K>	list<T>	iter.Iter<T>	fn(T) -> K
-iter	unzip	<T,U>	(list<T>, list<U>)	iter.Iter<(T, U)>
-iter	windows	iter.Iter<list<T>>	iter.Iter<T>	int
-iter	zip	<T,U>	iter.Iter<(T, U)>	iter.Iter<T>	iter.Iter<U>
-iter	zip_longest	<T,U>	iter.Iter<(option<T>, option<U>)>	iter.Iter<T>	iter.Iter<U>
-iter	zip_with	<T,U,V>	iter.Iter<V>	iter.Iter<T>	iter.Iter<U>	iter.Mapper<(T, U), V>
+iter	reduce	<T:send>	option<T>	iter.Iter<T>	fn(T, T) -> T
+iter	repeat	<T:send>	iter.Iter<T>	T
+iter	repeat_n	<T:send>	iter.Iter<T>	T	int
+iter	scan	<A:send,T:send>	iter.Iter<A>	iter.Iter<T>	A	iter.Reducer<A, T>
+iter	skip	<T:send>	iter.Iter<T>	iter.Iter<T>	int
+iter	skip_while	<T:send>	iter.Iter<T>	iter.Iter<T>	iter.Mapper<T, bool>
+iter	split_at	<T:send>	(list<T>, iter.Iter<T>)	iter.Iter<T>	int
+iter	step_by	<T:send>	iter.Iter<T>	iter.Iter<T>	int
+iter	successors	<T:send>	iter.Iter<T>	T	iter.Mapper<T, option<T>>
+iter	take	<T:send>	iter.Iter<T>	iter.Iter<T>	int
+iter	take_until	<T:send>	iter.Iter<T>	iter.Iter<T>	iter.Mapper<T, bool>
+iter	take_while	<T:send>	iter.Iter<T>	iter.Iter<T>	iter.Mapper<T, bool>
+iter	try_collect	<T:send,E:send>	result<list<T>, E>	iter.Iter<result<T, E>>
+iter	try_filter	<T:send,E:send>	iter.Iter<result<T, E>>	iter.Iter<T>	iter.Mapper<T, result<bool, E>>
+iter	try_filter_map	<T:send,U:send,E:send>	iter.Iter<result<U, E>>	iter.Iter<T>	iter.Mapper<T, result<option<U>, E>>
+iter	try_fold	<A,T:send,E>	result<A, E>	iter.Iter<T>	A	fn(A, T) -> result<A, E>
+iter	try_for_each	<T:send,E>	result<unit, E>	iter.Iter<T>	fn(T) -> result<unit, E>
+iter	try_map	<T:send,U:send,E:send>	iter.Iter<result<U, E>>	iter.Iter<T>	iter.Mapper<T, result<U, E>>
+iter	try_reduce	<T:send,E>	result<option<T>, E>	iter.Iter<T>	fn(T, T) -> result<T, E>
+iter	unfold	<S:send,T:send>	iter.Iter<T>	S	iter.Mapper<S, option<(T, S)>>
+iter	unique_by	<T:send,K:ord>	list<T>	iter.Iter<T>	fn(T) -> K
+iter	unzip	<T:send,U:send>	(list<T>, list<U>)	iter.Iter<(T, U)>
+iter	windows	<T:send>	iter.Iter<list<T>>	iter.Iter<T>	int
+iter	zip	<T:send,U:send>	iter.Iter<(T, U)>	iter.Iter<T>	iter.Iter<U>
+iter	zip_longest	<T:send,U:send>	iter.Iter<(option<T>, option<U>)>	iter.Iter<T>	iter.Iter<U>
+iter	zip_with	<T:send,U:send,V:send>	iter.Iter<V>	iter.Iter<T>	iter.Iter<U>	iter.Mapper<(T, U), V>
 json	array	result<list<json.Value>>	json.Value
 json	at	option<json.Value>	json.Value	int
 json	bool	option<bool>	json.Value
@@ -1784,11 +1784,11 @@ terminal	rgb	result<text>	int	int	int
 terminal	size	option<terminal.Size>
 terminal	stderr_colors	terminal.Colors
 terminal	stdout_colors	terminal.Colors
-test	Counterexample	test.Counterexample<T>	int	int	int	T	T	text	int
-test	check	result<option<test.Counterexample<T>>>	int	int	fn(int) -> T	fn(T) -> list<T>	fn(T) -> result<unit>
+test	Counterexample	<T>	test.Counterexample<T>	int	int	int	T	T	text	int
+test	check	<T>	result<option<test.Counterexample<T>>>	int	int	fn(int) -> T	fn(T) -> list<T>	fn(T) -> result<unit>
 test	close	unit	f32	f32	f32
 test	close64	unit	f64	f64	f64
-test	each	result<unit>	list<T>	fn(T) -> result<unit>
+test	each	<T>	result<unit>	list<T>	fn(T) -> result<unit>
 test	equal	unit	T	T
 test	expect	unit	bool	text
 test	fixture	result<text>	text
@@ -1797,7 +1797,7 @@ test	integers	result<unit>	int	int	int	fn(int) -> bool
 test	not_equal	unit	T	T
 test	property	result<unit>	int	int	fn(int) -> result<unit>
 test	shrink_int	list<int>	int
-test	table	result<unit>	list<(text, T)>	fn(T) -> result<unit>
+test	table	<T>	result<unit>	list<(text, T)>	fn(T) -> result<unit>
 text	alnum_count	int	text
 text	alphanumeric	text	text
 text	ascii_digits	bool	text

@@ -56,6 +56,7 @@ impl Shape {
         if let Some(index) = names.iter().position(|&n| n == name) {
             return Some(Self::Parameter(index));
         }
+        let mut record = None;
         let name = if words.get(*pos).is_some_and(|w| w == ".") {
             let member = words.get(*pos + 1)?;
             *pos += 2;
@@ -76,17 +77,18 @@ impl Shape {
                     let view = super::inference::VIEWS
                         .iter()
                         .find(|(view, _)| view.split_once('.') == path);
-                    return Some(match view {
-                        Some(&(view, item)) => Self::Composite(view, vec![Self::Scalar(item)]),
-                        None => Self::Opaque,
-                    });
+                    if let Some(&(view, item)) = view {
+                        return Some(Self::Composite(view, vec![Self::Scalar(item)]));
+                    }
+                    record = standard::record_name(name, member);
+                    record?
                 }
             }
         } else {
             name
         };
         const SCALARS: &[&str] = &[
-            "int", "i64", "f32", "f64", "bool", "unit", "text", "bytes", "path",
+            "int", "i64", "f32", "f64", "bool", "unit", "text", "bytes", "path", "Mount", "Space",
         ];
         if let Some(&atom) = SCALARS.iter().find(|&&atom| atom == name) {
             return Some(Self::Scalar(atom));
@@ -101,7 +103,10 @@ impl Shape {
             ("fn", ")")
         } else {
             if words.get(*pos).is_none_or(|w| w != "<") {
-                return Some(Self::Named(name.into(), vec![]));
+                return Some(match record {
+                    Some(name) => Self::Composite(name, vec![]),
+                    None => Self::Named(name.into(), vec![]),
+                });
             }
             *pos += 1;
             (
@@ -116,7 +121,7 @@ impl Shape {
                     "map_value_view" => "map_value_view",
                     "option" => "option",
                     "result" => "result",
-                    _ => "",
+                    _ => record.unwrap_or(""),
                 },
                 ">",
             )
@@ -244,7 +249,14 @@ impl Model {
             return UNKNOWN;
         };
         let Some((target, labels)) = self.records.get(name) else {
-            return UNKNOWN;
+            let Some(fields) = standard::fields(name) else { return UNKNOWN };
+            let Some((_, shape)) = fields.iter().find(|(label, _)| *label == short) else {
+                let message = super::spelling::unknown("field", short, fields.iter().map(|(name, _)| *name));
+                graph.note(pos, "E0609", message);
+                return UNKNOWN;
+            };
+            let parameters = parameters.to_vec();
+            return shape.instance(graph, self, &parameters);
         };
         let Some(index) = labels.iter().position(|label| label == field) else {
             let choices = labels.iter().filter_map(|label| label.strip_prefix("p_"));
@@ -324,6 +336,10 @@ impl Types {
             };
             let statement = &words[1..end];
             words = &words[end + 1..];
+            if matches!(statement, [kind] if kind == "lantern") {
+                self.imports.insert("lantern".into(), "lantern".into());
+                continue;
+            }
             let [kind, module, tail @ ..] = statement else {
                 continue;
             };
@@ -506,6 +522,12 @@ impl Types {
             .records
             .values()
             .any(|(_, fields)| fields.contains(&label))
+    }
+
+    pub fn has_standard_field(&self, receiver: Id, label: &str) -> bool {
+        self.graph.parts(receiver)
+            .and_then(|(name, _)| standard::fields(name))
+            .is_some_and(|fields| fields.iter().any(|(field, _)| *field == label))
     }
 
     pub fn constructor_fields(&self, target: &str) -> Option<&[String]> {
