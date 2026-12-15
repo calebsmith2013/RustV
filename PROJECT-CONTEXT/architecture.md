@@ -33,6 +33,12 @@ During declaration discovery, `json sparse struct` has the same JSON capabilitie
 
 The parser records the start of a qualified `error.here()` or `error.trace(...)` call before resolving the module alias. `bootstrap/source_sites.rs` sorts nested calls by source offset and maps their original indices to one-based line and Unicode scalar columns. Each source unit gets a constant array only if it uses these operations. Store only the filename. The host and synchronous implementations both turn a borrowed site into an owned location on demand. Assertion reports reuse the coordinate calculation and keep their full test paths.
 
+## Block exit checks
+
+`bootstrap/parser.rs` and `bootstrap/patterns.rs` record structured events in evaluation order. `compiler/flow.rv` and the independent seed in `bootstrap/flow.rs` track normal completion, breaks and propagation with an explicit stack. Merge alternative arms, keep short-circuit operands optional, consume breaks at their loop and isolate callbacks. Add implicit `unit` constraints at reachable closing braces and reject a `let … else` that can continue. `bootstrap/frontend.rs` marks previously checked bodies with the internal `@elided` token. An empty edited function still needs checking.
+
+Run `python3 tests/control_paths.py` for branch combinations and backend comparisons. `python3 tests/edit_sessions.py` checks deletion and restoration of a function body.
+
 ## Local propagation
 
 The seed and `compiler/syntax.rv` recognize `try option` and `try result` as expression prefixes. `bootstrap/parser.rs` gives each block a local destination for `RvPropagate::branch` and uses explicit loop targets when necessary. This preserves the surrounding task, return and loop scopes. Reset both targets inside callbacks. In the worker, `Propagated` also exits an ordinary call but is the only signal a try block handles. Cover nested control flow, custom errors, synchronous hosts and typed JSON with `python3 tests/syntax.py` and `node tests/try_blocks.cjs`.

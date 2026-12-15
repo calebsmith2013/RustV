@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The parser supplies structured control-flow events in evaluation order.
+// A block can finish normally, leave a loop or propagate out of a try block.
+// Closures have their own exit destinations.
+copy enum FlowAction {
+    Block, Choice, Guard, Optional, Fallback, Repeat, Iterate, Attempt, Closure,
+    Stop, BreakLoop, Propagate, Tail, Close
+}
+copy struct FlowFrame(FlowAction kind, bool normal, bool breaks, bool escapes, bool tail);
+
+fn flow_fallthrough(list<FlowAction> actions) -> list<int> {
+    let mut stack = list<FlowFrame>();
+    let mut result = list<int>();
+    for index, action in actions {
+        if action == FlowAction::Close {
+            let some(child) = list_pop(stack) else { continue; };
+            let kind = child.kind;
+            if child.normal && ((kind == FlowAction::Block && !child.tail) || kind == FlowAction::Fallback) {
+                push(result, index);
+            }
+            if list_len(stack) == 0 || kind == FlowAction::Closure { continue; }
+            let slot = list_len(stack) - 1;
+            let mut parent = stack[slot];
+            let repeating = kind == FlowAction::Repeat || kind == FlowAction::Iterate;
+            let normal = if kind == FlowAction::Repeat { child.breaks }
+                else if kind == FlowAction::Attempt { child.normal || child.escapes }
+                else if kind == FlowAction::Iterate || kind == FlowAction::Optional || kind == FlowAction::Fallback { true }
+                else { child.normal };
+            if !repeating && child.breaks { parent.breaks = true; }
+            if kind != FlowAction::Attempt && child.escapes { parent.escapes = true; }
+            if parent.kind == FlowAction::Choice {
+                if kind != FlowAction::Guard && normal { parent.normal = true; }
+            } else if !normal { parent.normal = false; }
+            stack[slot] = parent;
+        } else if action == FlowAction::Stop || action == FlowAction::BreakLoop ||
+                  action == FlowAction::Propagate || action == FlowAction::Tail {
+            if list_len(stack) == 0 { continue; }
+            let slot = list_len(stack) - 1;
+            let mut current = stack[slot];
+            if action == FlowAction::Propagate { current.escapes = true; }
+            else if action == FlowAction::Tail { current.tail = true; }
+            else {
+                if action == FlowAction::BreakLoop { current.breaks = true; }
+                current.normal = false;
+            }
+            stack[slot] = current;
+        } else {
+            push(stack, FlowFrame(action, action != FlowAction::Choice, false, false, false));
+        }
+    }
+    result
+}

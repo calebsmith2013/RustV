@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std seq;
+
+fn select(bool first, option<int> value) -> int {
+    if first { return 6; }
+    else if let some(n) = value { return n; }
+    else { return 8; };
+}
+
+fn stop(option<int> item) -> int {
+    let some(value) = item else {
+        match item {
+            none() { return 17; }
+            some(_) { return 18; }
+        }
+    };
+    value
+}
+
+fn nested(list<option<int>> items) -> int {
+    let mut total = 0;
+    while true {
+        for entry in items {
+            let some(n) = entry else { continue; };
+            let piece = try option { if n == 0 { break; } some(n)? };
+            total += option_unwrap_or(piece, 0);
+        }
+        return total;
+    }
+}
+
+fn visit(int base) -> int {
+    let callback: fn(int) -> int = |x| {
+        if x > 0 { return x + base; }
+        loop { return base; };
+    };
+    let values = seq.map([0,1,2], callback);
+    let temp = [for n in values { if n == 8 { continue; } n }];
+    temp[0] + temp[1]
+}
+
+fn main() -> result<unit> {
+    let a = select(true, none()) + select(false, some(7)) + select(false, none());
+    let b = stop(none()) + stop(some(5));
+    let c = nested([none(), some(4), some(0), some(10)]);
+    let d = visit(7);
+    if (a, b, c, d) != (21, 22, 4, 16) { return err("unexpected paths"); }
+    print(f"{a} {b} {c} {d}");
+    ok(())
+}

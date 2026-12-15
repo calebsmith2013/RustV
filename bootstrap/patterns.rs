@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Shared pattern syntax and coverage for match, conditional bindings and let-else.
-use super::{integer_value, Binding, Declarations, Fields, Parser, Result, Scope};
+use super::{integer_value, Binding, Declarations, Fields, FlowOp, Parser, Result, Scope};
 use super::super::{constants::Value, inference::Id};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -922,7 +922,9 @@ impl Parser {
             self.expect("else")?;
             code.push_str(" else ");
             // Both the initializer and the failure block see the old scope.
-            self.block(scope.clone(), code)?;
+            self.flow.push(FlowOp::v_Fallback);
+            self.block_with_prefix(scope.clone(), code, "", 0)?;
+            self.flow.fallback(self.words.pos - 1);
         } else if choices[0].needs_extraction() {
             code.push_str(" else { unreachable!() }");
         }
@@ -949,6 +951,7 @@ impl Parser {
         let input = self.expression_type(scope, pos + 1);
         self.expect("{")?;
         let output = self.declarations.typing.graph.branch(pos);
+        self.flow.push(FlowOp::v_Choice);
         let mut arms: Vec<Arm> = Vec::new();
         let mut coverage = Coverage::default();
         while !self.at("}") {
@@ -986,7 +989,9 @@ impl Parser {
             let guard = if guarded {
                 self.discard()?;
                 let start = self.words.pos;
+                self.flow.push(FlowOp::v_Guard);
                 let guard = self.expression(&inner, 0)?;
+                self.flow.close();
                 let expected = self.declarations.typing.graph.atom("bool");
                 self.expect_expression(&inner, start, expected);
                 Some(guard)
@@ -1003,6 +1008,7 @@ impl Parser {
             });
         }
         self.expect("}")?;
+        self.flow.close();
         if arms.iter().all(|arm| arm.guard.is_some()) {
             return Err("match needs an unconditional arm".into());
         }

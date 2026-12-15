@@ -267,6 +267,7 @@ pub(super) struct Graph {
     // Edges preserve source order, independently of reordered named arguments.
     edges: Vec<Edge>,
     positions: Vec<usize>,
+    implicit_units: HashSet<usize>,
     calls: HashMap<usize, (usize, Definition)>,
     // Expression starts already have dense, per-file token indices.
     values: Vec<(usize, Id)>,
@@ -439,6 +440,13 @@ impl Graph {
 
     pub fn expect(&mut self, pos: usize, expected: Id, actual: Id) {
         self.constrain(pos, expected, actual);
+    }
+
+    pub fn implicit_unit(&mut self, pos: usize, expected: Id) {
+        let unit = self.atom("unit");
+        if let Some(edge) = self.constrain(pos, expected, unit) {
+            self.implicit_units.insert(edge);
+        }
     }
 
     pub fn argument(
@@ -897,6 +905,8 @@ impl Graph {
                             }),
                     title: if self.map_pairs.contains(&left) {
                         format!("a map comprehension needs a (key, value) pair, found `{found}`")
+                    } else if self.implicit_units.contains(&edge) {
+                        format!("expected `{expected}`, found `unit` because this block can finish without a value")
                     } else {
                         format!("expected `{expected}`, found `{found}`")
                     },

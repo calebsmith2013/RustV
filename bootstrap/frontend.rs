@@ -153,6 +153,10 @@ impl Edit {
             interface
                 .starts
                 .extend_from_slice(&file.starts[first..=body.open]);
+            // A reusable body is distinct from an actually empty source
+            // block, which can be missing its declared return value.
+            interface.words.push("@elided".into());
+            interface.starts.push(file.starts[body.open]);
             ranges.push(file.starts[body.open]..file.starts[body.close]);
             first = body.close;
         }
@@ -189,6 +193,8 @@ impl Edit {
                 );
                 out.starts
                     .extend_from_slice(&self.file.starts[first..=body.open]);
+                out.words.push("@elided".into());
+                out.starts.push(after.start);
                 first = body.close;
                 reuse += 1;
             }

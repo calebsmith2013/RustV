@@ -51,6 +51,7 @@ mod constraints;
 mod obligations;
 mod coverage;
 mod inference;
+mod flow;
 mod semantic_types;
 pub(crate) mod spelling;
 mod synchronous;
@@ -456,6 +457,7 @@ fn compile_file(
         declarations.typing.graph.locals = Some(Default::default());
     }
     let mut parser = Parser {
+        flow: flow::Flow::default(),
         declarations: std::mem::take(declarations),
         trace: libraries.origins.is_some().then(diagnostics::Trace::default),
         assertion_sites: libraries.test_harness.then(Vec::new),
@@ -617,6 +619,9 @@ fn compile_file(
     libraries.browser_tokens.push(constants::Source {
         words: parser.words.browser_words(), starts: starts.clone(),
     });
+    if parser.external.is_empty() && !libraries.for_cargo {
+        parser.flow.validate(&mut parser.declarations.typing.graph);
+    }
     *declarations = parser.declarations;
     let checks = declarations.finish_file(&starts);
     let types = libraries.local_types.as_mut().map(|files| files.entry(input.to_owned()).or_default());
@@ -1652,6 +1657,10 @@ mod scanner {
         let steps = rv_argument_steps(count as u64, slots(order), slots(defaults), slots(inline_slots))
             .map_err(|missing| missing as usize)?;
         Ok(steps.0.iter().map(|s| (s.p_slot as usize, s.p_temporary, s.p_optional)).collect())
+    }
+
+    pub(super) fn flow_fallthrough(actions: Vec<rv_FlowAction>) -> Vec<u64> {
+        Arc::unwrap_or_clone(rv_flow_fallthrough(RvList::new(actions)).0)
     }
 
     pub(super) fn direct_calls(bodies: Vec<super::calls::Body>) -> Vec<u64> {

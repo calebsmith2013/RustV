@@ -243,6 +243,10 @@ off the semicolon to keep the value. A semicolon discards it, so a block
 that ends in a statement produces `unit`. Use `return value;` to finish
 the whole function or callback early.
 
+The source checker follows the exits of each block. If a function promises `int`, every path that reaches the end needs to produce an integer. A branch that returns early or loops forever already leaves that path. A final `if` without `else` can finish with `unit`. For instance, `if ready { return 3; }` still needs a result for the case where `ready` is false.
+
+The body of a `for`, `while` or `loop` finishes an iteration with `unit`. Use `break value;` in a [loop expression](#loop-expressions) to supply its result. Put a semicolon after a value you want to discard. A [`let … else` block](#early-exits-and-literal-matches) must leave its path, for example with `continue;` in a loop.
+
 An `if` or `match` arm can do several things before producing its value.
 Here the winning move earns a bonus. Try changing `some(3)` to `none()`
 to see how the two branches differ.

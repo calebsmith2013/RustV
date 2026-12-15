@@ -1,5 +1,6 @@
 use super::{
     abi::Interface,
+    flow::Action as FlowOp,
     declarations::{Declarations, Fields},
     Result,
 };
@@ -415,6 +416,7 @@ pub(super) fn mutates_argument(name: &str) -> bool {
 }
 
 pub(super) struct Parser {
+    pub(super) flow: super::flow::Flow,
     pub(super) declarations: Declarations,
     pub(super) trace: Option<super::diagnostics::Trace>,
     pub(super) assertion_sites: Option<Vec<usize>>,
@@ -1312,6 +1314,7 @@ impl Parser {
         parts.push(inner.return_type);
         let id = self.declarations.typing.graph.closure(first, parts);
         let body_start = self.words.pos;
+        self.flow.push(FlowOp::v_Closure);
         let body = if self.at("{") {
             self.callable_body(inner, result.as_deref())?
         } else {
@@ -1320,6 +1323,7 @@ impl Parser {
             self.expect_expression(&inner, body_start, inner.return_type);
             format!("{{ {value} }}")
         };
+        self.flow.close();
         self.declarations.typing.graph.remember(first, self.words.pos, id);
         let body = if setup.is_empty() { body } else { format!("{{ {setup}{body} }}") };
         if !matches!(mode, ClosureMode::Borrowed { .. }) {
@@ -2227,6 +2231,7 @@ impl Parser {
                     None if self.external.is_empty() => scope.return_type,
                     None => 0, // The host can convert foreign errors.
                 };
+                if scope.try_target.is_some() { self.flow.push(FlowOp::v_Propagate); }
                 let ty = graph.payload(self.words.pos - 1, receiver, exit, scope.try_target.is_some());
                 graph.remember(first, self.words.pos, ty);
                 lhs = self.propagate(scope, lhs);
@@ -2250,10 +2255,15 @@ impl Parser {
             let mut levels = Vec::new();
             let mut operands = Vec::new();
             let mut start = first;
+            let mut optional = false;
             while let Some(op) = binary_operator(self.words.as_slice()) {
                 let level = super::scanner::precedence(op);
                 if level == 0 || level < minimum {
                     break;
+                }
+                if !optional && matches!(op, "&&" | "||") {
+                    optional = true;
+                    self.flow.push(FlowOp::v_Optional);
                 }
                 values.push(lhs);
                 operators.push(op.to_owned());
@@ -2265,6 +2275,7 @@ impl Parser {
                 start = self.words.pos;
                 lhs = self.expression(scope, PREFIX)?;
             }
+            if optional { self.flow.close(); }
             if !operators.is_empty() {
                 values.push(lhs);
                 let ty = self.expression_type(scope, start);
@@ -2296,7 +2307,10 @@ impl Parser {
                 let left = self.expression_type(scope, first);
                 self.words.pos += if matches!(op.as_str(), "<<" | ">>" | ">=") { 2 } else { 1 };
                 let start = self.words.pos;
+                let optional = matches!(op.as_str(), "&&" | "||");
+                if optional { self.flow.push(FlowOp::v_Optional); }
                 let rhs = self.expression(scope, precedence + 1)?;
+                if optional { self.flow.close(); }
                 let right = self.expression_type(scope, start);
                 let graph = &mut self.declarations.typing.graph;
                 let result = graph.binary((first, left), &op, position, (start, right));
@@ -2426,7 +2440,8 @@ impl Parser {
     }
 
     fn block(&mut self, scope: Scope, code: &mut String) -> Result<()> {
-        self.block_with_prefix(scope, code, "", 0)
+        let unit = self.declarations.typing.graph.atom("unit");
+        self.block_with_prefix(scope, code, "", unit)
     }
 
     fn block_with_prefix(&mut self, mut scope: Scope, code: &mut String, prefix: &str,
@@ -2437,8 +2452,14 @@ impl Parser {
         self.expect("{")?;
         code.push_str("{\n");
         code.push_str(prefix);
-        while !self.at("}") {
-            self.statement(&mut scope, code)?;
+        if self.at("@elided") {
+            self.discard()?;
+        } else {
+            self.flow.push(FlowOp::v_Block);
+            while !self.at("}") {
+                self.statement(&mut scope, code)?;
+            }
+            self.flow.block(self.words.pos, tail_type);
         }
         self.expect("}")?;
         code.push_str("}\n");
@@ -2475,7 +2496,9 @@ impl Parser {
         inner.try_target = Some((target, output));
         let wrap = if kind == "option" { "Option::Some" } else { "Result::Ok" };
         let mut code = format!("('__rv_try_{target}: {{ {wrap}(");
+        self.flow.push(FlowOp::v_Attempt);
         self.block_with_prefix(inner, &mut code, "", payload)?;
+        self.flow.close();
         self.declarations.typing.graph.remember(first, self.words.pos, output);
         code.push_str(") })");
         Ok(code)
@@ -2581,8 +2604,11 @@ impl Parser {
         // guards. Use a block instead of a callback so ?, return, break and
         // continue keep their ordinary meaning inside the collected value.
         let guarded = self.at("if");
+        self.flow.push(FlowOp::v_Iterate);
         if !guarded && collect.is_none() {
-            self.block_with_prefix(inner, code, &prefix, 0)?;
+            let unit = self.declarations.typing.graph.atom("unit");
+            self.block_with_prefix(inner, code, &prefix, unit)?;
+            self.flow.close();
             if lazy { code.push_str("}\n"); }
             return Ok(());
         }
@@ -2605,6 +2631,7 @@ impl Parser {
         }
         code.push_str("}\n");
         if lazy { code.push_str("}\n"); }
+        self.flow.close();
         Ok(())
     }
 
@@ -2634,7 +2661,9 @@ impl Parser {
         let output = self.declarations.typing.graph.branch(first);
         body.loop_value = output;
         code.push_str("loop ");
+        self.flow.push(FlowOp::v_Repeat);
         self.block(body, &mut code)?;
+        self.flow.close();
         self.declarations.typing.graph.remember(first, self.words.pos, output);
         Ok(code)
     }
@@ -2644,12 +2673,25 @@ impl Parser {
         let first = self.words.pos - 1;
         let output = self.declarations.typing.graph.branch(first);
         let mut code = String::new();
+        self.flow.push(FlowOp::v_Choice);
         loop {
+            self.flow.push(FlowOp::v_Guard);
             let (guard, success) = self.condition(scope)?;
+            self.flow.close();
             code.push_str(&format!("if {guard} "));
             let arm = success.unwrap_or_else(|| scope.clone());
             self.block_with_prefix(arm, &mut code, "", output)?;
-            if !require_else && !self.at("else") { return Ok((code, false)); }
+            if !require_else && !self.at("else") {
+                // The unselected path always has a unit result.
+                self.flow.push(FlowOp::v_Block);
+                self.flow.close();
+                self.flow.close();
+                let graph = &mut self.declarations.typing.graph;
+                let unit = graph.atom("unit");
+                graph.expect(first, unit, output);
+                graph.remember(first, self.words.pos, unit);
+                return Ok((code, false));
+            }
             self.expect("else")?;
             code.push_str("else ");
             if !self.at("if") {
@@ -2658,6 +2700,7 @@ impl Parser {
             }
             self.discard()?;
         }
+        self.flow.close();
         self.declarations.typing.graph.remember(first, self.words.pos, output);
         Ok((code, true))
     }
@@ -2669,6 +2712,12 @@ impl Parser {
             self.words.all.clone(), first, scope.loop_kind != LoopKind::Outside,
         );
         self.words.pos = next;
+        match &form {
+            v_Return(_) => self.flow.push(FlowOp::v_Stop),
+            v_BreakValue => self.flow.push(FlowOp::v_BreakLoop),
+            v_Exit(word) => self.flow.push(if word == "break" { FlowOp::v_BreakLoop } else { FlowOp::v_Stop }),
+            _ => (),
+        }
         match form {
             v_Failure(message) => return Err(message),
             v_For => return self.for_loop(scope, code, None),
@@ -2700,7 +2749,10 @@ impl Parser {
                 } else {
                     code.push_str(&format!("while {guard} "));
                 }
-                return self.block(body, code);
+                self.flow.push(if guard == "true" { FlowOp::v_Repeat } else { FlowOp::v_Iterate });
+                self.block(body, code)?;
+                self.flow.close();
+                return Ok(());
             }
             v_BreakValue => {
                 if scope.loop_kind != LoopKind::Value {
@@ -2847,6 +2899,8 @@ impl Parser {
                     if self.at("(") || !can_index && (self.at("|") || self.at("||"))
                         || self.at("[") && (!can_index || self.words.as_slice().get(1).is_some_and(|w| w == "for"))
                     {
+                        let unit = self.declarations.typing.graph.atom("unit");
+                        self.expect_expression(scope, first, unit);
                         code.push_str(&branch);
                         return Ok(());
                     }
@@ -2854,7 +2908,13 @@ impl Parser {
                     let value = self.finish_expression(scope, first, 0, branch)?;
                     // A standalone branch needs no semicolon between statements.
                     if self.words.pos == end && !self.at(";") {
-                        if self.at("}") { self.expect_expression(scope, first, scope.tail_type); }
+                        if self.at("}") {
+                            self.flow.push(FlowOp::v_Tail);
+                            self.expect_expression(scope, first, scope.tail_type);
+                        } else {
+                            let unit = self.declarations.typing.graph.atom("unit");
+                            self.expect_expression(scope, first, unit);
+                        }
                         code.push_str(&value);
                         return Ok(());
                     }
@@ -2865,6 +2925,7 @@ impl Parser {
                 // The final expression supplies the value of this block. An
                 // explicit semicolon discards it, including a mutation's result.
                 if self.at("}") {
+                    self.flow.push(FlowOp::v_Tail);
                     self.expect_expression(scope, first, scope.tail_type);
                     code.push_str(&value);
                     code.push('\n');

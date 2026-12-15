@@ -54,6 +54,8 @@
 
 ### Fixed
 
+- The [source checker](docs/language.md#return-a-blocks-value) now catches blocks that can finish without their promised value, loop bodies that implicitly yield a value, and `let … else` blocks that can continue. A diverging branch can still stand in for any result type.
+
 - The source checker retains the types of opaque library handles inside results, generic arguments and callbacks. It distinguishes file readers from writers and checks channel payloads without a host compiler.
 
 - The HTML reference recognizes nested collection constructors and skips container types inside a generic call. Native examples can now show their verified program output in both HTML manuals.

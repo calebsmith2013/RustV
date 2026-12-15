@@ -68,6 +68,8 @@ pub fn rate(int n = if true { 1 } else { 4 }) -> int { n }
     try:
         check(reuse=0)
         check(reuse=6)
+        check(source.replace("p.Price(3).total()", ""), reuse=5, error="finish without a value")
+        check(reuse=6)
         check(source.replace("3", "99"), reuse=5)
         check(source.replace("3", '"wrong"'), reuse=5, error="expected `int`")
         check(source.replace("3", "99"), reuse=6)
