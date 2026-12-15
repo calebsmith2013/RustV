@@ -1787,18 +1787,6 @@ impl Parser {
                     _ => format!("Result::<{path}>::Err({value})"),
                 });
             }
-            _ if target.starts_with("rustv_modules::iter::rv_") => {
-                let name = target.rsplit_once("::rv_").unwrap().1;
-                let expected = match name {
-                    "range" => 0,
-                    "unfold" | "map" | "filter_map" | "zip" | "flat_map" | "scan" | "fold" => 2,
-                    "try_fold" => 3,
-                    _ => 1,
-                };
-                if n != expected {
-                    return Err(format!("iter.{name} expects {expected} type argument(s), got {n}"));
-                }
-            }
             "rustv_modules::csv::rv_decode" | "rustv_modules::csv::rv_decode_with"
             | "rustv_modules::csv::rv_encode" | "rustv_modules::csv::rv_encode_with"
             | "rustv_modules::csv::rv_columns" | "rustv_modules::csv::rv_read_record"
@@ -1812,7 +1800,15 @@ impl Parser {
                 if n != 1 { return Err(format!("JSON decoding expects 1 type argument, got {n}")); }
             }
             _ if target.starts_with("rv_") => self.declarations.type_arguments(pos, &target[3..], n),
-            _ => return Err("explicit types require a generic declaration, an option or result constructor, or a JSON decoder".into()),
+            _ => {
+                let Some((module, name, expected)) = super::semantic_types::explicit_parameters(&target) else {
+                    return Err("explicit types require a generic declaration, an option or result constructor, or a JSON decoder".into());
+                };
+                if n != expected {
+                    let suffix = if expected == 1 { "" } else { "s" };
+                    return Err(format!("{module}.{name} expects {expected} type argument{suffix}, got {n}"));
+                }
+            }
         }
         let suffix = format!("::<{}>", types.join(","));
         if self.at(".") {

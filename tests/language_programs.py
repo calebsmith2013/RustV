@@ -25,6 +25,7 @@ FIXTURES = {
     "csv_typed": 'CSV record 3 field "count": expected an integer\ntyped CSV ok\n',
     "borrowed_reads": "11\n",
     "structured_errors": "explain\n[quantity] missing at items.csv:4:7\n",
+    "standard_calls": "library arguments ok\n",
     "buffer_reads": "buffer reads agree\n",
     "ordered_collections": "stack and multimap ok\n",
     "graph": "graph ok\n",

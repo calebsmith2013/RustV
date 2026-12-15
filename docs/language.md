@@ -709,10 +709,14 @@ comes from the arguments and the second must be `int`. Provide a slot for every 
 | `none::<int>()` or `some::<int>(42)` | `option<int>` |
 | `ok::<int>(42)` or `err::<int>("missing")` | `result<int>` with the default `text` error |
 | `err::<int, bool>(false)` | `result<int, bool>` |
+| `graph.directed::<text>([])` with `use std graph;` | `graph.Graph<text>` |
+| `iter.zip::<_, text>(numbers, labels)` with `use std iter;` | A stream of pairs. The first type comes from `numbers`. |
 | `json.decode::<Config>(raw)` or `json.from_value::<Config>(value)` | `result<Config>` |
 
 These forms work with user declarations across local modules, including
-generic record and enum constructors. Keep the usual `list<T>()`, `set<T>()`
+generic record and enum constructors. Library functions defined in RustV
+also accept explicit types. For a host operation without explicit type
+parameters, annotate the result or an input to guide inference. Keep the usual `list<T>()`, `set<T>()`
 and `map<K, V>()` spelling for empty collections.
 
 RustV checks explicit arguments at the call site. For example,

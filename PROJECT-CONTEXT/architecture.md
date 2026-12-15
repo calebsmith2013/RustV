@@ -158,8 +158,7 @@ Synchronous modules keep direct function calls. Mismatched arity still
 goes through declaration checks before the backend runs.
 
 Known SDK value operations use ordinary awaits. This removes the box
-and its cleanup from each call site. `bootstrap/operations.rs` lists the eligible operations. Review
-the non-callback entries for grid, music, history, seq, option and result as well as collections when adding calls that can invoke application code. Keep I/O,
+and its cleanup from each call site. `bootstrap/operations.rs` classifies the eligible modules. `bootstrap/standard_types.rs` derives callback argument indices and arities from parsed function types on first use. Function fields on constructors are owned and never counted as inline callbacks. Review any new operation that invokes application code through opaque handles. Run `python3 tests/standard_calls.py` for each callback slot, generic arity and mixed inference. Keep I/O,
 arbitrary user calls and callbacks boxed. Even a cycle spanning several
 source files needs indirection for the backend to size its futures.
 

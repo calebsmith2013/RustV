@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 #[path = "standard_types.rs"]
 mod standard;
+pub(super) use standard::{explicit_parameters, operation_layout, operation_names};
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) use standard::editor_signatures;
 

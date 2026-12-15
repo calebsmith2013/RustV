@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Explicit type arguments](docs/language.md#explicit-type-arguments) now work on generic RustV library functions and constructors such as `graph.directed::<text>([])`. Mixed placeholders use each declaration’s actual parameter order, including iterators with multiple element types.
+
 - [Structured errors](docs/api/error.md#follow-an-error-through-a-program) keep a cause chain, codes and locations. `error.trace` adds the RustV file, line and column to a failure. `error.here()` returns the current location. The same operations work in native applications, synchronous modules and compiled WebAssembly.
 
 - [`make bench-native`](docs/toolchain.md#native-execution-speed) compares four optimized RustV, Rust and C workloads with verified outputs and optional measurements from another RustV compiler.
@@ -23,6 +25,8 @@
 - RustV checks [generic bounds](docs/language.md#generic-constraints) on inferred and explicit arguments before calling Rust. Errors point to calls, constructors and enum variants, including through aliases and across local modules.
 
 ### Changed
+
+- The compiler derives standard callback positions and argument counts from the signature table it shares with the editor. It checks mutable retry callback payloads as well as read-only callbacks.
 
 - Text and byte lengths, prefixes, suffixes and simple text predicates read inputs directly. A short block that only reads fields of one indexed list entry can borrow it. Mutations, returned records and closures still get independent snapshots.
 

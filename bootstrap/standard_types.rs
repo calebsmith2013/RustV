@@ -63,6 +63,7 @@ struct Signature {
     name: &'static str,
     types: &'static str,
     parsed: OnceLock<Header>,
+    callbacks: OnceLock<Vec<(usize, usize)>>,
 }
 
 fn catalog() -> &'static [Signature] {
@@ -79,6 +80,7 @@ fn catalog() -> &'static [Signature] {
                     name,
                     types,
                     parsed: OnceLock::new(),
+                    callbacks: OnceLock::new(),
                 }
             })
             .collect()
@@ -131,6 +133,8 @@ fn parse(types: &str) -> Header {
     }
     collect_parameters(types, &mut variables);
     let mut fields = types.split('\t').map(|field| {
+        // The call site tracks mutability independently of payload types.
+        let field = field.strip_prefix("mut ").unwrap_or(field);
         let Ok(tokens) = super::super::lex(field, &mut Vec::new()) else {
             return Shape::Opaque;
         };
@@ -162,20 +166,65 @@ fn standard_name(target: &str) -> Option<(&str, &str)> {
     Some((module, item))
 }
 
-pub(super) fn header(target: &str) -> Option<&'static Header> {
+fn signature(target: &str) -> Option<&'static Signature> {
     let key = standard_name(target)?;
     let table = catalog();
     let i = table
         .binary_search_by(|item| (item.module, item.name).cmp(&key))
         .ok()?;
-    let signature = &table[i];
-    Some(signature.parsed.get_or_init(|| {
-        let mut header = parse(signature.types);
-        if signature.module == "json" && header.variables == 1 {
-            header.bounds.push((0, "json".into()));
+    Some(&table[i])
+}
+
+impl Signature {
+    fn header(&'static self) -> &'static Header {
+        self.parsed.get_or_init(|| {
+            let mut header = parse(self.types);
+            if self.module == "json" && header.variables == 1 {
+                header.bounds.push((0, "json".into()));
+            }
+            header
+        })
+    }
+}
+
+pub(super) fn header(target: &str) -> Option<&'static Header> {
+    Some(signature(target)?.header())
+}
+
+pub(crate) fn operation_names(module: &str) -> impl Iterator<Item = &'static str> + '_ {
+    catalog()
+        .iter()
+        .filter(move |s| s.module == module)
+        .map(|s| s.name)
+}
+
+// Only a declared parameter list specifies a stable order for explicit
+// arguments. An inferred list from a host signature is insufficient.
+pub(crate) fn explicit_parameters(target: &str) -> Option<(&'static str, &'static str, usize)> {
+    let entry = signature(target)?;
+    let declared = columns(entry.types).0?;
+    Some((entry.module, entry.name, declared.split(',').count()))
+}
+
+pub(crate) fn operation_layout(target: &str) -> Option<(usize, &'static [(usize, usize)])> {
+    let entry = signature(target)?;
+    let inputs = &entry.header().params;
+    let callbacks = entry.callbacks.get_or_init(|| {
+        // Function fields of record constructors are owned values. Passing
+        // one there must never borrow the body of a local closure.
+        if entry.name.starts_with(|c: char| c.is_ascii_uppercase()) {
+            return Vec::new();
         }
-        header
-    }))
+        inputs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, ty)| match ty {
+                Shape::Composite("fn", parts) => Some((index, parts.len() - 1)),
+                _ => None,
+            })
+            .collect()
+    });
+    Some((inputs.len(), callbacks))
 }
 
 pub(super) fn misspelling(target: &str) -> Option<String> {
@@ -183,10 +232,7 @@ pub(super) fn misspelling(target: &str) -> Option<String> {
     if module == "core" {
         return None;
     }
-    let choices = catalog()
-        .iter()
-        .filter(|s| s.module == module)
-        .map(|s| s.name);
+    let choices = operation_names(module);
     let best = super::super::spelling::closest(name, choices)?;
     Some(format!(
         "unknown call `{module}.{name}`\n  = did you mean `{best}`?"
@@ -220,15 +266,12 @@ pub(super) fn check_call<'a>(
         }
         return Ok(());
     }
-    let choices = catalog()
-        .iter()
-        .filter(|s| s.module == module)
-        .map(|s| s.name);
+    let choices = operation_names(module);
     if core {
         Err(super::super::spelling::unknown(
             "function",
             name,
-            locals.chain(choices),
+            locals.chain(choices.map(|name| -> &'a str { name })),
         ))
     } else {
         Err(misspelling(target).unwrap_or_else(|| format!("unknown call `{label}`")))

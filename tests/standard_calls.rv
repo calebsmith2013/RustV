@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std iter as it;
+use std graph;
+use std collections as c;
+use std grid;
+fn main() -> result<unit> {
+    let pairs = it.zip::<_, text>(it.range(0, 2), it.from_list(["x", "y"]));
+    if it.collect(pairs) != [(0, "x"), (1, "y")] { return err("zip"); }
+    let graph_data = graph.directed::<text>([]);
+    let labels = c.multimap::<int, text>([]);
+    let board = grid.filled::<text>(2, 2, "x")?;
+    let names = c.multi_get(labels, 1);
+    if names != [] || graph.nodes(graph_data) != [] || board.cells[0] != "x" { return err("bad"); }
+    print("library arguments ok");
+    ok(())
+}
