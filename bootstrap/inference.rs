@@ -92,7 +92,7 @@ pub(super) struct Solution {
     pub waiting: Vec<Id>,
 }
 
-fn root(links: &[Id], mut id: Id) -> Id {
+pub(super) fn root(links: &[Id], mut id: Id) -> Id {
     for _ in 0..links.len() {
         let next = links[id as usize];
         if next == id {
@@ -250,6 +250,7 @@ pub(super) struct Graph {
     // Expression starts already have dense, per-file token indices.
     values: Vec<(usize, Id)>,
     requirements: Vec<(usize, Id, Requirement)>,
+    bounds: Vec<(usize, Id, String, Option<Definition>)>,
     notes: Vec<(usize, &'static str, String)>,
 }
 
@@ -415,6 +416,10 @@ impl Graph {
         {
             self.calls.insert(edge, (caller, declaration));
         }
+    }
+
+    pub fn bound(&mut self, site: usize, id: Id, bound: &str, definition: Option<Definition>) {
+        self.bounds.push((site, id, bound.into(), definition));
     }
 
     pub fn field(&mut self, pos: usize, id: Id, format: Field) {
@@ -709,9 +714,10 @@ impl Graph {
     pub fn finish(
         mut self,
         starts: &[usize],
+        rules: &super::obligations::Rules,
         resolve: impl Fn(&mut Graph, usize, Id, &str) -> Id,
     ) -> Vec<Issue> {
-        if self.edges.is_empty() && self.requirements.is_empty() && self.notes.is_empty() {
+        if self.edges.is_empty() && self.requirements.is_empty() && self.notes.is_empty() && self.bounds.is_empty() {
             return vec![];
         }
         let mut solution = solve_types(&self.terms, &self.edges);
@@ -855,6 +861,29 @@ impl Graph {
                     },
                 });
             }
+        }
+        for (site, id, bound, definition) in &self.bounds {
+            if issues.len() >= 64 { break; }
+            let Some((part, bound, reason)) = rules.failure(&self.terms, &links, *id, bound) else {
+                continue;
+            };
+            let Some(found) = self.show(&links, part, &mut 192) else { continue };
+            let title = if reason == "the trait bound" {
+                format!("the trait bound `{found}: {bound}` is not satisfied")
+            } else {
+                format!("{reason}, found `{found}`")
+            };
+            let pos = self.edges.iter().enumerate().find_map(|(i, edge)| {
+                (edge.expected == *id && self.calls.get(&i).is_some_and(|c| c.0 == *site))
+                    .then_some(self.positions[i])
+            }).unwrap_or(*site);
+            issues.push(Issue {
+                offset: starts[pos],
+                call: definition.map(|def| (starts[*site], def)),
+                result_matches: false,
+                code: "E0277",
+                title,
+            });
         }
         for (pos, code, title) in self.notes {
             if let Some(&offset) = starts.get(pos) {

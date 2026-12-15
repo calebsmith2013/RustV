@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Generic requirements are attached to the same fresh slots as the call.
+//! Evaluate them after inference, independently of declaration order.
+use super::inference::{root, Id, Term, UNKNOWN};
+use std::collections::{HashMap, HashSet};
+
+pub(super) enum Rule {
+    Accept,
+    Elements,
+    Reject(String),
+}
+
+#[cfg(rv_scanner)]
+use super::scanner::bound_rule;
+
+#[cfg(not(rv_scanner))]
+fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> Rule {
+    let numeric = matches!(name, "int" | "i64" | "f32" | "f64");
+    let composite = matches!(name, "option" | "result" | "tuple" | "list" | "set");
+    let problem = match bound {
+        "number" if !numeric => "the `number` bound requires int, i64, f32 or f64",
+        "add" if !numeric && name != "text" => "the `add` bound requires text or numbers",
+        "show" if !numeric && !matches!(name, "bool" | "text") => {
+            "interpolation requires text, a number or bool"
+        }
+        "number" | "add" | "show" | "send" => return Rule::Accept,
+        "ord" if composite => return Rule::Elements,
+        "ord"
+            if matches!(
+                name,
+                "int" | "i64" | "bool" | "unit" | "text" | "bytes" | "path"
+            ) =>
+        {
+            return Rule::Accept
+        }
+        "ord" => "expected a totally ordered type",
+        "eq" | "json" if composite || name == "map" || implemented => return Rule::Elements,
+        "eq" | "json" if !declared && !matches!(name, "fn" | "iter.Iter") => return Rule::Accept,
+        "eq" => "the `eq` bound requires a comparable type",
+        "json" => "expected a JSON-compatible type",
+        _ if implemented => return Rule::Accept,
+        _ => "the trait bound",
+    };
+    Rule::Reject(problem.into())
+}
+
+// A header has already been split from its parameters. Leave malformed
+// declarations for the parser and never treat a bound as a fresh variable.
+pub(super) fn bounds(header: &[String]) -> Vec<(usize, String)> {
+    let mut result = vec![];
+    let mut slot = 0;
+    for pair in header.windows(2) {
+        match pair[0].as_str() {
+            "," => slot += 1,
+            ":" | "+" => result.push((slot, pair[1].clone())),
+            _ => {}
+        }
+    }
+    result
+}
+
+#[derive(Default)]
+pub(super) struct Rules {
+    declarations: HashMap<String, HashMap<String, Vec<(usize, String)>>>,
+}
+
+impl Rules {
+    pub fn declare(&mut self, name: &str, modifier: &str) {
+        let facts = self.declarations.entry(name.into()).or_default();
+        match modifier {
+            "eq" | "copy" => {
+                facts.entry("eq".into()).or_default();
+            }
+            "csv" | "json" => {
+                facts.entry("json".into()).or_default();
+            }
+            _ => {}
+        }
+    }
+
+    // An implementation can introduce extra requirements, with parameters
+    // in a different order than the type declaration. Map by name.
+    pub fn implement(&mut self, header: &[String], target: &[String], name: &str) {
+        let names: Vec<_> = header
+            .windows(2)
+            .filter(|w| w[0] == "<" || w[0] == ",")
+            .map(|w| &w[1])
+            .collect();
+        let mut conditions = vec![];
+        // Only plain parameter arguments have a direct slot. Specializations
+        // with nested patterns also receive the backend's structural check.
+        for (index, condition) in bounds(header) {
+            let Some(parameter) = names.get(index) else {
+                continue;
+            };
+            let mut depth = 0usize;
+            let mut slot = 0;
+            for token in &target[1..] {
+                match token.as_str() {
+                    "<" | "(" => depth += 1,
+                    ">" | ")" => depth = depth.saturating_sub(1),
+                    "," if depth == 1 => slot += 1,
+                    _ if depth == 1 && token == *parameter => {
+                        conditions.push((slot, condition.clone()))
+                    }
+                    _ => (),
+                }
+            }
+        }
+        self.declarations
+            .entry(target[0].clone())
+            .or_default()
+            .insert(name.into(), conditions);
+    }
+
+    pub fn failure<'a>(
+        &'a self,
+        terms: &[Term],
+        links: &[Id],
+        id: Id,
+        bound: &'a str,
+    ) -> Option<(Id, &'a str, String)> {
+        let mut pending = vec![(id, bound)];
+        let mut seen = HashSet::new();
+        while let Some((next, bound)) = pending.pop() {
+            let id = root(links, next);
+            if id == UNKNOWN || !seen.insert((id, bound)) {
+                continue;
+            }
+            let term = &terms[id as usize];
+            if term.name == "?" {
+                continue;
+            }
+            let facts = self.declarations.get(&term.name);
+            let conditions = facts.and_then(|set| set.get(bound));
+            match bound_rule(&term.name, bound, facts.is_some(), conditions.is_some()) {
+                Rule::Accept => {
+                    for (slot, constraint) in conditions.into_iter().flatten().rev() {
+                        if let Some(arg) = term.args.get(*slot) {
+                            pending.push((*arg, constraint));
+                        }
+                    }
+                }
+                Rule::Elements => pending.extend(term.args.iter().rev().map(|&arg| (arg, bound))),
+                Rule::Reject(reason) => return Some((id, bound, reason)),
+            }
+        }
+        None
+    }
+}

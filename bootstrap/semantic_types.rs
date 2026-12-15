@@ -4,6 +4,7 @@
 //! discovering all declaration headers. Leave unknown host types opaque.
 use super::inference::{Definition, Graph, Id, Projection, UNKNOWN};
 use super::signatures;
+use super::obligations::{bounds, Rules};
 use std::collections::{HashMap, HashSet};
 
 #[path = "standard_types.rs"]
@@ -272,6 +273,7 @@ pub(super) struct Interface {
 struct Header {
     definition: Option<Definition>,
     variables: usize,
+    bounds: Vec<(usize, String)>,
     params: Vec<Shape>,
     output: Shape,
 }
@@ -281,6 +283,7 @@ pub(super) struct Types {
     model: Model,
     imports: Imports,
     pub graph: Graph,
+    pub rules: Rules,
 }
 
 // Only take declared parameter names. A bound can contain other type
@@ -383,6 +386,7 @@ impl Types {
                     },
                 }),
                 variables: variables.len(),
+                bounds: bounds(&item[2..open]),
                 params,
                 output,
             },
@@ -458,6 +462,7 @@ impl Types {
                         kind: "variant",
                     }),
                     variables: variables.len(),
+                    bounds: bounds(&item[2..]),
                     params,
                     output: Shape::Named(name.clone(), arguments),
                 },
@@ -494,7 +499,7 @@ impl Types {
 
     pub fn finish(&mut self, starts: &[usize]) -> Vec<super::inference::Issue> {
         let graph = std::mem::take(&mut self.graph);
-        graph.finish(starts, |graph, pos, id, field| {
+        graph.finish(starts, &self.rules, |graph, pos, id, field| {
             self.model.record_field(graph, pos, id, field)
         })
     }
@@ -593,6 +598,13 @@ impl Types {
         } else {
             vec![]
         };
+        if let Some(site) = site {
+            for (index, bound) in &header.bounds {
+                if let Some(&id) = variables.get(*index) {
+                    self.graph.bound(site, id, bound, header.definition);
+                }
+            }
+        }
         let inputs = header
             .params
             .iter()

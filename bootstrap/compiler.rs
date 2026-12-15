@@ -41,6 +41,7 @@ mod signatures;
 mod symbols;
 mod methods;
 mod constraints;
+mod obligations;
 mod coverage;
 mod inference;
 mod semantic_types;
@@ -1588,6 +1589,15 @@ mod scanner {
             0 => Decision::Covered,
             1 => Decision::Missing(Arc::unwrap_or_clone(answer.p_path.0)),
             _ => Decision::Unknown,
+        }
+    }
+
+    pub(super) fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> super::obligations::Rule {
+        use super::obligations::Rule;
+        match rv_bound_rule(name.into(), bound.into(), declared, implemented) {
+            rv_BoundRule::v_Accept => Rule::Accept,
+            rv_BoundRule::v_Elements => Rule::Elements,
+            rv_BoundRule::v_Reject(message) => Rule::Reject(message),
         }
     }
 

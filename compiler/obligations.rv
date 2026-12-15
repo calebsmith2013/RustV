@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Classify a resolved type at a generic call. Records opt in to equality
+// or serialization at declaration time. Structural containers inherit the
+// relevant bounds of their elements. Host-only types stay outside this pass.
+enum BoundRule { Accept, Elements, Reject(text) }
+
+fn bound_rule(text name, text bound, bool declared, bool implemented) -> BoundRule {
+    let numeric = name == "int" || name == "i64" || name == "f32" || name == "f64";
+    if bound == "number" {
+        if numeric { return BoundRule::Accept; }
+        return BoundRule::Reject("the `number` bound requires int, i64, f32 or f64");
+    }
+    if bound == "add" {
+        if numeric || name == "text" { return BoundRule::Accept; }
+        return BoundRule::Reject("the `add` bound requires text or numbers");
+    }
+    if bound == "show" {
+        if numeric || name == "bool" || name == "text" { return BoundRule::Accept; }
+        return BoundRule::Reject("interpolation requires text, a number or bool");
+    }
+    if bound == "send" { return BoundRule::Accept; }
+    let composite = name == "option" || name == "result" || name == "tuple" ||
+        name == "list" || name == "set";
+    if bound == "ord" {
+        if composite { return BoundRule::Elements; }
+        if name == "int" || name == "i64" || name == "bool" || name == "unit" ||
+            name == "text" || name == "bytes" || name == "path" { return BoundRule::Accept; }
+        return BoundRule::Reject("expected a totally ordered type");
+    }
+    if bound == "eq" || bound == "json" {
+        if composite || name == "map" || implemented { return BoundRule::Elements; }
+        if declared || name == "fn" || name == "iter.Iter" {
+            if bound == "eq" { return BoundRule::Reject("the `eq` bound requires a comparable type"); }
+            return BoundRule::Reject("expected a JSON-compatible type");
+        }
+        return BoundRule::Accept;
+    }
+    if implemented { return BoundRule::Accept; }
+    BoundRule::Reject("the trait bound")
+}

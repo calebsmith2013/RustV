@@ -6,7 +6,7 @@ COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs bootst
 COMPILER_SOURCES += bootstrap/testing.rs bootstrap/benchmark.rs bootstrap/test_assertions.rs bootstrap/test_coverage.rs bootstrap/test_hits.rs bootstrap/named_arguments.rs
 COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests.rs web/preview.html $(wildcard bootstrap/starter_tests/*.rv)
-COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs bootstrap/methods.rs bootstrap/implementations.rs bootstrap/function_values.rs bootstrap/constraints.rs
+COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs bootstrap/methods.rs bootstrap/implementations.rs bootstrap/function_values.rs bootstrap/constraints.rs bootstrap/obligations.rs
 COMPILER_SOURCES += bootstrap/type_aliases.rs bootstrap/standard_types.rs bootstrap/standard.api
 COMPILER_SOURCES += bootstrap/syntax_seed.rs
 COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs) bootstrap/lsp/catalog.api bootstrap/lsp/reference.css bootstrap/lsp/reference.js
@@ -346,6 +346,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/binary_expressions.py
 	python3 tests/syntax.py
 	python3 tests/generic_bounds.py
+	python3 tests/obligations.py
 	python3 tests/literals.py
 	python3 tests/constants.py
 	python3 tests/interpolation.py

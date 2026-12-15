@@ -2,6 +2,10 @@
 
 ## Unreleased — 0.0.6-dev
 
+### Added
+
+- RustV checks [generic bounds](docs/language.md#generic-constraints) on inferred and explicit arguments before calling Rust. Errors point to calls, constructors and enum variants, including through aliases and across local modules.
+
 ### Changed
 
 - The source compiler and Cargo project tool identify this development series as 0.0.6-dev. Pre-1.0 language and library interfaces can change between versions.

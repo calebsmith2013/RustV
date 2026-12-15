@@ -37,6 +37,8 @@ The symbol index identifies each method's enclosing type before code generation.
 
 ## User-defined bounds
 
+`compiler/obligations.rv` classifies resolved generic requirements. `bootstrap/obligations.rs` contains the independent seed and the evidence from declarations and implementations. Store bounds with the header slot they constrain. Instantiate obligations with the same fresh variables as the call and visit resolved element types only after the inference graph settles. Skip opaque native terms. The backend still checks sendability, nontrivial specialized implementations and host obligations. `python3 tests/obligations.py` compares check, snapshot, sync and module diagnostics with no backend on PATH.
+
 `compiler/constraints.rv` checks declared bounds and method labels. `bootstrap/constraints.rs` retains the seed check and tracks trait definitions, implementations and active type parameters. Rust verifies the types of trait methods after the header check. The public trait name controls visibility across modules and each implementation lives in the type's module. Run `python3 tests/traits.py` with all three stages, then `python3 tests/generic_bounds.py` and `python3 tests/lsp.py`.
 
 ## Stored functions

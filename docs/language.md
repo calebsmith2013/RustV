@@ -806,6 +806,12 @@ Rain count 2
 * Use `T: send` for owned values you can pass to and share with a native
   task. The native compiler checks the thread-safety and lifetime requirements.
 
+RustV checks bounds on a call once its argument and return types are
+known. A record with a method called `score` still needs an explicit
+`impl Scored` to satisfy `T: Scored`. When a type fails a bound, look
+for the argument location and the declaration named in the diagnostic.
+The native backend checks thread safety and host-specific requirements.
+
 Use a binding annotation if the call has no other clue about the type.
 For example, `fn blank<T>() -> list<T> { return list<T>(); }` can be
 called with `let scores: list<int> = blank();`. The playground checks

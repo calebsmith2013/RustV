@@ -178,7 +178,17 @@ impl Declarations {
         for symbol in symbols {
             let item = &words[symbol.first..symbol.end];
             let name = &item[1];
+            if matches!(item[0].as_str(), "struct" | "enum") {
+                let modifier = symbol.first.checked_sub(1).map_or("", |i| words[i].as_str());
+                self.typing.rules.declare(name, modifier);
+            }
             match item[0].as_str() {
+                "impl" if symbol.owner >= symbol.first + 3 && words[symbol.owner - 1] == "for" => {
+                    self.typing.rules.implement(
+                        &words[symbol.first + 1..symbol.owner - 2], &words[symbol.owner..symbol.end],
+                        &words[symbol.owner - 2],
+                    );
+                }
                 "fn" => {
                     let Some(open) = item.iter().position(|t| t == "(") else { continue };
                     let mut header = &item[open + 1..];
