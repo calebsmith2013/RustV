@@ -131,6 +131,40 @@ fn main() {}''',
          ("number;", "bool", "int"), ("value2;", "text", "int"), ("signed;", "int", "i64"),
          ("piece;", "bool", "text"), ("n }", "bool", "int"), ("word }", "int", "text"),
          ('(k2, "wrong")', "int", "text"), ("derived[0]", "text", "int")])
+    exits = check(work, '''fn takes_option(option<int> n) -> result<int> { ok(n?) }
+fn takes_result() -> option<int> { some(parse_int("10")?) }
+fn missing() { let a = some(42)?; }
+fn keep<T>(T x) -> T { x }
+fn wrong_error() -> result<int, bool> {
+    let number = keep(parse_int("11"))?;
+    ok(number)
+}
+fn exit_early(bool flag) -> int { if flag { return; } 12 }
+fn step() -> int { loop { break "no"; } }
+fn fallthrough() -> text { loop { break; } }
+fn main() {
+    let a: result<int> = try result { some(3)? };
+    let b: option<int> = try option { parse_int("5")? };
+    let o: option<text> = try option { 99 };
+    let n: int = loop { let inner = loop { break false; }; break inner; };
+    let mixed = loop { if true { break 11; } break "last"; };
+    let local: result<int, int> = try result { parse_int("12")? };
+    let callback: fn(int) -> text = |x| { let value = some(x)?; "ok" };
+}''',
+        [("?;\n    ok(number)", "bool", "text"), ("return;", "int", "unit"),
+         ('"no"', "int", "text"), ("break;", "text", "unit"), ("99", "text", "int"),
+         ("inner;", "int", "bool"), ('"last"', "int", "text"),
+         ("? };\n    let callback", "int", "text")])
+    assert exits.count("error[E0277]") == 6, exits
+    for location, message in [
+        ("1:53", "`?` on an option needs an option return type"),
+        ("2:56", "`?` on a result needs a result return type"),
+        ("3:32", "`?` on an option needs an option return type"),
+        ("13:46", "try result needs a result before ?"),
+        ("14:53", "try option needs an option before ?"),
+        ("19:62", "`?` on an option needs an option return type"),
+    ]:
+        assert f"input.rv:{location}: error[E0277]: {message}" in exits, exits
     check(work, '''fn first<T>(T a, T b) -> T { a }
 fn reduce<T>(list<T> items, T fallback) -> T { fallback }
 fn main() {

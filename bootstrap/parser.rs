@@ -90,7 +90,8 @@ struct Scope {
     receivers: HashMap<String, String>,
     loop_kind: LoopKind,
     loop_target: Option<usize>,
-    try_target: Option<usize>,
+    loop_value: super::inference::Id,
+    try_target: Option<(usize, super::inference::Id)>,
 }
 
 impl Scope {
@@ -1222,6 +1223,7 @@ impl Parser {
         let mut inner = scope.clone();
         inner.loop_kind = LoopKind::Outside;
         inner.loop_target = None;
+        inner.loop_value = 0;
         inner.try_target = None;
         inner.output_hint = None;
         inner.stored_body |= !matches!(mode, ClosureMode::Borrowed { .. });
@@ -2015,7 +2017,7 @@ impl Parser {
             v_Number(token) => integer_literal(&token, false)?,
             v_Match => format!("({})", self.match_body(scope)?),
             v_Loop => format!("({})", self.loop_expression(scope)?),
-            v_TryBlock(kind) => self.try_block(scope, &kind)?,
+            v_TryBlock(kind) => self.try_block(scope, first, &kind)?,
             v_Conditional => format!("({})", self.conditional(scope, true)?.0),
             v_Name(token) => self.primary_name(token, scope, loop_source)?,
         };
@@ -2116,7 +2118,12 @@ impl Parser {
                 let receiver = self.expression_type(scope, first);
                 self.discard()?;
                 let graph = &mut self.declarations.typing.graph;
-                let ty = graph.payload(self.words.pos - 1, receiver);
+                let exit = match scope.try_target {
+                    Some((_, ty)) => ty,
+                    None if self.external.is_empty() => scope.return_type,
+                    None => 0, // The host can convert foreign errors.
+                };
+                let ty = graph.payload(self.words.pos - 1, receiver, exit, scope.try_target.is_some());
                 graph.remember(first, self.words.pos, ty);
                 lhs = self.propagate(scope, lhs);
             } else {
@@ -2357,19 +2364,21 @@ impl Parser {
 
     // A labelled block changes only the destination of ?. It adds no
     // callback, future, task list or return boundary.
-    fn try_block(&mut self, scope: &Scope, kind: &str) -> Result<String> {
+    fn try_block(&mut self, scope: &Scope, first: usize, kind: &str) -> Result<String> {
         let mut inner = scope.clone();
         let target = self.words.pos;
-        inner.try_target = Some(target);
+        let (payload, output) = self.declarations.typing.graph.try_block(first, kind);
+        inner.try_target = Some((target, output));
         let wrap = if kind == "option" { "Option::Some" } else { "Result::Ok" };
         let mut code = format!("('__rv_try_{target}: {{ {wrap}(");
-        self.block(inner, &mut code)?;
+        self.block_with_prefix(inner, &mut code, "", payload)?;
+        self.declarations.typing.graph.remember(first, self.words.pos, output);
         code.push_str(") })");
         Ok(code)
     }
 
     fn propagate(&self, scope: &Scope, value: String) -> String {
-        if let Some(target) = scope.try_target {
+        if let Some((target, _)) = scope.try_target {
             return format!("(match RvPropagate::branch({value}) {{ Ok(next) => next, Err(exit) => break '__rv_try_{target} exit }})");
         }
         // A Cargo dependency can supply a foreign Try implementation or
@@ -2384,6 +2393,7 @@ impl Parser {
     // crosses a labelled block. Label only units using local propagation.
     fn enter_loop(&self, scope: &mut Scope, kind: LoopKind, code: &mut String) {
         scope.loop_kind = kind;
+        scope.loop_value = 0;
         if self.words.try_blocks {
             let target = self.words.pos;
             scope.loop_target = Some(target);
@@ -2506,8 +2516,12 @@ impl Parser {
         let mut body = scope.clone();
         let mut code = String::new();
         self.enter_loop(&mut body, LoopKind::Value, &mut code);
+        let first = self.words.pos - 1;
+        let output = self.declarations.typing.graph.branch(first);
+        body.loop_value = output;
         code.push_str("loop ");
         self.block(body, &mut code)?;
+        self.declarations.typing.graph.remember(first, self.words.pos, output);
         Ok(code)
     }
 
@@ -2545,6 +2559,8 @@ impl Parser {
             v_Failure(message) => return Err(message),
             v_For => return self.for_loop(scope, code, None),
             v_Return(false) => {
+                let unit = self.declarations.typing.graph.atom("unit");
+                self.declarations.typing.graph.expect(first, scope.return_type, unit);
                 code.push_str("return;\n");
                 return Ok(());
             }
@@ -2576,7 +2592,9 @@ impl Parser {
                 if scope.loop_kind != LoopKind::Value {
                     return Err("only loop can break with a value".into());
                 }
+                let start = self.words.pos;
                 let value = self.expression(scope, 0)?;
+                self.expect_expression(scope, start, scope.loop_value);
                 code.push_str("break");
                 if let Some(target) = scope.loop_target {
                     code.push_str(&format!(" '__rv_loop_{target}"));
@@ -2584,6 +2602,10 @@ impl Parser {
                 code.push_str(&format!(" {value};\n"));
             }
             v_Exit(keyword) => {
+                if keyword == "break" && scope.loop_value != 0 {
+                    let unit = self.declarations.typing.graph.atom("unit");
+                    self.declarations.typing.graph.expect(first, scope.loop_value, unit);
+                }
                 code.push_str(&keyword);
                 if let Some(target) = scope.loop_target {
                     code.push_str(&format!(" '__rv_loop_{target}"));

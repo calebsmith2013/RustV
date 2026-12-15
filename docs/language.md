@@ -2257,6 +2257,13 @@ In `let mut count = 1 + 2 * 3;` the type of `count` is `int`. Assigning
 `true + false` points to `+` with `E0277` because addition needs numbers
 or text.
 
+A `break` value must agree with the other exits from its loop. In
+`let n: int = loop { break "seven"; };` the checker points to `"seven"`.
+A plain `break;` supplies `unit`. The checker also tracks where `?` can
+send an error or a missing value. For example, `try option { parse_int("7")? }`
+points to `?` because `parse_int` returns a result. Use `try result`
+to keep that error, or handle the two outcomes explicitly.
+
 The checker follows list items, byte reads, slices, tuple fields and the
 success value of `?`. For example, if `rows` has type `list<(text, int)>`,
 `rows[0].1` is an `int`. In `rows[false].1 = "five";` RustV highlights

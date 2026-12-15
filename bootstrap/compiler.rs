@@ -1554,6 +1554,7 @@ mod scanner {
                 Projection::IterValue(byte, ch) => rv_Projection::v_IterValue(byte, ch),
                 Projection::Tuple(index) => rv_Projection::v_Tuple(index as u64),
                 Projection::Payload => rv_Projection::v_Payload,
+                Projection::Error => rv_Projection::v_Error,
                 Projection::Input(index) => rv_Projection::v_Input(index as u64),
                 Projection::Output => rv_Projection::v_Output,
             },

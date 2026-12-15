@@ -662,6 +662,20 @@ fn main() {}"""
                        and message in error["message"] for error in errors), errors
         edit(48, sample.replace("wrong: int", "wrong: text").replace("other: bool", "other: int"))
         assert diagnostics(48) == []
+        sample = """fn value() -> int {
+    let item = try option { parse_int("7")? };
+    loop { break "stop"; }
+}
+fn main() {}"""
+        edit(49, sample)
+        errors = diagnostics(49)
+        assert len(errors) == 2, errors
+        for fragment, message in [("?", "try option needs an option before ?"),
+                                  ('"stop"', "expected `int`, found `text`")]:
+            assert any(error["range"]["start"] == position(sample, fragment)
+                       and message in error["message"] for error in errors), errors
+        edit(50, sample.replace("try option", "try result").replace('"stop"', "7"))
+        assert diagnostics(50) == []
         send("textDocument/didClose", dict(textDocument=doc))
         assert diagnostics(None) == []
         assert main.read_text(encoding="utf-8") == src and day.read_text() == module

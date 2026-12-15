@@ -21,6 +21,7 @@ pub(super) enum Projection {
     IterValue(Id, Id),
     Tuple(usize),
     Payload,
+    Error,
     Input(usize),
     Output,
 }
@@ -43,6 +44,7 @@ impl Projection {
             (Self::IterValue(..), "map" | "map_value_view", &[_, value]) => value,
             (Self::Tuple(index), "tuple", args) => args.get(index).copied().unwrap_or(UNKNOWN),
             (Self::Payload, "option" | "result", &[first, ..]) => first,
+            (Self::Error, "result", &[_, error]) => error,
             (Self::Input(index), "fn", [inputs @ .., _]) => {
                 inputs.get(index).copied().unwrap_or(UNKNOWN)
             }
@@ -151,7 +153,7 @@ enum Requirement {
     Index,
     Slice,
     Tuple(usize),
-    Payload,
+    Payload { exit: Id, local: bool },
     Call(usize),
 }
 
@@ -179,7 +181,7 @@ impl Requirement {
             Self::Call(_) if name != "fn" => Some("expected a function"),
             Self::Call(n) if n + 1 != term.args.len() => Some("function value"),
             Self::Tuple(index) if name != "tuple" || index >= term.args.len() => Some("no field"),
-            Self::Payload if !matches!(name, "option" | "result") => {
+            Self::Payload { .. } if !matches!(name, "option" | "result") => {
                 Some("`?` expects an option or result")
             }
             _ => None,
@@ -467,8 +469,33 @@ impl Graph {
         self.project(pos, id, Projection::Tuple(index))
     }
 
-    pub fn payload(&mut self, pos: usize, id: Id) -> Id {
-        self.require(pos, id, Requirement::Payload);
+    pub fn try_block(&mut self, pos: usize, kind: &str) -> (Id, Id) {
+        let payload = self.fresh();
+        let mut parts = vec![payload];
+        if kind == "result" {
+            parts.push(self.fresh());
+        }
+        let output = self.term(kind, parts);
+        self.reserve(pos, output);
+        (payload, output)
+    }
+
+    pub fn payload(&mut self, pos: usize, id: Id, exit: Id, local: bool) -> Id {
+        // The operand can already be a valid option or result while the
+        // destination is still a variable. Check both after inference.
+        if id == UNKNOWN {
+            return UNKNOWN;
+        }
+        self.requirements.push((pos, id, Requirement::Payload { exit, local }));
+        // RvPropagate preserves the error type, while the successful value
+        // can have a different type from the enclosing function's result.
+        if exit != UNKNOWN {
+            let expected = self.project(pos, exit, Projection::Error);
+            if expected != UNKNOWN {
+                let actual = self.project(pos, id, Projection::Error);
+                self.expect(pos, expected, actual);
+            }
+        }
         self.project(pos, id, Projection::Payload)
     }
 
@@ -721,8 +748,25 @@ impl Graph {
                 continue;
             }
             let term = &self.terms[actual as usize];
-            if let Some(problem) = requirement.problem(term) {
-                let Some(found) = self.show(&links, actual, &mut 192) else {
+            let mut problem = requirement.problem(term);
+            let mut culprit = actual;
+            if let Requirement::Payload { exit, local } = requirement {
+                let target = root(&links, exit);
+                let kind = &self.terms[target as usize].name;
+                if problem.is_none() && target != UNKNOWN && kind != "?" && kind != &term.name {
+                    if !local {
+                        culprit = target;
+                    }
+                    problem = Some(match (local, term.name.as_str()) {
+                        (true, "option") => "try result needs a result before ?",
+                        (true, _) => "try option needs an option before ?",
+                        (false, "option") => "`?` on an option needs an option return type or `try option`",
+                        (false, _) => "`?` on a result needs a result return type or `try result`",
+                    });
+                }
+            }
+            if let Some(problem) = problem {
+                let Some(found) = self.show(&links, culprit, &mut 192) else {
                     continue;
                 };
                 issues.push(Issue {

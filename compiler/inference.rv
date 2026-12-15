@@ -10,7 +10,7 @@ struct TypeTerm(TypeKind kind, list<int> args);
 struct TypePair(int expected, int actual);
 enum Projection {
     Direct, Item(int), IterIndex(int), IterValue(int, int),
-    Tuple(int), Payload, Input(int), Output
+    Tuple(int), Payload, Error, Input(int), Output
 }
 struct TypeEdge(int expected, int actual, Projection access);
 struct TypeConflict(int edge, int expected, int actual);
@@ -78,6 +78,9 @@ fn projected_type(TypeTerm source, Projection access) -> int {
             if (source.kind == TypeKind::Option || source.kind == TypeKind::Result) && list_len(source.args) > 0 {
                 return source.args[0];
             }
+        }
+        Projection::Error {
+            if source.kind == TypeKind::Result && list_len(source.args) == 2 { return source.args[1]; }
         }
         Projection::Input(index) {
             if source.kind == TypeKind::Function && index + 1 < list_len(source.args) {
