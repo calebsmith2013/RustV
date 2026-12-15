@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Reader offsets are absolute. Subsections share their input buffer.
+// Validate even manually constructed readers before indexing or advancing.
+use std bytes as buf;
+use std math;
+
+struct Reader(bytes data, int offset, int end);
+struct Read<T>(T value, Reader rest);
+eq struct Error(int offset, text code);
+
+fn reader(bytes data) -> Reader { Reader(data, 0, buf.len(data)) }
+
+fn remaining(Reader input) -> int {
+    if input.offset > input.end || input.end > buf.len(input.data) { return 0; }
+    input.end - input.offset
+}
+
+fn skip(Reader input, int count) -> result<Reader, Error> {
+    if input.offset > input.end || input.end > buf.len(input.data) {
+        return err(Error(input.offset, "bounds"));
+    }
+    if count > input.end - input.offset { return err(Error(input.end, "short")); }
+    ok(Reader(input.data, input.offset + count, input.end))
+}
+
+fn finish(Reader input) -> result<unit, Error> {
+    let valid = skip(input, 0)?;
+    if valid.offset != valid.end { return err(Error(valid.offset, "trailing")); }
+    ok(())
+}
+
+fn section(Reader input, int size) -> result<Read<Reader>, Error> {
+    let rest = skip(input, size)?;
+    ok(Read(Reader(input.data, input.offset, rest.offset), rest))
+}
+
+fn take(Reader input, int size) -> result<Read<bytes>, Error> {
+    let rest = skip(input, size)?;
+    ok(Read(input.data[input.offset..rest.offset], rest))
+}
+
+fn expect(Reader input, bytes prefix) -> result<Reader, Error> {
+    let size = buf.len(prefix);
+    let rest = skip(input, size)?;
+    for i in 0..size {
+        let at = input.offset + i;
+        if byte_at(input.data, at) != byte_at(prefix, i) { return err(Error(at, "mismatch")); }
+    }
+    ok(rest)
+}
+
+fn byte(Reader input) -> result<Read<int>, Error> {
+    let rest = skip(input, 1)?;
+    ok(Read(byte_at(input.data, input.offset), rest))
+}
+
+fn uint(Reader input, int width, bool little) -> result<Read<int>, Error> {
+    if width == 0 || width > 8 { return err(Error(input.offset, "width")); }
+    let rest = skip(input, width)?;
+    let mut value = 0;
+    for i in 0..width {
+        let index = if little { rest.offset - 1 - i } else { input.offset + i };
+        value = (value << 8) | byte_at(input.data, index);
+    }
+    ok(Read(value, rest))
+}
+
+// Canonical unsigned LEB128. The tenth group can only contribute bit 63.
+fn varint(Reader input) -> result<Read<int>, Error> {
+    let mut rest = skip(input, 0)?;
+    let mut value = 0;
+    let mut shift = 0;
+    loop {
+        let at = rest.offset;
+        if at == rest.end { return err(Error(at, "short")); }
+        let b = byte_at(rest.data, at);
+        if shift == 63 && b > 1 { return err(Error(at, "overflow")); }
+        value |= (b & 127) << shift;
+        rest.offset += 1;
+        if b < 128 {
+            if shift > 0 && b == 0 { return err(Error(at, "overlong")); }
+            return ok(Read(value, rest));
+        }
+        shift += 7;
+    }
+}
+
+fn signed(Reader input) -> result<Read<i64>, Error> {
+    let part = varint(input)?;
+    let half = option_unwrap_or(to_i64(part.value >> 1), 0i64);
+    let value = if (part.value & 1) == 0 { half } else { -1i64 - half };
+    ok(Read(value, part.rest))
+}
+
+fn frame(Reader input, int limit) -> result<Read<Reader>, Error> {
+    let length = varint(input)?;
+    if length.value > limit { return err(Error(input.offset, "limit")); }
+    section(length.rest, length.value)
+}
+
+fn string(Reader input, int limit) -> result<Read<text>, Error> {
+    let part = frame(input, limit)?;
+    let start = part.value.offset;
+    let value = part.value.data[start..part.value.end];
+    if !buf.valid_utf8(value) { return err(Error(start, "utf8")); }
+    ok(Read(buf.utf8_lossy(value), part.rest))
+}
+
+fn pack_uint(int value, int width, bool little) -> result<bytes, Error> {
+    if width == 0 || width > 8 { return err(Error(0, "width")); }
+    if width < 8 && (value >> (8 * width)) != 0 { return err(Error(0, "overflow")); }
+    let mut out = list<int>();
+    for i in 0..width {
+        let group = if little { i } else { width - 1 - i };
+        push(out, (value >> (8 * group)) & 255);
+    }
+    ok(option_unwrap_or(buf.from_octets(out), b""))
+}
+
+fn pack_varint(mut int value) -> bytes {
+    let mut out = list<int>();
+    while value >= 128 {
+        push(out, (value & 127) | 128);
+        value >>= 7;
+    }
+    push(out, value);
+    option_unwrap_or(buf.from_octets(out), b"")
+}
+
+fn pack_signed(i64 value) -> bytes {
+    let n = math.magnitude(value);
+    // Subtract before doubling so the most negative i64 also fits.
+    if value < 0i64 { return pack_varint((n - 1) * 2 + 1); }
+    pack_varint(n * 2)
+}
+
+fn pack_frame(bytes payload) -> bytes {
+    buf.concat(pack_varint(buf.len(payload)), payload)
+}

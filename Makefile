@@ -15,6 +15,7 @@ COMPILER_SOURCES += core/lantern_scene.rv core/lantern_motion.rv core/lantern_an
 COMPILER_SOURCES += core/lantern_burst.rv core/lantern_sparks.rv
 COMPILER_SOURCES += core/lantern_terrain.rv core/editing.rv stdlib/modules/editing_types.rs
 COMPILER_SOURCES += core/graph.rv stdlib/modules/graph_types.rs
+COMPILER_SOURCES += core/binary.rv stdlib/modules/binary_types.rs
 COMPILER_SOURCES += core/ranges.rv stdlib/modules/ranges_types.rs
 COMPILER_SOURCES += core/iter.rv stdlib/modules/iter_types.rs
 COMPILER_SOURCES += core/matrix.rv stdlib/modules/matrix_types.rs
@@ -54,7 +55,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,collections csv editing geo glob graph grid history io iter matrix music option pcm ranges resample result stats test time tween))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,binary collections csv editing geo glob graph grid history io iter matrix music option pcm ranges resample result stats test time tween))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -336,6 +337,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/editing.rs build/editing-stage2.rs
 	build/rustv2 emit-module core/graph.rv -o build/graph-stage2.rs
 	cmp build/graph.rs build/graph-stage2.rs
+	build/rustv2 emit-module core/binary.rv -o build/binary-stage2.rs
+	cmp build/binary.rs build/binary-stage2.rs
 	build/rustv2 emit-module core/ranges.rv -o build/ranges-stage2.rs
 	cmp build/ranges.rs build/ranges-stage2.rs
 	build/rustv2 emit-module core/io.rv -o build/io-stage2.rs
@@ -572,6 +575,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/graph.py
 	python3 tests/graph_analysis.py
 	python3 tests/ranges.py
+	python3 tests/binary.py
 	python3 tests/iter.py
 	python3 tests/iter_pipelines.py
 	python3 tests/validation.py

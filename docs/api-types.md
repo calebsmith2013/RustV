@@ -309,6 +309,24 @@ two successive values of 83.
 
 A reusable view created by `text.iter_words`. It yields nonempty runs separated by Unicode whitespace, so a whitespace-only string produces no words.
 
+### `binary.Reader`
+
+A [bounded region of a byte buffer](api/binary.md#limit-a-nested-record). The next byte is at `offset` and `end` is exclusive. Both count from the start of the original buffer, even in nested sections.
+
+`bytes data` · `int offset` · `int end`
+
+### `binary.Read`
+
+A [decoded value](api/binary.md#read-a-packet) and a reader for the next field. For `binary.Read<int>`, `value` holds the integer and `rest.offset` points past it.
+
+`T value` · `binary.Reader rest`
+
+### `binary.Error`
+
+The absolute byte position and a [short error code](api/binary.md#locate-a-malformed-value). A `short` error points to the first missing byte.
+
+`int offset` · `text code`
+
 ### `bytes.Chunks`
 
 A view over nonoverlapping pieces of a byte buffer. `bytes.chunks` includes a short final piece and `bytes.chunks_exact` discards it. Choose a positive chunk size.

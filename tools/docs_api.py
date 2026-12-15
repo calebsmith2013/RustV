@@ -128,7 +128,7 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("collections", "editing", "geo", "graph", "grid", "history", "io", "iter", "matrix", "music", "option", "pcm", "ranges", "resample", "result", "stats", "test", "tween")
+RUSTV_MODULES = ("binary", "collections", "editing", "geo", "graph", "grid", "history", "io", "iter", "matrix", "music", "option", "pcm", "ranges", "resample", "result", "stats", "test", "tween")
 
 
 def lantern_sources():

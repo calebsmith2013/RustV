@@ -3,6 +3,9 @@
 # Each row contains a qualified record name and its typed fields in declaration order.
 record	Mount	int id	int parent	path root	path target	path source	text kind	int major	int minor
 record	Space	int unit	int blocks	int free	int available	int files	int files_free	int files_available
+record	binary.Error	int offset	text code
+record	binary.Read	T value	binary.Reader rest
+record	binary.Reader	bytes data	int offset	int end
 record	bytes.AsciiRun	int offset	int length	text text
 record	bytes.AsciiRuns	int total	list<bytes.AsciiRun> entries
 record	bytes.SplitPair	bytes first	bytes second

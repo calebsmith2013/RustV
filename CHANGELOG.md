@@ -4,6 +4,8 @@
 
 ### Added
 
+- [`std binary`](docs/api/binary.md) reads and writes fixed-width integers in either byte order, unsigned LEB128, signed ZigZag integers and length-prefixed records. Bounded sections share the original buffer. Decode errors identify the failing byte offset.
+
 - [Compound bit assignments](docs/language.md#integer-bits-and-precedence) update mutable integers, fields, list elements and individual bytes with `&=`, `|=`, `^=`, `<<=` and `>>=`. Shifts use the low six bits of the count.
 
 - [`text_byte_at(input, index)`](docs/api/core.md#text_byte_at) reads one UTF-8 byte without creating a separate byte buffer. Out-of-range indices return 256, just like `byte_at`. The compiler now uses the same function to classify tokens.

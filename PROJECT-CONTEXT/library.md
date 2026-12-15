@@ -18,6 +18,12 @@
 
 `tools/standard_signatures.py` reads declared parameter order and maps the relevant Rust bounds on the prelude’s generic free functions. Use `python3 tests/boxed_values.py` to exercise every explicit prelude signature, shadowing, diagnostics, recursive evaluation, ordered sets, copy semantics and typed JSON.
 
+## Binary records
+
+`core/binary.rv` uses absolute byte offsets and an exclusive end. A section shares the input buffer. Check a requested length against the available size before adding it to the offset, including for manually constructed readers. Unsigned LEB128 accepts only the shortest encoding. The tenth byte may only contribute bit 63. Signed values use ZigZag, including the minimum `i64`.
+
+Run `python3 tests/binary.py` for fixed widths in both byte orders, independent integer and frame vectors, all 256 tenth bytes, malformed sections, cursor offsets and the five reference examples. `tests/language_programs.py` includes `tests/binary_packets.rv` in the native and compiled WebAssembly checks.
+
 ## Intervals and selections
 
 `core/ranges.rv` uses unsigned half-open spans. Set operations discard empty spans and merge touching neighbors. Coverage counts duplicates and scheduling keeps actual requests. The sparse index holds normalized spans with prefix offsets. `stdlib/modules/ranges_types.rs` supplies host definitions for native and synchronous imports.

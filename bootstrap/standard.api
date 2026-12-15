@@ -7,6 +7,26 @@ archive	file	result<unit>	archive.Writer	text	bytes	int
 archive	finish	result<unit>	archive.Writer
 archive	link	result<unit>	archive.Writer	text	text
 audio	play_wav	result<unit>	path
+binary	Error	binary.Error	int	text
+binary	Read	<T>	binary.Read<T>	T	binary.Reader
+binary	Reader	binary.Reader	bytes	int	int
+binary	byte	result<binary.Read<int>, binary.Error>	binary.Reader
+binary	expect	result<binary.Reader, binary.Error>	binary.Reader	bytes
+binary	finish	result<unit, binary.Error>	binary.Reader
+binary	frame	result<binary.Read<binary.Reader>, binary.Error>	binary.Reader	int
+binary	pack_frame	bytes	bytes
+binary	pack_signed	bytes	i64
+binary	pack_uint	result<bytes, binary.Error>	int	int	bool
+binary	pack_varint	bytes	int
+binary	reader	binary.Reader	bytes
+binary	remaining	int	binary.Reader
+binary	section	result<binary.Read<binary.Reader>, binary.Error>	binary.Reader	int
+binary	signed	result<binary.Read<i64>, binary.Error>	binary.Reader
+binary	skip	result<binary.Reader, binary.Error>	binary.Reader	int
+binary	string	result<binary.Read<text>, binary.Error>	binary.Reader	int
+binary	take	result<binary.Read<bytes>, binary.Error>	binary.Reader	int
+binary	uint	result<binary.Read<int>, binary.Error>	binary.Reader	int	bool
+binary	varint	result<binary.Read<int>, binary.Error>	binary.Reader
 bytes	all_in_set	bool	bytes	bytes
 bytes	ascii_runs	result<bytes.AsciiRuns>	bytes	text	int	int	int	int	bool
 bytes	chunks	bytes.Chunks	bytes	int

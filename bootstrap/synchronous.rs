@@ -135,10 +135,11 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
     let text = libraries.standard.contains("text")
         || libraries.standard.contains("editing")
         || libraries.standard.contains("music");
-    if text || libraries.standard.contains("bytes") {
+    let bytes = libraries.standard.contains("bytes") || libraries.standard.contains("binary");
+    if text || bytes {
         code.push_str("use super::RvList;\n");
     }
-    if libraries.standard.contains("bytes") {
+    if bytes {
         code.push_str("pub mod bytes {\n");
         code.push_str(&bytes_module());
         code.push_str("\n}\n");
@@ -155,6 +156,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         ("geo", include_str!("../core/geo.rv"), include_str!("../stdlib/modules/geo_types.rs")),
         ("graph", include_str!("../core/graph.rv"), include_str!("../stdlib/modules/graph_types.rs")),
         ("grid", include_str!("../core/grid.rv"), include_str!("../stdlib/modules/grid_types.rs")),
+        ("binary", include_str!("../core/binary.rv"), include_str!("../stdlib/modules/binary_types.rs")),
         ("collections", include_str!("../core/collections.rv"), include_str!("../stdlib/modules/collections_types.rs")),
         ("history", include_str!("../core/history.rv"), include_str!("../stdlib/modules/history_types.rs")),
         ("iter", include_str!("../core/iter.rv"), include_str!("../stdlib/modules/iter_types.rs")),

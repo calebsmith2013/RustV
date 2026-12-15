@@ -35,6 +35,7 @@ FIXTURES = {
     "borrowed_reads": "11\n",
     "text_bytes": "UTF-8 bytes ok\n",
     "bit_updates": "bit updates ok\n",
+    "binary_packets": "binary ok\n",
     "value_transfers": "transfers ok\n",
     "structured_errors": "explain\n[quantity] missing at items.csv:4:7\n",
     "validation": ("value 2\nvalue 5\nerror 9\nwork 5\nrelease 5\nwork 0\nrelease 0\n"

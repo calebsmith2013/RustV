@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std binary as bin;
+
+fn fails<T>(result<T, bin.Error> attempt, int offset, text code) -> bool {
+    match attempt {
+        err(issue) { issue.offset == offset && issue.code == code }
+        ok(_) { false }
+    }
+}
+
+fn read_packet(bytes packet) -> result<(int, int, text), bin.Error> {
+    let input = bin.expect(bin.reader(packet), b"RV")?;
+    let tag = bin.uint(input, width: 2, little: true)?;
+    let count = bin.varint(tag.rest)?;
+    let name = bin.string(count.rest, limit: 8)?;
+    bin.finish(name.rest)?;
+    ok((tag.value, count.value, name.value))
+}
+
+fn main() -> result<unit> {
+    let packet = hex"52563412ac0203e99baa";
+    let ok(values) = read_packet(packet) else { return err("header"); };
+    if values != (4660, 300, "雪") || !fails(read_packet(hex"52563412ac0201ff"), 7, "utf8") ||
+        !fails(read_packet(hex"52573412"), 1, "mismatch") || !fails(read_packet(b"R"), 1, "short") {
+        return err("packet");
+    }
+    let input = bin.reader(hex"410301020304");
+    let ok(tag) = bin.byte(input) else { return err("tag"); };
+    let ok(part) = bin.frame(tag.rest, 3) else { return err("frame"); };
+    let ok(first) = bin.take(part.value, 2) else { return err("contents"); };
+    let ok(next) = bin.byte(part.rest) else { return err("tail"); };
+    if bin.remaining(input) != 6 || tag.value != 65 || next.value != 4 ||
+        first.value != hex"0102" || bin.remaining(first.rest) != 1 ||
+        !fails(bin.finish(first.rest), 4, "trailing") || is_err(bin.finish(next.rest)) {
+        return err("cursor");
+    }
+    if !fails(bin.take(first.rest, 2), 5, "short") ||
+        !fails(bin.frame(tag.rest, 2), 1, "limit") ||
+        !fails(bin.skip(input, 18446744073709551615), 6, "short") ||
+        !fails(bin.finish(bin.Reader(b"", 1, 0)), 1, "bounds") ||
+        !fails(bin.section(bin.Reader(b"x", 0, 2), 1), 0, "bounds") ||
+        !fails(bin.uint(input, 9, true), 0, "width") || !fails(bin.pack_uint(1, 0, false), 0, "width") ||
+        !fails(bin.pack_uint(256, 1, true), 0, "overflow") { return err("validation"); }
+    if !fails(bin.varint(bin.reader(hex"80")), 1, "short") ||
+        !fails(bin.varint(bin.reader(hex"8100")), 1, "overlong") ||
+        !fails(bin.varint(bin.reader(hex"80808080808080808002")), 9, "overflow") ||
+        !fails(bin.varint(bin.reader(hex"ffffffffffffffffffff")), 9, "overflow") {
+        return err("varint limits");
+    }
+    if bin.pack_varint(300) != hex"ac02" || bin.pack_signed(-1i64) != hex"01" ||
+        bin.pack_signed(-9223372036854775808i64) != hex"ffffffffffffffffff01" ||
+        bin.pack_frame(b"") != hex"00" || bin.pack_frame(b"RV") != hex"025256" {
+        return err("encoding");
+    }
+    let ok(empty) = bin.string(bin.reader(hex"00"), 0) else { return err("empty value"); };
+    if empty.value != "" || is_err(bin.finish(empty.rest)) { return err("empty string"); }
+    print("binary ok");
+    ok(())
+}

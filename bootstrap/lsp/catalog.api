@@ -11,6 +11,26 @@ args	audio.play_wav	path
 args	await_rust	future
 args	base_image	asset	mesh	primitive
 args	base_uv_set	asset	mesh	primitive
+args	binary.Error	offset	code
+args	binary.Read	value	rest
+args	binary.Reader	data	offset	end
+args	binary.byte	input
+args	binary.expect	input	prefix
+args	binary.finish	input
+args	binary.frame	input	limit
+args	binary.pack_frame	payload
+args	binary.pack_signed	value
+args	binary.pack_uint	value	width	little
+args	binary.pack_varint	value
+args	binary.reader	data
+args	binary.remaining	input
+args	binary.section	input	size
+args	binary.signed	input
+args	binary.skip	input	count
+args	binary.string	input	limit
+args	binary.take	input	size
+args	binary.uint	input	width	little
+args	binary.varint	input
 args	bool_then_some	condition	value
 args	borrow	value
 args	box	value

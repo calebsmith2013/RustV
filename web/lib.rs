@@ -31,6 +31,8 @@ include!("../bootstrap/slices.rs");
 include!("../bootstrap/sorting.rs");
 include!("../bootstrap/texture.rs");
 
+#[path = "../stdlib/modules/binary.rs"]
+pub mod binary;
 #[path = "../stdlib/modules/bytes.rs"]
 pub mod bytes;
 #[path = "../stdlib/modules/csv_format.rs"]

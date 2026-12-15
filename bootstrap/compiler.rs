@@ -87,6 +87,7 @@ enum StandardLibrary {
 const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("archive", StandardLibrary::Modules),
     ("audio", StandardLibrary::Audio),
+    ("binary", StandardLibrary::Modules),
     ("bytes", StandardLibrary::Modules),
     ("cli", StandardLibrary::Modules),
     ("collections", StandardLibrary::Modules),
@@ -552,9 +553,9 @@ fn compile_file(
                 let module = parser.name().map_err(|e| parse_error(&parser, e))?;
                 imported = module.clone();
                 if libraries.synchronous && (kind != "std" || !matches!(module.as_str(),
-                    "bytes" | "collections" | "editing" | "error" | "geo" | "graph" | "grid" | "history" | "iter" | "math" | "matrix" | "music" | "option" | "pcm" | "random" | "ranges" | "resample" | "result" | "seq" | "stats" | "text" | "tween")) {
+                    "binary" | "bytes" | "collections" | "editing" | "error" | "geo" | "graph" | "grid" | "history" | "iter" | "math" | "matrix" | "music" | "option" | "pcm" | "random" | "ranges" | "resample" | "result" | "seq" | "stats" | "text" | "tween")) {
                     return Err(parse_error(&parser,
-                        "synchronous modules support use std math, use std matrix, use std stats, use std seq, use std text, use std bytes, use std collections, use std editing, use std error, use std graph, use std grid, use std history, use std iter, use std music, use std tween, use std geo, use std pcm, use std resample, use std random, use std ranges, use std option, use std result, use lantern, use lantern engine and use host".into()));
+                        "synchronous modules support use std math, use std matrix, use std stats, use std seq, use std text, use std bytes, use std binary, use std collections, use std editing, use std error, use std graph, use std grid, use std history, use std iter, use std music, use std tween, use std geo, use std pcm, use std resample, use std random, use std ranges, use std option, use std result, use lantern, use lantern engine and use host".into()));
                 }
                 if module == "lantern" && kind == "std" {
                     return Err(parse_error(&parser,
