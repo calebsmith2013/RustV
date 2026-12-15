@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct Flags(int raw, list<list<int>> masks);
+fn resolve(mut fn() -> int step) -> int { step() }
+
+fn exercise(mut int value, int mask, int count) -> int {
+    value |= mask;
+    value ^= 255;
+    value &= 0xffff;
+    value <<= count;
+    value >>= count;
+    value
+}
+
+fn main() -> result<unit> {
+    let mut bits = 0xb4;
+    bits &= 0x0f;
+    bits |= 0x20;
+    bits ^= 1;
+    bits <<= 65;
+    bits >>= 64;
+    if bits != 74 { return err("unsigned"); }
+    let mut signed = -8i64;
+    signed >>= 65;
+    signed |= 1i64;
+    signed ^= -1i64;
+    signed &= 7i64;
+    signed <<= 63;
+    if signed != 0i64 { return err("signed"); }
+    signed = -2i64;
+    signed >>= 18446744073709551615;
+    if signed != -1i64 { return err("sign bit"); }
+    let mut rows:list<list<int>>=[[3, 4]];
+    let saved = rows;
+    let mut trace = 0;
+    rows[resolve(|| { trace = trace * 10 + 1; 0 })][resolve(|| {
+        trace = trace * 10 + 2;
+        1
+    })] |= resolve(|| { trace = trace * 10 + 3; rows[0][1] = 8; 2 });
+    if trace != 123 || rows[0][1] != 10 || saved[0][1] != 4 { return err("order"); }
+    let mut data = Flags(1, rows);
+    data.raw <<= 3;
+    data.masks[0][1] ^= data.raw;
+    data.masks[0][0] >>= 1;
+    if data.raw != 8 || data.masks != [[1, 2]] || rows[0][1] != 10 { return err("fields"); }
+    let mut bytes = hex"f081";
+    let old = bytes;
+    bytes[0] &= 0x30;
+    bytes[0] |= 3;
+    bytes[0] ^= 1;
+    bytes[1] >>= 65;
+    bytes[1] <<= 1;
+    if bytes != hex"3280" || old != hex"f081" { return err("byte update"); }
+    let exit = try option { bits &= none()?; 1 };
+    if is_some(exit) || bits != 74 { return err("early exit"); }
+    if exercise(0, 5, 2) != 250 { return err("helper"); }
+    print("bit updates ok");
+    ok(())
+}

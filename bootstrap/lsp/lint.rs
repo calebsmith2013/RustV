@@ -203,7 +203,8 @@ fn possible_write(doc: &Document, i: usize) -> bool {
     matches!(
         doc.word(i + 1),
         "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "[" | "."
-    ) || i >= 2 && doc.word(i - 1) == "(" && super::super::parser::mutates_argument(doc.word(i - 2))
+    ) || super::super::parser::bit_assignment(&doc.names[i + 1..]).is_some()
+        || i >= 2 && doc.word(i - 1) == "(" && super::super::parser::mutates_argument(doc.word(i - 2))
 }
 
 pub(super) fn warnings(index: &Index, doc: &Document) -> Vec<Warning> {

@@ -794,7 +794,7 @@ impl Graph {
                 self.expect(start, boolean, rhs);
                 boolean
             }
-            "<<" | ">>" => {
+            "<<" | ">>" | "<<=" | ">>=" => {
                 let count = self.atom("int");
                 self.expect(start, count, rhs);
                 self.require(pos, lhs, Requirement::Integer);
@@ -813,7 +813,7 @@ impl Graph {
                     "=" => return lhs,
                     "+" => Requirement::Add,
                     "+=" => Requirement::Append,
-                    "&" | "^" | "|" => Requirement::Integer,
+                    "&" | "^" | "|" | "&=" | "^=" | "|=" => Requirement::Integer,
                     _ => Requirement::Number,
                 };
                 self.require(pos, lhs, requirement);

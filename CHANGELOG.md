@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Compound bit assignments](docs/language.md#integer-bits-and-precedence) update mutable integers, fields, list elements and individual bytes with `&=`, `|=`, `^=`, `<<=` and `>>=`. Shifts use the low six bits of the count.
+
 - [`text_byte_at(input, index)`](docs/api/core.md#text_byte_at) reads one UTF-8 byte without creating a separate byte buffer. Out-of-range indices return 256, just like `byte_at`. The compiler now uses the same function to classify tokens.
 
 - [Ordered records and enums](docs/language.md#ordered-records-and-enums) support sorting, comparisons, map keys, sets and graph nodes. Use `ord struct` or `ord enum` to compare fields and variants in declaration order. Add `copy` for copyable values. [Grid cells](docs/api/grid.md), map tiles, spans, coverage bands, Lantern grid points and mesh triangles now work as ordered keys. The compiler also checks equality and ordering on imported RustV records.
@@ -79,6 +81,8 @@
 - The source compiler and Cargo project tool identify this development series as 0.0.6-dev. Pre-1.0 language and library interfaces can change between versions.
 
 ### Fixed
+
+- Numeric updates such as `total -= none()?` now infer the missing payload type from the destination. Propagating an empty option skips the update.
 
 - Inference now follows `await_rust` into [SDK package results](docs/toolchain.md#precompiled-sdk-packages). This fixes spurious `E0282` errors on directory entries, metrics and database rows. Fast checks, type reports and editor diagnostics work on all twelve documented packages without installing them. Package calls accept named arguments.
 

@@ -135,6 +135,7 @@ fn assignment(words: &[String]) -> bool {
     words
         .get(next)
         .is_some_and(|word| matches!(word.as_str(), "=" | "+=" | "-=" | "*=" | "/=" | "%="))
+        || words.get(next..).and_then(super::bit_assignment).is_some()
 }
 
 fn expected(word: &str, target: &str) -> String {

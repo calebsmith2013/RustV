@@ -83,17 +83,41 @@ pub trait RvNumber:
     + core::ops::Mul<Output = Self> + core::ops::MulAssign
     + core::ops::Div<Output = Self> + core::ops::DivAssign
     + core::ops::Rem<Output = Self> + core::ops::RemAssign
-{}
+{
+    // A concrete rhs type matters for a propagating expression such as
+    // value -= none()?. The Rust operator also accepts some references.
+    #[inline]
+    fn rv_sub_assign(&mut self, rhs: Self) { *self -= rhs; }
+    #[inline]
+    fn rv_mul_assign(&mut self, rhs: Self) { *self *= rhs; }
+    #[inline]
+    fn rv_div_assign(&mut self, rhs: Self) { *self /= rhs; }
+    #[inline]
+    fn rv_rem_assign(&mut self, rhs: Self) { *self %= rhs; }
+}
 impl RvNumber for u64 {}
 impl RvNumber for i64 {}
 impl RvNumber for f32 {}
 impl RvNumber for f64 {}
 
 // Constrain range endpoints and bit operations to the two integer types.
-pub trait RvInteger: Sized {
+pub trait RvInteger:
+    Sized + core::ops::BitAndAssign + core::ops::BitOrAssign + core::ops::BitXorAssign
+    + core::ops::ShlAssign<u64> + core::ops::ShrAssign<u64>
+{
     fn bits(self) -> Self {
         self
     }
+    #[inline]
+    fn rv_and_assign(&mut self, mask: Self) { *self &= mask; }
+    #[inline]
+    fn rv_or_assign(&mut self, mask: Self) { *self |= mask; }
+    #[inline]
+    fn rv_xor_assign(&mut self, mask: Self) { *self ^= mask; }
+    #[inline]
+    fn rv_shl_assign(&mut self, count: u64) { *self <<= count & 63; }
+    #[inline]
+    fn rv_shr_assign(&mut self, count: u64) { *self >>= count & 63; }
 }
 impl RvInteger for u64 {}
 impl RvInteger for i64 {}

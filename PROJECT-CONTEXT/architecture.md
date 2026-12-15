@@ -268,6 +268,12 @@ integer boundary, independent results and computed argument order.
 
 `Scope::comparison_operand` in `bootstrap/parser.rs` allows Rust to borrow simple operands directly. Require full expression boundaries. `Parser::subscript` can borrow a known list element via `RvList::element_ref` when the receiver is a simple place, `Scope::pure_offset` identifies a safe index and the other operand is also a simple read. Test both an index and another operand that mutate the list with `python3 tests/borrowed_reads.py`. Keep snapshots for calls and other computed values. Check generated code and mutation order with `python3 tests/binary_expressions.py` and `node tests/tuples.cjs`. The driver also caches the RustV representation of each file's imports after its header and skips callback discovery for headers without `fn`. Verify with `python3 tests/signatures.py`, `python3 tests/value_calls.py` and `make bench-frontend`.
 
+## Compound assignments
+
+Keep `assignment_at` in `compiler/syntax.rv` in sync with the seed, `bit_assignment` in `bootstrap/parser.rs`, formatting and lint. Recognize `>>=` after a writable place. Scanning it as one token would break `list<list<int>>=...`. The scanner sees `<<=` as `<` followed by `<=`. The formatter must preserve the distinct tokens of a spaced `< < =`.
+
+Evaluate indices and the right operand before taking the destination's mutable borrow. `RvAdd`, `RvNumber` and `RvInteger` in `bootstrap/scalar.rs` supply the operand types for assignments whose payload comes from `?`. Run `python3 tests/bit_updates.py` to check signed and unsigned values, shift masking, evaluation order, early return and editor handling across all stages.
+
 ## Literal option comparisons
 
 The seed in [parser.rs](../bootstrap/parser.rs) and the regenerated

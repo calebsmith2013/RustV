@@ -61,7 +61,7 @@
     { "name": "constant.numeric.rustv", "match": "\\b(?:(?:0b[01_]+|0o[0-7_]+|0x[0-9a-fA-F_]+)(?:i64)?|[0-9][0-9_]*i64|[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[Ee][+-]?[0-9][0-9_]*)?(?:f32|f64)?)\\b" },
     { "name": "entity.name.type.rustv", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" },
     { "name": "entity.name.function.rustv", "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()" },
-    { "name": "keyword.operator.rustv", "match": "->|&&|\\|\\||<<|>>|[+*/%!=<>-]=?|[~&|^?]" }
+    { "name": "keyword.operator.rustv", "match": "->|&&|\\|\\||<<=?|>>=?|[+*/%!=<>&|^-]=?|[~?]" }
   ],
   "repository": {
     "field": {

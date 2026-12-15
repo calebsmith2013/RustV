@@ -31,6 +31,22 @@ pub(super) fn binary_operator(words: &[String]) -> Option<&str> {
     })
 }
 
+// A shift assignment and the end of a nested type can both spell >>=.
+// Combine these tokens only after an assignment target. Keep the editor,
+// formatter and seed in step with assignment_at in compiler/syntax.rv.
+pub(super) fn bit_assignment(words: &[String]) -> Option<(&'static str, usize)> {
+    let [first, second, rest @ ..] = words else { return None };
+    Some(match (first.as_str(), second.as_str()) {
+        ("&", "=") => ("&=", 2),
+        ("|", "=") => ("|=", 2),
+        ("^", "=") => ("^=", 2),
+        ("<", "<=") => ("<<=", 2),
+        ("<", "<") if rest.first().is_some_and(|s| s == "=") => ("<<=", 3),
+        (">", ">") if rest.first().is_some_and(|s| s == "=") => (">>=", 3),
+        _ => return None,
+    })
+}
+
 const PREFIX: u8 = 10;
 
 #[cfg(rv_scanner)]
@@ -2964,7 +2980,10 @@ impl Parser {
                 let first = self.words.pos;
                 let Place { indices, place, element, ty } = self.place_path(scope, true)?;
                 let position = self.words.pos;
-                let op = self.take()?;
+                let op = if let Some((op, width)) = bit_assignment(self.words.as_slice()) {
+                    self.words.pos += width;
+                    op.to_owned()
+                } else { self.take()? };
                 let start = self.words.pos;
                 // A local try block can observe the old binding after a
                 // failed call. A callback can borrow it across invocations.
@@ -2978,24 +2997,40 @@ impl Parser {
                     let right = self.expression_type(scope, start);
                     self.declarations.typing.graph.binary((first, ty), &op, position, (start, right));
                 }
+                // Bind the right side once, after the indices and before
+                // borrowing the destination. An assignment method fixes
+                // the rhs type even for a payload inferred through `?`.
+                let method = match op.as_str() {
+                    "+=" => Some("RvAdd::rv_add_assign"),
+                    "-=" => Some("RvNumber::rv_sub_assign"),
+                    "*=" => Some("RvNumber::rv_mul_assign"),
+                    "/=" => Some("RvNumber::rv_div_assign"),
+                    "%=" => Some("RvNumber::rv_rem_assign"),
+                    "&=" => Some("RvInteger::rv_and_assign"),
+                    "|=" => Some("RvInteger::rv_or_assign"),
+                    "^=" => Some("RvInteger::rv_xor_assign"),
+                    "<<=" => Some("RvInteger::rv_shl_assign"),
+                    ">>=" => Some("RvInteger::rv_shr_assign"),
+                    "=" => None,
+                    _ => return Err(format!("unsupported assignment operator `{op}`")),
+                };
                 if let Some(index) = element {
-                    let update = if op == "+=" {
-                        "RvAdd::rv_add_assign(item, rhs)".to_owned()
-                    } else {
-                        format!("*item {op} rhs")
+                    let update = match method {
+                        Some(method) => format!("{method}(item, rhs)"),
+                        None => "*item = rhs".into(),
                     };
                     code.push_str(&format!(
                         "{{{indices}let rhs = {value}; RvWriteIndex::update(&mut {place},{index},|item| {update});}}\n"
                     ));
-                } else if op == "+=" {
+                } else if let Some(method) = method {
                     code.push_str(&format!(
-                        "{{{indices}let rhs = {value}; RvAdd::rv_add_assign(&mut {place}, rhs);}}\n"
+                        "{{{indices}let rhs = {value}; {method}(&mut {place}, rhs);}}\n"
                     ));
                 } else if indices.is_empty() {
-                    code.push_str(&format!("{place} {op} {value};\n"));
+                    code.push_str(&format!("{place} = {value};\n"));
                 } else {
                     code.push_str(&format!(
-                        "{{{indices}let rhs = {value}; {place} {op} rhs;}}\n"
+                        "{{{indices}let rhs = {value}; {place} = rhs;}}\n"
                     ));
                 }
             }

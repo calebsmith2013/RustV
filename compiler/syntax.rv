@@ -36,8 +36,15 @@ fn assignment_at(list<text> tokens, int start) -> bool {
                 pos += 1;
             }
         } else {
-            return word == "=" || word == "+=" || word == "-=" || word == "*=" ||
-                word == "/=" || word == "%=";
+            if word == "=" || word == "+=" || word == "-=" || word == "*=" ||
+                word == "/=" || word == "%=" { return true; }
+            if pos + 1 >= count { return false; }
+            if word == "&" || word == "|" || word == "^" { return tokens[pos + 1] == "="; }
+            // Keep both > tokens in a nested type. Only a place at the
+            // start of a statement can use these tokens as a shift update.
+            if word == "<" && tokens[pos + 1] == "<=" { return true; }
+            return (word == ">" || word == "<") && tokens[pos + 1] == word &&
+                pos + 2 < count && tokens[pos + 2] == "=";
         }
     }
     return false;

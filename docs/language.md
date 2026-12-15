@@ -1261,6 +1261,25 @@ let flags = header & 0x0f;
 let updated = (version << 4) | (flags ^ 1);
 ```
 
+Use `&=`, `|=`, `^=`, `<<=` and `>>=` to update a mutable value, field
+or list element. A mask must have the same type as the destination.
+You can also update a byte by index. The result must fit in 0 through 255.
+Shift counts use `int` even when the destination is signed.
+
+```rustv
+let mut bits = 0xb4;
+bits &= 0x0f;
+bits |= 0x20;
+bits ^= 1;
+bits <<= 64;       // Still 0x25
+let mut value = -8i64;
+value >>= 1;       // -4i64
+```
+
+For `rows[i()][j()] |= mask()`, RustV evaluates `i()`, `j()` and
+`mask()` once each, in that order, then updates the selected element.
+If `?` returns early from the right side, the assignment is skipped.
+
 Binary operators of the same precedence group from left to right.
 Read this table from tightest binding to loosest.
 

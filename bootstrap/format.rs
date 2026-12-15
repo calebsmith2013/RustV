@@ -123,6 +123,7 @@ fn space(prev: &str, word: &str, adjacent: bool) -> bool {
                 | ">"
                 | ">="
                 | "<="
+                | "<<" | ">>" | "&=" | "|=" | "^=" | "<<=" | ">>="
                 | "&&"
                 | "||"
                 | ","
@@ -158,18 +159,37 @@ pub(super) fn format(source: &str) -> Result<String> {
         let mut stop = start + end(&masked[start..offsets[i + 1]]);
         let mut word = &source[start..stop];
         let before = i;
+        if generic == 0 && !parameters {
+            if let Some((assignment, width)) = super::parser::bit_assignment(&words[i..]) {
+                let last = i + width - 1;
+                let end_pos = offsets[last] + end(&masked[offsets[last]..offsets[last + 1]]);
+                // Keep comments. A separated << = has three tokens, whereas
+                // <<= has two. Preserve the gap before = in that case.
+                let same_tokens = assignment != "<<=" || width == 2;
+                if same_tokens && source[start..end_pos].chars()
+                    .filter(|ch| !ch.is_whitespace()).eq(assignment.chars())
+                {
+                    word = assignment;
+                    i = last;
+                    stop = end_pos;
+                }
+            }
+        }
         if i + 1 < words.len()
             && (matches!(
                 (word, words[i + 1].as_str()),
                 ("-", ">") | ("=", ">") | (":", ":")
-            ) || generic == 0 && word == ">" && words[i + 1] == "=")
+            ) || generic == 0 && matches!((word, words[i + 1].as_str()),
+                (">", "=") | (">", ">") | ("<", "<")))
         {
             let gap = &source[stop..offsets[i + 1]];
             if gap.chars().all(char::is_whitespace) {
                 word = match word {
                     "-" => "->",
                     "=" => "=>",
-                    ">" => ">=",
+                    ">" if words[i + 1] == "=" => ">=",
+                    ">" => ">>",
+                    "<" => "<<",
                     _ => "::",
                 };
                 i += 1;
@@ -237,6 +257,7 @@ pub(super) fn format(source: &str) -> Result<String> {
                     | "<"
                     | ">="
                     | "<="
+                    | "<<" | ">>" | "&=" | "|=" | "^=" | "<<=" | ">>="
             );
         let close_pipe = parameters && word == "|";
         let open_pipe =
