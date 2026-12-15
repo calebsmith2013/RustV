@@ -1,6 +1,14 @@
 # Development status
 
-RustV 0.0.4 is the current release line on public main. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
+RustV 0.0.5-dev is in development on public main. RustV 0.0.4 is the stable release. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
+
+## 0.0.5 goals
+
+- Share semantic checks across the compiler, language server and playground. Cover unused functions, branches that never run, nested patterns, type inference and multiple diagnostics. Add methods, local and returned functions, parameter defaults and user-defined constraints.
+- Extend the shared compiler representation and self-host at least ten components. Keep the seed independent and compare all three stages.
+- Grow the tested reference toward 2,000 useful calls. Prioritize iteration, collections, typed data and error paths, Unicode, linear algebra, statistics, task cancellation, filesystem operations, HTTP and testing.
+- Add linting, safe fixes, benchmark history, coverage, project API documentation and editor refactoring. Measure the same frontend workloads against 0.0.4, targeting 25% less time. Check incremental dependencies, output sizes and independent builds in separate directories.
+- Verify 0.0.4 compatibility, offline installs, updates, native and browser programs and all six portable SDKs. Use existing Lantern software for integration. New games and tutorials remain on hold.
 
 ## 0.0.4 verification
 
