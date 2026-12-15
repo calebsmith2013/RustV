@@ -589,18 +589,20 @@ exclude the Rust backend and linker.
 ### Native execution speed
 
 Run `make bench-native` with rustc and a GCC-compatible C compiler on PATH.
-It builds the same four small programs in RustV, Rust and C at optimization
+It builds the same five workloads in RustV, Rust and C at optimization
 level 3. The arithmetic loop and a call to a helper compute the same result.
-The other two loops read random positions in a list of integers or a list of
-records with a decimal string and a number. Rust and C borrow the record.
-The RustV program uses an ordinary local binding. C allocates its arrays at
-their final size. All inputs keep the unsigned sums within 64 bits.
+The `indexed` loop sums integers at random positions. Two more loops read
+records that contain a number and its decimal spelling. The `records` loop
+binds each selected record to a local and adds its number and text length.
+The `fields` loop reads the number directly and adds one if the spelling
+starts with 1. C allocates its arrays at their final size. All inputs keep
+the unsigned sums within 64 bits.
 
 The harness checks short runs against Python, warms each executable, rotates
 their order and verifies every checksum. Each measurement includes process
 startup, table construction and printing the answer. Build time is separate.
 `build/bench-native.json` records the flags, compiler versions, input hashes,
-binary sizes, wall time and, where available, child CPU time. These four
+binary sizes, wall time and, where available, child CPU time. These five
 workloads measure specific operations. An application with I/O or scheduling
 needs its own measurements.
 

@@ -127,4 +127,4 @@ The elapsed median exceeded the 25% goal. One run fell below it. Machine load af
 
 ## Native runtime measurements
 
-Run `make bench-native` for the [native kernels](../docs/toolchain.md#native-execution-speed). Keep `tools/kernels/native.rv`, `.rs` and `.c` aligned with the Python oracle in `tools/bench_native.py`. Use `--reference` to rotate the earlier and current RustV drivers alongside the other languages in the same run. Choose rounds divisible by the number of compilers for balanced ordering. Report the host, iteration count and metric. Avoid timing gates on shared runners.
+Run `make bench-native` for the [native kernels](../docs/toolchain.md#native-execution-speed). The `records` case uses a local binding and the `fields` case uses two direct accesses. Keep `tools/kernels/native.rv`, `.rs` and `.c` aligned with the Python oracle in `tools/bench_native.py`. Use `--reference` to rotate the earlier and current RustV drivers alongside the other languages in the same run. Choose rounds divisible by the number of compilers for balanced ordering. Report the host, iteration count and metric. Avoid timing gates on shared runners.

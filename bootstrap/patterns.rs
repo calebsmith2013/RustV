@@ -1027,7 +1027,8 @@ impl Parser {
             // A guard can change the subject before a later arm sees it.
             // Literal tests without captures finish before any body runs.
             let borrowed = if arms.iter().all(|arm| arm.guard.is_none() && arm.names.is_empty()) {
-                scope.text_piece(&self.words.all[pos + 1..end])
+                let reads = super::reads::Reads { scope, graph: &self.declarations.typing.graph };
+                reads.text_piece(&self.words.all[pos + 1..end])
             } else { None };
             value = borrowed.unwrap_or_else(|| format!("String::as_str(&({value}))"));
         }

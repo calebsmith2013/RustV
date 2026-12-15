@@ -6,6 +6,9 @@ use super::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+#[path = "reads.rs"]
+mod reads;
+
 #[path = "tables.rs"]
 mod tables;
 
@@ -161,153 +164,6 @@ impl Scope {
         matches!(lhs, [.., start, first] if left(start) && simple(first))
     }
 
-    // A JSON value owns its whole tree. Read simple bindings in place and
-    // clone only the selected result. An expression for either argument
-    // can change the other one, so it keeps the usual value-call order.
-    fn json_read(&self, operation: &str, words: &[String], count: usize) -> Option<String> {
-        const VALUE: &str = "rustv_modules::json::Value";
-        if count == 1 {
-            let place = self.simple_place(words)?;
-            let conversion = match operation {
-                "int" => "as_u64",
-                "real" => "as_f64",
-                "bool" => "as_bool",
-                "is_i64" => "is_i64",
-                "is_null" => "is_null",
-                "text" => return Some(format!("{VALUE}::as_str(&{place}).map(str::to_owned)")),
-                _ => return None,
-            };
-            return Some(format!("{VALUE}::{conversion}(&{place})"));
-        }
-        if count != 2 || !matches!(operation, "get" | "pointer") {
-            return None;
-        }
-        let comma = words.iter().position(|word| word == ",")?;
-        let place = self.simple_place(&words[..comma])?;
-        let key = match &words[comma + 1..] {
-            [key @ .., comma] if comma == "," => key,
-            key => key,
-        };
-        let key = match key {
-            [word] if word.starts_with('"') => word.clone(),
-            _ => format!("String::as_str(&{})", self.simple_place(key)?),
-        };
-        Some(format!("{VALUE}::{operation}(&{place}, {key}).cloned()"))
-    }
-
-    fn text_piece(&self, words: &[String]) -> Option<String> {
-        if let [word] = words {
-            if word.starts_with('"') { return Some(word.clone()); }
-        }
-        Some(format!("String::as_str(&{})", self.simple_place(words)?))
-    }
-
-    // The runtime joins a slice. A literal list of simple reads can form
-    // a slice of borrowed strings directly. Keep large lists on the heap.
-    fn text_join(&self, words: &[String]) -> Option<String> {
-        let words = match words {
-            [body @ .., comma] if comma == "," => body,
-            _ => words,
-        };
-        let inline = words.first()? == "[";
-        let offset = if inline {
-            words.iter().position(|w| w == "]")? + 1
-        } else {
-            words.iter().position(|w| w == ",")?
-        };
-        let (items, rest) = words.split_at(offset);
-        let (comma, separator) = rest.split_first()?;
-        if comma != "," { return None; }
-        let separator = self.text_piece(separator)?;
-        if !inline {
-            let list = self.simple_place(items)?;
-            return Some(format!("RvList::<String>::as_slice(&{list}).join({separator})"));
-        }
-        let inner = match items {
-            [_, body @ .., comma, _] if comma == "," => body,
-            [_, body @ .., _] => body,
-            _ => return None,
-        };
-        let mut pieces = Vec::new();
-        for piece in inner.split(|word| word == ",") {
-            if pieces.len() >= 64 { return None; }
-            pieces.push(self.text_piece(piece)?);
-        }
-        Some(format!("[{}].join({separator})", pieces.join(",")))
-    }
-
-    // Borrow an SDK input only if the other argument cannot mutate it.
-    // A call or block may change the binding before the read takes place,
-    // and must still receive an independent snapshot in source order.
-    // Preserve the checked argument types. In particular, len() alone
-    // also accepts vectors, and contains() can select non-text patterns.
-    fn buffer_read(&self, target: &str, words: &[String]) -> Option<String> {
-        let words = match words {
-            [body @ .., comma] if comma == "," => body,
-            _ => words,
-        };
-        let bytes = target.starts_with("rustv_modules::bytes::");
-        let piece = |input: &[String]| {
-            if bytes {
-                Some(format!("std::sync::Arc::<[u8]>::as_ref(&{})", self.simple_place(input)?))
-            } else {
-                self.text_piece(input)
-            }
-        };
-        let mut parts = words.split(|token| token == ",");
-        let input = piece(parts.next()?)?;
-        let operation = target.rsplit("::").next()?;
-        let suffix = match operation {
-            "rv_len" | "rv_byte_len" => String::from("len() as u64"),
-            "rv_char_count" => String::from("chars().count() as u64"),
-            "rv_ascii_digits" => String::from("bytes().all(|b| b.is_ascii_digit())"),
-            "rv_ascii_hex" => String::from("bytes().all(|b| b.is_ascii_hexdigit())"),
-            "rv_text_contains" => format!("contains({})", piece(parts.next()?)?),
-            "rv_starts_with" => format!("starts_with({})", piece(parts.next()?)?),
-            "rv_ends_with" => format!("ends_with({})", piece(parts.next()?)?),
-            _ => return None,
-        };
-        if parts.next().is_some() { return None; }
-        Some(format!("({input}.{suffix})"))
-    }
-
-    fn value_read(&self, target: &str, words: &[String], args: &[String]) -> Option<String> {
-        let by_index = match (target, args.len()) {
-            ("rv_text_join", 2) => return self.text_join(words),
-            ("rustv_modules::text::rv_byte_len" | "rustv_modules::text::rv_char_count"
-                | "rustv_modules::text::rv_ascii_digits" | "rustv_modules::text::rv_ascii_hex"
-                | "rustv_modules::bytes::rv_len", 1)
-            | ("rustv_modules::text::rv_starts_with" | "rustv_modules::text::rv_ends_with"
-                | "rustv_modules::bytes::rv_starts_with" | "rustv_modules::bytes::rv_ends_with"
-                | "rv_text_contains", 2) => return self.buffer_read(target, words),
-            ("rv_list_first" | "rv_list_last" | "rv_map_len" | "rv_set_len", 1) => {
-                let first = self.simple_place(words)?;
-                return Some(format!("RvRead::{target}(&{first})"));
-            }
-            ("rv_list_get" | "rv_byte_at" | "rv_text_byte_at" | "rv_whitespace_width", 2) => true,
-            ("rv_list_contains" | "rv_set_contains" | "rv_map_contains" | "rv_map_get", 2) => false,
-            _ => return None,
-        };
-        let comma = words.iter().position(|word| word == ",")?;
-        let first = self.simple_place(&words[..comma])?;
-        let key = match &words[comma + 1..] {
-            [key @ .., last] if last == "," => key,
-            key => key,
-        };
-        let numeric = |s: &String| s.as_bytes().first().is_some_and(u8::is_ascii_digit);
-        let second = if by_index {
-            if !self.pure_offset(key) { return None; }
-            args[1].clone()
-        } else if matches!(key, [word] if numeric(word) || word.starts_with('"')
-            || matches!(word.as_str(), "true" | "false"))
-        {
-            format!("&{}", args[1])
-        } else {
-            format!("&{}", self.simple_place(key)?)
-        };
-        Some(format!("RvRead::{target}(&{first},{second})"))
-    }
-
     // Computing this offset cannot modify the receiver. Include the
     // common case of a cursor plus or minus a constant.
     fn pure_offset(&self, key: &[String]) -> bool {
@@ -327,7 +183,10 @@ impl Scope {
         if !self.bindings.contains_key(root) {
             return None;
         }
-        let mut place = format!("p_{root}");
+        Self::field_path(format!("p_{root}"), fields)
+    }
+
+    fn field_path(mut place: String, fields: &[String]) -> Option<String> {
         let mut fields = match fields {
             [rest @ .., comma] if comma == "," => rest,
             _ => fields,
@@ -1704,7 +1563,17 @@ impl Parser {
         self.expect("[")?;
         let start = if self.at_range() { "0u64".into() } else { self.index_expression(scope)? };
         let slice = self.at_range();
-        let indexed = if slice {
+        // Project a field through a checked reference to the element.
+        // Keep methods, computed receivers and effectful indices on the
+        // ordinary value path. No reference can escape this expression.
+        let project = self.at("]")
+            && self.words.as_slice().get(1).is_some_and(|word| word == ".")
+            && self.words.as_slice().get(3).is_some_and(|word| word != "(" && word != ":")
+            && self.external.is_empty()
+            && matches!(self.declarations.typing.graph.parts(receiver), Some(("list", _)))
+            && scope.pure_offset(&self.words.all[pos + 1..self.words.pos])
+            && scope.simple_place(&self.words.all[first..pos]).is_some();
+        let mut indexed = if slice {
             let inclusive = self.take()? == "..=";
             let end = if self.at("]") {
                 if inclusive {
@@ -1724,6 +1593,8 @@ impl Parser {
             // Comparison borrows both operands. Keep the ordinary owned
             // read if the index or the other operand can change the list.
             format!("(*RvList::element_ref(&{value},{start}))")
+        } else if project {
+            format!("RvList::element_ref(&{value},{start})")
         } else if self.at("]")
             && matches!(self.declarations.typing.graph.parts(receiver), Some(("list", _)))
             && self.field_read_binding(first, pos, scope, value)
@@ -1733,9 +1604,19 @@ impl Parser {
             format!("({value}).element({start})")
         };
         self.expect("]")?;
-        let graph = &mut self.declarations.typing.graph;
-        let result = graph.subscript(pos, receiver, slice);
-        graph.remember(first, self.words.pos, result);
+        let mut result = self.declarations.typing.graph.subscript(pos, receiver, slice);
+        if project {
+            while self.at(".") && !self.has_type_arguments()
+                && self.words.as_slice().get(2).is_none_or(|word| word != "(")
+            {
+                self.discard()?;
+                result = self.append_field(&mut indexed, result)?;
+            }
+            if !self.declarations.typing.graph.is_copy_scalar(result) {
+                indexed = format!("Clone::clone(&{indexed})");
+            }
+        }
+        self.declarations.typing.graph.remember(first, self.words.pos, result);
         Ok(indexed)
     }
 
@@ -1984,9 +1865,10 @@ impl Parser {
                 .collect::<Vec<_>>().join(",");
             return Ok(format!("({target}{types} {{ {values} }})"));
         }
+        let reads = reads::Reads { scope, graph: &self.declarations.typing.graph };
         if let Some(operation) = target.strip_prefix("rustv_modules::json::rv_") {
             let words = &self.words.all[start..self.words.pos - 1];
-            if let Some(read) = scope.json_read(operation, words, args.len()) {
+            if let Some(read) = reads.json_read(operation, words, args.len()) {
                 if let Some(trace) = &mut self.trace {
                     trace.borrow_arguments(start, &read);
                 }
@@ -2000,7 +1882,7 @@ impl Parser {
         let builtin = setup.is_empty() && types.is_empty() && !omitted && direct.is_none();
         if builtin {
             let words = &self.words.all[start..self.words.pos - 1];
-            if let Some(read) = scope.value_read(&target, words, &args) {
+            if let Some(read) = reads.value_read(&target, words, &args) {
                 if let Some(trace) = &mut self.trace {
                     trace.borrow_arguments(start, &read);
                 }

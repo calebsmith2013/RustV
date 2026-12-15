@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as strings;
+use std bytes as data;
+
+struct Label(text title, int id);
+struct Row(Label label, list<text> parts, bytes tag);
+struct Entry<T>(T payload, text memo);
+impl Row {
+    fn title(self) -> text { self.label.title }
+}
+
+fn number(mut fn() -> int read) -> int { read() }
+fn key(mut fn() -> text read) -> text { read() }
+
+fn inspect(list<Row> rows, list<text> words, int i) -> bool {
+    let label = text_join([words[i], rows[i].label.title, words[1],], words[0]);
+    rows[i].label.id == 17 && strings.starts_with(rows[i].label.title, words[1]) &&
+    strings.byte_len(words[i]) == 3 && text_byte_at(words[i], 0) == 233 &&
+    text_contains(label, words[0]) && label == "雪:ice:ic" &&
+    byte_at(rows[i].tag, 1) == 98 && data.len(rows[i].tag) == 2 &&
+    list_first(rows[i].parts) == some("ic") && list_contains(rows[i].parts, words[1]) &&
+    text_join(rows[i].parts, words[0]) == "ic:e"
+}
+
+fn selected<T>(list<Entry<T>> values, int i) -> T { values[i].payload }
+fn ordinal(list<(int, text)> table) -> int { table[0].0 }
+fn title(list<Row> rows) -> text { rows[0].title() }
+fn classify(mut list<text> words, int i) -> text {
+    match words[i] {
+        "ic" { words[i] = "matched"; }
+        _ {}
+    }
+    words[i]
+}
+
+fn main() -> result<unit> {
+    let item = Row(Label("ice", 17), ["ic", "e"], b"ab");
+    let mut rows = [item, item, item];
+    let mut words = [":", "ic", "雪"];
+    if !inspect(rows, words, 2) || ordinal([(4, "name")]) != 4 || title(rows) != "ice" {
+        return err("indexed read");
+    }
+    if classify(words, 1) != "matched" || words[1] != "ic" { return err("match snapshot"); }
+    let mut values = [Entry("old", "memo")];
+    let saved = selected(values, 0);
+    values[0].payload = "new";
+    if saved != "old" || selected(values, 0) != "new" { return err("owned field"); }
+    let old = rows[number(|| { rows[0].label.title = "after"; 0 })].label.title;
+    if old != "ice" || rows[0].label.title != "after" { return err("receiver order"); }
+    let first = text_byte_at(words[2], number(|| { words[2] = "x"; 0 }));
+    if first != 233 || words[2] != "x" { return err("index order"); }
+    let label = text_join([words[1], key(|| { words[1] = "new"; "middle" }), words[1]], words[0]);
+    if label != "ic:middle:new" { return err("part order"); }
+    let joined = text_join([words[1], words[2]], key(|| { words[1] = "last"; "-"}));
+    if joined != "new-x" || words[1] != "last" { return err("separator order"); }
+    print("indexed reads agree");
+    ok(())
+}

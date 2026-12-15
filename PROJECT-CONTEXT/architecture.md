@@ -232,8 +232,8 @@ nested records, argument ordering and recursive shadowing. `tests/synchronous.py
 
 ## Borrowed JSON reads
 
-An SDK JSON value owns its tree. `Scope::json_read` in
-`bootstrap/parser.rs` inspects an existing binding or field directly.
+An SDK JSON value owns its tree. `Reads::json_read` in
+`bootstrap/reads.rs` inspects a binding, field or simple list entry directly.
 For `json.get` and `json.pointer`, borrow only a literal key or a second
 simple field path and clone the selected value. A computed key can
 change the input, so preserve the normal call in that case. Keep numeric,
@@ -254,11 +254,13 @@ integer boundary, independent results and computed argument order.
 
 ## Direct reads and small calls
 
-`Scope::value_read` in `bootstrap/parser.rs` lowers simple reads to `RvRead` in the shared runtime. Restrict this to bindings, fields and literal offsets. A computed key must see the receiver's previous snapshot. `Scope::text_join` can join a simple list through its slice or borrow up to 64 strings in a literal list. Keep longer lists on the heap. Any computed piece or separator still uses the ordinary call, preserving side effects and value order. Only elide clones on a local with a known copyable scalar type. The synchronous prelude lives in its own module so an application can shadow its helpers. Keep the API extractor focused on top-level core functions. Run `python3 tests/borrowed_reads.py`, `python3 tests/value_calls.py` and `python3 tests/synchronous.py`.
+For `rows[i].label.title`, `Parser::subscript` can project through a checked `RvList::element_ref` and copy just the selected field. `Reads::reference` can use that field or a list element directly in a read-only library operation. Keep the type checks and index checks. A method can consume the whole record. A computed index, key, piece or separator can mutate the input. Preserve the snapshot in those cases. Run `python3 tests/indexed_reads.py` and `python3 tests/buffer_reads.py`.
+
+`Reads::value_read` in `bootstrap/reads.rs` lowers simple reads to `RvRead` in the shared runtime. Restrict this to bindings, fields and proven list reads with simple offsets. A computed key must see the receiver's previous snapshot. `Reads::text_join` can join a simple list through its slice or borrow up to 64 strings in a literal list. Keep longer lists on the heap. Any computed piece or separator still uses the ordinary call, preserving side effects and value order. Only elide clones on a local with a known copyable scalar type. The synchronous prelude lives in its own module so an application can shadow its helpers. Keep the API extractor focused on top-level core functions. Run `python3 tests/borrowed_reads.py`, `python3 tests/value_calls.py` and `python3 tests/synchronous.py`.
 
 `bootstrap/mutations.rs` appends a string literal or a simple field rooted in a different binding by reference. An overlapping read such as `text_append(s, s)` or a computed argument still takes a snapshot before the final mutable borrow. Preserve the suffix span in the source map. `python3 tests/borrowed_reads.py` checks the generated calls and exercises self-appends, indexed destinations and closures that clear the buffer.
 
-`Scope::buffer_read` borrows literal text and simple text or byte paths. In `Parser::match_body`, borrow a text subject only when every arm has no bindings or guard. A guard that mutates the subject must leave a snapshot for the next arm. Keep the type-specific conversion even when the Rust method can also accept other types. `Parser::field_read_binding` only borrows a list entry for an immutable local whose remaining straight-line block uses the local exclusively through fields and never reuses the input. Captures, computed indices and ambiguous uses keep their snapshots. Run `python3 tests/buffer_reads.py` and `python3 tests/language_programs.py`.
+`Reads::buffer_read` borrows literal text and simple text or byte paths. In `Parser::match_body`, borrow a text subject only when every arm has no bindings or guard. A guard that mutates the subject must leave a snapshot for the next arm. Keep the type-specific conversion even when the Rust method can also accept other types. `Parser::field_read_binding` only borrows a list entry for an immutable local whose remaining straight-line block uses the local exclusively through fields and never reuses the input. Captures, computed indices and ambiguous uses keep their snapshots. Run `python3 tests/buffer_reads.py` and `python3 tests/language_programs.py`.
 
 ### Native call planning
 

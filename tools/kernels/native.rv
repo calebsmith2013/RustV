@@ -57,6 +57,24 @@ fn records(int count, int seed) -> int {
     answer
 }
 
+// Direct field reads should not duplicate the record's string.
+fn fields(int count, int seed) -> int {
+    let mut entries = list<Entry>();
+    let mut state = seed;
+    for i in 0..4096 {
+        state = advance(state);
+        push(entries, Entry(int_text(state), state));
+    }
+    let mut answer = 0;
+    for i in 0..count {
+        state = advance(state);
+        let slot = state & 4095;
+        answer += entries[slot].code;
+        if text.starts_with(entries[slot].name, "1") { answer += 1; }
+    }
+    answer
+}
+
 fn main() -> result<unit> {
     let arguments = args();
     let name = path_text(arguments[0])?;
@@ -67,6 +85,7 @@ fn main() -> result<unit> {
         "calls" { print(int_text(calls(count, seed))); }
         "indexed" { print(int_text(indexed(count, seed))); }
         "records" { print(int_text(records(count, seed))); }
+        "fields" { print(int_text(fields(count, seed))); }
         _ { return err("unknown kernel"); }
     }
     ok(())

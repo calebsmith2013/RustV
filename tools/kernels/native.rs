@@ -59,6 +59,27 @@ fn records(count: u64, mut state: u64) -> u64 {
     answer
 }
 
+fn fields(count: u64, mut state: u64) -> u64 {
+    let mut entries = Vec::new();
+    for _ in 0..4096 {
+        state = advance(state);
+        entries.push(Entry {
+            name: state.to_string(),
+            code: state,
+        });
+    }
+    let mut answer = 0;
+    for _ in 0..count {
+        state = advance(state);
+        let slot = (state & 4095) as usize;
+        answer += entries[slot].code;
+        if entries[slot].name.starts_with("1") {
+            answer += 1;
+        }
+    }
+    answer
+}
+
 fn main() {
     let mut arguments = std::env::args().skip(1);
     let name = arguments.next().unwrap();
@@ -69,6 +90,7 @@ fn main() {
         "calls" => calls(count, seed),
         "indexed" => indexed(count, seed),
         "records" => records(count, seed),
+        "fields" => fields(count, seed),
         _ => panic!("unknown kernel"),
     };
     println!("{answer}");

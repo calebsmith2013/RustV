@@ -27,6 +27,10 @@ For a broader comparison, compile both drivers with `-Copt-level=2` and use `--c
 
 The last row uses the public UTF-8 byte read, fewer temporary strings in `compiler/types.rv`, final-use transfers and shared argument lists in the solver. Valgrind DHAT counted 98,101 allocations on the generic headers, down from 126,282 before the SDK signature and parser work. Wall-clock and CPU timings varied on this shared machine. Use the instruction counts for a repeatable comparison of these inputs.
 
+### Indexed reads on 2026-12-15
+
+Compare to `334a053` with `python3 tools/bench_native.py --rounds 12 --count 5000000 --seed 314159 --reference previous/build/rustv1`. On this shared x86-64 Linux host the new `fields` case took less CPU time in all 12 pairs, with an 89% median reduction. The `records` case with a local binding measured 7% slower in the combined program. Building that case alone produced identical binaries with the two compilers. For the isolated `fields` loop, Valgrind DHAT counted 64,334 and 4,334 allocations at 20,000 iterations. This change avoids copying unselected record fields and borrowing a string for a test no longer requires an owned copy.
+
 ### Single operators on 2026-12-15
 
 With the same compiler sources and workloads, direct lowering of a single operator reduced user instructions from 50.8 to 48.7 million on the compiler and from 48.9 to 47.2 million on comparisons. The header and linked-variable workloads changed by less than 0.2%. Run `valgrind --tool=dhat DRIVER emit-module PREVIOUS/compiler/*.rv -o output.rs` with the sources at `511e65c`. Allocations fell from 86,253 to 76,211 on the compiler and from 84,833 to 75,617 on comparisons. Overall elapsed time showed no consistent improvement on the shared host. The two builds agreed on generated modules and diagnostics across 483 inputs.

@@ -19,7 +19,7 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[1]
 KERNEL = ROOT / "tools/kernels/native"
-CASES = ("arithmetic", "calls", "indexed", "records")
+CASES = ("arithmetic", "calls", "indexed", "records", "fields")
 UPDATES = ("push", "list", "callback", "forward", "text", "forward_text")
 
 
@@ -42,7 +42,12 @@ def oracle(name, count, seed):
     table = []
     for _ in range(size):
         seed = advance(seed)
-        table.append(seed if name == "indexed" else seed + len(str(seed)))
+        if name == "indexed":
+            table.append(seed)
+        elif name == "fields":
+            table.append(seed + int(str(seed).startswith("1")))
+        else:
+            table.append(seed + len(str(seed)))
     total = 0
     for _ in range(count):
         seed = advance(seed)

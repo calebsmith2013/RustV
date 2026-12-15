@@ -44,6 +44,7 @@ FIXTURES = {
     "standard_labels": "read 5\nread 1\nstop\nrelease 9\nread 7\nread 6\nstandard labels ok\n",
     "standard_calls": "library arguments ok\n",
     "buffer_reads": "buffer reads agree\n",
+    "indexed_reads": "indexed reads agree\n",
     "ordered_collections": "stack and multimap ok\n",
     "graph": "graph ok\n",
     "graph_analysis": "graph analysis ok\n",

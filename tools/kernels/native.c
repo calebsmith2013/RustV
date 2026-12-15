@@ -46,7 +46,7 @@ struct entry {
     uint64_t code;
 };
 
-static uint64_t records(uint64_t count, uint64_t state) {
+static uint64_t records(uint64_t count, uint64_t state, int fields) {
     struct entry *entries = malloc(4096 * sizeof *entries);
     if (!entries) exit(1);
     for (size_t i = 0; i < 4096; ++i) {
@@ -61,7 +61,8 @@ static uint64_t records(uint64_t count, uint64_t state) {
     for (uint64_t i = 0; i < count; ++i) {
         state = advance(state);
         const struct entry *item = &entries[state & 4095];
-        answer += item->code + item->length;
+        answer += item->code;
+        answer += fields ? (size_t)(item->name[0] == '1') : item->length;
     }
     for (size_t i = 0; i < 4096; ++i) free(entries[i].name);
     free(entries);
@@ -76,7 +77,8 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "arithmetic")) answer = arithmetic(count, seed);
     else if (!strcmp(argv[1], "calls")) answer = calls(count, seed);
     else if (!strcmp(argv[1], "indexed")) answer = indexed(count, seed);
-    else if (!strcmp(argv[1], "records")) answer = records(count, seed);
+    else if (!strcmp(argv[1], "records")) answer = records(count, seed, 0);
+    else if (!strcmp(argv[1], "fields")) answer = records(count, seed, 1);
     else return 1;
     printf("%" PRIu64 "\n", answer);
     return 0;

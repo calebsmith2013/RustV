@@ -48,7 +48,7 @@
 
 - [Structured errors](docs/api/error.md#follow-an-error-through-a-program) keep a cause chain, codes and locations. `error.trace` adds the RustV file, line and column to a failure. `error.here()` returns the current location. The same operations work in native applications, synchronous modules and compiled WebAssembly.
 
-- [`make bench-native`](docs/toolchain.md#native-execution-speed) compares four optimized RustV, Rust and C workloads with verified outputs and optional measurements from another RustV compiler.
+- [`make bench-native`](docs/toolchain.md#native-execution-speed) compares five optimized RustV, Rust and C workloads with verified outputs and optional measurements from another RustV compiler.
 
 - The [iterator library](docs/api/iter.md#stop-a-pipeline-at-the-first-error) gains 35 operations in RustV. Build streams from successive values, work with overlapping windows, combine unequal inputs and stop at the first typed error. `split_at` returns the prefix and the remaining stream without reading ahead.
 
@@ -65,6 +65,8 @@
 - RustV checks [generic bounds](docs/language.md#generic-constraints) on inferred and explicit arguments before calling Rust. Errors point to calls, constructors and enum variants, including through aliases and across local modules.
 
 ### Changed
+
+- Reading `rows[i].field` can copy just the selected field. Simple indexed reads in text, byte, collection and JSON operations can borrow the input. Computed arguments still see their original snapshots. Use the `fields` case in [the native benchmark](docs/toolchain.md#native-execution-speed) to measure direct reads.
 
 - Embedded RustV modules now pick up dependencies directly from their source imports. A shared dependency is emitted once, regardless of import order.
 
