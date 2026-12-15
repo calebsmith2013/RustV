@@ -4,6 +4,7 @@
 
 ### Added
 
+- [`rustv bench`](docs/toolchain.md#compare-benchmarks) measures median times over multiple samples. Save named reports, list previous measurements and check per-case changes against a regression limit.
 - [Line coverage](docs/toolchain.md#measure-line-coverage) in `rustv test` reports missed RustV lines per file. Use `--filter` to measure selected tests, `--lcov FILE` to save a report and `--min-coverage PERCENT` to enforce a minimum.
 - [Parameterized tests and generated inputs](docs/api/test.md#check-rows-of-data) support named cases, seeded trials and automatic reduction of failing inputs. The failure record preserves the original input and the seed for replay.
 - [HTTP clients](docs/api/http.md#reuse-a-client) reuse connections and support typed JSON, form and binary requests. Inspect headers, stream a response with a byte limit or close it early. Each request shares one deadline across the queue, headers and body.

@@ -348,15 +348,7 @@ impl Project {
     }
 
     pub(super) fn artifact(&self, folder: &str, ext: &str) -> Result<PathBuf> {
-        let mut dir = self.root.clone();
-        for part in [".rustv", folder] {
-            dir.push(part);
-            if let Err(e) = fs::create_dir(&dir) {
-                if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-                    return Err(format!("cannot use {}: {e}", dir.display()));
-                }
-            }
-        }
+        let dir = artifact_dir(&self.root, folder, true)?;
         let file = dir.join(format!("{}{}", self.name, ext));
         if file.symlink_metadata().is_ok_and(|m| !m.is_file()) {
             return Err(format!(
@@ -377,6 +369,28 @@ impl Project {
         }
         Ok(())
     }
+}
+
+// Read-only commands can inspect project outputs without creating a directory.
+pub(super) fn artifact_dir(root: &Path, folder: &str, create: bool) -> Result<PathBuf> {
+    let mut dir = root.to_owned();
+    for part in [".rustv", folder] {
+        dir.push(part);
+        if create {
+            if let Err(e) = fs::create_dir(&dir) {
+                if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                    return Err(format!("cannot use {}: {e}", dir.display()));
+                }
+            }
+        } else {
+            match dir.symlink_metadata() {
+                Ok(meta) if meta.is_dir() => (),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                _ => return Err(format!("expected a directory at {}", dir.display())),
+            }
+        }
+    }
+    Ok(dir)
 }
 
 pub(super) fn describe(args: &[OsString]) -> Result<()> {

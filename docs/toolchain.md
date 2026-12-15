@@ -135,6 +135,22 @@ fn bench_double() -> bool {
 
 Run `rustv test --bench --iterations 1000` for an optimized build. RustV measures the repeated calls inside the process and reports the mean time in nanoseconds. The default is 100 iterations. Keep setup and printing out of the case when comparing timings. Optimizers can simplify constant expressions like the one above.
 
+### Compare benchmarks
+
+```sh
+rustv bench --list
+rustv bench --iterations 1000 --samples 7 --save before
+rustv bench --history
+rustv bench --compare before --save after
+rustv bench --compare before --filter parse --max-regression 15
+```
+
+`rustv bench` finds the same `bench_` functions as `rustv test --bench`. It builds an optimized executable once, starts a fresh process per case and times several batches of calls inside that process. The reported time per iteration is the median batch duration divided by the number of iterations. An even sample count uses the midpoint of the two middle times. The defaults are five samples and 100 iterations per sample. Choose 1 to 101 samples and 1 to 10,000,000 iterations.
+
+Use `--save NAME` to keep raw sample durations in `.rustv/benchmarks/bench-NAME.json` under the package root. With explicit source files the directory is relative to the current working directory. Names use up to 64 ASCII letters, digits, underscores or hyphens and cannot start with a hyphen. Pick a new name for each successful run. An ordinary run saves nothing. `--history` shows each saved run and its per-case medians.
+
+`--compare NAME` reuses the sample and iteration counts and checks the architecture, operating system and selected case names. A positive percentage means slower. For reliable comparisons, use the same machine, power settings and background load. `--max-regression` accepts a nonnegative whole percentage. A case that exceeds the limit fails the command and prevents saving new results. The original report stays intact.
+
 ### Measure line coverage
 
 ```sh

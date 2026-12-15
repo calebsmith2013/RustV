@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Discover RustV cases without executing the application. Compile once, then
 //! isolate each case in a fresh process so one failure cannot stop the suite.
-use super::{launch, test_coverage, tokens, workspace, Result, TestHarness};
+use super::{benchmark, launch, test_coverage, tokens, workspace, Result, TestHarness};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write;
@@ -126,7 +126,12 @@ pub(super) fn with_sites(
     items
 }
 
-fn harness(cases: &BTreeMap<String, Case>, iterations: Option<u64>, coverage: bool) -> String {
+fn harness(
+    cases: &BTreeMap<String, Case>,
+    iterations: Option<u64>,
+    coverage: bool,
+    samples: Option<usize>,
+) -> String {
     let mut code = String::from(include_str!("test_assertions.rs"));
     code.push_str(
         r#"
@@ -147,9 +152,16 @@ fn main() -> std::process::ExitCode {
         r#"
     let name = std::env::var("RUSTV_TEST_CASE").unwrap_or_default();
     run_app(Box::pin(async move {
-        let start = std::time::Instant::now();
 "#,
     );
+    if let Some(samples) = samples {
+        writeln!(
+            code,
+            "let mut timings = String::new(); for _ in 0..{samples} {{"
+        )
+        .unwrap();
+    }
+    code.push_str("let start = std::time::Instant::now();\n");
     let count = iterations.unwrap_or(1);
     writeln!(
         code,
@@ -167,15 +179,30 @@ fn main() -> std::process::ExitCode {
         }
     }
     code.push_str("_ => return ExitCode::FAILURE, }; if std::hint::black_box(status) != ExitCode::SUCCESS { return status; } }\n");
-    if iterations.is_some() {
+    if samples.is_some() {
+        code.push_str(
+            r#"
+            let elapsed = start.elapsed().as_nanos();
+            timings.push_str(&elapsed.to_string());
+            timings.push('\n');
+        }
+"#,
+        );
+        writeln!(code, "std::fs::write(std::env::var_os({:?}).unwrap(), timings).expect(\"cannot save benchmark sample\");", benchmark::RESULT).unwrap();
+    } else if iterations.is_some() {
         writeln!(code, "println!(\"{{}}: {{}} ns/iteration ({count} iterations)\", name, start.elapsed().as_nanos() / {count});").unwrap();
     }
     code.push_str("ExitCode::SUCCESS\n}))\n}\n");
     code
 }
 
-pub(super) fn run(args: &[OsString]) -> Result<()> {
+pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
+    let usage = if direct { benchmark::USAGE } else { USAGE };
     let mut args = args.to_owned();
+    let options = direct
+        .then(|| benchmark::Options::parse(&mut args))
+        .transpose()?;
+    let mut history = false;
     let filter = launch::option(&mut args, "--filter")?
         .map(OsString::into_string)
         .transpose()
@@ -183,19 +210,20 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     let count = launch::option(&mut args, "--iterations")?;
     let lcov = launch::option(&mut args, "--lcov")?;
     let minimum = launch::option(&mut args, "--min-coverage")?;
-    let (mut list, mut bench, mut measure) = (false, false, false);
+    let (mut list, mut bench, mut measure) = (false, direct, false);
     let mut paths = vec![];
     for arg in args {
         match arg.to_str() {
             Some("--locked") => paths.push(arg),
             Some("--list") if !list => list = true,
+            Some("--history") if direct && !history => history = true,
             Some("--coverage") if !measure => measure = true,
             Some("--bench") if !bench => bench = true,
             Some("--help" | "-h") => {
-                println!("{USAGE}");
+                println!("{usage}");
                 return Ok(());
             }
-            Some(s) if s.starts_with('-') => return Err(USAGE.into()),
+            Some(s) if s.starts_with('-') => return Err(usage.into()),
             _ => paths.push(arg),
         }
     }
@@ -203,7 +231,15 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     if measure && (list || bench) {
         return Err("coverage cannot be combined with --list or --bench".into());
     }
-    let iterations = match count {
+    if direct
+        && (history || list)
+        && (count.is_some()
+            || options.as_ref().is_some_and(|o| o.configured())
+            || history && (list || filter.is_some()))
+    {
+        return Err("use --history or --list separately from benchmark measurements".into());
+    }
+    let mut iterations = match count {
         Some(arg) if bench => Some(
             arg.to_str()
                 .and_then(|s| s.parse::<u64>().ok())
@@ -211,7 +247,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
                 .ok_or("choose 1 to 10000000 iterations")?,
         ),
         Some(_) => return Err("--iterations needs --bench".into()),
-        None => bench.then_some(100),
+        None => (bench && !direct).then_some(100),
     };
     let (mut files, root, owned, production) = if let Some(p) = workspace::resolve(&paths)? {
         let tests = p.tests()?;
@@ -227,6 +263,9 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             n,
         )
     };
+    if history {
+        return benchmark::history(&root);
+    }
     let mut cases = BTreeMap::new();
     for file in &files[..owned] {
         if file.extension().is_none_or(|ext| ext != "rv") {
@@ -252,6 +291,16 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         }
         return Ok(());
     }
+    let mut measurements = if let Some(options) = options {
+        if cases.is_empty() {
+            return Err("no bench_ functions found".into());
+        }
+        let plan = options.plan(&root, iterations, cases.keys())?;
+        iterations = Some(plan.iterations());
+        Some(plan)
+    } else {
+        None
+    };
     let coverage = if measure {
         if cases.is_empty() {
             return Err("coverage needs at least one test".into());
@@ -274,7 +323,12 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     build.push("-o".into());
     build.push(program.clone().into());
     let mut runner = TestHarness {
-        code: harness(&cases, iterations, measure),
+        code: harness(
+            &cases,
+            iterations,
+            measure,
+            measurements.as_ref().map(|p| p.samples()),
+        ),
         coverage,
     };
     super::run_args(build, Some(&mut runner))?;
@@ -291,6 +345,10 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         if measure {
             command.env(test_coverage::HITS, &hits);
         }
+        let times = scratch.0.join(format!("times-{index}"));
+        if direct {
+            command.env(benchmark::RESULT, &times);
+        }
         let status = command
             .status()
             .map_err(|e| format!("cannot run {name}: {e}"))?;
@@ -301,7 +359,9 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             let _ = fs::remove_file(&hits);
         }
         if status.success() {
-            if !bench {
+            if let Some(plan) = &mut measurements {
+                plan.record(name, &times)?;
+            } else if !bench {
                 println!("ok  {name}");
             }
         } else {
@@ -321,7 +381,15 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         coverage.report(&root)?;
     }
     if failed > 0 {
-        return Err("test suite failed".into());
+        return Err(if direct {
+            "benchmark suite failed"
+        } else {
+            "test suite failed"
+        }
+        .into());
+    }
+    if let Some(plan) = measurements {
+        plan.finish(&root)?;
     }
     Ok(())
 }
