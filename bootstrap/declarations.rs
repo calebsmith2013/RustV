@@ -112,6 +112,10 @@ impl Declarations {
         self.typing.annotation(words, &self.parameters)
     }
 
+    pub(super) fn ordered_field(&mut self, site: usize, words: &[String]) {
+        self.typing.ordered_field(site, words, &self.parameters);
+    }
+
     pub(super) fn is_parameter(&self, name: &str) -> bool {
         self.parameters.contains(name)
     }
@@ -187,6 +191,7 @@ impl Declarations {
             if matches!(item[0].as_str(), "struct" | "enum") {
                 let modifier = match &words[..symbol.first] {
                     [.., format, sparse] if format == "json" && sparse == "sparse" => "json",
+                    [.., order, copy] if order == "ord" && copy == "copy" => "ord",
                     [.., word] => word.as_str(),
                     [] => "",
                 };

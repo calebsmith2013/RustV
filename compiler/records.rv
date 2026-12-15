@@ -33,9 +33,10 @@ fn record_layout(list<text> tokens) -> option<list<int>> {
     return some(fields);
 }
 
-fn render_record(text name, text attributes, text declaration, text applied,
+fn render_record(text name, text attributes, bool synchronous, text declaration, text applied,
                  list<text> fields, list<text> parameters, list<text> names) -> text {
-    return text_join([attributes, "#[derive(Clone)] pub struct rv_", name, declaration, " { ",
-        text_join(fields, ","), " }\n pub async fn rv_", name, declaration, "(", text_join(parameters, ","),
+    let prefix = if synchronous { "fn" } else { "async fn" };
+    return text_join([attributes, "pub struct rv_", name, declaration, " { ",
+        text_join(fields, ","), " }\n pub ", prefix, " rv_", name, declaration, "(", text_join(parameters, ","),
         ") -> rv_", name, applied, " { rv_", name, " { ", text_join(names, ","), " } }\n"], "");
 }

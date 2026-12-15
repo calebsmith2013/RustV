@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Ordered records and enums](docs/language.md#ordered-records-and-enums) support sorting, comparisons, map keys, sets and graph nodes. Use `ord struct` or `ord enum` to compare fields and variants in declaration order. Add `copy` for copyable values.
+
 - [Typed host functions](docs/embedded.md#typed-host-functions) let embedded RustV modules declare a Rust implementation with `host fn`. Fast library checks validate calls before linking. The compiler checks the Rust implementation when the host builds. The statistics module now passes a standalone source check.
 
 - RustV checks [standard and Lantern type names](docs/language.md#library-types) and their argument counts during fast checks. Editor completion lists type parameters, bounds and defaults. Hovering over a type shows its fields even when the constructor has the same name.

@@ -15,6 +15,7 @@ FIXTURES = {
     "trait_defaults": "£6 £pass 10\n",
     "user_iteration": "once\niteration ok\n",
     "generic_bodies": "generic bodies ok\n",
+    "ordered_types": "ordered records and variants ok\n",
     "inferred_bindings": "🌱\n2..4\n",
     "inference_holes": "inferred types ok\n",
     "control_paths": "21 22 4 16\n",

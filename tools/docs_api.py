@@ -133,7 +133,7 @@ RUSTV_MODULES = ("collections", "editing", "geo", "graph", "grid", "history", "i
 
 def rustv_headers(code):
     """Return public declarations and their type parameters in source order."""
-    for match in re.finditer(r"^(fn|(?:(?:copy|eq) )?struct) (\w+)(?:<([^>]+)>)?\(", code, re.MULTILINE):
+    for match in re.finditer(r"^(fn|(?:(?:copy|eq|ord) )*struct) (\w+)(?:<([^>]+)>)?\(", code, re.MULTILINE):
         params = [arg.partition(":")[0].strip() for arg in split_args(match[3] or "")]
         yield match, params
 

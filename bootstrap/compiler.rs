@@ -1996,6 +1996,7 @@ mod scanner {
     pub fn render_record(
         name: String,
         attrs: String,
+        synchronous: bool,
         declaration: String,
         applied: String,
         fields: Vec<String>,
@@ -2005,6 +2006,7 @@ mod scanner {
         rv_render_record(
             name,
             attrs,
+            synchronous,
             declaration,
             applied,
             RvList::new(fields),

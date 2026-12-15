@@ -106,6 +106,15 @@ impl Types {
         }
     }
 
+    // Conditional derives depend on the type arguments supplied by the
+    // caller. Validate fixed parts here, including aliases and containers.
+    pub fn ordered_field(&mut self, site: usize, words: &[String], parameters: &BTreeSet<String>) {
+        let names: Vec<_> = parameters.iter().map(String::as_str).collect();
+        let shape = Shape::read(words, &names, Some(&self.imports));
+        let id = shape.instance(&mut self.graph, &self.model, &[]);
+        self.graph.bound(site, id, "ord", None);
+    }
+
     pub fn type_use(
         &mut self,
         site: usize,

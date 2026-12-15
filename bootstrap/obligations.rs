@@ -52,12 +52,11 @@ fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> Rul
             "interpolation requires text, a number or bool"
         }
         "number" | "add" | "show" | "send" => return Rule::Accept,
-        "<=" if composite => return Rule::Elements,
+        "<=" | "ord" if composite || implemented => return Rule::Elements,
         "<=" if declared || matches!(name, "map" | "fn" | "iter.Iter") => {
             "ordered comparison requires a type with an ordering"
         }
         "<=" => return Rule::Accept,
-        "ord" if composite => return Rule::Elements,
         "ord"
             if matches!(
                 name,
@@ -105,8 +104,12 @@ impl Rules {
     pub fn declare(&mut self, name: &str, modifier: &str) {
         let facts = self.declarations.entry(name.into()).or_default();
         match modifier {
-            "eq" | "copy" => {
+            "eq" | "copy" | "ord" => {
                 facts.entry("eq".into()).or_default();
+                if modifier == "ord" {
+                    facts.entry("ord".into()).or_default();
+                    facts.entry("<=".into()).or_default();
+                }
             }
             "csv" | "json" => {
                 facts.entry("json".into()).or_default();

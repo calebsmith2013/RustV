@@ -77,8 +77,8 @@ and `is_none(item)` check for absence. These tests work with any `T`.
 Two empty literals compare equal, so `none() == none()` needs no type
 annotation. Comparing two option variables requires equality on `T`.
 The same rule applies inside lists, tuples, results, boxes and map values.
-For example, comparing two `list<option<Row>>` values requires `eq struct Row`
-or a copyable `Row`. If a nested type lacks equality, `check --fast`
+For example, comparing two `list<option<Row>>` values requires `eq struct Row`,
+`ord struct Row` or a copyable `Row`. If a nested type lacks equality, `check --fast`
 points to the comparison and names that type.
 
 Relational operators such as `<` and `>=` allow floating-point values and
@@ -87,6 +87,37 @@ The `ord` bound used for keys and sorting requires a total ordering.
 Maps support equality when their values do, and have no ordering.
 [Try checking a seat](#check-for-an-empty-seat) with a record that has
 no `eq` declaration.
+
+### Ordered records and enums
+
+Use `ord struct` or `ord enum` when your own values should work as map keys,
+set elements, sorted items or [graph nodes](api/graph.md). This also enables
+equality. Records compare the first field that differs, in declaration order.
+Enum variants sort in declaration order. Values of the same variant compare
+their payloads in field order.
+
+```rustv
+ord struct Station(text line, int stop);
+ord enum Ticket { Open, Stop(Station), Transfer(Station, Station) }
+
+fn main() -> result<unit> {
+    let first = Station("blue", 1);
+    let next = Station("blue", 2);
+    let mut prices = map<Station, int>();
+    put(prices, next, 5);
+    put(prices, first, 3);
+    if map_keys(prices) != [first, next] { return err("stop order"); }
+    if Ticket::Open >= Ticket::Stop(first) { return err("ticket order"); }
+    ok(())
+}
+```
+
+You can combine the two properties in `copy ord struct Seat(int row, int column);`.
+An ordinary `copy` declaration alone does not enable ordering. A fixed field
+such as `f64` cannot provide a total order. For `ord struct Tagged<T>(T value);`,
+the order depends on `T`. You can compare two `Tagged<f64>` values with `<`,
+but a set of them would require a total order. Use a [generic constraint](#generic-constraints)
+such as `T: ord` to guarantee that a generic key works.
 
 ### Named arguments
 

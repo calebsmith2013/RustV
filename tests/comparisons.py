@@ -15,11 +15,14 @@ eq struct Equal<T>(T value);
 copy struct Point(int x, int y);
 enum Choice { Yes, No }
 eq enum Message<T> { Empty, Full(T) }
+ord enum Rank<T> { Empty, Full(T) }
+ord struct Key<T>(T value);
 type Handler = fn(int) -> int;
 type Group = list<option<Plain>>;
 """
 KINDS = ["int", "f32", "f64", "text", "bytes", "unit", "bool", "Plain", "Point",
          "Choice", "Equal<int>", "Equal<Plain>", "Message<int>", "Message<Plain>",
+         "Rank<int>", "Rank<f64>", "Rank<Plain>", "Key<f32>", "Key<text>", "Key<Plain>",
          "Group", "Handler", "set<int>", "map<int, int>", "map<int, Plain>"]
 CONTAINERS = ["{}", "list<{}>", "option<{}>", "result<int, {}>", "(int, {})", "box<{}>"]
 OPERATORS = ["==", "!=", "<", "<=", ">", ">="]

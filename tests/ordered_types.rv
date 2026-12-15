@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std graph;
+
+ord struct Station(text line, int stop);
+ord enum Ticket { Open, Stop(Station), Transfer { Station from, Station to } }
+ord struct Tagged<T>(int batch, T value);
+ord enum Route { End, Next(Station, box<Route>) }
+copy ord struct Seat(int row, int column);
+
+fn first<K: ord>(K a, K b) -> K { if a <= b { a } else { b } }
+
+fn main() -> result<unit> {
+    let a = Station("blue", 1);
+    let b = Station("blue", 2);
+    let c = Station("red", 1);
+    if a >= b || b >= c || a == b || first(c, b) != b { return err("record order"); }
+    let mut seats = [Seat(2, 3), Seat(1, 5), Seat(1, 1)];
+    list_sort(seats);
+    if seats != [Seat(1, 1), Seat(1, 5), Seat(2, 3)] { return err("seat order"); }
+    let mut arrivals = map<Station, int>();
+    put(arrivals, c, 30);
+    put(arrivals, a, 10);
+    put(arrivals, b, 20);
+    if map_keys(arrivals) != [a, b, c] || map_get_before(arrivals, c) != some(20) {
+        return err("ordered map");
+    }
+    let route = graph.directed([(b, c), (a, b)]);
+    if graph.nodes(route) != [a, b, c] || graph.shortest_path(route, a, c) != some([a, b, c]) {
+        return err("ordered graph");
+    }
+    let ride = Ticket::Stop(a);
+    let pass = Ticket::Transfer::{ to: c, from: a };
+    if Ticket::Open >= ride || ride >= pass || pass >= Ticket::Transfer::{ from: b, to: a } {
+        return err("variant order");
+    }
+    let tickets = set_from([ride, pass, Ticket::Open, ride]);
+    if set_len(tickets) != 3 || !set_contains(tickets, ride) { return err("ticket set"); }
+    if Tagged(1, c) >= Tagged(2, a) || Tagged(1, a) >= Tagged(1, b) { return err("generic keys"); }
+    let short = Route::Next(a, box(Route::End));
+    let long = Route::Next(a, box(Route::Next(c, box(Route::End))));
+    let routes = set_from([long, short, short]);
+    if short >= long || set_len(routes) != 2 || !set_contains(routes, long) {
+        return err("recursive keys");
+    }
+    print("ordered records and variants ok");
+    ok(())
+}

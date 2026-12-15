@@ -24,15 +24,16 @@ fn bound_rule(text name, text bound, bool declared, bool implemented) -> BoundRu
     // Use an operator as the internal name so a user trait named
     // compare remains distinct. Partial ordering admits floats. NaN makes them
     // unsuitable for map keys even though comparisons are well-defined.
+    if (bound == "<=" || bound == "ord") && (composite || implemented) {
+        return BoundRule::Elements;
+    }
     if bound == "<=" {
-        if composite { return BoundRule::Elements; }
         if declared || name == "map" || name == "fn" || name == "iter.Iter" {
             return BoundRule::Reject("ordered comparison requires a type with an ordering");
         }
         return BoundRule::Accept;
     }
     if bound == "ord" {
-        if composite { return BoundRule::Elements; }
         if name == "int" || name == "i64" || name == "bool" || name == "unit" ||
             name == "text" || name == "bytes" || name == "path" { return BoundRule::Accept; }
         return BoundRule::Reject("expected a totally ordered type");

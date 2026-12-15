@@ -1,6 +1,6 @@
 # Search and order graphs
 
-Use `std graph` for dependency lists, transport links and other unweighted networks. Keys can be any [totally ordered type](../language.md). Each edit returns a new graph. A saved graph or search keeps its earlier state. For rectangular boards with walls, see [grid routes](grid.md#find-a-path-around-walls).
+Use `std graph` for dependency lists, transport links and other unweighted networks. Keys can be any [totally ordered type](../language.md#ordered-records-and-enums), including your own records and enums. Each edit returns a new graph. A saved graph or search keeps its earlier state. For rectangular boards with walls, see [grid routes](grid.md#find-a-path-around-walls).
 
 ## Connect and edit nodes
 

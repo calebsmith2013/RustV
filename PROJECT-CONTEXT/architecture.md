@@ -13,6 +13,12 @@
 - Ordinary source files share declarations but keep their imports local. Explicit namespaces begin with `module name;`. `bootstrap/modules.rs` binds file-local imports, checks visibility and preserves source offsets before callback discovery and constant folding. The browser interpreter receives these same tokens. Keep user-facing diagnostics and test case names readable. Exercise both paths with `python3 tests/local_modules.py build/rustv1` and `node tests/local_modules.cjs` after rebuilding the manual.
 - The compiler sorts inputs to keep module identities stable. `tools/rust-import/` also handles Cargo migration. Its existing `RustV.toml` workspace settings are described in [native projects](../docs/native-projects.md).
 
+## Ordering user types
+
+The parser collects `copy`, `eq` and `ord` for both records and enums. Pass the exact derive attributes and execution mode to `compiler/records.rv` when rendering a record. The seed constructs the same output independently. Avoid editing generated text to change derives or function mode. The bound checker in `compiler/obligations.rv` distinguishes partial comparisons from total ordering. `bootstrap/type_requirements.rs` checks fixed field types at the declaration and the solver checks generic arguments at each use.
+
+Run `python3 tests/ordered_types.py` for 5,776 pair comparisons against a Python tuple oracle, sorted graphs, recursive keys and related type errors. Run `python3 tests/comparisons.py` for the compiler versus native checking across mixed shapes.
+
 ## Recursive data
 
 `bootstrap/layout.rs` reads validated constructor and alias shapes from all files. `compiler/layout.rv` and the independent seed resolve two properties for each generic parameter. A parameter may be stored inline or used only through a collection. Passing it back to the same recursive declaration alone does neither. Enable a nested dependency only when every enclosing parameter carries it. After the worklist drains, an iterative walk over inline edges finds a cycle and reports the declaration path. The alias parser separately rejects cycles consisting entirely of aliases.

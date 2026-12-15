@@ -419,6 +419,25 @@ pub(super) fn mutates_argument(name: &str) -> bool {
     Mutation::named(name).is_some()
 }
 
+#[derive(Default)]
+struct DataProperties {
+    copy: bool,
+    equal: bool,
+    ordered: bool,
+}
+
+impl DataProperties {
+    fn traits(&self) -> &'static str {
+        match (self.copy, self.ordered) {
+            (true, true) => "Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord",
+            (true, false) => "Clone, Copy, Debug, PartialEq",
+            (false, true) => "Clone, PartialEq, Eq, PartialOrd, Ord",
+            (false, false) if self.equal => "Clone, PartialEq",
+            (false, false) => "Clone",
+        }
+    }
+}
+
 pub(super) struct Parser {
     pub(super) flow: super::flow::Flow,
     pub(super) declarations: Declarations,
@@ -939,7 +958,16 @@ impl Parser {
         Ok(format!("pub type rv_{name}{} = {target};\n", params.arguments()))
     }
 
-    fn record(&mut self, format: Option<&str>, abi: Option<&mut Interface>) -> Result<String> {
+    fn data_field(&mut self, data: &DataProperties) -> Result<String> {
+        let start = self.words.pos;
+        let field = self.ty()?;
+        if data.ordered {
+            self.declarations.ordered_field(start, &self.words.all[start..self.words.pos]);
+        }
+        Ok(field)
+    }
+
+    fn record(&mut self, format: Option<&str>, abi: Option<&mut Interface>, data: DataProperties) -> Result<String> {
         let sparse = format == Some("json") && self.at("sparse");
         if sparse {
             self.discard()?;
@@ -964,7 +992,7 @@ impl Parser {
         let mut names = BTreeSet::new();
         while !self.at(")") {
             let start = self.words.pos;
-            let ty = self.ty()?;
+            let ty = self.data_field(&data)?;
             let omit = sparse && self.declarations.optional_field(&self.words.all[start..self.words.pos], &parameters.names);
             let field = self.name()?;
             if !names.insert(field.clone()) {
@@ -999,7 +1027,7 @@ impl Parser {
         }
         self.expect(")")?;
         self.expect(";")?;
-        let attrs = if let Some(abi) = abi {
+        let mut attrs = if let Some(abi) = abi {
             abi.record(&name, layout_fields)?;
             String::from("#[repr(C)] ")
         } else if format.is_some() {
@@ -1018,6 +1046,7 @@ impl Parser {
         } else {
             String::new()
         };
+        attrs.push_str(&format!("#[derive({})] ", data.traits()));
         self.declarations.record(&name, names)?;
         if let Some(expected) = self.declarations.constructor_fields(&format!("rv_{name}")) {
             if expected != init {
@@ -1038,6 +1067,7 @@ impl Parser {
         let record = super::scanner::render_record(
             name,
             attrs,
+            self.synchronous,
             declaration,
             applied,
             fields,
@@ -1045,12 +1075,14 @@ impl Parser {
             init,
         );
         #[cfg(not(rv_scanner))]
-        let record = format!("{attrs}#[derive(Clone)] pub struct rv_{name}{declaration} {{ {} }}\n pub async fn rv_{name}{declaration}({}) -> rv_{name}{applied} {{ rv_{name} {{ {} }} }}\n",
+        let prefix = if self.synchronous { "" } else { "async " };
+        #[cfg(not(rv_scanner))]
+        let record = format!("{attrs}pub struct rv_{name}{declaration} {{ {} }}\n pub {prefix}fn rv_{name}{declaration}({}) -> rv_{name}{applied} {{ rv_{name} {{ {} }} }}\n",
             fields.join(","), args.join(","), init.join(","));
         Ok(record + &schema)
     }
 
-    fn enumeration(&mut self) -> Result<String> {
+    fn enumeration(&mut self, data: DataProperties) -> Result<String> {
         self.expect("enum")?;
         let name = self.name()?;
         self.exports.push(format!("rv_{name}"));
@@ -1074,7 +1106,7 @@ impl Parser {
                 let mut fields = Vec::new();
                 let mut names = BTreeSet::new();
                 while !self.at(close) {
-                    let ty = self.ty()?;
+                    let ty = self.data_field(&data)?;
                     fields.push(if named {
                         let field = self.name()?;
                         if !names.insert(field.clone()) {
@@ -1108,8 +1140,8 @@ impl Parser {
         self.expect("}")?;
         self.declarations.enumeration(&name, layouts)?;
         Ok(format!(
-            "#[derive(Clone)] pub enum rv_{name}{declaration} {{ {} }}\n",
-            variants.join(", ")
+            "#[derive({})] pub enum rv_{name}{declaration} {{ {} }}\n",
+            data.traits(), variants.join(", ")
         ))
     }
 
@@ -2436,10 +2468,17 @@ impl Parser {
             self.declarations.begin_item();
             let first = self.words.pos;
             let offset = out.len();
-            let copy = self.at("copy");
-            let comparable = self.at("eq");
-            if copy || comparable {
+            let mut data = DataProperties::default();
+            if self.at("copy") || self.at("eq") || self.at("ord") {
                 let modifier = self.take()?;
+                data.copy = modifier == "copy";
+                data.equal = modifier == "eq";
+                data.ordered = modifier == "ord";
+                if data.copy && self.at("ord") || data.ordered && self.at("copy") {
+                    self.discard()?;
+                    data.copy = true;
+                    data.ordered = true;
+                }
                 if !self.at("struct") && !self.at("enum") {
                     return Err(format!("{modifier} requires a struct or enum declaration"));
                 }
@@ -2463,27 +2502,16 @@ impl Parser {
             } else if self.at("trait") {
                 out.push_str(&self.trait_definition()?);
             } else if self.at("enum") || self.at("struct") {
-                // Only transform generated declaration headers. In particular,
-                // string literals in function bodies must survive unchanged.
-                let mut decl = if self.at("enum") {
-                    self.enumeration()?
+                if self.at("enum") {
+                    out.push_str(&self.enumeration(data)?);
                 } else {
-                    self.record(None, abi.as_deref_mut().filter(|_| copy))?
-                };
-                if self.synchronous {
-                    decl = decl.replacen("pub async fn ", "pub fn ", 1);
+                    out.push_str(&self.record(None, abi.as_deref_mut().filter(|_| data.copy), data)?);
                 }
-                if copy {
-                    decl = decl.replacen("#[derive(Clone)]", "#[derive(Clone, Copy, Debug, PartialEq)]", 1);
-                } else if comparable {
-                    decl = decl.replacen("#[derive(Clone)]", "#[derive(Clone, PartialEq)]", 1);
-                }
-                out.push_str(&decl);
             } else if (self.at("json") && self.standard.contains("json"))
                 || (self.at("csv") && self.standard.contains("csv"))
             {
                 let format = self.take()?;
-                out.push_str(&self.record(Some(&format), None)?);
+                out.push_str(&self.record(Some(&format), None, DataProperties::default())?);
             } else {
                 let export = self.at("export");
                 if export {
