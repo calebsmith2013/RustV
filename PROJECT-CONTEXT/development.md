@@ -27,6 +27,10 @@ For a broader comparison, compile both drivers with `-Copt-level=2` and use `--c
 
 The last row uses the public UTF-8 byte read, fewer temporary strings in `compiler/types.rv`, final-use transfers and shared argument lists in the solver. Valgrind DHAT counted 98,101 allocations on the generic headers, down from 126,282 before the SDK signature and parser work. Wall-clock and CPU timings varied on this shared machine. Use the instruction counts for a repeatable comparison of these inputs.
 
+### Single operators on 2026-12-15
+
+With the same compiler sources and workloads, direct lowering of a single operator reduced user instructions from 50.8 to 48.7 million on the compiler and from 48.9 to 47.2 million on comparisons. The header and linked-variable workloads changed by less than 0.2%. Run `valgrind --tool=dhat DRIVER emit-module PREVIOUS/compiler/*.rv -o output.rs` with the sources at `511e65c`. Allocations fell from 86,253 to 76,211 on the compiler and from 84,833 to 75,617 on comparisons. Overall elapsed time showed no consistent improvement on the shared host. The two builds agreed on generated modules and diagnostics across 483 inputs.
+
 ### Compiler startup on 2026-12-15
 
 On the same Linux host, `python3 tools/bench_frontend.py --startup --repetitions 50 --reference PREVIOUS CURRENT` compared optimized stage-one compilers at `885426d` and after lazy library lookup. The sum of median elapsed times for five short programs fell from 59.36 to 41.68 ms. The corresponding CPU total fell from 40.57 to 25.18 ms. Both figures include starting five processes. The change saved about a million instructions on the compiler and generic header translation benchmarks. Comparison and linked-variable instruction counts were essentially unchanged. The final version builds the search tree on demand because indexing the whole catalog at compile time increased the cost of building each driver.

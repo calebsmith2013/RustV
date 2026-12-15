@@ -2383,24 +2383,38 @@ impl Parser {
             let mut operands = Vec::new();
             let mut start = first;
             let mut optional = false;
-            while let Some(op) = binary_operator(self.words.as_slice()) {
-                let level = super::scanner::precedence(op);
-                if level == 0 || level < minimum {
-                    break;
-                }
-                if !optional && matches!(op, "&&" | "||") {
+            let operator = |words: &[String]| {
+                binary_operator(words).map(super::scanner::binary_operator)
+                    .filter(|(level, _)| *level > 0 && *level >= minimum)
+            };
+            let mut pending = operator(self.words.as_slice());
+            while let Some((level, op)) = pending {
+                if !optional && matches!(op.as_str(), "&&" | "||") {
                     optional = true;
                     self.flow.push(FlowOp::v_Optional);
                 }
-                values.push(lhs);
-                operators.push(op.to_owned());
-                levels.push(u64::from(level));
-                let width = if matches!(op, "<<" | ">>" | ">=") { 2 } else { 1 };
                 let ty = self.expression_type(scope, start);
-                operands.push((start, ty, self.words.pos));
-                self.words.pos += width;
-                start = self.words.pos;
-                lhs = self.expression(scope, PREFIX)?;
+                let position = self.words.pos;
+                self.words.pos += if matches!(op.as_str(), "<<" | ">>" | ">=") { 2 } else { 1 };
+                let right = self.words.pos;
+                let rhs = self.expression(scope, PREFIX)?;
+                pending = operator(self.words.as_slice());
+                // Each vector stays empty for a single operator. In that
+                // case the sole reduction also determines the result type.
+                if pending.is_none() && operators.is_empty() {
+                    let end = self.expression_type(scope, right);
+                    let graph = &mut self.declarations.typing.graph;
+                    let result = graph.binary((first, ty), &op, position, (right, end));
+                    graph.remember(first, self.words.pos, result);
+                    lhs = super::scanner::binary_pair(lhs, op, rhs);
+                    break;
+                }
+                operands.push((start, ty, position));
+                values.push(lhs);
+                operators.push(op);
+                levels.push(u64::from(level));
+                start = right;
+                lhs = rhs;
             }
             if optional { self.flow.close(); }
             if !operators.is_empty() {

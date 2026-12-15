@@ -1984,13 +1984,24 @@ mod scanner {
         (Arc::unwrap_or_clone(parsed.p_params.0), output.p_next as usize, result)
     }
 
-    pub fn precedence(op: &str) -> u8 {
+    pub fn binary_operator(op: &str) -> (u8, String) {
         // These frequent expression boundaries cannot introduce a binary
         // operator. Avoid allocating a RustV text argument for each one.
         match op {
-            ")" | "]" | "}" | "{" | ";" | "," => 0,
-            _ => rv_precedence(op.into()) as u8,
+            ")" | "]" | "}" | "{" | ";" | "," => (0, String::new()),
+            _ => {
+                let (level, spelling) = rv_binary_operator(op.to_owned());
+                (level as u8, spelling)
+            }
         }
+    }
+
+    pub fn precedence(op: &str) -> u8 {
+        binary_operator(op).0
+    }
+
+    pub fn binary_pair(lhs: String, op: String, rhs: String) -> String {
+        rv_binary_pair(lhs, op, rhs)
     }
 
     pub fn binary_expression(values: Vec<String>, ops: Vec<String>, levels: Vec<u64>)

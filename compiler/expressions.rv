@@ -1,15 +1,41 @@
 // Left-associative binary expressions. Operands have already been lowered.
-fn precedence(text op) -> int {
-    if op == "||" { return 1; }
-    if op == "&&" { return 2; }
-    if op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=" { return 3; }
-    if op == "|" { return 4; }
-    if op == "^" { return 5; }
-    if op == "&" { return 6; }
-    if op == "<<" || op == ">>" { return 7; }
-    if op == "+" || op == "-" { return 8; }
-    if op == "*" || op == "/" || op == "%" { return 9; }
-    return 0;
+// Keep the spelling for lowering. The parser can move it back into the
+// expression instead of allocating it a second time.
+fn binary_operator(text op) -> (int, text) {
+    let level = if op == "||" { 1 }
+        else if op == "&&" { 2 }
+        else if op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=" { 3 }
+        else if op == "|" { 4 }
+        else if op == "^" { 5 }
+        else if op == "&" { 6 }
+        else if op == "<<" || op == ">>" { 7 }
+        else if op == "+" || op == "-" { 8 }
+        else if op == "*" || op == "/" || op == "%" { 9 }
+        else { 0 };
+    (level, op)
+}
+
+// A single reduction needs no order list or deferred opening parentheses.
+// Keep this path in RustV for both complete expressions and nested pairs.
+fn binary_pair(text lhs, text op, text rhs) -> text {
+    if (op == "==" || op == "!=") && (lhs == "Option::None" || rhs == "Option::None") {
+        if lhs == "Option::None" && rhs == "Option::None" {
+            return if op == "==" { "true" } else { "false" };
+        }
+        let method = if op == "==" { "is_none" } else { "is_some" };
+        if lhs == "Option::None" {
+            return text_join(["::core::option::Option::", method, "(&(", rhs, "))"], "");
+        }
+        return text_join(["::core::option::Option::", method, "(&(", lhs, "))"], "");
+    }
+    if op == "+" { return text_join(["RvAdd::rv_plus(", lhs, ",", rhs, ")"], ""); }
+    if op == "<<" || op == ">>" {
+        return text_join(["(", lhs, " ", op, " { let count: u64 = ", rhs, "; count & 63u64 })"], "");
+    }
+    if op == "&" || op == "^" || op == "|" {
+        return text_join(["(", lhs, " ", op, " RvInteger::bits(", rhs, "))"], "");
+    }
+    text_join(["(", lhs, " ", op, " ", rhs, ")"], "")
 }
 
 // Left-associative operators open in the reverse order of evaluation.
@@ -47,10 +73,16 @@ fn binary_expression(list<text> values, list<text> operators, list<int> levels,
         // Only a tighter operator can extend the right operand.
         let mut next = i + 1;
         let rhs = if next < list_len(levels) && levels[next] > level {
-            let nested = binary_expression(values, operators, levels, next, level + 1);
-            next = nested.next;
-            list_extend(order, nested.order);
-            nested.code
+            if next + 1 == list_len(levels) || levels[next + 1] <= level {
+                push(order, (next, next));
+                next += 1;
+                binary_pair(values[next - 1], operators[next - 1], values[next])
+            } else {
+                let nested = binary_expression(values, operators, levels, next, level + 1);
+                next = nested.next;
+                list_extend(order, nested.order);
+                nested.code
+            }
         } else {
             values[next]
         };
@@ -58,19 +90,12 @@ fn binary_expression(list<text> values, list<text> operators, list<int> levels,
         // A literal none() inspects the variant. It never compares payloads.
         // Close earlier operators before wrapping the complete operand.
         if (op == "==" || op == "!=") && (lhs == "Option::None" || rhs == "Option::None") {
-            let first = closed;
-            closed = list_len(order);
-            if lhs == "Option::None" && rhs == "Option::None" {
-                lhs = if op == "==" { "true" } else { "false" };
-                i = next;
-                continue;
+            if closed + 1 < list_len(order) && lhs != "Option::None" {
+                let prefix = binary_prefix(operators, order, start, closed, list_len(order) - 1);
+                lhs = text_join([prefix, lhs], "");
             }
-            let method = if op == "==" { "is_none" } else { "is_some" };
-            let value = if lhs == "Option::None" { rhs } else {
-                let prefix = binary_prefix(operators, order, start, first, closed - 1);
-                text_join([prefix, lhs], "")
-            };
-            lhs = text_join(["::core::option::Option::", method, "(&(", value, "))"], "");
+            closed = list_len(order);
+            lhs = binary_pair(lhs, op, rhs);
             i = next;
             continue;
         }

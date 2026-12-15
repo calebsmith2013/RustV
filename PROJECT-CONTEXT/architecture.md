@@ -278,6 +278,10 @@ Keep `assignment_at` in `compiler/syntax.rv` in sync with the seed, `bit_assignm
 
 Evaluate indices and the right operand before taking the destination's mutable borrow. `RvAdd`, `RvNumber` and `RvInteger` in `bootstrap/scalar.rs` supply the operand types for assignments whose payload comes from `?`. Run `python3 tests/bit_updates.py` to check signed and unsigned values, shift masking, evaluation order, early return and editor handling across all stages.
 
+## Operator order
+
+`compiler/expressions.rv` returns the owned operator spelling with its precedence. For a single operator, `bootstrap/parser.rs` can check the operand types and call `binary_pair` directly. A tighter pair on the right can also avoid a recursive call when the next operator has at most the enclosing precedence. Record the pair's reduction before reducing the enclosing operator. The seed uses an independent precedence parser. Run `python3 tests/operator_order.py` and `python3 tests/binary_expressions.py` for the two paths, mixed precedence, option presence and long expressions.
+
 ## Literal option comparisons
 
 The seed in [parser.rs](../bootstrap/parser.rs) and the regenerated
