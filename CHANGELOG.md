@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Nested match checks](docs/language.md#missing-combinations) point to a specific uncovered pattern in tuples, records and variants before native code generation. RustV can now prove more matches over list lengths and captured fields complete.
+
 - [User-defined bounds](docs/language.md#user-defined-bounds) let generic functions, records and enums require traits. Implement methods with `impl Trait for Type` and refer to the implementing type with `Self`. The editor suggests trait names and their methods.
 - [Function values](docs/language.md#function-values) can be named, passed, returned, stored in records or lists and called later. Closures keep read-only snapshots. Local expressions such as `|n| n + 1` infer the operand type from the addition.
 - [Methods](docs/language.md#methods-on-records-and-enums) on records and enums support value receivers, generic types, named arguments and chaining. The language server shows method signatures, completions, references and definitions.
@@ -11,7 +13,7 @@
 
 ### Changed
 
-- RustV now indexes declaration headers before reading function bodies. The bootstrap report compares eight compiler components across all three stages. SDK builders discover the same compiler sources automatically.
+- RustV now indexes declaration headers before reading function bodies. The bootstrap report compares nine compiler components across all three stages. SDK builders discover the same compiler sources automatically.
 
 ## [0.0.4](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.4) — 2026-12-14
 

@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "list_patterns.rs"]
 mod lists;
+#[path = "pattern_matrix.rs"]
+pub(super) mod matrix;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Case {
@@ -375,7 +377,7 @@ impl Coverage {
                 if coverage.is_empty() {
                     return Err("match needs an unconditional arm".into());
                 }
-                // The backend checks exhaustiveness across correlated fields.
+                // Multi-field combinations are checked after collecting declarations.
                 if let Some(child) = &coverage.payload { child.check(declarations, pos)?; }
                 Ok(())
             }
@@ -938,8 +940,12 @@ impl Parser {
             return Err("match needs an unconditional arm".into());
         }
         coverage.check(&mut self.declarations, pos)?;
-        if arms.iter().any(|arm| arm.choices.iter().any(Case::needs_extraction)) {
-            coverage.check_projected()?;
+        let projected = arms.iter().any(|arm| arm.choices.iter().any(Case::needs_extraction));
+        if !coverage.complete {
+            let fallback = if projected { coverage.check_projected().err() } else { None };
+            matrix::queue(&mut self.declarations, pos, &arms, fallback)?;
+        }
+        if projected {
             return Ok(lists::lower_match(value, arms));
         }
         if coverage.family == Some("text") {

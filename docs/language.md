@@ -1689,8 +1689,32 @@ you can write `Transfer::Progress::{received, ..}` to ignore other fields.
 Both the playground and native compiler report missing variants before
 the program runs. A guarded arm alone leaves that variant open. For
 example, after `Transfer::Error("timeout")` handle other messages with
-`Transfer::Error(message)` or finish with `_`. The native backend also
-checks payload types and exhaustiveness across combinations of fields.
+`Transfer::Error(message)` or finish with `_`.
+
+### Missing combinations
+
+Check related fields together. In this match, a closed door with a missing
+key needs its own arm.
+
+```rustv
+fn state((bool, bool) door) -> text {
+    match door {
+        (true, _) { "open" }
+        (false, true) { "locked" }
+        (false, false) { "no key" }
+    }
+}
+```
+
+Remove the last arm and the compiler points to `match` with
+`error[E0004]` and the missing pattern `(false, false)`. A conditional
+arm can fail its guard, so it still needs an unconditional alternative.
+
+The same check follows record fields, variants, nested options and results,
+integer ranges, text literals and list lengths. The compiler bounds the
+work on large matches. The backend checks the remaining cases where it
+can see the patterns. For projected lists and captures, add a final `_`
+arm if the compiler cannot prove coverage.
 
 ## Record updates and unpacking
 

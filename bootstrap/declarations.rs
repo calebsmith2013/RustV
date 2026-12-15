@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[path = "type_aliases.rs"]
 mod type_aliases;
 
+#[derive(Clone)]
 pub(super) enum Fields<F = BTreeSet<String>> {
     Unit,
     Positional(usize),
@@ -33,6 +34,7 @@ enum Usage {
     },
     Callback(String, usize),
     Match(String, BTreeSet<String>),
+    Product(super::parser::Product),
 }
 
 #[derive(Default)]
@@ -305,6 +307,20 @@ impl Declarations {
             .push((pos, Usage::Match(name.to_owned(), covered)));
     }
 
+    pub(super) fn product(&mut self, pos: usize, cases: super::parser::Product) {
+        self.pending.push((pos, Usage::Product(cases)));
+    }
+
+    pub(super) fn pattern_tags(&self, owner: &str) -> Option<Vec<(String, Fields)>> {
+        match self.types.get(owner)? {
+            Declaration::Record(fields) => Some(vec![(format!("rv_{owner}"), Fields::Named(fields.clone()))]),
+            Declaration::Enum(variants) if variants.len() <= 256 => Some(variants.iter().map(|(v, fields)| {
+                (format!("rv_{owner}::v_{v}"), fields.clone())
+            }).collect()),
+            _ => None,
+        }
+    }
+
     pub(super) fn finish_file(&mut self, offsets: &[usize]) -> Checks {
         let mut checks = std::mem::take(&mut self.pending);
         for (pos, usage) in &mut checks {
@@ -419,6 +435,7 @@ impl Declarations {
                     }
                 }
             }
+            Usage::Product(cases) => cases.check(self)?,
             Usage::Match(name, covered) => {
                 if let Some(Declaration::Enum(variants)) = self.types.get(&name) {
                     if let Some(missing) = variants.keys().find(|v| !covered.contains(*v)) {

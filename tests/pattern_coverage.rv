@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn gate(Event event) -> int {
+    match event {
+        Event::Closed { 0 }
+        Event::Open::{ready: true, ..} { 1 }
+        Event::Open::{ready: false, keys: []} { 2 }
+        Event::Open::{ready: false, keys: [_, ..]} { 3 }
+        Event::Pair(some(true), _) | Event::Pair(some(false), true) { 4 }
+        Event::Pair(some(false), false) { 5 }
+        Event::Pair(none(), _) { 6 }
+    }
+}
+
+enum Event { Open { bool ready, list<int> keys }, Closed, Pair(option<bool>, bool) }
+
+fn bucket((int, bool) pair) -> int {
+    match pair {
+        (0..=5 as small, true) { small }
+        (0..6, false) { 10 }
+        (6..=18446744073709551615, _) { 11 }
+    }
+}
+
+fn main() -> result<unit> {
+    print(f"{gate(Event::Open::{ready: false, keys: [3]})} {gate(Event::Pair(some(false), true))}");
+    print(f"{bucket((4, true))} {bucket((0, false))} {bucket((6, false))}");
+    ok(())
+}

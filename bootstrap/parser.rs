@@ -303,6 +303,7 @@ use named_arguments::{Arguments, Order};
 mod mutations;
 #[path = "patterns.rs"]
 mod patterns;
+pub(super) use patterns::matrix::Product;
 use mutations::Mutation;
 
 pub(super) fn integer_value(token: &str, negative: bool) -> Result<(i128, bool)> {

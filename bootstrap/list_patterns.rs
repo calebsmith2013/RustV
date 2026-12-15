@@ -59,6 +59,12 @@ impl List {
         self.rest.is_some() && self.min_len() == 0
     }
 
+    pub(super) fn lengths(&self) -> Option<(i128, i128)> {
+        if !self.before.iter().chain(&self.after).all(Case::irrefutable) { return None; }
+        let lo = self.min_len() as i128;
+        Some((lo, if self.rest.is_some() { u64::MAX as i128 } else { lo }))
+    }
+
     fn min_len(&self) -> usize {
         self.before.len() + self.after.len()
     }
@@ -100,7 +106,7 @@ impl List {
 impl Coverage {
     // The backend cannot see through projected slices. A single payload
     // already has recursive coverage checks, including list lengths. For
-    // correlated fields require a fallback when a shape can still fail.
+    // correlated fields retain this fallback if the matrix check is inconclusive.
     pub(super) fn check_projected(&self) -> Result<()> {
         if self.complete {
             return Ok(());

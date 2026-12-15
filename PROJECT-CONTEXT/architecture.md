@@ -71,7 +71,7 @@ The playground defers alias uses until all files have been read. Resolve nested 
 ## Tuple values
 
 - `compiler/scanner.rv` and the seed in `bootstrap/compiler.rs` separate decimal projections from fractions and ranges. `compiler/types.rv` and `bootstrap/parser.rs` preserve the trailing comma that distinguishes a one-field tuple from grouping. Keep record layout and forward callback discovery aware of nested parentheses.
-- `bootstrap/patterns.rs` handles tuple patterns. A single field reuses payload coverage. Several fields use the native exhaustiveness check, with a fallback for list projections whose tests are invisible to the backend. The playground stores tuples as records with decimal keys and a type name unavailable in source. JSON uses arrays.
+- `bootstrap/patterns.rs` handles tuple patterns. A single field reuses payload coverage. For multiple fields, `bootstrap/pattern_matrix.rs` preserves each unguarded row through declaration collection and projects intervals for the RustV search in `compiler/coverage.rv`. The independent seed lives in `bootstrap/coverage.rs`. On unknown shapes or exhausted budgets keep backend checks and the required fallback for projected lists. Run `python3 tests/pattern_coverage.py` to compare the three-bit truth tables and nested witnesses. The playground stores tuples as records with decimal keys and a type name unavailable in source. JSON uses arrays.
 - Run `python3 tests/tuples.py` and, after `make docs`, `node tests/tuples.cjs`. `tests/lsp.py` checks navigation into nested patterns.
 
 ## Record values and direct awaits

@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each row of a match selects an interval of constructors on every axis.
+// A wildcard accepts the whole interval. The last constraint on a surviving
+// row lets us skip an entire suffix, even for very wide products.
+struct PatternAxis(int size, list<int> low, list<int> high);
+struct PatternSearch(int state, list<int> path, int remaining);
+
+// States are covered (0), missing (1) and budget exhausted (2). An unknown
+// result never certifies a projected match as safe.
+fn search_patterns(list<PatternAxis> axes, list<int> last, list<int> rows,
+                   int depth, int budget) -> PatternSearch {
+    let mut left = budget;
+    if list_len(rows) == 0 { return PatternSearch(1, [], left); }
+    for row in rows {
+        if last[row] <= depth { return PatternSearch(0, [], left); }
+    }
+    let axis = axes[depth];
+    let mut choice = 0;
+    while choice < axis.size {
+        if left < list_len(rows) { return PatternSearch(2, [], 0); }
+        left -= list_len(rows);
+        let mut active = list<int>();
+        let mut next = axis.size;
+        for row in rows {
+            let low = axis.low[row];
+            let high = axis.high[row];
+            if choice < low {
+                if low < next { next = low; }
+            } else if choice < high {
+                push(active, row);
+                if high < next { next = high; }
+            }
+        }
+        let found = search_patterns(axes, last, active, depth + 1, left);
+        if found.state == 2 { return found; }
+        if found.state == 1 {
+            let mut path = found.path;
+            push(path, choice);
+            return PatternSearch(1, path, found.remaining);
+        }
+        left = found.remaining;
+        choice = next;
+    }
+    PatternSearch(0, [], left)
+}
+
+fn pattern_gap(list<PatternAxis> axes, int count, int budget) -> PatternSearch {
+    let mut rows = list<int>();
+    let mut last = list<int>();
+    for row in 0..count {
+        let mut end = 0;
+        for pos, axis in axes {
+            if axis.low[row] != 0 || axis.high[row] != axis.size { end = pos + 1; }
+        }
+        push(rows, row);
+        push(last, end);
+    }
+    let found = search_patterns(axes, last, rows, 0, budget);
+    let mut path = found.path;
+    list_reverse(path);
+    PatternSearch(found.state, path, found.remaining)
+}

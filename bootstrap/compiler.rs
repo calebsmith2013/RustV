@@ -35,6 +35,7 @@ mod signatures;
 mod symbols;
 mod methods;
 mod constraints;
+mod coverage;
 pub(crate) mod spelling;
 mod synchronous;
 #[cfg(portable_sdk)]
@@ -1418,6 +1419,24 @@ mod scanner {
     include!(env!("RUSTV_PATTERNS_RS"));
     include!(env!("RUSTV_SYMBOLS_RS"));
     include!(env!("RUSTV_CONSTRAINTS_RS"));
+    include!(env!("RUSTV_COVERAGE_RS"));
+
+    pub(super) fn pattern_gap(axes: Vec<super::coverage::Axis>, count: usize, budget: usize)
+        -> super::coverage::Decision
+    {
+        use super::coverage::Decision;
+        let items = axes.into_iter().map(|a| rv_PatternAxis {
+            p_size: a.size,
+            p_low: RvList::new(a.low),
+            p_high: RvList::new(a.high),
+        }).collect();
+        let answer = block_on(rv_pattern_gap(RvList::new(items), count as u64, budget as u64));
+        match answer.p_state {
+            0 => Decision::Covered,
+            1 => Decision::Missing(Arc::unwrap_or_clone(answer.p_path.0)),
+            _ => Decision::Unknown,
+        }
+    }
 
     pub(super) fn check_contract(
         name: &str,
