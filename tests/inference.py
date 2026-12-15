@@ -71,6 +71,25 @@ fn main() {
     let mark = match true { true if 83 { 1 } _ { 0 } };
 }''', [('"no"', "int", "text"), ("false;", "int", "bool"), ("42", "bool", "int"),
        ('"high"', "int", "text"), ("83", "bool", "int")])
+    check(work, '''fn nested() -> bool { 4 + 3 * 2 }
+fn wrong() {
+    let mut points = 3;
+    points = false;
+    points += "three";
+}
+fn check_flags() {
+    let active = 4 < 8;
+    if active && 7 { print("never"); }
+    let mark: text = 1 + 2 * 3 < 9 && !false || 8 >= 9;
+}
+fn main() {
+    if false { let label = "name" + 3; }
+    let bits = 42i64 >> 2i64;
+    let flag = !19;
+    let pair = 4 * (2 + "x");
+}''', [("4 + 3", "bool", "int"), ("false;", "int", "bool"), ('"three"', "int", "text"),
+       ("7 {", "bool", "int"), ("1 + 2", "text", "bool"), ("3; }", "text", "int"),
+       ("2i64;", "int", "i64"), ("19", "bool", "int"), ('"x"', "int", "text")])
     fields = '''fn identity<T>(T value) -> T { value }
 fn unused() {
     let enabled = false;
@@ -99,12 +118,40 @@ fn main() {}'''
                 assert any(f"fields.rv:4:{col}:" in line and text in line
                            for line in proc.stderr.splitlines()), proc.stderr
 
+    invalid = work / "operators.rv"
+    invalid.write_text("""fn identity<T>(T value) -> T { value }
+fn main() {
+    let mut flag = false;
+    flag += true;
+    let other = flag + false;
+    let bits = identity(3.0) | 4.5;
+    let word = ~"bits";
+    let negative = -42;
+    let missing = true * true;
+}
+""", encoding="utf-8")
+    for stage in STAGES:
+        for mode in ("emit-module", "emit-sync", "check"):
+            command = [stage, mode, invalid] + ([] if mode == "check" else ["-o", work / "bad.rs"])
+            proc = subprocess.run(command, capture_output=True, text=True, timeout=20,
+                                  env=dict(os.environ, PATH="", RUSTV_RAW_ERRORS="0"))
+            assert proc.returncode and proc.stderr.count("error[E0277]") == 6, proc.stderr
+            for line, message in [(4, "`+=` expects"), (5, "`+` expects"),
+                                  (6, "bit operations"), (7, "bit operations"),
+                                  (8, "negation requires"), (9, "arithmetic requires")]:
+                assert any(f"operators.rv:{line}:" in text and message in text
+                           for text in proc.stderr.splitlines()), proc.stderr
+
     valid = work / "valid.rv"
     valid.write_text('''type Note = text;
 fn identity<T>(T value) -> T { value }
 fn choose<T>(list<T> items, T otherwise) -> T { otherwise }
 fn render(Note value) -> text { value }
 fn main() -> result<unit> {
+    let size: i64 = ((1i64 << 4) + -1i64) >> 1;
+    let mut filled = 2 * 3 + 4 == 10 && size == 7i64;
+    filled = !filled || (~1 & 6) == 6;
+    if !filled { return err("precedence"); }
     let name: text = identity("pine");
     let count: int = identity(5);
     let empty: list<bool> = [];

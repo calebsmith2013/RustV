@@ -370,11 +370,16 @@ fn main() {}"""
 fn size(int n) -> int { n }
 fn main() {
     if false { print(f"🌱 {size(true)}"); }
+    let mut n = 1 + 3 * 4;
+    print("🌱"); n = "bad";
+    if n < 9 && 23 { print("never"); }
 }"""
         edit(26, sample)
         errors = diagnostics(26)
-        assert len(errors) == 2, errors
-        for word, kind in [('"oops"', "text"), ("true", "bool")]:
+        assert len(errors) == 4, errors
+        assert any(error["range"]["start"] == position(sample, "23")
+                   and "expected `bool`, found `int`" in error["message"] for error in errors), errors
+        for word, kind in [('"oops"', "text"), ("true", "bool"), ('"bad"', "text")]:
             assert any(error["range"]["start"] == position(sample, word)
                        and f"expected `int`, found `{kind}`" in error["message"] for error in errors), errors
         sample = """fn state((bool, bool) input) -> text {

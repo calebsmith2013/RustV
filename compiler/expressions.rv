@@ -11,16 +11,21 @@ fn precedence(text op) -> int {
     if op == "*" || op == "/" || op == "%" { return 9; }
     return 0;
 }
-struct Expression(text code, int next);
+// Each pair reduces two operand slots after all tighter operators on
+// the right. Type checking follows the exact same order as lowering.
+struct Expression(text code, int next, list<(int, int)> order);
 fn binary_expression(list<text> values, list<text> operators, int start, int minimum) -> Expression {
     let mut lhs = values[start];
     let mut opens = list<text>();
+    let mut order = list<(int, int)>();
     let mut i = start;
     while i < list_len(operators) {
         let op = operators[i];
         let level = precedence(op);
         if level < minimum { break; }
         let rhs = binary_expression(values, operators, i + 1, level + 1);
+        for pair in rhs.order { push(order, pair); }
+        push(order, (start, i));
         // A literal none() inspects the variant. It never compares payloads.
         // Close earlier operators before wrapping the complete operand.
         if (op == "==" || op == "!=") && (lhs == "Option::None" || rhs.code == "Option::None") {
@@ -62,7 +67,7 @@ fn binary_expression(list<text> values, list<text> operators, int start, int min
         text_append(lhs, ")");
         i = rhs.next;
     }
-    if i == start { return Expression(lhs, i); }
+    if i == start { return Expression(lhs, i, order); }
     list_reverse(opens);
-    return Expression(text_join([text_join(opens, ""), lhs], ""), i);
+    return Expression(text_join([text_join(opens, ""), lhs], ""), i, order);
 }

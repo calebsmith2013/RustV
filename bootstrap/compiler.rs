@@ -1737,14 +1737,9 @@ mod scanner {
         rv_precedence(op.into()) as u8
     }
 
-    pub fn binary_expression(values: Vec<String>, ops: Vec<String>) -> String {
-        rv_binary_expression(
-            RvList::new(values),
-            RvList::new(ops),
-            0,
-            1,
-        )
-        .p_code
+    pub fn binary_expression(values: Vec<String>, ops: Vec<String>) -> (String, Vec<(u64, u64)>) {
+        let expression = rv_binary_expression(RvList::new(values), RvList::new(ops), 0, 1);
+        (expression.p_code, Arc::unwrap_or_clone(expression.p_order.0))
     }
 
     pub fn record_fields(tokens: Vec<String>) -> Option<Vec<usize>> {

@@ -2198,7 +2198,13 @@ before it generates host code. For instance, a function declared
 `if false`. This check also runs for `emit-module` and `emit-sync`.
 Each generic call gets its own type variables. Supplying an integer and
 a string for two parameters of the same type `T` reports a mismatch at
-the inconsistent value. The host compiler checks the remaining cases,
+the inconsistent value.
+
+RustV also checks operator operands and assignments to local variables.
+In `let mut count = 1 + 2 * 3;` the type of `count` is `int`. Assigning
+`false` to it points to the boolean with `E0308`. An operation such as
+`true + false` points to `+` with `E0277` because addition needs numbers
+or text. The host compiler checks the remaining cases,
 including operations on imported types and trait implementations.
 
 For a misspelled local such as `socre`, the compiler checks the names in scope. It suggests `score` if that is the only closest match. It can also suggest a module name in an import, an alias or a sequence operation. If you forgot to import a standard module, the diagnostic shows the line to add. The [playground](playground.md#fix-a-spelling-mistake) can apply these edits for you.

@@ -90,6 +90,35 @@ fn solve_types(terms: &[Term], edges: &[(Id, Id)]) -> Solution {
     Solution { links, conflicts }
 }
 
+#[derive(Clone, Copy)]
+enum Requirement {
+    Field(Field),
+    Add,
+    Append,
+    Number,
+    Signed,
+    Integer,
+}
+
+impl Requirement {
+    fn problem(self, name: &str) -> Option<&'static str> {
+        let integer = matches!(name, "int" | "i64");
+        let number = integer || matches!(name, "f32" | "f64");
+        match self {
+            Self::Field(format) => format.problem(name),
+            Self::Add if !number && name != "text" =>
+                Some("`+` expects two text values or two numbers of the same type"),
+            Self::Append if !number && name != "text" =>
+                Some("`+=` expects two text values or two numbers of the same type"),
+            Self::Number if !number => Some("arithmetic requires int, i64, f32 or f64"),
+            Self::Signed if !matches!(name, "i64" | "f32" | "f64") =>
+                Some("negation requires i64, f32 or f64"),
+            Self::Integer if !integer => Some("bit operations require int or i64"),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Graph {
     terms: Vec<Term>,
@@ -99,7 +128,7 @@ pub(super) struct Graph {
     positions: Vec<usize>,
     calls: HashMap<usize, (usize, usize, usize)>,
     values: HashMap<usize, (usize, Id)>,
-    fields: Vec<(usize, Id, Field)>,
+    requirements: Vec<(usize, Id, Requirement)>,
 }
 
 pub(super) struct Issue {
@@ -167,13 +196,74 @@ impl Graph {
         }
     }
 
-    pub fn field(&mut self, pos: usize, id: Id, requirement: Field) {
+    pub fn field(&mut self, pos: usize, id: Id, format: Field) {
+        self.require(pos, id, Requirement::Field(format));
+    }
+
+    pub fn prefix(&mut self, pos: usize, op: &str, id: Id) -> Id {
+        match op {
+            "!" => {
+                let boolean = self.atom("bool");
+                self.expect(pos + 1, boolean, id);
+                boolean
+            }
+            "~" => {
+                self.require(pos, id, Requirement::Integer);
+                id
+            }
+            "-" => {
+                self.require(pos, id, Requirement::Signed);
+                id
+            }
+            _ => UNKNOWN,
+        }
+    }
+
+    pub fn binary(
+        &mut self,
+        left: (usize, Id),
+        op: &str,
+        pos: usize,
+        right: (usize, Id),
+    ) -> Id {
+        let (at, lhs) = left;
+        let (start, rhs) = right;
+        match op {
+            "&&" | "||" => {
+                let boolean = self.atom("bool");
+                self.expect(at, boolean, lhs);
+                self.expect(start, boolean, rhs);
+                boolean
+            }
+            "<<" | ">>" => {
+                let count = self.atom("int");
+                self.expect(start, count, rhs);
+                self.require(pos, lhs, Requirement::Integer);
+                lhs
+            }
+            _ => {
+                self.expect(start, lhs, rhs);
+                let requirement = match op {
+                    "==" | "!=" | "<" | "<=" | ">" | ">=" => return self.atom("bool"),
+                    "=" => return lhs,
+                    "+" => Requirement::Add,
+                    "+=" => Requirement::Append,
+                    "&" | "^" | "|" => Requirement::Integer,
+                    _ => Requirement::Number,
+                };
+                self.require(pos, lhs, requirement);
+                lhs
+            }
+        }
+    }
+
+    fn require(&mut self, pos: usize, id: Id, requirement: Requirement) {
         // An inferred return type may still be waiting on a call argument.
         // Keep unknown host types opaque and skip known compatible values.
         if id != UNKNOWN {
             let name = &self.terms[id as usize].name;
             if name == "?" || requirement.problem(name).is_some() {
-                self.fields.push((pos, id, requirement));
+                self.requirements.push((pos, id, requirement));
             }
         }
     }
@@ -262,7 +352,7 @@ impl Graph {
     }
 
     pub fn finish(self, starts: &[usize]) -> Vec<Issue> {
-        if self.edges.is_empty() && self.fields.is_empty() {
+        if self.edges.is_empty() && self.requirements.is_empty() {
             return vec![];
         }
         let Solution { links, conflicts } = solve_types(&self.terms, &self.edges);
@@ -284,7 +374,7 @@ impl Graph {
                 })
             })
             .collect();
-        for &(pos, id, requirement) in &self.fields {
+        for &(pos, id, requirement) in &self.requirements {
             if issues.len() >= 64 { break; }
             let Some(found) = self.show(&links, id, &mut 192) else { continue; };
             if found == "_" { continue; }

@@ -1768,8 +1768,12 @@ impl Parser {
             v_Wrap { p_left: left, p_right: right, p_prefix: prefix } => {
                 let start = self.words.pos;
                 let value = self.expression(scope, if prefix { PREFIX } else { 0 })?;
-                if !prefix {
-                    let item = self.expression_type(scope, start);
+                let item = self.expression_type(scope, start);
+                if prefix {
+                    let graph = &mut self.declarations.typing.graph;
+                    let ty = graph.prefix(first, &self.words.all[first], item);
+                    graph.remember(first, self.words.pos, ty);
+                } else {
                     self.end_arguments()?;
                     let graph = &mut self.declarations.typing.graph;
                     let wrapped = match self.words.all[first].as_str() {
@@ -1934,6 +1938,8 @@ impl Parser {
         {
             let mut values = Vec::new();
             let mut operators = Vec::new();
+            let mut operands = Vec::new();
+            let mut start = first;
             while let Some(op) = binary_operator(self.words.as_slice()) {
                 let level = super::scanner::precedence(op);
                 if level == 0 || level < minimum {
@@ -1941,12 +1947,29 @@ impl Parser {
                 }
                 values.push(lhs);
                 operators.push(op.to_owned());
-                self.words.pos += if matches!(op, "<<" | ">>" | ">=") { 2 } else { 1 };
+                let width = if matches!(op, "<<" | ">>" | ">=") { 2 } else { 1 };
+                let ty = self.expression_type(scope, start);
+                operands.push((start, ty, self.words.pos));
+                self.words.pos += width;
+                start = self.words.pos;
                 lhs = self.expression(scope, PREFIX)?;
             }
             if !operators.is_empty() {
                 values.push(lhs);
-                lhs = super::scanner::binary_expression(values, operators);
+                let ty = self.expression_type(scope, start);
+                operands.push((start, ty, self.words.pos));
+                let (code, order) = super::scanner::binary_expression(values, operators);
+                let graph = &mut self.declarations.typing.graph;
+                for (left, op) in order {
+                    let (left, op) = (left as usize, op as usize);
+                    let (a, x, _) = operands[left];
+                    let (b, y, _) = operands[op + 1];
+                    let position = operands[op].2;
+                    let name = binary_operator(&self.words.all[position..]).unwrap();
+                    operands[left].1 = graph.binary((a, x), name, position, (b, y));
+                }
+                graph.remember(first, self.words.pos, operands[0].1);
+                lhs = code;
             }
         }
         #[cfg(not(rv_scanner))]
@@ -1958,8 +1981,15 @@ impl Parser {
                     break;
                 }
                 let op = op.to_owned();
+                let position = self.words.pos;
+                let left = self.expression_type(scope, first);
                 self.words.pos += if matches!(op.as_str(), "<<" | ">>" | ">=") { 2 } else { 1 };
+                let start = self.words.pos;
                 let rhs = self.expression(scope, precedence + 1)?;
+                let right = self.expression_type(scope, start);
+                let graph = &mut self.declarations.typing.graph;
+                let result = graph.binary((first, left), &op, position, (start, right));
+                graph.remember(first, self.words.pos, result);
                 // Match compiler/expressions.rv. Only the literal can skip
                 // the payload's equality bound, on either side of the test.
                 if matches!(op.as_str(), "==" | "!=")
@@ -2383,9 +2413,18 @@ impl Parser {
                 code.push_str(&format!("let {mutable}p_{local}{annotation} = {value};\n"));
             }
             v_Assignment => {
+                let first = self.words.pos;
                 let (indices, place, element) = self.place_path(scope, true)?;
+                let position = self.words.pos;
                 let op = self.take()?;
+                let start = self.words.pos;
                 let value = self.expression(scope, 0)?;
+                if position == first + 1 {
+                    if let Some(&left) = scope.types.get(&self.words.all[first]) {
+                        let right = self.expression_type(scope, start);
+                        self.declarations.typing.graph.binary((first, left), &op, position, (start, right));
+                    }
+                }
                 if let Some(index) = element {
                     let update = if op == "+=" {
                         "RvAdd::rv_add_assign(item, rhs)".to_owned()
