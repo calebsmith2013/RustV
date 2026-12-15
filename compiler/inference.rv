@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A term is an index into the shared type table. Zero is opaque to RustV.
-// A fresh term named "?" represents a type parameter at a single call.
-struct TypeTerm(text name, list<int> args);
+// A variable represents a type parameter at a single call. Keep distinct
+// names in a per-file table and use a small key when comparing terms.
+copy enum TypeKind { Variable, Bytes, List, Tuple, Option, Result, Function, Named(int) }
+struct TypeTerm(TypeKind kind, list<int> args);
 struct TypePair(int expected, int actual);
 enum Projection { Direct, Item(int), Tuple(int), Payload, Input(int), Output }
 struct TypeEdge(int expected, int actual, Projection access);
@@ -11,8 +13,9 @@ struct InferredTypes(list<int> links, list<TypeConflict> conflicts);
 fn type_root(list<int> links, int id) -> int {
     let mut pos = id;
     for _ in 0..128 {
-        if links[pos] == pos { return pos; }
-        pos = links[pos];
+        let next = links[pos];
+        if next == pos { return pos; }
+        pos = next;
     }
     0
 }
@@ -37,24 +40,24 @@ fn can_bind_type(list<TypeTerm> terms, list<int> links, int variable, int term) 
 fn projected_type(TypeTerm source, Projection access) -> int {
     match access {
         Projection::Item(byte_type) {
-            if source.name == "bytes" { return byte_type; }
-            if source.name == "list" && list_len(source.args) == 1 { return source.args[0]; }
+            if source.kind == TypeKind::Bytes { return byte_type; }
+            if source.kind == TypeKind::List && list_len(source.args) == 1 { return source.args[0]; }
         }
         Projection::Tuple(index) {
-            if source.name == "tuple" && index < list_len(source.args) { return source.args[index]; }
+            if source.kind == TypeKind::Tuple && index < list_len(source.args) { return source.args[index]; }
         }
         Projection::Payload {
-            if (source.name == "option" || source.name == "result") && list_len(source.args) > 0 {
+            if (source.kind == TypeKind::Option || source.kind == TypeKind::Result) && list_len(source.args) > 0 {
                 return source.args[0];
             }
         }
         Projection::Input(index) {
-            if source.name == "fn" && index + 1 < list_len(source.args) {
+            if source.kind == TypeKind::Function && index + 1 < list_len(source.args) {
                 return source.args[index];
             }
         }
         Projection::Output {
-            if source.name == "fn" && list_len(source.args) > 0 {
+            if source.kind == TypeKind::Function && list_len(source.args) > 0 {
                 return source.args[list_len(source.args) - 1];
             }
         }
@@ -82,11 +85,12 @@ fn infer_types(list<TypeTerm> terms, list<TypeEdge> edges) -> InferredTypes {
             if a == b || a == 0 || b == 0 { continue; }
             let expected = terms[a];
             let actual = terms[b];
-            if expected.name == "?" {
-                if can_bind_type(terms, links, a, b) { links[a] = b; }
-            } else if actual.name == "?" {
-                if can_bind_type(terms, links, b, a) { links[b] = a; }
-            } else if expected.name != actual.name || list_len(expected.args) != list_len(actual.args) {
+            // Distinct, nonzero roots with no children cannot form a cycle.
+            if expected.kind == TypeKind::Variable {
+                if list_len(actual.args) == 0 || can_bind_type(terms, links, a, b) { links[a] = b; }
+            } else if actual.kind == TypeKind::Variable {
+                if list_len(expected.args) == 0 || can_bind_type(terms, links, b, a) { links[b] = a; }
+            } else if expected.kind != actual.kind || list_len(expected.args) != list_len(actual.args) {
                 push(conflicts, TypeConflict(edge, a, b));
                 break;
             } else {
