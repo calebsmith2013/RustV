@@ -445,8 +445,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/type_report.py
 	python3 tests/source_diagnostics.py
 	python3 tests/recovery.py
-	python3 tests/compiler_fuzz.py
-	python3 tests/compiler_fuzz.py --declarations
+	python3 tests/compiler_fuzz.py --native
+	python3 tests/compiler_fuzz.py --native --declarations
 	python3 tests/standard_records.py
 	python3 tests/library_types.py
 	python3 tests/standard_calls.py

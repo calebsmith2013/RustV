@@ -110,12 +110,28 @@ def exercise(root, drivers, seed, declarations=False):
         raise AssertionError(f"{text}{exc}") from exc
     finally:
         path.unlink()
-    return int(response["ok"])
+    return text if response["ok"] else None
+
+
+def check_native(root, driver, seed, text):
+    # Never execute a generated program. The native type checker is an
+    # independent check on programs accepted by every frontend stage.
+    path = root / f"accepted-{seed}.rv"
+    path.write_bytes(text.encode())
+    try:
+        result = subprocess.run([driver, "check", "--lib", path],
+                                encoding="utf-8", errors="replace", capture_output=True, timeout=60)
+        if result.returncode:
+            raise AssertionError(f"{text}{driver} rejected an accepted case\n{result.stderr}")
+    finally:
+        path.unlink()
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--declarations", action="store_true", help="mutate headers, constraints and array sizes")
+    cli.add_argument("--native", action="store_true",
+                     help="also type-check each distinct accepted case with the last native driver")
     cli.add_argument("--seed", type=int, default=1000)
     cli.add_argument("--cases", type=int, default=192)
     cli.add_argument("--jobs", type=int, default=3)
@@ -124,10 +140,27 @@ def main():
     if min(args.cases, args.jobs) < 1:
         cli.error("cases and jobs must be positive")
     with TemporaryDirectory(prefix="RustV compiler cases ") as tmp, ThreadPoolExecutor(args.jobs) as pool:
-        total = sum(pool.map(lambda seed: exercise(Path(tmp), args.drivers, seed, args.declarations),
-                             range(args.seed, args.seed + args.cases)))
-    print(f"{args.cases} cases from seed {args.seed} across {len(args.drivers)} stages, "
+        seeds = range(args.seed, args.seed + args.cases)
+        root = Path(tmp)
+        results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations), seeds)
+        total = 0
+        distinct = {}
+        for seed, text in zip(seeds, results):
+            if text is None:
+                continue
+            total += 1
+            if args.native:
+                # The seed comment is the only difference between many
+                # pristine samples. Keep the first seed for reproduction.
+                distinct.setdefault(text.partition("\n")[2], (seed, text))
+        for seed, text in distinct.values():
+            check_native(root, args.drivers[-1], seed, text)
+    cases = "case" if args.cases == 1 else "cases"
+    stages = "stage" if len(args.drivers) == 1 else "stages"
+    print(f"{args.cases} {cases} from seed {args.seed} across {len(args.drivers)} {stages}, "
           f"{total} accepted and {args.cases - total} rejected")
+    if args.native:
+        print(f"Native checks passed for {len(distinct)} distinct accepted inputs")
 
 
 if __name__ == "__main__":

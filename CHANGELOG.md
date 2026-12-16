@@ -96,7 +96,7 @@
 
 - Calling a trait method on a generic record field reached through `?` now preserves the inferred receiver type even when a concrete implementation overrides the default.
 
-- Malformed array lengths produce matching diagnostic spans in all compiler stages. The differential test suite now mutates declaration headers, trait arguments, bounds and array lengths.
+- Malformed array lengths produce matching diagnostic spans in all compiler stages. The differential test suite now mutates declaration headers, trait arguments, bounds and array lengths. `make check-language` also checks distinct accepted cases with the native backend to catch errors shared by all three stages.
 
 - Named scalar constants carry their type into generic calls and record initializers, including calls to `to_int` and `to_i64`.
 
