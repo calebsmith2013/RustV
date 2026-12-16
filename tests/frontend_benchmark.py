@@ -45,13 +45,35 @@ with TemporaryDirectory() as tmp, patch("bench_frontend.translate") as checked:
     assert len(inputs) == 5 and len({sources[0].name for _, sources in inputs}) == 5
     earlier = work / "old"
     current = work / "new"
-    for name, sources in inputs:
-        row = measure(name, sources, [current], 2, work, None, earlier, startup=True)
-        assert row["input_bytes"] > 0 and "generated_bytes" not in row
-        assert set(row["median_ms"]) == {"new", "reference"}
-        calls = [args.args[0] for args in checked.call_args_list]
-        assert [command[0] for command in calls] == [current, earlier, earlier, current, current, earlier]
-        assert all(command[1:] == ["check", "--fast", *sources] for command in calls)
-        checked.reset_mock()
+    rows = measure(inputs, [current], 2, work, None, earlier, startup=True)
+    assert [row["workload"] for row in rows] == [name for name, _ in inputs]
+    assert all(row["input_bytes"] > 0 and "generated_bytes" not in row for row in rows)
+    assert all(set(row["median_ms"]) == {"new", "reference"} for row in rows)
+    calls = [args.args[0] for args in checked.call_args_list]
+    assert len(calls) == 3 * len(inputs) * 2
+    for i, (_, sources) in enumerate(inputs):
+        commands = [cmd for cmd in calls if cmd[1:] == ["check", "--fast", *sources]]
+        pair = [earlier, current] if i % 2 else [current, earlier]
+        assert [command[0] for command in commands] == pair + pair[::-1] + pair
+    for i in range(3):
+        start = i * len(inputs) * 2
+        order = calls[start:start + len(inputs) * 2:2]
+        assert [cmd[3:] for cmd in order] == [sources for _, sources in inputs[i:] + inputs[:i]]
 
-print("Frontend waits, compiler errors, timeouts and fresh source checks passed")
+    def emit(command, _):
+        driver, _, source, _, output = command
+        output.write_bytes(driver.name.encode() + source.read_bytes())
+
+    checked.side_effect = emit
+    rows = measure(inputs, [current], 1, work, None, earlier)
+    for row, (_, sources) in zip(rows, inputs):
+        assert row["generated_bytes"] == sources[0].stat().st_size + len(current.name)
+        assert row["sha256"] != row["reference"]["sha256"]
+    try:
+        measure(inputs, [current, work / "other"], 1, work, None, earlier)
+    except SystemExit as failure:
+        assert "Inconsistent current output" in str(failure)
+    else:
+        raise AssertionError("different output from a current compiler went unnoticed")
+
+print("Frontend waits, errors, interleaved workload and driver order, output and fresh checks passed")

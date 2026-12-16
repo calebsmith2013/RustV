@@ -20,7 +20,7 @@ These are development goals. Track implemented behavior in the changelog and kee
 
 ### Compiler baseline
 
-Use stage-one drivers built with `-Copt-level=2`. Supply the 23 RustV compiler files at `8c4c731` to both drivers with `--compiler-sources`. The four [translation workloads](../docs/toolchain.md#profile-translation) include 4,000 linked variables. Two DHAT runs on Linux at that revision agreed on 538,661 allocations (113,355 compiler, 107,585 generic headers, 74,475 comparisons and 243,246 linked variables). The median instruction count on generic headers was 64.2 million. The 20% reduction targets are at most 430,928 allocations and 51.36 million instructions. For elapsed time, compare sums of the four workload medians in paired runs of `tools/bench_frontend.py --links 4000`.
+Use stage-one drivers built with `-Copt-level=2`. Supply the 23 RustV compiler files at `8c4c731` to both drivers with `--compiler-sources`. The four [translation workloads](../docs/toolchain.md#profile-translation) include 4,000 linked variables. Two DHAT runs on Linux at that revision agreed on 538,661 allocations (113,355 compiler, 107,585 generic headers, 74,475 comparisons and 243,246 linked variables). The median instruction count on generic headers was 64.2 million. The 20% reduction targets are at most 430,928 allocations and 51.36 million instructions. For elapsed time, compare sums of the four workload medians in paired runs of `tools/bench_frontend.py --links 4000`. Use the same benchmark script for both drivers. It interleaves all workloads in a round after warmup. Repeat the comparison and retain the range because CPU frequency can vary during a run.
 
 ### Editor feedback
 

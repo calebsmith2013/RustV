@@ -585,14 +585,17 @@ variables before assigning a concrete value. Checking that value must
 resolve the whole group. The other workloads cover the compiler sources,
 generic signatures and comparisons.
 
-The tool warms each driver, rotates the order, and checks that the current
-stages produce identical Rust. It checks the previous version separately.
+The tool warms each driver on every workload. Each round measures every
+workload, rotating which program runs first and which driver starts each
+pair. This spreads changes in machine load across the suite. The tool checks
+that the current stages produce identical Rust and checks the previous
+version separately.
 `build/bench-frontend.json` includes input hashes, generated size, clone and
 pin counts, and median elapsed time for each workload. On systems with
 child process accounting it includes CPU time as well. To compare short
 runs with an older compiler, run both drivers with the current tool.
 Earlier versions could include an extra polling delay on Unix. Positive reductions
-mean the new driver took less time. Totals add the three medians. They
+mean the new driver took less time. Totals add the workload medians. They
 exclude the Rust backend and linker.
 
 ### Profile translation

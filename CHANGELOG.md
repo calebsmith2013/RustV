@@ -44,6 +44,8 @@
 
 ### Changed
 
+- The frontend benchmark interleaves all workloads in each round, rotates the driver order per case and checks each translation against its own warmup. This makes repeated comparisons less sensitive to changes in CPU speed.
+
 - Expression parsing borrows names and numeric tokens, reuses local binding lookups and passes the decoded operator to RustV for precedence. This removes temporary text allocations from the checking and translation paths.
 
 - The compiler can reuse an owned collection in updates with `()` arguments and transfer a record field on its final read in a returned call. Repeated reads, captured values and conditional exits keep their snapshots.
