@@ -418,10 +418,15 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
     header.append("const RUSTV_CALLS = " + json.dumps(calls, separators=(",", ":")) + ";")
     for key, value in data.items():
         header.append(f"const LANTERN_{key} = " + json.dumps(value, separators=(",", ":")) + ";")
+    # Keep the full source for the API index. The manual runner consumes
+    # only the shared part of the library. Compiled targets use both parts.
+    collections, marker, _ = (ROOT / "core/collections.rv").read_text().partition("// @compiled-only")
+    if not marker:
+        raise ValueError("missing collections target boundary")
     libraries = {"lantern": api, "editing": [(ROOT / "core/editing.rv").read_text()],
                  "geo": [(ROOT / "core/geo.rv").read_text()],
                  "grid": [(ROOT / "core/grid.rv").read_text()],
-                 "collections": [(ROOT / "core/collections.rv").read_text()],
+                 "collections": [collections],
                  "history": [(ROOT / "core/history.rv").read_text()],
                  "music": [(ROOT / "core/music.rv").read_text(), (ROOT / "core/notes.rv").read_text()],
                  "pcm": [(ROOT / "core/pcm.rv").read_text()],

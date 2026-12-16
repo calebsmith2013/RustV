@@ -64,6 +64,8 @@
 
 ### Fixed
 
+- The HTML manual builds with the new collection extensions. Their native examples and signatures remain in the reference while the example runner loads the collection operations it supports.
+
 - Calling a trait method on a generic record field reached through `?` now preserves the inferred receiver type even when a concrete implementation overrides the default.
 
 - Malformed array lengths produce matching diagnostic spans in all compiler stages. The differential test suite now mutates declaration headers, trait arguments, bounds and array lengths.

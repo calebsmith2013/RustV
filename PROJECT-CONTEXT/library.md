@@ -102,6 +102,8 @@ When `std iter` is imported, `bootstrap/parser.rs` emits loops over `Advance` fr
 
 ## Bounded collections
 
+Keep native, synchronous and compiled web collection extensions after `// @compiled-only` in `core/collections.rv`. The manual lists the entire file but includes only its shared prefix in the example runner. The interpreter lacks compound bitwise stores and process-local hashing. Verify both sets with `make docs`, `python3 tests/docs_read.py` and `node tests/docs_api.cjs`.
+
 `core/collections.rv` grows a ring only while new slots are needed. Head is the oldest element. Clear a popped slot to release the old value. Capacity zero returns any pushed item as displaced. Bitsets number the least significant bit of word zero first. Mask padding on complement so count and iteration remain valid. Keep `stdlib/modules/collections_types.rs` and the synchronous imports in step. `python3 tests/rings.py` checks wraparound, snapshots, 64-bit boundaries and the manual examples against independent models.
 
 ## Ordered collections and graphs

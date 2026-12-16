@@ -390,6 +390,7 @@ fn multi_invert<K: ord, V: ord>(MultiMap<K, V> index) -> MultiMap<V, K> {
     multimap([for (key, value) in multi_entries(index) { (value, key) }])
 }
 
+// @compiled-only
 // Grow only while the ring is filling. A pop clears its slot so the
 // returned ring cannot keep the element alive through unused storage.
 struct Ring<T>(int capacity, int head, int count, list<option<T>> slots);
