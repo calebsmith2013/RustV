@@ -6,12 +6,23 @@ Keep the source preview in [the README](../README.md) separate from the stable i
 
 ## 0.0.6 development
 
-The editor catalog now indexes 2,258 calls. The manual contains 584 API examples. [Native workspaces](projects.md#native-workspaces) group packages for checks, tests, dependency reports and lock updates. Short standalone programs can run without starting scheduler threads. See [runtime measurements](verification.md#native-runtime-measurements). The library adds structured errors, streaming I/O, graph analysis, fallible values, interval operations and rolling statistics. See [library verification](library.md).
+Use the untagged [0.0.5 development snapshot](https://github.com/ktheindifferent/RustV/commit/511e65c) as the baseline. Prioritize language semantics, the compiler architecture, library design and speed. Backward compatibility becomes a goal at 1.0. Record incompatible changes in the changelog. Leave playground changes, new games and tutorials on hold.
 
-The [0.0.5 development snapshot](https://github.com/ktheindifferent/RustV/commit/511e65c) is part of main and has no release tag. Use it as a performance baseline. Backward compatibility becomes a goal at 1.0. Until then prioritize language semantics, the compiler architecture, library design and speed. Record intentional source changes in the changelog. Keep the three compiler stages in agreement and verify current programs on native and compiled WebAssembly. Leave playground changes, new games and tutorials on hold.
+| Area | Changes since the snapshot |
+| --- | --- |
+| Language | [Supertraits](../docs/language.md#supertraits) let generic code use inherited methods and bounds. RustV also supports default methods, associated functions, function values, user-defined iteration, recursive boxes and ordered records. |
+| Compiler | [Fast checks](../docs/toolchain.md#check-rustv-without-a-rust-compiler) work without rustc or Cargo. The part of the [compiler](architecture.md#compiler) written in RustV grew from 12 components and 56 functions to 23 components and 75 functions. Native code generation still uses Rust. |
+| Library | The [API catalog](../bootstrap/lsp/catalog.api) grew from 2,044 to 2,258 calls. The 211 standard library additions cover iterators, binary records, intervals, graphs, errors, streaming I/O, integer math and rolling statistics. The three new core calls are `box`, `unbox` and `text_byte_at`. |
+| Tools | [Workspaces](projects.md#native-workspaces) group packages for checks, tests and lock updates. The editor shows inferred types and suggests missing bounds. [Project references](editor.md#project-api-documentation) link traits and their implementations. |
+| Runtime | Short commands can skip the scheduler pool. Direct calls, borrowed reads and local list construction reduce work in [native benchmarks](../docs/capabilities.md#measure-the-cost). Regenerate [asynchronous Rust modules](../docs/embedded.md#typed-host-functions) with the matching SDK. |
 
-- RustV now checks sources without a backend, resolves inferred generic bounds, and supports associated functions, default trait methods and inherited bounds. User-defined iteration and 35 more iterator operations work on main. The compiler has 23 RustV components containing 75 functions, including callback classification, spelling suggestions, recursive data validation, block exit checks, argument planning, generic body checks, incremental edits, native call planning and single-use argument transfers. [Architecture](architecture.md#incremental-source-checks)
-- On 2026-12-15, two stage-one compilers built with `-Copt-level=2` ran the [edit benchmark](../tools/bench_edits.py) on a shared Linux host. Over 12 rounds with 12 files and 176 library functions, median valid edit time fell from 1,414 ms at `511e65c` to 73 ms. Errors took 233 ms and 72 ms respectively. This includes the switch to source checks and the editor delay changing from 140 to 60 ms. The current frontend alone took 9 ms per body edit and 35 ms per signature change over 20 rounds. Treat these as workload observations. Native compilation is separate.
+Run `make bootstrap-report` to compare the three compiler stages. To compare the call lists, collect the second tab-separated field of the `args` and `call` rows in `bootstrap/lsp/catalog.api` at each revision. The [API guides](../docs/api.md) cover all 214 new calls. Use [`rustv --modules --json`](../docs/cli.md#list-available-imports) for the target lists. At `2a3fe8b` native programs have 66 standard modules, synchronous hosts 23 and compiled WebAssembly 33.
+
+### Edit latency
+
+Run `python3 tools/bench_edits.py --rounds 12 OLD NEW` and repeat in reverse order. Both stage-one compilers used `-Copt-level=2` on a shared Linux host. For a project with 12 files and 176 library functions, the two runs on 2026-12-16 gave median times of 674–681 ms at `511e65c` and 68–69 ms at `2a3fe8b` from a valid body edit to editor diagnostics. An invalid edit took about 184 ms and 69 ms respectively.
+
+The result includes the switch to [incremental source checks](architecture.md#incremental-source-checks) and a reduction in the editor delay from 140 to 60 ms. A run on 2026-12-15 measured 1,414 ms and 73 ms for valid edits. To exclude editor overhead, use `python3 tools/bench_edits.py --frontend --rounds 20 NEW`. The median for a valid body edit at `2a3fe8b` was 9.3 ms. Native compilation is separate.
 
 ### Local lists and counters on 2026-12-16
 
@@ -38,6 +49,17 @@ For a broader comparison, compile both drivers with `-Copt-level=2` and use `--c
 | Shared argument lists and parser updates | 50.8 | 61.3 | 48.9 | 149.3 |
 
 The last row uses the public UTF-8 byte read, fewer temporary strings in `compiler/types.rv`, final-use transfers and shared argument lists in the solver. Valgrind DHAT counted 98,101 allocations on the generic headers, down from 126,282 before the SDK signature and parser work. Wall-clock and CPU timings varied on this shared machine. Use the instruction counts for a repeatable comparison of these inputs.
+
+### Translation costs on 2026-12-16
+
+Run `python3 tools/bench_frontend.py --compiler-sources OLD/compiler --links 4000 --repetitions 12 --reference OLD_DRIVER NEW_DRIVER` with the same optimized drivers as the edit test. On the shared host the sum of the four median elapsed times increased by 1.3%. For the table, measure each `emit-module` call with `perf stat -e instructions:u`. Each cell gives median user instructions in millions over two runs of eight rounds each, with the starting order reversed in the second run.
+
+| Compiler | RustV sources | Generic headers | Comparisons | 4,000 links |
+| --- | ---: | ---: | ---: | ---: |
+| `511e65c` | 52.8 | 61.7 | 50.5 | 153.4 |
+| `2a3fe8b` | 50.3 | 64.2 | 47.4 | 149.4 |
+
+The generic header case exercises 256 functions with bounds, aliases and callbacks. It took about 4% more instructions. Valgrind DHAT counted fewer allocations (121,795 to 107,585) but more total allocated bytes (9.0 to 9.8 MB). Keep this case separate when investigating the cost of generic checks.
 
 ### Queue measurements on 2026-12-15
 
@@ -82,13 +104,16 @@ For list and text updates, compare against `7d08a66` with `python3 tools/bench_n
 
 To measure an extra layer of forwarding, use the same command with `cbfea6d` as the reference. For 24,000 updates, median process CPU time fell from 2,183 to 17 ms for `forward` and from 213 to 19 ms for `forward_text`. The forwarding cases were faster in all 12 pairs. The four controls had mixed results. Test the two forms with `python3 tests/value_transfers.py`, which also checks snapshots for duplicate arguments, early exits and repeated callbacks.
 
-### SDK verification on 2026-12-15
+### Verification on 2026-12-16
 
-[The six-host run at `6fb7f52`](https://github.com/ktheindifferent/RustV/actions/runs/49667124572) checked x86-64 and ARM64 Linux, macOS and Windows and offline upgrades from 0.0.4. The wider repository suite also exercises native diagnostics, including discarded tails and unresolved binding types. Keep the [installed checks](verification.md#language-and-offline-upgrade-checks) in step with the language tests.
+- Both the [supertrait run at `0f4035f`](https://github.com/ktheindifferent/RustV/actions/runs/49702421149) and the [project reference run at `2a3fe8b`](https://github.com/ktheindifferent/RustV/actions/runs/49706218555) passed on x86-64 and ARM64 Linux, macOS and Windows. Each installed SDK passed the offline upgrade from 0.0.4, supertrait and project reference checks, and all [51 programs](../tests/language_programs.py) on native and compiled WebAssembly. These [development runs](verification.md#language-and-offline-upgrade-checks) used `language_only=true` and `macos_26=true` for macOS 26 on Apple Silicon. They skipped the shared manual and SDK uploads.
+- At `2a3fe8b`, all Linux `make check` targets passed. The three stages emitted identical code for every RustV compiler component. The Gitbox integration tests reused the document engines from an existing archive. With those engines available, repeat with `make -o build/rustv-linux-full-sdk.tar.gz check`. Use plain `make check` to include the archive build when needed.
+- With the pinned engine available, `python3 tests/docs_api.py --from-source -j 2` compiled 547 programs, type-checked 21 host callbacks and checked 16 native libraries and their slice modules. This test does not execute the native examples. After `make docs`, `python3 tests/docs_read.py` checked 25,248 links on 369 offline pages. The [manual](../tests/docs_read_browser.cjs) and [project reference](../tests/project_docs.cjs) passed in Chromium and Firefox.
 
 ### Remaining work
 
-Planned work includes more compiler passes in RustV, diagnostics and editor tools, and a current reference. Verify with the six native SDK builds.
+- Investigate the [generic header workload](#translation-costs-on-2026-12-16) alongside the other compiler inputs. Preserve diagnostics and agreement across the three stages as more compiler passes move to RustV.
+- Before release, verify the complete SDKs with the matching manual and default host matrix. Keep the stable installer pins and published manual on 0.0.4 until publication. See [release boundaries](#release-boundaries).
 
 ## 0.0.5 development
 

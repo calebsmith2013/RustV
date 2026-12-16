@@ -2,6 +2,8 @@
 
 ## Unreleased — 0.0.6-dev
 
+This series adds standalone source checks, inherited trait methods and 214 calls to the [API catalog](bootstrap/lsp/catalog.api) since the 0.0.5 development snapshot. See [development status](PROJECT-CONTEXT/development.md) for measurements and SDK checks. The stable installers still provide 0.0.4.
+
 ### Added
 
 - [Supertraits](docs/language.md#supertraits) let a trait require other traits and built-in bounds. For example, `trait Scored: Priced + ord` gives a generic `T: Scored` the methods of `Priced` and a total order. RustV checks parent implementations, reports inheritance cycles and follows inherited methods in the editor. Quick fixes drop weaker bounds and avoid proposals that would be impossible to satisfy.
@@ -82,7 +84,7 @@
 
 - [Short native commands](docs/toolchain.md#startup-for-short-commands) can start without a pool of scheduler threads. Programs using only the core and synchronous module set write console output directly when there is no `spawn`. Timers and blocking I/O still work. Run `make bench-startup` to measure fresh processes. Linux users with access to `perf` can add `--instructions` to the [native benchmark](docs/toolchain.md#native-execution-speed) for an instruction count. [Measured results](docs/capabilities.md#measure-the-cost)
 
-- Installed SDK verification exercises [structured source diagnostics](docs/toolchain.md#read-source-diagnostics-as-json), inference errors, transfers of local values, indexed reads, integer math, function values and standalone commands on each supported host. Linux packagers can set `TMPDIR` to unpack and test an archive on a separate volume.
+- Installed SDK verification exercises [structured source diagnostics](docs/toolchain.md#read-source-diagnostics-as-json), inference errors, transfers of local values, indexed reads, integer math, function values, supertraits and standalone commands on each supported host. Linux packagers can set `TMPDIR` to unpack and test an archive on a separate volume.
 
 - [Deques and priority queues](docs/api/collections.md) can reuse unshared storage for insertion, removal and bounded histories. Rotation now moves a single suffix. The split between `left` and `right` can change. Use `collections.values` for the logical order. `make bench-updates` includes both queue workloads. [Measurements and controls](PROJECT-CONTEXT/development.md#queue-measurements-on-2026-12-15)
 
