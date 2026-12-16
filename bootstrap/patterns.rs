@@ -424,7 +424,7 @@ fn bind_locals(scope: &mut Scope, names: BTreeSet<String>) -> Result<()> {
     for name in names {
         if scope
             .bindings
-            .insert(name.clone(), Binding::Immutable)
+            .bind(name.clone(), Binding::Immutable)
             .is_some()
         {
             return Err(format!("duplicate binding {name}"));
@@ -436,8 +436,7 @@ fn bind_locals(scope: &mut Scope, names: BTreeSet<String>) -> Result<()> {
 fn with_names(scope: &Scope, names: &BTreeSet<String>) -> Scope {
     let mut inner = scope.clone();
     for name in names {
-        inner.types.remove(name);
-        inner.bindings.insert(name.clone(), Binding::Immutable);
+        inner.bindings.define(name.clone(), Binding::Immutable, 0);
     }
     inner
 }
@@ -562,7 +561,7 @@ impl Parser {
     fn pattern_locals(&mut self, start: usize, end: usize, scope: &Scope) {
         if let Some(locals) = self.declarations.typing.graph.locals.as_mut() {
             for (&pos, id) in locals.range_mut(start..end) {
-                if let Some(ty) = scope.types.get(&self.words.all[pos]) { *id = *ty; }
+                if let Some(ty) = scope.bindings.ty(&self.words.all[pos]) { *id = *ty; }
             }
         }
     }
@@ -861,8 +860,7 @@ impl Parser {
                     if !bound.insert(name.clone()) {
                         return Err(format!("duplicate binding {name}"));
                     }
-                    inner.types.remove(&name);
-                    inner.bindings.insert(name, Binding::Immutable);
+                    inner.bindings.define(name, Binding::Immutable, 0);
                 }
                 for case in &choices { case.bind_types(self, inner, first, input); }
                 self.pattern_locals(first, end, inner);
@@ -934,7 +932,7 @@ impl Parser {
         self.pattern_locals(pos, end, scope);
         if writable {
             for name in names {
-                if scope.bindings.insert(name.clone(), Binding::Mutable).is_some() {
+                if scope.bindings.bind(name.clone(), Binding::Mutable).is_some() {
                     return Err(format!("duplicate binding {name}"));
                 }
                 code.push_str(&format!("let mut p_{name} = p_{name};\n"));

@@ -43,6 +43,7 @@ mod play;
 mod web;
 mod parser;
 mod ir;
+mod locals;
 mod source_sites;
 mod calls;
 mod signatures;

@@ -15,7 +15,7 @@ impl Parser {
         {
             return false;
         }
-        let Some(&ty) = scope.types.get(name) else { return false };
+        let Some(&ty) = scope.bindings.ty(name) else { return false };
         let Some((kind @ ("int" | "i64"), _)) = self.declarations.typing.graph.parts(ty)
             else { return false };
         super::integer_value(literal, false).is_ok_and(|(_, signed)| signed == (kind == "i64"))

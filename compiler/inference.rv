@@ -31,6 +31,18 @@ fn type_root(list<int> links, int id) -> int {
 copy enum BindingCheck { Valid, Opaque, Recursive }
 
 fn can_bind_type(list<TypeTerm> terms, list<int> links, int variable, int term) -> BindingCheck {
+    // A tuple or container of leaves cannot contain a hidden cycle.
+    // Check the same right-to-left order as the work stack below.
+    let fields = terms[term].args;
+    let mut index = list_len(fields);
+    while index > 0 {
+        index -= 1;
+        let child = type_root(links, fields[index]);
+        if child == variable { return BindingCheck::Recursive; }
+        if child == 0 { return BindingCheck::Opaque; }
+        if list_len(terms[child].args) != 0 { break; }
+        if index == 0 { return BindingCheck::Valid; }
+    }
     let mut pending = [term];
     let mut seen = set<int>();
     while let some(next) = list_pop(pending) {

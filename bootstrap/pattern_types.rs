@@ -12,7 +12,7 @@ impl Case {
             Self::Binding(name) | Self::Capture(name, _) => {
                 // Alternatives share one binding. A shadowed name has already
                 // been removed from the success scope by its caller.
-                let binding = *scope.types.entry(name.clone()).or_insert(input);
+                let binding = scope.bindings.infer(name, input);
                 graph.expect(pos, binding, input);
                 if let Self::Capture(_, nested) = self {
                     nested.bind_types(parser, scope, pos, input);
@@ -35,7 +35,7 @@ impl Case {
                 let list = graph.term("list", vec![element]);
                 graph.expect(pos, input, list);
                 if let Some(name) = pattern.rest.as_ref().filter(|name| *name != "_") {
-                    let binding = *scope.types.entry(name.clone()).or_insert(list);
+                    let binding = scope.bindings.infer(name, list);
                     graph.expect(pos, binding, list);
                 }
                 for item in pattern.before.iter().chain(&pattern.after) {

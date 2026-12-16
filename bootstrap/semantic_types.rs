@@ -172,6 +172,10 @@ impl Shape {
         Some(Self::Composite(kind, parts))
     }
 
+    fn simple(&self) -> bool {
+        matches!(self, Self::Scalar(_) | Self::Parameter(_))
+    }
+
     fn leaf(&self, graph: &mut Graph, parameters: &[Id]) -> Option<Id> {
         Some(match self {
             Self::Opaque => UNKNOWN,
@@ -198,7 +202,20 @@ impl Shape {
         let fields = match self {
             Self::Composite(_, fields) => fields,
             Self::Named(name, fields) => {
-                if model.aliases.contains_key(name) {
+                if let Some((arity, body)) = model.aliases.get(name) {
+                    // A single layer of scalar types and parameter references
+                    // cannot re-enter an alias or expand its input recursively.
+                    // Keep deep or shared expansions on the budgeted worklist.
+                    if *arity == fields.len() && fields.iter().all(Shape::simple) {
+                        if let Self::Composite(name, args) = body {
+                            if args.iter().all(Shape::simple) && args.len() < 32 {
+                                let parts = fields.iter().map(|field| field.leaf(graph, parameters).unwrap())
+                                    .collect::<Vec<_>>();
+                                let args = args.iter().map(|field| field.leaf(graph, &parts).unwrap()).collect();
+                                return Self::composite(graph, name, args);
+                            }
+                        }
+                    }
                     return self.expand(graph, model, parameters);
                 }
                 if !model.records.contains_key(name) && !model.enums.contains(name) { return UNKNOWN; }

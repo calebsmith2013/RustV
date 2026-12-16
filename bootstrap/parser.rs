@@ -76,7 +76,7 @@ pub(super) fn precedence(op: &str) -> u8 {
 mod operations;
 
 #[derive(Clone, Copy)]
-enum Binding {
+pub(super) enum Binding {
     Immutable,
     Mutable,
     // An unshared list. Only the last whole-list use needs a wrapper.
@@ -114,8 +114,7 @@ struct Place {
 
 #[derive(Clone, Default)]
 struct Scope {
-    bindings: HashMap<String, Binding>,
-    types: HashMap<String, super::inference::Id>,
+    bindings: super::locals::Locals,
     return_type: super::inference::Id,
     stored_body: bool,
     in_callback: bool,
@@ -1358,7 +1357,7 @@ impl Parser {
 
     fn call_arguments(&mut self, target: &str, scope: &Scope, first: usize, types: &[super::inference::Id]) -> Result<Arguments> {
         let signature = if let Some(name) = target.strip_prefix("p_") {
-            let ty = scope.types.get(name).copied().unwrap_or_default();
+            let ty = scope.bindings.ty(name).copied().unwrap_or_default();
             self.declarations.typing.callable(first, ty)
         } else {
             self.declarations.typing.instantiate(target, Some(self.words.pos - 1), types)
@@ -1543,7 +1542,7 @@ impl Parser {
             }
             Some(Binding::Mutable | Binding::LocalList { .. } | Binding::Lent { writable: true }) => {}
         }
-        let mut ty = scope.types.get(&local).copied().unwrap_or_default();
+        let mut ty = scope.bindings.ty(&local).copied().unwrap_or_default();
         scope.access(&local, self.words.pos - 1, true);
         let mut place = scope.place(&local);
         let mut indices = String::new();
@@ -2067,7 +2066,7 @@ impl Parser {
     }
 
     fn expression_type(&mut self, scope: &Scope, start: usize) -> super::inference::Id {
-        self.declarations.typing.graph.expression(&self.words.all, &scope.types, start, self.words.pos)
+        self.declarations.typing.graph.expression(&self.words.all, &scope.bindings, start, self.words.pos)
     }
 
     fn expect_expression(&mut self, scope: &Scope, start: usize, expected: super::inference::Id) {
@@ -2245,7 +2244,7 @@ impl Parser {
         Ok(match token.as_str() {
             "Self" if self.at(".") && scope.receivers.contains_key("Self") => {
                 self.associated_call(scope, self.words.pos - 1, &scope.receivers["Self"], "Self".into(),
-                    scope.types.get("Self").copied().unwrap_or_default())?
+                    scope.bindings.ty("Self").copied().unwrap_or_default())?
             }
             name if self.at(".") && !scope.bindings.contains_key(name)
                 && self.declarations.methods.declared(name) && !self.standard.contains(name)
@@ -2275,7 +2274,7 @@ impl Parser {
                 };
                 scope.record(&token, start);
                 let mut place = scope.place_with_capacity(&token, extra);
-                let mut ty = scope.types.get(&token).copied().unwrap_or_default();
+                let mut ty = scope.bindings.ty(&token).copied().unwrap_or_default();
                 while self.at(".") && !self.has_type_arguments() && self.words.as_slice().get(2).is_none_or(|next| next != "(") {
                     self.discard()?;
                     ty = self.append_field(&mut place, ty)?;
@@ -2913,15 +2912,17 @@ impl Parser {
     // borrow. Keep the resolved operands as positions through emission.
     fn local_store(&mut self, scope: &Scope, code: &mut String) -> bool {
         let [dst, op, src, end, ..] = self.words.as_slice() else { return false };
-        if op != "=" || end != ";" || self.trace.is_some() || scope.counter_guard.is_some()
-            || !matches!(scope.bindings.get(dst), Some(Binding::Mutable))
-            || !matches!(scope.bindings.get(src), Some(Binding::Mutable | Binding::Immutable))
-        {
+        if op != "=" || end != ";" || self.trace.is_some() || scope.counter_guard.is_some() {
+            return false;
+        }
+        let Some(to) = scope.bindings.lookup(dst) else { return false };
+        let Some(from) = scope.bindings.lookup(src) else { return false };
+        if !matches!(to.binding, Some(Binding::Mutable))
+            || !matches!(from.binding, Some(Binding::Mutable | Binding::Immutable)) {
             return false;
         }
         let first = self.words.pos;
-        let ty = |name: &str| scope.types.get(name).copied().unwrap_or_default();
-        let Ok(instruction) = Instruction::binary((first, ty(dst)), op, first + 1, (first + 2, ty(src)))
+        let Ok(instruction) = Instruction::binary((first, to.ty.unwrap_or(0)), op, first + 1, (first + 2, from.ty.unwrap_or(0)))
             else { return false };
         scope.access(dst, first, true);
         scope.record(src, first + 2);
@@ -3045,7 +3046,6 @@ impl Parser {
                 if annotation.is_empty() && local != "_" {
                     self.declarations.typing.graph.binding(token, self.words.pos, ty);
                 }
-                if ty != 0 { scope.types.insert(local.clone(), ty); }
                 if self.declarations.methods.enabled() {
                     let owner = annotation.strip_prefix(": ").filter(|ty| *ty != "_")
                         .map(|ty| super::methods::receiver_name(ty).to_owned())
@@ -3054,10 +3054,8 @@ impl Parser {
                 }
                 use std::fmt::Write;
                 writeln!(code, "let {mutable}p_{local}{annotation} = {value};").unwrap();
-                use std::collections::hash_map::Entry;
-                match scope.bindings.entry(local) {
-                    Entry::Occupied(slot) => return Err(format!("duplicate binding {}", slot.key())),
-                    Entry::Vacant(slot) => { slot.insert(binding); }
+                if scope.bindings.define(local, binding, ty).is_some() {
+                    return Err(format!("duplicate binding {}", self.words.all[token]));
                 }
             }
             v_Assignment => {
@@ -3272,8 +3270,7 @@ impl Parser {
             self.expect_expression(&values.scope, start, expected);
             values.defaults.push((values.params.len(), value));
         }
-        if expected != 0 { values.scope.types.insert(param.clone(), expected); }
-        if values.scope.bindings.insert(param.clone(), binding).is_some() {
+        if values.scope.bindings.define(param.clone(), binding, expected).is_some() {
             return Err(format!("duplicate parameter {param}"));
         }
         if values.exported {
@@ -3561,7 +3558,7 @@ impl Parser {
         let mut receiver = "";
         if let Some(owner) = owner {
             values.scope.receivers.insert("Self".into(), owner.into());
-            values.scope.types.insert("Self".into(), values.interface.receiver);
+            values.scope.bindings.infer("Self", values.interface.receiver);
         }
         let takes_self = super::signatures::receiver_width(self.words.as_slice()) != 0;
         if let Some(owner) = owner.filter(|_| takes_self || !matches!(kind, FunctionKind::Method(_))) {
@@ -3571,11 +3568,8 @@ impl Parser {
                 return Err("a method needs self as its first parameter".into());
             }
             let binding = if writable { Binding::Mutable } else { Binding::Immutable };
-            values.scope.bindings.insert("self".into(), binding);
+            values.scope.bindings.define("self".into(), binding, values.interface.receiver);
             values.scope.receivers.insert("self".into(), owner.into());
-            if values.interface.receiver != 0 {
-                values.scope.types.insert("self".into(), values.interface.receiver);
-            }
             prefix.push_str(if writable { "let mut p_self = self;\n" } else { "let p_self = self;\n" });
             receiver = "self,";
             if !self.at(")") { self.expect(",")?; }

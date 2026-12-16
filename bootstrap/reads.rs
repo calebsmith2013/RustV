@@ -23,7 +23,7 @@ impl Reads<'_> {
         if rest.first().is_none_or(|word| word != "[") {
             return Scope::field_path(format!("&{place}"), rest);
         }
-        let ty = *self.scope.types.get(name)?;
+        let ty = *self.scope.bindings.ty(name)?;
         if self.graph.parts(ty)?.0 != "list" {
             return None;
         }

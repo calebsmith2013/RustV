@@ -51,6 +51,17 @@ fn keep<T>(T x) -> T { x }
         check(header + f"fn other({left} x) {{ let bad: list<int> = x; }}",
               "expected `list<int>`, found `tuple")
         check(header + f"fn wrong({left} x) {{ let bad = x + x; }}", "two numbers", kind="E0277")
+    # Exercise the small-scope boundary. An inner pattern must not erase
+    # an inferred type in the parent block after a copy-on-write split.
+    for size in (0, 10, 11, 12, 13, 40):
+        locals_ = "".join(f"let v{i} = {i};" for i in range(size))
+        body = (locals_ + "let mut x = 1; let y = 2; x = y; "
+                "if let some(label) = some(1) { let a: int = label; x += a; } ")
+        check(f"fn good() {{ {body} let a: int = x; }}")
+        check(f"fn bad() {{ {body} let a: bool = x; }}", "expected `bool`, found `int`")
+    check("type Row<T> = (T, T); fn good<X>(Row<X> x) -> (X, X) { x }")
+    check("type Row<T> = (T, T); fn bad(Row<int> x) -> (int, text) { x }",
+          "expected `text`, found `int`")
     links = linked_variables(1024)
     check(links)
     check(links.replace("v0 = some(5);", "v0 = some(5); v1023 = some(false);"), "expected `int`, found `bool`")

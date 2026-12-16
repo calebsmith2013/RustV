@@ -901,7 +901,7 @@ impl Graph {
     pub fn expression(
         &mut self,
         words: &[String],
-        locals: &HashMap<String, Id>,
+        locals: &super::locals::Locals,
         start: usize,
         end: usize,
     ) -> Id {
@@ -929,7 +929,7 @@ impl Graph {
                     "int"
                 })
             }
-            [word] => locals.get(word).copied().unwrap_or(UNKNOWN),
+            [word] => locals.ty(word).copied().unwrap_or(UNKNOWN),
             [left, right] if left == "(" && right == ")" => self.atom("unit"),
             [minus, _] if minus == "-" => self.expression(words, locals, start + 1, end),
             _ => UNKNOWN,
