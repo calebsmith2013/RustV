@@ -94,7 +94,7 @@ pub(super) fn lookup(target: &str) -> Result<Option<Operation<'_>>> {
     let kind = match module {
         "collections" => "collection",
         "seq" => "sequence",
-        "binary" | "error" | "graph" | "grid" | "history" | "iter" | "matrix" | "music" | "numeric" |
+        "algorithms" | "binary" | "error" | "graph" | "grid" | "history" | "iter" | "matrix" | "music" | "numeric" |
         "option" | "ranges" | "result" | "stats" | "task" | "test" | "unicode" => module,
         "fs" | "io" => "file",
         _ => return Ok(None),

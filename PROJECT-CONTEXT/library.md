@@ -86,6 +86,12 @@ Run `python3 tests/matrix.py` to compare all 512 binary matrices of order three 
 
 Run `python3 tests/unicode.py` for grapheme boundaries, display width, reference examples and comparisons with Python normalization. `tests/lantern_component.py` checks the compiled web program. After changing dependency versions, update both lockfiles and the offline archive receipts, then run `python3 tests/vendor_sources.py`.
 
+## Algorithms
+
+`core/algorithms.rv` implements key-based binary searches, Knuth–Morris–Pratt matches, stable radix passes on positions, three-way selection with a sorting fallback and checked combinatorial counts. Reduce each denominator before multiplying in `choose`. Generators use `iter.unfold` to retain only the current state. Distinguish input positions unless generating unique permutations. Empty selections and a product of zero pools yield one empty list.
+
+Run `python3 tests/algorithms.py` for Python bisect, sorting, rank, count and itertools comparisons, key evaluation order and short prefixes from large inputs. `tests/module_targets.py` checks the embedded dependency on the iterator module.
+
 ## Lazy iterators
 
 The fallible transformations in `core/iter.rv` return streams of results. Emit the first error once with an empty tail. `try_collect` and `try_for_each` stop at the first error. `split_at` returns a prefix and an unconsumed tail. Keep lazy callback aliases separate from the borrowed terminal callback slots in `bootstrap/operations.rs`. Run `python3 tests/iter_pipelines.py` for pull counts, empty and long inputs, seven reference programs and 1,980 comparisons. The native and compiled WebAssembly fixture is registered in `tests/language_programs.py`.

@@ -16,6 +16,7 @@ COMPILER_SOURCES += core/lantern_scene.rv core/lantern_motion.rv core/lantern_an
 COMPILER_SOURCES += core/lantern_burst.rv core/lantern_sparks.rv
 COMPILER_SOURCES += core/lantern_terrain.rv core/editing.rv stdlib/modules/editing_types.rs
 COMPILER_SOURCES += core/graph.rv stdlib/modules/graph_types.rs
+COMPILER_SOURCES += core/algorithms.rv
 COMPILER_SOURCES += core/binary.rv stdlib/modules/binary_types.rs
 COMPILER_SOURCES += core/ranges.rv stdlib/modules/ranges_types.rs
 COMPILER_SOURCES += core/iter.rv stdlib/modules/iter_types.rs
@@ -57,7 +58,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,binary collections csv editing geo glob graph grid history io iter matrix music numeric option pcm ranges resample result stats test time tween unicode))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv editing geo glob graph grid history io iter matrix music numeric option pcm ranges resample result stats test time tween unicode))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -344,6 +345,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/editing.rs build/editing-stage2.rs
 	build/rustv2 emit-module core/graph.rv -o build/graph-stage2.rs
 	cmp build/graph.rs build/graph-stage2.rs
+	build/rustv2 emit-module core/algorithms.rv -o build/algorithms-stage2.rs
+	cmp build/algorithms.rs build/algorithms-stage2.rs
 	build/rustv2 emit-module core/binary.rv -o build/binary-stage2.rs
 	cmp build/binary.rs build/binary-stage2.rs
 	build/rustv2 emit-module core/ranges.rv -o build/ranges-stage2.rs
@@ -605,6 +608,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/ordered_collections.py
 	python3 tests/rings.py
 	python3 tests/hash_tables.py
+	python3 tests/algorithms.py
 	python3 tests/hash_keys.py
 	python3 tests/ordered_types.py
 	python3 tests/graph.py

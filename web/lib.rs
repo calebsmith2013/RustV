@@ -35,6 +35,8 @@ include!("../bootstrap/slices.rs");
 include!("../bootstrap/sorting.rs");
 include!("../bootstrap/texture.rs");
 
+#[path = "../stdlib/modules/algorithms.rs"]
+pub mod algorithms;
 #[path = "../stdlib/modules/binary.rs"]
 pub mod binary;
 #[path = "../stdlib/modules/bytes.rs"]

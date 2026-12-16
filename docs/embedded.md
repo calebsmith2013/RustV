@@ -418,7 +418,7 @@ Synchronous code supports value operations, records, enums, lists, sets, maps, s
 | Task | Available imports |
 | --- | --- |
 | Work with text and bytes | [binary](api/binary.md), [bytes](api/bytes.md), [editing](api/editing.md), [text](api/text.md) |
-| Organize values and iterate | [collections](api/collections.md), [graph](api/graph.md), [grid](api/grid.md), [history](api/history.md), [iter](api/iter.md), [ranges](api/ranges.md), [seq](api/seq.md) |
+| Organize values and iterate | [algorithms](api/algorithms.md), [collections](api/collections.md), [graph](api/graph.md), [grid](api/grid.md), [history](api/history.md), [iter](api/iter.md), [ranges](api/ranges.md), [seq](api/seq.md) |
 | Handle optional values and errors | [error](api/error.md), [option](api/option.md), [result](api/result.md) |
 | Compute and analyze | [geo](api/geo.md), [math](api/math.md), [matrix](api/matrix.md), [numeric](api/numeric.md), [seeded random draws and noise](api/random.md#replay-any-turn), [numerical statistics](api/stats.md#measure-variation-in-a-moving-window) |
 | Generate sound and motion | [music](api/music.md), [pcm](api/pcm.md), [resample](api/resample.md), [tween](api/tween.md) and the portable Lantern vector library |

@@ -91,6 +91,7 @@ enum StandardLibrary {
 
 // Keep the public module set and its precompiled library in one registry.
 const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
+    ("algorithms", StandardLibrary::Modules),
     ("archive", StandardLibrary::Modules),
     ("audio", StandardLibrary::Audio),
     ("binary", StandardLibrary::Modules),

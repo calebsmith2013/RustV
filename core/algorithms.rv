@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std iter;
+use std math;
+
+// Lower and upper bounds over sorted projections. Restrict the second
+// search to the suffix where a match could still occur.
+fn equal_range_by<T, K: ord>(list<T> values, K key, fn(T) -> K project) -> (int, int) {
+    let mut start = 0;
+    let mut end = list_len(values);
+    while start < end {
+        let mid = start + (end - start) / 2;
+        if project(values[mid]) < key { start = mid + 1; } else { end = mid; }
+    }
+    let first = start;
+    end = list_len(values);
+    while start < end {
+        let mid = start + (end - start) / 2;
+        if key < project(values[mid]) { end = mid; } else { start = mid + 1; }
+    }
+    (first, start)
+}
+
+fn binary_search_by<T, K: ord>(list<T> values, K key, fn(T) -> K project) -> option<int> {
+    let (start, end) = equal_range_by(values, key, project);
+    if start == end { return none(); }
+    some(start)
+}
+
+// Knuth-Morris-Pratt failure links. Entry i counts the longest proper
+// prefix of the pattern that is also a suffix of pattern[0..i + 1].
+fn prefix_table<T: eq>(list<T> pattern) -> list<int> {
+    let mut table = list<int>();
+    let mut count = 0;
+    for i, item in pattern {
+        while count > 0 && pattern[count] != item { count = table[count - 1]; }
+        if i != 0 && pattern[count] == item { count += 1; }
+        push(table, count);
+    }
+    table
+}
+
+fn occurrences<T: eq + send>(list<T> values, list<T> pattern) -> iter.Iter<int> {
+    let n = list_len(values);
+    let m = list_len(pattern);
+    if m == 0 { return iter.range(0, n + 1); }
+    if m > n { return iter.empty::<int>(); }
+    let table = prefix_table(pattern);
+    iter.unfold((0, 0), |state: (int, int)| {
+        let mut at = state.0;
+        let mut count = state.1;
+        while at < n {
+            while count > 0 && pattern[count] != values[at] { count = table[count - 1]; }
+            if pattern[count] == values[at] { count += 1; }
+            at += 1;
+            if count == m { return some((at - m, (at, table[m - 1]))); }
+        }
+        none()
+    })
+}
+
+fn find_slice<T: eq + send>(list<T> values, list<T> pattern) -> option<int> {
+    iter.first(occurrences(values, pattern))
+}
+
+// Stable least-significant-byte radix passes. Carry positions rather
+// than payloads. Skip any byte shared by every key.
+fn radix_order(list<int> keys) -> list<int> {
+    let n = list_len(keys);
+    let mut order = [for i in 0..n { i }];
+    if n < 2 { return order; }
+    let mut varied = 0;
+    for key in keys { varied |= key ^ keys[0]; }
+    if varied == 0 { return order; }
+    let mut target = [for _ in 0..n { 0 }];
+    for pass in 0..8 {
+        let shift = pass * 8;
+        if ((varied >> shift) & 255) == 0 { continue; }
+        let mut counts = array[0; 256];
+        for key in keys { counts[(key >> shift) & 255] += 1; }
+        let mut total = 0;
+        for i in 0..256 {
+            let frequency = counts[i];
+            counts[i] = total;
+            total += frequency;
+        }
+        for pos in order {
+            let digit = (keys[pos] >> shift) & 255;
+            target[counts[digit]] = pos;
+            counts[digit] += 1;
+        }
+        let old = order;
+        order = target;
+        target = old;
+    }
+    order
+}
+
+fn radix_sort(list<int> values) -> list<int> {
+    [for index in radix_order(values) { values[index] }]
+}
+
+fn radix_sort_by<T>(list<T> values, mut fn(T) -> int key) -> list<T> {
+    let keys = [for item in values { key(item) }];
+    [for index in radix_order(keys) { values[index] }]
+}
+
+// In-place three-way selection on the private list. Repeated pivot
+// values finish in one pass. Fall back to sorting if a sequence of poor
+// splits would otherwise make the running time quadratic.
+fn select_nth<T: ord>(mut list<T> values, int rank) -> option<T> {
+    let mut left = 0;
+    let mut right = list_len(values);
+    if rank >= right { return none(); }
+    let mut budget = 2 * (64 - math.leading_zeros(right));
+    while left + 1 < right {
+        if budget == 0 {
+            list_sort_unstable(values);
+            return some(values[rank]);
+        }
+        budget -= 1;
+        let pivot = values[left + (right - left) / 2];
+        let mut low = left;
+        let mut scan = left;
+        let mut high = right;
+        while scan < high {
+            if values[scan] < pivot {
+                list_swap(values, low, scan);
+                low += 1;
+                scan += 1;
+            } else if pivot < values[scan] {
+                high -= 1;
+                list_swap(values, scan, high);
+            } else {
+                scan += 1;
+            }
+        }
+        if rank < low { right = low; }
+        else if rank >= high { left = high; }
+        else { return some(pivot); }
+    }
+    some(values[rank])
+}
+
+// Reduce each denominator against the next factor. The remainder must
+// divide the previous binomial coefficient exactly. Divide before the
+// checked multiplication so all representable answers succeed.
+fn choose(int n, int k) -> option<int> {
+    if k > n { return some(0); }
+    let m = if k < n - k { k } else { n - k };
+    let mut result = 1;
+    for i in 1..=m {
+        let numerator = n - m + i;
+        let mut a = numerator;
+        let mut b = i;
+        while b != 0 {
+            let rest = a % b;
+            a = b;
+            b = rest;
+        }
+        result = math.checked_mul(result / (i / a), numerator / a)?;
+    }
+    some(result)
+}
+
+fn arrangements(int n, int k) -> option<int> {
+    if k > n { return some(0); }
+    let mut result = 1;
+    for i in 0..k { result = math.checked_mul(result, n - i)?; }
+    some(result)
+}
+
+fn factorial(int n) -> option<int> { arrangements(n, n) }
+
+// Keep only the indices of the current selection. Every iterator carries
+// its own immutable state and can be replayed independently of a tail.
+fn combinations<T: send>(list<T> values, int k) -> iter.Iter<list<T>> {
+    let n = list_len(values);
+    if k > n { return iter.empty::<list<T>>(); }
+    let first = [for i in 0..k { i }];
+    iter.unfold(some(first), |state: option<list<int>>| {
+        let indices = state?;
+        let items = [for i in indices { values[i] }];
+        let mut pos = k;
+        while pos != 0 && indices[pos - 1] == n - k + pos - 1 { pos -= 1; }
+        if pos == 0 { return some((items, none())); }
+        let mut later = indices;
+        later[pos - 1] += 1;
+        while pos < k {
+            later[pos] = later[pos - 1] + 1;
+            pos += 1;
+        }
+        some((items, some(later)))
+    })
+}
+
+// The first k positions are the current answer. Rotate a spent position
+// to the end, carrying to the left, or swap in its next unused index.
+fn permutations<T: send>(list<T> values, int k) -> iter.Iter<list<T>> {
+    let n = list_len(values);
+    if k > n { return iter.empty::<list<T>>(); }
+    let indices = [for i in 0..n { i }];
+    let cycles = [for i in 0..k { n - i }];
+    iter.unfold(some((indices, cycles)), |state: option<(list<int>, list<int>)>| {
+        let (original, remaining) = state?;
+        let items = [for i in 0..k { values[original[i]] }];
+        let mut order = original;
+        let mut counts = remaining;
+        let mut pos = k;
+        while pos != 0 {
+            pos -= 1;
+            counts[pos] -= 1;
+            if counts[pos] != 0 {
+                list_swap(order, pos, n - counts[pos]);
+                return some((items, some((order, counts))));
+            }
+            let first = list_remove(order, pos);
+            push(order, first);
+            counts[pos] = n - pos;
+        }
+        some((items, none()))
+    })
+}
+
+fn next_permutation<T: ord>(mut list<T> values) -> option<list<T>> {
+    let n = list_len(values);
+    if n < 2 { return none(); }
+    let mut i = n - 1;
+    while i > 0 && values[i - 1] >= values[i] { i -= 1; }
+    if i == 0 { return none(); }
+    let mut j = n - 1;
+    while values[j] <= values[i - 1] { j -= 1; }
+    list_swap(values, i - 1, j);
+    j = n - 1;
+    while i < j {
+        list_swap(values, i, j);
+        i += 1;
+        j -= 1;
+    }
+    some(values)
+}
+
+fn unique_permutations<T: ord + send>(mut list<T> values) -> iter.Iter<list<T>> {
+    list_sort(values);
+    iter.unfold(some(values), |state: option<list<T>>| {
+        let row = state?;
+        some((row, next_permutation(row)))
+    })
+}
+
+fn product<T: send>(list<list<T>> pools) -> iter.Iter<list<T>> {
+    let n = list_len(pools);
+    for pool in pools { if list_len(pool) == 0 { return iter.empty::<list<T>>(); } }
+    let first = [for _ in 0..n { 0 }];
+    iter.unfold(some(first), |state: option<list<int>>| {
+        let indices = state?;
+        let row = [for i in 0..n { pools[i][indices[i]] }];
+        let mut later = indices;
+        let mut pos = n;
+        while pos > 0 {
+            pos -= 1;
+            later[pos] += 1;
+            if later[pos] < list_len(pools[pos]) { return some((row, some(later))); }
+            later[pos] = 0;
+        }
+        some((row, none()))
+    })
+}
+
+// A list of flags avoids a 64-element ceiling and never needs 2^n to
+// fit in int. Toggle the first element fastest, starting at the empty set.
+fn powerset<T: send>(list<T> values) -> iter.Iter<list<T>> {
+    let n = list_len(values);
+    let first = [for _ in 0..n { false }];
+    iter.unfold(some(first), |state: option<list<bool>>| {
+        let bits = state?;
+        let mut row = list<T>();
+        for i in 0..n { if bits[i] { push(row, values[i]); } }
+        let mut later = bits;
+        let mut pos = 0;
+        while pos < n && later[pos] {
+            later[pos] = false;
+            pos += 1;
+        }
+        if pos == n { return some((row, none())); }
+        later[pos] = true;
+        some((row, some(later)))
+    })
+}

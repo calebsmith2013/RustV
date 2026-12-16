@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std algorithms as a;
+use std iter as it;
+
+fn line(list<int> values) -> text { text_join([for i in values { int_text(i) }], ",") }
+
+fn rows(it.Iter<list<int>> items) {
+    let mut parts = list<text>();
+    for row in items { push(parts, "[" + line(row) + "]"); }
+    print(text_join(parts, ""));
+}
+
+fn show(option<int> value) -> text {
+    if let some(n) = value { return int_text(n); }
+    "none"
+}
+
+fn main() -> result<unit> {
+    for n in 0..7 {
+        let base = [for i in 0..n { i }];
+        for k in 0..(n + 2) {
+            rows(a.combinations(base, k));
+            rows(a.permutations(base, k));
+        }
+        rows(a.powerset(base));
+        rows(a.unique_permutations([for value in base { value % 3 }]));
+        rows(a.product([base, [2, 1], [4, 3, 5]]));
+    }
+    for n in 0..78 {
+        let mut counts = [show(a.factorial(n))];
+        for k in 0..(n + 2) {
+            push(counts, show(a.choose(n, k)));
+            push(counts, show(a.arrangements(n, k)));
+        }
+        print(text_join(counts, ","));
+    }
+    let mut state = 81729;
+    for case in 0..256 {
+        let n = case % 37;
+        let mut sample = list<int>();
+        for _ in 0..n {
+            state = state * 48271 % 2147483647;
+            let key = if case % 2 == 0 { state % 5 } else { (state << 33) | (state * 3) };
+            push(sample, key);
+        }
+        let order = a.radix_order(sample);
+        let sorted = a.radix_sort(sample);
+        print(line(order));
+        print(line(sorted));
+        let mut found = list<int>();
+        for i in 0..n { push(found, option_ok_or(a.select_nth(sample, i), "nth")?); }
+        print(line(found));
+        let needle = case % 6;
+        let (lo, hi) = a.equal_range_by(sorted, needle, |v| v);
+        print(f"{lo} {hi} {show(a.binary_search_by(sorted, needle, |v| v))}");
+        let data = [for value in sample { value % 3 }];
+        let pattern = [for i in 0..(case % 6) { (i + case) % 3 }];
+        print(line(it.collect(a.occurrences(data, pattern))));
+    }
+    ok(())
+}

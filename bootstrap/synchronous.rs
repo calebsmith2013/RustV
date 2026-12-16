@@ -110,6 +110,7 @@ macro_rules! embedded_modules {
 }
 
 embedded_modules! {
+    "algorithms" => "",
     "editing" => include_str!("../stdlib/modules/editing_types.rs"),
     "geo" => include_str!("../stdlib/modules/geo_types.rs"),
     "graph" => include_str!("../stdlib/modules/graph_types.rs"),

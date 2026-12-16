@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std algorithms as a;
+use std iter as it;
+
+eq struct Row(int key, text name);
+
+fn main() -> result<unit> {
+    let x = Row(7, "x");
+    let y = Row(4, "y");
+    let z = Row(7, "z");
+    let mut calls = list<text>();
+    let ordered = a.radix_sort_by([x, y, z], |row| { push(calls, row.name); row.key });
+    if ordered != [y, x, z] || calls != ["x", "y", "z"] { return err("stable keys"); }
+    if a.equal_range_by(ordered, 7, |r| r.key) != (1, 3) ||
+        a.equal_range_by(ordered, 5, |r| r.key) != (1, 1) ||
+        a.binary_search_by(ordered, 4, |r| r.key) != some(0) ||
+        a.binary_search_by(ordered, 8, |r| r.key) != none() { return err("ranges"); }
+    let items = [1, 2, 1, 2, 1];
+    let matches = a.occurrences(items, [1, 2, 1]);
+    if it.collect(matches) != [0, 2] || it.first(matches) != some(0) || a.prefix_table(items) != [0, 0, 1, 2, 3] ||
+        it.collect(a.occurrences(items, [])) != [0, 1, 2, 3, 4, 5] ||
+        a.find_slice([x, y, z], [y, z]) != some(1) || a.find_slice([1], [1, 2]) != none() { return err("pattern"); }
+    let high = 18446744073709551615;
+    if a.radix_order([high, 2, 2, 0, high]) != [3, 1, 2, 0, 4] ||
+        a.radix_sort([high, 1, 0, 256]) != [0, 1, 256, high] ||
+        a.select_nth(items, 2) != some(1) || a.select_nth(items, 5) != none() ||
+        items != [1, 2, 1, 2, 1] { return err("selection"); }
+    if a.factorial(0) != some(1) || a.factorial(21) != none() || a.arrangements(2, 3) != some(0) ||
+        a.choose(67, 33) != some(14226520737620288370) || a.choose(68, 34) != none() ||
+        a.choose(high, high - 1) != some(high) || a.choose(1, 0) != some(1) { return err("counts"); }
+    let choices = a.combinations(["a", "b", "c"], 2);
+    if it.collect(choices) != [["a", "b"], ["a", "c"], ["b", "c"]] ||
+        it.first(choices) != some(["a", "b"]) || it.count(a.combinations([1], 2)) != 0 ||
+        it.collect(a.combinations([1], 0)) != [list<int>()] { return err("combinations"); }
+    if it.collect(a.permutations([3, 1, 2], 2)) != [[3, 1], [3, 2], [1, 3], [1, 2], [2, 3], [2, 1]] ||
+        it.collect(a.unique_permutations([2, 1, 1])) != [[1, 1, 2], [1, 2, 1], [2, 1, 1]] ||
+        a.next_permutation([3, 2, 1]) != none() { return err("permutations"); }
+    if it.collect(a.product([[1, 2], [3, 4]])) != [[1, 3], [1, 4], [2, 3], [2, 4]] ||
+        it.collect(a.product::<int>([])) != [list<int>()] ||
+        it.count(a.product([[1], []])) != 0 { return err("products"); }
+    let hundred = [for i in 0..100 { i }];
+    if it.collect(it.take(a.powerset(hundred), 4)) != [list<int>(), [0], [1], [0, 1]] ||
+        it.count(it.take(a.permutations(hundred, 50), 3)) != 3 ||
+        it.count(it.take(a.combinations(hundred, 50), 3)) != 3 { return err("eager"); }
+    print("algorithms ok");
+    ok(())
+}

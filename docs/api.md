@@ -97,6 +97,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 ### Language and tasks
 
 - [`core` · Use built-in values and collections](api/core.md)
+- [`algorithms` · Search, sort and enumerate choices](api/algorithms.md)
 - [`collections` · Work with maps, stacks and queues](api/collections.md)
 - [`error` · Explain failures with error chains](api/error.md)
 - [`graph` · Search and order graphs](api/graph.md)
