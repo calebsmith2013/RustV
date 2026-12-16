@@ -49,6 +49,7 @@ event = b"12345,,instructions:u,200001,100.00,,\n"
 with patch("bench_native.subprocess.run", return_value=CompletedProcess([], 0, b"42\n", event)) as run:
     answer, metrics = invoke("app", "calls", 17, 3, instructions=True)
     assert answer == 42 and metrics == {"instructions": 12345}
+    assert "--no-scale" in run.call_args.args[0]
     assert run.call_args.args[0][-5:] == ["--", "app", "calls", "17", "3"]
     assert run.call_args.kwargs["env"]["LC_ALL"] == "C"
 for status, report, output in (
@@ -56,6 +57,8 @@ for status, report, output in (
     (1, event, b""),
     (0, b"<not counted>,,instructions:u,0,0.00,,", b""),
     (0, event + event, b""),
+    (0, event + b"123,,instructions:u", b""),
+    (0, event.replace(b"100.00", b"invalid"), b""),
     (0, event.replace(b"100.00", b"60.00"), b""),
     (0, event.replace(b"12345", b"0"), b""),
     (0, event.replace(b"instructions:u", b"cycles:u"), b""),

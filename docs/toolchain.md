@@ -615,7 +615,7 @@ python3 tools/profile_frontend.py --reference previous/build/rustv1 \
 
 Read `build/profile-frontend.json` for total allocation counts, bytes allocated over the whole process and live bytes at the global heap peak. The detailed reports in `build/heap` identify allocation sites. Run the timing benchmark separately to avoid the cost of instrumentation.
 
-On Linux, add `--instructions 5` to collect the median of five hardware instruction counts per workload with `perf`. Use `--no-heap` with that option to skip Valgrind. Each profiled translation must match an ordinary run of the same compiler byte for byte. Different compilers can emit different code.
+On Linux, add `--instructions 5` to collect the median of five hardware instruction counts per workload with `perf`. Each measurement needs one unscaled count of user instructions covering the whole run. Use `--no-heap` with that option to skip Valgrind and omit `--keep`. The timing and profiling tools require fresh output in each round. Each translation must match the same compiler’s warmup byte for byte. Different compilers can emit different code.
 
 ### Startup for short commands
 

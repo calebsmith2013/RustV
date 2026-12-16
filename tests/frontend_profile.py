@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Check heap accounting without requiring a profiler in normal test runs."""
+"""Check translation and counters without requiring a profiler in normal test runs."""
 from pathlib import Path
 import json
 import sys
 import tempfile
+from subprocess import CompletedProcess
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from heap_profile import heap
+from profile_counters import heap
+from profile_frontend import translation
 
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "heap.json"
@@ -36,4 +39,35 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             raise AssertionError(f"accepted invalid DHAT report {invalid}")
 
-print("Heap operation totals and live memory at global peak passed")
+    out = Path(tmp) / "generated.rs"
+    event = b"18,,instructions:u,1200000,100.00,,\n"
+
+    def generate(data, report):
+        def run(command, **kw):
+            assert not out.exists()
+            if data is not None:
+                out.write_bytes(data)
+            return CompletedProcess(command, 0, b"", report)
+        return run
+
+    command = ["driver", "emit-module", "test.rv", "-o", out]
+    with patch("profile_frontend.subprocess.run", generate(b"source", b"")):
+        baseline = translation(command, out)
+    with patch("profile_counters.subprocess.run", generate(b"source", event)):
+        assert translation(command, out, instructions=True, expected=baseline["sha256"]) == dict(
+            baseline, instructions=18)
+    for data, report, expected in (
+        (b"source", event.replace(b"100.00", b"40.00"), "incomplete"),
+        (b"source", event + event, "single instruction count"),
+        (b"changed", event, "translation changed"),
+        (None, event, "missing translation"),
+    ):
+        with patch("profile_counters.subprocess.run", generate(data, report)):
+            try:
+                translation(command, out, instructions=True, expected=baseline["sha256"])
+            except ValueError as error:
+                assert expected in str(error), error
+            else:
+                raise AssertionError(f"accepted invalid measurement {expected}")
+
+print("Heap totals, peak memory, instruction counters and fresh translations passed")

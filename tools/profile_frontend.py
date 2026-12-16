@@ -11,35 +11,41 @@ import subprocess
 import tempfile
 
 from bench_frontend import BUILD, ROOT, workloads
-from heap_profile import dhat, heap
+from profile_counters import counted, dhat, heap
 
 
-def execute(command, out, expected):
-    subprocess.run(command, check=True, env={**os.environ, "LC_ALL": "C"}, timeout=300)
-    sha = hashlib.sha256(out.read_bytes()).hexdigest()
-    if sha != expected:
-        raise SystemExit("translation changed under profiling")
+def translation(command, output, *, instructions=False, expected=None):
+    # A successful exit without fresh output must never reuse a previous
+    # workload's translation or the bytes from the warmup.
+    output.unlink(missing_ok=True)
+    metrics = {}
+    if instructions:
+        _, metrics["instructions"] = counted(command, timeout=300)
+    else:
+        subprocess.run(command, check=True, env={**os.environ, "LC_ALL": "C"}, timeout=300)
+    if not output.is_file():
+        raise ValueError("missing translation under profiling")
+    metrics["sha256"] = hashlib.sha256(output.read_bytes()).hexdigest()
+    if expected is not None and metrics["sha256"] != expected:
+        raise ValueError("translation changed under profiling")
+    return metrics
 
 
 def sample(label, driver, inputs, folder, args):
     output = folder / "generated.rs"
     command = [driver, "emit-module", *inputs, "-o", output]
-    subprocess.run(command, check=True, timeout=120)
-    sha = hashlib.sha256(output.read_bytes()).hexdigest()
-    result = {"sha256": sha}
+    result = translation(command, output)
+    sha = result["sha256"]
     if not args.no_heap:
         profile = folder / "allocations.json"
-        execute(dhat(command, profile), output, sha)
+        profile.unlink(missing_ok=True)
+        translation(dhat(command, profile), output, expected=sha)
         result.update(heap(profile))
         if args.keep:
             shutil.copyfile(profile, args.keep / (label.replace(" ", "-") + ".dhat.json"))
     if args.instructions:
-        path = folder / "counters"
-        counts = []
-        for _ in range(args.instructions):
-            execute(["perf", "stat", "-x,", "-e", "instructions:u", "-o", path, "--", *command], output, sha)
-            counts.append(next(int(line.split(",")[0]) for line in path.read_text().splitlines()
-                               if ",instructions:u," in line))
+        counts = [translation(command, output, instructions=True, expected=sha)["instructions"]
+                  for _ in range(args.instructions)]
         result.update(instructions=statistics.median(counts), samples=counts)
     return result
 
@@ -60,6 +66,8 @@ def main():
     for enabled, name in [(args.instructions, "perf"), (not args.no_heap, "valgrind")]:
         if enabled and shutil.which(name) is None:
             parser.error(f"{name} is required for this measurement")
+    if args.no_heap and args.keep:
+        parser.error("--keep requires heap profiling")
     BUILD.mkdir(exist_ok=True)
     if args.keep:
         args.keep.mkdir(exist_ok=True, parents=True)
@@ -75,7 +83,10 @@ def main():
                 digest.update(path.name.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
             row["input_sha256"] = digest.hexdigest()
             for key, driver in drivers.items():
-                row[key] = sample(key + "-" + case, driver, sources, Path(tmp), args)
+                try:
+                    row[key] = sample(key + "-" + case, driver, sources, Path(tmp), args)
+                except ValueError as error:
+                    parser.error(f"{case} {key}: {error}")
                 metrics = "  ".join(f"{name} {value:,}" for name, value in row[key].items()
                                     if name not in ("sha256", "samples"))
                 print(f"{case:22} {key:10} {metrics}", flush=True)

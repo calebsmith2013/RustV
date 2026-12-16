@@ -117,12 +117,16 @@ def measure(inputs, drivers, repetitions, work, waiter, reference=None, *, start
                 output = work / f"{index}-{label}.rs"
                 command = ([driver, "check", "--fast", *sources] if startup else
                            [driver, "emit-module", *sources, "-o", output])
+                if not startup:
+                    output.unlink(missing_ok=True)
                 before = child_cpu()
                 started = time.monotonic_ns()
                 translate(command, waiter)
                 elapsed = time.monotonic_ns() - started
                 used = child_cpu() - before
                 if not startup:
+                    if not output.is_file():
+                        raise SystemExit(f"Missing output for {name} from {driver}")
                     generated = output.read_bytes()
                     group = "reference" if label == "reference" else "current"
                     if expected.setdefault(group, generated) != generated:

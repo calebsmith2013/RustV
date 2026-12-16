@@ -76,4 +76,21 @@ with TemporaryDirectory() as tmp, patch("bench_frontend.translate") as checked:
     else:
         raise AssertionError("different output from a current compiler went unnoticed")
 
+    # A zero exit code without output must not count a stale warmup.
+    written = set()
+
+    def warmup_only(command, waiter):
+        output = command[-1]
+        if output not in written:
+            written.add(output)
+            emit(command, waiter)
+
+    checked.side_effect = warmup_only
+    try:
+        measure(inputs, [current], 1, work, None)
+    except SystemExit as failure:
+        assert "Missing output" in str(failure)
+    else:
+        raise AssertionError("a measured round reused stale output")
+
 print("Frontend waits, errors, interleaved workload and driver order, output and fresh checks passed")

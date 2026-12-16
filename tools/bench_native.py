@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 from time import perf_counter_ns
 
-from heap_profile import FIELDS as HEAP_METRICS, dhat, heap
+from profile_counters import HEAP_METRICS, counted, dhat, heap
 
 try:
     import resource
@@ -71,34 +71,14 @@ def cpu_ms():
         return (usage.ru_utime + usage.ru_stime) * 1000
 
 
-def counted(args):
-    # Keep the child's stdout for the same answer checks as timed runs.
-    # Count user code only. Do not scale partial samples or bill the
-    # counter process's own CPU time to the program.
-    try:
-        result = subprocess.run(
-            ["perf", "stat", "--no-scale", "-x,", "-e", "instructions:u", "--", *args],
-            env=dict(os.environ, LC_ALL="C"), capture_output=True, timeout=180)
-    except FileNotFoundError as error:
-        raise ValueError("--instructions needs Linux perf on PATH") from error
-    report = result.stderr.decode("utf-8", errors="replace").strip()
-    rows = [line.split(",") for line in report.splitlines()]
-    events = [row for row in rows if len(row) >= 5 and row[2] == "instructions:u"]
-    if result.returncode or len(events) != 1 or not events[0][0].isdigit():
-        raise ValueError(f"perf did not report a single instruction count for {args[0]}\n{report}")
-    value, _, _, _, coverage = events[0][:5]
-    if int(value) == 0 or float(coverage) != 100:
-        raise ValueError(f"incomplete instruction count for {args[0]}\n{report}")
-    return result.stdout, {"instructions": int(value)}
-
-
 def invoke(binary, case, count, seed, instructions=False, *, profile=None):
     if case in STARTUP:
         args = [binary] if case == "empty" else [binary, case]
     else:
         args = [binary, case, str(count), str(seed)]
     if instructions:
-        answer, metrics = counted(args)
+        answer, instructions_used = counted(args)
+        metrics = {"instructions": instructions_used}
     elif profile is not None:
         # Keep profiling separate from the timed runs. The program must
         # produce exactly the same answer under the heap profiler.
