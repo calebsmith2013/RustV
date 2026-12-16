@@ -817,6 +817,26 @@ different types of values. In `fn first_or<T>(list<T> items, T fallback) -> T`,
 the list items, fallback and return value all share one type. RustV infers
 it separately on each call from the arguments and the expected result.
 
+### Where clauses
+
+To keep a signature readable, put bounds after the return type. For a function returning `unit`, put the clause after the parameter list.
+
+```rustv
+fn clamp<T>(T value, T low, T high) -> T where T: ord {
+    if value < low { return low; }
+    if value > high { return high; }
+    value
+}
+
+fn main() {
+    print(int_text(clamp(7, 1, 5)));
+}
+```
+
+Separate parameters with commas in `where T: ord + show, U: eq`. A trailing comma is allowed. Inline bounds and predicates on the same parameter combine. A duplicate or contradictory bound produces an error.
+
+A clause follows the fields of a tuple record, as in `struct Pair<T>(T left, T right) where T: eq;`. For an enum or an implementation it goes before the opening brace. Name a generic parameter declared on that item. A method can add bounds for its own type parameters. Put bounds for the enclosing type on the `impl` declaration.
+
 ### Explicit type arguments
 
 A call may supply types in declaration order. In `first_or::<text>(items, fallback)`

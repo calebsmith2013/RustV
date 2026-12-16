@@ -73,7 +73,7 @@ fn main() {
 """)
     rejected([main], "expected a totally ordered type, found `f32`",
              "the `eq` bound requires a comparable type, found `Plain`",
-             "the `number` bound requires int", "interpolation requires text",
+             "the `number` bound requires an integer or float", "interpolation requires text",
              "the `add` bound requires text or numbers")
     main.write_text("""trait Count { fn size(self) -> int; }
 trait Label { fn label(self) -> text; }

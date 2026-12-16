@@ -1041,20 +1041,23 @@ impl Index {
         let Some(decl) = doc.definitions.iter().rev().find(|d|
             matches!(d.kind, 6 | 12) && d.index < binding.index && d.limit > binding.index
         ) else { return vec![] };
-        let Some(first) = (decl.index + 1..binding.index).find(|&i|
-            doc.word(i) == param && doc.word(i + 1) == ":" && doc.word(i + 2) != ":"
-        ) else { return vec![] };
         let mut result = Vec::new();
-        let mut i = first + 2;
-        while i < binding.index {
-            if doc.word(i + 1) == "." { i += 2; }
-            if let Some(Key::Item(ns, name)) = doc.key(i) {
-                if self.find(&Key::Item(ns.clone(), name.clone())).is_some_and(|(_, d)| d.kind == 11) {
-                    result.push((ns, name));
-                }
+        let predicates = (binding.index..decl.limit).find(|&i| doc.word(i) == "where");
+        for first in (decl.index + 1..binding.index).chain(predicates.unwrap_or(decl.limit)..decl.limit) {
+            if doc.word(first) != param || doc.word(first + 1) != ":" || doc.word(first + 2) == ":" {
+                continue;
             }
-            if doc.word(i + 1) != "+" { break; }
-            i += 2;
+            let mut i = first + 2;
+            while i < decl.limit {
+                if doc.word(i + 1) == "." { i += 2; }
+                if let Some(Key::Item(ns, name)) = doc.key(i) {
+                    if self.find(&Key::Item(ns.clone(), name.clone())).is_some_and(|(_, d)| d.kind == 11) {
+                        result.push((ns, name));
+                    }
+                }
+                if doc.word(i + 1) != "+" { break; }
+                i += 2;
+            }
         }
         self.trait_bounds(result).0
     }

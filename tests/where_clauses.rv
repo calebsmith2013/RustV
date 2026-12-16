@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+trait Cost {
+    fn amount(self) -> int;
+}
+eq struct Price<T>(T units) where T: integer;
+impl<T> Cost for Price<T> where T: integer {
+    fn amount(self) -> int {
+        option_unwrap_or(to_int(self.units), 0)
+    }
+}
+enum Value<T> where T: Cost {
+    Present(T), Missing
+}
+fn display<T: Cost, U>(T item, U mark) -> text
+where U: show, T: eq, U: eq, {
+    let n = item.amount();
+    f"{n}{mark}"
+}
+fn minimum<T>(T a, T b) -> T where T: ord {
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
+fn twice<T>(T n) -> T where T: add {
+    n + n
+}
+fn main() -> result<unit> {
+    let item = Price(12u16);
+    let value = Value::Present(item);
+    let result = match value {
+        Value::Present(found) {
+            display(found, "!")
+        }
+        Value::Missing {
+            "-"
+        }
+    };
+    print(f"{result} {twice(minimum(3, 4))}");
+    ok(())
+}

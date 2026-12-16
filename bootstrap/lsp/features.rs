@@ -56,6 +56,15 @@ fn library_members(api: &Catalog, module: &str, types: bool, mut add: impl FnMut
 
 fn bound_slot(before: &str) -> Option<(Option<&str>, &str)> {
     let tail = before.rsplit(['{', '}', ';']).next()?;
+    if let Some((declaration, predicates)) = tail.rsplit_once("where") {
+        if declaration.ends_with(char::is_whitespace) && predicates.starts_with(char::is_whitespace)
+            && declaration.contains('<')
+        {
+            let (_, bounds) = predicates.rsplit(',').next()?.split_once(':')?;
+            return (bounds.trim().is_empty() || bounds.trim_end().ends_with('+'))
+                .then_some((None, bounds));
+        }
+    }
     if let Some((header, bounds)) = tail.split_once(':') {
         let mut words = header.split_whitespace().rev();
         let name = words.next();
@@ -228,7 +237,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             completion(&mut list, key, 3, &item.signature, &item.summary);
         }
         for name in [
-            "fn", "host", "impl", "trait", "self", "const", "let", "mut", "copy", "eq", "ord", "struct", "enum", "type", "use", "std", "local",
+            "fn", "host", "impl", "trait", "where", "self", "const", "let", "mut", "copy", "eq", "ord", "struct", "enum", "type", "use", "std", "local",
             "module", "pub", "for", "while", "loop", "try", "if", "else", "in", "match", "return", "continue",
             "break", "spawn", "true", "false",
         ] {

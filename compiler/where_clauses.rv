@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The predicate and the inline form share the same bound checker. Keep
+// original token positions for diagnostics even when predicates are reordered.
+struct WhereBound(int insert, bool append, int start, int end);
+struct WhereClause(int keyword, int end, list<WhereBound> bounds, text error);
+
+// Find the next top-level comma, closing angle or end of a predicate.
+// A function pointer can include a tuple and an arrow in its arguments.
+fn bound_end(list<text> tokens, int start, int end) -> int {
+    let mut depth = 0;
+    for i in start..end {
+        let token = tokens[i];
+        if depth == 0 && (token == "," || token == ">" || token == "=") { return i; }
+        if token == "<" || token == "(" || token == "[" { depth += 1; }
+        if (token == ">" && (i == 0 || tokens[i - 1] != "-")) || token == ")" || token == "]" {
+            if depth == 0 { return i; }
+            depth -= 1;
+        }
+    }
+    end
+}
+
+fn where_predicates(list<text> tokens, int open, int keyword, int end) -> WhereClause {
+    let mut bounds = list<WhereBound>();
+    let mut parameters = map<text, (int, bool)>();
+    if type_token(tokens, open) != "<" {
+        return WhereClause(keyword, keyword, bounds, "where requires a generic declaration");
+    }
+    let mut pos = open + 1;
+    while pos < keyword && tokens[pos] != ">" {
+        let next = bound_end(tokens, pos, keyword);
+        if next == pos { break; }
+        put(parameters, tokens[pos], (next, next > pos + 1));
+        pos = next;
+        if type_token(tokens, pos) != "," { break; }
+        pos += 1;
+    }
+    pos = keyword + 1;
+    while pos < end && tokens[pos] != "=" {
+        let name = tokens[pos];
+        let some((at, add)) = map_get(parameters, name) else {
+            return WhereClause(keyword, pos, bounds, "unknown type parameter " + name + " in where clause");
+        };
+        if type_token(tokens, pos + 1) != ":" {
+            return WhereClause(keyword, pos + 1, bounds, "expected : after " + name + " in where clause");
+        }
+        let start = pos + 2;
+        pos = bound_end(tokens, start, end);
+        if pos == start {
+            return WhereClause(keyword, pos, bounds, "expected a bound for " + name + " in where clause");
+        }
+        push(bounds, WhereBound(at, add, start, pos));
+        put(parameters, name, (at, true));
+        if type_token(tokens, pos) != "," { break; }
+        pos += 1;
+    }
+    if list_len(bounds) == 0 {
+        return WhereClause(keyword, pos, bounds, "expected a type parameter after where");
+    }
+    WhereClause(keyword, pos, bounds, "")
+}
+
+fn where_clauses(list<text> tokens) -> list<WhereClause> {
+    let mut clauses = list<WhereClause>();
+    let mut pos = 0;
+    while pos < list_len(tokens) {
+        let form = tokens[pos];
+        if form == "fn" || form == "struct" || form == "enum" ||
+           form == "trait" || form == "impl" || form == "type" {
+            let open = pos + if form == "impl" { 1 } else { 2 };
+            let end = header_end(tokens, pos + 1);
+            let mut parens = 0;
+            for i in open..end {
+                if tokens[i] == "(" { parens += 1; }
+                if tokens[i] == ")" && parens > 0 { parens -= 1; }
+                if parens == 0 && tokens[i] == "where" {
+                    push(clauses, where_predicates(tokens, open, i, end));
+                    break;
+                }
+            }
+            pos = end;
+        } else {
+            pos += 1;
+        }
+    }
+    clauses
+}

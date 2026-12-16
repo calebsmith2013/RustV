@@ -18,7 +18,7 @@ pub(super) struct Symbol {
 pub(super) use super::scanner::source_symbols;
 
 #[cfg(not(rv_scanner))]
-fn header_end(words: &[String], start: usize) -> usize {
+pub(super) fn header_end(words: &[String], start: usize) -> usize {
     let mut parens = 0usize;
     for (pos, token) in words.iter().enumerate().skip(start) {
         match token.as_str() {

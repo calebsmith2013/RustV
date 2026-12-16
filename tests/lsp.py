@@ -519,12 +519,19 @@ trait Ratio: Decimal {}
 fn describe<T: Stock + Named>(T row) -> text {
     f"{row.name()} {row.price(tax: 3)}"
 }
+fn label<T>(T row) -> text where T: Stock + Named {
+    f"{row.name()} {row.price(4)}"
+}
 fn main() {}"""
         edit(24, sample)
         assert diagnostics(24) == []
         assert at_label("definition", "price(tax:")["range"]["start"] == position(sample, "price(self"), sample
         assert at_label("definition", "name()")["range"]["start"] == position(sample, "name(self")
         assert {c["label"] for c in at_label("completion", "price(tax:")} == {"price", "name"}
+        assert at_label("definition", "price(4)")["range"]["start"] == position(sample, "price(self")
+        assert {c["label"] for c in at_label("completion", "price(4)")} == {"price", "name"}
+        predicates = {c["label"] for c in at_label("completion", "Named {\n    f")}
+        assert "Named" in predicates and "Stock" not in predicates, predicates
         selected = {c["label"] for c in at_label("completion", "Named>(")}
         assert "Named" in selected and not {"Priced", "Ordered", "Stock", "ord", "eq", "float", "Decimal", "Ratio"} & selected, selected
         choices = {c["label"] for c in at_label("completion", "Priced {}")}
@@ -580,7 +587,7 @@ fn main() {
         edit(28, sample)
         errors = diagnostics(28)
         assert len(errors) == 3, errors
-        for field, message in [("show(true)", "the + sign"), ("0.5", "formats need int"), ("9:", "precision needs f32")]:
+        for field, message in [("show(true)", "the + sign"), ("0.5", "formats need an integer"), ("9:", "precision needs f32")]:
             assert any(error["range"]["start"] == position(sample, field)
                        and message in error["message"] for error in errors), errors
         sample = """struct Label(text name, int size);

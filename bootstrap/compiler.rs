@@ -44,6 +44,7 @@ mod web;
 mod parser;
 mod ir;
 mod integers;
+mod clauses;
 mod locals;
 mod source_sites;
 mod calls;
@@ -408,12 +409,21 @@ fn compile_pass<S: AsRef<str>>(
         _ => String::new(),
     }).collect::<Vec<_>>();
     let mut fixed_types = false;
-    for (file, module) in files.iter().zip(&namespaces) {
+    for (index, (file, module)) in files.iter_mut().zip(&namespaces).enumerate() {
+        let mut predicates = false;
         for window in file.words.windows(3) {
+            predicates |= window[0] == "where";
             fixed_types |= window[0] == "array" && window[1] == "<";
             if window[0] == "pub" && window[1] == "trait" {
                 declarations.contracts.exported.insert(modules::symbol(module, &window[2]));
             }
+        }
+        if predicates || file.words.iter().rev().take(2).any(|t| t == "where") {
+            clauses::lower(index, file).map_err(|(_, token, message)| {
+                let (input, source) = &sources[index];
+                let source = source.as_ref();
+                source_error(report, input, source, file.starts.get(token).copied().unwrap_or(source.len()), message)
+            })?;
         }
     }
     modules::bind(&mut files).map_err(|(index, token, message)| {
@@ -1701,6 +1711,22 @@ mod scanner {
     // The compiler components cannot suspend. Compile the whole set as
     // one synchronous RustV module in the scope containing these adapters.
     include!(env!("RUSTV_SCANNER_RS"));
+
+    pub(super) fn where_clauses(words: &mut Vec<String>) -> super::clauses::Plan {
+        use super::clauses::{Bound, Clause};
+        let source = RvList::new(std::mem::take(words));
+        let clauses = rv_where_clauses(source.clone());
+        *words = Arc::unwrap_or_clone(source.0);
+        clauses.into_vec().into_iter().map(|clause| {
+            let end = clause.p_end as usize;
+            if !clause.p_error.is_empty() { return Err((end, clause.p_error)); }
+            let bounds = clause.p_bounds.0.iter().map(|b| Bound {
+                insert: b.p_insert as usize, append: b.p_append,
+                start: b.p_start as usize, end: b.p_end as usize,
+            }).collect();
+            Ok(Clause { keyword: clause.p_keyword as usize, end, bounds })
+        }).collect()
+    }
 
     pub(super) fn array_lengths(words: &mut Vec<String>) -> Vec<(usize, usize)> {
         let source = RvList::new(std::mem::take(words));

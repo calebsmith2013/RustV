@@ -41,10 +41,10 @@ bad = [
     ("fn a<T>(T x) -> T { x + x }", "declare `T: add`"),
     ("fn a<T>(T x) -> T { x * x }", "declare `T: number`"),
     ('fn a<T>(T x) -> text { f"{x}" }', "declare `T: show`"),
-    ("fn a<T: number>(T x) {} fn main() { a(true); }", "the `number` bound requires int"),
+    ("fn a<T: number>(T x) {} fn main() { a(true); }", "the `number` bound requires an integer or float"),
     ("fn a<T: add + show>(T x) {} fn main() { a(false); }", "the `add` bound requires text or numbers"),
     ("fn a<T: show>(T x) {} fn main() { a([1]); }", "interpolation requires text"),
-    ('struct Pair<T: number>(T value); fn main() { Pair("no"); }', "the `number` bound requires int"),
+    ('struct Pair<T: number>(T value); fn main() { Pair("no"); }', "the `number` bound requires an integer or float"),
 ]
 
 with tempfile.TemporaryDirectory() as tmp:

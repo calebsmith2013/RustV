@@ -190,7 +190,7 @@ impl Value {
 
 pub(super) type Values = BTreeMap<String, Value>;
 // File and token indices are converted to a path, line and column by the driver.
-type Failure = (usize, usize, String);
+pub(super) type Failure = (usize, usize, String);
 type Checked<T> = std::result::Result<T, Failure>;
 
 #[derive(Clone, Copy)]
