@@ -686,6 +686,27 @@ reference, `fewer` counts the rounds in which the current program executed
 fewer instructions. Use a separate timed run for latency. A cache miss
 and an arithmetic operation can take very different amounts of time.
 
+### Measure heap use in native programs
+
+With Valgrind on your path, run
+
+```sh
+python3 tools/bench_native.py --heap --updates --count 1024 --seed 73 --keep build/updates-heap
+```
+
+Read `build/bench-updates-heap.json` for the number of allocations, total
+bytes allocated and live bytes at the global heap peak. These counts
+include startup. The peak excludes the stack and executable code.
+`--keep` saves a DHAT report for each measured process so you can
+inspect individual allocation sites.
+
+Run with `--startup` for short programs or omit both workload flags to
+compare RustV, Rust and C. The default is one measured round after a
+warmup. Use `--rounds` for more samples. Each answer must match the
+unprofiled run. With `--reference`, a zero allocation count is a valid
+measurement. A percentage change needs a nonzero reference value.
+Measure time and instructions in separate runs.
+
 ### Accumulating a list or text
 
 Run `make bench-updates` to compare direct `push`, updates through a helper

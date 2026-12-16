@@ -40,7 +40,7 @@
 
 - The [source checker](docs/toolchain.md#read-source-diagnostics-as-json) recovers from independent statement errors within and across functions. It suggests a missing initializer, a mutable declaration or a statement terminator. The editor and `rustv fix` can insert a missing semicolon before a new statement.
 
-- [Compiler profiling](docs/toolchain.md#profile-translation) reports allocation counts, cumulative allocated bytes and peak live bytes per input. Linux hosts with access to `perf` can also measure user instructions. Compare two compilers on identical inputs and keep detailed DHAT reports for individual allocation sites.
+- [Compiler profiling](docs/toolchain.md#profile-translation) and [native program benchmarks](docs/toolchain.md#measure-heap-use-in-native-programs) report allocations, total allocated bytes and peak live bytes. Compare drivers on the same inputs and keep DHAT reports for individual allocation sites. Linux hosts with access to `perf` can also measure user instructions.
 
 ### Changed
 

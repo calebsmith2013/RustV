@@ -71,4 +71,29 @@ for status, report, output in (
 samples = {"RustV": [{"instructions": 10}], "Reference": [{"instructions": 20}]}
 change = paired_reduction(samples, "instructions")
 assert change["median"] == 50 and change["fewer"] == 1 and "faster" not in change
-print("Paired measurements, timer resolution, instruction counts and startup outputs passed")
+
+# Even a program with no heap requests can be compared with an earlier run.
+for key in ("allocations", "bytes", "peak"):
+    samples = {"RustV": [{key: 0}], "Reference": [{key: 32}]}
+    assert paired_reduction(samples, key) == {
+        "pairs": 1, "fewer": 1, "p25": 100, "median": 100, "p75": 100}
+    samples["Reference"][0][key] = 0
+    assert paired_reduction(samples, key) is None
+
+profile = Path("program%1.json")
+metrics = dict(allocations=2, bytes=26, peak=20)
+with patch("bench_native.heap", return_value=metrics) as read:
+    with patch("bench_native.subprocess.check_output", return_value=b"42\n") as run:
+        assert invoke("app", "calls", 17, 3, profile=profile) == (42, metrics)
+        read.assert_called_once_with(profile)
+        assert run.call_args.args[0] == ["valgrind", "--quiet", "--tool=dhat",
+                                         "--dhat-out-file=program%%1.json", "app", "calls", "17", "3"]
+        assert run.call_args.kwargs["env"]["LC_ALL"] == "C"
+    with patch("bench_native.subprocess.check_output", return_value=b"unexpected"):
+        try:
+            invoke("app", "empty", 1, 1, profile=profile)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("heap benchmark accepted unexpected output")
+print("Paired measurements, timer resolution, instruction counts, heap profiles and startup outputs passed")

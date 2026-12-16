@@ -11,16 +11,7 @@ import subprocess
 import tempfile
 
 from bench_frontend import BUILD, ROOT, workloads
-
-
-def heap(path):
-    report = json.loads(path.read_bytes())
-    if report.get("mode") != "heap" or report.get("dhatFileVersion") != 2:
-        raise ValueError("expected a Valgrind DHAT v2 heap report")
-    # gb counts every site's live bytes at the same global high water mark.
-    # Summing per-site maxima would overstate actual peak usage.
-    return {label: sum(row[field] for row in report["pps"])
-            for label, field in [("allocations", "tbk"), ("bytes", "tb"), ("peak", "gb")]}
+from heap_profile import dhat, heap
 
 
 def execute(command, out, expected):
@@ -38,7 +29,7 @@ def sample(label, driver, inputs, folder, args):
     result = {"sha256": sha}
     if not args.no_heap:
         profile = folder / "allocations.json"
-        execute(["valgrind", "--quiet", "--tool=dhat", f"--dhat-out-file={profile}", *command], output, sha)
+        execute(dhat(command, profile), output, sha)
         result.update(heap(profile))
         if args.keep:
             shutil.copyfile(profile, args.keep / (label.replace(" ", "-") + ".dhat.json"))

@@ -7,10 +7,13 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import statistics
 import subprocess
 import tempfile
 from time import perf_counter_ns
+
+from heap_profile import FIELDS as HEAP_METRICS, dhat, heap
 
 try:
     import resource
@@ -89,13 +92,18 @@ def counted(args):
     return result.stdout, {"instructions": int(value)}
 
 
-def invoke(binary, case, count, seed, instructions=False):
+def invoke(binary, case, count, seed, instructions=False, *, profile=None):
     if case in STARTUP:
         args = [binary] if case == "empty" else [binary, case]
     else:
         args = [binary, case, str(count), str(seed)]
     if instructions:
         answer, metrics = counted(args)
+    elif profile is not None:
+        # Keep profiling separate from the timed runs. The program must
+        # produce exactly the same answer under the heap profiler.
+        answer = subprocess.check_output(dhat(args, profile), env=dict(os.environ, LC_ALL="C"), timeout=300)
+        metrics = heap(profile)
     else:
         cpu = cpu_ms()
         start = perf_counter_ns()
@@ -118,14 +126,15 @@ def paired_reduction(samples, key):
     """Compare adjacent rounds before combining measurements from a busy machine."""
     changes = []
     for current, before in zip(samples["RustV"], samples["Reference"], strict=True):
-        # A short run can be below the resolution of a CPU timer.
-        if current[key] > 0 and before[key] > 0:
+        # Zero allocations are a valid result. Zero time can mean the
+        # CPU timer could not resolve a short run.
+        if (current[key] > 0 or key in HEAP_METRICS) and before[key] > 0:
             changes.append(100 * (1 - current[key] / before[key]))
     if not changes:
         return None
     quartiles = (statistics.quantiles(changes, n=4, method="inclusive")
                  if len(changes) > 1 else changes * 3)
-    better = "fewer" if key == "instructions" else "faster"
+    better = "fewer" if key == "instructions" or key in HEAP_METRICS else "faster"
     return {"pairs": len(changes), better: sum(value > 0 for value in changes),
             "p25": round(quartiles[0], 3), "median": round(quartiles[1], 3),
             "p75": round(quartiles[2], 3)}
@@ -153,6 +162,8 @@ def measure(options, work):
         del report["count"], report["seed"]
     if options.instructions:
         report["event"] = "instructions:u"
+    elif options.heap:
+        report["event"] = "dhat:heap"
     binaries = {}
     for label, command in compilers.items():
         binary = work / (label + (".exe" if os.name == "nt" else ""))
@@ -168,14 +179,19 @@ def measure(options, work):
         report["compilers"][label] = metadata
         binaries[label] = binary
     labels = list(binaries)
-    if options.instructions:
-        metric, spec, width, better = "instructions", "18,.0f", 18, "fewer"
+    if options.heap:
+        columns, width, spec, better = tuple(HEAP_METRICS), 18, "18,.1f", "fewer"
+    elif options.instructions:
+        columns, width, spec, better = ("instructions",), 18, "18,.0f", "fewer"
     else:
-        metric = "cpu_ms" if resource else "wall_ms"
-        spec, width, better = "13.3f", 13, "faster"
+        columns = ("cpu_ms" if resource else "wall_ms",)
+        width, spec, better = 13, "13.3f", "faster"
     unit = "short programs" if options.startup else f"{options.count:,} iterations, including startup"
-    print(f"Median {metric}, {options.rounds} rounds of {unit}")
-    heading = f"{'case':14}" + "".join(f"{label:>{width}}" for label in labels)
+    rounds = "1 round" if options.rounds == 1 else f"{options.rounds} rounds"
+    summary = "allocations, bytes allocated, peak live bytes" if options.heap else columns[0]
+    print(f"Median {summary}, {rounds} of {unit}")
+    pad = 27 if options.heap else 14
+    heading = f"{'case':{pad}}" + "".join(f"{label:>{width}}" for label in labels)
     print(heading + (f"    paired reduction      {better}" if options.reference else ""))
     cases = STARTUP if options.startup else UPDATES if options.updates else CASES
     for case in cases:
@@ -191,26 +207,35 @@ def measure(options, work):
         for turn in range(-1, options.rounds):
             offset = turn % len(labels)
             for label in labels[offset:] + labels[:offset]:
-                answer, metrics = invoke(binaries[label], case, options.count, options.seed, options.instructions)
+                profile = None
+                if options.heap and turn >= 0:
+                    profile = work / f"{case}-{label.lower()}-{turn + 1}.dhat.json"
+                answer, metrics = invoke(binaries[label], case, options.count, options.seed,
+                                         options.instructions, profile=profile)
                 if checksum is None:
                     checksum = answer
                 if answer != checksum:
                     raise ValueError(f"{case} {label} gave {answer}, expected {checksum}")
+                if profile and options.keep:
+                    shutil.copyfile(profile, options.keep / profile.name)
                 if turn >= 0:
                     samples[label].append(metrics)
         medians = {label: {key: median(runs, key) for key in runs[0]} for label, runs in samples.items()}
         row = {"checksum": checksum, "median": medians, "samples": samples}
-        line = f"{case:14}" + "".join(format(medians[label][metric], spec) for label in labels)
         if options.reference:
-            row["paired_reduction_pct"] = changes = {
+            row["paired_reduction_pct"] = {
                 key: paired_reduction(samples, key) for key in medians["RustV"]
             }
-            if pairs := changes[metric]:
-                line += f"  {pairs['median']:+17.1f}%  {pairs[better]:>6}/{pairs['pairs']}"
-            else:
-                line += "    below timer resolution"
         report["cases"][case] = row
-        print(line, flush=True)
+        for metric in columns:
+            title = f"{case} {metric}" if options.heap else case
+            line = f"{title:{pad}}" + "".join(format(medians[label][metric], spec) for label in labels)
+            if options.reference:
+                if pairs := row["paired_reduction_pct"][metric]:
+                    line += f"  {pairs['median']:+17.1f}%  {pairs[better]:>6}/{pairs['pairs']}"
+                else:
+                    line += "    zero reference" if options.heap else "    below timer resolution"
+            print(line, flush=True)
     if "arithmetic" in cases and report["cases"]["arithmetic"]["checksum"] != report["cases"]["calls"]["checksum"]:
         raise ValueError("helper and inline computations differ")
     return report
@@ -221,8 +246,12 @@ def main():
     parser.add_argument("driver", type=Path, nargs="?", default=ROOT / "build/rustv1")
     parser.add_argument("--reference", type=Path, help="second RustV driver using its adjacent libraries")
     parser.add_argument("--rounds", type=int)
-    parser.add_argument("--instructions", action="store_true",
+    metric = parser.add_mutually_exclusive_group()
+    metric.add_argument("--instructions", action="store_true",
                         help="count user instructions with Linux perf in place of timing")
+    metric.add_argument("--heap", action="store_true",
+                        help="measure allocation count, allocated bytes and peak live bytes with Valgrind DHAT")
+    parser.add_argument("--keep", type=Path, help="save individual --heap reports in this directory")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--updates", action="store_true",
                        help="measure RustV list, queue and text accumulation, including forwarded calls and callbacks")
@@ -232,6 +261,10 @@ def main():
     parser.add_argument("--seed", type=int)
     parser.add_argument("--output", type=Path)
     options = parser.parse_args()
+    if options.keep and not options.heap:
+        parser.error("--keep requires --heap")
+    if options.heap and not shutil.which("valgrind"):
+        parser.error("--heap requires Valgrind with DHAT on PATH")
     if options.instructions and platform.system() != "Linux":
         parser.error("--instructions needs Linux perf")
     if options.startup and (options.seed is not None or options.count is not None):
@@ -239,17 +272,21 @@ def main():
     if options.seed is None:
         options.seed = 314159
     if options.rounds is None:
-        options.rounds = 24 if options.startup else 9
+        options.rounds = 1 if options.heap else (24 if options.startup else 9)
     if options.count is None:
         options.count = 16_000 if options.updates else 5_000_000
     if options.output is None:
         label = "startup" if options.startup else "updates" if options.updates else "native"
         if options.instructions:
             label += "-instructions"
+        elif options.heap:
+            label += "-heap"
         options.output = ROOT / f"build/bench-{label}.json"
     if not (1 <= options.count <= 1_000_000_000 and 1 <= options.seed < 2**32 and options.rounds > 0):
         parser.error("use 1..10^9 iterations, a nonzero 32-bit seed and positive rounds")
     options.output.parent.mkdir(parents=True, exist_ok=True)
+    if options.keep:
+        options.keep.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         try:
             report = measure(options, Path(tmp))
