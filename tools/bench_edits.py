@@ -73,7 +73,7 @@ def trial(compiler, entry, rounds, frontend=False):
             packet([*inputs, [str(entry), text]])
             item = receive(lambda msg: "errors" in msg)
             timings[kind].append((perf_counter() - start) * 1000)
-            reuse = kind not in {"open", "signature"}
+            reuse = kind != "open"
             assert (item["reused"] > 0) == reuse, item
             if kind == "error":
                 assert "expected `int`" in item["errors"], item

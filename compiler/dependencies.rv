@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Resolve invalidation from declaration IDs to a set of callers. The graph
+// can contain recursion and multiple uses of the same name in one body.
+fn dependent_bodies(list<list<int>> callers, list<int> changes) -> list<bool> {
+    let mut affected = [for id in 0..list_len(callers) { false }];
+    let mut pending = changes;
+    while let some(id) = list_pop(pending) {
+        if affected[id] { continue; }
+        affected[id] = true;
+        for caller in callers[id] {
+            if !affected[caller] { push(pending, caller); }
+        }
+    }
+    affected
+}

@@ -74,6 +74,16 @@ pub(super) fn source_check(
     entry_point(library, &libraries)
 }
 
+#[path = "dependencies.rs"]
+mod dependencies;
+
+struct Header {
+    start: usize,
+    name: usize,
+    open: usize,
+    method: bool,
+}
+
 pub(super) struct Body {
     pub open: usize,
     pub close: usize,
@@ -123,6 +133,7 @@ struct Snapshot {
     text: String,
     interface: Source,
     bodies: Vec<Range<usize>>,
+    headers: Vec<Header>,
     external: bool,
 }
 
@@ -135,19 +146,32 @@ struct Edit {
 impl Edit {
     fn read(path: &Path, text: &str, report: Option<&Report>) -> Result<Self> {
         let mut file = tokenize_file(path, text, report)?;
-        let openings = super::symbols::source_symbols(&mut file.words)
+        let symbols: Vec<_> = super::symbols::source_symbols(&mut file.words)
             .into_iter()
             .filter(|item| {
                 file.words[item.first] == "fn"
                     && file.words.get(item.end).is_some_and(|word| word == "{")
             })
-            .map(|item| item.end)
             .collect();
+        let openings = symbols.iter().map(|item| item.end).collect();
         let bodies = function_bodies(&mut file.words, openings);
         let mut interface = Source::default();
         let mut ranges = Vec::with_capacity(bodies.len());
+        let mut headers = Vec::with_capacity(bodies.len());
         let mut first = 0;
-        for body in &bodies {
+        for (body, symbol) in bodies.iter().zip(symbols) {
+            let start = if symbol.first > first && file.words[symbol.first - 1] == "pub" {
+                symbol.first - 1
+            } else {
+                symbol.first
+            };
+            let offset = interface.words.len();
+            headers.push(Header {
+                start: offset + (start - first),
+                name: offset + (symbol.first - first) + 1,
+                open: offset + (body.open - first),
+                method: symbol.owner != 0,
+            });
             interface
                 .words
                 .extend_from_slice(&file.words[first..=body.open]);
@@ -167,6 +191,7 @@ impl Edit {
             text: text.to_owned(),
             interface,
             bodies: ranges,
+            headers,
             external: bodies.iter().any(|body| body.external),
         };
         Ok(Self {
@@ -176,16 +201,15 @@ impl Edit {
         })
     }
 
-    fn omit_unchanged(&mut self, old: &Snapshot) -> usize {
+    fn omit_unchanged(&mut self, old: &Snapshot, plan: Option<&[Option<usize>]>) -> usize {
         let mut reuse = 0;
         let mut first = 0;
         let mut out = Source::default();
-        for ((body, before), after) in self
-            .bodies
-            .iter()
-            .zip(&old.bodies)
-            .zip(&self.snapshot.bodies)
-        {
+        for (i, (body, after)) in self.bodies.iter().zip(&self.snapshot.bodies).enumerate() {
+            let Some(index) = plan.map_or(Some(i), |row| row[i]) else {
+                continue;
+            };
+            let before = &old.bodies[index];
             if !body.external && old.text[before.clone()] == self.snapshot.text[after.clone()] {
                 out.words.extend(
                     self.file.words[first..=body.open]
@@ -240,18 +264,34 @@ impl Session {
             });
             edits.push(Some(edit));
         }
-        // A changed declaration may affect any other body, including a
-        // caller earlier in the file. Recheck everything in that case.
+        // Build the reference graph only on a changed interface. Leave the
+        // common single-body edit on its cheaper exact comparison path.
+        let mut plans = None;
+        if !same && self.clean.len() == files.len() {
+            let pairs = files
+                .iter()
+                .zip(&edits)
+                .map(|((path, _), edit)| {
+                    let old = self.clean.get(*path)?;
+                    Some((old, edit.as_ref().map_or(old, |e| &e.snapshot)))
+                })
+                .collect::<Option<Vec<_>>>();
+            plans = pairs.as_deref().and_then(dependencies::reuse);
+        }
         let mut tokens = Vec::with_capacity(files.len());
-        for ((path, text), change) in files.iter().zip(&mut edits) {
+        for (i, ((path, text), change)) in files.iter().zip(&mut edits).enumerate() {
+            let plan = plans.as_ref().map(|rows| rows[i].as_slice());
+            if change.is_none() && plan.is_some_and(|row| row.iter().any(Option::is_none)) {
+                *change = Some(Edit::read(path, text, report)?);
+            }
             let file = match change {
                 Some(edit) => {
-                    if same {
-                        self.reused += edit.omit_unchanged(&self.clean[*path]);
+                    if same || plan.is_some() {
+                        self.reused += edit.omit_unchanged(&self.clean[*path], plan);
                     }
                     std::mem::take(&mut edit.file)
                 }
-                None if same => {
+                None if same || plan.is_some() => {
                     let old = &self.clean[*path];
                     self.reused += old.bodies.len();
                     old.interface.clone()

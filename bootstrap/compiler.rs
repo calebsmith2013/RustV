@@ -1833,6 +1833,12 @@ mod scanner {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn dependent_bodies(callers: Vec<Vec<usize>>, changes: Vec<usize>) -> Vec<bool> {
+        let ids = |v: Vec<usize>| RvList::new(v.into_iter().map(|i| i as u64).collect());
+        rv_dependent_bodies(RvList::new(callers.into_iter().map(ids).collect()), ids(changes)).into_vec()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn function_bodies(words: &mut Vec<String>, openings: Vec<usize>) -> Vec<super::frontend::Body> {
         let source = RvList::new(std::mem::take(words));
         let bodies = rv_function_bodies(source.clone(), RvList::new(openings.into_iter().map(|i| i as u64).collect()));

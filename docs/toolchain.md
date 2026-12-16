@@ -327,7 +327,10 @@ Run `rustv watch` to check the project and repeat after a change. Use `rustv wat
 
 Use `rustv watch check --fast` to keep a RustV checker in memory.
 After a successful check, editing a function body checks that function
-again and skips unchanged bodies. Changing a signature, default argument,
+again and skips unchanged bodies. A change to a top-level function's
+signature, visibility or defaults rechecks that function and the functions
+that depend on it, including indirect callers. Adding or removing a
+function also rechecks references to its name. Changing a method signature,
 import, constant, type or file list rechecks the whole project. Functions
 that embed files always check their inputs. A failed edit leaves the last
 successful snapshot intact. The cache disappears when you stop watching.

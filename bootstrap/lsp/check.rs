@@ -333,7 +333,7 @@ impl Checker {
                 let mut frontend = None;
                 let mut documents = BTreeMap::new();
                 while inbox.recv().is_ok() {
-                    while inbox.recv_timeout(Duration::from_millis(60)).is_ok() {}
+                    while inbox.recv_timeout(Duration::from_millis(18)).is_ok() {}
                     let (generation, open) = {
                         let now = shared.lock().unwrap();
                         if now.stopped {

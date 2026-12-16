@@ -18,6 +18,10 @@ These are development goals. Track implemented behavior in the changelog and kee
 4. Measure editor diagnostics below 50 ms, 25% less frontend time, 20% fewer generic translation instructions, 20% fewer compiler allocations and at least 35 RustV compiler components. Use identical inputs from `8c4c731`, optimized drivers and repeatable measurements. Track slowdowns alongside gains.
 5. Improve multi-error diagnostics and suggestions. Exercise randomized language inputs, compare arithmetic, collection and error behavior across targets, and make allocation and memory profiling repeatable.
 
+### Editor feedback
+
+Compare optimized stage-one compilers with `python3 tools/bench_edits.py --rounds 15 OLD NEW` on the 12-file input. On shared Linux, two runs reversing the driver order gave median valid edit times of 62.6 and 70.4 ms at `8c4c731`, then 26.6 and 29.3 ms with [dependency tracking](architecture.md#incremental-source-checks) and the shorter editor delay. Adding a function took 92.8 and 94.5 ms before, then 32.4 and 31.1 ms. These include the delay, transport and indexing. Use `--frontend` for the current checker alone.
+
 ## 0.0.6 development
 
 Use the untagged [0.0.5 development snapshot](https://github.com/ktheindifferent/RustV/commit/511e65c) as the baseline. Prioritize language semantics, the compiler architecture, library design and speed. Backward compatibility becomes a goal at 1.0. Record incompatible changes in the changelog. Leave playground changes, new games and tutorials on hold.

@@ -76,27 +76,53 @@ pub fn rate(int n = if true { 1 } else { 4 }) -> int { n }
         check(source.replace("3", "99").replace("p.rate()", 'p.rate("🦊")'), reuse=5, error="expected `int`")
         check(source.replace("3", "99").replace("p.rate()", "p.rate(33)"), reuse=5)
         check(source, library.replace("self.amount", "self.amount + 3"), reuse=3)
-        check(module=library.replace("-> int { n }", '-> text { "rate" }'), reuse=0, error="expected `int`")
-        check(module=library.replace("1 } else", "9 } else"), reuse=0)
-        check(module=library.replace("pub fn rate", "fn rate"), reuse=0, error="private")
+        check(module=library.replace("-> int { n }", '-> text { "rate" }'), reuse=2, error="expected `int`")
+        check(module=library.replace("1 } else", "9 } else"), reuse=2)
+        check(module=library.replace("pub fn rate", "fn rate"), reuse=3, error="private")
         check(module=library.replace("pub struct Price(int", "pub struct Price(text"), reuse=0, error="expected")
-        check(module=library.replace("pub fn rate", "pub fn price"), reuse=0, error="rate")
+        check(module=library.replace("pub fn rate", "pub fn price"), reuse=3, error="rate")
         check(source[:-2], error="end")
         check(source + '"open', error="unterminated")
-        check(reuse=0)
+        check(reuse=3)
         check(extra="fn third() -> int { first() }", reuse=0)
         check(extra="fn third() -> int { 17 }", reuse=6)
         check(reuse=0)
         # An unchanged source can have a changed external input.
         embedded = source + 'fn read() -> text { embed_text("message.txt") }'
         asset.write_text("OK")
-        check(embedded, reuse=0)
+        check(embedded, reuse=6)
         asset.write_bytes(b"\xff")
         check(embedded, reuse=6, error="UTF-8")
         asset.unlink()
         check(embedded, reuse=6, error="cannot embed")
         asset.write_text("repaired")
         check(embedded, reuse=6)
+        # A changed signature invalidates transitive callers, including
+        # recursive groups, references stored as values and interpolation.
+        branches = """fn leaf(int n) -> int { n }
+fn left(int n) -> int { if n == 0 { leaf(n) } else { right(n - 1) } }
+fn right(int n) -> int { left(n) }
+fn display() -> text { f"{right(0)}" }
+fn saved() -> int { let f: fn(int) -> int = leaf; f(1) }
+fn stable() -> int { 14 }
+fn main() { print(display()); }
+"""
+        check(branches, reuse=0)
+        check(branches.replace("leaf(int n)", "leaf(int n = 0)"), reuse=4)
+        check(branches.replace("leaf(int n) -> int { n }", 'leaf(int n) -> text { "a" }'),
+              reuse=4, error="int")
+        check(branches, reuse=4)
+        # A declaration inserted before another body shifts both its
+        # token and byte offsets. The old body is still reusable by name.
+        check("fn extra() {}\n" + branches, reuse=10)
+        check(branches.replace("14", "false"), reuse=9, error="int")
+        check(branches, reuse=10)
+        # No ordinary name lookup in an interpolated token can be dropped.
+        template = 'fn line() -> text { f"{leaf(2)}" }\n'
+        check(template + branches, reuse=10)
+        check(template + branches.replace('leaf(int n)', 'leaf(int n = 4)'), reuse=4)
+        check(template + branches.replace('leaf(int n) -> int { n }', 'leaf(text n) -> int { 1 }'),
+              reuse=4, error="text")
         proc.stdin.close()
         assert proc.wait(timeout=10) == 0
     finally:
