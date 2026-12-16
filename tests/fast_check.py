@@ -45,6 +45,23 @@ fn sum(int n) -> int { iter.fold(iter.range(0, n), 0, |a, b| a + b) }
         check(driver, lib, error="expected fn main")
         check(driver, "--fast", error="usage:")
         check(driver, "--lib", "--lib", error="usage:")
+        # Repeated signatures exercise cached parameter offsets as well as
+        # the initial parse. Only the binding modifier is skipped.
+        header = "(mut int n, mut fn(int) -> int f) -> int { n += f(n); n }"
+        main.write_text("fn first" + header + " fn second" + header + " fn main() {}")
+        check(driver)
+        for marked in [
+            "fn f(mut @mut n) {}",
+            "fn f(int n, mut fn(int) -> @mut step) {}",
+            "fn f(fn(@mut) -> int step) {}",
+            "fn f(list<@mut> input) {}",
+            "fn f() -> @mut { 1 }",
+            "fn f() { let a = none::<@mut>(); }",
+            "fn f() { let cb: fn(int) -> @mut = |x| x + 1; let y = cb(2); }",
+        ]:
+            before, after = marked.split("@")
+            main.write_text(before + after)
+            check(driver, "--lib", main, error=f"main.rv:1:{len(before) + 1}: unknown type mut")
         for bad, error in [
             ('let a: text = sum(4);', "expected `text`, found `int`"),
             ('value("oops");', "text: Count"),
