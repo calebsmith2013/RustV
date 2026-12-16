@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Fixed-width integers](docs/language.md#fixed-width-integers) include `u8`, `u16`, `u32`, `i8`, `i16` and `i32`. Use suffixes such as `255u8` or `-2i16` in constants, ranges and patterns. Shifts and bit formatting use the operand width. Checked conversions such as [`to_u8`](docs/api/core.md#convert-fixed-width-integers) return an option. Generic integer math and C exports support each width.
+
 - The [source checker](docs/toolchain.md#read-source-diagnostics-as-json) recovers from independent statement errors within and across functions. It suggests a missing initializer, a mutable declaration or a statement terminator. The editor and `rustv fix` can insert a missing semicolon before a new statement.
 
 - [Compiler profiling](docs/toolchain.md#profile-translation) reports allocation counts, cumulative allocated bytes and peak live bytes per input. Linux hosts with access to `perf` can also measure user instructions. Compare two compilers on identical inputs and keep detailed DHAT reports for individual allocation sites.
@@ -23,6 +25,8 @@
 - The compiler and project tool now identify the development series as 0.0.7-dev. It includes the changes from the untagged 0.0.6 snapshot.
 
 ### Fixed
+
+- Named scalar constants carry their type into generic calls and record initializers, including calls to `to_int` and `to_i64`.
 
 - The compiler stages agree on unexpected Unicode characters and stop at the offending token in malformed parameter defaults. Seeded randomized compiler tests check acceptance, diagnostics and source spans.
 

@@ -27,7 +27,8 @@ def group(names, ops):
     if op in ("&", "^", "|"):
         right = f"RvInteger::bits({right})"
     if op in ("<<", ">>"):
-        right = f"{{ let count: u64 = {right}; count & 63u64 }}"
+        direction = "left" if op == "<<" else "right"
+        return f"RvInteger::rv_shift_{direction}({left},{right})"
     return f"({left} {op} {right})"
 
 

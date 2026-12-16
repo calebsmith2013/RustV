@@ -43,6 +43,7 @@ mod play;
 mod web;
 mod parser;
 mod ir;
+mod integers;
 mod locals;
 mod source_sites;
 mod calls;
@@ -199,9 +200,10 @@ fn lex(source: &str, starts: &mut Vec<usize>) -> Result<Vec<String>> {
             while let Some((_, ch)) = chars.next_if(|(_, ch)| ch.is_ascii_digit() || *ch == '_') {
                 token.push(ch);
             }
-            if source[start + token.len()..].starts_with("i64") {
-                token.push_str("i64");
-                for _ in 0..3 { chars.next(); }
+            let tail = &source[start + token.len()..];
+            if let Some(suffix) = ["i64", "u32", "i32", "u16", "i16", "u8", "i8"].iter().find(|s| tail.starts_with(**s)) {
+                token.push_str(suffix);
+                for _ in 0..suffix.len() { chars.next(); }
             } else {
                 if !source[start + token.len()..].starts_with("..")
                     && chars.next_if(|&(_, ch)| ch == '.').is_some()

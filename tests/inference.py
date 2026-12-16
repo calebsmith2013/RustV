@@ -152,7 +152,7 @@ fn main() {}''', [
     ])
     assert loops.count("error[E0277]") == 3, loops
     for location, title in [
-        ("4:16", "a range needs int or i64 endpoints, found `bool`"),
+        ("4:16", "a range needs integer endpoints of the same width and sign, found `bool`"),
         ("6:14", "expected a collection or iterator after `in`, found `int`"),
         ("7:28", "a map loop needs both a key and a value binding"),
     ]:
@@ -612,8 +612,8 @@ fn main() {}'''
     field_source = work / "fields.rv"
     field_source.write_text(fields, encoding="utf-8")
     messages = [
-        ("identity(enabled)", "the + sign needs int, i64, f32 or f64, found `bool`"),
-        ("2.5f64", "formats need int or i64, found `f64`"),
+        ("identity(enabled)", "the + sign needs a number, found `bool`"),
+        ("2.5f64", "formats need an integer, found `f64`"),
         ("3:", "precision needs f32 or f64, found `int`"),
         ("[1]", "interpolation requires text, a number or a boolean, found `list<int>`"),
         ("some(2)", "interpolation requires text, a number or a boolean, found `option<int>`"),

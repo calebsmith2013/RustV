@@ -429,42 +429,13 @@ mod patterns;
 pub(super) use patterns::matrix::Product;
 use mutations::Mutation;
 
-pub(super) fn integer_value(token: &str, negative: bool) -> Result<(i128, bool)> {
-    let signed = token.ends_with("i64");
-    let token = token.strip_suffix("i64").unwrap_or(token);
-    if negative && !signed {
-        return Err("negative integer patterns need an i64 suffix".into());
-    }
-    let (digits, base) = match token.get(..2) {
-        Some("0b") => (&token[2..], 2),
-        Some("0o") => (&token[2..], 8),
-        Some("0x") => (&token[2..], 16),
-        _ => (token, 10),
-    };
-    let normalized;
-    let digits = if digits.contains('_') {
-        if digits.starts_with('_') || digits.ends_with('_') || digits.contains("__") {
-            return Err("invalid digits in integer literal".into());
-        }
-        normalized = digits.replace('_', "");
-        &normalized
-    } else {
-        digits
-    };
-    let value = u64::from_str_radix(digits, base).map_err(|error| match error.kind() {
-        std::num::IntErrorKind::PosOverflow => "int exceeds native range",
-        _ => "invalid digits in integer literal",
-    })?;
-    if signed && value > i64::MAX as u64 + u64::from(negative) {
-        return Err("i64 exceeds native range".into());
-    }
-    let value = i128::from(value);
-    Ok((if negative { -value } else { value }, signed))
+pub(super) fn integer_value(token: &str, negative: bool) -> Result<(i128, super::integers::Integer)> {
+    super::integers::Integer::read(token, negative)
 }
 
 fn integer_literal(token: &str, negative: bool) -> Result<String> {
-    let (value, signed) = integer_value(token, negative)?;
-    Ok(format!("{value}{}", if signed { "i64" } else { "u64" }))
+    let (value, kind) = integer_value(token, negative)?;
+    Ok(format!("{value}{}", kind.host()))
 }
 
 impl Parser {
@@ -853,7 +824,7 @@ impl Parser {
             "model" => "glb::Handle".into(),
             "bytes" => "std::sync::Arc<[u8]>".into(),
             "int" => "u64".into(),
-            "i64" | "f32" | "f64" => name.to_owned(),
+            "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "f32" | "f64" => name.to_owned(),
             "bool" => "bool".into(),
             "lantern" if self.at(".") => {
                 self.discard()?;
@@ -1127,6 +1098,9 @@ impl Parser {
                 scope.record(&name, start);
                 format!("Clone::clone(&{})", scope.place(&name))
             } else if let Some(value) = self.declarations.constants.get(&name) {
+                let graph = &mut self.declarations.typing.graph;
+                let ty = graph.atom(value.ty());
+                graph.remember(start, self.words.pos, ty);
                 value.reference(&name)
             } else {
                 return Err(self.unknown_value(scope, &name));
@@ -2319,6 +2293,9 @@ impl Parser {
                 let target = format!("rv_{token}");
                 if !self.declarations.is_function(&target) {
                     if let Some(value) = self.declarations.constants.get(&token) {
+                        let graph = &mut self.declarations.typing.graph;
+                        let ty = graph.atom(value.ty());
+                        graph.remember(self.words.pos - 1, self.words.pos, ty);
                         return Ok(value.reference(&token));
                     }
                     if !operations::core_function(&target) {
@@ -2481,8 +2458,12 @@ impl Parser {
                     opens.clear();
                     continue;
                 }
-                if op == "+" {
-                    opens.push("RvAdd::rv_plus(");
+                if matches!(op.as_str(), "+" | "<<" | ">>") {
+                    opens.push(match op.as_str() {
+                        "<<" => "RvInteger::rv_shift_left(",
+                        ">>" => "RvInteger::rv_shift_right(",
+                        _ => "RvAdd::rv_plus(",
+                    });
                     lhs.push(',');
                 } else {
                     opens.push("(");
@@ -2491,7 +2472,6 @@ impl Parser {
                     lhs.push(' ');
                 }
                 match op.as_str() {
-                    "<<" | ">>" => lhs.push_str(&format!("{{ let count: u64 = {rhs}; count & 63u64 }}")),
                     "&" | "^" | "|" => lhs.push_str(&format!("RvInteger::bits({rhs})")),
                     _ => lhs.push_str(&rhs),
                 }
@@ -3367,7 +3347,7 @@ impl Parser {
 
     #[cfg(not(rv_scanner))]
     fn reserved_type(name: &str) -> bool {
-        Self::reserved_name(name) || matches!(name, "int" | "i64" | "bool"
+        Self::reserved_name(name) || matches!(name, "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "bool"
             | "f32" | "f64" | "bytes" | "text" | "path" | "image" | "model" | "Space"
             | "Mount" | "option" | "result" | "box" | "list" | "set" | "map" | "map_key_view"
             | "map_value_view")

@@ -9,7 +9,7 @@ COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests
 COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs bootstrap/methods.rs bootstrap/implementations.rs bootstrap/function_values.rs bootstrap/constraints.rs bootstrap/supertraits.rs bootstrap/obligations.rs
 COMPILER_SOURCES += bootstrap/type_aliases.rs bootstrap/layout.rs bootstrap/standard_types.rs bootstrap/type_requirements.rs bootstrap/catalog_index.rs bootstrap/standard.api bootstrap/records.api bootstrap/library_types.api
 COMPILER_SOURCES += bootstrap/syntax_seed.rs
-COMPILER_SOURCES += bootstrap/dependencies.rs bootstrap/ir.rs bootstrap/locals.rs bootstrap/recovery.rs
+COMPILER_SOURCES += bootstrap/dependencies.rs bootstrap/ir.rs bootstrap/locals.rs bootstrap/integers.rs bootstrap/recovery.rs
 COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs) bootstrap/lsp/catalog.api bootstrap/lsp/reference.css bootstrap/lsp/reference.js
 COMPILER_SOURCES += core/lantern_clock.rv core/lantern_rhythm.rv
 COMPILER_SOURCES += core/lantern_scene.rv core/lantern_motion.rv core/lantern_animation.rv
@@ -413,6 +413,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/operator_order.py
 	python3 tests/instructions.py
 	python3 tests/bit_updates.py
+	python3 tests/widths.py
 	python3 tests/syntax.py
 	python3 tests/generic_bounds.py
 	python3 tests/spelling.py

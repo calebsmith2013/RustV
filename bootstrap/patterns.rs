@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Shared pattern syntax and coverage for match, conditional bindings and let-else.
 use super::{integer_value, Binding, Declarations, Fields, FlowOp, Parser, Result, Scope};
-use super::super::{constants::Value, inference::Id};
+use super::super::{constants::Value, inference::Id, integers::Integer as Width};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "list_patterns.rs"]
@@ -19,9 +19,9 @@ enum Case {
     Text(String),
     List(lists::List),
     Bool(bool),
-    // Inclusive, normalized bounds. i128 holds both the int and i64 domains.
+    // Inclusive, normalized bounds. i128 holds every integer domain.
     Integer {
-        signed: bool,
+        width: Width,
         start: i128,
         end: i128,
     },
@@ -46,8 +46,7 @@ impl Case {
             Self::List(_) => "list",
             Self::Tuple(_) => "tuple",
             Self::Bool(_) => "bool",
-            Self::Integer { signed: false, .. } => "integer",
-            Self::Integer { signed: true, .. } => "signed",
+            Self::Integer { width, .. } => width.name,
             Self::Unit(name) | Self::Positional(name, _) | Self::Named(name, _, _) => {
                 match name.as_str() {
                     "Result::Ok" | "Result::Err" => "result",
@@ -83,12 +82,12 @@ impl Case {
             }
             (
                 Self::Integer {
-                    signed: a,
+                    width: a,
                     start,
                     end,
                 },
                 Self::Integer {
-                    signed: b,
+                    width: b,
                     start: lo,
                     end: hi,
                 },
@@ -115,8 +114,8 @@ impl Case {
             Self::Capture(name, pattern) => format!("p_{name} @ {}", pattern.render(special)),
             Self::Text(_) | Self::List(_) => special(self),
             Self::Bool(value) => value.to_string(),
-            Self::Integer { signed, start, end } => {
-                let ty = if *signed { "i64" } else { "u64" };
+            Self::Integer { width, start, end } => {
+                let ty = width.host();
                 if start == end {
                     format!("{start}{ty}")
                 } else {
@@ -243,7 +242,7 @@ impl VariantCoverage {
 const UNREACHABLE: &str = "duplicate or unreachable match arm";
 
 impl Coverage {
-    fn range(&mut self, signed: bool, mut start: i128, mut end: i128, guarded: bool) -> Result<()> {
+    fn range(&mut self, width: Width, mut start: i128, mut end: i128, guarded: bool) -> Result<()> {
         if let Some((&lo, &hi)) = self.ranges.range(..=start).next_back() {
             if hi >= end {
                 return Err(UNREACHABLE.into());
@@ -254,18 +253,14 @@ impl Coverage {
             }
         }
         if !guarded {
-            // All source bounds are u64 or i64. The extra bit for the
+            // Source bounds fit in 64 bits. The extra bit for the
             // adjacency test is safe even at the ends of either domain.
             while let Some((&lo, &hi)) = self.ranges.range(start..=end + 1).next() {
                 self.ranges.remove(&lo);
                 end = end.max(hi);
             }
             self.ranges.insert(start, end);
-            self.complete = if signed {
-                start == i128::from(i64::MIN) && end == i128::from(i64::MAX)
-            } else {
-                start == 0 && end == i128::from(u64::MAX)
-            };
+            self.complete = (start, end) == width.bounds();
         }
         Ok(())
     }
@@ -321,7 +316,7 @@ impl Coverage {
                 coverage.observe(case, guarded)?;
                 self.complete = !guarded && case.irrefutable();
             }
-            Case::Integer { signed, start, end } => self.range(*signed, *start, *end, guarded)?,
+            Case::Integer { width, start, end } => self.range(*width, *start, *end, guarded)?,
             Case::Unit(name) if name == "Option::None" => self.branch(1, &Case::Any, guarded)?,
             Case::Positional(name, fields) if matches!(self.family, Some("option" | "result")) => {
                 self.branch(usize::from(name == "Result::Err"), &fields[0], guarded)?;
@@ -385,7 +380,7 @@ impl Coverage {
             }
             Some("text") => Err("text matches require a final _ arm".into()),
             Some("list") => Err("list match has a gap. Add a final _ arm or cover every length".into()),
-            Some("integer" | "signed") => {
+            Some("int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32") => {
                 Err("integer match has a gap. Add a final _ arm or cover every value".into())
             }
             Some("bool") => {
@@ -527,25 +522,25 @@ fn lower_match(value: String, arms: Vec<Arm>) -> String {
 }
 
 impl Parser {
-    fn bound(&mut self, token: String) -> Result<(i128, bool)> {
+    fn bound(&mut self, token: String) -> Result<(i128, Width)> {
         let negative = token == "-";
         let token = if negative { self.take()? } else { token };
         match self.declarations.constants.get(&token) {
-            Some(Value::Integer(n, signed)) if !negative => Ok((*n, *signed)),
-            Some(Value::Integer(n, true)) if *n != i128::from(i64::MIN) => Ok((-n, true)),
+            Some(Value::Integer(n, width)) if !negative => Ok((*n, *width)),
+            Some(Value::Integer(n, kind)) if kind.signed && *n != kind.bounds().0 => Ok((-n, *kind)),
             Some(_) => Err(format!("expected an integer bound, got {token}")),
             None => integer_value(&token, negative),
         }
     }
 
     fn integer_pattern(&mut self, token: String) -> Result<Case> {
-        let (start, signed) = self.bound(token)?;
+        let (start, width) = self.bound(token)?;
         let mut end = start;
         if self.at_range() {
             let exclusive = self.take()? == "..";
             let token = self.take()?;
-            let (last, right_signed) = self.bound(token)?;
-            if signed != right_signed {
+            let (last, other_kind) = self.bound(token)?;
+            if width != other_kind {
                 return Err("range bounds must have the same integer type".into());
             }
             end = last - i128::from(exclusive);
@@ -553,7 +548,7 @@ impl Parser {
                 return Err("empty integer range pattern".into());
             }
         }
-        Ok(Case::Integer { signed, start, end })
+        Ok(Case::Integer { width, start, end })
     }
 
     // Only the binding sites marked during parsing participate. A record

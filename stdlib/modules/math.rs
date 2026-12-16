@@ -85,7 +85,7 @@ pub async fn rv_i64_from_bits(bits: u64) -> i64 { bits as i64 }
 pub async fn rv_swap_bytes16(bits: u64) -> u64 { u64::from((bits as u16).swap_bytes()) }
 pub async fn rv_swap_bytes32(bits: u64) -> u64 { u64::from((bits as u32).swap_bytes()) }
 pub async fn rv_swap_bytes64<T: RvInteger>(bits: T) -> T {
-    T::rv_from_bits(bits.integer().swap_bytes())
+    T::rv_from_bits(bits.integer().swap_bytes() >> (64 - T::WIDTH))
 }
 pub async fn rv_abs64(value: f64) -> f64 { value.abs() }
 pub async fn rv_min64(a: f64, b: f64) -> f64 { a.min(b) }
@@ -118,23 +118,25 @@ pub async fn rv_overflowing_mul<T: RvInteger>(a: T, b: T) -> (T, bool) { a.overf
 pub async fn rv_abs_diff<T: RvInteger>(a: T, b: T) -> u64 { a.abs_diff(b) }
 
 pub async fn rv_checked_shl<T: RvInteger>(value: T, count: u64) -> Option<T> {
-    (count < 64).then(|| value << count)
+    (count < T::WIDTH).then(|| value << count)
 }
 pub async fn rv_checked_shr<T: RvInteger>(value: T, count: u64) -> Option<T> {
-    (count < 64).then(|| value >> count)
+    (count < T::WIDTH).then(|| value >> count)
 }
 pub async fn rv_count_ones<T: RvInteger>(value: T) -> u64 { value.integer().count_ones() as u64 }
-pub async fn rv_count_zeros<T: RvInteger>(value: T) -> u64 { value.integer().count_zeros() as u64 }
-pub async fn rv_leading_zeros<T: RvInteger>(value: T) -> u64 { value.integer().leading_zeros() as u64 }
-pub async fn rv_trailing_zeros<T: RvInteger>(value: T) -> u64 { value.integer().trailing_zeros() as u64 }
+pub async fn rv_count_zeros<T: RvInteger>(value: T) -> u64 { T::WIDTH - value.integer().count_ones() as u64 }
+pub async fn rv_leading_zeros<T: RvInteger>(value: T) -> u64 { value.integer().leading_zeros() as u64 - (64 - T::WIDTH) }
+pub async fn rv_trailing_zeros<T: RvInteger>(value: T) -> u64 { (value.integer().trailing_zeros() as u64).min(T::WIDTH) }
 pub async fn rv_reverse_bits<T: RvInteger>(value: T) -> T {
-    T::rv_from_bits(value.integer().reverse_bits())
+    T::rv_from_bits(value.integer().reverse_bits() >> (64 - T::WIDTH))
 }
 pub async fn rv_rotate_left<T: RvInteger>(value: T, count: u64) -> T {
-    T::rv_from_bits(value.integer().rotate_left((count & 63) as u32))
+    let n = count % T::WIDTH;
+    T::rv_from_bits(value.integer() << n | value.integer() >> ((T::WIDTH - n) % T::WIDTH))
 }
 pub async fn rv_rotate_right<T: RvInteger>(value: T, count: u64) -> T {
-    T::rv_from_bits(value.integer().rotate_right((count & 63) as u32))
+    let n = count % T::WIDTH;
+    T::rv_from_bits(value.integer() >> n | value.integer() << ((T::WIDTH - n) % T::WIDTH))
 }
 
 pub async fn rv_isqrt(value: u64) -> u64 { value.isqrt() }

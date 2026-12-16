@@ -96,6 +96,7 @@ RustV source uses its regular names. In Rust, import only the callbacks and type
 | `lantern.Vec3` | `rustv::lantern::rv_Vec3` |
 | `host.delta()` | `crate::host::rv_delta()` |
 | `int`, `i64`, `f32` | `u64`, `i64`, `f32` |
+| `u8`, `u16`, `u32`, `i8`, `i16`, `i32` | The Rust primitive with the same name |
 | `text`, `option<T>`, `result<T>` | `String`, `Option<T>`, `Result<T, String>` |
 | `list<T>`, `map<K,V>` | `rustv::RvList<T>`, `rustv::RvMap<K,V>` |
 

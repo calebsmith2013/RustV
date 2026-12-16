@@ -154,7 +154,7 @@ impl Coverage {
             .all(Case::irrefutable);
         // A pattern such as [1, ..] can be unreachable, but cannot by
         // itself cover every nonempty list.
-        self.range(false, start, end, guarded || !any_items)?;
+        self.range(super::Width::WORD, start, end, guarded || !any_items)?;
         if self.lists.iter().any(|previous| previous.covers(pattern)) {
             return Err(UNREACHABLE.into());
         }

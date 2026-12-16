@@ -2,7 +2,7 @@
 //! Collect file-scope scalar constants before resolving function bodies. Fold
 //! them once for every target, preserving the offsets of all other tokens.
 
-use super::{parser, spelling, Result};
+use super::{integers::Integer as Width, parser, spelling, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -14,7 +14,7 @@ pub(super) struct Source {
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Value {
-    Integer(i128, bool),
+    Integer(i128, Width),
     Float(f32),
     Double(f64),
     Bool(bool),
@@ -23,10 +23,9 @@ pub(super) enum Value {
 }
 
 impl Value {
-    fn ty(&self) -> &'static str {
+    pub(super) fn ty(&self) -> &'static str {
         match self {
-            Self::Integer(_, false) => "int",
-            Self::Integer(_, true) => "i64",
+            Self::Integer(_, kind) => kind.name,
             Self::Float(_) => "f32",
             Self::Double(_) => "f64",
             Self::Bool(_) => "bool",
@@ -36,8 +35,8 @@ impl Value {
 
     fn literal(&self) -> String {
         match self {
-            Self::Integer(n, true) => format!("{n}i64"),
-            Self::Integer(n, false) => n.to_string(),
+            Self::Integer(n, Width::WORD) => n.to_string(),
+            Self::Integer(n, kind) => format!("{n}{}", kind.name),
             Self::Float(x) => format!("{x:?}f32"),
             Self::Double(x) => format!("{x:?}f64"),
             Self::Bool(b) => b.to_string(),
@@ -48,7 +47,7 @@ impl Value {
     pub(super) fn declaration(&self, name: &str) -> String {
         let ty = match self {
             Self::Text(_) => "&str",
-            Self::Integer(_, false) => "u64",
+            Self::Integer(_, kind) => kind.host(),
             _ => self.ty(),
         };
         format!("pub const c_{name}: {ty} = {};\n", self.literal())
@@ -76,30 +75,28 @@ impl Value {
                 Ok(Self::Float(if negative { -n } else { n }))
             }
         } else {
-            if negative && !word.ends_with("i64") {
-                return Err("a negative integer constant needs an i64 suffix".into());
+            if negative && !Width::literal(word).signed {
+                return Err("a negative integer constant needs an i64 suffix or a narrower signed suffix".into());
             }
-            let (n, signed) = parser::integer_value(word, negative)?;
-            Ok(Self::Integer(n, signed))
+            let (n, kind) = parser::integer_value(word, negative)?;
+            Ok(Self::Integer(n, kind))
         }
     }
 
-    fn integer(n: Option<i128>, signed: bool, live: bool) -> Result<Self> {
+    fn integer(n: Option<i128>, kind: Width, live: bool) -> Result<Self> {
         let n = if live { n } else { Some(0) };
+        let (min, max) = kind.bounds();
         match n {
-            Some(n) if signed && i64::try_from(n).is_ok() => Ok(Self::Integer(n, true)),
-            Some(n) if !signed && u64::try_from(n).is_ok() => Ok(Self::Integer(n, false)),
-            _ if signed => Err("i64 overflow in constant expression".into()),
-            _ => Err("int overflow in constant expression".into()),
+            Some(n) if (min..=max).contains(&n) => Ok(Self::Integer(n, kind)),
+            _ => Err(format!("{} overflow in constant expression", kind.name)),
         }
     }
 
     fn unary(self, op: &str, live: bool) -> Result<Self> {
         match (op, self) {
             ("!", Self::Bool(b)) => Ok(Self::Bool(!b)),
-            ("~", Self::Integer(n, false)) => Ok(Self::Integer((!(n as u64)).into(), false)),
-            ("~", Self::Integer(n, true)) => Ok(Self::Integer(!n, true)),
-            ("-", Self::Integer(n, true)) => Self::integer(Some(-n), true, live),
+            ("~", Self::Integer(n, kind)) => Ok(Self::Integer(kind.wrap(!n), kind)),
+            ("-", Self::Integer(n, kind)) if kind.signed => Self::integer(Some(-n), kind, live),
             ("-", Self::Float(n)) => Ok(Self::Float(-n)),
             ("-", Self::Double(n)) => Ok(Self::Double(-n)),
             (_, value) => Err(format!("cannot apply {op} to a {} constant", value.ty())),
@@ -115,20 +112,14 @@ impl Value {
                 rhs.ty()
             )
         };
-        // Counts are unsigned and reduced modulo the native integer width.
+        // The count is always an int. Only the left operand sets the width.
         if matches!(op, "<<" | ">>") {
-            let (Integer(a, signed), Integer(b, false)) = (&self, &rhs) else {
+            let (Integer(a, kind), Integer(b, Width::WORD)) = (&self, &rhs) else {
                 return Err(bad());
             };
-            let count = (b & 63) as u32;
-            let bits = *a as u64;
-            let value = match (op, signed) {
-                (">>", true) => (*a as i64 >> count).into(),
-                (">>", false) => (bits >> count).into(),
-                (_, true) => ((bits << count) as i64).into(),
-                (_, false) => (bits << count).into(),
-            };
-            return Ok(Integer(value, *signed));
+            let count = *b as u32 % kind.bits;
+            let value = if op == ">>" { *a >> count } else { kind.wrap(*a << count) };
+            return Ok(Integer(value, *kind));
         }
         if self.ty() != rhs.ty() {
             return Err(bad());
@@ -166,13 +157,13 @@ impl Value {
             };
         }
         match (&self, &rhs) {
-            (Integer(a, signed), Integer(b, _)) => numeric!(a, b, {
+            (Integer(a, kind), Integer(b, _)) => numeric!(a, b, {
                 if live && matches!(op, "/" | "%") {
                     if *b == 0 {
                         return Err("division by zero in constant expression".into());
                     }
-                    if *a == i128::from(i64::MIN) && *b == -1 {
-                        return Err("i64 overflow in constant expression".into());
+                    if kind.signed && *a == kind.bounds().0 && *b == -1 {
+                        return Err(format!("{} overflow in constant expression", kind.name));
                     }
                 }
                 let n = match op {
@@ -186,7 +177,7 @@ impl Value {
                     "^" => Some(a ^ b),
                     _ => return Err(bad()),
                 };
-                Self::integer(n, *signed, live)
+                Self::integer(n, *kind, live)
             }),
             (Float(a), Float(b)) => floating!(a, b, Float),
             (Double(a), Double(b)) => floating!(a, b, Double),
@@ -265,11 +256,11 @@ impl<'a> Resolver<'a> {
                     if get(i) == ":" {
                         i += 1;
                         let ty = get(i);
-                        if !matches!(ty, "int" | "i64" | "bool" | "f32" | "f64" | "text") {
+                        if Width::named(ty).is_none() && !matches!(ty, "bool" | "f32" | "f64" | "text") {
                             return Err((
                                 file,
                                 i,
-                                "constant type must be int, i64, f32, f64, bool or text".into(),
+                                "constant type must be int, i64, f32, f64, bool or text, or a fixed-width integer".into(),
                             ));
                         }
                         expected = Some(ty);

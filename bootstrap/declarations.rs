@@ -65,7 +65,7 @@ pub(super) struct Declarations {
 }
 
 const SIMPLE_TYPES: &[&str] = &[
-    "int", "i64", "f32", "f64", "bool", "unit", "text", "path", "bytes", "Mount", "Space",
+    "int", "i64", "i8", "u8", "i16", "u16", "i32", "u32", "f32", "f64", "bool", "unit", "text", "path", "bytes", "Mount", "Space",
     "image", "model",
 ];
 const CONTAINERS: &[&str] = &[

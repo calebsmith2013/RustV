@@ -47,9 +47,8 @@ fn number_span(bytes source, int start, int first) -> Span {
         return word_span(source, start);
     }
     let mut end = digits_end(source, start + 1);
-    if byte_at(source, end) == 105 && byte_at(source, end + 1) == 54 && byte_at(source, end + 2) == 52 {
-        return Span(2, end + 3);
-    }
+    let suffix = suffix_end(source, end);
+    if suffix != end { return Span(2, suffix); }
     // A single dot starts a fraction. Two dots start a range.
     if byte_at(source, end) == 46 && byte_at(source, end + 1) != 46 {
         if !digit(byte_at(source, end + 1)) { return Span(3, end); }

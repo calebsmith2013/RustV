@@ -332,13 +332,13 @@ impl Sources {
             (description.contains("Serialize") || description.contains("Deserialize")) {
             title = "expected a JSON-compatible type. Use `json struct` for a record or `T: json` for a type parameter".into();
         } else if id == Some("E0277") && description.contains("RvInteger`") {
-            title = "the `integer` bound requires int or i64".into();
+            title = "the `integer` bound requires an integer type".into();
         } else if id == Some("E0277") && description.contains("RvSigned`") {
-            title = "the `signed` bound requires i64, f32 or f64".into();
+            title = "the `signed` bound requires a signed integer or float".into();
         } else if id == Some("E0277") && description.contains("RvFloat`") {
             title = "the `float` bound requires f32 or f64".into();
         } else if id == Some("E0277") && description.contains("RvNumber") {
-            title = "the `number` bound requires int, i64, f32 or f64".into();
+            title = "the `number` bound requires an integer or float".into();
         } else if id == Some("E0271") && description.contains("a future that resolves to")
             && label.starts_with("expected `") {
             title = pretty(label);

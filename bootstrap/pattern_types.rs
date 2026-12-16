@@ -8,7 +8,11 @@ impl Case {
         let types = &mut parser.declarations.typing;
         let graph = &mut types.graph;
         match self {
-            Self::Any | Self::Bool(_) | Self::Integer { .. } | Self::Text(_) | Self::Unit(_) => {}
+            Self::Any | Self::Bool(_) | Self::Text(_) | Self::Unit(_) => {}
+            Self::Integer { width, .. } => {
+                let expected = graph.atom(width.name);
+                graph.expect(pos, input, expected);
+            }
             Self::Binding(name) | Self::Capture(name, _) => {
                 // Alternatives share one binding. A shadowed name has already
                 // been removed from the success scope by its caller.

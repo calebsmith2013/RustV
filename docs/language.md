@@ -47,7 +47,8 @@ when a local or one of its fields must change. Nested assignments such as
 `actor.position.x = 5;` update the field in that binding. A record copied
 to another binding keeps its earlier field values.
 
-Native `int` is an unsigned 64-bit integer.
+An integer literal without a suffix has type `int`, an unsigned 64-bit integer.
+Use a [fixed-width suffix](#fixed-width-integers) for other integer types.
 Use decimal, binary (`0b1010`), octal (`0o666`), or hexadecimal (`0xff`) literals.
 Place a single underscore between digits to group them. For example,
 `65_535`, `0xff_ff` and `0b1111_1111_1111_1111` have the same value.
@@ -218,7 +219,7 @@ to empty the same buffer for reuse. Both operations return `unit`.
 
 Mutable numeric locals and their numeric record fields support `+=`, `-=`,
 `*=`, `/=`, and `%=`. Both operands must have the same numeric type
-(`int`, `i64`, `f32` or `f64`). For example, `offset += chunk_size;` advances an offset
+(an integer or float). For example, `offset += chunk_size;` advances an offset
 and `offset %= capacity;` wraps it. The remainder operator `%` has the
 same precedence as multiplication and division. All three group from left
 to right.
@@ -394,7 +395,7 @@ In the playground, choose [Tune](playground.md#tune-a-program) to edit
 `TILE` or pick a color. `WIDTH` stays a formula. [Star Spiral](index.html#play/stars)
 uses the same technique for the sky and the number of points on each star.
 
-The compiler infers `int`, `i64`, `f32`, `f64`, `bool` or `text`. An optional
+The compiler infers an integer, float, `bool` or `text` type. An optional
 annotation checks the inferred type. For example, `const LOW: i64 = -2i64;`
 uses the signed suffix. Constants can refer to others declared later or in
 another input file. Their names must be unique within their module. Files
@@ -938,17 +939,17 @@ Rain count 2
   of `f32` values, use `sorted_with(values, math.total_less)`.
 * Use `T: add` for `+` and `+=` on two values of the same numeric type
   or on two pieces of text.
-* Use `T: number` for arithmetic and comparisons on `int`, `i64`,
-  `f32` or `f64`. It includes addition. It also permits subtraction,
+* Use `T: number` for arithmetic and comparisons on integers and floats.
+  It includes addition. It also permits subtraction,
   multiplication, division and remainder, including compound assignment.
-* Use `T: integer` for `int` and `i64`. It includes `number` and `ord`,
+* Use `T: integer` for any integer width. It includes `number` and `ord`,
   [bit operations](#integer-bits-and-precedence), integer ranges and
   binary, octal and hexadecimal formatting. The [integer math functions](api/math.md#choose-an-overflow-policy)
-  accept either type. For example, `math.checked_mul(a, b)` returns
+  preserve the input width. For example, `math.checked_mul(a, b)` returns
   `option<T>` and `math.abs_diff(a, b)` returns `int` even for `i64`.
   Shift counts always use `int`.
-* Use `T: signed` for unary negation and arithmetic on `i64`, `f32` and
-  `f64`. Combine `signed + integer` for signed integer operations.
+* Use `T: signed` for unary negation and arithmetic on signed integers and
+  floats. Combine `signed + integer` for signed integer operations.
 * Use `T: float` for `f32` and `f64`. It includes `signed` and allows
   precision, exponent and percent formats. Floating-point values cannot
   satisfy `integer` or `ord`.
@@ -1234,8 +1235,7 @@ fn main() {
 Sky 4/8 · 50%
 ```
 
-Fields accept text, booleans, `int`,
-`i64`, `f32` and `f64`. For a record, pick the field to show. For an
+Fields accept text, booleans, integers and floats. For a record, pick the field to show. For an
 option or result, decide how to handle the missing value or error first.
 The default `f32` output matches `f32_text`. Set a precision in the field
 to show a rounded value without changing the number used by the program.
@@ -1272,7 +1272,7 @@ Pip   | 0007 | 3.12s | #006BAC
 | `{score:04}` | Pad a number with zeros after any minus sign. A longer score keeps all its digits. |
 | `{seconds:.2}`, `{seconds:06.2f}` | Show two decimal places. The second also pads to six characters. Exact ties round to the even digit, so 3.125 gives 3.12. |
 | `{seconds:.3e}`, `{seconds:.3E}` | Use scientific notation with three places after the point. |
-| `{color:06X}`, `{color:x}`, `{score:b}`, `{score:o}` | Show hexadecimal in either case, binary or octal. Negative `i64` values show their 64-bit two’s complement representation. |
+| `{color:06X}`, `{color:x}`, `{score:b}`, `{score:o}` | Show hexadecimal in either case, binary or octal. Negative values show their two’s complement bits at the original width. For example, formatting `-1i8` as hex gives `ff`. |
 
 Use a width of 1 to 1024 Unicode scalar values. A wide glyph can occupy
 more than one terminal cell. For display columns, use [Unicode formatting](api/unicode.md#fit-text-into-columns). Choose either explicit alignment or numeric zero padding.
@@ -1317,6 +1317,43 @@ On desktop put `greeting.txt` under `ferry/` next to
 [art and project files](lantern-assets.md#file-limits-and-paths) for the
 supported paths and sizes.
 
+## Fixed-width integers
+
+| Bits | Unsigned | Signed |
+| --- | --- | --- |
+| 8 | `u8` | `i8` |
+| 16 | `u16` | `i16` |
+| 32 | `u32` | `i32` |
+| 64 | `int` | `i64` |
+
+Append the type to a literal, including after a binary, octal or hexadecimal
+value. The compiler checks the range before generating code. For example,
+`-128i8` fits but `128i8` exceeds the signed 8-bit range.
+
+```rustv
+const HEADER: u8 = 0xa3u8;
+fn version(u8 header) -> u8 { header >> 4 }
+
+fn main() {
+    let flags = HEADER & 0x0fu8;
+    let delta = -3i16;
+    print(f"{version(HEADER)} {flags:04b} {delta}");
+}
+```
+
+```text
+10 0011 -3
+```
+
+Integer expressions preserve their width. Match the operand types, including
+suffixes on literals, and use [checked conversions](api/core.md#convert-fixed-width-integers)
+to change width or sign. For example, `to_u8(256)` yields `none()`.
+Collection indices and shift counts use `int`. A `bytes` index still yields
+an `int`. Use `list<u8>` for a list of explicitly typed 8-bit values.
+
+Use [checked, saturating or wrapping math](api/math.md#choose-an-overflow-policy)
+to specify how an operation should handle overflow.
+
 ## Signed measurements
 
 Use `i64` for signed quantities from −9,223,372,036,854,775,808 to
@@ -1357,10 +1394,9 @@ can be a map key. List indices and process exit codes still use `int`.
 
 An `int` has 64 unsigned bits. Use `~` to invert them, `&` to keep
 bits present in both operands, `^` for exclusive OR and `|` for the
-union. Shifts fill with zeros, discard bits shifted out of the word,
-and use the low six bits of the count. Shifting by 64 leaves the word
-unchanged. Bit operations also accept `i64` values. A signed right shift
-copies the sign bit. A shift count always has type `int`. Use `!`, `&&` and `||` for boolean expressions.
+union. Shifts discard bits shifted out and reduce the count modulo the
+left operand’s width. For example, `1u8 << 9` gives `2u8`. Shifts fill
+with zeros except for a signed right shift, which copies the sign bit. A shift count always has type `int`. Use `!`, `&&` and `||` for boolean expressions.
 
 ```rustv
 let header = 0xb4;
@@ -1510,7 +1546,7 @@ Try [picking a route in the playground](index.html#play/route).
 up to the exclusive end. Use `start..=end` to include the end. Both bounds
 are required and evaluated once, left to right. A descending range is empty.
 The loop uses constant space, including when the inclusive end is the
-largest `int`. Both endpoints must be `int` or both must be `i64`.
+largest value of the endpoint type. Both endpoints must have the same integer type.
 For a signed range, write `-1i64..2i64`. In `-1i64..2` the compiler
 points to `2` because it has type `int`.
 

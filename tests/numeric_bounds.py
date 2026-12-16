@@ -26,10 +26,10 @@ with TemporaryDirectory(prefix="RustV numeric bounds ") as temp:
     work = Path(temp)
     program(work, ROOT / "tests/numeric_bounds.rv", "numeric bounds ok\n")
 
-    for bound, value, reason in (("integer", "false", "int or i64"),
-                                 ("integer", "0.25", "int or i64"),
+    for bound, value, reason in (("integer", "false", "an integer type"),
+                                 ("integer", "0.25", "an integer type"),
                                  ("float", "1i64", "f32 or f64"),
-                                 ("signed", "2", "i64, f32 or f64")):
+                                 ("signed", "2", "a signed integer or float")):
         rejected(work, f"fn f<T: {bound}>(T x) {{}} fn call() {{ f({value}); }}",
                  f"the `{bound}` bound requires {reason}")
     for bound in ("integer", "signed", "float"):

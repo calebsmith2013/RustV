@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory(prefix="rustv errors ") as tmp:
 
     label = save("label.rv", 'fn main() { let t = f"😍 {3:.2} {0.0:06X} {some(1)} {[1]:^6}"; print(t); }')
     report = error("run", label)
-    for col, explanation in [(26, "precision needs f32 or f64"), (33, "formats need int or i64"),
+    for col, explanation in [(26, "precision needs f32 or f64"), (33, "formats need an integer"),
                              (43, "interpolation requires"), (53, "interpolation requires")]:
         assert any(f"label.rv:1:{col}:" in line and explanation in line
                    for line in report.splitlines()), report

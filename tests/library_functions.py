@@ -54,13 +54,13 @@ with TemporaryDirectory(prefix="RustV library functions ") as tmp:
         assert body.strip().startswith(shared), (name, body[:100])
 
     for snippet, reason in (
-        ("let f: fn(f32) -> int = m.count_ones;", "the `integer` bound requires int or i64"),
+        ("let f: fn(f32) -> int = m.count_ones;", "the `integer` bound requires an integer type"),
         ("let f: fn(int) -> bool = m.count_ones;", "expected `bool`, found `int`"),
         ("let f: fn(bool) -> bool = keep::<int>;", "expected `bool`, found `int`"),
         ("let f = apply(1, keep::<bool>);", "expected `int`, found `bool`"),
         ("let f = apply(1, m.rotate_left::<int>);", "found `fn(int, int) -> int`"),
         ("let f = apply(1, m.count_ones::<int, int>);", "math.count_ones expects 1 type argument"),
-        ("let f = m.count_ones::<f64>;", "the `integer` bound requires int or i64"),
+        ("let f = m.count_ones::<f64>;", "the `integer` bound requires an integer type"),
         ("let f = m.cout_ones;", "did you mean `count_ones`?"),
         ("let op = m.count_ones::<i64>; op();", "function value expects 1 argument"),
         ("let op = m.count_ones::<i64>; op(1);", "expected `i64`, found `int`"),

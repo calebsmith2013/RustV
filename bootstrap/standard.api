@@ -327,8 +327,14 @@ core	text_push_codepoint	bool	text	int
 core	text_replace	text	text	text	text
 core	text_split	list<text>	text	text
 core	text_words	list<text>	text
-core	to_i64	option<i64>	int
-core	to_int	option<int>	i64
+core	to_i16	<T:integer>	option<i16>	T
+core	to_i32	<T:integer>	option<i32>	T
+core	to_i64	<T:integer>	option<i64>	T
+core	to_i8	<T:integer>	option<i8>	T
+core	to_int	<T:integer>	option<int>	T
+core	to_u16	<T:integer>	option<u16>	T
+core	to_u32	<T:integer>	option<u32>	T
+core	to_u8	<T:integer>	option<u8>	T
 core	unbox	<T>	T	box<T>
 core	uv_axis	f32	model	int	int	int	int	int
 core	vertex_channel	f32	model	int	int	int	int	int

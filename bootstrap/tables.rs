@@ -47,11 +47,13 @@ impl Parser {
 
 fn integer(token: &str, negative: bool, kind: &str, bits: u32) -> Result<String> {
     let signed = kind.starts_with('i');
-    if token.contains('.') || !signed && (negative || token.ends_with("i64")) {
+    let literal = super::super::integers::Integer::literal(token);
+    if token.contains('.') || !signed && (negative || literal.signed)
+        || literal.bits != 64 && literal.name != kind {
         return Err(format!("expected a {kind} integer literal"));
     }
     let suffix;
-    let input = if signed && !token.ends_with("i64") {
+    let input = if signed && !literal.signed {
         suffix = format!("{token}i64");
         suffix.as_str()
     } else {

@@ -3,7 +3,7 @@
 //! across all their fields. A variant's payload is unconstrained on rows
 //! testing other variants. Only the selected payload appears in a witness.
 use super::super::super::coverage::{pattern_gap, Axis, Decision};
-use super::{Arm, Case, Declarations, Fields, Result};
+use super::{Arm, Case, Declarations, Fields, Result, Width};
 use std::collections::BTreeSet;
 
 pub(crate) struct Product {
@@ -182,8 +182,8 @@ impl Matrix<'_> {
                     if fields.len() == 1 { ",)" } else { ")" },
                 ))
             }
-            Case::Integer { signed, .. } => self.ranges(&rows, *signed, false),
-            Case::List(_) => self.ranges(&rows, false, true),
+            Case::Integer { width, .. } => self.ranges(&rows, *width, false),
+            Case::List(_) => self.ranges(&rows, Width::WORD, true),
             Case::Text(_) => {
                 // Exact text literals cannot cover every string. It suffices
                 // to test a fresh string. Every row covering it is a wildcard
@@ -297,12 +297,8 @@ impl Matrix<'_> {
         Some(Sample::Choice(index, choices))
     }
 
-    fn ranges(&mut self, rows: &[Row<'_>], signed: bool, list: bool) -> Option<Sample> {
-        let (lo, hi) = if signed {
-            (i64::MIN as i128, i64::MAX as i128)
-        } else {
-            (0, u64::MAX as i128)
-        };
+    fn ranges(&mut self, rows: &[Row<'_>], width: Width, list: bool) -> Option<Sample> {
+        let (lo, hi) = width.bounds();
         let bounds = |case: &Case| match case {
             Case::Integer { start, end, .. } => Some((*start, *end)),
             Case::List(items) => items.lengths(),
@@ -329,8 +325,8 @@ impl Matrix<'_> {
                     return None;
                 }
                 format!("[{}]", vec!["_"; n as usize].join(", "))
-            } else if signed {
-                format!("{n}i64")
+            } else if width != Width::WORD {
+                format!("{n}{}", width.name)
             } else {
                 n.to_string()
             }));

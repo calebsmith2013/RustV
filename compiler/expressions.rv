@@ -30,7 +30,8 @@ fn binary_pair(text lhs, text op, text rhs) -> text {
     }
     if op == "+" { return text_join(["RvAdd::rv_plus(", lhs, ",", rhs, ")"], ""); }
     if op == "<<" || op == ">>" {
-        return text_join(["(", lhs, " ", op, " { let count: u64 = ", rhs, "; count & 63u64 })"], "");
+        let shift = if op == "<<" { "RvInteger::rv_shift_left(" } else { "RvInteger::rv_shift_right(" };
+        return text_join([shift, lhs, ",", rhs, ")"], "");
     }
     if op == "&" || op == "^" || op == "|" {
         return text_join(["(", lhs, " ", op, " RvInteger::bits(", rhs, "))"], "");
@@ -50,6 +51,10 @@ fn binary_prefix(list<text> operators, list<(int, int)> order, int start, int fi
         if pair.0 != start { continue; }
         if operators[pair.1] == "+" {
             text_append(prefix, "RvAdd::rv_plus(");
+        } else if operators[pair.1] == "<<" {
+            text_append(prefix, "RvInteger::rv_shift_left(");
+        } else if operators[pair.1] == ">>" {
+            text_append(prefix, "RvInteger::rv_shift_right(");
         } else {
             text_append(prefix, "(");
         }
@@ -100,7 +105,7 @@ fn binary_expression(list<text> values, list<text> operators, list<int> levels,
             continue;
         }
         // Left-associative operators each wrap the entire prefix once.
-        if op == "+" {
+        if op == "+" || op == "<<" || op == ">>" {
             // An associated call lets the RHS constrain the receiver type.
             text_append(lhs, ",");
         } else {
@@ -108,11 +113,7 @@ fn binary_expression(list<text> values, list<text> operators, list<int> levels,
             text_append(lhs, op);
             text_append(lhs, " ");
         }
-        if op == "<<" || op == ">>" {
-            text_append(lhs, "{ let count: u64 = ");
-            text_append(lhs, rhs);
-            text_append(lhs, "; count & 63u64 }");
-        } else if op == "&" || op == "^" || op == "|" {
+        if op == "&" || op == "^" || op == "|" {
             text_append(lhs, "RvInteger::bits(");
             text_append(lhs, rhs);
             text_append(lhs, ")");

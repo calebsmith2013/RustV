@@ -205,11 +205,8 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
     if word == "~" { return wrap_primary("(!RvInteger::bits(", "))", true, next); }
     if word == "-" {
         let after = type_token(tokens, next);
-        if digit(text_byte_at(after, 0)) {
-            let parts = text_split(after, "i64");
-            if list_len(parts) > 1 && parts[list_len(parts) - 1] == "" {
-                return ParsedPrimary(Primary::Negative(after), next + 1);
-            }
+        if digit(text_byte_at(after, 0)) && signed_literal(after) {
+            return ParsedPrimary(Primary::Negative(after), next + 1);
         }
         return wrap_primary("(-", ")", true, next);
     }

@@ -1,6 +1,6 @@
 # Calculate with integers and floats
 
-Use `int` for unsigned integers and `i64` for signed integers. Both support [checked arithmetic](#check-sizes-before-allocating), [saturation and overflow flags](#choose-an-overflow-policy), [wrapping](#wrap-a-64-bit-counter) and [bit operations](#shift-and-rotate-a-word). Both operands must have the same type. Shift and rotation counts always use `int`. Decimal literals default to `f32` and accept the `f64` suffix for double precision. See [numeric precision](../language.md#numeric-precision).
+All [integer types](../language.md#fixed-width-integers) support [checked arithmetic](#check-sizes-before-allocating), [saturation and overflow flags](#choose-an-overflow-policy), [wrapping](#wrap-a-64-bit-counter) and [bit operations](#shift-and-rotate-a-word). Both operands must have the same type. Shift and rotation counts always use `int`. Decimal literals default to `f32` and accept the `f64` suffix for double precision. See [numeric precision](../language.md#numeric-precision).
 
 ## Check sizes before allocating
 
@@ -105,7 +105,7 @@ the range of `int`. Both functions work in freestanding slice modules.
 
 ## Wrap a 64-bit counter
 
-Wrapping operations keep the low 64 bits. For `i64` these bits represent a signed two's complement value. Subtracting one from zero produces the largest `int` and adding one to that value returns zero.
+Wrapping operations keep the low bits at the input width. For `i64` these bits represent a signed two's complement value. Subtracting one from zero produces the largest `int` and adding one to that value returns zero.
 
 ```rustv playground
 use std math;
@@ -136,7 +136,7 @@ Compute the product modulo 2⁶⁴. Use this when the algorithm explicitly disca
 
 ## Choose an overflow policy
 
-For a running total, saturate at a type limit. For a counter that loops, keep the low 64 bits and check whether the operation crossed the boundary. Both choices work in a generic function with `T: integer`.
+For a running total, saturate at a type limit. For a counter that loops, keep the low bits at the input width and check whether the operation crossed the boundary. Both choices work in a generic function with `T: integer`.
 
 ```rustv
 use std math as m;
@@ -255,11 +255,11 @@ count too large
 
 ### `math.checked_shl`
 
-Shift left, filling low bits with zero. Counts of 64 or more return `none()`.
+Shift left, filling low bits with zero. A count at least as large as the input width returns `none()`.
 
 ### `math.checked_shr`
 
-Shift right. For `i64`, copy the sign bit into the vacated positions. For `int`, fill those positions with zero. Counts of 64 or more return `none()`.
+Shift right. Signed integers copy the sign bit into the vacated positions. Unsigned integers fill them with zero. A count at least as large as the input width returns `none()`.
 
 ### `math.rotate_left`
 
@@ -271,7 +271,7 @@ Move bits right, wrapping the low bits around to the high end. Rotating left by 
 
 ## Inspect bits
 
-All 64 bits participate, including the sign bit for `i64`. Zero has 64 leading and 64 trailing zeros.
+All bits of the input participate, including the sign bit for signed values. For example, `0u16` has 16 leading and 16 trailing zeros.
 
 ```rustv
 use std math as m;
@@ -296,7 +296,7 @@ Count the set bits and return an `int`.
 
 ### `math.count_zeros`
 
-Count the clear bits. The two counts always add up to 64.
+Count the clear bits. The two counts add up to the input width.
 
 ### `math.leading_zeros`
 
@@ -308,7 +308,7 @@ Count consecutive zero bits starting at the least significant end.
 
 ### `math.reverse_bits`
 
-Reverse the order of all 64 bits and preserve the input type. To reverse only the order of the bytes, use [`swap_bytes64`](#reverse-byte-order).
+Reverse the order of all input bits and preserve the input type. To reverse only the order of the bytes, use [`swap_bytes64`](#reverse-byte-order).
 
 ## Adjust a signed measurement
 

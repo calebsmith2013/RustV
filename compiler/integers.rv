@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Integer literals are kept as source tokens until the surrounding
+// expression decides whether the magnitude includes the signed minimum.
+fn integer_type(text name) -> bool {
+    match name {
+        "int" | "i64" | "i32" | "u32" | "i16" | "u16" | "i8" | "u8" { true }
+        _ { false }
+    }
+}
+
+fn signed_integer_type(text name) -> bool {
+    match name {
+        "i64" | "i32" | "i16" | "i8" { true }
+        _ { false }
+    }
+}
+
+fn suffix_end(bytes input, int at) -> int {
+    let first = byte_at(input, at);
+    if first != 105 && first != 117 { return at; }
+    let a = byte_at(input, at + 1);
+    if a == 56 { return at + 2; }
+    let b = byte_at(input, at + 2);
+    if a == 49 && b == 54 || a == 51 && b == 50 || first == 105 && a == 54 && b == 52 {
+        return at + 3;
+    }
+    at
+}
+
+fn signed_literal(text word) -> bool {
+    let mut pos = 0;
+    while text_byte_at(word, pos) != 256 {
+        if text_byte_at(word, pos) == 105 {
+            let a = text_byte_at(word, pos + 1);
+            let b = text_byte_at(word, pos + 2);
+            if a == 56 { return b == 256; }
+            return (a == 49 && b == 54 || a == 51 && b == 50 || a == 54 && b == 52)
+                && text_byte_at(word, pos + 3) == 256;
+        }
+        pos += 1;
+    }
+    false
+}
+
+// Sign and width are supplied separately so this works before narrow
+// integers are available in the bootstrap runtime.
+copy enum Magnitude { Number(int), Invalid, Overflow }
+
+fn parse_magnitude(text word, int limit) -> Magnitude {
+    let mut base = 10;
+    let mut pos = 0;
+    if text_byte_at(word, 0) == 48 {
+        base = match text_byte_at(word, 1) {
+            98 { 2 }
+            111 { 8 }
+            120 { 16 }
+            _ { 10 }
+        };
+        if base != 10 { pos = 2; }
+    }
+    let cutoff = limit / base;
+    let last = limit % base;
+    let mut n = 0;
+    let mut separator = true;
+    let mut overflow = false;
+    loop {
+        let ch = text_byte_at(word, pos);
+        if ch == 256 { break; }
+        pos += 1;
+        if ch == 95 && !separator {
+            separator = true;
+            continue;
+        }
+        let d = if ch >= 48 && ch <= 57 { ch - 48 }
+            else if ch >= 65 && ch <= 70 { ch - 55 }
+            else if ch >= 97 && ch <= 102 { ch - 87 }
+            else { return Magnitude::Invalid; };
+        if d >= base { return Magnitude::Invalid; }
+        separator = false;
+        if n > cutoff || n == cutoff && d > last {
+            overflow = true;
+        } else if !overflow {
+            n = n * base + d;
+        }
+    }
+    if separator { return Magnitude::Invalid; }
+    if overflow { return Magnitude::Overflow; }
+    Magnitude::Number(n)
+}

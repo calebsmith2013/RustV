@@ -95,7 +95,7 @@ impl Shape {
             name
         };
         const SCALARS: &[&str] = &[
-            "int", "i64", "f32", "f64", "bool", "unit", "text", "bytes", "path", "Mount", "Space",
+            "int", "i64", "i8", "u8", "i16", "u16", "i32", "u32", "f32", "f64", "bool", "unit", "text", "bytes", "path", "Mount", "Space",
             "image", "model",
         ];
         if let Some(&atom) = SCALARS.iter().find(|&&atom| atom == name) {
@@ -345,7 +345,7 @@ impl Model {
                     "box" => "access its contents with unbox first",
                     "option" | "result" => "match the value first",
                     _ if self.enums.contains(name) => "match a variant first",
-                    "int" | "i64" | "f32" | "f64" | "text" | "bytes" | "bool" | "unit"
+                    "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "f32" | "f64" | "text" | "bytes" | "bool" | "unit"
                     | "path" | "list" | "map" | "set" | "tuple" | "fn" | "map_key_view"
                     | "map_value_view" => "",
                     _ => return UNKNOWN,
@@ -664,7 +664,7 @@ impl Types {
         let Some(header) = self.model.functions.get(target) else { return false };
         target != "rv_main" && header.variables == 0 && header.member.is_none()
             && header.params.iter().chain([&header.output]).all(|shape| {
-                matches!(shape, Shape::Scalar("int" | "i64" | "bool" | "f32" | "f64" | "unit"))
+                matches!(shape, Shape::Scalar("int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "bool" | "f32" | "f64" | "unit"))
             })
     }
 

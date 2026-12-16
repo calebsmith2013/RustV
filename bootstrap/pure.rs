@@ -183,6 +183,24 @@ impl RvTextPart for u64 {
 impl RvTextPart for i64 {
     fn display(self) -> RvTextDisplay { RvTextDisplay::Signed(self) }
 }
+impl RvTextPart for u8 {
+    fn display(self) -> RvTextDisplay { RvTextDisplay::Int(self.into()) }
+}
+impl RvTextPart for i8 {
+    fn display(self) -> RvTextDisplay { RvTextDisplay::Signed(self.into()) }
+}
+impl RvTextPart for u16 {
+    fn display(self) -> RvTextDisplay { RvTextDisplay::Int(self.into()) }
+}
+impl RvTextPart for i16 {
+    fn display(self) -> RvTextDisplay { RvTextDisplay::Signed(self.into()) }
+}
+impl RvTextPart for u32 {
+    fn display(self) -> RvTextDisplay { RvTextDisplay::Int(self.into()) }
+}
+impl RvTextPart for i32 {
+    fn display(self) -> RvTextDisplay { RvTextDisplay::Signed(self.into()) }
+}
 impl RvTextPart for bool {
     fn display(self) -> RvTextDisplay { RvTextDisplay::Bool(self) }
 }

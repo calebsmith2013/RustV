@@ -67,9 +67,9 @@ with TemporaryDirectory(prefix="RustV bit assignments ") as tmp:
         ("let n = 1; n |= 1;", "cannot modify immutable binding n"),
         ("let mut n = 1; n >>= 1i64;", "expected `int`, found `i64`"),
         ("let mut n = 1i64; n ^= 1;", "expected `i64`, found `int`"),
-        ("let mut n = true; n &= false;", "bit operations require int or i64"),
-        ('let mut n = "hi"; n |= "x";', "bit operations require int or i64"),
-        ("let mut n = [1.5]; n[0] <<= 3;", "bit operations require int or i64"),
+        ("let mut n = true; n &= false;", "bit operations require integers"),
+        ('let mut n = "hi"; n |= "x";', "bit operations require integers"),
+        ("let mut n = [1.5]; n[0] <<= 3;", "bit operations require integers"),
     ]
     case = work / "probe.rv"
     for stage in STAGES:

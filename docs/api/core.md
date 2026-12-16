@@ -235,11 +235,11 @@ Parse a signed decimal integer with an optional sign. Invalid digits, whitespace
 
 ### `to_i64`
 
-Convert an unsigned `int` to a signed integer if it fits. A value above 2⁶³−1 yields `none()`.
+Convert any integer to `i64`. A value above 2⁶³−1 yields `none()`.
 
 ### `to_int`
 
-Convert a signed integer to an unsigned `int`. Negative inputs yield `none()`, and zero yields `some(0)`.
+Convert any integer to an unsigned `int`. Negative inputs yield `none()`, and zero yields `some(0)`.
 
 ### `i64_text`
 
@@ -248,6 +248,53 @@ Format a signed integer in decimal, including the minus sign for negative values
 ### `int_text`
 
 Format an unsigned integer in decimal with no padding. Use `text.radix` when you need another base.
+
+## Convert fixed-width integers
+
+Use checked conversion when a field has a smaller range than its input.
+Each function accepts any [integer width](../language.md#fixed-width-integers).
+The result is `some(value)` when the value fits and `none()` otherwise.
+
+```rustv
+fn main() -> result<unit> {
+    let code = option_ok_or(to_u8(255), "invalid code")?;
+    let mask = option_ok_or(to_u16(code), "invalid mask")?;
+    let count = option_ok_or(to_u32(mask), "invalid count")?;
+    let delta = option_ok_or(to_i8(-1i32), "invalid delta")?;
+    let offset = option_ok_or(to_i16(delta), "invalid offset")?;
+    let total = option_ok_or(to_i32(count), "invalid total")?;
+    print(f"{code:#x} {offset} {total} {is_none(to_u8(256))}");
+    ok(())
+}
+```
+
+```text
+0xff -1 255 true
+```
+
+### `to_u8`
+
+Convert to `u8` in the range 0 through 255.
+
+### `to_u16`
+
+Convert to `u16` in the range 0 through 65,535.
+
+### `to_u32`
+
+Convert to `u32` in the range 0 through 4,294,967,295.
+
+### `to_i8`
+
+Convert to `i8` in the range −128 through 127.
+
+### `to_i16`
+
+Convert to `i16` in the range −32,768 through 32,767.
+
+### `to_i32`
+
+Convert to `i32` in the range −2,147,483,648 through 2,147,483,647.
 
 ## Limit a floating-point value
 

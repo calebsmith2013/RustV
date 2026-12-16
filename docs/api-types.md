@@ -22,6 +22,30 @@ An unsigned 64-bit integer from 0 through 18,446,744,073,709,551,615. Counts, by
 
 A signed 64-bit integer. Use a suffix such as `-4i64` for negative coordinates or offsets. `to_i64` can fail for a large unsigned value. Use `i64_text` to display a signed value.
 
+### `u8`
+
+An unsigned 8-bit integer from 0 through 255. Use a suffix such as `42u8` or check the range with [`to_u8`](api/core.md#convert-fixed-width-integers).
+
+### `i8`
+
+A signed 8-bit integer from −128 through 127. Use a suffix such as `-4i8` or check the range with [`to_i8`](api/core.md#convert-fixed-width-integers).
+
+### `u16`
+
+An unsigned 16-bit integer from 0 through 65,535. Use a suffix such as `42u16` or check the range with [`to_u16`](api/core.md#convert-fixed-width-integers).
+
+### `i16`
+
+A signed 16-bit integer from −32,768 through 32,767. Use a suffix such as `-4i16` or check the range with [`to_i16`](api/core.md#convert-fixed-width-integers).
+
+### `u32`
+
+An unsigned 32-bit integer from 0 through 4,294,967,295. Use a suffix such as `42u32` or check the range with [`to_u32`](api/core.md#convert-fixed-width-integers).
+
+### `i32`
+
+A signed 32-bit integer from −2,147,483,648 through 2,147,483,647. Use a suffix such as `-4i32` or check the range with [`to_i32`](api/core.md#convert-fixed-width-integers).
+
 ### `f32`
 
 A single-precision floating-point value, used for movement, geometry and audio. Write a decimal literal such as `0.25`. Use `math.widen` before a calculation that expects `f64`.

@@ -85,13 +85,13 @@ use super::scanner::bound_rule;
 
 #[cfg(not(rv_scanner))]
 fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> Rule {
-    let numeric = matches!(name, "int" | "i64" | "f32" | "f64");
+    let numeric = matches!(name, "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "f32" | "f64");
     let composite = matches!(name, "option" | "result" | "tuple" | "box" | "list" | "set");
     let problem = match bound {
-        "integer" if !matches!(name, "int" | "i64") => "the `integer` bound requires int or i64",
-        "signed" if !matches!(name, "i64" | "f32" | "f64") => "the `signed` bound requires i64, f32 or f64",
+        "integer" if !matches!(name, "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32") => "the `integer` bound requires an integer type",
+        "signed" if !matches!(name, "i8" | "i16" | "i32" | "i64" | "f32" | "f64") => "the `signed` bound requires a signed integer or float",
         "float" if !matches!(name, "f32" | "f64") => "the `float` bound requires f32 or f64",
-        "number" if !numeric => "the `number` bound requires int, i64, f32 or f64",
+        "number" if !numeric => "the `number` bound requires an integer or float",
         "add" if !numeric && name != "text" => "the `add` bound requires text or numbers",
         "show" if !numeric && !matches!(name, "bool" | "text") => {
             "interpolation requires text, a number or bool"
@@ -105,7 +105,7 @@ fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> Rul
         "ord"
             if matches!(
                 name,
-                "int" | "i64" | "bool" | "unit" | "text" | "bytes" | "path"
+                "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "bool" | "unit" | "text" | "bytes" | "path"
             ) =>
         {
             return Rule::Accept

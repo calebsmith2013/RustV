@@ -146,7 +146,7 @@ impl Interface {
             return Ok(());
         }
         let fields = self.records.get(ty).ok_or_else(|| format!(
-            "unsupported native type {ty}. Use int, i64, f32, f64, bool or a copy struct of these types"
+            "unsupported native type {ty}. Use int, i64, f32, f64, bool, a fixed-width integer or a copy struct of these types"
         ))?;
         if fields.is_empty() {
             return Err(format!("empty native record {ty} has no portable C layout"));
@@ -384,6 +384,12 @@ fn scalar(ty: &str) -> Option<&'static str> {
     Some(match ty {
         "u64" => "uint64_t",
         "i64" => "int64_t",
+        "u8" => "uint8_t",
+        "i8" => "int8_t",
+        "u16" => "uint16_t",
+        "i16" => "int16_t",
+        "u32" => "uint32_t",
+        "i32" => "int32_t",
         "bool" => "bool",
         "f32" => "float",
         "f64" => "double",

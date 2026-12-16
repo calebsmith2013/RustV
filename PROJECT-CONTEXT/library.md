@@ -10,9 +10,9 @@
 
 ## Integer arithmetic
 
-The `integer` bound and its host traits in `bootstrap/scalar.rs` cover both `int` and `i64`. `stdlib/modules/math.rs` delegates overflow decisions to the matching integer primitive. Keep integer operations above the hosted floating-point boundary for `no_std` slices. Both embedded emitters map the trait import into the generated module. Register generic host functions with `native_parameters` in `tools/standard_signatures.py` so both the solver and editor know their bounds.
+The `integer` bound and its host traits in `bootstrap/scalar.rs` cover all eight integer types. Shifts reduce the count modulo `T::WIDTH`. Preserve unsigned bit patterns at the source width for base formatting and use signed mathematical values for checked conversions. `stdlib/modules/math.rs` delegates overflow decisions to the matching integer primitive. Keep integer operations above the hosted floating-point boundary for `no_std` slices. Both embedded emitters map the trait import into the generated module. Register generic host functions with `native_parameters` in `tools/standard_signatures.py` so both the solver and editor know their bounds.
 
-Run `python3 tests/integer_math.py` for three-stage equality, 4,096 pairs on each type against a wide-integer reference, shifts up to the largest `int`, and freestanding code. Use `python3 tests/native_library.py` for C99 and C++17 and `tests/language_programs.py` for native and compiled WebAssembly.
+Run `python3 tests/widths.py` for all six narrow widths, C type spellings, constants, checked conversions, rotations and signed arithmetic. Use `python3 tests/integer_math.py` for three-stage equality, 4,096 pairs on each 64-bit type against a wide-integer reference, shifts up to the largest `int`, and freestanding code. Use `python3 tests/native_library.py` for C99 and C++17 and `tests/language_programs.py` for native and compiled WebAssembly.
 
 ## UTF-8 byte reads
 

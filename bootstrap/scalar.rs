@@ -73,9 +73,9 @@ macro_rules! number_add {
         }
     )+};
 }
-number_add!(u64, i64, f32, f64);
+number_add!(u64, i64, u8, i8, u16, i16, u32, i32, f32, f64);
 
-// The number bound permits arithmetic across the four scalar number types.
+// The number bound permits arithmetic across the scalar number types.
 // Floating-point values have a partial order, so sorting still requires ord.
 pub trait RvNumber:
     Copy + RvAdd + PartialOrd
@@ -97,6 +97,12 @@ pub trait RvNumber:
 }
 impl RvNumber for u64 {}
 impl RvNumber for i64 {}
+impl RvNumber for u8 {}
+impl RvNumber for i8 {}
+impl RvNumber for u16 {}
+impl RvNumber for i16 {}
+impl RvNumber for u32 {}
+impl RvNumber for i32 {}
 impl RvNumber for f32 {}
 impl RvNumber for f64 {}
 
@@ -115,21 +121,30 @@ impl RvFloatPart for f64 {
 }
 
 #[diagnostic::on_unimplemented(
-    message = "binary, octal and hexadecimal formats need int or i64",
+    message = "binary, octal and hexadecimal formats need an integer",
     label = "use an integer or omit the base"
 )]
 pub trait RvIntegerPart {
     fn integer(self) -> u64;
 }
-impl RvIntegerPart for u64 {
-    fn integer(self) -> u64 { self }
+// Formatting and bit operations use the bit pattern at the source
+// width, including leading ones within a negative signed integer.
+macro_rules! integer_parts {
+    ($($ty:ty => $unsigned:ty),+) => {$(
+        impl RvIntegerPart for $ty {
+            #[inline]
+            fn integer(self) -> u64 { self as $unsigned as u64 }
+        }
+    )+};
 }
-impl RvIntegerPart for i64 {
-    fn integer(self) -> u64 { self as u64 }
-}
+integer_parts!(u64 => u64, i64 => u64, u32 => u32, i32 => u32,
+               u16 => u16, i16 => u16, u8 => u8, i8 => u8);
 
 pub trait RvSigned: RvNumber + core::ops::Neg<Output = Self> {}
 impl RvSigned for i64 {}
+impl RvSigned for i8 {}
+impl RvSigned for i16 {}
+impl RvSigned for i32 {}
 impl RvSigned for f32 {}
 impl RvSigned for f64 {}
 
@@ -137,19 +152,29 @@ pub trait RvFloat: RvSigned + RvFloatPart {}
 impl RvFloat for f32 {}
 impl RvFloat for f64 {}
 
-// The two integer types use the same primitive operations and return
-// shapes. Keep their overflow rules in the underlying integer intrinsics.
+// Delegate to the primitives so overflow checks use the operand width.
+macro_rules! impl_integer_arithmetic {
+    ($int:ty, $($op:ident -> $result:ty),+) => {
+        impl RvIntegerArithmetic for $int {
+            $(#[inline] fn $op(self, other: Self) -> $result { <$int>::$op(self, other) })+
+            #[inline] fn abs_diff(self, other: Self) -> u64 { <$int>::abs_diff(self, other) as u64 }
+        }
+    };
+}
 macro_rules! integer_arithmetic {
     ($($op:ident -> $result:ty),+ $(,)?) => {
         pub trait RvIntegerArithmetic: Sized {
             $(fn $op(self, other: Self) -> $result;)+
+            fn abs_diff(self, other: Self) -> u64;
         }
-        impl RvIntegerArithmetic for u64 {
-            $(#[inline] fn $op(self, other: Self) -> $result { u64::$op(self, other) })+
-        }
-        impl RvIntegerArithmetic for i64 {
-            $(#[inline] fn $op(self, other: Self) -> $result { i64::$op(self, other) })+
-        }
+        impl_integer_arithmetic!(u64, $($op -> $result),+);
+        impl_integer_arithmetic!(i64, $($op -> $result),+);
+        impl_integer_arithmetic!(u8, $($op -> $result),+);
+        impl_integer_arithmetic!(i8, $($op -> $result),+);
+        impl_integer_arithmetic!(u16, $($op -> $result),+);
+        impl_integer_arithmetic!(i16, $($op -> $result),+);
+        impl_integer_arithmetic!(u32, $($op -> $result),+);
+        impl_integer_arithmetic!(i32, $($op -> $result),+);
     };
 }
 integer_arithmetic! {
@@ -169,7 +194,6 @@ integer_arithmetic! {
     overflowing_add -> (Self, bool),
     overflowing_sub -> (Self, bool),
     overflowing_mul -> (Self, bool),
-    abs_diff -> u64,
 }
 
 // The concrete endpoints select a standard range iterator. This keeps
@@ -184,6 +208,8 @@ pub trait RvInteger:
 {
     type Open: Iterator<Item = Self> + Send;
     type Closed: Iterator<Item = Self> + Send;
+    const WIDTH: u64;
+    fn rv_wide(self) -> i128;
     fn rv_from_bits(bits: u64) -> Self;
     fn rv_range(self, end: Self) -> Self::Open;
     fn rv_range_inclusive(self, end: Self) -> Self::Closed;
@@ -199,13 +225,20 @@ pub trait RvInteger:
     #[inline]
     fn rv_xor_assign(&mut self, mask: Self) { *self ^= mask; }
     #[inline]
-    fn rv_shl_assign(&mut self, count: u64) { *self <<= count & 63; }
+    fn rv_shift_left(self, count: u64) -> Self { self << (count % Self::WIDTH) }
     #[inline]
-    fn rv_shr_assign(&mut self, count: u64) { *self >>= count & 63; }
+    fn rv_shift_right(self, count: u64) -> Self { self >> (count % Self::WIDTH) }
+    #[inline]
+    fn rv_shl_assign(&mut self, count: u64) { *self = self.rv_shift_left(count); }
+    #[inline]
+    fn rv_shr_assign(&mut self, count: u64) { *self = self.rv_shift_right(count); }
 }
 macro_rules! integer_ranges {
     ($($int:ty),+) => {$(
         impl RvInteger for $int {
+            const WIDTH: u64 = <$int>::BITS as u64;
+            #[inline]
+            fn rv_wide(self) -> i128 { self as i128 }
             type Open = core::ops::Range<Self>;
             type Closed = core::ops::RangeInclusive<Self>;
             #[inline]
@@ -217,13 +250,31 @@ macro_rules! integer_ranges {
         }
     )+};
 }
-integer_ranges!(u64, i64);
+integer_ranges!(u64, i64, u8, i8, u16, i16, u32, i32);
 
-pub async fn rv_to_i64(value: u64) -> Option<i64> {
-    value.try_into().ok()
+pub async fn rv_to_int<T: RvInteger>(value: T) -> Option<u64> {
+    value.rv_wide().try_into().ok()
 }
-pub async fn rv_to_int(value: i64) -> Option<u64> {
-    value.try_into().ok()
+pub async fn rv_to_i64<T: RvInteger>(value: T) -> Option<i64> {
+    value.rv_wide().try_into().ok()
+}
+pub async fn rv_to_u8<T: RvInteger>(value: T) -> Option<u8> {
+    value.rv_wide().try_into().ok()
+}
+pub async fn rv_to_i8<T: RvInteger>(value: T) -> Option<i8> {
+    value.rv_wide().try_into().ok()
+}
+pub async fn rv_to_u16<T: RvInteger>(value: T) -> Option<u16> {
+    value.rv_wide().try_into().ok()
+}
+pub async fn rv_to_i16<T: RvInteger>(value: T) -> Option<i16> {
+    value.rv_wide().try_into().ok()
+}
+pub async fn rv_to_u32<T: RvInteger>(value: T) -> Option<u32> {
+    value.rv_wide().try_into().ok()
+}
+pub async fn rv_to_i32<T: RvInteger>(value: T) -> Option<i32> {
+    value.rv_wide().try_into().ok()
 }
 
 // Floating-point operations provided by std or libm.

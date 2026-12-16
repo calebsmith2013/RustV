@@ -315,7 +315,7 @@ pub(super) fn primary(
         "(" => (v_Group, next),
         "!" => wrap("(!{ let operand: bool = ", "; operand })", true),
         "~" => wrap("(!RvInteger::bits(", "))", true),
-        "-" if after.starts_with(|c: char| c.is_ascii_digit()) && after.ends_with("i64") => {
+        "-" if after.starts_with(|c: char| c.is_ascii_digit()) && super::super::integers::Integer::literal(after).signed => {
             (v_Negative(after.into()), next + 1)
         }
         "-" => wrap("(-", ")", true),

@@ -51,6 +51,8 @@ Write `export fn` on functions you intend to call. Helpers such as `ease` stay i
 | --- | --- |
 | `int` | `uint64_t` |
 | `i64` | `int64_t` |
+| `u8`, `u16`, `u32` | `uint8_t`, `uint16_t`, `uint32_t` |
+| `i8`, `i16`, `i32` | `int8_t`, `int16_t`, `int32_t` |
 | `f32` | `float` |
 | `f64` | `double` |
 | `bool` parameter or record field | `bool` |

@@ -360,12 +360,12 @@ pub(super) enum Field {
 
 impl Field {
     pub(super) fn problem(self, name: &str) -> Option<&'static str> {
-        let integer = matches!(name, "int" | "i64");
+        let integer = matches!(name, "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32");
         let float = matches!(name, "f32" | "f64");
         match self {
-            Self::Integer if !integer => Some("binary, octal and hexadecimal formats need int or i64"),
+            Self::Integer if !integer => Some("binary, octal and hexadecimal formats need an integer"),
             Self::Float if !float => Some("interpolation precision needs f32 or f64"),
-            Self::Signed if !integer && !float => Some("the + sign needs int, i64, f32 or f64"),
+            Self::Signed if !integer && !float => Some("the + sign needs a number"),
             Self::Display if !integer && !float && !matches!(name, "text" | "bool") =>
                 Some("interpolation requires text, a number or a boolean"),
             _ => None,

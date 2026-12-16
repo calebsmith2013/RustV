@@ -243,13 +243,13 @@ impl Requirement {
 
     fn structural(self, term: &Term) -> bool {
         matches!(self, Self::Equality | Self::Comparison)
-            && !matches!(term.name.as_ref(), "int" | "i64" | "f32" | "f64" | "bool" |
+            && !matches!(term.name.as_ref(), "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "f32" | "f64" | "bool" |
                 "bytes" | "unit" | "text" | "path")
     }
 
     fn problem(self, term: &Term) -> Option<&'static str> {
         let name = term.name.as_ref();
-        let integer = matches!(name, "int" | "i64");
+        let integer = matches!(name, "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32");
         let number = integer || matches!(name, "f32" | "f64");
         match self {
             Self::Field(format) => format.problem(name),
@@ -257,11 +257,11 @@ impl Requirement {
                 Some("`+` expects two text values or two numbers of the same type"),
             Self::Append if !number && name != "text" =>
                 Some("`+=` expects two text values or two numbers of the same type"),
-            Self::Number if !number => Some("arithmetic requires int, i64, f32 or f64"),
-            Self::Signed if !matches!(name, "i64" | "f32" | "f64") =>
-                Some("negation requires i64, f32 or f64"),
-            Self::Integer if !integer => Some("bit operations require int or i64"),
-            Self::Range if !integer => Some("a range needs int or i64 endpoints"),
+            Self::Number if !number => Some("arithmetic requires two numbers of the same type"),
+            Self::Signed if !matches!(name, "i8" | "i16" | "i32" | "i64" | "f32" | "f64") =>
+                Some("negation requires a signed integer or float"),
+            Self::Integer if !integer => Some("bit operations require integers"),
+            Self::Range if !integer => Some("a range needs integer endpoints of the same width and sign"),
             Self::Iteration { paired: false } if name == "map" => {
                 Some("a map loop needs both a key and a value binding")
             }
@@ -538,7 +538,7 @@ impl Graph {
 
     pub fn is_copy_scalar(&self, id: Id) -> bool {
         self.terms.get(id as usize).is_some_and(|term| {
-            matches!(term.name.as_ref(), "int" | "i64" | "f32" | "f64" | "bool" | "unit")
+            matches!(term.name.as_ref(), "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "f32" | "f64" | "bool" | "unit")
         })
     }
 
@@ -923,10 +923,8 @@ impl Graph {
                     } else {
                         "f32"
                     }
-                } else if word.ends_with("i64") {
-                    "i64"
                 } else {
-                    "int"
+                    super::integers::Integer::literal(word).name
                 })
             }
             [word] => locals.ty(word).copied().unwrap_or(UNKNOWN),

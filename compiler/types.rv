@@ -38,7 +38,7 @@ fn builtin_type(text name) -> text {
     if name == "model" { return "glb::Handle"; }
     if name == "bytes" { return "std::sync::Arc<[u8]>"; }
     if name == "int" { return "u64"; }
-    if name == "i64" || name == "f32" || name == "f64" || name == "bool" { return name; }
+    if integer_type(name) || name == "f32" || name == "f64" || name == "bool" { return name; }
     return "";
 }
 

@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+
+const HIGH: u8 = 0x80u8;
+const LOW: u8 = ~HIGH;
+const SHIFT: i16 = -128i16 >> 20;
+const WRAPPED: u32 = 0x8000_0001u32 << 33;
+const MIN: i8 = -128i8;
+
+copy struct Reading(u8 tag, i16 value, u32 span);
+
+fn roll<T: integer>(mut T bits, int n) -> T {
+    bits <<= n;
+    bits >> n
+}
+
+fn band(i8 value) -> text {
+    match value {
+        MIN..=- 1i8 {
+            "negative"
+        }
+        0i8..=127i8 {
+            "positive"
+        }
+    }
+}
+
+fn main() -> result<unit> {
+    let reading = Reading(HIGH | LOW, SHIFT, WRAPPED);
+    if reading.tag != 255u8 || reading.value != -8i16 || reading.span != 2u32 {
+        return err("constants");
+    }
+    if band(MIN) != "negative" || band(0i8) != "positive" {
+        return err("range");
+    }
+    let mut sum = 0u16;
+    for i in 252u8..=255u8 {
+        sum += option_ok_or(to_u16(i), "widen")?;
+    }
+    if sum != 1014u16 || roll(255u8, 9) != LOW || roll(-2i32, 32) != -2i32 {
+        return err("shift");
+    }
+    if math.rotate_left(HIGH, 9) != 1u8 || math.rotate_right(1i16, 17) != -32768i16 {
+        return err("rotate");
+    }
+    if math.count_ones(-1i8) != 8 || math.trailing_zeros(0i32) != 32 ||
+        math.leading_zeros(1u16) != 15 || math.count_zeros(0u8) != 8 {
+        return err("counts");
+    }
+    if math.checked_add(reading.tag, 1u8) != none() || math.saturating_sub(MIN, 1i8) != MIN ||
+        math.wrapping_add(32767i16, 1i16) != -32768i16 || math.checked_shr(MIN, 8) != none() {
+        return err("overflow");
+    }
+    if to_i8(128) != none() || to_u8(-1i32) != none() || to_u32(4294967296) != none() ||
+        to_i32(2147483647u32) != some(2147483647i32) || to_i16(MIN) != some(-128i16) ||
+        to_i64(HIGH) != some(128i64) || to_int(-7i16) != none() {
+        return err("conversion");
+    }
+    let marker = -1i8;
+    print(f"{reading.tag} {reading.value} {sum} {marker:#x}");
+    ok(())
+}

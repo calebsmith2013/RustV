@@ -5,16 +5,16 @@
 enum BoundRule { Accept, Elements, Reject(text) }
 
 fn bound_rule(text name, text bound, bool declared, bool implemented) -> BoundRule {
-    let integer = name == "int" || name == "i64";
+    let integer = integer_type(name);
     let floating = name == "f32" || name == "f64";
     let numeric = integer || floating;
     if bound == "integer" {
         if integer { return BoundRule::Accept; }
-        return BoundRule::Reject("the `integer` bound requires int or i64");
+        return BoundRule::Reject("the `integer` bound requires an integer type");
     }
     if bound == "signed" {
-        if name == "i64" || floating { return BoundRule::Accept; }
-        return BoundRule::Reject("the `signed` bound requires i64, f32 or f64");
+        if signed_integer_type(name) || floating { return BoundRule::Accept; }
+        return BoundRule::Reject("the `signed` bound requires a signed integer or float");
     }
     if bound == "float" {
         if floating { return BoundRule::Accept; }
@@ -22,7 +22,7 @@ fn bound_rule(text name, text bound, bool declared, bool implemented) -> BoundRu
     }
     if bound == "number" {
         if numeric { return BoundRule::Accept; }
-        return BoundRule::Reject("the `number` bound requires int, i64, f32 or f64");
+        return BoundRule::Reject("the `number` bound requires an integer or float");
     }
     if bound == "add" {
         if numeric || name == "text" { return BoundRule::Accept; }
@@ -48,7 +48,7 @@ fn bound_rule(text name, text bound, bool declared, bool implemented) -> BoundRu
         return BoundRule::Accept;
     }
     if bound == "ord" {
-        if name == "int" || name == "i64" || name == "bool" || name == "unit" ||
+        if integer || name == "bool" || name == "unit" ||
             name == "text" || name == "bytes" || name == "path" { return BoundRule::Accept; }
         return BoundRule::Reject("expected a totally ordered type");
     }

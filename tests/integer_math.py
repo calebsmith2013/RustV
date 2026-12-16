@@ -38,7 +38,7 @@ with TemporaryDirectory(prefix="RustV integer math ") as tmp:
     work = Path(tmp)
     for stage in STAGES:
         assert run(work, SOURCE, stage) == "integer math ok\n", stage
-    invalid(work, "fn f(f32 x) { m.count_ones(x); }", "the `integer` bound requires int or i64")
+    invalid(work, "fn f(f32 x) { m.count_ones(x); }", "the `integer` bound requires an integer type")
     invalid(work, "fn f<T: number>(T x) -> T { m.saturating_add(x, x) }", "declare `T: integer`")
     invalid(work, "fn f() { m.abs_diff(-1i64, 1); }", "expected `i64`, found `int`")
     invalid(work, "fn f() { m.rotate_left(1i64, 1i64); }", "expected `int`, found `i64`")

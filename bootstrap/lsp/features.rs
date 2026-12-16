@@ -239,7 +239,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         let context = before.trim_end();
         let annotation = context.ends_with([':', '<']) || context.ends_with("->");
         for name in [
-            "int", "i64", "f32", "f64", "text", "bool", "path", "bytes", "unit", "list", "map",
+            "int", "i64", "u8", "u16", "u32", "i8", "i16", "i32", "f32", "f64", "text", "bool", "path", "bytes", "unit", "list", "map",
             "set", "result", "option", "box", "Mount", "Space",
         ] {
             if annotation || !api.entries.contains_key(name) {

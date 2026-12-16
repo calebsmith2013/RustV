@@ -2077,8 +2077,14 @@ args	time.parse_rfc3339	text
 args	time.sleep	ms
 args	time.unix_ms
 args	time.unix_nanos_le
+args	to_i16	value
+args	to_i32	value
 args	to_i64	value
+args	to_i8	value
 args	to_int	value
+args	to_u16	value
+args	to_u32	value
+args	to_u8	value
 args	toml.decode	source
 args	toml.document	source
 args	toml.edit_table	raw	parent	key	keys	values	replace
