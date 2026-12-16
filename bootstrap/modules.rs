@@ -49,6 +49,21 @@ pub(super) fn symbol(module: &str, name: &str) -> String {
     }
 }
 
+// A namespaced item stores the byte length of its module before its
+// spelling. Module names can contain underscores.
+fn split_symbol(rest: &str) -> Option<(&str, &str)> {
+    let (length, tail) = rest.split_once('_')?;
+    let (owner, item) = tail.split_at_checked(length.parse().ok()?)?;
+    Some((owner, item.strip_prefix('_')?))
+}
+
+// Standard declarations imported for trait checking still use the public
+// argument labels, even though their bound names look like local items.
+pub(super) fn interface_item(target: &str) -> Option<(&str, &str)> {
+    let (module, item) = split_symbol(target.strip_prefix("rv_")?.strip_prefix(PREFIX)?)?;
+    Some((module.strip_prefix(STANDARD)?, item))
+}
+
 pub(super) fn display(message: String) -> String {
     if !message.contains(PREFIX) {
         return message;
@@ -57,17 +72,11 @@ pub(super) fn display(message: String) -> String {
     let mut text = message.as_str();
     while let Some((before, rest)) = text.split_once(PREFIX) {
         out.push_str(before);
-        if let Some((length, tail)) = rest.split_once('_') {
-            if let Ok(n) = length.parse::<usize>() {
-                if let Some(name) = tail.get(..n) {
-                    if let Some(after) = tail[n..].strip_prefix('_') {
-                        out.push_str(name.strip_prefix(STANDARD).unwrap_or(name));
-                        out.push('.');
-                        text = after;
-                        continue;
-                    }
-                }
-            }
+        if let Some((name, after)) = split_symbol(rest) {
+            out.push_str(name.strip_prefix(STANDARD).unwrap_or(name));
+            out.push('.');
+            text = after;
+            continue;
         }
         out.push_str(PREFIX);
         text = rest;

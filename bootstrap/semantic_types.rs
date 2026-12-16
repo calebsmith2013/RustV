@@ -932,7 +932,7 @@ impl Types {
     }
 
     pub fn operation_labels(&self, target: &str) -> Option<&'static [String]> {
-        if let Some((module, item)) = self.sdk_call(target) {
+        if let Some((module, item)) = self.sdk_call(target).or_else(|| super::modules::interface_item(target)) {
             return standard::standard_labels(&format!("{module}.{item}"));
         }
         standard::operation_labels(target)

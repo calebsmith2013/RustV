@@ -93,6 +93,10 @@ fn errors() -> result<unit> {
     if (a, b, c) != ("read failed", "write failed", "flush failed") { return err("propagation"); }
     let stopped = s.pump(Broken(), Broken(), 0)?;
     if stopped.count != 0 { return err("zero limit"); }
+    let named = s.Memory(offset: 1, data: b"abc");
+    let reader = s.BufferedReader(offset: 0, pending: b"", capacity: 2, source: named);
+    let (part, _) = reader.read(2)?;
+    if part != b"bc" { return err("named reader fields"); }
     if !is_err(s.Memory(b"", 1).read(1)) || !is_err(s.BufferedReader(mem, 1, b"", 1).read(1)) {
         return err("invalid cursor");
     }

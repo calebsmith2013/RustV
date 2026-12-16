@@ -2,10 +2,10 @@
 """Read real record metadata through the standalone frontend, with no installed SDK."""
 import os
 from pathlib import Path
-import re
 import subprocess
 from tempfile import TemporaryDirectory
 
+from catalog_types import PARAMETER, specialize
 from module_examples import ROOT, STAGES
 
 
@@ -37,9 +37,9 @@ def inventory(driver, path):
             imports.add(f"use std {module};")
         elif module:
             continue  # The SDK and engine have separate host checks.
-        params = list(dict.fromkeys(re.findall(r"\b[A-Z]\b", " ".join(fields))))
+        params = list(dict.fromkeys(PARAMETER.findall(" ".join(fields))))
         if params:
-            name += "<" + ", ".join("int" for _ in params) + ">"
+            name += "<" + ", ".join(specialize(module, p) for p in params) + ">"
         cases.append((name, fields))
     assert len(cases) > 100
     prelude = "\n".join(sorted(imports)) + "\n"

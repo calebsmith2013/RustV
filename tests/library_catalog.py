@@ -3,9 +3,10 @@
 import argparse
 from collections import defaultdict
 from pathlib import Path
-import re
 import subprocess
 import tempfile
+
+from catalog_types import specialize
 
 ROOT = Path(__file__).resolve().parents[1]
 # Special forms, constructors and in-place operations require call syntax.
@@ -30,17 +31,9 @@ def catalog():
             continue
         if fields[0].startswith("<"):
             fields.pop(0)
-        # Most parameters accept an integer. Const lengths and stream
-        # interfaces need concrete witnesses, including in nested results.
-        if module == "streams":
-            concrete = {"R": "streams.Memory", "W": "streams.Sink"}
-        elif module == "core" and name.startswith("array_"):
-            concrete = {"N": "4"}
-        else:
-            concrete = {}
-        fallback = "SampleRow" if module == "csv" else "int"
-        output, *args = [re.sub(r"\b[A-Z]\b", lambda m: concrete.get(m[0], fallback),
-                                 t.replace("mut fn", "fn")) for t in fields]
+        # Typed CSV needs a record. Stored callbacks use the owned fn type.
+        default = "SampleRow" if module == "csv" else "int"
+        output, *args = [specialize(module, t.replace("mut fn", "fn"), default=default) for t in fields]
         target = name if module == "core" else f"{module}.{name}"
         if target == "csv.columns":
             target += "::<SampleRow>"

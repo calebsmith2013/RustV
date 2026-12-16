@@ -84,7 +84,7 @@
 
 - The standalone symbol index check now includes its generic header parser and covers nested function types in a qualified trait implementation, including incomplete headers.
 
-- The full function-reference test now instantiates array lengths with a constant and uses concrete byte readers and writers for stream bounds.
+- Constructors such as `streams.Memory(offset: 1, data: bytes)` accept the parameter names from the API reference and evaluate arguments in written order. The generated signature tests cover stream bounds, array lengths and calls with reordered arguments.
 
 - The HTML manual builds with the new collection extensions. Their native examples and signatures remain in the reference while the example runner loads the collection operations it supports.
 

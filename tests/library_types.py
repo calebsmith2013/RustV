@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from catalog_types import specialize
 from module_examples import ROOT, STAGES
 
 
@@ -33,7 +34,11 @@ def inventory(driver):
             imports.add(f"use std {module} as lib_{module};")
         else:
             continue  # Host, native ABI and SDK bindings have separate checks.
-        arguments = "" if params == "-" else "<" + ", ".join("int" for _ in params.split(",")) + ">"
+        arguments = ""
+        if params != "-":
+            names = (p.split(":")[0].split("=")[0] for p in params.split(","))
+            args = [specialize(module, p, alias=f"lib_{module}") for p in names]
+            arguments = "<" + ", ".join(args) + ">"
         reference = f"lib_{module}.{name}{arguments}"
         if comparison:
             kind, = comparison

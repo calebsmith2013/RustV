@@ -7,20 +7,18 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from catalog_types import PARAMETER, specialize
 from module_examples import ROOT, STAGES, program, run
 
 sys.path.insert(0, str(ROOT / "tools"))
 from docs_api import arguments_after, collect, import_line, split_args
 
 
-PARAMETER = re.compile(r"\b[A-Z]\b")
-
-
-def witness(ty):
+def witness(module, ty):
     # A diverging expression alone cannot constrain a generic call. Give
     # each generic slot a concrete witness. The probe bodies never run.
     if PARAMETER.search(ty):
-        return f"sample::<{PARAMETER.sub('int', ty)}>()"
+        return f"sample::<{specialize(module, ty)}>()"
     return "loop {}"
 
 
@@ -34,7 +32,7 @@ def probes():
         fields = list(zip(entry["args"], entry["types"], strict=True))
         args = []
         for label, ty in reversed(fields):
-            value = witness(ty)
+            value = witness(module, ty)
             if name == "http.serve" and label == "handler":
                 value = "reply"
             elif name == "engine.move" and label in ("ground", "blocked"):
@@ -43,14 +41,14 @@ def probes():
                 params, result = arguments_after(ty)
                 inputs = list(split_args(params))
                 names = ", ".join(f"p{i}" for i in range(len(inputs)))
-                checks = "".join(f"let t{i}: {PARAMETER.sub('int', param)} = p{i}; "
+                checks = "".join(f"let t{i}: {specialize(module, param)} = p{i}; "
                                  for i, param in enumerate(inputs) if PARAMETER.search(param))
-                value = f"|{names}| {{ {checks}{witness(result)} }}"
+                value = f"|{names}| {{ {checks}{witness(module, result)} }}"
             args.append(f"{label}: {value}")
         result = entry["returns"]
         prefix = ""
         if PARAMETER.search(result):
-            prefix = f"let value_{len(modules[module])}: {PARAMETER.sub('int', result)} = "
+            prefix = f"let value_{len(modules[module])}: {specialize(module, result)} = "
         modules[module].append(f"    {prefix}{name}({', '.join(args)});")
     return modules
 
@@ -58,8 +56,10 @@ def probes():
 def check_modules(driver, work, modules):
     for module, calls in modules.items():
         imports = [import_line(module, "")]
-        if module == "lantern":
-            imports.append("use std grid;")  # Typed grid arguments to the tile operations.
+        # Generic inputs and results can mention a type from another module.
+        owners = set(re.findall(r"\b([a-z_]\w*)\.[A-Z]\w*", "\n".join(calls)))
+        for owner in sorted(owners - {module}):
+            imports.append(import_line(owner, ""))
         body = [*imports, "fn sample<T>() -> T { loop {} }", "fn probe() {", *calls, "}"]
         path = work / f"{module}.rv"
         command = [driver, "check", "--fast", "--lib", path]

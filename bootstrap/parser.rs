@@ -2029,12 +2029,14 @@ impl Parser {
         if let Some(fields) = self.declarations.constructor_fields(&target) {
             // The pending declaration check owns arity errors. Never zip a
             // mismatched call into a partial record or discard an argument.
-            if self.synchronous || fields.len() != args.len() {
-                return Ok(format!("{target}{types}({})", args.join(",")));
-            }
-            let values = fields.iter().zip(args).map(|(field, value)| format!("{field}: {value}"))
-                .collect::<Vec<_>>().join(",");
-            return Ok(format!("({target}{types} {{ {values} }})"));
+            let value = if self.synchronous || fields.len() != args.len() {
+                format!("{target}{types}({})", args.join(","))
+            } else {
+                let values = fields.iter().zip(args).map(|(field, value)| format!("{field}: {value}"))
+                    .collect::<Vec<_>>().join(",");
+                format!("({target}{types} {{ {values} }})")
+            };
+            return Ok(named_arguments::with_setup(setup, value));
         }
         let reads = reads::Reads { scope, graph: &self.declarations.typing.graph };
         if let Some(operation) = target.strip_prefix("rustv_modules::json::rv_") {

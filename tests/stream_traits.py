@@ -11,6 +11,8 @@ from module_examples import ROOT, STAGES, SUFFIX, run
 
 
 BAD = [
+    ('fn f(){ s.Memory(ofset: 0, data: b""); }', "did you mean `offset`?"),
+    ('fn f(){ s.Memory(offset: true, data: b""); }', "expected `int`, found `bool`"),
     ("fn f(){ s.read_chunk(s.sink(), 1); }", "streams.Sink: streams.Reader"),
     ("fn f(){ s.transfer(s.from_bytes(b\"\"), 3); }", "int: streams.Writer"),
     ("fn f(s.BufferedReader<int> value) {}", "int: streams.Reader"),
@@ -32,7 +34,10 @@ def reject(stage, work, code, expected):
                            text=True, capture_output=True, timeout=20)
     assert check.returncode == 1, (stage, code, check)
     issues = json.loads(check.stdout)["diagnostics"]
-    assert expected in issues[0]["message"], (stage, code, issues)
+    if expected.startswith("did you mean"):
+        assert expected in issues[0]["help"], (stage, code, issues)
+    else:
+        assert expected in issues[0]["message"], (stage, code, issues)
     assert issues[0]["location"]["line"] == 2, (stage, code, issues)
     assert "__rv_local_" not in check.stdout, (stage, code, issues)
     return issues
@@ -63,9 +68,14 @@ fn text_of<R>(R reader) -> result<text> where R: streams.Reader {
     let copy_result = streams.transfer(reader, streams.sink())?;
     ok(bytes.utf8_lossy(streams.contents(copy_result.output)))
 }
+fn position() -> int { print("offset"); 1 }
+fn payload() -> bytes { print("data"); b"ZBC" }
 fn main() -> result<unit> {
-    let value = streams.Memory::{ data: b"BC", offset: 0 };
+    let value = streams.Memory(offset: position(), data: payload());
     let (part, _) = streams.read_chunk::<streams.Memory>(value, 1)?;
+    let original = streams.Memory::{ data: b"BC", offset: 0 };
+    let (first, _) = original.read(1)?;
+    if part != first { return err("named constructor"); }
     print(text_of(own.wrap()?)? + bytes.utf8_lossy(part));
     ok(())
 }
@@ -76,7 +86,7 @@ fn main() -> result<unit> {
         assert subprocess.check_output([app], cwd=work, text=True, timeout=60) == "528 buffered transfers\n"
         assert (work / "out.bin").read_bytes() == data
         (work / "out.bin").unlink()
-        assert run(work, project, stage) == "AB\n"
+        assert run(work, project, stage) == "offset\ndata\nAB\n"
     for code, message in BAD:
         rows = [reject(driver, work, code, message) for driver in STAGES]
         assert all(item == rows[0] for item in rows), (code, rows)
