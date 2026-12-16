@@ -24,13 +24,14 @@ use super::scanner::bound_proof;
 fn bound_proof(bound: &str, needed: &str) -> Proof {
     let numeric = matches!(bound, "number" | "integer" | "signed" | "float");
     if bound == needed || numeric && matches!(needed, "number" | "add")
-        || bound == "integer" && needed == "ord"
+        || bound == "hash" && needed == "eq"
+        || bound == "integer" && matches!(needed, "ord" | "hash")
         || bound == "float" && needed == "signed"
         || (bound == "ord" || numeric) && matches!(needed, "eq" | "<=")
     {
         Proof::Implied
-    } else if bound == "float" && matches!(needed, "integer" | "ord")
-        || needed == "float" && matches!(bound, "integer" | "ord")
+    } else if bound == "float" && matches!(needed, "integer" | "ord" | "hash")
+        || needed == "float" && matches!(bound, "integer" | "ord" | "hash")
     {
         Proof::Conflict
     } else {
@@ -105,7 +106,8 @@ fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> Rul
             "ordered comparison requires a type with an ordering"
         }
         "<=" => return Rule::Accept,
-        "ord"
+        "hash" if composite || name == "map" || implemented => return Rule::Elements,
+        "ord" | "hash"
             if matches!(
                 name,
                 "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "bool" | "unit" | "text" | "bytes" | "path"
@@ -113,6 +115,7 @@ fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> Rul
         {
             return Rule::Accept
         }
+        "hash" => "the `hash` bound requires a hashable type",
         "ord" => "expected a totally ordered type",
         "eq" | "json" if composite || name == "map" || implemented => return Rule::Elements,
         "eq" | "json" if !declared && !matches!(name, "fn" | "iter.Iter") => return Rule::Accept,
@@ -181,8 +184,9 @@ impl Rules {
     pub fn declare(&mut self, name: &str, modifier: &str) {
         let facts = self.declarations.entry(name.into()).or_default();
         match modifier {
-            "eq" | "copy" | "ord" => {
+            "eq" | "copy" | "ord" | "hash" => {
                 facts.entry("eq".into()).or_default();
+                if modifier == "hash" { facts.entry("hash".into()).or_default(); }
                 if modifier == "ord" {
                     facts.entry("ord".into()).or_default();
                     facts.entry("<=".into()).or_default();

@@ -692,6 +692,7 @@ args	hash.output	state	offset	length
 args	hash.pool	threads
 args	hash.read	state	stream
 args	hash.update	state	bytes
+args	hash_code	value
 args	history.Timeline	past	current	future	limit
 args	history.can_redo	line
 args	history.can_undo	line

@@ -489,7 +489,7 @@ impl Document {
                     while start > 0
                         && matches!(
                             self.word(start - 1),
-                            "pub" | "copy" | "eq" | "ord" | "json" | "csv" | "sparse" | "host"
+                            "pub" | "copy" | "eq" | "ord" | "hash" | "json" | "csv" | "sparse" | "host"
                         )
                     {
                         start -= 1;

@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+hash struct Key(text line, array<u8, 2> stops);
+copy hash ord enum Level { First, Last(int) }
+hash enum Path { Empty, Next(Key, box<Path>) }
+hash struct Wrapper<T>(option<T> value);
+
+fn same<T: hash>(T a, T b) -> bool { a == b && hash_code(a) == hash_code(b) }
+fn integers<T: integer>(T n) -> int { hash_code(n) }
+fn main() -> result<unit> {
+    let a = Key("blue", array[1u8, 2u8]);
+    let b = Key("blue", array[1u8, 2u8]);
+    let c = Key("red", array[1u8, 2u8]);
+    if !same(a, b) || a == c { return err("key equality"); }
+    if Level::First >= Level::Last(1) || !same(Level::First, Level::First) { return err("copy ord hash"); }
+    if !same(Path::Next(a, box(Path::Empty)), Path::Next(b, box(Path::Empty))) { return err("boxed keys"); }
+    if !same([Wrapper(some((true, a)))], [Wrapper(some((true, b)))]) { return err("nested keys"); }
+    let mut left = map<int, Key>();
+    let mut right = map<int, Key>();
+    put(left, 1, a);
+    put(left, 2, c);
+    put(right, 2, c);
+    put(right, 1, b);
+    if !same(left, right) || !same(set_from([3, 1, 2]), set_from([1, 2, 3])) { return err("ordered keys"); }
+    let code: fn(Key) -> int = hash_code::<Key>;
+    if code(a) != hash_code(b) || integers(-1i16) != hash_code(-1i16) { return err("function value"); }
+    print("hash keys ok");
+    ok(())
+}

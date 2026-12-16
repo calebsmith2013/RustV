@@ -372,3 +372,7 @@ Run `python3 tests/file_ops.py` for competing edits, native names, exchanged tem
 `tests/task_jobs.rv` exercises order, failures, cancellation, backoff and closure captures, including a job that depends on a later submission. Run `python3 tests/task_channels.py` for the fixture, invalid calls and reference examples.
 
 `stdlib/modules/task_channels.rs` backs the text and typed RustV APIs with one bounded queue implementation. Unparameterized handles default to text for compatibility. Selection polls receives in one task and stops after the first message, since separate consumers could remove messages from losing queues. Closing first signals the task holding the receive lock so an idle reader can finish. Cancellation is sticky and cooperative. Child tokens observe ancestors directly, without background tasks or a list of children. `send_timeout` distinguishes a full queue from a closed one and never retries in the background. Run `python3 tests/task_channels.py` after `make compiler build/rustv2`.
+
+## Hashable keys
+
+`hash` implies equality, independently of `ord`. `integer` implies both. Keep `compiler/{constraints,obligations,parameters}.rv` and their seed paths in sync. `bootstrap/pure.rs` uses one process-local seed so calls on equal values agree. Cross-target tests must compare lookup results or equality, never a literal hash code. Run `python3 tests/hash_keys.py` for nested, generic, recursive and imported keys.

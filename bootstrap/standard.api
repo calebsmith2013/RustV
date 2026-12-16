@@ -250,6 +250,7 @@ core	encode_png	bytes	image
 core	err	result<T, E>	E
 core	f32_text	text	f32
 core	has_base_image	bool	model	int	int
+core	hash_code	<T:hash>	int	T
 core	i64_text	text	i64
 core	image_bytes	bytes	image
 core	image_from_pixels	result<image>	int	int	list<int>

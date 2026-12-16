@@ -112,8 +112,8 @@ impl Declarations {
         self.typing.annotation(words, &self.parameters)
     }
 
-    pub(super) fn ordered_field(&mut self, site: usize, words: &[String]) {
-        self.typing.ordered_field(site, words, &self.parameters);
+    pub(super) fn field_bound(&mut self, site: usize, words: &[String], bound: &str) {
+        self.typing.field_bound(site, words, &self.parameters, bound);
     }
 
     pub(super) fn is_parameter(&self, name: &str) -> bool {
@@ -212,11 +212,16 @@ impl Declarations {
             if matches!(item[0].as_str(), "struct" | "enum") {
                 let modifier = match &words[..symbol.first] {
                     [.., format, sparse] if format == "json" && sparse == "sparse" => "json",
-                    [.., order, copy] if order == "ord" && copy == "copy" => "ord",
                     [.., word] => word.as_str(),
                     [] => "",
                 };
                 self.typing.rules.declare(name, modifier);
+                if matches!(modifier, "copy" | "ord" | "hash") {
+                    for word in words[..symbol.first - 1].iter().rev().take(2) {
+                        if !matches!(word.as_str(), "copy" | "ord" | "hash") { break; }
+                        self.typing.rules.declare(name, word);
+                    }
+                }
                 self.typing.type_requirements(item, file, starts[symbol.first + 1]);
             }
             match item[0].as_str() {

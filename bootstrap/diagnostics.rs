@@ -348,6 +348,8 @@ impl Sources {
         } else if id == Some("E0277") &&
             (description.contains("Serialize") || description.contains("Deserialize")) {
             title = "expected a JSON-compatible type. Use `json struct` for a record or `T: json` for a type parameter".into();
+        } else if id == Some("E0277") && description.contains("RvHash`") {
+            title = "the `hash` bound requires a hashable type".into();
         } else if id == Some("E0277") && description.contains("RvInteger`") {
             title = "the `integer` bound requires an integer type".into();
         } else if id == Some("E0277") && description.contains("RvSigned`") {
@@ -449,6 +451,7 @@ impl Sources {
                         " + rustv_std::RvAdd" | " + RvAdd" => "add",
                         " + rustv_std::RvTextPart" | " + RvTextPart" => "show",
                         " + rustv_std::RvNumber" | " + RvNumber" => "number",
+                        " + rustv_std::RvHash" | " + RvHash" => "hash",
                         " + rustv_std::RvInteger" | " + RvInteger" => "integer",
                         " + rustv_std::RvSigned" | " + RvSigned" => "signed",
                         " + rustv_std::RvFloat" | " + RvFloat" => "float",

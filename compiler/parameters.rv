@@ -8,11 +8,12 @@ fn bound_proof(text bound, text needed) -> BoundProof {
     if bound == needed { return BoundProof::Implied; }
     let numeric = bound == "number" || bound == "integer" || bound == "signed" || bound == "float";
     if numeric && (needed == "number" || needed == "add") { return BoundProof::Implied; }
-    if bound == "integer" && needed == "ord" { return BoundProof::Implied; }
+    if bound == "hash" && needed == "eq" { return BoundProof::Implied; }
+    if bound == "integer" && (needed == "ord" || needed == "hash") { return BoundProof::Implied; }
     if bound == "float" && needed == "signed" { return BoundProof::Implied; }
     if (bound == "ord" || numeric) && (needed == "eq" || needed == "<=") { return BoundProof::Implied; }
-    if (bound == "float" && (needed == "integer" || needed == "ord")) ||
-        (needed == "float" && (bound == "integer" || bound == "ord")) {
+    if (bound == "float" && (needed == "integer" || needed == "ord" || needed == "hash")) ||
+        (needed == "float" && (bound == "integer" || bound == "ord" || bound == "hash")) {
         return BoundProof::Conflict;
     }
     BoundProof::Missing

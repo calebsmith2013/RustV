@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Value operations shared by task-based programs and synchronous modules.
+// Keep the seed constant for the lifetime of a process. Hashes are only
+// used to select buckets. Never persist them or expose a specific encoding.
+pub async fn rv_hash_code<T: RvHash>(value: T) -> u64 {
+    use std::hash::BuildHasher;
+    static STATE: std::sync::LazyLock<std::collections::hash_map::RandomState> =
+        std::sync::LazyLock::new(std::collections::hash_map::RandomState::new);
+    STATE.hash_one(value)
+}
+
 pub async fn rv_box<T>(value: T) -> RvBox<T> {
     RvBox(Arc::new(value))
 }

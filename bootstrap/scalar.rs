@@ -198,8 +198,12 @@ integer_arithmetic! {
 
 // The concrete endpoints select a standard range iterator. This keeps
 // generic loops portable without requiring the unstable Step trait.
+// The bound implies equivalence, but does not imply an ordering.
+pub trait RvHash: Eq + core::hash::Hash {}
+impl<T: Eq + core::hash::Hash> RvHash for T {}
+
 pub trait RvInteger:
-    RvNumber + Ord + RvIntegerPart + RvIntegerArithmetic + core::ops::Not<Output = Self>
+    RvNumber + RvHash + Ord + RvIntegerPart + RvIntegerArithmetic + core::ops::Not<Output = Self>
     + core::ops::BitAnd<Output = Self> + core::ops::BitAndAssign
     + core::ops::BitOr<Output = Self> + core::ops::BitOrAssign
     + core::ops::BitXor<Output = Self> + core::ops::BitXorAssign

@@ -28,7 +28,7 @@ fn bit(name: &str) -> u64 {
 }
 
 fn incompatible(mask: u64) -> bool {
-    mask & bit("float") != 0 && mask & (bit("integer") | bit("ord")) != 0
+    mask & bit("float") != 0 && mask & (bit("integer") | bit("ord") | bit("hash")) != 0
 }
 
 fn builtins(mask: u64) -> impl Iterator<Item = &'static str> {
@@ -200,7 +200,7 @@ impl Parents {
             if incompatible(mask) {
                 return Some((
                     entry.site,
-                    format!("float cannot be combined with integer or ord for {name}"),
+                    format!("float cannot be combined with integer, ord or hash for {name}"),
                 ));
             }
             entry.mask = mask;

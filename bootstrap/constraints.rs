@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub(super) const BOUNDS: &[(&str, &str)] = &[
     ("eq", "Equality comparisons"),
     ("ord", "Total order and equality"),
+    ("hash", "Hashing and equality for hash table keys"),
     ("add", "Addition and text concatenation"),
     ("number", "Arithmetic on integer and floating-point types"),
     ("integer", "Bit operations, total order and ranges on all integer widths"),

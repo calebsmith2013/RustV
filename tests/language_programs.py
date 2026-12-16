@@ -20,6 +20,7 @@ FIXTURES = {
     "integer_math": "integer math ok\n",
     "integer_text": "integer text ok\n",
     "conditional_updates": "conditional counters ok\n",
+    "hash_keys": "hash keys ok\n",
     "ordered_types": "ordered records and variants ok\n",
     "rings": "9 2 3\n",
     "ordered_library": "library keys ok\n",

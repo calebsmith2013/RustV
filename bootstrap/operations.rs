@@ -58,7 +58,7 @@ pub(super) fn prelude_value(target: &str) -> bool {
         "rv_f32_text" | "rv_byte_at" | "rv_text_byte_at" | "rv_whitespace_width" | "rv_int_text" | "rv_i64_text" | "rv_parse_i64" |
         "rv_csv_row" | "rv_json_string" | "rv_text_join" | "rv_text_split" | "rv_parse_int" | "rv_text_words" |
         "rv_text_contains" | "rv_text_replace" | "rv_clamp" | "rv_bool_then_some" |
-        "rv_box" | "rv_unbox" |
+        "rv_box" | "rv_unbox" | "rv_hash_code" |
         "rv_is_some" | "rv_is_none" | "rv_is_ok" | "rv_is_err" | "rv_option_unwrap_or" |
         "rv_option_ok_or" | "rv_to_i64" | "rv_to_int" | "rv_to_i8" | "rv_to_u8" |
         "rv_to_i16" | "rv_to_u16" | "rv_to_i32" | "rv_to_u32" | "rv_sqrt" |

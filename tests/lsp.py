@@ -370,7 +370,7 @@ fn main() { let ch: task.Channel = loop {}; }
         edit(10, sample)
         choices = ask("textDocument/completion", dict(textDocument=doc, position=dict(line=0, character=len(sample))))
         names = {c["label"] for c in choices}
-        assert names == {"number", "integer", "float", "signed", "show", "send", "eq", "ord", "json"}, names
+        assert names == {"number", "integer", "float", "signed", "show", "send", "eq", "ord", "hash", "json"}, names
         sample = """fn main() {
     let ((word, count), enabled) = (("ok", 2), true);
     if let (some(extra), true) = (some(3), enabled) { print(int_text(extra)); }

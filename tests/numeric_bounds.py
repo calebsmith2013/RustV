@@ -36,7 +36,7 @@ with TemporaryDirectory(prefix="RustV numeric bounds ") as temp:
         rejected(work, f"trait {bound} {{}}", f"reserved trait name {bound}")
         rejected(work, f"fn f<T: {bound} + {bound}>() {{}}", f"duplicate bound {bound} for T")
     for bounds in ("ord + float", "float + ord", "integer + float", "float + integer"):
-        rejected(work, f"fn f<T: {bounds}>() {{}}", "float cannot be combined with integer or ord for T")
+        rejected(work, f"fn f<T: {bounds}>() {{}}", "float cannot be combined with integer, ord or hash for T")
     rejected(work, "struct Word<T: integer>(T x); fn f(Word<f32> x) {}", "the `integer` bound requires")
     rejected(work, "fn f<T: signed>(T x) -> T { ~x }", "declare `T: signed + integer`")
     rejected(work, "fn f<T>(T x) -> T { x ^ x }", "declare `T: integer`")

@@ -79,7 +79,7 @@ Two empty literals compare equal, so `none() == none()` needs no type
 annotation. Comparing two option variables requires equality on `T`.
 The same rule applies inside lists, tuples, results, boxes and map values.
 For example, comparing two `list<option<Row>>` values requires `eq struct Row`,
-`ord struct Row` or a copyable `Row`. If a nested type lacks equality, `check --fast`
+`ord struct Row`, `hash struct Row` or a copyable `Row`. If a nested type lacks equality, `check --fast`
 points to the comparison and names that type.
 
 Relational operators such as `<` and `>=` allow floating-point values and
@@ -119,6 +119,19 @@ such as `f64` cannot provide a total order. For `ord struct Tagged<T>(T value);`
 the order depends on `T`. You can compare two `Tagged<f64>` values with `<`,
 but a set of them would require a total order. Use a [generic constraint](#generic-constraints)
 such as `T: ord` to guarantee that a generic key works.
+
+### Hashable keys
+
+Use `hash struct` or `hash enum` to derive hashing and equality together.
+Combine `hash` with `ord` or `copy` when a key needs those properties too.
+For example, `hash ord struct Tag(text name, u8 code);` can serve as a
+key in both kinds of table. Equality and order on their own do not supply
+hashing. [`hash_code`](api/core.md#hash-equal-values) uses a process-local seed.
+
+Integers, booleans, text, bytes, paths and unit support hashing. For records,
+enums, tuples, arrays, lists, boxes, options, results, sets and maps, every
+part must support it too. A generic `hash struct Key<T>(T item);` accepts
+any field type, but only `Key<T>` with `T: hash` may be hashed.
 
 ### Named arguments
 
@@ -992,12 +1005,13 @@ Rain count 2
 * Use `T: ord` for ordered comparisons, sorting and map keys. This also
   allows equality. Floating-point values lack a total order. For a list
   of `f32` values, use `sorted_with(values, math.total_less)`.
+* Use `T: hash` for [hashable keys](#hashable-keys). This includes equality.
 * Use `T: add` for `+` and `+=` on two values of the same numeric type
   or on two pieces of text.
 * Use `T: number` for arithmetic and comparisons on integers and floats.
   It includes addition. It also permits subtraction,
   multiplication, division and remainder, including compound assignment.
-* Use `T: integer` for any integer width. It includes `number` and `ord`,
+* Use `T: integer` for any integer width. It includes `number`, `ord` and `hash`,
   [bit operations](#integer-bits-and-precedence), integer ranges and
   binary, octal and hexadecimal formatting. The [integer math functions](api/math.md#choose-an-overflow-policy)
   preserve the input width. For example, `math.checked_mul(a, b)` returns
@@ -1007,7 +1021,7 @@ Rain count 2
   floats. Combine `signed + integer` for signed integer operations.
 * Use `T: float` for `f32` and `f64`. It includes `signed` and allows
   precision, exponent and percent formats. Floating-point values cannot
-  satisfy `integer` or `ord`.
+  satisfy `integer`, `ord` or `hash`.
 * Use `T: show` to insert a number, boolean or text into an interpolated
   string. For custom types, accept a formatting callback.
 * Use `T: json` with `use std json;` to write a loader or encoder for

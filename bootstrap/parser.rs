@@ -349,10 +349,19 @@ struct DataProperties {
     copy: bool,
     equal: bool,
     ordered: bool,
+    hash: bool,
 }
 
 impl DataProperties {
     fn traits(&self) -> &'static str {
+        if self.hash {
+            return match (self.copy, self.ordered) {
+                (true, true) => "Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash",
+                (true, false) => "Clone, Copy, Debug, PartialEq, Eq, Hash",
+                (false, true) => "Clone, PartialEq, Eq, PartialOrd, Ord, Hash",
+                (false, false) => "Clone, PartialEq, Eq, Hash",
+            };
+        }
         match (self.copy, self.ordered) {
             (true, true) => "Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord",
             (true, false) => "Clone, Copy, Debug, PartialEq",
@@ -916,7 +925,10 @@ impl Parser {
         let start = self.words.pos;
         let field = self.ty()?;
         if data.ordered {
-            self.declarations.ordered_field(start, &self.words.all[start..self.words.pos]);
+            self.declarations.field_bound(start, &self.words.all[start..self.words.pos], "ord");
+        }
+        if data.hash {
+            self.declarations.field_bound(start, &self.words.all[start..self.words.pos], "hash");
         }
         Ok(field)
     }
@@ -2438,15 +2450,18 @@ impl Parser {
             let first = self.words.pos;
             let offset = out.len();
             let mut data = DataProperties::default();
-            if self.at("copy") || self.at("eq") || self.at("ord") {
+            while self.at("copy") || self.at("eq") || self.at("ord") || self.at("hash") {
                 let modifier = self.take()?;
-                data.copy = modifier == "copy";
-                data.equal = modifier == "eq";
-                data.ordered = modifier == "ord";
-                if data.copy && self.at("ord") || data.ordered && self.at("copy") {
-                    self.discard()?;
-                    data.copy = true;
-                    data.ordered = true;
+                let flag = match modifier.as_str() {
+                    "copy" => &mut data.copy,
+                    "ord" => &mut data.ordered,
+                    "hash" => &mut data.hash,
+                    _ => &mut data.equal,
+                };
+                if *flag { return Err(format!("duplicate {modifier} modifier")); }
+                *flag = true;
+                if !data.equal && (self.at("copy") || self.at("ord") || self.at("hash")) {
+                    continue;
                 }
                 if !self.at("struct") && !self.at("enum") {
                     return Err(format!("{modifier} requires a struct or enum declaration"));
@@ -3364,7 +3379,7 @@ impl Parser {
         if let Some((slot, at)) = self.declarations.contracts.parents.conflict(&self.words.all[start..self.words.pos]) {
             let name = parameters.names[slot].strip_prefix("rv_").unwrap_or(&parameters.names[slot]);
             self.words.pos = start + at + 1;
-            return Err(format!("float cannot be combined with integer or ord for {name}"));
+            return Err(format!("float cannot be combined with integer, ord or hash for {name}"));
         }
         for parameter in &parameters.names {
             let name = parameter.strip_prefix("rv_").unwrap_or(parameter);
@@ -3449,13 +3464,14 @@ impl Parser {
             if !seen.insert(bound.clone()) {
                 return Err(format!("duplicate bound {bound} for {name}"));
             }
-            if seen.contains("float") && (seen.contains("integer") || seen.contains("ord")) {
-                return Err(format!("float cannot be combined with integer or ord for {name}"));
+            if seen.contains("float") && (seen.contains("integer") || seen.contains("ord") || seen.contains("hash")) {
+                return Err(format!("float cannot be combined with integer, ord or hash for {name}"));
             }
             let custom;
             code.push_str(match bound.as_str() {
                 "eq" => " + PartialEq",
                 "ord" => " + Ord",
+                "hash" => " + RvHash",
                 "add" => " + RvAdd",
                 "number" => " + RvNumber",
                 "integer" => " + RvInteger",

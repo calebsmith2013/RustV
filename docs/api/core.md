@@ -1231,3 +1231,26 @@ fn main() {
 ### `byte_replace`
 
 Write one byte in a mutable buffer and return `some(previous)`. An invalid index or a value outside 0 through 255 leaves the buffer unchanged and returns `none()`. For an index and value known to be valid, use [square brackets](../language.md#edit-an-element).
+
+## Hash equal values
+
+Two equal keys always produce the same code within a process. Two different keys may have the same code, so a hash table also checks equality.
+
+```rustv
+hash struct Cell(text sheet, int row);
+
+fn main() -> result<unit> {
+    let a = Cell("Prices", 7);
+    let b = Cell("Prices", 7);
+    if a == b && hash_code(a) == hash_code(b) { print("same key"); }
+    ok(())
+}
+```
+
+```text
+same key
+```
+
+### `hash_code`
+
+Get a process-local `int` for a value satisfying [the hash bound](../language.md#hashable-keys). Codes can change between runs and across targets. Store the keys themselves when saving data. Use [std hash](hash.md) when a file or a protocol requires a specific digest.

@@ -47,9 +47,11 @@ fn bound_rule(text name, text bound, bool declared, bool implemented) -> BoundRu
         }
         return BoundRule::Accept;
     }
-    if bound == "ord" {
+    if bound == "hash" && (composite || name == "map" || implemented) { return BoundRule::Elements; }
+    if bound == "ord" || bound == "hash" {
         if integer || name == "bool" || name == "unit" ||
             name == "text" || name == "bytes" || name == "path" { return BoundRule::Accept; }
+        if bound == "hash" { return BoundRule::Reject("the `hash` bound requires a hashable type"); }
         return BoundRule::Reject("expected a totally ordered type");
     }
     if bound == "eq" || bound == "json" {
