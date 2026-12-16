@@ -23,7 +23,9 @@ Run commands from the repository root. See [toolchain prerequisites](../docs/too
 | Optional native and web component | After building the single-host release kit with `--release-packages --data-libs --embed-tools --embed-cargo`, run `python3 tools/build_lantern_component.py build/kit HOST --engine ENGINE_CHECKOUT` before packaging the kit. Run `python3 tests/lantern_component.py build/kit build/dist` on a disposable copy. The six-host workflow also tests it after installation. |
 | Full Linux acceptance | `make check-sdk-linux-full` |
 
-To verify linking too, build `make compiler-lantern` with a matching engine checkout, then run `python3 tests/docs_api.py --from-source -j 2`. At `edb1c6f` this compiled 500 programs and 16 native libraries with slice bindings, and type-checked 21 host callbacks. It leaves programs unexecuted because examples can modify files.
+To compare [API examples](../docs/README.md#maintain-the-guides) across the three stages, build `make compiler build/rustv2` and run `python3 tests/docs_api.py --from-source --stages`. With the `0cef5dd` compiler, 562 programs, 21 host callbacks and 16 sets of C headers and slice bindings matched byte for byte. Standalone emission excludes SDK and Cargo imports, so all three stages ran full type checks on the other 17 programs.
+
+To verify linking too, build `make compiler-lantern` with a matching engine checkout, then run `python3 tests/docs_api.py --from-source -j 2`. The same 616 examples yielded 579 compiled programs, 16 native libraries with slice bindings and 21 type-checked host callbacks. The checks leave programs unexecuted because examples can modify files.
 
 Linux archives ship package sources with their unit tests. Keep the package file patterns in `tools/package_backend.py` and `LINUX_SDK_INPUTS` aligned when adding modules. `tools/check_staged_sdk.py` checks the extracted archive for nested metrics tests.
 

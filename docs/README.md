@@ -160,8 +160,14 @@ Markdown and attached files using the manual generator. It works with
 the documentation Python dependencies and leaves the website untouched.
 Add `-j 1` on machines with limited memory.
 
-Use `python3 tests/docs_api.py --check` to check a built manual. Both
-modes type-check Lantern examples against the core SDK interface.
+To compare the seed compiler and the two generated stages, run
+`make compiler build/rustv2` and `python3 tests/docs_api.py --from-source --stages`.
+This compares the generated modules, callbacks, C headers and slice bindings
+byte for byte. Each stage type-checks examples that import SDK packages
+or Rust crates, since these imports require a complete project.
+
+Omit `--from-source` to check the built manual. With `--check`, the
+compiler type-checks Lantern examples against the core SDK interface.
 `make check-docs-api` runs the full build. These checks never run native
 examples. The Rust interop example uses the locked `examples/rust_url`
 project and needs its Cargo dependencies cached locally.
