@@ -49,6 +49,8 @@ In `tests/docs_api.py`, select the SDK from the example's resolved `uses`. The `
 
 For portable releases, build the manual once after changing `VERSION`. Use that archive for Pages and the kits tested on all six native runners. Keep source paths sorted in `tools/docs_api.py` so filesystem order cannot change the record index in `compiled/manual.js`. When comparing independent builds, different zlib versions can produce different PNG bytes for identical pixels. Compare decoded RGBA with `tests/lantern_pixels.py`.
 
+The interpreter implements 14 `option` and 15 `result` calls in `playground/standard.js`. The native and synchronous libraries also include operations from `core/option.rv` and `core/result.rv`. Keep the interpreter lists in `tests/docs.py` aligned with the runtime. Run `node tests/docs_api.cjs` to check the complete operation set against runnable guide examples and `python3 tests/validation.py` for the extended operations.
+
 The packager checks `compiled/playground.json` against the kit so a stale development manual cannot break offline exports. Run `python3 tests/sdk_package_list.py` for the packaging checks. `tests/installers.py` exercises the scripts against a local distribution. Test installed commands from a fresh directory and include paths containing spaces. Check live download links separately after publication.
 
 Windows can report execute bits for `.exe` files even though `chmod` only
