@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std collections as c;
+
+fn main() -> result<unit> {
+    let zero = c.ring::<text>(0);
+    let (skipped, empty) = c.ring_push(zero, "skip");
+    if skipped != some("skip") || empty.count != 0 || c.ring_pop(empty) != none() {
+        return err("capacity zero");
+    }
+    let base = c.ring_extend(c.ring::<int>(3), [5, 7, 9, 11]);
+    let (removed, ring) = c.ring_push(base, 13);
+    if removed != some(7) || c.ring_values(ring) != [9, 11, 13] || c.ring_values(base) != [7, 9, 11] {
+        return err("snapshot");
+    }
+    let (first, rest) = option_ok_or(c.ring_pop(ring), "missing")?;
+    if first != 9 || rest.slots[ring.head] != none() || c.ring_get(rest, 2) != none() {
+        return err("clear pop");
+    }
+    let large = c.ring_resize(rest, 18446744073709551615);
+    let latest = c.ring_resize(c.ring_extend(large, [17, 19, 23]), 2);
+    if c.ring_values(latest) != [19, 23] || list_len(large.slots) != 2 {
+        return err("resize");
+    }
+    let present = option_ok_or(c.bitset_from(130, [129, 64, 63, 63, 0]), "bits")?;
+    let add = option_ok_or(c.bit_set(present, 65, true), "add")?;
+    let next = option_ok_or(c.bit_toggle(add, 0), "toggle")?;
+    let other = option_ok_or(c.bit_set(next, 65, false), "delete")?;
+    if !c.bit_has(present, 0) || c.bit_has(present, 65) || c.bit_indices(next) != [63, 64, 65, 129] {
+        return err("bits snapshot");
+    }
+    if c.bit_count(c.bit_complement(present)) != 126 || c.bit_complement(c.bit_complement(present)) != present {
+        return err("padding");
+    }
+    if c.bit_indices(c.bit_complement(c.bitset(0))) != [] || c.bit_has(other, 130) {
+        return err("empty");
+    }
+    if c.bit_set(other, 130, true) != none() || c.bit_toggle(other, 18446744073709551615) != none() {
+        return err("bounds");
+    }
+    if c.bitset_from(0, [0]) != none() || c.bit_xor(other, c.bitset(129)) != none() {
+        return err("different sizes");
+    }
+    if c.bit_intersection(present, next) != some(other) || c.bit_union(present, next) != some(add) {
+        return err("algebra");
+    }
+    print(f"{first} {latest.count} {c.bit_count(other)}");
+    ok(())
+}

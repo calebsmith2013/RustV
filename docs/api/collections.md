@@ -6,6 +6,8 @@ Use a [stack](#save-and-restore-a-stack) for last-in, first-out access or a [mul
 
 Use a deque when either end of a sequence can change. Choose a priority queue when the most important item should come out first. Both hold one type of value, including your own records. Every operation returns a new value, so a saved copy still represents the previous state.
 
+For a bounded history, keep the [newest samples in a ring](#keep-the-newest-samples). For flags over a fixed range, use a [packed bitset](#pack-flags-into-words).
+
 ## Deal from either end
 
 A deque is a double-ended queue. Build a small deck, draw one card from each end and display the remainder. Keep `deck` to replay the original draw.
@@ -532,3 +534,147 @@ Return the entire group and the remaining index. A missing key gives an empty li
 ### `collections.multi_invert`
 
 Swap keys and values, preserving repeated pairs. Both types must support ordering. Each new group lists the original keys in ascending order.
+
+## Keep the newest samples
+
+A ring keeps at most `capacity` items in arrival order. Reading index zero gives the oldest item. A push reports the value it displaced. Keeping the earlier ring gives you an independent snapshot.
+
+```rustv
+use std collections as c;
+
+fn main() {
+    let log = c.ring_extend(c.ring::<text>(3), ["a", "b", "c"]);
+    let (removed, next) = c.ring_push(log, "d");
+    print(option_unwrap_or(removed, "empty"));
+    print(text_join(c.ring_values(next), " "));
+    if let some((first, rest)) = c.ring_pop(next) {
+        print(first);
+        print(text_join(c.ring_values(rest), " "));
+    }
+    let saved = c.Ring(log.capacity, log.head, log.count, log.slots);
+    let small = c.ring_resize(saved, 1);
+    print(option_unwrap_or(c.ring_get(small, 0), "empty"));
+}
+```
+
+```text
+a
+b c d
+b
+c d
+c
+```
+
+### `collections.ring`
+
+Create an empty [ring](../api-types.md#collectionsring) with a maximum number of items. Storage grows as the ring fills.
+
+### `collections.ring_get`
+
+Read an item by age, starting at the oldest. An index at or beyond `count` returns `none()`.
+
+### `collections.ring_push`
+
+Return the displaced item, if any, and the new ring. At capacity zero the incoming item comes straight back. A full ring reuses its oldest slot.
+
+### `collections.ring_pop`
+
+Return the oldest value and the ring with that slot cleared. An empty ring returns `none()`.
+
+### `collections.ring_extend`
+
+Append a list in order. If the input covers the entire window, the operation skips the discarded prefix.
+
+### `collections.ring_values`
+
+Collect the current items from oldest to newest, including when storage wraps.
+
+### `collections.ring_resize`
+
+Change the capacity. Shrinking keeps the newest items. Growing preserves all current items.
+
+### `collections.Ring`
+
+Construct a ring from its storage fields. Prefer `ring` for new buffers. When restoring a snapshot, preserve its capacity, head, count and slots together.
+
+## Pack flags into words
+
+A [bitset](../api-types.md#collectionsbitset) stores one flag per index in the range `0..size`. The operations below use 64 bits per word. Updates return a new value and check the index.
+
+```rustv
+use std collections as c;
+
+fn main() -> result<unit> {
+    let a = option_ok_or(c.bitset_from(70, [1, 63, 64, 64]), "first")?;
+    let b = option_ok_or(c.bit_set(c.bitset(70), 64, true), "second")?;
+    let all = option_ok_or(c.bit_union(a, b), "size")?;
+    let shared = option_ok_or(c.bit_intersection(a, b), "size")?;
+    let extra = option_ok_or(c.bit_difference(a, b), "size")?;
+    let diff = option_ok_or(c.bit_xor(a, b), "size")?;
+    let restored = c.BitSet(all.size, all.words);
+    let next = option_ok_or(c.bit_toggle(restored, 1), "index")?;
+    print(f"{c.bit_count(all)} {c.bit_count(shared)} {extra == diff}");
+    for index in c.bit_indices(next) { print(int_text(index)); }
+    print(f"{c.bit_has(b, 1)} {c.bit_count(c.bit_complement(b))}");
+    ok(())
+}
+```
+
+```text
+3 1 true
+63
+64
+false 69
+```
+
+### `collections.bitset`
+
+Allocate clear flags for `size` positions. Size zero gives an empty bitset.
+
+### `collections.bitset_from`
+
+Set a list of indices. Repeated indices count once. An out-of-range index returns `none()`.
+
+### `collections.bit_has`
+
+Read a flag. Indices outside the range return `false`.
+
+### `collections.bit_set`
+
+Set or clear one flag. An invalid index returns `none()`.
+
+### `collections.bit_toggle`
+
+Invert one flag or return `none()` for an invalid index.
+
+### `collections.bit_count`
+
+Count the set bits across all words.
+
+### `collections.bit_indices`
+
+Collect set indices in ascending order. Clear bits are skipped.
+
+### `collections.bit_union`
+
+Combine flags set in either input. All two-input bitset operations return `none()` when sizes differ.
+
+### `collections.bit_intersection`
+
+Keep the flags set in both inputs of the same size.
+
+### `collections.bit_difference`
+
+Keep flags set in the left input and clear in the right. The sizes must match.
+
+### `collections.bit_xor`
+
+Keep flags set in exactly one input. The sizes must match.
+
+### `collections.bit_complement`
+
+Flip every flag in the declared range, leaving unused high bits clear.
+
+### `collections.BitSet`
+
+Restore the size and packed words together. The least significant bit of word zero holds index zero. Use the exact number of words and keep all padding bits clear. For checked construction from indices, use `bitset_from`.

@@ -16,11 +16,13 @@ cli	Command	-
 cli	Diagnostic	-
 cli	Matches	-
 clock_metrics	Discipline	-
+collections	BitSet	-	eq
 collections	Deque	T	none
 collections	Job	T	none
 collections	MultiMap	K:ord,V	none
 collections	Popped	T	none
 collections	PriorityQueue	T	none
+collections	Ring	T	none
 collections	Stack	T	none
 color	Components	-
 color	Gradient	-

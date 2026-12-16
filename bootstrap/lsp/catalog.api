@@ -133,13 +133,27 @@ args	cli.value	name	short	label	help
 args	cli.values	matches	name
 args	cli.visible_alias	arg	long	short
 args	clock_metrics.linux_discipline
+args	collections.BitSet	size	words
 args	collections.Deque	left	right
 args	collections.Job	priority	value	rest
 args	collections.MultiMap	groups
 args	collections.Popped	value	rest
 args	collections.PriorityQueue	groups
+args	collections.Ring	capacity	head	count	slots
 args	collections.Stack	items
 args	collections.back	items
+args	collections.bit_complement	bits
+args	collections.bit_count	bits
+args	collections.bit_difference	left	right
+args	collections.bit_has	bits	index
+args	collections.bit_indices	bits
+args	collections.bit_intersection	left	right
+args	collections.bit_set	bits	index	present
+args	collections.bit_toggle	bits	index
+args	collections.bit_union	left	right
+args	collections.bit_xor	left	right
+args	collections.bitset	size
+args	collections.bitset_from	size	indices
 args	collections.changes	before	after
 args	collections.deque	values
 args	collections.dequeue	jobs
@@ -172,6 +186,13 @@ args	collections.push_back	items	value
 args	collections.push_front	items	value
 args	collections.queued	jobs
 args	collections.remember	items	value	capacity
+args	collections.ring	capacity
+args	collections.ring_extend	items	values
+args	collections.ring_get	items	index
+args	collections.ring_pop	items
+args	collections.ring_push	items	value
+args	collections.ring_resize	items	capacity
+args	collections.ring_values	items
 args	collections.rotate	items	steps
 args	collections.size	items
 args	collections.stack_extend	stack	values

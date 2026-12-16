@@ -80,6 +80,10 @@ The fallible transformations in `core/iter.rv` return streams of results. Emit t
 
 When `std iter` is imported, `bootstrap/parser.rs` emits loops over `Advance` from `stdlib/modules/iter_types.rs`. Both the ordinary iterator adapter and the lazy cursor preserve labelled exits through `try`. Keep native, synchronous and compiled WebAssembly forms in step. Run `python3 tests/iter.py` for observable pull counts, references, ordinary collections and independent slice comparisons. `tests/lantern_component.py` runs the same fixture in WebAssembly.
 
+## Bounded collections
+
+`core/collections.rv` grows a ring only while new slots are needed. Head is the oldest element. Clear a popped slot to release the old value. Capacity zero returns any pushed item as displaced. Bitsets number the least significant bit of word zero first. Mask padding on complement so count and iteration remain valid. Keep `stdlib/modules/collections_types.rs` and the synchronous imports in step. `python3 tests/rings.py` checks wraparound, snapshots, 64-bit boundaries and the manual examples against independent models.
+
 ## Ordered collections and graphs
 
 The optional fourth column in `bootstrap/library_types.api` records comparison support for exported RustV declarations. `none`, `eq` and `ord` distinguish plain, equality-only and ordered records. A missing column means the native implementation supplies the type. Keep `tools/standard_signatures.py` and `tools/docs_api.py` aligned on the source list. Test all declared comparisons with `python3 tests/library_types.py` and the six built-in integer keys with `python3 tests/ordered_types.py`. The grid storage order is row-major. Cell keys compare in declaration order, with the column first.

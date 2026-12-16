@@ -4,6 +4,8 @@
 
 ### Added
 
+- Ring buffers and packed bitsets in [`std collections`](docs/api/collections.md#keep-the-newest-samples) support bounded history, resize, eviction, checked flag updates and word-wide set operations. Saved snapshots preserve their previous contents.
+
 - Closure parameters can take explicit or partial types like `|row: Row, cell: Cell<_>|`. Later calls can infer record fields inside stored closures and nested generic callbacks. Native and standalone output use the same inferred inputs as the source checker.
 
 - `defer` schedules an expression or block on normal scope exit, including early returns, loop transfers and `?`. Values are captured at registration. Native cleanup can suspend and join spawned tasks.

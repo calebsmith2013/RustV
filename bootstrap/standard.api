@@ -119,13 +119,27 @@ cli	summary	cli.Argument	cli.Argument	text
 cli	value	cli.Argument	text	text	text	text
 cli	values	list<text>	cli.Matches	text
 cli	visible_alias	cli.Argument	cli.Argument	text	text
+collections	BitSet	collections.BitSet	int	list<int>
 collections	Deque	<T>	collections.Deque<T>	list<T>	list<T>
 collections	Job	<T>	collections.Job<T>	int	T	collections.PriorityQueue<T>
 collections	MultiMap	<K:ord,V>	collections.MultiMap<K, V>	map<K, list<V>>
 collections	Popped	<T>	collections.Popped<T>	T	collections.Deque<T>
 collections	PriorityQueue	<T>	collections.PriorityQueue<T>	map<int, collections.Deque<T>>
+collections	Ring	<T>	collections.Ring<T>	int	int	int	list<option<T>>
 collections	Stack	<T>	collections.Stack<T>	list<T>
 collections	back	<T>	option<T>	collections.Deque<T>
+collections	bit_complement	collections.BitSet	collections.BitSet
+collections	bit_count	int	collections.BitSet
+collections	bit_difference	option<collections.BitSet>	collections.BitSet	collections.BitSet
+collections	bit_has	bool	collections.BitSet	int
+collections	bit_indices	list<int>	collections.BitSet
+collections	bit_intersection	option<collections.BitSet>	collections.BitSet	collections.BitSet
+collections	bit_set	option<collections.BitSet>	collections.BitSet	int	bool
+collections	bit_toggle	option<collections.BitSet>	collections.BitSet	int
+collections	bit_union	option<collections.BitSet>	collections.BitSet	collections.BitSet
+collections	bit_xor	option<collections.BitSet>	collections.BitSet	collections.BitSet
+collections	bitset	collections.BitSet	int
+collections	bitset_from	option<collections.BitSet>	int	list<int>
 collections	changes	<K:ord,V:eq>	list<(K, option<V>, option<V>)>	map<K, V>	map<K, V>
 collections	deque	<T>	collections.Deque<T>	list<T>
 collections	dequeue	<T>	option<collections.Job<T>>	collections.PriorityQueue<T>
@@ -158,6 +172,13 @@ collections	push_back	<T>	collections.Deque<T>	collections.Deque<T>	T
 collections	push_front	<T>	collections.Deque<T>	collections.Deque<T>	T
 collections	queued	<T>	int	collections.PriorityQueue<T>
 collections	remember	<T>	collections.Deque<T>	collections.Deque<T>	T	int
+collections	ring	<T>	collections.Ring<T>	int
+collections	ring_extend	<T>	collections.Ring<T>	collections.Ring<T>	list<T>
+collections	ring_get	<T>	option<T>	collections.Ring<T>	int
+collections	ring_pop	<T>	option<(T, collections.Ring<T>)>	collections.Ring<T>
+collections	ring_push	<T>	(option<T>, collections.Ring<T>)	collections.Ring<T>	T
+collections	ring_resize	<T>	collections.Ring<T>	collections.Ring<T>	int
+collections	ring_values	<T>	list<T>	collections.Ring<T>
 collections	rotate	<T>	collections.Deque<T>	collections.Deque<T>	int
 collections	size	<T>	int	collections.Deque<T>
 collections	stack_extend	<T>	collections.Stack<T>	collections.Stack<T>	list<T>

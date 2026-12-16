@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std math;
 // The nearest item is at the end of each stack. Only rebalance when the
 // requested end is empty, keeping half the remaining items on each side.
 struct Deque<T>(list<T> left, list<T> right);
@@ -387,4 +388,177 @@ fn multi_merge<K: ord, V>(mut MultiMap<K, V> left, MultiMap<K, V> right) -> Mult
 
 fn multi_invert<K: ord, V: ord>(MultiMap<K, V> index) -> MultiMap<V, K> {
     multimap([for (key, value) in multi_entries(index) { (value, key) }])
+}
+
+// Grow only while the ring is filling. A pop clears its slot so the
+// returned ring cannot keep the element alive through unused storage.
+struct Ring<T>(int capacity, int head, int count, list<option<T>> slots);
+
+fn ring<T>(int capacity) -> Ring<T> {
+    Ring(capacity, 0, 0, list<option<T>>())
+}
+
+fn ring_get<T>(Ring<T> items, int index) -> option<T> {
+    if index >= items.count { return none(); }
+    items.slots[(items.head + index) % items.capacity]
+}
+
+fn ring_push<T>(mut Ring<T> items, T value) -> (option<T>, Ring<T>) {
+    if items.capacity == 0 { return (some(value), items); }
+    let pos = (items.head + items.count) % items.capacity;
+    let mut removed = none::<T>();
+    if items.count == items.capacity {
+        removed = items.slots[pos];
+        items.head = (items.head + 1) % items.capacity;
+    } else {
+        items.count += 1;
+    }
+    if pos == list_len(items.slots) {
+        push(items.slots, some(value));
+    } else {
+        items.slots[pos] = some(value);
+    }
+    (removed, items)
+}
+
+fn ring_pop<T>(mut Ring<T> items) -> option<(T, Ring<T>)> {
+    if items.count == 0 { return none(); }
+    let value = items.slots[items.head]?;
+    items.slots[items.head] = none();
+    items.head = (items.head + 1) % items.capacity;
+    items.count -= 1;
+    some((value, items))
+}
+
+fn ring_values<T>(Ring<T> items) -> list<T> {
+    let mut out = list<T>();
+    for i in 0..items.count {
+        if let some(v) = items.slots[(items.head + i) % items.capacity] {
+            push(out, v);
+        }
+    }
+    out
+}
+
+fn ring_extend<T>(mut Ring<T> items, list<T> values) -> Ring<T> {
+    if items.capacity == 0 { return items; }
+    // When the entire window is replaced, skip the unobservable prefix.
+    let mut first = 0;
+    if list_len(values) >= items.capacity {
+        items = ring(items.capacity);
+        first = list_len(values) - items.capacity;
+    }
+    for i in first..list_len(values) {
+        let pos = (items.head + items.count) % items.capacity;
+        if pos == list_len(items.slots) {
+            push(items.slots, some(values[i]));
+        } else {
+            items.slots[pos] = some(values[i]);
+        }
+        if items.count < items.capacity {
+            items.count += 1;
+        } else {
+            items.head = (items.head + 1) % items.capacity;
+        }
+    }
+    items
+}
+
+fn ring_resize<T>(Ring<T> items, int capacity) -> Ring<T> {
+    if capacity == items.capacity { return items; }
+    let first = if items.count > capacity { items.count - capacity } else { 0 };
+    let mut slots = list<option<T>>();
+    for i in first..items.count {
+        push(slots, items.slots[(items.head + i) % items.capacity]);
+    }
+    Ring(capacity, 0, list_len(slots), slots)
+}
+
+// Bits are numbered from the low bit of word zero. The upper padding
+// stays zero so cardinality and set algebra can work a word at a time.
+eq struct BitSet(int size, list<int> words);
+
+fn bitset(int size) -> BitSet {
+    let blocks = size / 64 + (if size % 64 == 0 { 0 } else { 1 });
+    BitSet(size, [for _ in 0..blocks { 0 }])
+}
+
+fn bitset_from(int size, list<int> indices) -> option<BitSet> {
+    let mut bits = bitset(size);
+    for i in indices {
+        if i >= size { return none(); }
+        bits.words[i / 64] |= 1 << (i % 64);
+    }
+    some(bits)
+}
+
+fn bit_has(BitSet bits, int index) -> bool {
+    index < bits.size && (bits.words[index / 64] & (1 << (index % 64))) != 0
+}
+
+fn bit_set(mut BitSet bits, int index, bool present) -> option<BitSet> {
+    if index >= bits.size { return none(); }
+    let mask = 1 << (index % 64);
+    if present {
+        bits.words[index / 64] |= mask;
+    } else {
+        bits.words[index / 64] &= ~mask;
+    }
+    some(bits)
+}
+
+fn bit_toggle(mut BitSet bits, int index) -> option<BitSet> {
+    if index >= bits.size { return none(); }
+    bits.words[index / 64] ^= 1 << (index % 64);
+    some(bits)
+}
+
+fn bit_count(BitSet bits) -> int {
+    let mut count = 0;
+    for word in bits.words { count += math.count_ones(word); }
+    count
+}
+
+fn bit_indices(BitSet bits) -> list<int> {
+    let mut output = list<int>();
+    for i, word in bits.words {
+        let mut remaining = word;
+        while remaining != 0 {
+            push(output, i * 64 + math.trailing_zeros(remaining));
+            remaining &= remaining - 1;
+        }
+    }
+    output
+}
+
+fn bit_union(mut BitSet left, BitSet right) -> option<BitSet> {
+    if left.size != right.size { return none(); }
+    for i, word in right.words { left.words[i] |= word; }
+    some(left)
+}
+
+fn bit_intersection(mut BitSet left, BitSet right) -> option<BitSet> {
+    if left.size != right.size { return none(); }
+    for i, word in right.words { left.words[i] &= word; }
+    some(left)
+}
+
+fn bit_difference(mut BitSet left, BitSet right) -> option<BitSet> {
+    if left.size != right.size { return none(); }
+    for i, word in right.words { left.words[i] &= ~word; }
+    some(left)
+}
+
+fn bit_xor(mut BitSet left, BitSet right) -> option<BitSet> {
+    if left.size != right.size { return none(); }
+    for i, word in right.words { left.words[i] ^= word; }
+    some(left)
+}
+
+fn bit_complement(mut BitSet bits) -> BitSet {
+    let n = list_len(bits.words);
+    for i in 0..n { bits.words[i] = ~bits.words[i]; }
+    let tail = bits.size % 64;
+    if tail != 0 { bits.words[n - 1] &= (1 << tail) - 1; }
+    bits
 }

@@ -11,11 +11,13 @@ record	bytes.AsciiRuns	int total	list<bytes.AsciiRun> entries
 record	bytes.SplitPair	bytes first	bytes second
 record	cli.Diagnostic	text message	int status	bool stderr
 record	clock_metrics.Discipline	int state	int status_flags	bool synchronized
+record	collections.BitSet	int size	list<int> words
 record	collections.Deque	list<T> left	list<T> right
 record	collections.Job	int priority	T value	collections.PriorityQueue<T> rest
 record	collections.MultiMap	map<K, list<V>> groups
 record	collections.Popped	T value	collections.Deque<T> rest
 record	collections.PriorityQueue	map<int, collections.Deque<T>> groups
+record	collections.Ring	int capacity	int head	int count	list<option<T>> slots
 record	collections.Stack	list<T> items
 record	color.Components	f64 first	f64 second	f64 third	f64 alpha
 record	color.Iteration	int index	f64 temperature	f64 mean	f64 minimum	int first	int second	list<color.Value> colors

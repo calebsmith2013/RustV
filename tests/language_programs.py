@@ -21,6 +21,7 @@ FIXTURES = {
     "integer_text": "integer text ok\n",
     "conditional_updates": "conditional counters ok\n",
     "ordered_types": "ordered records and variants ok\n",
+    "rings": "9 2 3\n",
     "ordered_library": "library keys ok\n",
     "inferred_bindings": "🌱\n2..4\n",
     "inference_holes": "inferred types ok\n",

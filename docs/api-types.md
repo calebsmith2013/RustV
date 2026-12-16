@@ -170,6 +170,18 @@ An [index over a sparse selection](api/ranges.md#index-a-sparse-selection). Buil
 
 `list<ranges.Span> spans` · `list<int> offsets`
 
+### `collections.Ring`
+
+A [bounded sequence](api/collections.md#keep-the-newest-samples). The oldest item is at `head`. Unoccupied slots hold `none()`. Use `ring_values` for chronological order.
+
+`int capacity` · `int head` · `int count` · `list<option<T>> slots`
+
+### `collections.BitSet`
+
+[Packed flags](api/collections.md#pack-flags-into-words) in groups of 64. The final word can contain unused high bits.
+
+`int size` · `list<int> words`
+
 ### `collections.Deque`
 
 A [double-ended queue](api/collections.md). The front half is stored in
