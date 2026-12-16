@@ -514,6 +514,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 .PHONY: check-language
 check-language: compiler build/rustv2
 	sh tests/control_flow.sh
+	python3 tests/target_parity.py
 	python3 tests/index_writes.py
 	python3 tests/collection_literals.py
 

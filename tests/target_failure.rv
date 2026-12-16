@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std binary;
+
+fn decode() -> result<unit> {
+    defer { print("close input"); }
+    let part = binary.reader(b"xx");
+    match binary.skip(part, 3) {
+        ok(_) { ok(()) }
+        err(problem) { err(f"record {problem.code} at {problem.offset}") }
+    }
+}
+
+fn main() -> result<unit> {
+    defer { print("finish"); }
+    decode()?;
+    print("unreachable");
+    ok(())
+}

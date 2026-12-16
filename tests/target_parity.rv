@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The independent model in target_parity.py computes the entire output.
+// Hash seeds can differ across processes. Iteration order must still agree.
+use std collections as c;
+use std math;
+use std binary;
+
+eq struct Fault(int row, text reason);
+
+fn divide(int row, i8 number, i8 divisor) -> result<i8, Fault> {
+    if divisor == 0i8 { return err(Fault(row, "zero")); }
+    option_ok_or(math.checked_div(number, divisor), Fault(row, "overflow"))
+}
+
+fn compute(int row, i8 number, i8 divisor) -> result<i8, Fault> {
+    let quotient = divide(row, number, divisor)?;
+    ok(math.saturating_add(quotient, 17i8))
+}
+
+fn main() -> result<unit> {
+    let mut state = 314159;
+    let mut history = c.ring::<int>(7);
+    let mut bits = c.bitset(131);
+    let mut table = c.hash_map::<int, int>();
+    for i in 0..384 {
+        state = (1664525 * state + 1013904223) & 4294967295;
+        let group = (state >> 16) % 19;
+        let shift = (state >> 12) % 71;
+        let raw = option_ok_or(to_u8(state & 255), "narrow")?;
+        let left = math.rotate_left(raw, shift);
+        let right = math.wrapping_mul(left, 29u8);
+        let signed = option_ok_or(to_i16(raw), "signed")? - 128i16;
+        let number = option_ok_or(to_i8(signed), "byte")?;
+        let divisor = if number == -128i8 { -1i8 } else {
+            option_ok_or(to_i8(group), "divisor")? - 9i8
+        };
+        let outcome = match compute(i, number, divisor) {
+            ok(value) { f"v{value}" }
+            err(problem) { f"{problem.reason}@{problem.row}" }
+        };
+        let saved = table;
+        if (state & 256) == 0 {
+            table = c.hash_remove(table, group);
+        } else {
+            table = c.hash_put(table, group, i);
+        }
+        if i % 31 == 0 { table = c.hash_compact(table); }
+        let old = option_unwrap_or(c.hash_get(saved, group), 999);
+        let keys = text_join([for key in c.hash_keys(table) { int_text(key) }], ",");
+        let (lost, rest) = c.ring_push(history, group);
+        history = rest;
+        let evicted = option_unwrap_or(lost, 999);
+        let index = state % 131;
+        bits = option_ok_or(c.bit_toggle(bits, index), "index")?;
+        let active = c.bit_count(bits);
+        let pos = binary.reader(b"abc");
+        let span = match binary.skip(pos, group) {
+            ok(cursor) { int_text(cursor.offset) }
+            err(e) { f"{e.code}@{e.offset}" }
+        };
+        let sign = number >> shift;
+        print(f"{i} {left} {right} {sign} {outcome} {old} {evicted} {active} {span} [{keys}]");
+    }
+    let last = text_join([for key in c.ring_values(history) { int_text(key) }], ",");
+    let set_bits = text_join([for bit in c.bit_indices(bits) { int_text(bit) }], ",");
+    print(f"{last} {set_bits}");
+    ok(())
+}

@@ -4,6 +4,8 @@
 
 ### Added
 
+- Cross-target checks now compare fixed-width arithmetic, hashed collection order, bit sets, rings, binary reads and error propagation with an independent model. A failing program also checks deferred cleanup and how each target reports the error.
+
 - Use `task.pool` to reuse native workers across calls. `task.scope` accepts bounded submissions through `task.fork`, returns values in submission order and stops siblings on failure. New `std parallel` operators map and filter lazy inputs in pool-sized batches, visit fallible items and reduce adjacent pairs in order.
 
 - Native `std streams` exposes RustV `Reader` and `Writer` traits, memory and file adapters, buffering, exact reads and resumable transfers. Implement either trait on a local record. `io.flush` sends pending bytes through while leaving staged files open for an explicit commit.

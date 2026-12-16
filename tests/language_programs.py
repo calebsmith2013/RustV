@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Native and compiled WebAssembly output must agree, including evaluation order."""
 import argparse
+import json
 from pathlib import Path
 import subprocess
 import tempfile
 
+import target_parity
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = {
+    "target_parity": target_parity.transcript(),
     "portable_language": "milk 00->04, tea 02->05\n",
     "default_arguments": "read 3\nread 1\nread 2\nread 6\n123 456 5\n",
     "methods": "receiver\n3\n1\n2\nok! 123\n",
@@ -83,7 +87,10 @@ FIXTURES = {
 def compare(backend, run):
     for name, expected in FIXTURES.items():
         actual = run(ROOT / "tests" / f"{name}.rv")
-        assert actual == expected.encode("utf-8"), (backend, name, actual, expected)
+        wanted = expected.encode("utf-8")
+        if actual != wanted:
+            pos = next((i for i, (a, b) in enumerate(zip(actual, wanted)) if a != b), min(len(actual), len(wanted)))
+            raise AssertionError((backend, name, pos, actual[pos:pos + 120], wanted[pos:pos + 120]))
     print(f"{backend} matched all {len(FIXTURES)} language and library fixtures", flush=True)
 
 
@@ -102,6 +109,14 @@ process.stdout.write(result.stdout);'''
                                        input=report.read_bytes(), timeout=60)
 
     compare("compiled WebAssembly", compile_console)
+    subprocess.run([driver, "web", "--console", target_parity.FAILURE, "-o", report],
+                   cwd=work, env=env, check=True, timeout=200)
+    failure = """const {compiledProgram} = require(process.argv[1]);
+const {status, stdout, stderr} = compiledProgram(require("fs").readFileSync(0))({args: []});
+process.stdout.write(JSON.stringify([status, stdout, stderr]));"""
+    actual = json.loads(subprocess.check_output(["node", "-e", failure, ROOT / "web/worker.js"],
+                                                input=report.read_bytes(), timeout=60))
+    assert actual == [1, target_parity.CLEANUP.decode(), target_parity.MESSAGE.decode()], actual
     # A table needs the native worker pool. Report this at the RustV source
     # even through an alias, before invoking the web code generator.
     for name, body in [("table", "fn main() { m.table([0], false, false, false); }"),
@@ -124,5 +139,6 @@ if __name__ == "__main__":
             if args.web:
                 compiled_web(driver, Path(work))
             else:
+                target_parity.native_error(driver, Path(work))
                 compare(driver.name, lambda src: subprocess.check_output(
                     [driver, "run", src], cwd=work, timeout=180))

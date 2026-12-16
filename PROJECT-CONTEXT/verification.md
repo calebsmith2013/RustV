@@ -103,7 +103,12 @@ when moving the baseline. Leave the public installer pins on stable.
 
 `tests/language_programs.py DRIVER` exercises the native fixtures.
 Use `--web DRIVER` with an installed Lantern component to compare the
-same exact outputs using the compiled WebAssembly target. The component
+same exact outputs using the compiled WebAssembly target. Run
+`python3 tests/target_parity.py` with all three drivers to include synchronous
+hosts. The Python model covers 384 combined integer, collection and binary
+transitions. A separate failing program checks nested cleanup and the
+returned error. Native and WebAssembly runs also check stderr and exit
+status. Keep the oracle independent of generated output. The component
 test also compares 2,048 pixels and checks an existing recording.
 
 ## Bootstrap freshness
