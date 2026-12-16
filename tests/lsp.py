@@ -944,12 +944,16 @@ fn main() {
         assert at_label("signatureHelp", "a + b")["activeParameter"] == 2
         sample = sample.replace("source: nums", "here").replace("initial: 0", "other")
         edit(56, sample)
+        # Consume the expected errors for completion holes before this
+        # URI is closed and reopened with reused version numbers.
+        assert diagnostics(56)
         for hole, wanted in [("here", "source:"), ("other", "initial:")]:
             options = [item for item in at_label("completion", hole) if item["label"].endswith(":")]
             assert [item["label"] for item in options] == [wanted], (hole, options)
             assert options[0]["insertText"] == wanted + " "
         sample = 'fn main() { print(value); }'
         edit(57, sample)
+        assert diagnostics(57)
         assert not any(item["label"].endswith(":") for item in at_label("completion", "value"))
 
         send("textDocument/didClose", dict(textDocument=doc))
@@ -1166,6 +1170,18 @@ fn main() {}"""
         assert change == dict(range=dict(start=point, end=point), newText=";"), change
         edit(56, ";", range=change["range"])
         assert diagnostics(56) == [] and not actions(errors)
+
+        # Send changes without waiting for a check, then require the
+        # diagnostic for the last version and the repair that follows.
+        for version in range(57, 121):
+            edit(version, f'fn main() {{ let n: int = {version}; }}')
+        edit(121, 'fn main() { let n: int = false; }')
+        edit(120, 'fn main() {}')
+        error, = diagnostics(121)
+        assert error["code"] == "E0308" and "bool" in error["message"], error
+        edit(122, 'fn main() {}')
+        assert diagnostics(122) == []
+        edit(123, 'fn main() { let n =')
         shutdown()
     finally:
         if proc.poll() is None:

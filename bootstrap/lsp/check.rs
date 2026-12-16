@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Stdio};
-use std::sync::{mpsc, Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 const LIMIT: usize = 64 * 1024 * 1024;
 
@@ -160,8 +160,9 @@ fn check(index: &Index, frontend: &mut Option<Frontend>, reports: &mut Reports) 
     // custom packages on the full check path and never start Cargo here.
     if index.files.values().any(|doc| {
         doc.names.windows(3).any(|words| {
-            words[0] == "use" && (words[1] == "rust"
-                || words[1] == "sdk" && !super::super::semantic_types::sdk_package(&words[2]))
+            words[0] == "use"
+                && (words[1] == "rust"
+                    || words[1] == "sdk" && !super::super::semantic_types::sdk_package(&words[2]))
         })
     }) {
         collect(
@@ -312,35 +313,53 @@ struct Latest {
     buffers: Buffers,
     reports: Reports,
     generation: u64,
+    due: Option<Instant>,
     stopped: bool,
 }
 
+#[derive(Default)]
+struct Updates {
+    latest: Mutex<Latest>,
+    changed: Condvar,
+}
+
+impl Updates {
+    fn next(&self) -> Option<(u64, Buffers)> {
+        let mut now = self.latest.lock().unwrap();
+        while !now.stopped {
+            let Some(due) = now.due else {
+                now = self.changed.wait(now).unwrap();
+                continue;
+            };
+            // An edit can arrive during a slow check. Count time already
+            // spent waiting for the worker toward the coalescing delay.
+            let remaining = due.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                now.due = None;
+                return Some((now.generation, now.buffers.clone()));
+            }
+            now = self.changed.wait_timeout(now, remaining).unwrap().0;
+        }
+        None
+    }
+}
+
 pub(super) struct Checker {
-    state: Arc<Mutex<Latest>>,
-    changed: mpsc::SyncSender<()>,
+    state: Arc<Updates>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Checker {
     pub fn start() -> Result<Self> {
-        let state = Arc::new(Mutex::new(Latest::default()));
+        let state = Arc::new(Updates::default());
         let shared = state.clone();
-        let (changed, inbox) = mpsc::sync_channel(1);
         let worker = std::thread::Builder::new()
             .name("rustv-check".into())
             .spawn(move || {
                 let mut previous = BTreeSet::<String>::new();
                 let mut frontend = None;
                 let mut documents = BTreeMap::new();
-                while inbox.recv().is_ok() {
-                    while inbox.recv_timeout(Duration::from_millis(18)).is_ok() {}
-                    let (generation, open) = {
-                        let now = shared.lock().unwrap();
-                        if now.stopped {
-                            break;
-                        }
-                        (now.generation, now.buffers.clone())
-                    };
+                while let Some((generation, open)) = shared.next() {
                     let mut reports = Reports::new();
                     let mut seen = BTreeSet::new();
                     let mut refreshed = BTreeMap::new();
@@ -349,7 +368,7 @@ impl Checker {
                         if seen.contains(path) {
                             continue;
                         }
-                        if shared.lock().unwrap().generation != generation {
+                        if shared.latest.lock().unwrap().generation != generation {
                             break;
                         }
                         let index = Index::refresh(path, &open, &mut documents);
@@ -363,7 +382,7 @@ impl Checker {
                     if documents.is_empty() {
                         frontend = None;
                     }
-                    let mut now = shared.lock().unwrap();
+                    let mut now = shared.latest.lock().unwrap();
                     if now.stopped {
                         break;
                     }
@@ -387,14 +406,13 @@ impl Checker {
             .map_err(|e| e.to_string())?;
         Ok(Self {
             state,
-            changed,
             worker: Some(worker),
         })
     }
     // A client can return only part of a diagnostic or keep it across
     // edits. Only the current check can supply a replacement.
     pub fn published(&self, uri: &str) -> BTreeSet<String> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.latest.lock().unwrap();
         match state.reports.get(uri) {
             Some((Some(_), reports)) => reports.clone(),
             _ => BTreeSet::new(),
@@ -402,15 +420,19 @@ impl Checker {
     }
 
     pub fn update(&self, buffers: &Buffers) {
-        let mut now = self.state.lock().unwrap();
+        let mut now = self.state.latest.lock().unwrap();
         now.generation += 1;
         now.reports.clear();
         now.buffers.clone_from(buffers);
-        let _ = self.changed.try_send(());
+        // Respond promptly to a single edit. When updates pile up,
+        // allow the burst to settle before starting the next check.
+        let delay = if now.due.is_some() { 18 } else { 8 };
+        now.due = Some(Instant::now() + Duration::from_millis(delay));
+        self.state.changed.notify_one();
     }
     pub fn stop(&self) {
-        self.state.lock().unwrap().stopped = true;
-        let _ = self.changed.try_send(());
+        self.state.latest.lock().unwrap().stopped = true;
+        self.state.changed.notify_one();
     }
 }
 impl Drop for Checker {
