@@ -291,6 +291,19 @@ pub(crate) fn explicit_parameters(target: &str) -> Option<(&'static str, &'stati
     Some((entry.module, entry.name, declared.split(',').count()))
 }
 
+// RustV modules lower stateful callbacks to RvAction. The host's retry
+// functions and Lantern use their own async callback conventions.
+pub(crate) fn action_arity(target: &str, position: usize) -> Option<usize> {
+    if !target.starts_with("rustv_modules::") || target.starts_with("rustv_modules::task::") {
+        return None;
+    }
+    let entry = signature(target)?;
+    if !entry.types.contains("mut fn(") { return None; }
+    let field = columns(entry.types).1.split('\t').nth(position + 1)?;
+    if !field.starts_with("mut fn(") { return None; }
+    operation_layout(target)?.1.iter().find_map(|&(i, count)| (i == position).then_some(count))
+}
+
 type OperationLayout = (usize, &'static [(usize, usize)]);
 
 pub(crate) fn operation_layout(target: &str) -> Option<OperationLayout> {

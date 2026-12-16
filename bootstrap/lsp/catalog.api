@@ -1532,6 +1532,35 @@ args	net.ws_connect	address	milliseconds
 args	net.ws_receive	socket	milliseconds
 args	net.ws_text	socket	text	milliseconds
 args	none
+args	numeric.Complex	real	imag
+args	numeric.Integral	value	error	evaluations
+args	numeric.Polynomial	coefficients
+args	numeric.adaptive	sample	lower	upper	tolerance	limit
+args	numeric.antiderivative	p	constant
+args	numeric.area	p	a	b
+args	numeric.complex_add	a	b
+args	numeric.complex_div	a	b
+args	numeric.complex_exp	z
+args	numeric.complex_mul	a	b
+args	numeric.complex_pow	z	power
+args	numeric.complex_sqrt	z
+args	numeric.complex_sub	a	b
+args	numeric.conjugate	z
+args	numeric.degree	p
+args	numeric.derivative	p
+args	numeric.evaluate	p	x
+args	numeric.evaluate_complex	p	z
+args	numeric.magnitude	z
+args	numeric.phase	z
+args	numeric.polar	radius	angle
+args	numeric.poly_add	a	b
+args	numeric.poly_divide	a	b
+args	numeric.poly_mul	a	b
+args	numeric.poly_sub	a	b
+args	numeric.polynomial	values
+args	numeric.quadratic	a	b	c
+args	numeric.simpson	sample	lower	upper	panels
+args	numeric.trapezoid	sample	lower	upper	panels
 args	ok	value
 args	option.and_then	value	next
 args	option.collect	items

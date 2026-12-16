@@ -60,6 +60,12 @@ Rolling summaries combine adjacent block suffixes and prefixes, avoiding cancell
 
 Run `python3 tests/stats_windows.py` for 5,352 windows compared with Python, extreme magnitudes, input validation, synchronous hosts and executable examples. Run `python3 tests/stats_numeric.py` for the three-stage edge cases, 1,920 comparisons with Python and the reference programs. `tests/lantern_component.py` checks the same edge cases in compiled WebAssembly.
 
+## Complex arithmetic and integration
+
+`core/numeric.rv` uses double precision throughout. Normalize a complex divisor before squaring, use a scaled principal square root and recover the smaller real quadratic root from the product. Polynomial coefficients start at degree zero. The empty list denotes zero. Adaptive Simpson quadrature splits an absolute error budget, reuses parent samples and caps the number of callback evaluations. The error estimate assumes a smooth integrand.
+
+Keep the `mut fn` marker on RustV library callbacks in `tools/docs_api.py` and the generated signatures. `bootstrap/standard_types.rs::action_arity` and `bootstrap/declarations.rs::callback_slot` route them through the same lending callback adapter as source functions. Host task retries and Lantern updates keep their own ABI. Run `python3 tests/numeric.py` for callback order, forwarding, function values, limits, signed zero, scaled inputs and independent arithmetic checks.
+
 ## Linear algebra
 
 `core/matrix.rv` uses row-major `f64`, compensated dot products and partial row pivoting. LU reports a zero pivot as `ok(none())`. Least squares applies Givens rotations to the design matrix and target together. Check dimensions before indexing raw records. Embedded modules also need `seq` for allocation and row grouping.

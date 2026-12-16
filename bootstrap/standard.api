@@ -1572,6 +1572,35 @@ net	ws_close	result<unit>	net.WebSocket	int
 net	ws_connect	result<net.WebSocket>	text	int
 net	ws_receive	result<option<net.Message>>	net.WebSocket	int
 net	ws_text	result<unit>	net.WebSocket	text	int
+numeric	Complex	numeric.Complex	f64	f64
+numeric	Integral	numeric.Integral	f64	f64	int
+numeric	Polynomial	numeric.Polynomial	list<f64>
+numeric	adaptive	result<numeric.Integral>	mut fn(f64) -> f64	f64	f64	f64	int
+numeric	antiderivative	numeric.Polynomial	numeric.Polynomial	f64
+numeric	area	f64	numeric.Polynomial	f64	f64
+numeric	complex_add	numeric.Complex	numeric.Complex	numeric.Complex
+numeric	complex_div	option<numeric.Complex>	numeric.Complex	numeric.Complex
+numeric	complex_exp	numeric.Complex	numeric.Complex
+numeric	complex_mul	numeric.Complex	numeric.Complex	numeric.Complex
+numeric	complex_pow	numeric.Complex	numeric.Complex	int
+numeric	complex_sqrt	numeric.Complex	numeric.Complex
+numeric	complex_sub	numeric.Complex	numeric.Complex	numeric.Complex
+numeric	conjugate	numeric.Complex	numeric.Complex
+numeric	degree	option<int>	numeric.Polynomial
+numeric	derivative	numeric.Polynomial	numeric.Polynomial
+numeric	evaluate	f64	numeric.Polynomial	f64
+numeric	evaluate_complex	numeric.Complex	numeric.Polynomial	numeric.Complex
+numeric	magnitude	f64	numeric.Complex
+numeric	phase	f64	numeric.Complex
+numeric	polar	numeric.Complex	f64	f64
+numeric	poly_add	numeric.Polynomial	numeric.Polynomial	numeric.Polynomial
+numeric	poly_divide	option<(numeric.Polynomial, numeric.Polynomial)>	numeric.Polynomial	numeric.Polynomial
+numeric	poly_mul	numeric.Polynomial	numeric.Polynomial	numeric.Polynomial
+numeric	poly_sub	numeric.Polynomial	numeric.Polynomial	numeric.Polynomial
+numeric	polynomial	numeric.Polynomial	list<f64>
+numeric	quadratic	option<(numeric.Complex, numeric.Complex)>	f64	f64	f64
+numeric	simpson	result<f64>	mut fn(f64) -> f64	f64	f64	int
+numeric	trapezoid	result<f64>	mut fn(f64) -> f64	f64	f64	int
 option	and_then	option<U>	option<T>	fn(T) -> option<U>
 option	collect	option<list<T>>	list<option<T>>
 option	compact	<T>	list<T>	list<option<T>>

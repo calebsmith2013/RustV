@@ -114,6 +114,7 @@ embedded_modules! {
     "iter" => include_str!("../stdlib/modules/iter_types.rs"),
     "matrix" => include_str!("../stdlib/modules/matrix_types.rs"),
     "music" => include_str!("../stdlib/modules/music_types.rs"),
+    "numeric" => include_str!("../stdlib/modules/numeric_types.rs"),
     "option" => include_str!("../stdlib/modules/option_values.rs"),
     "pcm" => include_str!("../stdlib/modules/pcm_types.rs"),
     "ranges" => include_str!("../stdlib/modules/ranges_types.rs"),

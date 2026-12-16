@@ -210,6 +210,9 @@ net	DatagramSocket	-
 net	Listener	-
 net	Message	-
 net	WebSocket	-
+numeric	Complex	-	eq
+numeric	Integral	-	eq
+numeric	Polynomial	-	eq
 parquet	Column	-
 parquet	Field	-
 parquet	FileInfo	-

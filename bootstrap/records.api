@@ -144,6 +144,9 @@ record	net.Datagram	text peer	bytes data
 record	net.DatagramSocket	text address	int port
 record	net.Listener	text address	int port
 record	net.Message	text kind	text text	bytes data	int code
+record	numeric.Complex	f64 real	f64 imag
+record	numeric.Integral	f64 value	f64 error	int evaluations
+record	numeric.Polynomial	list<f64> coefficients
 record	parquet.Column	text name	text data_type	bool nullable
 record	parquet.FileInfo	int rows	list<parquet.Column> columns	list<parquet.RowGroup> groups
 record	parquet.Page	int offset	int total	list<text> rows	option<int> previous	option<int> next

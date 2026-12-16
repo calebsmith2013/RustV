@@ -39,6 +39,7 @@ FIXTURES = {
     "pattern_coverage": "3 4\n4 10 11\n",
     "json_stream": "$.items[1].quantity: expected int, found text at line 1 column 68\n茶🍵 123 4\n",
     "format_fields": "read 0\nread 1\n+12.5% ···12.5%\n",
+    "numeric": "numeric ok\n",
     "matrix": "det -4 fit 0.90 0.90\n",
     "stats_numeric": "line 9 -2 sample 2\n",
     "stats_windows": "windows 4 median 3 range 7\n",

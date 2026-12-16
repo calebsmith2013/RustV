@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+
+// Complex values use rectangular coordinates. Angles are radians.
+copy struct Complex(f64 real, f64 imag);
+
+fn polar(f64 radius, f64 angle) -> Complex {
+    Complex(radius * math.cos64(angle), radius * math.sin64(angle))
+}
+
+fn conjugate(Complex z) -> Complex { Complex(z.real, -z.imag) }
+fn magnitude(Complex z) -> f64 { math.hypot64(z.real, z.imag) }
+fn phase(Complex z) -> f64 { math.atan2_64(z.imag, z.real) }
+
+fn complex_add(Complex a, Complex b) -> Complex {
+    Complex(a.real + b.real, a.imag + b.imag)
+}
+
+fn complex_sub(Complex a, Complex b) -> Complex {
+    Complex(a.real - b.real, a.imag - b.imag)
+}
+
+fn complex_mul(Complex a, Complex b) -> Complex {
+    Complex(a.real * b.real - a.imag * b.imag, a.real * b.imag + a.imag * b.real)
+}
+
+// Normalize the divisor before taking its squared norm. Divide the two
+// weights first when necessary to avoid overflowing the numerator.
+fn complex_div(Complex a, Complex b) -> option<Complex> {
+    if !math.finite64(b.real) || !math.finite64(b.imag) { return none(); }
+    let scale = math.max64(math.abs64(b.real), math.abs64(b.imag));
+    if scale == 0f64 { return none(); }
+    let x = b.real / scale;
+    let y = b.imag / scale;
+    let norm = x * x + y * y;
+    let mut re = a.real;
+    let mut im = a.imag;
+    let mut factor = scale;
+    if scale >= 1f64 || math.finite64(math.max64(math.abs64(re), math.abs64(im)) / scale) {
+        re /= scale;
+        im /= scale;
+        factor = 1f64;
+    }
+    let real = (re * (x / norm) + im * (y / norm)) / factor;
+    let imag = (im * (x / norm) - re * (y / norm)) / factor;
+    if !math.finite64(real) || !math.finite64(imag) { return none(); }
+    some(Complex(real, imag))
+}
+
+fn complex_pow(mut Complex z, mut int power) -> Complex {
+    let mut value = Complex(1f64, 0f64);
+    while power != 0 {
+        if (power & 1) == 1 { value = complex_mul(value, z); }
+        power >>= 1;
+        if power != 0 { z = complex_mul(z, z); }
+    }
+    value
+}
+
+fn complex_exp(Complex z) -> Complex { polar(math.exp64(z.real), z.imag) }
+
+// Compute the larger component from the scaled magnitude. Recover the
+// smaller one using 2 * real * imag to avoid cancellation near an axis.
+fn complex_sqrt(Complex z) -> Complex {
+    let scale = math.max64(math.abs64(z.real), math.abs64(z.imag));
+    if scale == 0f64 { return Complex(0f64, z.imag); }
+    let x = math.abs64(z.real) / scale;
+    let y = z.imag / scale;
+    let high = math.sqrt64(scale) * math.sqrt64((math.hypot64(x, y) + x) / 2f64);
+    let low = z.imag / (2f64 * high);
+    if z.real >= 0f64 { return Complex(high, low); }
+    let negative = math.bits64(z.imag) >> 63 == 1;
+    Complex(math.abs64(low), if negative { -high } else { high })
+}
+
+// Store the constant term first. The zero polynomial has no coefficients.
+eq struct Polynomial(list<f64> coefficients);
+
+fn polynomial(mut list<f64> values) -> Polynomial {
+    let mut n = list_len(values);
+    while n != 0 && values[n - 1] == 0f64 { n -= 1; }
+    if n != list_len(values) { list_truncate(values, n); }
+    Polynomial(values)
+}
+
+fn degree(Polynomial p) -> option<int> {
+    let mut n = list_len(p.coefficients);
+    while n != 0 && p.coefficients[n - 1] == 0f64 { n -= 1; }
+    if n == 0 { return none(); }
+    some(n - 1)
+}
+
+fn evaluate(Polynomial p, f64 x) -> f64 {
+    let mut y = 0f64;
+    let mut i = list_len(p.coefficients);
+    while i != 0 {
+        i -= 1;
+        y = y * x + p.coefficients[i];
+    }
+    y
+}
+
+fn evaluate_complex(Polynomial p, Complex z) -> Complex {
+    let mut value = Complex(0f64, 0f64);
+    let mut i = list_len(p.coefficients);
+    while i != 0 {
+        i -= 1;
+        value = complex_mul(value, z);
+        value.real += p.coefficients[i];
+    }
+    value
+}
+
+fn poly_add(mut Polynomial a, Polynomial b) -> Polynomial {
+    for i, value in b.coefficients {
+        if i < list_len(a.coefficients) { a.coefficients[i] += value; }
+        else { push(a.coefficients, value); }
+    }
+    polynomial(a.coefficients)
+}
+
+fn poly_sub(mut Polynomial a, Polynomial b) -> Polynomial {
+    for i, value in b.coefficients {
+        if i < list_len(a.coefficients) { a.coefficients[i] -= value; }
+        else { push(a.coefficients, -value); }
+    }
+    polynomial(a.coefficients)
+}
+
+fn poly_mul(Polynomial a, Polynomial b) -> Polynomial {
+    let n = list_len(a.coefficients);
+    let m = list_len(b.coefficients);
+    if n == 0 || m == 0 { return Polynomial([]); }
+    let size = n + m - 1;
+    let mut out = [for _ in 0..size { 0f64 }];
+    for i, x in a.coefficients {
+        for j, y in b.coefficients { out[i + j] += x * y; }
+    }
+    polynomial(out)
+}
+
+fn poly_divide(Polynomial a, Polynomial b) -> option<(Polynomial, Polynomial)> {
+    let last = degree(b)?;
+    for x in b.coefficients { if !math.finite64(x) { return none(); } }
+    for x in a.coefficients { if !math.finite64(x) { return none(); } }
+    let mut rest = a.coefficients;
+    let mut n = list_len(rest);
+    if n <= last { return some((Polynomial([]), polynomial(rest))); }
+    let mut quotient = [for _ in 0..(n - last) { 0f64 }];
+    while n > last {
+        n -= 1;
+        let pos = n - last;
+        let scale = rest[n] / b.coefficients[last];
+        if !math.finite64(scale) { return none(); }
+        quotient[pos] = scale;
+        for i in 0..last {
+            rest[pos + i] -= b.coefficients[i] * scale;
+            if !math.finite64(rest[pos + i]) { return none(); }
+        }
+    }
+    list_truncate(rest, last);
+    some((polynomial(quotient), polynomial(rest)))
+}
+
+fn derivative(Polynomial p) -> Polynomial {
+    let n = list_len(p.coefficients);
+    polynomial([for i in 1..n { p.coefficients[i] * math.real(i) }])
+}
+
+fn antiderivative(Polynomial p, f64 constant) -> Polynomial {
+    let mut out = [constant];
+    for i, x in p.coefficients { push(out, x / math.real(i + 1)); }
+    polynomial(out)
+}
+
+fn area(Polynomial p, f64 a, f64 b) -> f64 {
+    let integral = antiderivative(p, 0f64);
+    evaluate(integral, b) - evaluate(integral, a)
+}
+
+// Take the sum with the larger magnitude first, then recover the small
+// root using the product c / a. Use a conjugate pair for complex roots.
+fn quadratic(f64 a, f64 b, f64 c) -> option<(Complex, Complex)> {
+    if a == 0f64 || !math.finite64(a) || !math.finite64(b) || !math.finite64(c) { return none(); }
+    if b == 0f64 && c == 0f64 { return some((Complex(0f64, 0f64), Complex(0f64, 0f64))); }
+    // Scale by a power of two near the root of |a*c| or |b|. Avoid
+    // squaring an unscaled coefficient or dividing the smaller one by
+    // the largest when that ratio could underflow.
+    let geometric = math.sqrt64(math.abs64(a)) * math.sqrt64(math.abs64(c));
+    let largest = math.max64(geometric, math.abs64(b));
+    let power = math.bits64(largest) >> 52;
+    let scale = if power == 0 { largest } else { math.from_bits64(power << 52) };
+    let y = b / scale;
+    let mut product = (a / scale) * (c / scale);
+    if !math.finite64(product) || (c != 0f64 && product == 0f64) {
+        let term = geometric / scale;
+        product = if (a < 0f64) == (c < 0f64) { term * term } else { -(term * term) };
+    }
+    let d = y * y - 4f64 * product;
+    if d < 0f64 {
+        let re = -(b / a) / 2f64;
+        let im = (math.sqrt64(-d) / 2f64) * (scale / math.abs64(a));
+        if !math.finite64(re) || !math.finite64(im) { return none(); }
+        let root = Complex(re, im);
+        return some((root, conjugate(root)));
+    }
+    let delta = math.sqrt64(d);
+    let q = if y < 0f64 { (delta - y) / 2f64 } else { -(delta + y) / 2f64 };
+    let first = if math.abs64(q) <= 1f64 { (q * scale) / a } else { q * (scale / a) };
+    let second = if q == 0f64 { 0f64 } else { (c / scale) / q };
+    if !math.finite64(first) || !math.finite64(second) { return none(); }
+    some((Complex(first, 0f64), Complex(second, 0f64)))
+}
+
+// Composite rules evaluate each grid point once, in traversal order.
+// Compensated summation keeps small contributions between larger ones.
+fn trapezoid(mut fn(f64) -> f64 sample, f64 lower, f64 upper, int panels) -> result<f64> {
+    if panels == 0 { return err("trapezoid needs at least one panel"); }
+    let span = upper - lower;
+    if !math.finite64(span) { return err("integration needs a finite interval"); }
+    if span == 0f64 { return ok(0f64); }
+    let step = span / math.real(panels);
+    if step == 0f64 { return err("integration step is too small"); }
+    let mut total = 0f64;
+    let mut carry = 0f64;
+    let mut x = lower;
+    for i in 0..=panels {
+        let next = if i == panels { upper } else { lower + math.real(i) * step };
+        if i != 0 && x == next { return err("integration step is too small"); }
+        x = next;
+        let value = sample(x);
+        if !math.finite64(value) { return err(f"non-finite sample at index {i}"); }
+        let term = if i == 0 || i == panels { value * 0.5f64 } else { value };
+        let adjusted = term * step - carry;
+        let sum = total + adjusted;
+        carry = (sum - total) - adjusted;
+        total = sum;
+    }
+    if !math.finite64(total) { return err("integration overflow"); }
+    ok(total)
+}
+
+fn simpson(mut fn(f64) -> f64 sample, f64 lower, f64 upper, int panels) -> result<f64> {
+    if panels == 0 || panels % 2 != 0 { return err("Simpson needs a positive even panel count"); }
+    let span = upper - lower;
+    if !math.finite64(span) { return err("integration needs a finite interval"); }
+    if span == 0f64 { return ok(0f64); }
+    let step = span / math.real(panels);
+    if step == 0f64 { return err("integration step is too small"); }
+    let mut total = 0f64;
+    let mut carry = 0f64;
+    let mut x = lower;
+    for i in 0..=panels {
+        let next = if i == panels { upper } else { lower + math.real(i) * step };
+        if i != 0 && x == next { return err("integration step is too small"); }
+        x = next;
+        let value = sample(x);
+        if !math.finite64(value) { return err(f"non-finite sample at index {i}"); }
+        let mut weight = 1f64;
+        if i != 0 && i != panels { weight = if i % 2 == 0 { 2f64 } else { 4f64 }; }
+        let adjusted = (value * step) * (weight / 3f64) - carry;
+        let sum = total + adjusted;
+        carry = (sum - total) - adjusted;
+        total = sum;
+    }
+    if !math.finite64(total) { return err("integration overflow"); }
+    ok(total)
+}
+
+copy struct Integral(f64 value, f64 error, int evaluations);
+
+// Adaptive Simpson quadrature. Split the local absolute error budget in
+// half at each fork. A stack bounds call depth, and the two children share
+// all three samples from their parent. Push the right interval first.
+fn adaptive(mut fn(f64) -> f64 sample, f64 lower, f64 upper, f64 tolerance, int limit) -> result<Integral> {
+    if !math.finite64(tolerance) || tolerance <= 0f64 { return err("tolerance must be finite and positive"); }
+    let span = upper - lower;
+    if !math.finite64(span) { return err("integration needs a finite interval"); }
+    if span == 0f64 { return ok(Integral(0f64, 0f64, 0)); }
+    if limit < 5 { return err("integration needs at least five evaluations"); }
+    let mid = lower + span / 2f64;
+    if mid == lower || mid == upper { return err("integration step is too small"); }
+    let start = sample(lower);
+    let center = sample(mid);
+    let end = sample(upper);
+    if !math.finite64(start) || !math.finite64(center) || !math.finite64(end) {
+        return err("non-finite integration sample");
+    }
+    let mut stack = [(lower, mid, upper, start, center, end, tolerance)];
+    let mut total = 0f64;
+    let mut carry = 0f64;
+    let mut error = 0f64;
+    let mut used = 3;
+    while let some((a, m, b, fa, fm, fb, budget)) = list_pop(stack) {
+        if limit - used < 2 { return err("integration evaluation limit reached"); }
+        let l = a + (m - a) / 2f64;
+        let r = m + (b - m) / 2f64;
+        if l == a || l == m || r == m || r == b { return err("integration step is too small"); }
+        let fl = sample(l);
+        let fr = sample(r);
+        if !math.finite64(fl) || !math.finite64(fr) { return err("non-finite integration sample"); }
+        used += 2;
+        let whole = (b - a) * ((fa / 6f64 + fb / 6f64) + fm * (2f64 / 3f64));
+        let left = (m - a) * ((fa / 6f64 + fm / 6f64) + fl * (2f64 / 3f64));
+        let right = (b - m) * ((fm / 6f64 + fb / 6f64) + fr * (2f64 / 3f64));
+        let fine = left + right;
+        let correction = (fine - whole) / 15f64;
+        if !math.finite64(correction) { return err("integration overflow"); }
+        let estimate = math.abs64(correction);
+        if estimate <= budget {
+            let adjusted = (fine + correction) - carry;
+            let sum = total + adjusted;
+            carry = (sum - total) - adjusted;
+            total = sum;
+            error += estimate;
+        } else {
+            let half = budget / 2f64;
+            push(stack, (m, r, b, fm, fr, fb, half));
+            push(stack, (a, l, m, fa, fl, fm, half));
+        }
+    }
+    if !math.finite64(total) { return err("integration overflow"); }
+    ok(Integral(total, error, used))
+}

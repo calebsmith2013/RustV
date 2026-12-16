@@ -128,7 +128,7 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("binary", "collections", "editing", "geo", "graph", "grid", "history", "io", "iter", "matrix", "music", "option", "pcm", "ranges", "resample", "result", "stats", "test", "tween")
+RUSTV_MODULES = ("binary", "collections", "editing", "geo", "graph", "grid", "history", "io", "iter", "matrix", "music", "numeric", "option", "pcm", "ranges", "resample", "result", "stats", "test", "tween")
 
 
 def lantern_sources():
@@ -155,7 +155,9 @@ def rustv_exports(source):
         for arg in split_args(args):
             typ, name = arg.strip().rsplit(maxsplit=1)
             names.append(name)
-            types.append(typ.removeprefix("mut "))
+            # A mutable value parameter is still passed by value, but a
+            # stateful callback borrows captures across invocations.
+            types.append(typ if typ.startswith("mut fn(") else typ.removeprefix("mut "))
         if match[1] != "fn":
             result = match[2]
             if params:
@@ -181,6 +183,8 @@ CONTAINERS = {
 
 def type_name(group, raw):
     """Display types as RustV spells them, hiding native task and buffer storage."""
+    if raw.strip().startswith("mut fn("):
+        return "mut " + type_name(group, raw.strip().removeprefix("mut "))
     word = re.sub(r"\s+", "", raw).removeprefix("rustv_std::").removeprefix("prelude::")
     word = re.sub(r"<'_(?:,'_)*>$", "", word)
     if word in ATOMIC:

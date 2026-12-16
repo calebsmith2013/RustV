@@ -126,6 +126,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("matrix", StandardLibrary::Modules),
     ("music", StandardLibrary::Modules),
     ("net", StandardLibrary::Modules),
+    ("numeric", StandardLibrary::Modules),
     ("option", StandardLibrary::Modules),
     ("parquet", StandardLibrary::Parquet),
     ("pcm", StandardLibrary::Modules),

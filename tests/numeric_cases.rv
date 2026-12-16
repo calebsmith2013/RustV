@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std numeric as n;
+use std math;
+
+fn main() -> result<unit> {
+    for k in 1..=512 {
+        let x = math.real(k % 17) - 8f64;
+        let y = math.real((k * 13 + 7) % 23) - 11f64;
+        let u = math.real(k % 31 + 1);
+        let v = math.real((k * 17 + 5) % 41) - 20f64;
+        let z = n.Complex(x, y);
+        let w = n.Complex(u, v);
+        let d = option_ok_or(n.complex_div(z, w), "divide")?;
+        let r = n.complex_sqrt(z);
+        let h = n.complex_pow(z, k % 11);
+        let e = n.complex_exp(z);
+        let p = n.polar(n.magnitude(z), n.phase(z));
+        print(f"{d.real} {d.imag} {r.real} {r.imag} {h.real} {h.imag} {e.real} {e.imag} {p.real} {p.imag}");
+        let a = n.polynomial([x, y, 1f64]);
+        let b = n.polynomial([u, v, -1f64]);
+        let product = n.poly_mul(a, b);
+        let (q, rest) = option_ok_or(n.poly_divide(product, b), "polynomial division")?;
+        if q != a || n.degree(rest) != none() || n.poly_sub(n.poly_add(a, b), b) != a {
+            return err("identity");
+        }
+        let slope = n.evaluate(n.derivative(product), 2f64);
+        let area = n.area(product, -2f64, 3f64);
+        let integral = n.adaptive(|t| n.evaluate(product, t), -2f64, 3f64, 0.001f64, 2000)?;
+        let f = product.coefficients;
+        print(f"{f[0]} {f[1]} {f[2]} {f[3]} {f[4]} {slope} {area} {integral.value}");
+    }
+    ok(())
+}

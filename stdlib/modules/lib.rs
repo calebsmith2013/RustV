@@ -43,6 +43,7 @@ pub mod iter;
 pub mod uuid;
 pub mod math;
 pub mod matrix;
+pub mod numeric;
 #[cfg(feature = "full")]
 pub mod syntax;
 mod path_pattern;

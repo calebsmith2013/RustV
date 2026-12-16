@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std numeric as n;
+use std math;
+
+fn near(f64 x, f64 y) -> bool {
+    math.finite64(x) && math.abs64(x - y) < 1e-11f64 * math.max64(1f64, math.abs64(y))
+}
+
+fn square(f64 x) -> f64 { x * x }
+fn invalid(f64 x) -> f64 { math.from_bits64(9221120237041090560) }
+
+fn outer(mut fn(f64) -> f64 sample) -> result<f64> {
+    n.simpson(sample, 0f64, 3f64, 4)
+}
+
+fn main() -> result<unit> {
+    let rule: fn(fn(f64) -> f64, f64, f64, int) -> result<f64> = n.simpson;
+    if rule(square, 0f64, 3f64, 4)? != 9f64 { return err("function value"); }
+    let mut forwarded = 0;
+    let sample_area = outer(|x| { forwarded += 1; x * x })?;
+    if forwarded != 5 || sample_area != 9f64 { return err("forwarded sample"); }
+    let zero = n.Complex(0f64, 0f64);
+    let one = n.Complex(1f64, 0f64);
+    let z = n.Complex(3f64, 4f64);
+    let root = n.complex_sqrt(z);
+    if root != n.Complex(2f64, 1f64) || n.complex_pow(root, 2) != z ||
+        n.complex_pow(zero, 0) != one || !near(n.magnitude(z), 5f64) { return err("complex"); }
+    if n.complex_div(z, zero) != none() || n.complex_div(z, n.Complex(invalid(0f64), 0f64)) != none() {
+        return err("invalid divisor");
+    }
+    let tiny = math.from_bits64(1);
+    for value in [tiny, 1e-300f64, 1e300f64, 1e308f64] {
+        let w = n.Complex(value, value);
+        if n.complex_div(w, w) != some(one) { return err("scaled division"); }
+        let first = n.complex_sqrt(w);
+        if !math.finite64(first.real) || first.real <= 0f64 { return err("scaled square root"); }
+    }
+    if n.complex_sqrt(n.Complex(-4f64, -0f64)).imag != -2f64 { return err("branch"); }
+    let a = n.polynomial([-2f64, 1f64, 0f64]);
+    let b = n.polynomial([3f64, 1f64]);
+    let p = n.poly_mul(a, b);
+    if p.coefficients != [-6f64, 1f64, 1f64] || n.degree(p) != some(2) ||
+        n.degree(n.polynomial([0f64])) != none() { return err("polynomial"); }
+    let (q, r) = option_ok_or(n.poly_divide(n.poly_add(p, n.polynomial([5f64])), a), "division")?;
+    if q != b || r.coefficients != [5f64] || n.poly_divide(p, n.polynomial([])) != none() {
+        return err("long division");
+    }
+    if n.derivative(n.antiderivative(p, 1f64)) != p || n.area(n.polynomial([0f64, 2f64]), 3f64, 1f64) != -8f64 {
+        return err("polynomial calculus");
+    }
+    let (hi, lo) = option_ok_or(n.quadratic(1f64, -1e18f64, 1f64), "real")?;
+    if !near(hi.real, 1e18f64) || !near(lo.real * 1e18f64, 1f64) { return err("small root"); }
+    let (pos, neg) = option_ok_or(n.quadratic(1f64, 0f64, 1f64), "complex")?;
+    if pos.imag != 1f64 || neg.imag != -1f64 ||
+        n.evaluate_complex(n.polynomial([1f64, 0f64, 1f64]), pos) != zero { return err("conjugates"); }
+    let (far, _) = option_ok_or(n.quadratic(1e-250f64, 0f64, -1e250f64), "scale")?;
+    if !near(math.abs64(far.real), 1e250f64) || n.quadratic(0f64, 1f64, 1f64) != none() {
+        return err("root scale");
+    }
+    let mut seen = list<f64>();
+    let area = n.simpson(|x| { push(seen, x); x * x * x }, 0f64, 2f64, 4)?;
+    if !near(area, 4f64) || seen != [0f64, 0.5f64, 1f64, 1.5f64, 2f64] { return err("samples"); }
+    if !near(n.trapezoid(|x| 2f64 * x, 3f64, 1f64, 128)?, -8f64) { return err("trapezoid"); }
+    let mut used = 0;
+    let integral = n.adaptive(|x| { used += 1; math.sin64(x) }, 0f64, math.pi64(), 1e-11f64, 10000)?;
+    if !near(integral.value, 2f64) || integral.error > 1e-11f64 || used != integral.evaluations || used > 10000 {
+        return err("adaptive");
+    }
+    if n.adaptive(invalid, 0f64, 0f64, 0.01f64, 0)? != n.Integral(0f64, 0f64, 0) ||
+        !near(n.adaptive(square, 3f64, 0f64, 0.0001f64, 5)?.value, -9f64) {
+        return err("empty or reversed");
+    }
+    if is_ok(n.trapezoid(square, 0f64, 1f64, 0)) || is_ok(n.simpson(square, 0f64, 1f64, 3)) ||
+        is_ok(n.simpson(invalid, 0f64, 1f64, 2)) || is_ok(n.adaptive(invalid, 1f64, 2f64, 0.1f64, 60)) ||
+        is_ok(n.adaptive(square, 0f64, 1f64, 0f64, 10)) || is_ok(n.adaptive(square, 0f64, 1f64, 0.1f64, 4)) ||
+        is_ok(n.adaptive(|x| x * x * x * x, 0f64, 1f64, 1e-12f64, 6)) { return err("invalid integral"); }
+    print("numeric ok");
+    ok(())
+}

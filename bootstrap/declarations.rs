@@ -357,7 +357,11 @@ impl Declarations {
     }
 
     pub(super) fn callback_slot(&self, target: &str, position: usize) -> Option<CallbackSlot> {
-        self.signatures.get(target)?.layout.slots.iter().find(|slot| slot.position == position).copied()
+        if let Some(item) = self.signatures.get(target) {
+            return item.layout.slots.iter().find(|slot| slot.position == position).copied();
+        }
+        let arity = super::semantic_types::action_arity(target, position)?;
+        Some(CallbackSlot { position, arity, writable: true })
     }
 
     pub(super) fn same_parameters(&self, left: &str, right: &str) -> bool {

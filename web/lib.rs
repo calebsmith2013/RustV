@@ -73,6 +73,8 @@ pub mod json;
 pub mod math;
 #[path = "../stdlib/modules/matrix.rs"]
 pub mod matrix;
+#[path = "../stdlib/modules/numeric.rs"]
+pub mod numeric;
 #[path = "../stdlib/modules/seeded.rs"]
 pub mod random;
 #[path = "../stdlib/modules/raster.rs"]

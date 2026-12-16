@@ -21,7 +21,7 @@ mod associated_types;
 pub(super) use type_requirements::ordered_key;
 #[path = "layout.rs"]
 pub(super) mod layout;
-pub(super) use standard::{comparison_bound, explicit_parameters, operation_layout, operation_names, reference_layout};
+pub(super) use standard::{action_arity, comparison_bound, explicit_parameters, operation_layout, operation_names, reference_layout};
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) use standard::{editor_signatures, editor_types, sdk_package, standard_labels};
 

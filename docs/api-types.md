@@ -220,6 +220,24 @@ The next job and all remaining work after taking it from the queue.
 
 `int priority` · `T value` · [`collections.PriorityQueue<T> rest`](#collectionspriorityqueue)
 
+### `numeric.Complex`
+
+A [complex number](api/numeric.md#calculate-with-complex-numbers) in rectangular coordinates. Both components use double precision.
+
+`f64 real` · `f64 imag`
+
+### `numeric.Polynomial`
+
+A [polynomial](api/numeric.md#work-with-polynomials) with the constant term first. `numeric.polynomial` removes trailing zeros.
+
+`list<f64> coefficients`
+
+### `numeric.Integral`
+
+An [adaptive integration result](api/numeric.md#integrate-a-function). The absolute error is an estimate based on the sampled function.
+
+`f64 value` · `f64 error` · `int evaluations`
+
 ### `matrix.Matrix`
 
 A [rectangular matrix](api/matrix.md) of finite numbers in row-major order. The first value of row `i` is `data[i * columns]`. Use `matrix.from_rows` to check the shape and entries.
