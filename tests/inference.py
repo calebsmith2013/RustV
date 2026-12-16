@@ -598,7 +598,7 @@ fn main() {}
     ])
     for fragment, code, message in [
         ("15:18", "E0609", "no field `.2` on `(int, text)`"),
-        ("16:19", "E0608", "an index needs a list or bytes"),
+        ("16:19", "E0608", "an index needs a list, array or bytes"),
         ("17:15", "E0608", "a slice needs a list, bytes or text"),
         ("18:14", "E0277", "`?` expects an option or result"),
     ]:

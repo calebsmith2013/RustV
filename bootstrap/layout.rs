@@ -155,13 +155,13 @@ impl Plan<'_> {
                 }
             }
             Shape::Composite(kind, elements) => {
-                let inline = matches!(*kind, "tuple" | "option" | "result");
+                let inline = matches!(*kind, "array" | "tuple" | "option" | "result");
                 for element in elements {
                     self.field(element, direct && inline);
                 }
             }
             Shape::Opaque | Shape::Inferred => self.opaque = true,
-            Shape::Scalar(_) => (),
+            Shape::Length(_) | Shape::Scalar(_) => (),
         }
     }
 

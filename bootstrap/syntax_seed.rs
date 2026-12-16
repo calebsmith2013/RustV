@@ -343,8 +343,8 @@ pub(super) fn primary(
             },
             next + 1,
         ),
-        "map" | "set" if !bound && after == "[" => (v_Collection(word.into()), next),
-        "list" | "map" | "set" if collection(&words[next..], bound) => {
+        "map" | "set" | "array" if !bound && after == "[" => (v_Collection(word.into()), next),
+        "list" | "map" | "set" | "array" if collection(&words[next..], bound) => {
             (v_Collection(word.into()), next)
         }
         _ if after == "(" => match word {

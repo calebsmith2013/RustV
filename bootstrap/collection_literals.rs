@@ -100,6 +100,55 @@ impl Parser {
         Ok(code)
     }
 
+    fn array_items(&mut self, scope: &Scope, start: usize, elem: Id,
+                   ty: String, explicit: bool) -> Result<String> {
+        let mut wanted = None;
+        if explicit {
+            if self.at(",") {
+                self.discard()?;
+                wanted = Some(self.take()?.parse::<usize>()
+                    .map_err(|_| "an array length must be a constant int")?);
+            }
+            self.expect(">")?;
+        }
+        self.expect("[")?;
+        let mut values = Vec::new();
+        let mut repeat = None;
+        while !self.at("]") {
+            let first = self.words.pos;
+            values.push(self.expression(scope, 0)?);
+            self.expect_expression(scope, first, elem);
+            if self.at(";") {
+                if values.len() != 1 { return Err("a repeated array needs one value before ;".into()); }
+                self.discard()?;
+                let end = self.words.as_slice().iter().position(|w| w == "]")
+                    .ok_or("expected ] after array length")?;
+                repeat = Some(super::super::constants::array_length(
+                    &self.words.as_slice()[..end], &self.declarations.constants)?);
+                self.words.pos += end;
+                break;
+            }
+            if !self.at(",") { break; }
+            self.discard()?;
+        }
+        self.expect("]")?;
+        let size = repeat.unwrap_or(values.len());
+        if let Some(n) = wanted {
+            if n != size { return Err(format!("expected {n} array elements, got {size}")); }
+        }
+        let graph = &mut self.declarations.typing.graph;
+        let len = graph.atom(&size.to_string());
+        let array = graph.term("array", vec![elem, len]);
+        if values.is_empty() { graph.incomplete_value(start, array); }
+        graph.remember(start, self.words.pos, array);
+        let items = values.join(",");
+        if repeat.is_some() {
+            Ok(format!("RvArray::<{ty},{size}>::repeat({items})"))
+        } else {
+            Ok(format!("RvArray::<{ty},{size}>([{items}])"))
+        }
+    }
+
     fn collection_argument(&mut self, explicit: bool) -> Result<(String, Id)> {
         if !explicit {
             return Ok(("_".into(), self.declarations.typing.graph.fresh()));
@@ -120,6 +169,9 @@ impl Parser {
             self.take()?;
         }
         let (arg, key) = self.collection_argument(explicit)?;
+        if name == "array" {
+            return self.array_items(scope, start, key, arg, explicit);
+        }
         let (kind, ty, value) = match name {
             "map" => {
                 if explicit {

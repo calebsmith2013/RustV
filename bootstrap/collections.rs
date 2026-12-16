@@ -281,3 +281,53 @@ pub async fn rv_list_get_range<T: Clone>(
 ) -> Option<RvList<T>> {
     values.get_range(start, end, inclusive)
 }
+
+// Fixed arrays own their slots inline. The length is part of the type and
+// never has to be loaded from shared or dynamically allocated storage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RvArray<T, const N: usize>(pub [T; N]);
+
+impl<T, const N: usize> RvArray<T, N> {
+    pub fn element_mut(&mut self, index: u64) -> &mut T {
+        let i = usize::try_from(index).expect("array index exceeds platform size");
+        self.0.get_mut(i).expect("array index out of bounds")
+    }
+}
+
+impl<T: Clone, const N: usize> RvArray<T, N> {
+    pub fn repeat(value: T) -> Self {
+        Self(std::array::from_fn(|_| value.clone()))
+    }
+
+    pub fn element(&self, index: u64) -> T {
+        let i = usize::try_from(index).expect("array index exceeds platform size");
+        self.0.get(i).expect("array index out of bounds").clone()
+    }
+}
+
+impl<T: Clone, const N: usize> RvSequence for RvArray<T, N> {
+    type Item = T;
+
+    fn elements(&self) -> impl Iterator<Item = T> + '_ {
+        self.0.iter().cloned()
+    }
+}
+
+impl<T, const N: usize> RvWriteIndex for RvArray<T, N> {
+    type Element = T;
+    fn update(&mut self, index: u64, edit: impl FnOnce(&mut T)) {
+        edit(self.element_mut(index));
+    }
+}
+
+pub async fn rv_array_len<T, const N: usize>(values: RvArray<T, N>) -> u64 {
+    values.0.len() as u64
+}
+
+pub async fn rv_array_get<T: Clone, const N: usize>(values: RvArray<T, N>, index: u64) -> Option<T> {
+    values.0.get(usize::try_from(index).ok()?).cloned()
+}
+
+pub async fn rv_array_to_list<T, const N: usize>(values: RvArray<T, N>) -> RvList<T> {
+    RvList::from_vec(Vec::from(values.0))
+}

@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+const WIDTH = COUNT * 2;
+const COUNT: int = 2;
+type Pair<T> = array<T, COUNT>;
+struct Board<T>(array<Pair<T>, 2> rows);
+copy struct Row(array<u8, WIDTH> bytes);
+
+fn again() -> text {
+    print("once");
+    "x"
+}
+
+fn swap<T>(Pair<T> a) -> array<T, 1 + 1> {
+    array[a[1], a[0]]
+}
+
+fn main() -> result<unit> {
+    let mut letters = array[again(); COUNT];
+    let previous = letters;
+    letters[1] += "y";
+    if previous[1] != "x" || swap(letters)[0] != "xy" {
+        return err("snapshot");
+    }
+    let empty = array<int, 0>[];
+    let none_here: array<text, 0> = array[];
+    if array_len(empty) != 0 || array_get(none_here, 0) != none() {
+        return err("empty");
+    }
+    let mut row = Row(array[0u8; WIDTH]);
+    row.bytes[3] ^= 255u8;
+    if array_get(row.bytes, WIDTH) != none() || row.bytes[3] != 255u8 {
+        return err("row");
+    }
+    let mut board = Board(array[array[1, 2], array[3, 4]]);
+    board.rows[0][1] += 5;
+    let mut score = 0;
+    for index, pair in board.rows {
+        for item in pair {
+            score += item * (index + 1);
+        }
+    }
+    if score != 22 || array_to_list(board.rows[0]) != [1, 7] {
+        return err("matrix");
+    }
+    let ranks = set[array[1, 2], array[1, 2]];
+    if set_len(ranks) != 1 {
+        return err("keys");
+    }
+    let nested: array<array<int, 2>, (8 >> 2)> = array[array<int>[1, 2]; 1 + 1];
+    if nested[0] != array[1, 2] {
+        return err("size");
+    }
+    print(f"{score} {row.bytes[3]} {letters[1]}");
+    ok(())
+}

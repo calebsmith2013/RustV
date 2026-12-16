@@ -291,7 +291,7 @@ impl Document {
         while end < count {
             match self.word(end) {
                 "(" | "[" | "{" => end = closing[end],
-                "<" if types > 0 || end > 0 && matches!(self.word(end - 1), ":" | "list" | "map" | "set") => types += 1,
+                "<" if types > 0 || end > 0 && matches!(self.word(end - 1), ":" | "array" | "list" | "map" | "set") => types += 1,
                 ">" => types = types.saturating_sub(1),
                 "," if types == 0 => break,
                 ")" | "]" | "}" | ";" => break,

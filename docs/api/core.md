@@ -404,6 +404,39 @@ Encode text as one JSON string literal, including the surrounding quotes. Quotes
 
 Join fields into one comma-separated record without a trailing newline. Fields containing commas, quotes, CR or LF are quoted, with internal quotes doubled.
 
+## Keep a fixed number of samples
+
+Use an [array](../language.md#fixed-size-arrays) when the number of elements is part of the value's type. Inspect a variable index with `array_get`. Convert to a list when a later step needs to grow the collection.
+
+```rustv
+fn main() -> result<unit> {
+    let mut readings = array[0u16; 3];
+    readings[1] = 42u16;
+    let count = array_len(readings);
+    if array_get(readings, count) != none() { return err("expected end"); }
+    let mut history = array_to_list(readings);
+    push(history, 81u16);
+    print(f"{count} samples, middle {history[1]}, now {list_len(history)}");
+    ok(())
+}
+```
+
+```text
+3 samples, middle 42, now 4
+```
+
+### `array_len`
+
+Returns the compile-time length as an `int`, including zero for an empty array.
+
+### `array_get`
+
+Returns `some(value)` for an index below the length and `none()` otherwise. Use this for input that may fall outside the array.
+
+### `array_to_list`
+
+Returns a growable `list<T>` in index order. Editing the list leaves the array unchanged.
+
 ## Read and extend a typed list
 
 Start with an explicit element type for an empty list. For uncertain indices use options, including the checked range form. The example collects the first two names without changing the original list.

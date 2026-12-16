@@ -127,12 +127,20 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
     let qualified = pos < end && tokens[pos] == ".";
     if qualified { name = option_unwrap_or(map_get(aliases, name), name); }
     let map_type = name == "map" || name == "map_key_view" || name == "map_value_view";
-    if pos < end && tokens[pos] == "<" && (name == "box" || name == "list" || name == "set" || map_type || name == "option" || name == "result") {
+    if pos < end && tokens[pos] == "<" && (name == "array" || name == "box" || name == "list" || name == "set" || map_type || name == "option" || name == "result") {
         let value = parse_type(tokens, pos + 1, standard, external, aliases, synchronous, infer, depth + 1);
         if value.error != "" { return value; }
         pos = value.next;
         let mut second = "";
-        if map_type || (name == "result" && pos < end && tokens[pos] == ",") {
+        if name == "array" {
+            if pos >= end || tokens[pos] != "," { return expected_type_token(tokens, pos, ","); }
+            pos += 1;
+            if pos >= end || !digit(text_byte_at(tokens[pos], 0)) {
+                return ParsedType("", pos, "an array length must be a constant int");
+            }
+            second = tokens[pos];
+            pos += 1;
+        } else if map_type || (name == "result" && pos < end && tokens[pos] == ",") {
             if pos >= end || tokens[pos] != "," { return expected_type_token(tokens, pos, ","); }
             let other = parse_type(tokens, pos + 1, standard, external, aliases, synchronous, infer, depth + 1);
             if other.error != "" { return other; }
@@ -141,7 +149,9 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         }
         if pos >= end || tokens[pos] != ">" { return expected_type_token(tokens, pos, ">"); }
         let mut code = "";
-        if map_type {
+        if name == "array" {
+            code = text_join(["RvArray<", value.code, ",", second, ">"], "");
+        } else if map_type {
             let base = if name == "map_key_view" { "RvMapKeys" } else { if name == "map_value_view" { "RvMapValues" } else { "RvMap" } };
             code = text_join([base, "<", value.code, ",", second, ">"], "");
         }
@@ -233,7 +243,7 @@ fn reserved_type(text name) -> bool {
         "_" | "lantern" | "as" | "use" | "fn" | "mut" | "let" | "const" |
         "struct" | "enum" | "copy" | "return" | "spawn" | "if" | "else" | "match" |
         "for" | "in" | "while" | "break" | "continue" | "true" | "false" |
-        "option" | "result" | "box" | "list" | "set" | "map" | "map_key_view" | "map_value_view" { true }
+        "option" | "result" | "box" | "array" | "list" | "set" | "map" | "map_key_view" | "map_value_view" { true }
         _ { false }
     };
 }
@@ -310,7 +320,7 @@ fn default_end(list<text> tokens, int start, int end) -> int {
         } else if depth == 0 {
             if word == "<" && pos > start {
                 let prev = tokens[pos - 1];
-                if types > 0 || prev == ":" || prev == "list" || prev == "map" || prev == "set" {
+                if types > 0 || prev == ":" || prev == "array" || prev == "list" || prev == "map" || prev == "set" {
                     types += 1;
                 }
             } else if word == ">" && types > 0 {

@@ -69,7 +69,7 @@ const SIMPLE_TYPES: &[&str] = &[
     "image", "model",
 ];
 const CONTAINERS: &[&str] = &[
-    "list", "option", "result", "box", "map", "set", "map_key_view", "map_value_view",
+    "array", "list", "option", "result", "box", "map", "set", "map_key_view", "map_value_view",
 ];
 
 // The type parser already checked the syntax. Count top-level arguments

@@ -4,6 +4,8 @@
 
 ### Added
 
+- Fixed-size `array<T, N>` values support constant lengths, repeated and explicit literals, iteration, checked indexed writes and nested arrays. Use `array_len`, `array_get` and `array_to_list` for inspection, optional reads and growable copies.
+
 - [Fixed-width integers](docs/language.md#fixed-width-integers) include `u8`, `u16`, `u32`, `i8`, `i16` and `i32`. Use suffixes such as `255u8` or `-2i16` in constants, ranges and patterns. Shifts and bit formatting use the operand width. Checked conversions such as [`to_u8`](docs/api/core.md#convert-fixed-width-integers) return an option. Generic integer math and C exports support each width.
 
 - The [source checker](docs/toolchain.md#read-source-diagnostics-as-json) recovers from independent statement errors within and across functions. It suggests a missing initializer, a mutable declaration or a statement terminator. The editor and `rustv fix` can insert a missing semicolon before a new statement.

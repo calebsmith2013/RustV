@@ -38,7 +38,7 @@ pub(super) fn view_index(name: &str) -> Option<usize> {
 }
 
 pub(super) fn iterable(name: &str) -> bool {
-    matches!(name, "list" | "bytes" | "text" | "set" | "map" | "iter.Iter" |
+    matches!(name, "array" | "list" | "bytes" | "text" | "set" | "map" | "iter.Iter" |
         "map_key_view" | "map_value_view") || view_index(name).is_some()
 }
 
@@ -66,11 +66,12 @@ impl Projection {
     fn select(self, source: &Term) -> Id {
         match (self, source.name.as_ref(), source.args.as_slice()) {
             (Self::Item(byte), "bytes", _) => byte,
+            (Self::Item(_) | Self::IterValue(..), "array", &[first, _]) => first,
             (Self::Item(_), "list", &[first]) => first,
             (Self::IterIndex(_), "map", &[key, _]) => key,
             (
                 Self::IterIndex(index),
-                "list" | "bytes" | "text" | "set" | "iter.Iter" | "map_key_view" | "map_value_view",
+                "array" | "list" | "bytes" | "text" | "set" | "iter.Iter" | "map_key_view" | "map_value_view",
                 _,
             ) => index,
             (Self::IterIndex(index), view, _) if view_index(view).is_some() => index,
@@ -220,6 +221,7 @@ enum Requirement {
     Range,
     Iteration { paired: bool },
     Index,
+    ArrayIndex(u64),
     Slice,
     Tuple(usize),
     Payload { exit: Id, local: bool },
@@ -266,8 +268,8 @@ impl Requirement {
                 Some("a map loop needs both a key and a value binding")
             }
             Self::Iteration { .. } if !iterable(name) => Some("expected a collection or iterator after `in`"),
-            Self::Index if !matches!(name, "list" | "bytes") => {
-                Some("an index needs a list or bytes")
+            Self::Index if !matches!(name, "array" | "list" | "bytes") => {
+                Some("an index needs a list, array or bytes")
             }
             Self::Slice if !matches!(name, "list" | "bytes" | "text") => {
                 Some("a slice needs a list, bytes or text")
@@ -732,6 +734,12 @@ impl Graph {
         }
     }
 
+    pub fn constant_index(&mut self, pos: usize, id: Id, index: u64) {
+        if id != UNKNOWN {
+            self.requirements.push((pos, id, Requirement::ArrayIndex(index)));
+        }
+    }
+
     pub fn subscript(&mut self, pos: usize, id: Id, slice: bool) -> Id {
         if id == UNKNOWN {
             return UNKNOWN;
@@ -1162,6 +1170,8 @@ impl Graph {
                     hint,
                     title: if recursive {
                         "cannot infer a finite type because this type would contain itself".into()
+                    } else if expected.parse::<u32>().is_ok() && found.parse::<u32>().is_ok() {
+                        format!("expected array length {expected}, found {found}")
                     } else if self.terms[left as usize].name == "sdk.Future" {
                         format!("`await_rust` expects a future, found `{found}`")
                     } else if self.terms[right as usize].name == "sdk.Future" {
@@ -1185,6 +1195,21 @@ impl Graph {
                 continue;
             }
             let term = &self.terms[actual as usize];
+            if let Requirement::ArrayIndex(index) = requirement {
+                if term.name == "array" {
+                    if let Some(size) = term.args.get(1).and_then(|n|
+                        self.terms[root(&links, *n) as usize].name.parse::<u64>().ok())
+                    {
+                        if index >= size {
+                            issues.push(Issue {
+                                offset: starts[pos], call: None, hint: None, code: "E0608",
+                                title: format!("array index {index} is out of bounds for length {size}"),
+                            });
+                        }
+                    }
+                }
+                continue;
+            }
             if let (Some(parameter), Some(needed)) = (self.parameters.get(&actual), requirement.bound()) {
                 let problem = rules.parameter_problem(parameter, needed).or_else(|| match requirement {
                     Requirement::Field(Field::Signed) => rules.parameter_problem(parameter, "show"),

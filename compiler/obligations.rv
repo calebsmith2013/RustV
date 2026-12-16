@@ -34,7 +34,7 @@ fn bound_rule(text name, text bound, bool declared, bool implemented) -> BoundRu
     }
     if bound == "send" { return BoundRule::Accept; }
     let composite = name == "option" || name == "result" || name == "tuple" ||
-        name == "list" || name == "set" || name == "box";
+        name == "array" || name == "list" || name == "set" || name == "box";
     // Use an operator as the internal name so a user trait named
     // compare remains distinct. Partial ordering admits floats. NaN makes them
     // unsuitable for map keys even though comparisons are well-defined.

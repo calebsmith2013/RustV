@@ -30,7 +30,7 @@ fn library_type_slot(doc: &Document, module: usize) -> bool {
     if let [.., prev, last] = words {
         if prev == "-" && last == ">" { return true; }
         if last == "<" && (prev == ":" || prev.starts_with(|c: char| c.is_ascii_uppercase())
-            || matches!(prev.as_str(), "option" | "result" | "list" | "map" | "set" | "box"))
+            || matches!(prev.as_str(), "option" | "result" | "array" | "list" | "map" | "set" | "box"))
         { return true; }
     }
     let start = words.iter().rposition(|s| matches!(s.as_str(), ";" | "{" | "}")).map_or(0, |i| i + 1);
@@ -239,7 +239,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         let context = before.trim_end();
         let annotation = context.ends_with([':', '<']) || context.ends_with("->");
         for name in [
-            "int", "i64", "u8", "u16", "u32", "i8", "i16", "i32", "f32", "f64", "text", "bool", "path", "bytes", "unit", "list", "map",
+            "int", "i64", "u8", "u16", "u32", "i8", "i16", "i32", "f32", "f64", "text", "bool", "path", "bytes", "unit", "array", "list", "map",
             "set", "result", "option", "box", "Mount", "Space",
         ] {
             if annotation || !api.entries.contains_key(name) {
@@ -438,7 +438,7 @@ fn completion_kind(symbol: u8) -> u8 {
 // shift in a neighboring expression must not hide the enclosing call.
 pub(super) fn type_arguments_start(doc: &Document, close: usize) -> Option<usize> {
     let i = type_open(doc, close)?;
-    if i > 0 && matches!(doc.word(i - 1), "map" | "list" | "set") {
+    if i > 0 && matches!(doc.word(i - 1), "map" | "list" | "set" | "array") {
         return Some(i);
     }
     (i >= 3 && doc.word(i - 1) == ":" && doc.word(i - 2) == ":").then(|| i - 2)

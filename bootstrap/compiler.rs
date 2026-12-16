@@ -407,8 +407,10 @@ fn compile_pass<S: AsRef<str>>(
         [keyword, name, ..] if keyword == "module" => name.clone(),
         _ => String::new(),
     }).collect::<Vec<_>>();
+    let mut fixed_types = false;
     for (file, module) in files.iter().zip(&namespaces) {
         for window in file.words.windows(3) {
+            fixed_types |= window[0] == "array" && window[1] == "<";
             if window[0] == "pub" && window[1] == "trait" {
                 declarations.contracts.exported.insert(modules::symbol(module, &window[2]));
             }
@@ -419,6 +421,15 @@ fn compile_pass<S: AsRef<str>>(
         let source = source.as_ref();
         source_error(report, input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
     })?;
+    // Signatures include array sizes. Resolve their constants before
+    // indexing the declarations so every use sees the canonical length.
+    if fixed_types {
+        declarations.constants = constants::fold_arrays(&mut files).map_err(|(index, token, message)| {
+            let (input, source) = &sources[index];
+            let source = source.as_ref();
+            source_error(report, input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
+        })?;
+    }
     let methods = files.iter().any(|f| f.words.iter().any(|t| t == "impl" || t == "trait"));
     for (index, (file, namespace)) in files.iter_mut().zip(&namespaces).enumerate() {
         declarations.typing.begin_file(&file.words);
@@ -434,11 +445,13 @@ fn compile_pass<S: AsRef<str>>(
     }
     declarations.typing.rules.parents = parents.clone();
     declarations.methods.link_defaults(&declarations.contracts);
-    declarations.constants = constants::fold(&mut files).map_err(|(index, token, message)| {
-        let (input, source) = &sources[index];
-        let source = source.as_ref();
-        source_error(report, input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
-    })?;
+    if !fixed_types {
+        declarations.constants = constants::fold(&mut files).map_err(|(index, token, message)| {
+            let (input, source) = &sources[index];
+            let source = source.as_ref();
+            source_error(report, input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
+        })?;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     let mut used = std::collections::BTreeSet::new();
     for (index, ((input, source), file)) in sources.iter().zip(files).enumerate() {
@@ -1689,6 +1702,13 @@ mod scanner {
     // one synchronous RustV module in the scope containing these adapters.
     include!(env!("RUSTV_SCANNER_RS"));
 
+    pub(super) fn array_lengths(words: &mut Vec<String>) -> Vec<(usize, usize)> {
+        let source = RvList::new(std::mem::take(words));
+        let lengths = rv_array_lengths(source.clone());
+        *words = Arc::unwrap_or_clone(source.0);
+        lengths.0.iter().map(|&(start, end)| (start as usize, end as usize)).collect()
+    }
+
     pub(super) fn solve_types(terms: &[super::inference::Term], edges: &[super::inference::Edge])
         -> super::inference::Solution
     {
@@ -1700,6 +1720,7 @@ mod scanner {
                 "?" => Kind::v_Variable,
                 "bytes" => Kind::v_Bytes,
                 "list" => Kind::v_List,
+                "array" => Kind::v_Array,
                 "text" => Kind::v_Text,
                 "set" => Kind::v_Set,
                 "map" => Kind::v_Map,

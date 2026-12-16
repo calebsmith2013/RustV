@@ -28,6 +28,7 @@ enum Shape {
     Opaque,
     Inferred,
     Scalar(&'static str),
+    Length(String),
     Named(String, Vec<Shape>),
     Parameter(usize),
     Composite(&'static str, Vec<Shape>),
@@ -126,6 +127,7 @@ impl Shape {
                     // Only the catalog uses this type. Preserve a user's
                     // declarations named Future in ordinary source files.
                     "Future" if imports.is_none() => "sdk.Future",
+                    "array" => "array",
                     "list" => "list",
                     "box" => "box",
                     "set" => "set",
@@ -142,7 +144,12 @@ impl Shape {
         let mut parts = Vec::new();
         let mut comma = false;
         while words.get(*pos)? != end {
-            parts.push(Self::parse(words, pos, names, imports, depth + 1)?);
+            if kind == "array" && parts.len() == 1 && words.get(*pos)?.parse::<u32>().is_ok() {
+                parts.push(Self::Length(words[*pos].clone()));
+                *pos += 1;
+            } else {
+                parts.push(Self::parse(words, pos, names, imports, depth + 1)?);
+            }
             if words.get(*pos)? != "," {
                 break;
             }
@@ -182,6 +189,7 @@ impl Shape {
             Self::Inferred => graph.fresh(),
             Self::Parameter(n) => parameters.get(*n).copied().unwrap_or(UNKNOWN),
             Self::Scalar(name) => graph.atom(name),
+            Self::Length(size) => graph.atom(size),
             _ => return None,
         })
     }
@@ -346,7 +354,7 @@ impl Model {
                     "option" | "result" => "match the value first",
                     _ if self.enums.contains(name) => "match a variant first",
                     "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "f32" | "f64" | "text" | "bytes" | "bool" | "unit"
-                    | "path" | "list" | "map" | "set" | "tuple" | "fn" | "map_key_view"
+                    | "path" | "array" | "list" | "map" | "set" | "tuple" | "fn" | "map_key_view"
                     | "map_value_view" => "",
                     _ => return UNKNOWN,
                 };
@@ -813,6 +821,8 @@ impl Types {
         let target = match name {
             "tuple" => "",
             "fn" => "RvFunction",
+            "array" => "RvArray",
+            n if n.parse::<u32>().is_ok() => return n.to_owned(),
             "list" => "RvList",
             "box" => "RvBox",
             "option" => "Option",

@@ -644,6 +644,7 @@ fn spelling(rust: &str) -> String {
         out.push_str(match word {
             "String" => "text",
             "u64" => "int",
+            "RvArray" => "array",
             "RvList" => "list",
             "RvBox" => "box",
             "RvMap" => "map",

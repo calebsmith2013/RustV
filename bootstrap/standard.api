@@ -209,6 +209,9 @@ color	saturate	color.Value	color.Value	f64
 color	simulate	result<color.Value>	color.Value	text
 color	text_color	color.Value	color.Value
 core	args	list<path>
+core	array_get	<T,N>	option<T>	array<T, N>	int
+core	array_len	<T,N>	int	array<T, N>
+core	array_to_list	<T,N>	list<T>	array<T, N>
 core	await_rust	T	Future<T>
 core	base_image	image	model	int	int
 core	base_uv_set	int	model	int	int

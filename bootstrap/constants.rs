@@ -448,3 +448,85 @@ pub(super) fn fold(sources: &mut [Source]) -> Checked<Values> {
     }
     Ok(values)
 }
+
+// The same scalar evaluator handles array type arguments and repetitions.
+// Bound the input so a closing > is never parsed as a comparison or shift.
+pub(super) fn array_length(words: &[String], values: &Values) -> Result<usize> {
+    let source = Source { words: words.to_vec(), starts: vec![] };
+    let mut resolver = Resolver {
+        sources: std::slice::from_ref(&source),
+        definitions: BTreeMap::new(),
+        active: BTreeSet::new(),
+        values: words.iter().filter_map(|name|
+            values.get(name).map(|value| (name.clone(), value.clone()))).collect(),
+    };
+    let mut cursor = 0;
+    let prefix = "an array length must be a constant int";
+    let value = resolver.expression(0, &mut cursor, 1, 0, true)
+        .map_err(|(_, _, reason)| format!("{prefix} ({reason})"))?;
+    let Value::Integer(n, Width::WORD) = value else { return Err(prefix.into()) };
+    if cursor != words.len() { return Err(prefix.into()); }
+    // Keep dimensions portable across 32- and 64-bit targets.
+    u32::try_from(n).map(|n| n as usize).map_err(|_| "array length exceeds 4294967295".into())
+}
+
+#[cfg(not(rv_scanner))]
+fn array_lengths(words: &mut Vec<String>) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut stack = Vec::new();
+    let (mut parens, mut level) = (0usize, 0);
+    let (mut begin, mut fixed) = (0, false);
+    for (i, word) in words.iter().enumerate() {
+        match word.as_str() {
+            "(" => parens += 1,
+            ")" => parens = parens.saturating_sub(1),
+            "<" if i > 0 && words[i - 1] == "array" => {
+                stack.push((begin, level, fixed));
+                (begin, level, fixed) = (0, parens, true);
+            }
+            _ if stack.is_empty() || level != parens => (),
+            "<" => {
+                stack.push((begin, level, fixed));
+                (begin, fixed) = (0, false);
+            }
+            "," if fixed && begin == 0 => begin = i + 1,
+            ">" if words[i-1] != "-" => {
+                if fixed && begin > 0 { ranges.push((begin, i)); }
+                (begin, level, fixed) = stack.pop().unwrap();
+            }
+            _ => (),
+        }
+    }
+    ranges
+}
+
+pub(super) fn fold_arrays(sources: &mut [Source]) -> Checked<Values> {
+    #[cfg(rv_scanner)]
+    use super::scanner::array_lengths;
+    let values = fold(sources)?;
+    for (file, source) in sources.iter_mut().enumerate() {
+        let ranges = array_lengths(&mut source.words);
+        if ranges.is_empty() { continue; }
+        let mut last = 0;
+        let mut lengths = BTreeMap::new();
+        for (start, end) in ranges {
+            if start < last { return Err((file, start, "overlapping array lengths".into())); }
+            let size = array_length(&source.words[start..end], &values)
+                .map_err(|message| (file, start, message))?;
+            lengths.insert(start, (end, size));
+            last = end;
+        }
+        let Source { words, starts } = std::mem::take(source);
+        let mut iter = words.into_iter().enumerate();
+        while let Some((i, word)) = iter.next() {
+            if let Some((end, size)) = lengths.remove(&i) {
+                source.words.push(size.to_string());
+                if end > i + 1 { iter.nth(end - i - 2); }
+            } else {
+                source.words.push(word);
+            }
+            source.starts.push(starts[i]);
+        }
+    }
+    Ok(values)
+}

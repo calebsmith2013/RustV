@@ -1608,6 +1608,31 @@ An ordinary boolean test can come first. See how the [tile
 painter](lantern-sketch.md#paint-connected-tiles) checks for a tap
 before looking up a cell.
 
+## Fixed-size arrays
+
+An `array<T, N>` stores exactly `N` values inline. Lengths are constant `int` expressions, including named constants. A function that takes an `array<u8, 4>` rejects a three-element value at compile time. A type alias can keep the element type generic.
+
+```rustv
+const CHANNELS = 2;
+type Stereo<T> = array<T, CHANNELS>;
+
+fn reverse<T>(Stereo<T> pair) -> Stereo<T> {
+    array[pair[1], pair[0]]
+}
+
+fn main() {
+    let mut samples = array[0i16; CHANNELS];
+    samples[0] = 12i16;
+    for i, value in reverse(samples) {
+        print(f"{i} {value}");
+    }
+}
+```
+
+Use `array[1, 2, 3]` to infer the length or `array<int, 0>[]` for an explicit empty array. The repeated form `array[value; N]` evaluates `value` once and copies it to each slot. Plain `[value; count]` still creates a dynamically sized list. Parenthesize shifts in a length, as in `array<int, (1 << 3)>`.
+
+Direct indexing checks bounds. The compiler diagnoses out-of-range literal and named constant indices when it knows the length. Other out-of-range indices stop execution. Use [`array_get`](api/core.md#keep-a-fixed-number-of-samples) for a recoverable read, and `array_to_list` for slicing or resizing. Large inline arrays can exhaust the stack. Choose a list for large buffers.
+
 ## Typed lists
 
 Both native compiler stages accept `list<T>` in function signatures and record

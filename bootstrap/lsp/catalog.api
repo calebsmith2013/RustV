@@ -7,6 +7,9 @@ args	archive.file	writer	name	data	mode
 args	archive.finish	writer
 args	archive.link	writer	name	target
 args	args
+args	array_get	values	index
+args	array_len	values
+args	array_to_list	values
 args	audio.play_wav	path
 args	await_rust	future
 args	base_image	asset	mesh	primitive

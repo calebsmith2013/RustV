@@ -123,6 +123,7 @@ These operations are available in every native source file.
 
 | Operation | Result |
 | --- | --- |
+| [`array_len(items)`, `array_get(items, index)`, `array_to_list(items)`](api/core.md#keep-a-fixed-number-of-samples) | Inspect a fixed-size array, read an optional item or copy its values into a growable list. |
 | `list_first(items)`, `list_last(items)` | Optional first or final element. The list keeps its contents. |
 | `list_pop(items)` | Removes and returns the final element of a mutable list. Both `list_last` and `list_pop` yield `none()` on empty input. |
 | `list_insert(items, index, value)` | Inserts before `index`, shifting later elements right. An index equal to the length appends. Returns `unit`. |

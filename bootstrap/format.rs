@@ -83,7 +83,7 @@ fn opening_generic(words: &[String], index: usize, adjacent: bool) -> bool {
         return false;
     }
     let prev = words[index - 1].as_str();
-    matches!(prev, "list" | "map" | "set" | "box" | "option" | "result" | "task" | "impl")
+    matches!(prev, "array" | "list" | "map" | "set" | "box" | "option" | "result" | "task" | "impl")
         || index >= 2 && prev == ":" && words[index - 2] == ":"
         || (index >= 2 && matches!(words[index - 2].as_str(), "fn" | "struct" | "enum" | "type"))
         || (adjacent && prev.as_bytes().first().is_some_and(u8::is_ascii_uppercase))
@@ -147,7 +147,7 @@ pub(super) fn format(source: &str) -> Result<String> {
     let mut previous_end = 0;
     let mut prev = "";
     let mut tight = false;
-    let mut generic = 0usize;
+    let mut type_levels = Vec::new();
     let mut parameters = false;
     let mut after_type = false;
     let mut stack = Vec::new();
@@ -159,7 +159,10 @@ pub(super) fn format(source: &str) -> Result<String> {
         let mut stop = start + end(&masked[start..offsets[i + 1]]);
         let mut word = &source[start..stop];
         let before = i;
-        if generic == 0 && !parameters {
+        // A parenthesized array length can contain shifts. Only join
+        // operators when no type argument ends at this nesting level.
+        let generic = type_levels.last() == Some(&stack.len());
+        if !generic && !parameters {
             if let Some((assignment, width)) = super::parser::bit_assignment(&words[i..]) {
                 let last = i + width - 1;
                 let end_pos = offsets[last] + end(&masked[offsets[last]..offsets[last + 1]]);
@@ -179,7 +182,7 @@ pub(super) fn format(source: &str) -> Result<String> {
             && (matches!(
                 (word, words[i + 1].as_str()),
                 ("-", ">") | ("=", ">") | (":", ":")
-            ) || generic == 0 && matches!((word, words[i + 1].as_str()),
+            ) || !generic && matches!((word, words[i + 1].as_str()),
                 (">", "=") | (">", ">") | ("<", "<")))
         {
             let gap = &source[stop..offsets[i + 1]];
@@ -230,12 +233,12 @@ pub(super) fn format(source: &str) -> Result<String> {
             out.newline();
         }
         let open_generic = word == "<" && opening_generic(&words, before, adjacent);
-        let close_generic = word == ">" && prev != "-" && generic > 0;
+        let close_generic = word == ">" && prev != "-" && generic;
         if open_generic {
-            generic += 1;
+            type_levels.push(stack.len());
         }
         if close_generic {
-            generic -= 1;
+            type_levels.pop();
         }
         let prefix = word == "-"
             && matches!(

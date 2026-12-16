@@ -25,6 +25,9 @@ def native_parameters():
             slots = []
             for slot in match[2].split(","):
                 name, _, traits = slot.strip().partition(":")
+                if name == "const N" and traits.strip() == "usize":
+                    slots.append("N")
+                    continue
                 required = [bounds[t.strip()] for t in traits.split("+") if t.strip()]
                 suffix = "+".join(filter(None, required))
                 slots.append(name + (":" + suffix if suffix else ""))

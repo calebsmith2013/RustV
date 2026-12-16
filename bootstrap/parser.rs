@@ -808,6 +808,17 @@ impl Parser {
             "path" => "std::path::PathBuf".into(),
             "Mount" => "RvMount".into(),
             "Space" => "RvSpace".into(),
+            "array" if self.at("<") => {
+                self.expect("<")?;
+                let element = self.seed_type(infer, depth + 1)?;
+                self.expect(",")?;
+                let size = self.take()?;
+                if size.parse::<u32>().is_err() {
+                    return Err("an array length must be a constant int".into());
+                }
+                self.expect(">")?;
+                format!("RvArray<{element},{size}>")
+            }
             "list" | "set" | "box" if self.at("<") => {
                 self.expect("<")?;
                 let element = self.seed_type(infer, depth + 1)?;
@@ -913,7 +924,7 @@ impl Parser {
                 return Err(format!("duplicate field {field} in {name}"));
             }
             if format == Some("csv") {
-                if ty.starts_with("RvBox<") || ty.starts_with("RvList<") || ty.starts_with("RvSet<") || ty.starts_with("RvMap<")
+                if ty.starts_with("RvArray<") || ty.starts_with("RvBox<") || ty.starts_with("RvList<") || ty.starts_with("RvSet<") || ty.starts_with("RvMap<")
                     || ty.starts_with("Option<Option<") || ty.starts_with('(')
                 {
                     return Err(format!("CSV field {field} must be a scalar or optional scalar"));
@@ -1532,6 +1543,7 @@ impl Parser {
                     return Err("cannot assign to a slice".into());
                 }
                 let expr = self.index_expression(scope)?;
+                self.check_fixed_index(pos, ty, scope);
                 ty = self.declarations.typing.graph.subscript(pos, ty, false);
                 if self.at_range() {
                     return Err("cannot assign to a slice".into());
@@ -1541,7 +1553,7 @@ impl Parser {
                 if assignment && !self.at(".") && !self.at("[") {
                     return Ok(Place { indices, place, element: Some(index), ty });
                 }
-                place = format!("(*RvList::element_mut(&mut {place},{index}))");
+                place = format!("(*({place}).element_mut({index}))");
             }
         }
         Ok(Place { indices, place, element: None, ty })
@@ -1564,6 +1576,25 @@ impl Parser {
             }
         }
         false
+    }
+
+    fn check_fixed_index(&mut self, pos: usize, id: super::inference::Id, scope: &Scope) {
+        if self.words.pos != pos + 2 || !self.at("]") { return; }
+        if let Some((kind, _)) = self.declarations.typing.graph.parts(id) {
+            if kind != "array" { return; }
+        }
+        let word = &self.words.all[pos + 1];
+        let value = if word.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+            integer_value(word, false).ok().map(|(n, _)| n)
+        } else if !scope.bindings.contains_key(word) {
+            match self.declarations.constants.get(word) {
+                Some(super::constants::Value::Integer(n, _)) => Some(*n),
+                _ => None,
+            }
+        } else { None };
+        if let Some(index) = value.and_then(|n| u64::try_from(n).ok()) {
+            self.declarations.typing.graph.constant_index(pos + 1, id, index);
+        }
     }
 
     fn index_expression(&mut self, scope: &Scope) -> Result<String> {
@@ -1613,6 +1644,7 @@ impl Parser {
         self.expect("[")?;
         let start = if self.at_range() { "0u64".into() } else { self.index_expression(scope)? };
         let slice = self.at_range();
+        self.check_fixed_index(pos, receiver, scope);
         // Project a field through a checked reference to the element.
         // Keep methods, computed receivers and effectful indices on the
         // ordinary value path. No reference can escape this expression.
@@ -2098,7 +2130,7 @@ impl Parser {
             return self.finish_expression(scope, first, minimum, value);
         }
         let bound = self.words.as_slice().first()
-            .is_some_and(|name| matches!(name.as_str(), "map" | "list" | "set")
+            .is_some_and(|name| matches!(name.as_str(), "map" | "list" | "set" | "array")
                 && (scope.bindings.contains_key(name) || self.declarations.constants.contains_key(name)));
         let (form, next) = syntax::primary(self.words.all.clone(), first, bound, !self.external.is_empty(), self.synchronous);
         self.words.pos = next;
@@ -3349,7 +3381,7 @@ impl Parser {
     fn reserved_type(name: &str) -> bool {
         Self::reserved_name(name) || matches!(name, "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "bool"
             | "f32" | "f64" | "bytes" | "text" | "path" | "image" | "model" | "Space"
-            | "Mount" | "option" | "result" | "box" | "list" | "set" | "map" | "map_key_view"
+            | "Mount" | "option" | "result" | "box" | "array" | "list" | "set" | "map" | "map_key_view"
             | "map_value_view")
     }
 

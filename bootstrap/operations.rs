@@ -62,6 +62,7 @@ pub(super) fn prelude_value(target: &str) -> bool {
         "rv_is_some" | "rv_is_none" | "rv_is_ok" | "rv_is_err" | "rv_option_unwrap_or" |
         "rv_option_ok_or" | "rv_to_i64" | "rv_to_int" | "rv_to_i8" | "rv_to_u8" |
         "rv_to_i16" | "rv_to_u16" | "rv_to_i32" | "rv_to_u32" | "rv_sqrt" |
+        "rv_array_len" | "rv_array_get" | "rv_array_to_list" |
         "rv_list_is_sorted" | "rv_list_len" | "rv_list_first" | "rv_list_last" | "rv_list_contains" |
         "rv_list_get" | "rv_list_get_range" | "rv_map_len" | "rv_map_contains" |
         "rv_map_get" | "rv_map_get_before" | "rv_map_first_key" | "rv_map_last_key" |

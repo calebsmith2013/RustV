@@ -92,6 +92,10 @@ An asynchronous Rust result from an imported crate or SDK package. `await_rust` 
 
 ## Collections and views
 
+### `array`
+
+An [inline fixed-size sequence](language.md#fixed-size-arrays). In `array<T, N>`, `T` denotes the element type and `N` denotes the compile-time length. For example, `array[1u8, 2u8]` has type `array<u8, 2>`.
+
 ### `list`
 
 An ordered sequence with one element type and zero-based indices. Build an empty `list<int>()` or use a literal such as `[2, 4]`. Use `list_get` for a checked read and `push` to append to a mutable list.

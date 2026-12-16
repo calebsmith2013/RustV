@@ -217,10 +217,10 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
     if (word == "b" || word == "hex") && next < end && text_byte_at(tokens[next], 0) == 34 {
         return ParsedPrimary(Primary::Bytes::{value: tokens[next], hex: word == "hex"}, next + 1);
     }
-    if !bound && (word == "map" || word == "set") && next < end && tokens[next] == "[" {
+    if !bound && (word == "map" || word == "set" || word == "array") && next < end && tokens[next] == "[" {
         return ParsedPrimary(Primary::Collection(word), next);
     }
-    if (word == "map" || word == "set" || word == "list") && collection_at(tokens, next, bound) {
+    if (word == "map" || word == "set" || word == "list" || word == "array") && collection_at(tokens, next, bound) {
         return ParsedPrimary(Primary::Collection(word), next);
     }
     if next < end && tokens[next] == "(" {

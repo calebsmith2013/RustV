@@ -86,7 +86,7 @@ use super::scanner::bound_rule;
 #[cfg(not(rv_scanner))]
 fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> Rule {
     let numeric = matches!(name, "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "f32" | "f64");
-    let composite = matches!(name, "option" | "result" | "tuple" | "box" | "list" | "set");
+    let composite = matches!(name, "option" | "result" | "tuple" | "box" | "array" | "list" | "set");
     let problem = match bound {
         "integer" if !matches!(name, "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32") => "the `integer` bound requires an integer type",
         "signed" if !matches!(name, "i8" | "i16" | "i32" | "i64" | "f32" | "f64") => "the `signed` bound requires a signed integer or float",
@@ -274,6 +274,7 @@ impl Rules {
                         }
                     }
                 }
+                Rule::Elements if term.name == "array" => pending.push((term.args[0], bound)),
                 Rule::Elements => pending.extend(term.args.iter().rev().map(|&arg| (arg, bound))),
                 Rule::Reject(reason) => return Some((id, bound, reason)),
             }

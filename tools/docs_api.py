@@ -174,7 +174,7 @@ ATOMIC = {
     "super::regex::Pattern": "regex.Pattern",
 }
 CONTAINERS = {
-    "Option": "option", "Result": "result", "RvList": "list", "RvBox": "box", "RvMap": "map", "RvSet": "set",
+    "Option": "option", "Result": "result", "RvList": "list", "RvArray": "array", "RvBox": "box", "RvMap": "map", "RvSet": "set",
     "RvMapKeys": "map_key_view", "RvMapValues": "map_value_view",
 }
 

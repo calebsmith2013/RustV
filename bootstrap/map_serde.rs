@@ -46,3 +46,20 @@ impl<'de, K: Ord + serde::Deserialize<'de>, V: serde::Deserialize<'de>> serde::D
         }
     }
 }
+
+// Serde does not supply blanket array instances for every const length.
+impl<T: serde::Serialize, const N: usize> serde::Serialize for RvArray<T, N> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_slice().serialize(serializer)
+    }
+}
+
+impl<'de, T: serde::Deserialize<'de>, const N: usize> serde::Deserialize<'de> for RvArray<T, N> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let items = Vec::<T>::deserialize(deserializer)?;
+        let fields = items.try_into().map_err(|values: Vec<T>| {
+            serde::de::Error::custom(format!("expected {N} array elements, got {}", values.len()))
+        })?;
+        Ok(Self(fields))
+    }
+}
