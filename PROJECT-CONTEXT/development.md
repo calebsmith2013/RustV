@@ -1,8 +1,22 @@
 # Development status
 
-RustV 0.0.6-dev is in development on public main. RustV 0.0.4 is the stable release. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
+RustV 0.0.7-dev is in development on public main. RustV 0.0.4 is the stable release. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
 
 Keep the source preview in [the README](../README.md) separate from the stable install commands. At release time, move the tested features into the release overview and update the installer links and pins together.
+
+## 0.0.7 development
+
+Use the [untagged 0.0.6 snapshot](https://github.com/ktheindifferent/RustV/commit/8c4c731) as the baseline. Preserve stable installer pins and tags. Focus on the language, libraries and compiler. Leave new games, tutorials, playground work and publication on hold. Compatibility becomes a goal at 1.0.
+
+### Scope and verification
+
+These are development goals. Track implemented behavior in the changelog and keep the [verification guide](verification.md) current.
+
+1. Grow the language with associated types, generic traits, `where` constraints, small signed and unsigned integers, fixed arrays, better closure and nested generic inference and scoped `defer`.
+2. Introduce typed intermediate code for independent checks, optimizations and emission. Move parsing and semantic decisions into RustV. Recheck dependent code after interface edits. Keep the Rust seed independent and compare all three stages.
+3. Extend collections with rings, bitsets, hash maps and sets. Add complex numbers, polynomials, integration, binary layouts and streaming decoding, text builders, views, Unicode operations, searching, sorting, combinatorics, buffered reader and writer traits, parallel iterators, worker pools and task scopes.
+4. Measure editor diagnostics below 50 ms, 25% less frontend time, 20% fewer generic translation instructions, 20% fewer compiler allocations and at least 35 RustV compiler components. Use identical inputs from `8c4c731`, optimized drivers and repeatable measurements. Track slowdowns alongside gains.
+5. Improve multi-error diagnostics and suggestions. Exercise randomized language inputs, compare arithmetic, collection and error behavior across targets, and make allocation and memory profiling repeatable.
 
 ## 0.0.6 development
 
@@ -109,11 +123,6 @@ To measure an extra layer of forwarding, use the same command with `cbfea6d` as 
 - Both the [supertrait run at `0f4035f`](https://github.com/ktheindifferent/RustV/actions/runs/49702421149) and the [project reference run at `2a3fe8b`](https://github.com/ktheindifferent/RustV/actions/runs/49706218555) passed on x86-64 and ARM64 Linux, macOS and Windows. Each installed SDK passed the offline upgrade from 0.0.4, supertrait and project reference checks, and all [51 programs](../tests/language_programs.py) on native and compiled WebAssembly. These [development runs](verification.md#language-and-offline-upgrade-checks) used `language_only=true` and `macos_26=true` for macOS 26 on Apple Silicon. They skipped the shared manual and SDK uploads.
 - At `2a3fe8b`, all Linux `make check` targets passed. The three stages emitted identical code for every RustV compiler component. The Gitbox integration tests reused the document engines from an existing archive. With those engines available, repeat with `make -o build/rustv-linux-full-sdk.tar.gz check`. Use plain `make check` to include the archive build when needed.
 - With the pinned engine available, `python3 tests/docs_api.py --from-source -j 2` compiled 547 programs, type-checked 21 host callbacks and checked 16 native libraries and their slice modules. This test does not execute the native examples. After `make docs`, `python3 tests/docs_read.py` checked 25,248 links on 369 offline pages. The [manual](../tests/docs_read_browser.cjs) and [project reference](../tests/project_docs.cjs) passed in Chromium and Firefox.
-
-### Remaining work
-
-- Investigate the [generic header workload](#translation-costs-on-2026-12-16) alongside the other compiler inputs. Preserve diagnostics and agreement across the three stages as more compiler passes move to RustV.
-- Before release, verify the complete SDKs with the matching manual and default host matrix. Keep the stable installer pins and published manual on 0.0.4 until publication. See [release boundaries](#release-boundaries).
 
 ## 0.0.5 development
 

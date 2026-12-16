@@ -1,6 +1,12 @@
 # RustV changelog
 
-## Unreleased — 0.0.6-dev
+## Unreleased — 0.0.7-dev
+
+### Changed
+
+- The compiler and project tool now identify the development series as 0.0.7-dev. It includes the changes from the untagged 0.0.6 snapshot.
+
+## 0.0.6-dev — development snapshot (unreleased)
 
 This series adds standalone source checks, inherited trait methods and 214 calls to the [API catalog](bootstrap/lsp/catalog.api) since the 0.0.5 development snapshot. See [development status](PROJECT-CONTEXT/development.md) for measurements and SDK checks. The stable installers still provide 0.0.4.
 

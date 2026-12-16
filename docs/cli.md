@@ -4,7 +4,7 @@ The SDK supplies option parsing, native paths, byte streams and BLAKE3. A RustV 
 
 ## List available imports
 
-Use these commands with the 0.0.6 development compiler. Each list is sorted by the name you use in `use std`.
+Use these commands with the 0.0.7 development compiler. Each list is sorted by the name you use in `use std`.
 
 | Command | Standard modules shown |
 | --- | --- |
