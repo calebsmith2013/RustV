@@ -89,7 +89,9 @@ fn operator_end(int c, int next, int start) -> int {
     return if (comparison || arithmetic) && next == 61 || (c == 38 || c == 124) && next == c { start + 2 } else { start + 1 };
 }
 
-struct TokenSpan(int start, int end, bool valid);
+// All tokens are nonempty. A zero-width span marks the first invalid
+// token so the driver can report its start without a flag per span.
+struct TokenSpan(int start, int end);
 
 fn scan_tokens(bytes source) -> list<TokenSpan> {
     let mut spans = list<TokenSpan>();
@@ -114,7 +116,7 @@ fn scan_tokens(bytes source) -> list<TokenSpan> {
             }
             // Invalid non-ASCII punctuation spans a whole scalar. Stop
             // before splitting it and let the driver report the character.
-            push(spans, TokenSpan(pos, pos, false));
+            push(spans, TokenSpan(pos, pos));
             break;
         }
         // Dispatch while the source is already in scope. Most punctuation
@@ -138,11 +140,11 @@ fn scan_tokens(bytes source) -> list<TokenSpan> {
             }
         };
         if span.kind == 3 {
-            push(spans, TokenSpan(pos, span.end, false));
+            push(spans, TokenSpan(pos, pos));
             break;
         }
         if span.kind == 2 {
-            push(spans, TokenSpan(pos, span.end, true));
+            push(spans, TokenSpan(pos, span.end));
             after_dot = c == 46 && span.end == pos + 1;
         }
         pos = span.end;

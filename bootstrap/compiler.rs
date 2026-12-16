@@ -2260,7 +2260,7 @@ mod scanner {
         for span in spans.as_slice() {
             let start = usize::try_from(span.p_start).map_err(|_| "invalid span")?;
             starts.push(start);
-            if !span.p_valid {
+            if span.p_start == span.p_end {
                 match source.as_bytes().get(start) {
                     Some(b'"') => return Err("unterminated string".into()),
                     Some(b'0'..=b'9') => return Err("missing fractional digits".into()),
