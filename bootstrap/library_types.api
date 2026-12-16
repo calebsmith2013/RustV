@@ -275,8 +275,10 @@ task	Cache	T
 task	Cancellation	-
 task	Channel	T=text
 task	Group	T
+task	Pool	-
 task	ReadSlot	T
 task	Receiver	T=text
+task	Scope	T
 task	Selected	T
 task	Sender	T=text
 task	Signals	-

@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std task;
+use std parallel as par;
+use std iter;
+
+fn window(task.Pool workers) -> result<unit> {
+    let marks = task.signals();
+    let source = iter.unfold(0, |n| {
+        task.mark(marks, f"read-{n}");
+        some((n, n + 1))
+    });
+    let values = par.map(workers, source, |n| {
+        if is_some(task.worker_index(workers)) { task.mark(marks, f"ran-{n}"); }
+        n * n
+    });
+    if task.marked(marks, "read-0") { return err("eager input"); }
+    let some((first, rest)) = iter.next(values) else { return err("empty"); };
+    if first? != 0 || task.marked(marks, "read-4") { return err("lookahead"); }
+    for i in 0..4 {
+        if !task.take_mark(marks, f"read-{i}") || !task.take_mark(marks, f"ran-{i}") {
+            return err("worker batch");
+        }
+    }
+    let prefix = iter.try_collect(iter.take(rest, 3))?;
+    if prefix != [1, 4, 9] || task.marked(marks, "read-4") { return err("overread"); }
+    let again = iter.try_collect(iter.take(rest, 4))?;
+    if again != [1, 4, 9, 16] || task.marked(marks, "read-0") || task.marked(marks, "read-8") {
+        return err("iterator tail");
+    }
+    let start = iter.try_collect(iter.take(values, 1))?;
+    if start != [0] || !task.marked(marks, "read-0") { return err("snapshot"); }
+    ok(())
+}
+
+fn odd(int value) -> bool { value % 2 == 1 }
+
+fn batches(task.Pool workers) -> result<unit> {
+    let input = iter.range(0, 21);
+    let odds = iter.try_collect(par.filter(workers, input, odd))?;
+    if odds != [1, 3, 5, 7, 9, 11, 13, 15, 17, 19] { return err("selection"); }
+    let labels = par.filter_map(workers, input, |n| {
+        if n % 5 != 0 { return none(); }
+        some(f"n={n}")
+    });
+    if iter.try_collect(labels)? != ["n=0", "n=5", "n=10", "n=15", "n=20"] {
+        return err("filter map");
+    }
+    let joined = par.reduce(workers, iter.from_list(["a", "b", "c", "d", "e"]), |a, b| a + b)?;
+    if joined != some("abcde") { return err("order"); }
+    let total: iter.Reducer<int, int> = |a, b| a + b;
+    if par.reduce(workers, input, total)? != some(210) ||
+       par.reduce(workers, iter.once(8), total)? != some(8) ||
+       par.reduce(workers, iter.empty::<int>(), total)? != none() { return err("reduction"); }
+    let marks = task.signals();
+    par.try_for_each(workers, input, |item| {
+        task.mark(marks, int_text(item));
+        ok(())
+    })?;
+    for i in 0..21 {
+        if !task.take_mark(marks, int_text(i)) { return err("missing effect"); }
+    }
+    ok(())
+}
+
+fn fallible(task.Pool workers) -> result<unit> {
+    let marks = task.signals();
+    let answers = par.try_map(workers, iter.range(0, 100), |x| {
+        if x >= 8 { task.mark(marks, "too far"); }
+        if x == 6 { return err("six"); }
+        ok(x)
+    });
+    let (before, rest) = iter.split_at(answers, 4);
+    if iter.try_collect(iter.from_list(before))? != [0, 1, 2, 3] { return err("prefix"); }
+    let some((err(problem), tail)) = iter.next(rest) else { return err("missing failure"); };
+    if problem != "six" || is_some(iter.next(tail)) || task.marked(marks, "too far") {
+        return err("late failure");
+    }
+    let err(why) = par.try_for_each(workers, iter.repeat(1), |_| err("early")) else {
+        return err("effect failure");
+    };
+    if why != "early" { return err(why); }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let workers = task.pool(4)?;
+    window(workers)?;
+    batches(workers)?;
+    fallible(workers)?;
+    let stream = par.map(workers, iter.once(1), |n| n);
+    task.close_pool(workers)?;
+    if !is_err(iter.try_collect(stream)) { return err("closed"); }
+    print("parallel iterators");
+    ok(())
+}

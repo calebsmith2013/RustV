@@ -1639,6 +1639,12 @@ args	option.zip_with	left	right	combine
 args	option_ok_or	value	error
 args	option_unwrap_or	value	default
 args	owned	value
+args	parallel.filter	pool	source	keep
+args	parallel.filter_map	pool	source	choose
+args	parallel.map	pool	source	transform
+args	parallel.reduce	pool	source	combine
+args	parallel.try_for_each	pool	source	visit
+args	parallel.try_map	pool	source	transform
 args	parquet.boolean	name	nullable
 args	parquet.inspect	path
 args	parquet.int64	name	nullable
@@ -2068,7 +2074,9 @@ args	task.channel	capacity
 args	task.channel_of	capacity
 args	task.child	parent
 args	task.close	receiver
+args	task.close_pool	pool
 args	task.cpu_count
+args	task.fork	scope	value	function
 args	task.gather	group
 args	task.group
 args	task.is_cancelled	token
@@ -2079,12 +2087,15 @@ args	task.next	group
 args	task.next_timeout	group	milliseconds
 args	task.parallel_map	values	function
 args	task.pending	group
+args	task.pool	workers
+args	task.pool_size	pool
 args	task.receive	receiver
 args	task.receive_timeout	receiver	milliseconds
 args	task.receive_until	receiver	token
 args	task.retry	attempts	delay_ms	maximum_ms	function
 args	task.retry_until	token	attempts	delay_ms	maximum_ms	function
 args	task.run_until	value	token	function
+args	task.scope	pool	body
 args	task.select	receivers
 args	task.select_timeout	receivers	milliseconds
 args	task.select_until	receivers	token
@@ -2104,6 +2115,7 @@ args	task.try_receive	receiver
 args	task.try_send	sender	value
 args	task.wait_cancelled	token
 args	task.wait_cancelled_timeout	token	milliseconds
+args	task.worker_index	pool
 args	terminal.foreground	name
 args	terminal.reset_foreground
 args	terminal.rgb	red	green	blue

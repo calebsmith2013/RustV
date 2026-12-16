@@ -33,7 +33,7 @@ impl Drop for Signal {
 }
 
 impl Cancellation {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::branch(None)
     }
 
@@ -52,7 +52,7 @@ impl Cancellation {
         self.lineage().any(|token| *token.0.stopped.borrow())
     }
 
-    fn cancel(&self) -> bool {
+    pub(super) fn cancel(&self) -> bool {
         !self.stopped() && !self.0.stopped.send_replace(true)
     }
 

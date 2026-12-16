@@ -33,8 +33,11 @@ with tempfile.TemporaryDirectory() as directory:
         run(driver, ROOT / "tests/task_channels.rv", app, "channels\n")
         run(driver, ROOT / "tests/task_scope.rv", app, "scoped\n")
         run(driver, ROOT / "tests/task_jobs.rv", app, "tasks\n")
+        run(driver, ROOT / "tests/task_pools.rv", app, "pool scopes\n")
         for snippet, message in (
             ("fn bad() { task.cance(task.cancellation()); }", "did you mean `cancel`"),
+            ("fn bad(task.Scope<int> s, fn(int) -> result<int> f) { task.fork(s, 1, f); }", "need an owned function"),
+            ("fn bad(task.Scope<int> s) { task.fork(s, 1, |n| ok(true)); }", "expected `int`, found `bool`"),
             ("fn bad() { task.map_limit([1], 1); }", "expects 3 arguments"),
             ("fn bad() { task.submit(task.group(), 1, |a,b| a); }", "must take 1 argument"),
             ("fn bad(fn(int) -> int f) { task.parallel_map([1], f); }", "need an owned function"),
@@ -64,6 +67,7 @@ fn main() -> result<unit> {
     run_reference(stages[-1], work, "task", {
         "Stop a branch of work": "preview stopped\nsaved 14\n",
         "Bound parallel work": "total 15\ntotal 6\ntotal 24\n",
+        "Reuse a worker pool": "2 workers, squares 1 4 9\n2 workers, squares 16 25 36\n",
         "Finish or cancel a group": "pending 1\ncompleted 0\nread 20\n",
         "Retry temporary failures": "ready after 2\nskipped\n",
     })

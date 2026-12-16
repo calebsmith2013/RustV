@@ -381,6 +381,64 @@ Run up to `limit` jobs at once. Each completion frees a slot even when an earlie
 
 Map a callback that returns `result<U>`. A failure stops further submissions, cancels outstanding jobs and returns the first observed error after those jobs stop. Successful values retain input order.
 
+## Reuse a worker pool
+
+A pool keeps worker tasks alive across scopes. The jobs in a scope can run concurrently. Results come back in the order you submitted them. Use [parallel iterators](parallel.md) when you want to request work in small batches.
+
+```rustv
+use std task;
+
+fn main() -> result<unit> {
+    let pool = task.pool(2)?;
+    let size = task.pool_size(pool);
+    for start in [1, 4] {
+        let squares = task.scope(pool, |jobs| {
+            for n in start..start + 3 {
+                task.fork(jobs, n, |x| {
+                    if !is_some(task.worker_index(pool)) { return err("missing worker"); }
+                    ok(x * x)
+                })?;
+            }
+            ok(())
+        })?;
+        let values = text_join([for square in squares { int_text(square) }], " ");
+        print(f"{size} workers, squares {values}");
+    }
+    task.close_pool(pool)
+}
+```
+
+```text
+2 workers, squares 1 4 9
+2 workers, squares 16 25 36
+```
+
+### `task.pool`
+
+Create 1 through 4,096 persistent workers on the native scheduler. Each worker runs one child at a time. At most one more job per worker can wait in the queue. The scheduler and available CPU cores determine how many jobs run simultaneously.
+
+### `task.pool_size`
+
+Return the configured worker count. Copies of a pool share workers and the queue.
+
+### `task.scope`
+
+Run the body with a new `task.Scope<T>` and collect the successful values of its children. The body returns `result<unit>`. Declare the result type with `task.scope::<int>` when an empty scope has no jobs to infer it from.
+
+An error in the body or a child cancels the remaining work in the scope and waits for the children to stop before returning the first error observed. A child failure can interrupt a suspended body. Dropping the caller signals cancellation too. Cancellation takes effect at suspension points. Already performed writes and running blocking operations can still be visible.
+
+### `task.fork`
+
+Submit one value and a job returning `result<T>`. A full queue suspends submission. Use an owned function, a named function or a closure that captures a snapshot. After the body returns, further submissions through any copy of the scope fail.
+
+### `task.worker_index`
+
+Return the current worker's zero-based index within this pool, or `none()` outside it. A job cannot submit to its own pool, start another scope on it or close it. These calls return an error so a pool cannot wait on itself.
+
+### `task.close_pool`
+
+Stop accepting jobs through all copies, drain accepted work and wait for worker exit. Closing again is harmless. Use separate pools for independent limits.
+
 ## Finish or cancel a group
 
 Use a group to submit jobs individually and collect them in completion order. Finish submitting before gathering when you need to include all jobs. A group may be reused after draining.

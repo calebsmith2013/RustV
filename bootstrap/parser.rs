@@ -1433,7 +1433,7 @@ impl Parser {
         let lantern_name = target.trim_start_matches("lantern::rv_");
         let standard = operations::lookup(target)?;
         let task = target.strip_prefix("rustv_modules::task::rv_");
-        let job = matches!(task, Some("submit" | "parallel_map" | "map_limit" | "try_map"));
+        let job = matches!(task, Some("submit" | "fork" | "parallel_map" | "map_limit" | "try_map"));
         let retry = matches!(task, Some("retry" | "retry_until"));
         let callback_args: &[(usize, usize)] = match &standard {
             Some(operation) => operation.callbacks,

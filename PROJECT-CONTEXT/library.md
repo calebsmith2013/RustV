@@ -389,6 +389,10 @@ Run `python3 tests/file_ops.py` for competing edits, native names, exchanged tem
 
 ## Tasks
 
+`stdlib/modules/task_pool.rs` runs a fixed set of scheduler tasks with one pending queue slot per worker. Register an idle worker's wakeup before looking at the queue and release it before running a job. Under the queue lock check shutdown and the scope seal before committing an index. On failure, signal cancellation and remove waiting siblings. Drop user futures outside the lock. The owner drains child guards before returning an ordinary success or error. Dropping the owner signals cancellation. A worker cannot wait on or submit to the same pool.
+
+`core/parallel.rv` batches a lazy input with `iter.split_at` and a scope per batch. A failed batch emits one error and ends the stream. Tails capture completed results so abandoned iterations leave no background jobs. Selection can consume more than one batch to find a match. Pairwise reduction needs a finite input. Run `python3 tests/task_channels.py` and `python3 tests/parallel.py` on the SDK. The `tests/task_pool.rs` recipe in the Makefile checks reuse by task ID, bounded submission, drop, concurrent close, panics and sibling cancellation with barriers and notifications.
+
 `stdlib/prelude.rs` returns a guarded handle for every `spawn`. Keep the guard through the join in `stdlib/executor.rs`. Dropping a bare Tokio handle would detach the child. `tests/task_scope.rv` verifies shutdown by waiting for all senders to drop, both in the parent body and during the implicit join. It also checks that an early return still joins children. The task channel test runs this on every stage with normal and single-CPU scheduling where available.
 
 `stdlib/modules/task_jobs.rs` bounds map concurrency using a join set and records output indices independently of completion order. A group has one active consumer. Never wait for that consumer before cancelling its jobs. `task.retry` and `retry_until` borrow mutable callbacks sequentially. Spawned callbacks use `ClosureMode::Job` in `bootstrap/parser.rs` and snapshot local state. Update the task arities in `bootstrap/operations.rs` alongside these signatures.

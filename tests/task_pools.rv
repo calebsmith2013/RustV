@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std task;
+
+fn twice(int n) -> result<int> { ok(n * 2) }
+
+fn exercise(task.Pool pool) -> result<unit> {
+    if task.pool_size(pool) != 3 || task.worker_index(pool) != none() { return err("size"); }
+    let saved: task.Channel<task.Scope<int>> = task.channel_of(1)?;
+    let ready: task.Channel<int> = task.channel_of(3)?;
+    let offset = 6;
+    let values = task.scope(pool, |jobs| {
+        task.send(saved.sender, jobs)?;
+        task.fork(jobs, 2, twice)?;
+        task.fork(jobs, 4, |n| ok(n + offset))?;
+        ok(())
+    })?;
+    let some(past) = task.receive(saved.receiver) else { return err("missing scope"); };
+    if !is_err(task.fork(past, 0, twice)) { return err("scope outlived body"); }
+    let empty = task.scope::<text>(pool, |_| ok(()))?;
+    if values != [4, 10] || list_len(empty) != 0 { return err("captures"); }
+    for batch in 0..16 {
+        let release = task.cancellation();
+        let results = task.scope(pool, |jobs| {
+            for i in 0..3 {
+                task.fork(jobs, i, |n| {
+                    let some(index) = task.worker_index(pool) else { return err("worker"); };
+                    task.send(ready.sender, index)?;
+                    task.wait_cancelled(release);
+                    ok(batch * 3 + n)
+                })?;
+            }
+            let mut ids = list<int>();
+            for _ in 0..3 {
+                let some(id) = task.receive(ready.receiver) else { return err("worker start"); };
+                if list_contains(ids, id) || id >= 3 { return err("worker index"); }
+                push(ids, id);
+            }
+            task.cancel(release);
+            ok(())
+        })?;
+        let n = batch * 3;
+        if results != [n, n + 1, n + 2] { return err("submission order"); }
+    }
+    let many = task.scope(pool, |jobs| {
+        for i in 0..1000 { task.fork(jobs, i, twice)?; }
+        ok(())
+    })?;
+    if many != [for i in 0..1000 { i * 2 }] { return err("queued"); }
+    ok(())
+}
+
+fn failures(task.Pool pool) -> result<unit> {
+    let never = task.cancellation();
+    let started = task.cancellation();
+    let err(message) = task.scope::<int>(pool, |jobs| {
+        task.fork(jobs, 1, |n| {
+            task.cancel(started);
+            task.wait_cancelled(never);
+            ok(n)
+        })?;
+        task.fork(jobs, 2, |_| {
+            task.wait_cancelled(started);
+            err("stop")
+        })?;
+        task.wait_cancelled(never);
+        ok(())
+    }) else { return err("missing child error"); };
+    if message != "stop" { return err(message); }
+    let err(reason) = task.scope::<int>(pool, |jobs| {
+        task.fork(jobs, 1, |n| { task.wait_cancelled(never); ok(n) })?;
+        err("body failed")
+    }) else { return err("missing body error"); };
+    if reason != "body failed" { return err(reason); }
+    let nested = task.scope(pool, |jobs| {
+        task.fork(jobs, 7, |n| {
+            if !is_err(task.scope::<int>(pool, |_| ok(()))) { return err("nested wait"); }
+            if !is_err(task.close_pool(pool)) { return err("nested close"); }
+            if !is_err(task.fork(jobs, n, twice)) { return err("nested fork"); }
+            ok(n)
+        })?;
+        ok(())
+    })?;
+    if nested != [7] { return err("reuse after cancellation"); }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    if !is_err(task.pool(0)) || !is_err(task.pool(4097)) { return err("invalid size"); }
+    let pool = task.pool(3)?;
+    exercise(pool)?;
+    failures(pool)?;
+    task.close_pool(pool)?;
+    task.close_pool(pool)?;
+    if !is_err(task.scope::<int>(pool, |_| ok(()))) { return err("closed"); }
+    print("pool scopes");
+    ok(())
+}

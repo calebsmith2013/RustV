@@ -1675,6 +1675,12 @@ option	xor	<T>	option<T>	option<T>	option<T>
 option	zip	option<(T, U)>	option<T>	option<U>
 option	zip3	<A,B,C>	option<(A, B, C)>	option<A>	option<B>	option<C>
 option	zip_with	option<V>	option<T>	option<U>	fn(T, U) -> V
+parallel	filter	<T:send>	iter.Iter<result<T>>	task.Pool	iter.Iter<T>	iter.Mapper<T, bool>
+parallel	filter_map	<T:send,U:send>	iter.Iter<result<U>>	task.Pool	iter.Iter<T>	iter.Mapper<T, option<U>>
+parallel	map	<T:send,U:send>	iter.Iter<result<U>>	task.Pool	iter.Iter<T>	iter.Mapper<T, U>
+parallel	reduce	<T:send>	result<option<T>>	task.Pool	iter.Iter<T>	iter.Reducer<T, T>
+parallel	try_for_each	<T:send>	result<unit>	task.Pool	iter.Iter<T>	iter.Mapper<T, result<unit>>
+parallel	try_map	<T:send,U:send>	iter.Iter<result<U>>	task.Pool	iter.Iter<T>	iter.Mapper<T, result<U>>
 parquet	boolean	parquet.Field	text	bool
 parquet	inspect	result<parquet.FileInfo>	path
 parquet	int64	parquet.Field	text	bool
@@ -2095,7 +2101,9 @@ task	channel	result<task.Channel>	int
 task	channel_of	result<task.Channel<T>>	int
 task	child	task.Cancellation	task.Cancellation
 task	close	unit	task.Receiver<T>
+task	close_pool	result<unit>	task.Pool
 task	cpu_count	int
+task	fork	result<unit>	task.Scope<U>	T	fn(T) -> result<U>
 task	gather	result<list<T>>	task.Group<T>
 task	group	task.Group<T>
 task	is_cancelled	bool	task.Cancellation
@@ -2106,12 +2114,15 @@ task	next	result<option<T>>	task.Group<T>
 task	next_timeout	result<option<option<T>>>	task.Group<T>	int
 task	parallel_map	list<U>	list<T>	fn(T) -> U
 task	pending	int	task.Group<T>
+task	pool	result<task.Pool>	int
+task	pool_size	int	task.Pool
 task	receive	option<T>	task.Receiver<T>
 task	receive_timeout	option<T>	task.Receiver<T>	int
 task	receive_until	option<T>	task.Receiver<T>	task.Cancellation
 task	retry	result<T>	int	int	int	mut fn(int) -> result<T>
 task	retry_until	result<option<T>>	task.Cancellation	int	int	int	mut fn(int) -> result<T>
 task	run_until	option<U>	T	task.Cancellation	fn(T) -> U
+task	scope	<T:send>	result<list<T>>	task.Pool	fn(task.Scope<T>) -> result<unit>
 task	select	option<task.Selected<T>>	list<task.Receiver<T>>
 task	select_timeout	option<task.Selected<T>>	list<task.Receiver<T>>	int
 task	select_until	option<task.Selected<T>>	list<task.Receiver<T>>	task.Cancellation
@@ -2131,6 +2142,7 @@ task	try_receive	result<option<T>>	task.Receiver<T>
 task	try_send	result<bool>	task.Sender<T>	T
 task	wait_cancelled	unit	task.Cancellation
 task	wait_cancelled_timeout	bool	task.Cancellation	int
+task	worker_index	option<int>	task.Pool
 terminal	foreground	option<text>	text
 terminal	reset_foreground	text
 terminal	rgb	result<text>	int	int	int

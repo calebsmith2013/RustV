@@ -500,6 +500,14 @@ A shared stop signal created with `task.cancellation` or `task.child`. A call to
 
 A collection of submitted jobs with a common result type. `task.next` yields completed jobs as they finish. A group can be empty even when you intend to submit more work later.
 
+### `task.Pool`
+
+A fixed number of [worker tasks](api/task.md#reuse-a-worker-pool) on the native runtime. All copies submit to the same bounded queue. Calling `task.close_pool` affects every copy.
+
+### `task.Scope`
+
+An admission handle passed to the body of `task.scope`. Submit children with `task.fork`. A scope collects results of one type `T` in submission order. Keep the handle inside the body that owns it.
+
 ### `task.Signals`
 
 A shared set of text flags created by `task.signals`. `task.marked` inspects a flag and `task.take_mark` consumes it. Duplicate marks for a name coalesce.

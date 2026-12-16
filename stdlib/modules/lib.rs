@@ -46,6 +46,7 @@ pub mod uuid;
 pub mod math;
 pub mod matrix;
 pub mod numeric;
+pub mod parallel;
 #[cfg(feature = "full")]
 pub mod syntax;
 mod path_pattern;
@@ -414,10 +415,12 @@ pub mod time;
 mod task_cache;
 mod task_channels;
 mod task_jobs;
+mod task_pool;
 pub mod task {
     pub use super::task_cache::*;
     pub use super::task_channels::*;
     pub use super::task_jobs::*;
+    pub use super::task_pool::*;
     use super::*;
 
     pub async fn rv_cpu_count() -> u64 {

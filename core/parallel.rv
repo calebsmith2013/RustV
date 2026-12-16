@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A step requests at most one pool-sized batch. All work for that batch
+// finishes before a result escapes, so tails remain replayable snapshots.
+use std task;
+use std iter;
+
+fn try_map<T: send, U: send>(task.Pool pool, iter.Iter<T> source, iter.Mapper<T, result<U>> transform) -> iter.Iter<result<U>> {
+    iter.Iter(|| {
+        let (batch, rest) = iter.split_at(source, task.pool_size(pool));
+        if list_len(batch) == 0 { return none(); }
+        let values = task.scope::<U>(pool, |jobs| {
+            for item in batch {
+                task.fork(jobs, item, |value| transform(value))?;
+            }
+            ok(())
+        });
+        match values {
+            err(problem) { some((err(problem), iter.empty::<result<U>>())) }
+            ok(items) {
+                let head = iter.map(iter.from_list(items), |value| ok(value));
+                iter.next(iter.chain(head, try_map(pool, rest, transform)))
+            }
+        }
+    })
+}
+
+fn map<T: send, U: send>(task.Pool pool, iter.Iter<T> source, iter.Mapper<T, U> transform) -> iter.Iter<result<U>> {
+    try_map(pool, source, |value| ok(transform(value)))
+}
+
+fn filter_map<T: send, U: send>(task.Pool pool, iter.Iter<T> source, iter.Mapper<T, option<U>> choose) -> iter.Iter<result<U>> {
+    let results = map(pool, source, choose);
+    iter.filter_map(results, |row| {
+        match row {
+            ok(some(value)) { some(ok(value)) }
+            ok(none()) { none() }
+            err(problem) { some(err(problem)) }
+        }
+    })
+}
+
+fn filter<T: send>(task.Pool pool, iter.Iter<T> source, iter.Mapper<T, bool> keep) -> iter.Iter<result<T>> {
+    filter_map(pool, source, |value| {
+        if keep(value) { some(value) } else { none() }
+    })
+}
+
+fn try_for_each<T: send>(task.Pool pool, iter.Iter<T> source, iter.Mapper<T, result<unit>> visit) -> result<unit> {
+    let mut cursor = try_map(pool, source, visit);
+    while let some((status, next)) = iter.next(cursor) {
+        status?;
+        cursor = next;
+    }
+    ok(())
+}
+
+// Adjacent pairs keep their left-to-right order. A lone final item moves
+// up a level unchanged. The reducing function should be associative.
+fn reduce<T: send>(task.Pool pool, mut iter.Iter<T> source, iter.Reducer<T, T> combine) -> result<option<T>> {
+    loop {
+        let pairs = iter.chunks(source, 2);
+        let merged = map(pool, pairs, |pair| {
+            if list_len(pair) == 1 { pair[0] } else { combine(pair[0], pair[1]) }
+        });
+        let row = iter.try_collect(merged)?;
+        if list_len(row) < 2 { return ok(list_first(row)); }
+        source = iter.from_list(row);
+    }
+}

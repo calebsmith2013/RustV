@@ -16,7 +16,7 @@ COMPILER_SOURCES += core/lantern_scene.rv core/lantern_motion.rv core/lantern_an
 COMPILER_SOURCES += core/lantern_burst.rv core/lantern_sparks.rv
 COMPILER_SOURCES += core/lantern_terrain.rv core/editing.rv stdlib/modules/editing_types.rs
 COMPILER_SOURCES += core/graph.rv stdlib/modules/graph_types.rs
-COMPILER_SOURCES += core/algorithms.rv core/streams.rv
+COMPILER_SOURCES += core/algorithms.rv core/parallel.rv core/streams.rv
 COMPILER_SOURCES += core/binary.rv stdlib/modules/binary_types.rs
 COMPILER_SOURCES += core/ranges.rv stdlib/modules/ranges_types.rs
 COMPILER_SOURCES += core/iter.rv stdlib/modules/iter_types.rs
@@ -58,7 +58,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv editing geo glob graph grid history io iter matrix music numeric option pcm ranges resample result stats streams test time tween unicode))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms binary collections csv editing geo glob graph grid history io iter matrix music numeric option parallel pcm ranges resample result stats streams test time tween unicode))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -361,6 +361,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/numeric.rs build/numeric-stage2.rs
 	build/rustv2 emit-module core/streams.rv -o build/streams-stage2.rs
 	cmp build/streams.rs build/streams-stage2.rs
+	build/rustv2 emit-module core/parallel.rv -o build/parallel-stage2.rs
+	cmp build/parallel.rs build/parallel-stage2.rs
 	build/rustv2 emit-module core/option.rv -o build/option-stage2.rs
 	cmp build/option.rs build/option-stage2.rs
 	build/rustv2 emit-module core/result.rv -o build/result-stage2.rs
@@ -639,6 +641,10 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/scene_motion.py
 	python3 tests/desktop_actions.py
 	python3 tests/task_channels.py
+	python3 tests/parallel.py
+	rustc --edition=2021 --test tests/task_pool.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib \
+	    --extern tokio=build/$$(grep '^stdlib-deps/libtokio-' build/sdk-deps.list) -o build/test-task-pool
+	build/test-task-pool
 	python3 tests/sqlite_snapshot.py build/rustv0 build/rustv1
 	python3 tests/sqlite_store.py build/rustv0 build/rustv1
 	python3 tests/local_http.py build/rustv0 build/rustv1

@@ -33,7 +33,7 @@ Run `rustv --modules` for your native SDK. Compare [target support](cli.md#list-
 | Text, bytes, encoding and source analysis | [binary](api/binary.md), [bytes](api/bytes.md), [editing](api/editing.md), [encoding](api/encoding.md), [regex](api/regex.md), [syntax](api/syntax.md), [text](api/text.md), [unicode](api/unicode.md) |
 | Structured data, documents and settings | [csv](api/csv.md), [document](api/document.md), [json](api/json.md), [parquet](api/parquet.md), [toml](api/toml.md), [xml](api/xml.md) |
 | Collections, lazy iteration and algorithms | [algorithms](api/algorithms.md), [collections](api/collections.md), [graph](api/graph.md), [grid](api/grid.md), [history](api/history.md), [iter](api/iter.md), [ranges](api/ranges.md), [seq](api/seq.md) |
-| Failure, optional values, background work and tests | [error](api/error.md), [option](api/option.md), [result](api/result.md), [task](api/task.md), [test](api/test.md) |
+| Failure, optional values, background work and tests | [error](api/error.md), [option](api/option.md), [result](api/result.md), [parallel](api/parallel.md), [task](api/task.md), [test](api/test.md) |
 | Numbers, vectors, samples and statistics | [geo](api/geo.md), [math](api/math.md), [matrix](api/matrix.md), [numeric](api/numeric.md), [random](api/random.md), [stats](api/stats.md) |
 | Networking, repository tools and identifiers | [git](api/git.md), [http](api/http.md), [ids](api/ids.md), [lfs](api/lfs.md), [net](api/net.md), [url](api/url.md), [uuid](api/uuid.md) |
 | Images, sound, animation and input | [audio](api/audio.md), [color](api/color.md), [music](api/music.md), [pcm](api/pcm.md), [qr](api/qr.md), [raster](api/raster.md), [resample](api/resample.md), [sdl](api/sdl.md), [tween](api/tween.md), [wav](api/wav.md) |

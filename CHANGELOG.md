@@ -4,6 +4,8 @@
 
 ### Added
 
+- Use `task.pool` to reuse native workers across calls. `task.scope` accepts bounded submissions through `task.fork`, returns values in submission order and stops siblings on failure. New `std parallel` operators map and filter lazy inputs in pool-sized batches, visit fallible items and reduce adjacent pairs in order.
+
 - Native `std streams` exposes RustV `Reader` and `Writer` traits, memory and file adapters, buffering, exact reads and resumable transfers. Implement either trait on a local record. `io.flush` sends pending bytes through while leaving staged files open for an explicit commit.
 
 - [`std algorithms`](docs/api/algorithms.md) adds key-based binary search, overlapping pattern matches, stable radix sorting, rank selection and checked counts. Combinations, permutations, products and subsets can be consumed lazily with `std iter`.
