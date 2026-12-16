@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std io;
+use std math;
+use std numeric as n;
+
+fn main() -> result<unit> {
+    while let some(line) = io.read_line()? {
+        let a = math.from_bits64(parse_int(line)?);
+        let b = math.from_bits64(parse_int(option_ok_or(io.read_line()?, "missing b")?)?);
+        let c = math.from_bits64(parse_int(option_ok_or(io.read_line()?, "missing c")?)?);
+        if let some((x, y)) = n.quadratic(a, b, c) {
+            print(f"{math.bits64(x.real)} {math.bits64(x.imag)} {math.bits64(y.real)} {math.bits64(y.imag)}");
+        } else {
+            print("none");
+        }
+    }
+    ok(())
+}

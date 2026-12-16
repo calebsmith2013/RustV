@@ -72,6 +72,8 @@ Run `python3 tests/stats_windows.py` for 5,352 windows compared with Python, ext
 
 `core/numeric.rv` uses double precision throughout. Normalize a complex divisor before squaring, use a scaled principal square root and recover the smaller real quadratic root from the product. Polynomial coefficients start at degree zero. The empty list denotes zero. Adaptive Simpson quadrature splits an absolute error budget, reuses parent samples and caps the number of callback evaluations. The error estimate assumes a smooth integrand.
 
+For `quadratic`, split the squared scale across both coefficients using their biased exponents. This keeps the product finite when one coefficient is subnormal and the other is near the largest double. Near cancellation, recover the errors in both products before classifying the roots. `tests/quadratic_cases.rv` exchanges bit patterns with `tests/numeric.py` so the reference can use an exact rational discriminant. `tests/numeric.rv` also exercises these boundaries on native and compiled WebAssembly targets.
+
 Keep the `mut fn` marker on RustV library callbacks in `tools/docs_api.py` and the generated signatures. `bootstrap/standard_types.rs::action_arity` and `bootstrap/declarations.rs::callback_slot` route them through the same lending callback adapter as source functions. Host task retries and Lantern updates keep their own ABI. Run `python3 tests/numeric.py` for callback order, forwarding, function values, limits, signed zero, scaled inputs and independent arithmetic checks.
 
 ## Linear algebra

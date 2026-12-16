@@ -182,33 +182,64 @@ fn area(Polynomial p, f64 a, f64 b) -> f64 {
 // root using the product c / a. Use a conjugate pair for complex roots.
 fn quadratic(f64 a, f64 b, f64 c) -> option<(Complex, Complex)> {
     if a == 0f64 || !math.finite64(a) || !math.finite64(b) || !math.finite64(c) { return none(); }
-    if b == 0f64 && c == 0f64 { return some((Complex(0f64, 0f64), Complex(0f64, 0f64))); }
-    // Scale by a power of two near the root of |a*c| or |b|. Avoid
-    // squaring an unscaled coefficient or dividing the smaller one by
-    // the largest when that ratio could underflow.
-    let geometric = math.sqrt64(math.abs64(a)) * math.sqrt64(math.abs64(c));
-    let largest = math.max64(geometric, math.abs64(b));
-    let power = math.bits64(largest) >> 52;
-    let scale = if power == 0 { largest } else { math.from_bits64(power << 52) };
-    let y = b / scale;
-    let mut product = (a / scale) * (c / scale);
-    if !math.finite64(product) || (c != 0f64 && product == 0f64) {
-        let term = geometric / scale;
-        product = if (a < 0f64) == (c < 0f64) { term * term } else { -(term * term) };
+    if c == 0f64 {
+        let root = -b / a;
+        if !math.finite64(root) { return none(); }
+        return some((Complex(root, 0f64), Complex(0f64, 0f64)));
     }
-    let d = y * y - 4f64 * product;
+    // Divide b by a power of two near max(|b|, sqrt(|a*c|)). Split the
+    // squared scale between a and c so neither division overflows, even
+    // with one subnormal coefficient and one near the largest double.
+    let (large, small) = if math.abs64(a) > math.abs64(c) { (a, c) } else { (c, a) };
+    let geometric = math.sqrt64(math.abs64(large)) * math.sqrt64(math.abs64(small));
+    let exponent = math.bits64(math.max64(geometric, math.abs64(b))) >> 52;
+    let power = if exponent == 0 { 1 } else { exponent };
+    // The biased exponents must sum to twice power. Keep both at
+    // least 1 so each divisor is a normal, nonzero power of two.
+    let top = math.bits64(math.abs64(large)) >> 52;
+    let high = if top < power { power } else if top >= power * 2 { power * 2 - 1 } else { top };
+    let scale = math.from_bits64(power << 52);
+    let x = large / math.from_bits64(high << 52);
+    let z = small / math.from_bits64((power * 2 - high) << 52);
+    let y = b / scale;
+    let square = y * y;
+    let product = x * z;
+    let mut d = square - 4f64 * product;
+    // Near repeated roots the subtraction can erase every significant
+    // bit. Recover the rounding errors of both products with Dekker splits.
+    if product > 0f64 && math.abs64(d) <= square / 2f64 {
+        let split = 134217729f64; // 2^27 + 1 for the 53-bit significand
+        let tx = split * x;
+        let ty = split * y;
+        let tz = split * z;
+        let xh = tx - (tx - x);
+        let yh = ty - (ty - y);
+        let zh = tz - (tz - z);
+        let xl = x - xh;
+        let yl = y - yh;
+        let zl = z - zh;
+        let square_error = ((yh * yh - square) + 2f64 * yh * yl) + yl * yl;
+        let product_error = (((xh * zh - product) + xl * zh) + xh * zl) + xl * zl;
+        d += square_error - 4f64 * product_error;
+    }
+    // Work with the numerator of the larger real root or the imaginary
+    // component. Dividing the scale or c first can overflow even when
+    // both roots fit. Keep the factors apart at the limits of f64.
+    let half = math.sqrt64(math.abs64(d)) / 2f64;
+    let q = if d < 0f64 { half } else if y < 0f64 { half - y / 2f64 } else { -(half + y / 2f64) };
+    let numerator = q * scale;
+    let normal = math.finite64(numerator) && math.abs64(numerator) >= math.from_bits64(1 << 52);
+    let first = if normal { numerator / a } else { q * (scale / a) };
+    if !math.finite64(first) { return none(); }
     if d < 0f64 {
-        let re = -(b / a) / 2f64;
-        let im = (math.sqrt64(-d) / 2f64) * (scale / math.abs64(a));
-        if !math.finite64(re) || !math.finite64(im) { return none(); }
-        let root = Complex(re, im);
+        let twice = a + a;
+        let re = if math.finite64(twice) { -b / twice } else { (-b / 2f64) / a };
+        if !math.finite64(re) { return none(); }
+        let root = Complex(re, math.abs64(first));
         return some((root, conjugate(root)));
     }
-    let delta = math.sqrt64(d);
-    let q = if y < 0f64 { (delta - y) / 2f64 } else { -(delta + y) / 2f64 };
-    let first = if math.abs64(q) <= 1f64 { (q * scale) / a } else { q * (scale / a) };
-    let second = if q == 0f64 { 0f64 } else { (c / scale) / q };
-    if !math.finite64(first) || !math.finite64(second) { return none(); }
+    let second = if normal { c / numerator } else { (c / scale) / q };
+    if !math.finite64(second) { return none(); }
     some((Complex(first, 0f64), Complex(second, 0f64)))
 }
 

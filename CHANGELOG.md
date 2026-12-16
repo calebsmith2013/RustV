@@ -82,6 +82,8 @@
 
 ### Fixed
 
+- `numeric.quadratic` keeps finite roots when an intermediate ratio would overflow. Near a repeated root it distinguishes real and complex pairs even when the products in the discriminant round to the same value.
+
 - The [language guide](docs/language.md) uses a valid function name in the `where` example and type-first parameters in the associated type example. `make check-language` now checks complete guide programs across all stages and compares native output with the guide.
 
 - Checks and editor fixes recognize missing semicolons before `defer`, `spawn`, `loop`, `break` and `continue`. A completed loop or cleanup block no longer hides independent errors after a broken initializer.

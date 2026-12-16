@@ -165,7 +165,9 @@ Compute the signed definite integral using an antiderivative. Exchanging the end
 
 ### `numeric.quadratic`
 
-Solve a·x² + b·x + c = 0. Pass **a, b, c** in that order. The result contains both roots, with a repeated root appearing twice. For distinct real roots the calculation finds the larger magnitude first and recovers the smaller using their product. For a conjugate pair the positive imaginary component comes first. The function returns `none()` for a zero leading coefficient, nonfinite input or nonfinite roots.
+Solve a·x² + b·x + c = 0. Pass **a, b, c** in that order. The result contains both roots, with a repeated root appearing twice. Power-of-two scaling avoids overflow from squaring large coefficients. When the discriminant is close to zero, the calculation accounts for rounding in both products. The roots can still be sensitive to small changes in the input coefficients.
+
+For distinct real roots the calculation finds the larger magnitude first and recovers the smaller using their product. For a conjugate pair the positive imaginary component comes first. The function returns `none()` for a zero leading coefficient, nonfinite input or nonfinite roots.
 
 ## Integrate a function
 
