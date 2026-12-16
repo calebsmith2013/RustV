@@ -2274,15 +2274,16 @@ mod scanner {
             }
             let end = usize::try_from(span.p_end).map_err(|_| "invalid span")?;
             let raw = source.get(start..end).ok_or("invalid token boundary")?;
-            let c = raw.chars().next().ok_or("empty token")?;
-            if c == '"' {
-                tokens.push(super::literals::quoted(&mut raw[1..].chars())?);
-            } else if c.is_ascii_digit() && super::literals::is_float(raw) {
-                tokens.push(super::literals::float(raw)?);
-            } else if c.is_ascii_alphanumeric() || c == '_' || "()[]{},;:.=+-*/%<>!&|^~?".contains(c) {
-                tokens.push(raw.to_owned());
-            } else {
-                return Err(format!("unexpected character {c:?}"));
+            // Non-ASCII punctuation is rejected by scan_tokens. Only
+            // quoted tokens may contain UTF-8 beyond their first byte.
+            match *raw.as_bytes().first().ok_or("empty token")? {
+                b'"' => tokens.push(super::literals::quoted(&mut raw[1..].chars())?),
+                b'0'..=b'9' if super::literals::is_float(raw) => tokens.push(super::literals::float(raw)?),
+                b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'0'..=b'9'
+                | b'(' | b')' | b'[' | b']' | b'{' | b'}' | b',' | b';' | b':' | b'.'
+                | b'=' | b'+' | b'-' | b'*' | b'/' | b'%' | b'<' | b'>' | b'!' | b'&'
+                | b'|' | b'^' | b'~' | b'?' => tokens.push(raw.to_owned()),
+                byte => return Err(format!("unexpected character {:?}", char::from(byte))),
             }
         }
         Ok(tokens)

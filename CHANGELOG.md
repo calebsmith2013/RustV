@@ -44,6 +44,8 @@
 
 ### Changed
 
+- RustV now emits both single and chained operators into one reusable output buffer. Statement parsing avoids extra token copies and the scanner checks ASCII punctuation directly.
+
 - The frontend benchmark interleaves all workloads in each round, rotates the driver order per case and checks each translation against its own warmup. This makes repeated comparisons less sensitive to changes in CPU speed.
 
 - Expression parsing borrows names and numeric tokens, reuses local binding lookups and passes the decoded operator to RustV for precedence. This removes temporary text allocations from the checking and translation paths.

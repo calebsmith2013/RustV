@@ -9,6 +9,16 @@ root = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as tmp:
     source = Path(tmp) / "mixed.rv"
     output = Path(tmp) / "mixed.rs"
+    # Rebinding the output buffer in each loop iteration must transfer it.
+    # A clone here copies the growing expression once per operator.
+    for n in range(3):
+        driver = root / "build" / f"rustv{n}"
+        subprocess.run([driver, "emit-sync", "--inline", root / "compiler/instructions.rv",
+                        root / "compiler/expressions.rv", "-o", output], check=True)
+        renderer = output.read_text().split("fn rv_binary_expression(", 1)[1].split("pub use ", 1)[0]
+        assert "Clone::clone(&p_out)" not in renderer
+        for step in ("open", "middle", "close"):
+            assert f"rv_binary_{step}(p_out," in renderer
     comparisons = root / "tests/comparison_reads.rv"
     program(Path(tmp), comparisons, "last first left\n")
     for n in range(3):

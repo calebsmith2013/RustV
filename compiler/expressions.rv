@@ -18,42 +18,45 @@ fn binary_operator(Opcode op) -> int {
 
 copy struct BinaryStep(Opcode op, int left, int right);
 
-fn binary_open(Opcode op) -> text {
+fn binary_open(mut text out, Opcode op) -> text {
     match op {
-        Opcode::Add { "RvAdd::rv_plus(" }
-        Opcode::ShiftLeft { "RvInteger::rv_shift_left(" }
-        Opcode::ShiftRight { "RvInteger::rv_shift_right(" }
-        _ { "(" }
+        Opcode::Add { text_append(out, "RvAdd::rv_plus("); }
+        Opcode::ShiftLeft { text_append(out, "RvInteger::rv_shift_left("); }
+        Opcode::ShiftRight { text_append(out, "RvInteger::rv_shift_right("); }
+        _ { text_append(out, "("); }
     }
+    out
 }
 
-fn binary_middle(Opcode op) -> text {
+fn binary_middle(mut text out, Opcode op) -> text {
     match op {
-        Opcode::Add | Opcode::ShiftLeft | Opcode::ShiftRight { "," }
-        Opcode::Subtract { " - " }
-        Opcode::Multiply { " * " }
-        Opcode::Divide { " / " }
-        Opcode::Remainder { " % " }
-        Opcode::BitAnd { " & RvInteger::bits(" }
-        Opcode::BitOr { " | RvInteger::bits(" }
-        Opcode::BitXor { " ^ RvInteger::bits(" }
-        Opcode::And { " && " }
-        Opcode::Or { " || " }
-        Opcode::Equal { " == " }
-        Opcode::Unequal { " != " }
-        Opcode::Less { " < " }
-        Opcode::LessEqual { " <= " }
-        Opcode::Greater { " > " }
-        Opcode::GreaterEqual { " >= " }
-        Opcode::Store { " = " }
+        Opcode::Add | Opcode::ShiftLeft | Opcode::ShiftRight { text_append(out, ","); }
+        Opcode::Subtract { text_append(out, " - "); }
+        Opcode::Multiply { text_append(out, " * "); }
+        Opcode::Divide { text_append(out, " / "); }
+        Opcode::Remainder { text_append(out, " % "); }
+        Opcode::BitAnd { text_append(out, " & RvInteger::bits("); }
+        Opcode::BitOr { text_append(out, " | RvInteger::bits("); }
+        Opcode::BitXor { text_append(out, " ^ RvInteger::bits("); }
+        Opcode::And { text_append(out, " && "); }
+        Opcode::Or { text_append(out, " || "); }
+        Opcode::Equal { text_append(out, " == "); }
+        Opcode::Unequal { text_append(out, " != "); }
+        Opcode::Less { text_append(out, " < "); }
+        Opcode::LessEqual { text_append(out, " <= "); }
+        Opcode::Greater { text_append(out, " > "); }
+        Opcode::GreaterEqual { text_append(out, " >= "); }
+        Opcode::Store { text_append(out, " = "); }
     }
+    out
 }
 
-fn binary_close(Opcode op) -> text {
+fn binary_close(mut text out, Opcode op) -> text {
     match op {
-        Opcode::BitAnd | Opcode::BitOr | Opcode::BitXor { "))" }
-        _ { ")" }
+        Opcode::BitAnd | Opcode::BitOr | Opcode::BitXor { text_append(out, "))"); }
+        _ { text_append(out, ")"); }
     }
+    out
 }
 
 fn binary_pair(text lhs, Opcode op, text rhs) -> text {
@@ -65,7 +68,11 @@ fn binary_pair(text lhs, Opcode op, text rhs) -> text {
         let value = if lhs == "Option::None" { rhs } else { lhs };
         return text_join(["::core::option::Option::", method, "(&(", value, "))"], "");
     }
-    text_join([binary_open(op), lhs, binary_middle(op), rhs, binary_close(op)], "")
+    let mut out = binary_open("", op);
+    text_append(out, lhs);
+    out = binary_middle(out, op);
+    text_append(out, rhs);
+    binary_close(out, op)
 }
 
 // Leaves occupy slots 0..count. Every instruction adds one slot. Visit
@@ -81,59 +88,32 @@ fn binary_expression(list<text> values, list<BinaryStep> steps) -> text {
             continue;
         }
         let step = steps[slot - count];
-        // Mirror the pair delimiters as literal appends. Returning a
-        // String for every delimiter would allocate three times per step.
+        let op = step.op;
         if phase == 3 {
             text_append(out, "))");
         } else if phase == 2 {
-            match step.op {
-                Opcode::BitAnd | Opcode::BitOr | Opcode::BitXor { text_append(out, "))"); }
-                _ { text_append(out, ")"); }
-            }
+            out = binary_close(out, op);
         } else if phase == 1 {
-            match step.op {
-                Opcode::Add | Opcode::ShiftLeft | Opcode::ShiftRight { text_append(out, ","); }
-                Opcode::Subtract { text_append(out, " - "); }
-                Opcode::Multiply { text_append(out, " * "); }
-                Opcode::Divide { text_append(out, " / "); }
-                Opcode::Remainder { text_append(out, " % "); }
-                Opcode::BitAnd { text_append(out, " & RvInteger::bits("); }
-                Opcode::BitOr { text_append(out, " | RvInteger::bits("); }
-                Opcode::BitXor { text_append(out, " ^ RvInteger::bits("); }
-                Opcode::And { text_append(out, " && "); }
-                Opcode::Or { text_append(out, " || "); }
-                Opcode::Equal { text_append(out, " == "); }
-                Opcode::Unequal { text_append(out, " != "); }
-                Opcode::Less { text_append(out, " < "); }
-                Opcode::LessEqual { text_append(out, " <= "); }
-                Opcode::Greater { text_append(out, " > "); }
-                Opcode::GreaterEqual { text_append(out, " >= "); }
-                Opcode::Store { text_append(out, " = "); }
-            }
+            out = binary_middle(out, op);
             push(pending, (slot, 2));
             push(pending, (step.right, 0));
         } else {
-            if step.op == Opcode::Equal || step.op == Opcode::Unequal {
+            if op == Opcode::Equal || op == Opcode::Unequal {
                 let a = step.left < count && values[step.left] == "Option::None";
                 let b = step.right < count && values[step.right] == "Option::None";
                 if a && b {
-                    text_append(out, if step.op == Opcode::Equal { "true" } else { "false" });
+                    text_append(out, if op == Opcode::Equal { "true" } else { "false" });
                     continue;
                 }
                 if a || b {
-                    text_append(out, if step.op == Opcode::Equal { "::core::option::Option::is_none(&(" }
+                    text_append(out, if op == Opcode::Equal { "::core::option::Option::is_none(&(" }
                         else { "::core::option::Option::is_some(&(" });
                     push(pending, (slot, 3));
                     push(pending, (if a { step.right } else { step.left }, 0));
                     continue;
                 }
             }
-            match step.op {
-                Opcode::Add { text_append(out, "RvAdd::rv_plus("); }
-                Opcode::ShiftLeft { text_append(out, "RvInteger::rv_shift_left("); }
-                Opcode::ShiftRight { text_append(out, "RvInteger::rv_shift_right("); }
-                _ { text_append(out, "("); }
-            }
+            out = binary_open(out, op);
             push(pending, (slot, 1));
             push(pending, (step.left, 0));
         }

@@ -25,10 +25,9 @@ fn assignment_at(list<text> tokens, int start) -> bool {
     let count = list_len(tokens);
     let mut pos = start + 1;
     while pos < count {
-        let word = tokens[pos];
-        if word == "." {
+        if tokens[pos] == "." {
             pos += 2;
-        } else if word == "[" {
+        } else if tokens[pos] == "[" {
             pos += 1;
             let mut depth = 1;
             while pos < count && depth > 0 {
@@ -37,14 +36,14 @@ fn assignment_at(list<text> tokens, int start) -> bool {
                 pos += 1;
             }
         } else {
-            if word == "=" || word == "+=" || word == "-=" || word == "*=" ||
-                word == "/=" || word == "%=" { return true; }
+            if tokens[pos] == "=" || tokens[pos] == "+=" || tokens[pos] == "-=" || tokens[pos] == "*=" ||
+                tokens[pos] == "/=" || tokens[pos] == "%=" { return true; }
             if pos + 1 >= count { return false; }
-            if word == "&" || word == "|" || word == "^" { return tokens[pos + 1] == "="; }
+            if tokens[pos] == "&" || tokens[pos] == "|" || tokens[pos] == "^" { return tokens[pos + 1] == "="; }
             // Keep both > tokens in a nested type. Only a place at the
             // start of a statement can use these tokens as a shift update.
-            if word == "<" && tokens[pos + 1] == "<=" { return true; }
-            return (word == ">" || word == "<") && tokens[pos + 1] == word &&
+            if tokens[pos] == "<" && tokens[pos + 1] == "<=" { return true; }
+            return (tokens[pos] == ">" || tokens[pos] == "<") && tokens[pos + 1] == tokens[pos] &&
                 pos + 2 < count && tokens[pos + 2] == "=";
         }
     }
@@ -54,19 +53,18 @@ fn assignment_at(list<text> tokens, int start) -> bool {
 fn binding_statement(list<text> tokens, int start) -> ParsedStatement {
     let mutable = start < list_len(tokens) && tokens[start] == "mut";
     let pos = if mutable { start + 1 } else { start };
-    let name = type_token(tokens, pos);
-    if name == "" {
+    if pos >= list_len(tokens) || tokens[pos] == "" {
         return ParsedStatement(Statement::Failure("unexpected end of file"), pos);
     }
-    let head = text_byte_at(name, 0);
-    let pattern = name == "true" || name == "false" || name == "-" || name == "[" || name == "(" ||
+    let head = text_byte_at(tokens[pos], 0);
+    let pattern = tokens[pos] == "true" || tokens[pos] == "false" || tokens[pos] == "-" || tokens[pos] == "[" || tokens[pos] == "(" ||
         digit(head) || head == 34 || (pos + 1 < list_len(tokens) &&
-            (tokens[pos + 1] == "(" || (name == "_" && (tokens[pos + 1] == "=" || tokens[pos + 1] == "as")))) ||
+            (tokens[pos + 1] == "(" || (tokens[pos] == "_" && (tokens[pos + 1] == "=" || tokens[pos + 1] == "as")))) ||
         (pos + 2 < list_len(tokens) && tokens[pos + 1] == ":" && tokens[pos + 2] == ":");
     if !pattern && !letter(head) {
-        return ParsedStatement(Statement::Failure("expected identifier, got " + name), pos + 1);
+        return ParsedStatement(Statement::Failure("expected identifier, got " + tokens[pos]), pos + 1);
     }
-    return ParsedStatement(Statement::Bind::{name, mutable, pattern}, pos + 1);
+    return ParsedStatement(Statement::Bind::{name: tokens[pos], mutable, pattern}, pos + 1);
 }
 
 fn required_token(text word, text expected) -> text {
@@ -76,34 +74,34 @@ fn required_token(text word, text expected) -> text {
 }
 
 fn parse_statement(list<text> tokens, int pos, bool in_loop) -> ParsedStatement {
-    if pos < list_len(tokens) && tokens[pos] == "let" { return binding_statement(tokens, pos + 1); }
-    let word = type_token(tokens, pos);
-    if word == "for" { return ParsedStatement(Statement::For, pos); }
-    if word == "defer" { return ParsedStatement(Statement::Defer, pos + 1); }
-    if word == "return" {
+    if pos >= list_len(tokens) { return ParsedStatement(Statement::Evaluate, pos); }
+    if tokens[pos] == "let" { return binding_statement(tokens, pos + 1); }
+    if tokens[pos] == "for" { return ParsedStatement(Statement::For, pos); }
+    if tokens[pos] == "defer" { return ParsedStatement(Statement::Defer, pos + 1); }
+    if tokens[pos] == "return" {
         if type_token(tokens, pos + 1) == ";" {
             return ParsedStatement(Statement::Return(false), pos + 2);
         }
         return ParsedStatement(Statement::Return(true), pos + 1);
     }
-    if word == "while" { return ParsedStatement(Statement::While, pos + 1); }
-    if word == "loop" && type_token(tokens, pos + 1) == "{" {
+    if tokens[pos] == "while" { return ParsedStatement(Statement::While, pos + 1); }
+    if tokens[pos] == "loop" && type_token(tokens, pos + 1) == "{" {
         return ParsedStatement(Statement::Loop, pos + 1);
     }
-    if word == "break" || word == "continue" {
-        if !in_loop { return ParsedStatement(Statement::Failure(word + " outside a loop"), pos + 1); }
+    if tokens[pos] == "break" || tokens[pos] == "continue" {
+        if !in_loop { return ParsedStatement(Statement::Failure(tokens[pos] + " outside a loop"), pos + 1); }
         let next = type_token(tokens, pos + 1);
         if next == "" { return ParsedStatement(Statement::Failure("unexpected end of file"), pos + 1); }
-        if word == "break" && next != ";" && next != "}" && next != "@}" {
+        if tokens[pos] == "break" && next != ";" && next != "}" && next != "@}" {
             return ParsedStatement(Statement::BreakValue, pos + 1);
         }
         if next != ";" { return ParsedStatement(Statement::Failure(required_token(next, ";")), pos + 2); }
-        return ParsedStatement(Statement::Exit(word), pos + 2);
+        return ParsedStatement(Statement::Exit(tokens[pos]), pos + 2);
     }
     if assignment_at(tokens, pos) { return ParsedStatement(Statement::Assignment, pos); }
-    if word == "spawn" { return ParsedStatement(Statement::Spawn, pos); }
-    if word == "if" || word == "match" {
-        return ParsedStatement(Statement::Branch(word == "if"), pos + 1);
+    if tokens[pos] == "spawn" { return ParsedStatement(Statement::Spawn, pos); }
+    if tokens[pos] == "if" || tokens[pos] == "match" {
+        return ParsedStatement(Statement::Branch(tokens[pos] == "if"), pos + 1);
     }
     return ParsedStatement(Statement::Evaluate, pos);
 }
