@@ -50,3 +50,19 @@ fn decimal_length(text token) -> bool {
         if n > 4294967295 { return false; }
     }
 }
+
+// An explicit array operation can use a parenthesized right shift. Stop
+// before the closing angle bracket, an optional comma or a broken call.
+fn length_argument_end(list<text> words, int start) -> int {
+    let mut depth = 0;
+    for i in start..list_len(words) {
+        match words[i] {
+            "(" { depth += 1; }
+            ")" { if depth == 0 { return i; } depth -= 1; }
+            ">" | "," { if depth == 0 { return i; } }
+            ";" | "}" { return i; }
+            _ {}
+        }
+    }
+    list_len(words)
+}

@@ -34,7 +34,7 @@
 
 - Generic functions, methods, records, enums and implementations accept trailing `where` clauses. Bounds combine with inline declarations and participate in editor method lookup.
 
-- Fixed-size `array<T, N>` values support constant lengths, repeated and explicit literals, iteration, checked indexed writes and nested arrays. Use `array_len`, `array_get` and `array_to_list` for inspection, optional reads and growable copies.
+- Fixed-size `array<T, N>` values support constant lengths, repeated and explicit literals, iteration, checked indexed writes and nested arrays. Use `array_len`, `array_get` and `array_to_list` for inspection, optional reads and growable copies. Explicit calls and function values accept a constant length or `_` as their second argument, as in `array_len::<u8, 4>`.
 
 - [Fixed-width integers](docs/language.md#fixed-width-integers) include `u8`, `u16`, `u32`, `i8`, `i16` and `i32`. Use suffixes such as `255u8` or `-2i16` in constants, ranges and patterns. Shifts and bit formatting use the operand width. Checked conversions such as [`to_u8`](docs/api/core.md#convert-fixed-width-integers) return an option. Generic integer math and C exports support each width.
 

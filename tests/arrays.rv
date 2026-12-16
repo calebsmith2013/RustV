@@ -14,6 +14,10 @@ fn swap<T>(Pair<T> a) -> array<T, 1 + 1> {
     array[a[1], a[0]]
 }
 
+fn size(fn(array<int, 2>) -> int measure) -> int {
+    measure(array[2, 3])
+}
+
 fn main() -> result<unit> {
     let mut letters = array[again(); COUNT];
     let previous = letters;
@@ -41,6 +45,16 @@ fn main() -> result<unit> {
     }
     if score != 22 || array_to_list(board.rows[0]) != [1, 7] {
         return err("matrix");
+    }
+    let length = array_len::<int, COUNT>;
+    if length(board.rows[0]) != 2 || size(array_len::<_, (WIDTH >> 1)>) != 2 {
+        return err("length callback");
+    }
+    if array_to_list::<text, 1 + 1>(letters) != ["x", "xy"] ||
+        array_get::<u8, _>(row.bytes, 3) != some(255u8) ||
+        array_len::<_, _>(empty) != 0 ||
+        array_len::<array<int, 2>, COUNT>(board.rows) != 2 {
+        return err("length arguments");
     }
     let ranks = set[array[1, 2], array[1, 2]];
     if set_len(ranks) != 1 {

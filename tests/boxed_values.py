@@ -28,9 +28,9 @@ def check(code, error=None):
 def calls():
     # Exercise each declared parameter in the original order. Use different
     # key and payload types to catch a swapped K and V or a swapped T and E.
-    types = {"T": "int", "K": "text", "V": "int", "E": "bool"}
+    types = {"T": "int", "K": "text", "V": "int", "E": "bool", "N": "4"}
     values = {"bool": "true", "int": "0", "T": "1", "K": '"key"', "E": "false",
-              "list<T>": "[1]", "set<T>": "values", "map<K, V>": "lookup",
+              "array<T, N>": "array[1, 2, 3, 4]", "list<T>": "[1]", "set<T>": "values", "map<K, V>": "lookup",
               "option<T>": "some(1)", "option<int>": "none()", "result<T, E>": "ok(4)",
               "box<T>": "box(1)", "fn(T) -> K": "|n| int_text(n)", "fn(T, T) -> bool": "|a,b| a < b"}
     for row in (ROOT / "bootstrap/standard.api").read_text().splitlines():

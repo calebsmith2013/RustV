@@ -427,7 +427,7 @@ fn main() -> result<unit> {
 
 ### `array_len`
 
-Returns the compile-time length as an `int`, including zero for an empty array.
+Returns the compile-time length as an `int`, including zero for an empty array. For a callback with a particular length, use a function value such as `let count = array_len::<u16, 3>;`.
 
 ### `array_get`
 

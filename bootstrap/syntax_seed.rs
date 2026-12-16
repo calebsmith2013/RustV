@@ -633,3 +633,18 @@ pub(super) fn local_list(words: Arc<Vec<String>>, name: usize, first: usize) -> 
     }
     None
 }
+
+// Seed equivalent of compiler/arrays.rv for explicit length arguments.
+pub(super) fn length_argument_end(words: Arc<Vec<String>>, start: usize) -> usize {
+    let mut depth = 0;
+    for (i, word) in words.iter().enumerate().skip(start) {
+        match word.as_str() {
+            "(" => depth += 1,
+            ")" | ">" | "," if depth == 0 => return i,
+            ")" => depth -= 1,
+            ";" | "}" => return i,
+            _ => (),
+        }
+    }
+    words.len()
+}

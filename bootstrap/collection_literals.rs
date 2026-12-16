@@ -123,9 +123,7 @@ impl Parser {
                 self.discard()?;
                 let end = self.words.as_slice().iter().position(|w| w == "]")
                     .ok_or("expected ] after array length")?;
-                repeat = Some(super::super::constants::array_length(
-                    &self.words.as_slice()[..end], &self.declarations.constants)?);
-                self.words.pos += end;
+                repeat = Some(self.read_array_length(self.words.pos + end)?);
                 break;
             }
             if !self.at(",") { break; }
@@ -147,6 +145,45 @@ impl Parser {
         } else {
             Ok(format!("RvArray::<{ty},{size}>([{items}])"))
         }
+    }
+
+    fn read_array_length(&mut self, end: usize) -> Result<usize> {
+        let first = self.words.pos;
+        // Errors refer to the last consumed token. Highlight the expression
+        // (or its closing delimiter if empty) instead of the preceding comma.
+        self.discard()?;
+        let n = super::super::constants::array_length(
+            &self.words.all[first..end], &self.declarations.constants)?;
+        self.words.pos = end;
+        Ok(n)
+    }
+
+    // Resolve the callee before interpreting an argument as a constant.
+    // A source declaration can shadow a prelude operation with ordinary types.
+    pub(super) fn call_instantiation(&mut self, target: &str) -> Result<(Vec<String>, Vec<Id>)> {
+        if !super::operations::fixed_array(target) || self.declarations.is_function(target)
+            || self.declarations.constructor_fields(target).is_some()
+        {
+            return self.instantiation();
+        }
+        let (element, item) = self.collection_argument(true)?;
+        if self.at(">") {
+            self.discard()?;
+            return Err(format!("{} expects an element type and a constant length", &target[3..]));
+        }
+        self.expect(",")?;
+        let (length, size) = if self.at("_") {
+            self.discard()?;
+            self.collection_argument(false)?
+        } else {
+            let end = syntax::length_argument_end(self.words.all.clone(), self.words.pos);
+            let value = self.read_array_length(end)?.to_string();
+            let slot = self.declarations.typing.graph.atom(&value);
+            (value, slot)
+        };
+        if self.at(",") { self.discard()?; }
+        self.expect(">")?;
+        Ok((vec![element, length], vec![item, size]))
     }
 
     fn collection_argument(&mut self, explicit: bool) -> Result<(String, Id)> {

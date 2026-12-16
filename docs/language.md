@@ -1759,6 +1759,8 @@ fn main() {
 
 Use `array[1, 2, 3]` to infer the length or `array<int, 0>[]` for an explicit empty array. The repeated form `array[value; N]` evaluates `value` once and copies it to each slot. Plain `[value; count]` still creates a dynamically sized list. Parenthesize shifts in a length, as in `array<int, (1 << 3)>`.
 
+`array_len`, `array_get` and `array_to_list` infer both arguments from the array. To specify one or both, pass the element type first and the length second. For example, `array_get::<_, CHANNELS>(samples, 1)` checks the length while inferring the element type. You can store `array_len::<i16, 2>` as a function or pass it as a callback.
+
 Direct indexing checks bounds. The compiler diagnoses out-of-range literal and named constant indices when it knows the length. Other out-of-range indices stop execution. Use [`array_get`](api/core.md#keep-a-fixed-number-of-samples) for a recoverable read, and `array_to_list` for slicing or resizing. Large inline arrays can exhaust the stack. Choose a list for large buffers.
 
 ## Typed lists

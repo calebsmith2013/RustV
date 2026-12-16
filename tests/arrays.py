@@ -14,16 +14,24 @@ BAD = [
     ('fn a() { let v = array[1, "hi"]; }', 'expected `int`, found `text`'),
     ('fn a() { let v = array[1,2][2]; }', 'array index 2 is out of bounds'),
     ('const N=2; fn a() { let mut v = array[1,2]; v[N]=0; }', 'array index 2 is out of bounds'),
-    ('fn a(int n) { let v = array[1; n]; }', 'constant int'),
+    ('fn a(int n) { let v = array[1; n]; }', 'constant int', 'n'),
+    ('fn a() { let v = array[1; false]; }', 'constant int', 'false'),
     ('fn a(array<int, 1 / 0> v) {}', 'division by zero'),
     ('fn a(array<int, 2i8> v) {}', 'constant int'),
-    ('fn a(array<int, 4294967296> v) {}', 'array length exceeds'),
+    ('fn a(array<int, 4294967296> v) {}', 'array length exceeds', '4294967296'),
     ('fn a() { let v = array[]; }', 'cannot infer a complete type'),
     ('struct Loop(array<Loop, 1> data);', 'recursive value has no finite size'),
     ('fn a() { let values = array[1]; let x = array_get(values, ""); }', 'expected `int`, found `text`'),
     ('fn f<T>(array<T,2> v)->T { v[0] } fn a() { let n = f(array[1,2,3]); }', 'expected array length 2, found 3'),
     ('fn a() { let x = array_len(42); }', 'expected `array<'),
-    ('fn a() { let x = array_len::<int,int>(array[42]); }', 'expected `int`, found `1`'),
+    ('fn a() { let x = array_len::<int,int>(array[42]); }', 'constant int', 'int'),
+    ('fn a() { array_get::<int, 2>(array[1], 0); }', 'expected array length 2, found 1'),
+    ('fn a() { array_to_list::<_, (1/0)>(array[1]); }', 'division by zero'),
+    ('fn a(int n) { array_len::<_, n>(array[1]); }', 'constant int', 'n'),
+    ('fn a() { array_len::<int>(array[1]); }', 'element type and a constant length', '>'),
+    ('fn a() { array_len::<int, 4294967296>(array[1]); }', 'array length exceeds', '4294967296'),
+    ('fn a() { array_len::<int, >(array[1]); }', 'constant int', '>'),
+    ('fn a() { let f: fn(array<int, 3>) -> int = array_len::<int, 2>; }', 'expected array length'),
     ('fn a(array<int, > xs) {}', 'constant int'),
     ('fn a() { let xs = array[1; 3 - 4]; }', 'overflow'),
     ('fn a() { let xs = array[1, 2; 3]; }', 'one value before'),
@@ -56,7 +64,12 @@ fn main() -> result<unit> {
 ''')
     for stage in STAGES:
         assert execute(work, file, stage) == '{"rgb":[0,1,255]}\n'
-    for snippet, reason in BAD:
+    file.write_text('''fn array_len<T, U>(T left, U right) -> U { right }
+fn main() { print(array_len::<int, text>(1, "local")); }
+''')
+    for stage in STAGES:
+        assert execute(work, file, stage) == "local\n"
+    for snippet, reason, *highlight in BAD:
         file.write_text(snippet)
         errors = []
         for stage in STAGES:
@@ -64,6 +77,10 @@ fn main() -> result<unit> {
                                  text=True, capture_output=True, timeout=30)
             assert run.returncode == 1, (snippet, run)
             errors.append(json.loads(run.stdout)["diagnostics"])
-            assert reason in errors[-1][0]["message"], (snippet, run)
+            issue = errors[-1][0]
+            assert reason in issue["message"], (snippet, run)
+            if highlight:
+                loc = issue["location"]
+                assert snippet[loc["start"]:loc["end"]] == highlight[0], (stage, snippet, loc)
         assert all(row == errors[0] for row in errors), (snippet, errors)
     print(f"array values, inline storage and {len(BAD)} invalid programs checked")

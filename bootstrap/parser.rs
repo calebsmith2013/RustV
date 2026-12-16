@@ -1301,7 +1301,7 @@ impl Parser {
             let (suffix, slots) = if self.has_type_arguments() {
                 self.path_separator()?;
                 self.expect("<")?;
-                let (types, slots) = self.instantiation()?;
+                let (types, slots) = self.call_instantiation(&callback)?;
                 self.check_function_types(pos, &callback, types.len())?;
                 (format!("::<{}>", types.join(",")), slots)
             } else {
@@ -1884,7 +1884,7 @@ impl Parser {
         let target = self.qualified(token)?;
         self.path_separator()?;
         self.expect("<")?;
-        let (mut types, mut slots) = self.instantiation()?;
+        let (mut types, mut slots) = self.call_instantiation(&target)?;
         let n = types.len();
         match target.as_str() {
             "rv_some" | "rv_none" | "rv_ok" | "rv_err" => {

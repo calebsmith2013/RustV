@@ -1772,6 +1772,10 @@ mod scanner {
         super::ir::ExitPlan { actions: plan.p_actions.into_vec(), preserve: plan.p_preserve }
     }
 
+    pub(super) fn length_argument_end(words: Arc<Vec<String>>, start: usize) -> usize {
+        rv_length_argument_end(RvList(words), start as u64) as usize
+    }
+
     pub(super) fn array_lengths(words: &mut Vec<String>) -> Vec<(usize, usize)> {
         let source = RvList::new(std::mem::take(words));
         let lengths = rv_array_lengths(source.clone());

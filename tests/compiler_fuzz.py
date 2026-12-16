@@ -43,6 +43,7 @@ DECLARATIONS = [
     "fn same < T > ( T a , T b ) -> bool where T : eq { a == b }",
     "const N = 1 + 1 ; type Row < T > = array < T , N > ; "
     "fn first < T > ( Row < T > a ) -> T { a [ 0 ] }",
+    "const N = 4 ; fn count ( ) -> int { array_len :: < _ , ( N >> 1 ) > ( array [ 3 , 5 ] ) }",
     "fn repeat ( ) -> array < array < u16 , 2 > , 3 > { array [ array [ 0u16 ; 2 ] ; 3 ] }",
 ]
 HEADER_POOL = sorted(set(POOL) | set(" ".join(DECLARATIONS).split()))
