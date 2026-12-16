@@ -33,7 +33,7 @@ pub(super) enum rv_Primary {
     v_Loop,
     v_TryBlock(String),
     v_List,
-    v_Number(String),
+    v_Number,
     v_Negative(String),
     v_Bytes {
         p_value: String,
@@ -49,7 +49,7 @@ pub(super) enum rv_Primary {
         p_right: String,
         p_prefix: bool,
     },
-    v_Name(String),
+    v_Name,
     v_Failure(String),
 }
 
@@ -347,7 +347,7 @@ pub(super) fn primary(
             };
             (v_Code(value), next)
         }
-        _ if word.starts_with(|c: char| c.is_ascii_digit()) => (v_Number(word.into()), next),
+        _ if word.starts_with(|c: char| c.is_ascii_digit()) => (v_Number, next),
         "b" | "hex" if after.starts_with('"') => (
             v_Bytes {
                 p_value: after.into(),
@@ -382,9 +382,9 @@ pub(super) fn primary(
                 },
                 next + 2,
             ),
-            _ => (v_Name(word.into()), next),
+            _ => (v_Name, next),
         },
-        _ => (v_Name(word.into()), next),
+        _ => (v_Name, next),
     }
 }
 

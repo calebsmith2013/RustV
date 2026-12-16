@@ -44,6 +44,8 @@
 
 ### Changed
 
+- Expression parsing borrows names and numeric tokens, reuses local binding lookups and passes the decoded operator to RustV for precedence. This removes temporary text allocations from the checking and translation paths.
+
 - The compiler can reuse an owned collection in updates with `()` arguments and transfer a record field on its final read in a returned call. Repeated reads, captured values and conditional exits keep their snapshots.
 
 - Typed calls avoid a fallible conversion when an integer input’s entire range fits the destination. The prelude returns the same option and evaluates the source once. Narrowing, generic conversion and user-defined functions keep their usual behavior.

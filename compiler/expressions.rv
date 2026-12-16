@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Precedence is a property of the source spelling. Emission sees only the
-// checked opcodes left by the typed optimizer.
-fn binary_operator(text op) -> int {
+// Parsing and rendering share the opcode that the type checker sees.
+fn binary_operator(Opcode op) -> int {
     match op {
-        "||" { 1 }
-        "&&" { 2 }
-        "==" | "!=" | "<" | ">" | "<=" | ">=" { 3 }
-        "|" { 4 }
-        "^" { 5 }
-        "&" { 6 }
-        "<<" | ">>" { 7 }
-        "+" | "-" { 8 }
-        "*" | "/" | "%" { 9 }
-        _ { 0 }
+        Opcode::Or { 1 }
+        Opcode::And { 2 }
+        Opcode::Equal | Opcode::Unequal | Opcode::Less | Opcode::LessEqual |
+            Opcode::Greater | Opcode::GreaterEqual { 3 }
+        Opcode::BitOr { 4 }
+        Opcode::BitXor { 5 }
+        Opcode::BitAnd { 6 }
+        Opcode::ShiftLeft | Opcode::ShiftRight { 7 }
+        Opcode::Add | Opcode::Subtract { 8 }
+        Opcode::Multiply | Opcode::Divide | Opcode::Remainder { 9 }
+        Opcode::Store { 0 }
     }
 }
 

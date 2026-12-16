@@ -6,7 +6,7 @@ use super::super::{
     integers::Integer,
     ir::{Checked, Instruction, Op, Value},
 };
-use super::{binary_operator, precedence, FlowOp, Parser, Result, Scope, PREFIX};
+use super::{binary_operator, operator_level, FlowOp, Parser, Result, Scope, PREFIX};
 
 #[cfg(rv_scanner)]
 use super::super::scanner::{
@@ -125,27 +125,24 @@ impl Literal {
 }
 
 impl Parser {
-    pub(super) fn infix(&self, minimum: u8) -> Result<Option<Infix>> {
-        let Some(token) = binary_operator(self.words.as_slice()) else {
-            return Ok(None);
-        };
-        let level = precedence(token);
-        if level == 0 || level < minimum {
-            return Ok(None);
+    pub(super) fn infix(&self, minimum: u8) -> Option<Infix> {
+        let token = binary_operator(self.words.as_slice())?;
+        let (op, false) = Instruction::decode(token)? else { return None };
+        let level = operator_level(op);
+        if level < minimum {
+            return None;
         }
-        let (op, update) = Instruction::operator(token)?;
-        debug_assert!(!update);
         let width = if matches!(token, "<<" | ">>" | ">=") {
             2
         } else {
             1
         };
-        Ok(Some(Infix {
+        Some(Infix {
             site: self.words.pos,
             op,
             level,
             width,
-        }))
+        })
     }
 
     fn operand(&mut self, scope: &Scope, token: usize, index: u64) -> Slot {
@@ -195,7 +192,7 @@ impl Parser {
             let token = self.words.pos;
             let rhs = self.expression(scope, PREFIX)?;
             let right = self.operand(scope, token, input.index + 1);
-            let next = self.infix(minimum)?;
+            let next = self.infix(minimum);
             // A single operation goes through exactly the same checker
             // and optimizer without allocating a schedule or program.
             if next.is_none() && operators.is_empty() {

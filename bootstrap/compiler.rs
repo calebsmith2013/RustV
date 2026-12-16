@@ -2216,13 +2216,6 @@ mod scanner {
         (Arc::unwrap_or_clone(parsed.p_params.0), output.p_next as usize, result)
     }
 
-    pub fn precedence(op: &str) -> u8 {
-        match op {
-            ")" | "]" | "}" | "{" | ";" | "," => 0,
-            _ => rv_binary_operator(op.to_owned()) as u8,
-        }
-    }
-
     pub fn reductions(levels: Vec<u64>) -> Vec<(u64, u64)> {
         rv_reductions(RvList::new(levels)).into_vec()
     }
@@ -2344,7 +2337,7 @@ fn browser_files(sources: &[(&Path, &str)], complete_types: bool) -> Result<Stri
     for (file, tokens) in libraries.browser_tokens.into_iter().enumerate() {
         let constants::Source { words, starts: offsets } = tokens;
         for (index, (offset, word)) in offsets.into_iter().zip(&words).enumerate() {
-            let level = scanner::precedence(parser::binary_operator(&words[index..]).unwrap());
+            let level = parser::precedence(parser::binary_operator(&words[index..]).unwrap());
             if sources.len() > 1 { write!(result, "{file} ").unwrap(); }
             writeln!(result, "{offset} {level} {word}").unwrap();
         }

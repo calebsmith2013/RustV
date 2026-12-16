@@ -75,7 +75,8 @@ impl Instruction {
         site: usize,
         right: (usize, Id),
     ) -> super::Result<Self> {
-        let (op, update) = Self::operator(token)?;
+        let (op, update) = Self::decode(token)
+            .ok_or_else(|| format!("unsupported operator `{token}`"))?;
         Ok(Self {
             op,
             site,
@@ -91,7 +92,7 @@ impl Instruction {
         })
     }
 
-    pub fn operator(token: &str) -> super::Result<(Op, bool)> {
+    pub fn decode(token: &str) -> Option<(Op, bool)> {
         use Op::*;
         let (op, update) = match token {
             "=" => (v_Store, true),
@@ -116,12 +117,12 @@ impl Instruction {
                     "^" => v_BitXor,
                     "<<" => v_ShiftLeft,
                     ">>" => v_ShiftRight,
-                    _ => return Err(format!("unsupported operator `{token}`")),
+                    _ => return None,
                 };
                 (kind, plain.is_some())
             }
         };
-        Ok((op, update))
+        Some((op, update))
     }
 
     #[cfg(rv_scanner)]

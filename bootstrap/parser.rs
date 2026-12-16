@@ -58,22 +58,32 @@ pub(super) fn bit_assignment(words: &[String]) -> Option<(&'static str, usize)> 
 
 const PREFIX: u8 = 10;
 
+pub(super) fn precedence(token: &str) -> u8 {
+    match super::ir::Instruction::decode(token) {
+        Some((op, false)) => operator_level(op),
+        _ => 0,
+    }
+}
+
 #[cfg(rv_scanner)]
-pub(super) use super::scanner::precedence;
+fn operator_level(op: super::ir::Op) -> u8 {
+    super::scanner::rv_binary_operator(op) as u8
+}
 
 #[cfg(not(rv_scanner))]
-pub(super) fn precedence(op: &str) -> u8 {
+fn operator_level(op: super::ir::Op) -> u8 {
+    use super::ir::Op::*;
     match op {
-        "||" => 1,
-        "&&" => 2,
-        ">" | "<" | "==" | "!=" | "<=" | ">=" => 3,
-        "|" => 4,
-        "^" => 5,
-        "&" => 6,
-        "<<" | ">>" => 7,
-        "+" | "-" => 8,
-        "*" | "/" | "%" => 9,
-        _ => 0,
+        v_Or => 1,
+        v_And => 2,
+        v_Greater | v_Less | v_Equal | v_Unequal | v_LessEqual | v_GreaterEqual => 3,
+        v_BitOr => 4,
+        v_BitXor => 5,
+        v_BitAnd => 6,
+        v_ShiftLeft | v_ShiftRight => 7,
+        v_Add | v_Subtract => 8,
+        v_Multiply | v_Divide | v_Remainder => 9,
+        v_Store => 0,
     }
 }
 
@@ -2283,43 +2293,50 @@ impl Parser {
                 code
             }
             v_Negative(token) => format!("({})", integer_literal(&token, true)?),
-            v_Number(token) if super::literals::is_float(&token) => token,
-            v_Number(token) => integer_literal(&token, false)?,
+            v_Number => {
+                let token = &self.words.all[first];
+                if super::literals::is_float(token) { token.clone() } else { integer_literal(token, false)? }
+            }
             v_Match => format!("({})", self.match_body(scope)?),
             v_Loop => format!("({})", self.loop_expression(scope)?),
             v_TryBlock(kind) => self.try_block(scope, first, &kind)?,
             v_Conditional => format!("({})", self.conditional(scope, true)?.0),
-            v_Name(token) => self.primary_name(token, scope, matches!(site, ExpressionSite::LoopSource))?,
+            v_Name => {
+                let all = self.words.all.clone();
+                self.primary_name(&all[first], scope, matches!(site, ExpressionSite::LoopSource))?
+            }
         };
         self.finish_expression(scope, first, minimum, lhs)
     }
 
     // Only the name form needs the current scope, import and callback tables.
-    fn primary_name(&mut self, token: String, scope: &Scope, loop_source: bool) -> Result<String> {
-        Ok(match token.as_str() {
+    fn primary_name(&mut self, token: &str, scope: &Scope, loop_source: bool) -> Result<String> {
+        let local = scope.bindings.lookup(token);
+        let binding = local.and_then(|entry| entry.binding);
+        Ok(match token {
             "Self" if self.at(".") && scope.receivers.contains_key("Self") => {
                 self.associated_call(scope, self.words.pos - 1, &scope.receivers["Self"], "Self".into(),
-                    scope.bindings.ty("Self").copied().unwrap_or_default())?
+                    local.and_then(|entry| entry.ty).unwrap_or_default())?
             }
-            name if self.at(".") && !scope.bindings.contains_key(name)
+            name if self.at(".") && binding.is_none()
                 && self.declarations.methods.declared(name) && !self.standard.contains(name)
                 && !self.aliases.contains_key(name) => {
                 self.associated_call(scope, self.words.pos - 1, name, format!("rv_{name}"), 0)?
             }
-            _ if self.has_type_arguments() && !(self.at(".") && scope.bindings.contains_key(&token)) => self.explicit_call(token, scope)?,
+            _ if self.has_type_arguments() && !(self.at(".") && binding.is_some()) => self.explicit_call(token.to_owned(), scope)?,
             _ if self.at(":") => self.construct_named_type(format!("rv_{token}"), scope, self.words.pos - 1, "", &[])?,
-            _ if self.starts_imported_variant(&token) => self.imported_variant(&token)?,
-            _ if self.starts_library_type(&token) => {
-                let target = self.qualified(token)?;
+            _ if self.starts_imported_variant(token) => self.imported_variant(token)?,
+            _ if self.starts_library_type(token) => {
+                let target = self.qualified(token.to_owned())?;
                 self.construct_named_type(target, scope, self.words.pos - 1, "", &[])?
             }
-            _ if self.at(".") && self.aliases.get(&token).is_some_and(|module|
+            _ if self.at(".") && self.aliases.get(token).is_some_and(|module|
                 self.words.as_slice().get(2).is_some_and(|t| t == "(")
-                || self.external.contains(module) && !scope.bindings.contains_key(&token)) => {
-                self.named_call(token, scope, loop_source)?
+                || self.external.contains(module) && binding.is_none()) => {
+                self.named_call(token.to_owned(), scope, loop_source)?
             }
-            _ if scope.bindings.contains_key(&token) && !self.at("(") => {
-                if matches!(scope.bindings.get(&token), Some(Binding::Callback { .. } | Binding::FrozenCallback)) {
+            _ if binding.is_some() && !self.at("(") => {
+                if matches!(binding, Some(Binding::Callback { .. } | Binding::FrozenCallback)) {
                     return Err(format!("call {token} or pass it to a callback parameter"));
                 }
                 let start = self.words.pos - 1;
@@ -2327,9 +2344,9 @@ impl Parser {
                     [dot, field, ..] if dot == "." => 3 + field.len(),
                     _ => 0,
                 };
-                scope.record(&token, start);
-                let mut place = scope.place_with_capacity(&token, extra);
-                let mut ty = scope.bindings.ty(&token).copied().unwrap_or_default();
+                scope.record(token, start);
+                let mut place = scope.place_with_capacity(token, extra);
+                let mut ty = local.and_then(|entry| entry.ty).unwrap_or_default();
                 while self.at(".") && !self.has_type_arguments() && self.words.as_slice().get(2).is_none_or(|next| next != "(") {
                     self.discard()?;
                     ty = self.append_field(&mut place, ty)?;
@@ -2343,8 +2360,8 @@ impl Parser {
                 // A projected field can leave on its receiver's final
                 // occurrence too. The transfer scan excludes method calls.
                 let last = start < scope.return_end
-                    && !self.words.all[start + 1..scope.return_end].contains(&token);
-                if matches!(scope.bindings.get(&token), Some(Binding::LocalList { finish }) if *finish == start) {
+                    && self.words.all[start + 1..scope.return_end].iter().all(|word| word != token);
+                if matches!(binding, Some(Binding::LocalList { finish }) if finish == start) {
                     format!("RvList::from_vec({place})")
                 } else if scalar || last || scope.transfer == Some(start)
                     || (self.at(".") && !self.external.is_empty() && !self.declarations.methods.enabled()) || self.simple_index()
@@ -2356,33 +2373,33 @@ impl Parser {
                 }
             }
             _ if (self.at("(")
-                || self.external.contains(&token) && self.at(".")
-                || (token == "lantern" || self.standard.contains(&token))
+                || self.external.contains(token) && self.at(".")
+                || (token == "lantern" || self.standard.contains(token))
                     && self.at(".")
                     && self.words.as_slice().get(2).is_some_and(|t| t == "("))
                 && token.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') =>
             {
-                self.named_call(token, scope, loop_source)?
+                self.named_call(token.to_owned(), scope, loop_source)?
             }
             _ if self.at(".") && self.words.as_slice().get(2).is_some_and(|t| t == "(") => {
-                return Err(self.unknown_module("value", &token));
+                return Err(self.unknown_module("value", token));
             }
-            _ if self.at(".") && self.library_module(&token) => {
+            _ if self.at(".") && self.library_module(token) => {
                 let first = self.words.pos - 1;
-                let target = self.qualified(token)?;
+                let target = self.qualified(token.to_owned())?;
                 self.stored_reference(first, target, "", &[])?
             }
             _ => {
                 let target = format!("rv_{token}");
                 if !self.declarations.is_function(&target) {
-                    if let Some(value) = self.declarations.constants.get(&token) {
+                    if let Some(value) = self.declarations.constants.get(token) {
                         let graph = &mut self.declarations.typing.graph;
                         let ty = graph.atom(value.ty());
                         graph.remember(self.words.pos - 1, self.words.pos, ty);
-                        return Ok(value.reference(&token));
+                        return Ok(value.reference(token));
                     }
                     if !operations::core_function(&target) {
-                        return Err(self.unknown_value(scope, &token));
+                        return Err(self.unknown_value(scope, token));
                     }
                 }
                 self.stored_reference(self.words.pos - 1, target, "", &[])?
@@ -2436,7 +2453,7 @@ impl Parser {
             }
             return Ok(lhs);
         }
-        if let Some(op) = self.infix(minimum)? {
+        if let Some(op) = self.infix(minimum) {
             lhs = self.binary_tail(scope, first, minimum, lhs, op)?;
         }
         if let Some(trace) = &mut self.trace {
