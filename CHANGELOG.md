@@ -78,6 +78,8 @@
 
 ### Fixed
 
+- The full function-reference test now instantiates array lengths with a constant and uses concrete byte readers and writers for stream bounds.
+
 - The HTML manual builds with the new collection extensions. Their native examples and signatures remain in the reference while the example runner loads the collection operations it supports.
 
 - Calling a trait method on a generic record field reached through `?` now preserves the inferred receiver type even when a concrete implementation overrides the default.

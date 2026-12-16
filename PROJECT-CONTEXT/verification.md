@@ -12,7 +12,7 @@ Run commands from the repository root. See [toolchain prerequisites](../docs/too
 | Compiler heap and instruction counts | [Profile translation](../docs/toolchain.md#profile-translation) with `tools/profile_frontend.py`. Keep the four input hashes and optimization levels identical. Use the total number of DHAT blocks across all four workloads for the allocation goal and median instructions on generic headers for the generic goal. Run `python3 tests/frontend_profile.py` to verify peak accounting. |
 | Seed and regenerated compiler | `make check-bootstrap` and `make check-language` |
 | Function values | `python3 tests/library_functions.py` checks native programs, synchronous hosts, explicit callbacks in `no_std` exports and diagnostics. `tests/language_programs.py --web` includes the same program. |
-| Library signatures | `python3 tests/library_catalog.py` checks function values across native modules and translates the synchronous engine references. Add `--engine build/lantern-local/lantern-engine` to compile the engine checks with the pinned library. |
+| Library signatures | `python3 tests/library_catalog.py` checks function values across native modules and translates the synchronous engine references. Use a constant length for array parameters and `streams.Memory` and `streams.Sink` for the reader and writer bounds when generating catalog cases. Add `--engine build/lantern-local/lantern-engine` to compile the engine checks with the pinned library. |
 | Library and interop | `make check-standard` and `make check-interop` |
 | CLI and Lantern starters | `python3 tests/launch.py build` |
 | SDK diagnostics | `python3 tests/sdk_commands.py build/rustv1` |
