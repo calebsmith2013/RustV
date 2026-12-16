@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Return the next state explicitly. Memory streams are snapshots, while
+// file adapters retain the shared cursor and lifetime of the original handle.
+use std bytes as buf;
+use std io;
+
+trait Reader {
+    fn read(self, int size) -> result<(bytes, Self)>;
+}
+
+trait Writer {
+    fn write(self, bytes data) -> result<Self>;
+    fn flush(self) -> result<Self> { ok(self) }
+}
+
+struct Input(io.Reader handle);
+struct Output(io.Writer handle);
+struct Memory(bytes data, int offset);
+struct Sink(list<bytes> parts);
+
+impl Reader for Input {
+    fn read(self, int size) -> result<(bytes, Self)> {
+        let chunk = io.read_chunk(self.handle, size)?;
+        ok((chunk, self))
+    }
+}
+
+impl Writer for Output {
+    fn write(self, bytes data) -> result<Self> {
+        io.write(self.handle, data)?;
+        ok(self)
+    }
+    fn flush(self) -> result<Self> {
+        io.flush(self.handle)?;
+        ok(self)
+    }
+}
+
+fn from_bytes(bytes data) -> Memory { Memory(data, 0) }
+fn sink() -> Sink { Sink(list<bytes>()) }
+fn contents(Sink output) -> bytes { buf.join(output.parts, b"") }
+
+impl Reader for Memory {
+    fn read(self, int size) -> result<(bytes, Self)> {
+        if size == 0 || size > 16777216 { return err("invalid read size"); }
+        let end = buf.len(self.data);
+        if self.offset > end { return err("invalid memory cursor"); }
+        let count = if size < end - self.offset { size } else { end - self.offset };
+        let next = self.offset + count;
+        let data = if self.offset == 0 && next == end { self.data } else { self.data[self.offset..next] };
+        ok((data, Memory(self.data, next)))
+    }
+}
+
+impl Writer for Sink {
+    fn write(mut self, bytes data) -> result<Self> {
+        if buf.len(data) != 0 { push(self.parts, data); }
+        ok(self)
+    }
+}
+
+// Check both sides of the contract, including user implementations.
+fn read_chunk<R: Reader>(R source, int size) -> result<(bytes, R)> {
+    if size == 0 || size > 16777216 { return err("invalid read size"); }
+    let (part, next) = source.read(size)?;
+    if buf.len(part) > size { return err("reader returned more bytes than requested"); }
+    ok((part, next))
+}
+
+fn read_exact<R: Reader>(mut R source, int size) -> result<(bytes, R)> {
+    if size > 16777216 { return err("invalid read size"); }
+    let mut left = size;
+    let mut parts = list<bytes>();
+    while left != 0 {
+        let (part, next) = read_chunk(source, left)?;
+        let count = buf.len(part);
+        if count == 0 { return err(f"unexpected end of stream, missing {left} bytes"); }
+        if count == size { return ok((part, next)); }
+        push(parts, part);
+        source = next;
+        left -= count;
+    }
+    ok((buf.join(parts, b""), source))
+}
+
+struct BufferedReader<R: Reader>(R source, int capacity, bytes pending, int offset);
+
+fn buffer_reader<R: Reader>(R source, int capacity) -> result<BufferedReader<R>> {
+    if capacity == 0 || capacity > 16777216 { return err("invalid read buffer capacity"); }
+    ok(BufferedReader(source, capacity, b"", 0))
+}
+
+impl<R: Reader> Reader for BufferedReader<R> {
+    fn read(self, int size) -> result<(bytes, Self)> {
+        if size == 0 || size > 16777216 { return err("invalid read size"); }
+        let cap = self.capacity;
+        if cap == 0 || cap > 16777216 { return err("invalid read buffer capacity"); }
+        let mut start = self.offset;
+        let mut pending = self.pending;
+        let mut source = self.source;
+        if start > buf.len(pending) { return err("invalid buffered cursor"); }
+        if start == buf.len(pending) {
+            let amount = if size > cap { size } else { cap };
+            let (part, next) = read_chunk(source, amount)?;
+            start = 0;
+            source = next;
+            pending = part;
+        }
+        let remaining = buf.len(pending) - start;
+        if size >= remaining {
+            let chunk = if start == 0 { pending } else { pending[start..buf.len(pending)] };
+            return ok((chunk, BufferedReader(source, cap, b"", 0)));
+        }
+        let end = start + size;
+        ok((pending[start..end], BufferedReader(source, cap, pending, end)))
+    }
+}
+
+struct BufferedWriter<W: Writer>(W output, int capacity, list<bytes> parts, int count);
+
+fn buffer_writer<W: Writer>(W output, int capacity) -> result<BufferedWriter<W>> {
+    if capacity == 0 || capacity > 16777216 { return err("invalid write buffer capacity"); }
+    ok(BufferedWriter(output, capacity, list<bytes>(), 0))
+}
+
+impl<W: Writer> Writer for BufferedWriter<W> {
+    fn write(mut self, bytes data) -> result<Self> {
+        let cap = self.capacity;
+        if cap == 0 || cap > 16777216 { return err("invalid write buffer capacity"); }
+        if self.count >= cap { return err("invalid buffered byte count"); }
+        let size = buf.len(data);
+        if size == 0 { return ok(self); }
+        // Drain pending bytes before passing through a large write.
+        if size >= cap {
+            let mut inner = self.output;
+            if list_len(self.parts) != 0 { inner = inner.write(buf.join(self.parts, b""))?; }
+            return buffer_writer(inner.write(data)?, cap);
+        }
+        push(self.parts, data);
+        self.count += size;
+        if self.count < cap { return ok(self); }
+        let joined = buf.join(self.parts, b"");
+        buffer_writer(self.output.write(joined)?, cap)
+    }
+
+    fn flush(self) -> result<Self> {
+        let mut inner = self.output;
+        if list_len(self.parts) != 0 { inner = inner.write(buf.join(self.parts, b""))?; }
+        buffer_writer(inner.flush()?, self.capacity)
+    }
+}
+
+struct Transfer<R: Reader, W: Writer>(R source, W output, int count);
+
+// Preserve buffered state at a boundary. Only a complete transfer flushes.
+fn pump<R: Reader, W: Writer>(mut R source, mut W output, int limit) -> result<Transfer<R, W>> {
+    let mut count = 0;
+    while count < limit {
+        let left = limit - count;
+        let size = if left < 65536 { left } else { 65536 };
+        let (part, next) = read_chunk(source, size)?;
+        source = next;
+        let n = buf.len(part);
+        if n == 0 { break; }
+        output = output.write(part)?;
+        count += n;
+    }
+    ok(Transfer(source, output, count))
+}
+
+fn transfer<R: Reader, W: Writer>(R source, W output) -> result<Transfer<R, W>> {
+    let done = pump(source, output, 18446744073709551615)?;
+    if done.count == 18446744073709551615 { return err("transfer exceeds byte counter"); }
+    ok(Transfer(done.source, done.output.flush()?, done.count))
+}

@@ -154,6 +154,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`io` · Stream files, terminal input and local messages](api/io.md)
 - [`process` · Run programs and communicate with children](api/process.md)
 - [`storage` · Save progress and preferences](api/storage.md)
+- [`streams` · Compose byte readers and writers](api/streams.md)
 - [`terminal` · Adapt output to the terminal](api/terminal.md)
 
 ### Network and repositories

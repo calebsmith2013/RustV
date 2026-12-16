@@ -27,7 +27,27 @@ fn apply<A, B, C: Convert<A, B>>(C converter, A a, A b) -> (B, B) {
     converter.pair(a, b)
 }
 
+trait Finish {
+    fn finish(self) -> result<Self> { ok(self) }
+}
+struct Line(int n);
+impl Finish for Line {}
+struct Adapter<T>(T n);
+impl<T> Finish for Adapter<T> {
+    fn finish(self) -> result<Self> { ok(Adapter(self.n)) }
+}
+struct Holder<T: Finish>(T item);
+fn wrap<T: Finish>(T value) -> result<Holder<T>> { ok(Holder(value)) }
+fn through<T: Finish>(T value) -> result<T> {
+    let holder = wrap(value)?;
+    holder.item.finish()
+}
 fn main() -> result<unit> {
+    // An inferred field reached through ? keeps the caller's T even
+    // when an override on Adapter sorts before Line's default.
+    let a = through(Line(7))?;
+    let b = through(Adapter("ok"))?;
+    if a.n != 7 || b.n != "ok" { return err("projection"); }
     let label = Label("#");
     let text_label = select(label, 2);
     let names = apply(label, 3, 4);

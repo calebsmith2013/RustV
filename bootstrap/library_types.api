@@ -262,6 +262,13 @@ stats	Series	-
 stats	Summary	-
 stats	Table	-
 storage	Save	-
+streams	BufferedReader	R:Reader	none
+streams	BufferedWriter	W:Writer	none
+streams	Input	-	none
+streams	Memory	-	none
+streams	Output	-	none
+streams	Sink	-	none
+streams	Transfer	R:Reader,W:Writer	none
 syntax	Node	-
 syntax	Tree	-
 task	Cache	T

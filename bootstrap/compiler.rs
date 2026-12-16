@@ -144,6 +144,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("service", StandardLibrary::Modules),
     ("stats", StandardLibrary::Modules),
     ("storage", StandardLibrary::Modules),
+    ("streams", StandardLibrary::Modules),
     ("syntax", StandardLibrary::Modules),
     ("system", StandardLibrary::Modules),
     ("task", StandardLibrary::Modules),
@@ -401,6 +402,25 @@ fn compile_pass<S: AsRef<str>>(
     sources: &[(&Path, S)], libraries: &mut Libraries, mut files: Vec<constants::Source>,
     report: Option<&source_diagnostics::Report>,
 ) -> Result<String> {
+    // Imported RustV traits use the same discovery and binding as local
+    // modules. Their implementations are already in the SDK. Keep the
+    // interface in the source table for declaration sites in diagnostics.
+    if !modules::uses(&files, "streams") {
+        return compile_units(sources, libraries, files, report, &[]);
+    }
+    let mut expanded = sources.iter().map(|(path, text)| (*path, text.as_ref())).collect::<Vec<_>>();
+    let path = Path::new("core/streams.rv");
+    let text = include_str!("../core/streams.rv");
+    expanded.push((path, text));
+    files.push(tokenize_file(path, text, report)?);
+    compile_units(&expanded, libraries, files, report, &["streams"])
+}
+
+fn compile_units<S: AsRef<str>>(
+    sources: &[(&Path, S)], libraries: &mut Libraries, mut files: Vec<constants::Source>,
+    report: Option<&source_diagnostics::Report>, interfaces: &[&str],
+) -> Result<String> {
+    let application_files = sources.len() - interfaces.len();
     let mut declarations = declarations::Declarations::default();
     declarations.complete_types = libraries.complete_types;
     declarations.typing.standalone = libraries.frontend_only;
@@ -411,13 +431,18 @@ fn compile_pass<S: AsRef<str>>(
         [keyword, name, ..] if keyword == "module" => name.clone(),
         _ => String::new(),
     }).collect::<Vec<_>>();
+    for (namespace, name) in namespaces[application_files..].iter_mut().zip(interfaces) {
+        *namespace = modules::standard(name);
+    }
     let mut fixed_types = false;
     for (index, (file, module)) in files.iter_mut().zip(&namespaces).enumerate() {
         let mut predicates = false;
         for window in file.words.windows(3) {
             predicates |= window[0] == "where";
             fixed_types |= window[0] == "array" && window[1] == "<";
-            if window[0] == "pub" && window[1] == "trait" {
+            if index >= application_files && window[0] == "trait" {
+                declarations.contracts.exported.insert(modules::symbol(module, &window[1]));
+            } else if window[0] == "pub" && window[1] == "trait" {
                 declarations.contracts.exported.insert(modules::symbol(module, &window[2]));
             }
         }
@@ -429,7 +454,7 @@ fn compile_pass<S: AsRef<str>>(
             })?;
         }
     }
-    modules::bind(&mut files).map_err(|(index, token, message)| {
+    let imports = modules::bind(&mut files, interfaces).map_err(|(index, token, message)| {
         let (input, source) = &sources[index];
         let source = source.as_ref();
         source_error(report, input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
@@ -446,7 +471,7 @@ fn compile_pass<S: AsRef<str>>(
     let methods = files.iter().any(|f| f.words.iter().any(|t| t == "impl" || t == "trait"));
     for (index, (file, namespace)) in files.iter_mut().zip(&namespaces).enumerate() {
         declarations.typing.begin_file(&file.words);
-        declarations.discover_calls(&mut file.words, namespace, methods, index, &file.starts);
+        declarations.discover_calls(&mut file.words, namespace, methods, index, &file.starts, index >= application_files);
     }
     if !libraries.synchronous && !libraries.frontend_only {
         declarations.plan_calls(&files);
@@ -467,8 +492,8 @@ fn compile_pass<S: AsRef<str>>(
     }
     #[cfg(not(target_arch = "wasm32"))]
     let mut used = std::collections::BTreeSet::new();
-    for (index, ((input, source), file)) in sources.iter().zip(files).enumerate() {
-        let unit = (sources.len() > 1).then_some(index as u64);
+    for (index, ((input, source), file)) in sources.iter().zip(files).take(application_files).enumerate() {
+        let unit = (application_files > 1).then_some(index as u64);
         #[cfg(not(target_arch = "wasm32"))]
         let unit = match (&libraries.incremental_project, unit) {
             (Some(root), Some(_)) => Some(incremental::module_id(root, input, &mut used)),
@@ -515,6 +540,7 @@ fn compile_pass<S: AsRef<str>>(
         }
         if !errors.is_empty() { return Err(errors.join("\n")); }
     }
+    items.push_str(&imports);
     libraries.has_main = declarations.has_main();
     Ok(items)
 }

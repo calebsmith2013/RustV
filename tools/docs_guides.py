@@ -14,7 +14,7 @@ GROUPS = {
                            "seq", "task", "test", "time", "tween"],
     "Text and data": ["binary", "bytes", "crypto", "csv", "editing", "encoding", "hash", "ids", "json", "parquet",
                       "regex", "stats", "syntax", "text", "toml", "unicode", "uuid", "xml"],
-    "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "storage", "terminal"],
+    "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "storage", "streams", "terminal"],
     "Network and repositories": ["git", "http", "lfs", "net", "url"],
     "Graphics and sound": ["audio", "color", "engine", "geo", "lantern", "music", "pcm", "qr", "raster", "resample", "sdl", "wav"],
     "System integration": ["desktop", "document", "native", "service", "system", "vault"],

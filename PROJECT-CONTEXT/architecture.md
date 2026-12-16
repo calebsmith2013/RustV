@@ -249,6 +249,10 @@ Run `python3 tests/inference.py` to compare module, synchronous and CLI diagnost
 
 ### Library lookup
 
+The `streams` SDK interface includes traits. For importing files, `compile_pass` adds the same RustV source used to generate the SDK module to declaration discovery. `bootstrap/modules.rs` reserves a namespace separate from local modules, keeps the original import for target checks and emits aliases to the precompiled definitions. `bootstrap/declarations.rs` records interface arities and fields during discovery because client compilation skips those bodies. `tools/standard_signatures.py` supplies editor signatures, including trait names. Test imports, typed fields, aliasing, local modules with the same name and bound diagnostics with `python3 tests/stream_traits.py` and `python3 tests/lsp.py`.
+
+Resolve a pending projection of a generic receiver in `bootstrap/implementations.rs` before picking an implementation by name. Otherwise a default method call after a generic factory and `?` can get the first concrete override's output. See `tests/generic_traits.rv` and run `python3 tests/generic_traits.py`.
+
 `bootstrap/catalog_index.rs` splits each sorted tab-separated table at line boundaries near its byte midpoint. The first two columns form the search key. Each lookup initializes only the rows on that path, parsing a signature, label list or field list when a key matches. An ordered scan for the editor bypasses the lookup cache. Keep the source sorted and keys unique. Run `rustc --edition=2021 --test tests/catalog_index.rs -o build/test-catalog-index && build/test-catalog-index` to check every key, UTF-8 boundaries, CRLF and concurrent reads.
 
 ## Inferred local types

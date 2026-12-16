@@ -4,6 +4,8 @@
 
 ### Added
 
+- Native `std streams` exposes RustV `Reader` and `Writer` traits, memory and file adapters, buffering, exact reads and resumable transfers. Implement either trait on a local record. `io.flush` sends pending bytes through while leaving staged files open for an explicit commit.
+
 - [`std algorithms`](docs/api/algorithms.md) adds key-based binary search, overlapping pattern matches, stable radix sorting, rank selection and checked counts. Combinations, permutations, products and subsets can be consumed lazily with `std iter`.
 
 - Shared [UTF-8 views](docs/api/text.md#share-a-slice-of-text) and [text builders](docs/api/text.md#reuse-a-text-builder) support checked subranges and snapshot-preserving edits. `std unicode` adds [UTF-16 conversion](docs/api/unicode.md#convert-utf-16-positions) and shared slices for words, graphemes and column fitting.
@@ -61,6 +63,8 @@
 - The compiler and project tool now identify the development series as 0.0.7-dev. It includes the changes from the untagged 0.0.6 snapshot.
 
 ### Fixed
+
+- Calling a trait method on a generic record field reached through `?` now preserves the inferred receiver type even when a concrete implementation overrides the default.
 
 - Malformed array lengths produce matching diagnostic spans in all compiler stages. The differential test suite now mutates declaration headers, trait arguments, bounds and array lengths.
 

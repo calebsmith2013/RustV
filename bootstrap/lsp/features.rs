@@ -45,7 +45,7 @@ fn library_members(api: &Catalog, module: &str, types: bool, mut add: impl FnMut
     let path = format!("{module}.");
     if types {
         for (key, ty) in api.types.range(path.clone()..).take_while(|(k, _)| k.starts_with(&path)) {
-            add(&key[path.len()..], 25, ty, "");
+            if !ty.starts_with("trait ") { add(&key[path.len()..], 25, ty, ""); }
         }
     } else {
         for (key, item) in api.entries.range(path.clone()..).take_while(|(k, _)| k.starts_with(&path)) {
@@ -115,6 +115,18 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                 completion(&mut list, name, 14, detail, "");
             }
         }
+        for &(module, name) in &api.traits {
+            if let Some((alias, _)) = doc.imports.iter()
+                .filter(|(_, (local, group))| !local && group == module)
+                .min_by_key(|(alias, _)| alias.as_str() == module)
+            {
+                let path = format!("{alias}.{name}");
+                let full = format!("{module}.{name}");
+                if !active.contains(path.as_str()) && !active.contains(full.as_str()) {
+                    completion(&mut list, &path, 8, &api.types[&full], "");
+                }
+            }
+        }
         for file in index.files.values() {
             for d in file.definitions.iter().filter(|d| d.kind == 11) {
                 let name = if file.namespace == doc.namespace || file.namespace.is_empty() {
@@ -172,9 +184,21 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                 }
             } else {
                 let position = doc.starts.partition_point(|&n| n < before.len()).saturating_sub(2);
-                library_members(api, module, library_type_slot(doc, position), |name, kind, detail, docs| {
-                    completion(&mut list, name, kind, detail, docs);
-                });
+                let prior = left.trim_end().strip_suffix(alias).unwrap_or("");
+                let bound = bound_slot(prior).is_some();
+                let implementation = prior.split_whitespace().last() == Some("impl");
+                if bound || implementation {
+                    for &(group, name) in &api.traits {
+                        if group == module {
+                            completion(&mut list, name, 8, &api.types[&format!("{group}.{name}")], "");
+                        }
+                    }
+                }
+                if !bound {
+                    library_members(api, module, library_type_slot(doc, position) || implementation, |name, kind, detail, docs| {
+                        completion(&mut list, name, kind, detail, docs);
+                    });
+                }
             }
         } else if let Some(end) = doc
             .starts

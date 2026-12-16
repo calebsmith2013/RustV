@@ -247,6 +247,7 @@ use std io;
 fn save(bool ready) -> result<unit> {
     let out = io.stage(path("report.txt"))?;
     io.write(out, b"total,42\n")?;
+    io.flush(out)?;
     if !ready { return io.discard(out); }
     return io.commit(out);
 }
@@ -263,6 +264,10 @@ Create a temporary output file in the destination’s existing parent directory.
 ### `io.write`
 
 Write the complete buffer to a writer. A write failure invalidates every copy of a staged writer so a partial file cannot be committed.
+
+### `io.flush`
+
+Send pending bytes to the underlying writer. This flushes standard output and leaves a staged file open for further writes. Use `io.commit` to synchronize and publish that file. The [stream adapters](streams.md) also flush through this call.
 
 ### `io.commit`
 

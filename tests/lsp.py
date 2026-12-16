@@ -509,7 +509,12 @@ fn main() {
         assert {c["label"] for c in choices} == {"scaled", "twice", "x"}, choices
         refs = at_label("references", "scaled(by:", context=dict(includeDeclaration=True))
         assert len(refs) == 3, refs
-        sample = """trait Priced { fn price(self, int tax) -> int; }
+        sample = """use std streams as pipe;
+fn consume<R: pipe.Reader, W: pipe.Writer>(R input, W output) -> result<int> {
+    let saved = pipe.transfer(input, output)?;
+    ok(saved.count)
+}
+trait Priced { fn price(self, int tax) -> int; }
 trait Named { fn name(self) -> text; }
 trait Ordered: ord + Priced {}
 trait Stock: Ordered {}
@@ -530,6 +535,11 @@ fn main() {}"""
         assert {c["label"] for c in at_label("completion", "price(tax:")} == {"price", "name"}
         assert at_label("definition", "price(4)")["range"]["start"] == position(sample, "price(self")
         assert {c["label"] for c in at_label("completion", "price(4)")} == {"price", "name"}
+        standard = {c["label"] for c in at_label("completion", "pipe.Reader, W")}
+        assert {"pipe.Reader", "pipe.Writer"} <= standard, standard
+        qualified = {c["label"] for c in at_label("completion", "Reader, W")}
+        assert qualified == {"Reader", "Writer"}, qualified
+        assert "trait streams.Reader" in str(at_label("hover", "Reader, W"))
         predicates = {c["label"] for c in at_label("completion", "Named {\n    f")}
         assert "Named" in predicates and "Stock" not in predicates, predicates
         selected = {c["label"] for c in at_label("completion", "Named>(")}

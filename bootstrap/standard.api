@@ -933,6 +933,7 @@ io	commit	result<unit>	io.Writer
 io	copy_bounded	result<int>	io.Reader	io.Writer	int
 io	copy_up_to	result<int>	io.Reader	io.Writer	int
 io	discard	result<unit>	io.Writer
+io	flush	result<unit>	io.Writer
 io	fold_chunks	<A>	result<A>	io.Reader	int	A	fn(A, int, bytes) -> result<A>
 io	fold_json_lines	<T:json,A>	result<A>	io.Reader	int	A	fn(A, int, T) -> result<A>
 io	fold_lines	<A>	result<A>	io.Reader	int	A	fn(A, int, text) -> result<A>
@@ -2055,6 +2056,22 @@ storage	persistent	bool
 storage	remove	result<bool>	text	text
 storage	save	result<unit>	text	text	text
 storage	save_versioned	result<unit>	text	text	int	text
+streams	BufferedReader	<R:Reader>	streams.BufferedReader<R>	R	int	bytes	int
+streams	BufferedWriter	<W:Writer>	streams.BufferedWriter<W>	W	int	list<bytes>	int
+streams	Input	streams.Input	io.Reader
+streams	Memory	streams.Memory	bytes	int
+streams	Output	streams.Output	io.Writer
+streams	Sink	streams.Sink	list<bytes>
+streams	Transfer	<R:Reader,W:Writer>	streams.Transfer<R, W>	R	W	int
+streams	buffer_reader	<R:Reader>	result<streams.BufferedReader<R>>	R	int
+streams	buffer_writer	<W:Writer>	result<streams.BufferedWriter<W>>	W	int
+streams	contents	bytes	streams.Sink
+streams	from_bytes	streams.Memory	bytes
+streams	pump	<R:Reader,W:Writer>	result<streams.Transfer<R, W>>	R	W	int
+streams	read_chunk	<R:Reader>	result<(bytes, R)>	R	int
+streams	read_exact	<R:Reader>	result<(bytes, R)>	R	int
+streams	sink	streams.Sink
+streams	transfer	<R:Reader,W:Writer>	result<streams.Transfer<R, W>>	R	W
 syntax	children	list<syntax.Node>	syntax.Node
 syntax	field	option<syntax.Node>	syntax.Node	text
 syntax	nodes	list<syntax.Node>	syntax.Tree	list<text>	int

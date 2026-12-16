@@ -375,6 +375,8 @@ The TCP read half owns a queue of incomplete bytes. Drain only when an exact rea
 
 ## Files
 
+[`core/streams.rv`](../core/streams.rv) defines native `Reader` and `Writer` traits and the file, memory and buffered implementations. Readers return the next state with each chunk. A short read leaves the pipeline open. An empty chunk ends it. `pump` preserves prefetched bytes and queued writes across limits. `transfer` flushes to the underlying writer. The caller retains responsibility for `io.commit` or `io.discard`. File handles share state even in a memory snapshot. Run `python3 tests/stream_traits.py` for custom implementations, copies, error paths and the [reference](../docs/api/streams.md).
+
 `stdlib/modules/fs_directory.rs` shares the no-overwrite directory rename with Git checkout. A temporary handle checks directory identity before cleanup. Keep the handle alive for as long as its path is in use. `fs_copy.rs` rejects links, streams regular files with a stamp check and counts every descendant and byte before publishing. `same-file` and `walkdir` were already in the locked SDK. Source trees need to stay stable for a consistent snapshot.
 
 `staged_text.rs` takes an optimistic snapshot before invoking the `fs.update_text` callback. A process-local commit lock covers the final check and publication for staged writes. Use external coordination for other writers. The callback must run outside that lock. `AsyncFnOnce` also permits captured closures inside submitted jobs. The operation checks both the original stamp and its bytes. On Unix a directory sync can fail after publication.

@@ -183,6 +183,13 @@ record	stats.Frequency	bytes value	int count
 record	stats.Line	f64 intercept	f64 slope	option<f64> r_squared
 record	stats.Summary	int count	f64 minimum	f64 maximum	f64 mean	f64 variance	f64 stddev
 record	storage.Save	int version	text data
+record	streams.BufferedReader	R source	int capacity	bytes pending	int offset
+record	streams.BufferedWriter	W output	int capacity	list<bytes> parts	int count
+record	streams.Input	io.Reader handle
+record	streams.Memory	bytes data	int offset
+record	streams.Output	io.Writer handle
+record	streams.Sink	list<bytes> parts
+record	streams.Transfer	R source	W output	int count
 record	syntax.Node	int index	int after	int start_line	int end_line	text kind	option<text> field
 record	task.Channel	task.Sender<T> sender	task.Receiver<T> receiver
 record	task.ReadSlot	int revision	option<T> value

@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std streams as s;
+use std bytes;
+use std io;
+use std fs;
+
+struct Tiny(s.Memory inner, int reads);
+impl s.Reader for Tiny {
+    fn read(self, int size) -> result<(bytes, Self)> {
+        let (part, rest) = self.inner.read(1)?;
+        ok((part, Tiny(rest, self.reads + 1)))
+    }
+}
+
+struct Meter(list<int> writes, int flushes);
+impl s.Writer for Meter {
+    fn write(mut self, bytes data) -> result<Self> {
+        push(self.writes, bytes.len(data));
+        ok(self)
+    }
+    fn flush(mut self) -> result<Self> {
+        self.flushes += 1;
+        ok(self)
+    }
+}
+
+struct Broken();
+impl s.Reader for Broken {
+    fn read(self, int size) -> result<(bytes, Self)> {
+        if size == 1 { return ok((b"ab", self)); }
+        err("read failed")
+    }
+}
+impl s.Writer for Broken {
+    fn write(self, bytes data) -> result<Self> { err("write failed") }
+    fn flush(self) -> result<Self> { err("flush failed") }
+}
+
+fn round_trip(bytes data, int capacity, int boundary) -> result<unit> {
+    let reader = s.buffer_reader(s.from_bytes(data), capacity)?;
+    let writer = s.buffer_writer(s.sink(), capacity + 1)?;
+    let first = s.pump(reader, writer, boundary)?;
+    let tail = s.transfer(first.source, first.output)?;
+    let n = bytes.len(data);
+    if first.count + tail.count != n || first.count != boundary {
+        return err("wrong transfer count");
+    }
+    if s.contents(tail.output.output) != data || tail.output.count != 0 {
+        return err("buffered copy");
+    }
+    let (prefix, _) = s.read_exact(reader, boundary)?;
+    if prefix != data[0..boundary] || writer.count != 0 { return err("snapshots"); }
+    ok(())
+}
+
+fn custom() -> result<unit> {
+    let input = Tiny(s.from_bytes(b"abcdefghijk"), 0);
+    let (part, next) = streams.read_exact(input, 3)?;
+    if part != b"abc" || next.reads != 3 { return err("short reads"); }
+    let (empty, same) = s.read_exact(next, 0)?;
+    if empty != b"" || same.reads != 3 { return err("empty read"); }
+    let output = s.buffer_writer(Meter(list<int>(), 3), 4)?;
+    let first = s.pump(same, output, 2)?;
+    if first.output.output.writes != [] || first.output.count != 2 { return err("early write"); }
+    let done = s.transfer(first.source, first.output)?;
+    if done.count != 6 || done.source.reads != 12 { return err("drain"); }
+    if done.output.output.writes != [4, 4] || done.output.output.flushes != 4 {
+        return err("coalescing");
+    }
+    let saved = output.write(b"xy")?;
+    let more = saved.write(b"")?.write(b"0123456")?.write(b"z")?.flush()?;
+    if saved.count != 2 || more.output.writes != [2, 7, 1] || more.output.flushes != 4 {
+        return err("order");
+    }
+    ok(())
+}
+
+fn errors() -> result<unit> {
+    let mem = s.from_bytes(b"ab");
+    if !is_err(s.read_exact(mem, 3)) || !is_err(s.read_chunk(mem, 0)) { return err("read bounds"); }
+    if !is_err(s.read_exact(mem, 16777217)) || !is_err(s.read_chunk(mem, 16777217)) {
+        return err("oversized read");
+    }
+    if !is_err(s.buffer_reader(mem, 0)) || !is_err(s.buffer_writer(s.sink(), 16777217)) {
+        return err("invalid capacity");
+    }
+    if !is_err(s.read_exact(Broken(), 1)) || !is_err(s.pump(Broken(), s.sink(), 1)) {
+        return err("oversized result");
+    }
+    let err(a) = s.transfer(Broken(), s.sink()) else { return err("missing read failure"); };
+    let err(b) = s.transfer(mem, s.buffer_writer(Broken(), 8)?) else { return err("missing write failure"); };
+    let err(c) = s.transfer(s.from_bytes(b""), Broken()) else { return err("missing flush failure"); };
+    if (a, b, c) != ("read failed", "write failed", "flush failed") { return err("propagation"); }
+    let stopped = s.pump(Broken(), Broken(), 0)?;
+    if stopped.count != 0 { return err("zero limit"); }
+    if !is_err(s.Memory(b"", 1).read(1)) || !is_err(s.BufferedReader(mem, 1, b"", 1).read(1)) {
+        return err("invalid cursor");
+    }
+    if !is_err(s.BufferedWriter(s.sink(), 0, list<bytes>(), 0).write(b"a")) {
+        return err("invalid writer");
+    }
+    ok(())
+}
+
+fn files() -> result<unit> {
+    let input = io.open(path("in.bin"))?;
+    let file = path("out.bin");
+    let staged = io.stage(file)?;
+    let output = s.Output(staged);
+    let reader = s.buffer_reader(s.Input(input), 4096)?;
+    let first = s.pump(reader, output, 7)?;
+    let done = s.transfer(first.source, s.buffer_writer(first.output, 1024)?)?;
+    if done.count + first.count != 196613 { return err("file cursor"); }
+    if fs.exists(file)? { return err("published before commit"); }
+    io.commit(staged)?;
+    io.close(input)?;
+    if !is_err(output.flush()) || !is_err(s.Input(input).read(1)) { return err("closed handle"); }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let mut cases = 0;
+    for n in 0..48 {
+        let data = option_ok_or(bytes.from_octets([for i in 0..n { (37 * i + n) % 256 }]), "bytes")?;
+        for cap in 1..12 {
+            round_trip(data, cap, (n * cap) % (n + 1))?;
+            cases += 1;
+        }
+    }
+    custom()?;
+    errors()?;
+    files()?;
+    print(f"{cases} buffered transfers");
+    ok(())
+}

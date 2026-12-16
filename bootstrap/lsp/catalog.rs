@@ -17,6 +17,7 @@ pub(super) struct Entry {
 pub(super) struct Catalog {
     pub entries: BTreeMap<String, Entry>,
     pub types: BTreeMap<String, String>,
+    pub traits: Vec<(&'static str, &'static str)>,
     pub fields: BTreeMap<String, BTreeMap<String, String>>,
 }
 
@@ -45,6 +46,11 @@ fn builtins() -> Catalog {
                 (result, params)
             }
             "call" => (row.next().unwrap(), row.map(str::to_owned).collect()),
+            "trait" => {
+                api.traits.push(name.split_once('.').unwrap());
+                api.types.insert(name.to_owned(), format!("trait {name}"));
+                continue;
+            }
             "record" => {
                 let fields = row
                     .map(|pair| {

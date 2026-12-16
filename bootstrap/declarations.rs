@@ -182,7 +182,7 @@ impl Declarations {
     // for the position, arity and capture permissions of each callback.
     // The regular parser checks types and reports malformed signatures.
     pub(super) fn discover_calls(
-        &mut self, storage: &mut Vec<String>, namespace: &str, methods: bool, file: usize, starts: &[usize],
+        &mut self, storage: &mut Vec<String>, namespace: &str, methods: bool, file: usize, starts: &[usize], imported: bool,
     ) {
         // Each header is a bounded view into the same token list. Return
         // ownership to the source before folding constants.
@@ -281,7 +281,13 @@ impl Declarations {
                             }
                         );
                     }
-                    let body = (symbol.owner == 0 && shape.defaults.is_empty() && shape.slots.is_empty())
+                    // A precompiled interface has no body in this unit. Index
+                    // its calls for arity checks without planning local inlining.
+                    if imported && symbol.owner == 0 {
+                        self.functions.insert(name.clone(), shape.names.len());
+                        self.type_parameters(name, arity(&item[2..]));
+                    }
+                    let body = (!imported && symbol.owner == 0 && shape.defaults.is_empty() && shape.slots.is_empty())
                         .then_some((file, symbol.end));
                     self.signatures.insert(target, Signature { layout: shape, body, direct: false, scalar: false });
                 }
@@ -311,6 +317,14 @@ impl Declarations {
                 "struct" if symbol.end < words.len() => {
                     if methods { self.methods.record(item, namespace); }
                     let fields = super::signatures::record_names(&words[symbol.first..=symbol.end]);
+                    if imported {
+                        let count = arity(&item[2..]);
+                        self.type_parameters(name, count);
+                        self.type_arities.insert(name.clone(), count);
+                        let names = fields.iter().map(|field| field.strip_prefix("p_").unwrap_or(field).to_owned()).collect();
+                        self.types.insert(name.clone(), Declaration::Record(names));
+                        self.functions.insert(name.clone(), fields.len());
+                    }
                     self.typing.record(item, fields, (file, starts[symbol.first]));
                 }
                 _ => (),

@@ -31,6 +31,7 @@ pub mod result;
 #[path = "statistics.rs"]
 pub mod stats;
 pub mod storage;
+pub mod streams;
 pub mod system;
 pub mod terminal;
 pub mod test;

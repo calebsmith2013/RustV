@@ -808,6 +808,56 @@ A buffered cursor created by `io.open_text_file`. Decode as text with `io.read_r
 
 A destination for bytes. `io.stdout` writes to the process output and `io.stage` creates a pending file. For a staged file, finish with `io.commit` or abandon it with `io.discard`.
 
+### `streams.Reader`
+
+A [byte source](api/streams.md#write-a-custom-reader-and-writer). Implement `read(self, int size) -> result<(bytes, Self)>`. Pass the advanced reader to the next call. An empty chunk marks the end of input.
+
+### `streams.Writer`
+
+A destination accepting complete byte chunks. Implement `write(self, bytes data) -> result<Self>`. The default `flush(self) -> result<Self>` returns the current value.
+
+### `streams.Input`
+
+A reader over a shared file or standard input cursor.
+
+`io.Reader handle`
+
+### `streams.Output`
+
+A writer over a staged file or standard output. Flush sends pending bytes through. Commit a staged file separately.
+
+`io.Writer handle`
+
+### `streams.Memory`
+
+A byte buffer and the index of the next byte.
+
+`bytes data` · `int offset`
+
+### `streams.Sink`
+
+An ordered list of accepted chunks. Use `streams.contents` to get the concatenated bytes.
+
+`list<bytes> parts`
+
+### `streams.BufferedReader`
+
+A reader with bytes already fetched from its source. Read from `offset` within `pending` before fetching the next chunk.
+
+`R source` · `int capacity` · `bytes pending` · `int offset`
+
+### `streams.BufferedWriter`
+
+A writer with a threshold in bytes. The total pending size is `count`.
+
+`W output` · `int capacity` · `list<bytes> parts` · `int count`
+
+### `streams.Transfer`
+
+The states to resume after a [partial copy](api/streams.md#read-a-header-and-copy-the-body), together with the number of bytes copied in that operation.
+
+`R source` · `W output` · `int count`
+
 ### `io.LocalListener`
 
 A Unix socket listening for local connections. `io.local_bind` can yield no listener if one already exists. Use `io.local_accept` for new connections. The final handle removes its socket on drop.

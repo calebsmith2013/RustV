@@ -8,6 +8,27 @@ use std::collections::{BTreeMap, BTreeSet};
 type Checked<T> = std::result::Result<T, (usize, usize, String)>;
 type Members = BTreeMap<String, bool>;
 const PREFIX: &str = "__rv_local_";
+const STANDARD: &str = "__rv_local_std_";
+
+pub(super) fn standard(name: &str) -> String {
+    format!("{STANDARD}{name}")
+}
+
+pub(super) fn uses(files: &[Source], module: &str) -> bool {
+    files.iter().any(|source| {
+        let w = &source.words;
+        let mut i = if word(w, 0) == "module" { 3 } else { 0 };
+        while word(w, i) == "use" {
+            if word(w, i + 1) == "std" && word(w, i + 2) == module {
+                return true;
+            }
+            i += 1;
+            while i < w.len() && word(w, i) != ";" { i += 1; }
+            i += 1;
+        }
+        false
+    })
+}
 
 #[derive(Default)]
 struct Header {
@@ -40,7 +61,7 @@ pub(super) fn display(message: String) -> String {
             if let Ok(n) = length.parse::<usize>() {
                 if let Some(name) = tail.get(..n) {
                     if let Some(after) = tail[n..].strip_prefix('_') {
-                        out.push_str(name);
+                        out.push_str(name.strip_prefix(STANDARD).unwrap_or(name));
                         out.push('.');
                         text = after;
                         continue;
@@ -111,7 +132,7 @@ fn valid(name: &str) -> bool {
         )
 }
 
-fn header(words: &[String], file: usize) -> Checked<Header> {
+fn header(words: &[String], file: usize, interfaces: &[&str]) -> Checked<Header> {
     let at = |n| word(words, n);
     let mut h = Header::default();
     let mut names = BTreeSet::new();
@@ -185,6 +206,9 @@ fn header(words: &[String], file: usize) -> Checked<Header> {
                 }
                 names.insert(at(pos));
                 h.external.insert(at(pos).to_owned());
+                if kind == "std" && interfaces.contains(&at(name)) {
+                    h.imports.insert(at(pos).to_owned(), (standard(at(name)), name));
+                }
             }
             if i < words.len() {
                 i += 1;
@@ -283,12 +307,14 @@ fn collect(words: &[String], file: usize, h: &mut Header, members: &mut Members)
     Ok(())
 }
 
-pub(super) fn bind(files: &mut [Source]) -> Checked<()> {
-    if !files.iter().any(|f| {
+pub(super) fn bind(files: &mut [Source], interfaces: &[&str]) -> Checked<String> {
+    let application_files = files.len() - interfaces.len();
+    let mut imports = String::new();
+    if interfaces.is_empty() && !files.iter().any(|f| {
         word(&f.words, 0) == "module"
             || f.words.windows(2).any(|w| w[0] == "use" && w[1] == "local")
     }) {
-        return Ok(());
+        return Ok(imports);
     }
     let mut modules = BTreeMap::<String, Members>::new();
     let mut headers = vec![];
@@ -300,10 +326,21 @@ pub(super) fn bind(files: &mut [Source]) -> Checked<()> {
                 format!("names beginning with {PREFIX} are reserved for local modules"),
             ));
         }
-        let mut h = header(&source.words, file)?;
+        let mut h = header(&source.words, file, interfaces)?;
+        if file >= application_files {
+            h.namespace = standard(interfaces[file - application_files]);
+        }
         if !h.namespace.is_empty() {
             let members = modules.entry(h.namespace.clone()).or_default();
             collect(&source.words, file, &mut h, members)?;
+            if let Some(module) = h.namespace.strip_prefix(STANDARD) {
+                imports.push_str(&format!("#[allow(unused_imports)] use rustv_modules::{module}::{{"));
+                for (name, public) in members {
+                    *public = true;
+                    imports.push_str(&format!("rv_{name} as rv_{},", symbol(&h.namespace, name)));
+                }
+                imports.push_str("};\n");
+            }
         }
         headers.push(h);
     }
@@ -356,7 +393,7 @@ pub(super) fn bind(files: &mut [Source]) -> Checked<()> {
                                     .filter(|(_, public)| **public || *module == h.namespace)
                                     .map(|(k, _)| k.as_str());
                                 let error = spelling::unknown(
-                                    &format!("member of module {module}"),
+                                    &format!("member of module {}", module.strip_prefix(STANDARD).unwrap_or(module)),
                                     member,
                                     options,
                                 );
@@ -394,5 +431,5 @@ pub(super) fn bind(files: &mut [Source]) -> Checked<()> {
         }
         *source = out;
     }
-    Ok(())
+    Ok(imports)
 }

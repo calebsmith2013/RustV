@@ -348,6 +348,10 @@ impl Parser {
         &mut self, scope: &Scope, first: usize, receiver: String, name: &str, ty: super::super::inference::Id,
     ) -> Result<String> {
         let before = self.words.pos - 2;
+        // A projection like make(value)?.item can still be linked to
+        // the caller's type parameter. Resolve it before considering
+        // concrete methods with the same name.
+        let ty = self.declarations.typing.resolved(ty);
         let methods = &self.declarations.methods;
         if self.at("(") && (self.declarations.typing.has_standard_field(ty, name)
             || !methods.named(name) && self.declarations.has_field(name)) {

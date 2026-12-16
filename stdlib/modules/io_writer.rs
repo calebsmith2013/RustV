@@ -123,6 +123,12 @@ pub fn rv_write(output: Writer, data: Arc<[u8]>) -> TaskFuture<Result<(), String
     }))
 }
 
+pub fn rv_flush(output: Writer) -> TaskFuture<Result<(), String>> {
+    Box::pin(worker(move || {
+        output.with_writer(|out| out.flush().map_err(|e| e.to_string()))
+    }))
+}
+
 pub fn rv_commit(output: Writer) -> TaskFuture<Result<(), String>> {
     Box::pin(worker(move || output.close(true)))
 }

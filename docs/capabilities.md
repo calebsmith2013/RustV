@@ -29,7 +29,7 @@ Run `rustv --modules` for your native SDK. Compare [target support](cli.md#list-
 | Task | Standard modules |
 | --- | --- |
 | Command lines, processes and host information | [cli](api/cli.md), [docopt](api/docopt.md), [env](api/env.md), [log](api/log.md), [process](api/process.md), [system](api/system.md), [terminal](api/terminal.md), [time](api/time.md) |
-| Files, streams, archives and paths | [archive](api/archive.md), [fs](api/fs.md), [glob](api/glob.md), [hash](api/hash.md), [io](api/io.md) |
+| Files, streams, archives and paths | [archive](api/archive.md), [fs](api/fs.md), [glob](api/glob.md), [hash](api/hash.md), [io](api/io.md), [streams](api/streams.md) |
 | Text, bytes, encoding and source analysis | [binary](api/binary.md), [bytes](api/bytes.md), [editing](api/editing.md), [encoding](api/encoding.md), [regex](api/regex.md), [syntax](api/syntax.md), [text](api/text.md), [unicode](api/unicode.md) |
 | Structured data, documents and settings | [csv](api/csv.md), [document](api/document.md), [json](api/json.md), [parquet](api/parquet.md), [toml](api/toml.md), [xml](api/xml.md) |
 | Collections, lazy iteration and algorithms | [algorithms](api/algorithms.md), [collections](api/collections.md), [graph](api/graph.md), [grid](api/grid.md), [history](api/history.md), [iter](api/iter.md), [ranges](api/ranges.md), [seq](api/seq.md) |
