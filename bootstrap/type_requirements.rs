@@ -102,8 +102,12 @@ impl Types {
                 .filter(|(i, _)| *i == slot)
                 .map(|(_, bound)| bound.clone())
                 .collect();
-            self.active
-                .insert(name.to_owned(), self.graph.parameter(name, bounds));
+            let id = self.graph.parameter(name, bounds);
+            if !self.model.associated.is_empty() {
+                let bounds = self.graph.parameter_bounds(id).to_vec();
+                self.model.install_members(&mut self.graph, &self.rules, id, name, &bounds);
+            }
+            self.active.insert(name.to_owned(), id);
         }
         let uses = super::trait_types::applications(header, &names, &self.imports, 0);
         if !uses.is_empty() {

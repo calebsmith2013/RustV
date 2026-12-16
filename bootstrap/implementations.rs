@@ -34,25 +34,51 @@ impl Parser {
 
     // Parse arguments with the normal type reader so aliases, type parameters
     // and qualified library types get the same checks as function inputs.
-    fn trait_arguments(&mut self, name: &str) -> Result<String> {
+    fn trait_arguments(&mut self, name: &str, bindings: bool) -> Result<String> {
         let arity = self.declarations.contracts.arity.get(name).copied().unwrap_or(0);
         let mut args = Vec::new();
+        let mut labels = std::collections::BTreeSet::new();
         let start = self.words.pos;
         let explicit = self.at("<");
         if explicit {
             self.discard()?;
             while !self.at(">") {
-                args.push(self.ty()?);
+                if self.words.as_slice().get(1).is_some_and(|w| w == "=") {
+                    let key = self.name()?;
+                    if !bindings {
+                        return Err("define associated types inside the implementation".into());
+                    }
+                    if !self.declarations.typing.has_member(name, &key) {
+                        return Err(format!("associated type {key} is not part of trait {name}"));
+                    }
+                    if !labels.insert(key.clone()) {
+                        return Err(format!("duplicate associated type {key} for {name}"));
+                    }
+                    self.expect("=")?;
+                    let first = self.words.pos;
+                    let ty = self.ty()?;
+                    let id = self.declarations.annotation(&self.words.all[first..self.words.pos]);
+                    self.declarations.typing.member_bounds(first, name, &key, id);
+                    args.push(format!("rv_{key}={ty}"));
+                } else {
+                    if !labels.is_empty() {
+                        return Err("put positional trait arguments before associated type bindings".into());
+                    }
+                    args.push(self.ty()?);
+                }
                 if !self.at(",") { break; }
                 self.discard()?;
             }
             self.expect(">")?;
         }
-        if args.len() != arity || explicit && arity == 0 {
-            return Err(format!("trait {name} expects {arity} type arguments, got {}", args.len()));
+        let count = args.len() - labels.len();
+        if count != arity || explicit && args.is_empty() {
+            return Err(format!("trait {name} expects {arity} type arguments, got {count}"));
         }
         if args.is_empty() { return Ok(String::new()); }
-        self.declarations.trait_use(name, start - 1, &self.words.all[start..self.words.pos], args.len());
+        if count != 0 {
+            self.declarations.trait_use(name, start - 1, &self.words.all[start..self.words.pos], count);
+        }
         Ok(format!("<{}>", args.join(",")))
     }
 
@@ -67,7 +93,7 @@ impl Parser {
                 && !self.declarations.contracts.arity.contains_key(name)
             { continue; }
             self.words.pos = pos;
-            let code = self.trait_arguments(name)?;
+            let code = self.trait_arguments(name, true)?;
             if !code.is_empty() {
                 let Some(bound) = rendered.get_mut(slot) else { return Err("invalid trait parameter".into()); };
                 let target = format!("rv_{name}");
@@ -105,13 +131,37 @@ impl Parser {
             bounds
         } else { String::new() };
         self.expect("{")?;
+        let mut members = std::collections::BTreeSet::new();
         let mut code = format!("#[allow(async_fn_in_trait)] pub trait rv_{name}{}: Clone + Sized{bounds} {{\n", generics.declaration());
         while !self.at("}") {
             self.declarations.begin_item();
             self.declarations.bind_parameters(None, &generics.names);
             self.declarations.contracts.bind(&generics.names, &generics.bounds);
             self.declarations.bind_parameters(None, &["rv_Self".into()]);
-            code.push_str(&self.function(None, false, FunctionKind::Required(&name))?);
+            if self.at("type") {
+                self.discard()?;
+                let member = self.name()?;
+                if !members.insert(member.clone()) {
+                    return Err(format!("duplicate associated type {member} in trait {name}"));
+                }
+                if Self::reserved_type(&member) {
+                    return Err(format!("reserved associated type {member}"));
+                }
+                let mut bounds = String::new();
+                if self.at(":") {
+                    let first = self.words.pos;
+                    self.discard()?;
+                    bounds = self.type_bounds(&member)?;
+                    self.applied_bounds(first, std::slice::from_mut(&mut bounds))?;
+                    if bounds.contains("::DeserializeOwned") && !self.standard.contains("json") {
+                        return Err("the json bound requires use std json;".into());
+                    }
+                }
+                self.expect(";")?;
+                code.push_str(&format!("type rv_{member}: Clone{bounds};\n"));
+            } else {
+                code.push_str(&self.function(None, false, FunctionKind::Required(&name))?);
+            }
         }
         self.expect("}")?;
         code.push_str("}\n");
@@ -120,12 +170,14 @@ impl Parser {
 
     pub(super) fn implementation(&mut self) -> Result<String> {
         self.expect("impl")?;
+        let header = self.words.pos;
         let generics = self.type_header(None)?;
+        let params = header..self.words.pos;
         let after = super::super::generics::after(self.words.as_slice(), 1);
         let mut arguments = String::new();
         let contract = if self.words.as_slice().get(after).is_some_and(|t| t == "for") {
             let name = self.name()?;
-            arguments = self.trait_arguments(&name)?;
+            arguments = self.trait_arguments(&name, false)?;
             self.expect("for")?;
             Some(name)
         } else { None };
@@ -152,6 +204,8 @@ impl Parser {
         }
         self.expect("{")?;
         let mut code = format!("impl{} {base}{target} {{\n", generics.declaration());
+        let mut members = Vec::new();
+        let mut definitions = Vec::new();
         let mut provided = Vec::new();
         let mut locations = Vec::new();
         while !self.at("}") {
@@ -159,6 +213,24 @@ impl Parser {
             self.declarations.bind_parameters(None, &generics.names);
             self.declarations.bind_parameters(None, &["rv_Self".into()]);
             self.declarations.contracts.bind(&generics.names, &generics.bounds);
+            if self.at("type") {
+                self.discard()?;
+                let Some(contract) = &contract else {
+                    return Err("an associated type needs a trait implementation".into());
+                };
+                definitions.push(self.words.pos);
+                let name = self.name()?;
+                self.expect("=")?;
+                let first = self.words.pos;
+                self.declarations.typing.bind_type_header(&self.words.all[params.clone()]);
+                let ty = self.ty()?;
+                let id = self.declarations.annotation(&self.words.all[first..self.words.pos]);
+                self.declarations.typing.member_bounds(first, contract, &name, id);
+                self.expect(";")?;
+                code.push_str(&format!("type rv_{name} = {ty};\n"));
+                members.push(name);
+                continue;
+            }
             let start = self.words.pos;
             let kind = if contract.is_some() {
                 FunctionKind::Implementation(&owner)
@@ -178,6 +250,10 @@ impl Parser {
             code.push_str(&method);
         }
         if let Some(contract) = &contract {
+            if let Some((index, message)) = self.declarations.typing.check_types(contract, members) {
+                self.words.pos = definitions.get(index).copied().unwrap_or(self.words.pos) + 1;
+                return Err(message);
+            }
             if let Some((index, message)) = self.declarations.contracts.check(contract, &provided) {
                 self.words.pos = locations.get(index).copied().unwrap_or(self.words.pos) + 1;
                 return Err(message);

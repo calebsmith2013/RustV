@@ -29,6 +29,9 @@ fn parameter_problem(text name, list<text> declared, text needed) -> text {
         }
     }
     let required = if needed == "<=" { "ord" } else { needed };
+    if text_contains(name, "::") {
+        return "associated type " + name + " requires `" + required + "` on its trait declaration";
+    }
     if name == "Self" {
         return "default method requires `Self: " + required + "`, which the trait does not guarantee";
     }

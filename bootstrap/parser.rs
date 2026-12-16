@@ -757,6 +757,12 @@ impl Parser {
             return self.parenthesized(|p| p.seed_type(infer, depth + 1), tuple_code);
         }
         let name = self.name()?;
+        if self.at(":") && self.words.as_slice().get(1).is_some_and(|t| t == ":") {
+            self.path_separator()?;
+            let member = self.name()?;
+            let owner = if name == "Self" { name } else { format!("rv_{name}") };
+            return Ok(format!("{owner}::rv_{member}"));
+        }
         let name = self.module_name(name);
         Ok(match name.as_str() {
             "Self" => "Self".to_owned(),
@@ -3379,7 +3385,7 @@ impl Parser {
 
     #[cfg(not(rv_scanner))]
     fn reserved_type(name: &str) -> bool {
-        Self::reserved_name(name) || matches!(name, "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "bool"
+        Self::reserved_name(name) || matches!(name, "Self" | "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "bool"
             | "f32" | "f64" | "bytes" | "text" | "path" | "image" | "model" | "Space"
             | "Mount" | "option" | "result" | "box" | "array" | "list" | "set" | "map" | "map_key_view"
             | "map_value_view")

@@ -1123,6 +1123,38 @@ fn main() {
 
 The call infers `A` as `int` and `B` as `text`. It prints `row 12`. A generic implementation such as `impl<T> Convert<list<T>, T> for Last<T>` can supply both arguments from the same `T`. Declare one implementation of a trait per receiver type. The [generic trait tests](../tests/generic_traits.rv) also cover a default method that returns a pair of converted values.
 
+#### Associated types
+
+Use an associated type when an implementation chooses the type of a value. Declare it inside the trait and define it inside each implementation. Within the trait and its methods, `Self::Item` refers to that choice. A function with `S: Source` can refer to the same type as `S::Item`.
+
+```rustv
+trait Source {
+    type Item;
+    fn read(self) -> Self::Item;
+}
+
+struct Cell<T>(T value);
+impl<T> Source for Cell<T> {
+    type Item = T;
+    fn read(self) -> Self::Item { self.value }
+}
+
+fn read<S: Source>(source: S) -> S::Item {
+    source.read()
+}
+
+fn heading<S>(source: S) -> text where S: Source<Item = text> {
+    "# " + source.read()
+}
+
+fn main() {
+    print(heading(Cell("Notes")));
+    print(int_text(read(Cell(12))));
+}
+```
+
+A declaration such as `type Item: ord + show;` promises ordering and interpolation for every implementation. An equality binding such as `Source<Item = text>` restricts a particular caller. If the trait also takes positional arguments, write them first, as in `Transform<int, Output = text>`. The [associated type tests](../tests/associated_types.rv) include nested projections, record fields and default methods.
+
 #### Default trait methods
 
 A method that ends with `;` is required. A body gives the method a

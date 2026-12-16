@@ -300,6 +300,7 @@ struct EmptyOption {
 pub(super) enum Read {
     Field(String),
     Argument(String, usize),
+    Associated(String),
 }
 
 #[derive(Default)]
@@ -320,6 +321,8 @@ pub(super) struct Graph {
     initializers: HashMap<Id, (usize, usize)>,
     deferred_fields: Vec<(usize, Id, Read)>,
     pub arguments: HashMap<(Id, String), Vec<Id>>,
+    pub associated: HashMap<(Id, String), Id>,
+    pub projection_site: usize,
     // Edges preserve source order, independently of reordered named arguments.
     edges: Vec<Edge>,
     positions: Vec<usize>,
@@ -558,6 +561,10 @@ impl Graph {
         id
     }
 
+    pub fn parameter_bounds(&self, id: Id) -> &[String] {
+        self.parameters.get(&id).map_or(&[], |p| p.bounds.as_slice())
+    }
+
     pub fn parameter_name(&self, id: Id) -> Option<&str> {
         self.parameters.get(&id).map(|p| p.name.as_str())
     }
@@ -774,7 +781,7 @@ impl Graph {
         self.defer_read(pos, receiver, Read::Argument(name.into(), slot))
     }
 
-    fn defer_read(&mut self, pos: usize, receiver: Id, read: Read) -> Id {
+    pub fn defer_read(&mut self, pos: usize, receiver: Id, read: Read) -> Id {
         let result = self.fresh();
         self.deferred_fields.push((self.edges.len(), receiver, read));
         self.edges.push(Edge {
@@ -1084,6 +1091,7 @@ impl Graph {
                     continue;
                 }
                 let position = self.positions[edge];
+                self.projection_site = position;
                 let value = match field {
                     Some(name) => resolve(self, position, source, &name),
                     None => self.edges[edge].access.select(&self.terms[source as usize]),
@@ -1102,6 +1110,10 @@ impl Graph {
                     links[target as usize] = root(links, value);
                 }
             }
+            // Resolving T::Item can expose another projection such as
+            // S::Item inside its definition. Retain these new constraints
+            // for the next pass, even when the outer value was a tuple.
+            fields.append(&mut self.deferred_fields);
             if !changed {
                 break;
             }

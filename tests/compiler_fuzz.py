@@ -29,6 +29,10 @@ POOL = sorted(set(" ".join(SAMPLES).split()) | set("match return ? / , _ => <= >
 
 
 DECLARATIONS = [
+    "trait Read { type Item ; fn read ( self ) -> Self :: Item ; } "
+    "fn read < S : Read > ( S x ) -> S :: Item { x . read ( ) }",
+    "trait Source { type A : eq ; } struct Row ( ) ; impl Source for Row { type A = int ; } "
+    "fn foo < T : Source < A = int > > ( T item ) { }",
     "trait To < A , B > { fn to ( self , A x ) -> B ; } "
     "struct Row ( ) ; impl To < int , int > for Row { fn to ( self , int x ) -> int { x } }",
     "trait Measure < T : integer > { fn size ( self ) -> T ; } "

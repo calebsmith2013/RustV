@@ -138,6 +138,10 @@ impl Declarations {
         let end = range.end;
         for i in range {
             let name = words[i].as_str();
+            if i >= 3 && words[i-1] == ":" && words[i-2] == ":" {
+                self.typing.check_projection(i, &words[i-3], name);
+                continue;
+            }
             if i + 2 < end && words[i + 1] == "." && (i == 0 || words[i - 1] != ".") {
                 let tail = &words[i + 3..end];
                 self.typing.type_use(i + 2, Some(name), &words[i + 2], tail, arity(tail), &self.parameters);
@@ -187,10 +191,20 @@ impl Declarations {
         let mut enclosing: (&[String], &[String]) = (&[], &[]);
         let mut previous: Option<(&[String], String)> = None;
         let mut public_contract = false;
+        let mut contract = None;
         for symbol in symbols {
             let item = &words[symbol.first..symbol.end];
             let last = previous.take();
             let name = &item[1];
+            if symbol.owner != 0 && item[0] == "type" {
+                let owner = &words[symbol.owner];
+                if words[symbol.owner-1] == "trait" {
+                    self.typing.associated_declaration(owner, item);
+                } else if let Some(contract) = contract {
+                    self.typing.associated_definition(owner, contract, enclosing.0, item);
+                }
+                continue;
+            }
             if matches!(item[0].as_str(), "struct" | "enum" | "type") {
                 self.typing.layout_site(item, file, starts[symbol.first + 1],
                     symbol.variants.iter().map(|span| words[span.name].clone()));
@@ -211,6 +225,7 @@ impl Declarations {
                     let limit = if implemented {
                         super::generics::after(&words[..symbol.owner], symbol.first + 1)
                     } else { symbol.owner };
+                    contract = implemented.then(|| words[limit].as_str());
                     public_contract = implemented && self.contracts.exported.contains(&words[limit]);
                     enclosing = (&words[symbol.first + 1..limit], &words[symbol.owner..symbol.end]);
                     if implemented {
@@ -267,6 +282,7 @@ impl Declarations {
                 }
                 "trait" => {
                     public_contract = false;
+                    contract = None;
                     let stop = super::generics::after(item, 2);
                     let params = &item[2..stop];
                     enclosing = (params, &[]);

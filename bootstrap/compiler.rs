@@ -1902,6 +1902,13 @@ mod scanner {
         }
     }
 
+    pub(super) fn check_associated(
+        name: &str, required: Vec<String>, supplied: Vec<String>,
+    ) -> Option<(usize, String)> {
+        let issue = rv_check_associated(name.into(), RvList::new(required), RvList::new(supplied));
+        (!issue.p_message.is_empty()).then_some((issue.p_index as usize, issue.p_message))
+    }
+
     pub(super) fn check_contract(
         name: &str,
         required: &[super::constraints::Requirement],

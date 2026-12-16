@@ -9,31 +9,49 @@ pub(super) struct Application {
     pub slot: usize,
     pub name: String,
     pub args: Vec<Shape>,
+    pub associated: Vec<(String, Shape)>,
 }
 
 pub(super) struct Instance {
     pub target: Shape,
+    pub associated: std::collections::HashMap<String, Shape>,
     pub parameters: usize,
     pub args: Vec<Shape>,
 }
 
-fn arguments(words: &[String], names: &[&str], imports: &Imports) -> Vec<Shape> {
-    if words.first().is_none_or(|w| w != "<") {
-        return vec![];
-    }
+fn arguments(
+    words: &[String],
+    names: &[&str],
+    imports: &Imports,
+) -> (Vec<Shape>, Vec<(String, Shape)>) {
+    let mut fields = vec![];
     let mut args = vec![];
+    if words.first().is_none_or(|w| w != "<") {
+        return (args, fields);
+    }
     let mut pos = 1;
     while words.get(pos).is_some_and(|word| word != ">") {
+        let label = if words.get(pos + 1).is_some_and(|word| word == "=") {
+            let name = words[pos].clone();
+            pos += 2;
+            Some(name)
+        } else {
+            None
+        };
         let Some(shape) = Shape::parse(words, &mut pos, names, Some(imports), 0) else {
             break;
         };
-        args.push(shape);
+        if let Some(name) = label {
+            fields.push((name, shape));
+        } else {
+            args.push(shape);
+        }
         if words.get(pos).is_none_or(|word| word != ",") {
             break;
         }
         pos += 1;
     }
-    args
+    (args, fields)
 }
 
 pub(super) fn applications(
@@ -48,11 +66,12 @@ pub(super) fn applications(
     }
     for (slot, at, name) in generics::bounds(words) {
         if words.get(at + 1).is_some_and(|t| t == "<") {
-            let args = arguments(&words[at + 1..], names, imports);
+            let (args, associated) = arguments(&words[at + 1..], names, imports);
             result.push(Application {
                 slot: offset + slot,
                 name: name.to_owned(),
                 args,
+                associated,
             });
         }
     }
@@ -68,14 +87,12 @@ impl Types {
     ) {
         let Some(name) = contract.first() else { return };
         let Some(owner) = target.first() else { return };
-        if contract.len() == 1 {
-            return;
-        }
         let names = variables(parameters);
         let instance = Instance {
             target: Shape::read(target, &names, Some(&self.imports)),
             parameters: names.len(),
-            args: arguments(&contract[1..], &names, &self.imports),
+            args: arguments(&contract[1..], &names, &self.imports).0,
+            associated: Default::default(),
         };
         self.model
             .implementations
@@ -87,7 +104,7 @@ impl Types {
 
 // Find how the implementation names its parameters, including reordered
 // arguments and parameters nested inside a type on the receiver.
-fn match_slots(shape: &Shape, id: Id, graph: &Graph, slots: &mut [Id]) {
+pub(super) fn match_slots(shape: &Shape, id: Id, graph: &Graph, slots: &mut [Id]) {
     match shape {
         Shape::Parameter(i) => {
             if let Some(slot) = slots.get_mut(*i) {
@@ -117,6 +134,15 @@ impl Model {
             let Some(&receiver) = slots.get(bound.slot) else {
                 continue;
             };
+            for (name, shape) in &bound.associated {
+                let expected = shape.instance(graph, self, slots);
+                if let Some(pos) = site {
+                    let actual = self.associated_type(graph, pos, receiver, name);
+                    graph.expect(pos, expected, actual);
+                } else {
+                    graph.associated.insert((receiver, name.clone()), expected);
+                }
+            }
             let actual = bound
                 .args
                 .iter()
@@ -137,6 +163,7 @@ impl Model {
 
     pub(super) fn read(&self, graph: &mut Graph, pos: usize, source: Id, access: &Read) -> Id {
         match access {
+            Read::Associated(name) => self.associated_type(graph, pos, source, name),
             Read::Field(name) => self.record_field(graph, pos, source, name),
             Read::Argument(contract, i) => {
                 if let Some(args) = graph.arguments.get(&(source, contract.clone())) {

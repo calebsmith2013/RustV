@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+trait Source {
+    type Item;
+    fn read(self) -> Self::Item;
+    fn twice(self) -> (Self::Item, Self::Item) {
+        (self.read(), self.read())
+    }
+}
+
+struct Cell<T>(T value);
+impl<T> Source for Cell<T> {
+    type Item = T;
+    fn read(self) -> Self::Item {
+        self.value
+    }
+}
+
+struct Pair<S: Source>(S source, S::Item previous);
+struct Double<S: Source>(S value);
+impl<S: Source> Source for Double<S> {
+    type Item = (S::Item, S::Item);
+    fn read(self) -> Self::Item {
+        (self.value.read(), self.value.read())
+    }
+}
+
+struct Bytes(bytes data);
+impl Source for Bytes {
+    fn read(self) -> int {
+        byte_at(self.data, 0)
+    }
+    type Item = int;
+}
+
+trait Transform<A> {
+    type Output: show;
+    fn apply(self, A input) -> Self::Output;
+}
+
+struct Scale(int k);
+impl Transform<int> for Scale {
+    type Output = int;
+    fn apply(self, int input) -> int {
+        self.k * input
+    }
+}
+
+fn read<S: Source>(S x) -> S::Item {
+    let v: S::Item = x.read();
+    v
+}
+fn both<S>(S source) -> list<S::Item> where S: Source {
+    let (a, b) = source.twice();
+    [a, b]
+}
+fn required<T, S: Source<Item = T>>(S cell) -> T {
+    cell.read()
+}
+fn write<F, T>(F f, T input) -> text where F: Transform<T> {
+    let output = f.apply(input);
+    f"x{output}"
+}
+fn get<S: Source>(S x, S::Item other) -> Pair<S> {
+    Pair(x, other)
+}
+fn main() -> result<unit> {
+    let duo = read(Double(Cell(42)));
+    let tag_pair = get(Cell(duo), (1, 2));
+    if tag_pair.previous.0 != 1 || duo.0 != 42 {
+        return err("nested projections");
+    }
+    let answer = required(Cell(7));
+    let items = both(Cell("hi"));
+    let xs = read(Cell([4, 5]));
+    let tag = read(Bytes(b"A"));
+    let s = write(Scale(3), 4);
+    if answer != 7 || items != ["hi", "hi"] || xs[1] != 5 || tag != 65 || s != "x12" {
+        return err("associated types");
+    }
+    print(f"{answer} {items[1]} {xs[0]} {tag} {s}");
+    ok(())
+}

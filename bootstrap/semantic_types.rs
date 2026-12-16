@@ -13,6 +13,8 @@ mod standard;
 mod type_requirements;
 #[path = "trait_types.rs"]
 mod trait_types;
+#[path = "associated_types.rs"]
+mod associated_types;
 pub(super) use type_requirements::ordered_key;
 #[path = "layout.rs"]
 pub(super) mod layout;
@@ -33,6 +35,7 @@ enum Shape {
     Length(String),
     Named(String, Vec<Shape>),
     Parameter(usize),
+    Associated(usize, String),
     Composite(&'static str, Vec<Shape>),
 }
 
@@ -63,6 +66,11 @@ impl Shape {
             return Some(Self::Inferred);
         }
         if let Some(index) = names.iter().position(|&n| n == name) {
+            if words.get(*pos).is_some_and(|w| w == ":") && words.get(*pos + 1).is_some_and(|w| w == ":") {
+                let member = words.get(*pos + 2)?.clone();
+                *pos += 3;
+                return Some(Self::Associated(index, member));
+            }
             return Some(Self::Parameter(index));
         }
         let mut record = None;
@@ -210,6 +218,10 @@ impl Shape {
     fn instance(&self, graph: &mut Graph, model: &Model, parameters: &[Id]) -> Id {
         if let Some(value) = self.leaf(graph, parameters) { return value; }
         let fields = match self {
+            Self::Associated(index, name) => {
+                let source = parameters.get(*index).copied().unwrap_or(UNKNOWN);
+                return model.associated_type(graph, graph.projection_site, source, name);
+            }
             Self::Composite(_, fields) => fields,
             Self::Named(name, fields) => {
                 if let Some((arity, body)) = model.aliases.get(name) {
@@ -274,6 +286,10 @@ impl Shape {
                         continue;
                     }
                     let fields = match shape {
+                        Self::Associated(..) => {
+                            values.push(shape.instance(graph, model, args));
+                            continue;
+                        }
                         Self::Named(name, _) if !model.aliases.contains_key(name)
                             && !model.records.contains_key(name) && !model.enums.contains(name) => {
                             values.push(UNKNOWN);
@@ -329,6 +345,7 @@ impl Shape {
 struct Model {
     layouts: Vec<layout::Site>,
     type_applications: HashMap<String, Vec<trait_types::Application>>,
+    associated: HashMap<String, std::collections::BTreeMap<String, Vec<String>>>,
     implementations: HashMap<String, HashMap<String, trait_types::Instance>>,
     functions: HashMap<String, Declared>,
     records: HashMap<String, (String, Vec<String>)>,
@@ -761,7 +778,7 @@ impl Types {
                 Shape::Named(name, _) => {
                     !self.model.records.contains_key(name) && !self.model.enums.contains(name)
                 }
-                Shape::Opaque | Shape::Parameter(_) | Shape::Composite("fn", _) => true,
+                Shape::Opaque | Shape::Parameter(_) | Shape::Associated(..) | Shape::Composite("fn", _) => true,
                 _ => false,
             })
     }
@@ -991,6 +1008,10 @@ impl Types {
                 let bounds = header.bounds.iter().filter(|(i, _)| *i == index)
                     .map(|(_, bound)| bound.clone()).collect();
                 let id = self.graph.parameter(name, bounds);
+                if !self.model.associated.is_empty() {
+                    let bounds = self.graph.parameter_bounds(id).to_vec();
+                    self.model.install_members(&mut self.graph, &self.rules, id, name, &bounds);
+                }
                 self.active.insert(name.clone(), id);
                 id
             }).collect()
@@ -1019,6 +1040,7 @@ impl Types {
                 if this == UNKNOWN && matches!(member.receiver, Shape::Opaque) {
                     if let Some((contract, _)) = target.strip_prefix('@').and_then(|s| s.split_once('.')) {
                         this = self.graph.parameter("Self", vec![contract.into()]);
+                        self.model.install_members(&mut self.graph, &self.rules, this, "Self", &[contract.into()]);
                         if member.parameters > 0 {
                             self.graph.arguments.insert((this, contract.to_owned()), variables[header.variables..].to_vec());
                         }
@@ -1028,6 +1050,7 @@ impl Types {
             }
             variables.push(this);
         }
+        if let Some(site) = site { self.graph.projection_site = site; }
         if !header.applications.is_empty() {
             self.model.apply_traits(&mut self.graph, site, &header.applications, &variables);
         }

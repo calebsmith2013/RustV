@@ -62,6 +62,9 @@ impl Parameter {
                 }
             }
             let required = if needed == "<=" { "ord" } else { needed };
+            if self.name.contains("::") {
+                return Some(format!("associated type {} requires `{required}` on its trait declaration", self.name));
+            }
             if self.name == "Self" {
                 return Some(format!("default method requires `Self: {required}`, which the trait does not guarantee"));
             }

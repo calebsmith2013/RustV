@@ -4,6 +4,8 @@
 
 ### Added
 
+- Traits can declare [associated types](docs/language.md#associated-types) with bounds. Use `Self::Item` in methods, `T::Item` in generic code and `Source<Item = text>` to constrain a call.
+
 - Generic traits accept type arguments in implementations and bounds. RustV checks method signatures after substitution and infers output types through nested generic calls, including default methods.
 
 - Generic functions, methods, records, enums and implementations accept trailing `where` clauses. Bounds combine with inline declarations and participate in editor method lookup.

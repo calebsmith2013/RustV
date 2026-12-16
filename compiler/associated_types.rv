@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Resolve associated names only in type positions. The expression parser
+// still owns enum variants and explicit arguments following a double colon.
+fn projection_type(list<text> tokens, text name, int pos) -> ParsedType {
+    let item = type_name_at(tokens, pos);
+    if item.error != "" { return item; }
+    let owner = if name == "Self" { "Self" } else { "rv_" + name };
+    ParsedType(owner + "::rv_" + item.code, item.next, "")
+}
+
+fn check_associated(text contract, list<text> required, list<text> supplied) -> ContractIssue {
+    let mut seen = set<text>();
+    for i, name in supplied {
+        if !list_contains(required, name) {
+            return ContractIssue(i, "associated type " + name + " is not part of trait " + contract);
+        }
+        if !set_insert(seen, name) {
+            return ContractIssue(i, "duplicate associated type " + name + " for " + contract);
+        }
+    }
+    for name in required {
+        if !set_contains(seen, name) {
+            return ContractIssue(list_len(supplied), "missing associated type " + name + " for trait " + contract);
+        }
+    }
+    ContractIssue(0, "")
+}

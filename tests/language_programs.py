@@ -41,6 +41,7 @@ FIXTURES = {
     "csv_typed": 'CSV record 3 field "count": expected an integer\ntyped CSV ok\n',
     "borrowed_reads": "11\n",
     "text_bytes": "UTF-8 bytes ok\n",
+    "associated_types": "7 hi 4 65 x12\n",
     "generic_traits": "#2 #3 #4 2 9\n",
     "where_clauses": "12! 6\n",
     "arrays": "once\n22 255 xy\n",

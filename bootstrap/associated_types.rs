@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! An associated type is selected by the receiver. A rigid parameter gets a
+//! distinct identity with the declared bounds. A concrete value substitutes
+//! its implementation's parameters. Unknown receivers defer the projection.
+use super::super::inference::Read;
+use super::{variables, Graph, Id, Model, Rules, Shape, Types, UNKNOWN};
+
+#[cfg(rv_scanner)]
+use super::super::scanner::check_associated;
+
+#[cfg(not(rv_scanner))]
+fn check_associated(
+    contract: &str,
+    required: Vec<String>,
+    supplied: Vec<String>,
+) -> Option<(usize, String)> {
+    for (i, name) in supplied.iter().enumerate() {
+        if !required.contains(name) {
+            return Some((
+                i,
+                format!("associated type {name} is not part of trait {contract}"),
+            ));
+        }
+        if supplied[..i].contains(name) {
+            return Some((
+                i,
+                format!("duplicate associated type {name} for {contract}"),
+            ));
+        }
+    }
+    for name in required {
+        if !supplied.contains(&name) {
+            return Some((
+                supplied.len(),
+                format!("missing associated type {name} for trait {contract}"),
+            ));
+        }
+    }
+    None
+}
+
+impl Types {
+    pub fn associated_declaration(&mut self, contract: &str, item: &[String]) {
+        let bounds = super::bounds(&item[2..])
+            .into_iter()
+            .map(|(_, bound)| bound)
+            .collect();
+        self.model
+            .associated
+            .entry(contract.to_owned())
+            .or_default()
+            .insert(item[1].clone(), bounds);
+    }
+
+    pub fn associated_definition(
+        &mut self,
+        owner: &str,
+        contract: &str,
+        parameters: &[String],
+        item: &[String],
+    ) {
+        let Some(data) = self
+            .model
+            .implementations
+            .get_mut(owner)
+            .and_then(|m| m.get_mut(contract))
+        else {
+            return;
+        };
+        if item.len() < 4 || item[2] != "=" {
+            return;
+        }
+        let shape = Shape::read(&item[3..], &variables(parameters), Some(&self.imports));
+        data.associated.insert(item[1].clone(), shape);
+    }
+
+    pub fn has_member(&self, contract: &str, name: &str) -> bool {
+        self.model
+            .associated
+            .get(contract)
+            .is_some_and(|items| items.contains_key(name))
+    }
+
+    pub fn member_bounds(&mut self, pos: usize, contract: &str, name: &str, ty: Id) {
+        if let Some(bounds) = self
+            .model
+            .associated
+            .get(contract)
+            .and_then(|items| items.get(name))
+        {
+            for bound in bounds {
+                self.graph.bound(pos, ty, bound, None);
+            }
+        }
+    }
+
+    pub fn check_types(&self, contract: &str, supplied: Vec<String>) -> Option<(usize, String)> {
+        let members = self.model.associated.get(contract);
+        if members.is_none() && supplied.is_empty() {
+            return None;
+        }
+        let required = members
+            .into_iter()
+            .flat_map(|map| map.keys().cloned())
+            .collect();
+        check_associated(contract, required, supplied)
+    }
+
+    pub fn check_projection(&mut self, pos: usize, owner: &str, name: &str) {
+        let Some(&id) = self.active.get(owner) else {
+            self.graph.note(
+                pos,
+                "E0223",
+                format!("associated type {owner}::{name} needs Self or a bounded type parameter"),
+            );
+            return;
+        };
+        let ty = self.model.associated_type(&mut self.graph, pos, id, name);
+        if ty == UNKNOWN {
+            self.graph.note(
+                pos,
+                "E0220",
+                format!("no unique associated type {name} on {owner}"),
+            );
+        }
+    }
+}
+
+impl Model {
+    pub(super) fn install_members(
+        &self,
+        graph: &mut Graph,
+        rules: &Rules,
+        id: Id,
+        name: &str,
+        bounds: &[String],
+    ) {
+        if self.associated.is_empty() || bounds.is_empty() {
+            return;
+        }
+        for contract in rules.parents.walk(bounds.iter().map(String::as_str)) {
+            let Some(members) = self.associated.get(contract) else {
+                continue;
+            };
+            for (key, requirements) in members {
+                let ty = graph.parameter(&format!("{name}::{key}"), requirements.clone());
+                graph
+                    .associated
+                    .entry((id, key.clone()))
+                    .and_modify(|old| *old = UNKNOWN)
+                    .or_insert(ty);
+            }
+        }
+    }
+
+    pub(super) fn associated_type(
+        &self,
+        graph: &mut Graph,
+        pos: usize,
+        source: Id,
+        name: &str,
+    ) -> Id {
+        if source == UNKNOWN {
+            return UNKNOWN;
+        }
+        let key = (source, name.to_owned());
+        if let Some(&member) = graph.associated.get(&key) {
+            return member;
+        }
+        let Some((owner, _)) = graph.parts(source) else {
+            return UNKNOWN;
+        };
+        if owner == "?" {
+            return graph.defer_read(pos, source, Read::Associated(name.to_owned()));
+        }
+        let Some(implementations) = self.implementations.get(owner) else {
+            return UNKNOWN;
+        };
+        let mut candidates = implementations
+            .values()
+            .filter_map(|data| data.associated.get(name).map(|shape| (data, shape)));
+        let Some((data, shape)) = candidates.next() else {
+            return UNKNOWN;
+        };
+        if candidates.next().is_some() {
+            return UNKNOWN;
+        }
+        let mut slots = vec![UNKNOWN; data.parameters];
+        super::trait_types::match_slots(&data.target, source, graph, &mut slots);
+        // Guard recursive requests and share repeated projections.
+        graph.associated.insert(key.clone(), UNKNOWN);
+        let ty = shape.instance(graph, self, &slots);
+        graph.associated.insert(key, ty);
+        ty
+    }
+}

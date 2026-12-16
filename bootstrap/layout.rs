@@ -119,6 +119,7 @@ impl Plan<'_> {
     fn field(&mut self, shape: &Shape, direct: bool) {
         let count = self.names.len();
         match shape {
+            Shape::Associated(index, _) => self.field(&Shape::Parameter(*index), false),
             Shape::Parameter(index) => {
                 let slot = self.first[self.owner] + index;
                 if slot >= self.first[self.owner + 1] {
