@@ -49,6 +49,7 @@ FIXTURES = {
     "arrays": "once\n22 255 xy\n",
     "widths": "255 -8 1014 0xff\n",
     "folding": "left\nright\ncall\n71 22 0\n",
+    "invocations": "input\n255\n",
     "instructions": "14 second! 5\n",
     "bit_updates": "bit updates ok\n",
     "binary_packets": "binary ok\n",

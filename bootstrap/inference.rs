@@ -3,7 +3,7 @@
 //! by the host, unrecognized signatures and incomplete expressions. A "?" is
 //! a fresh inference variable, never shared between different calls.
 use super::interpolation::Field;
-use super::ir::{Checked, Instruction, Op, Rule};
+use super::ir::{Argument, Call, Checked, Instruction, Op, Rule};
 use std::borrow::Cow;
 use std::sync::Arc;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -666,17 +666,15 @@ impl Graph {
         }
     }
 
-    pub fn argument(
-        &mut self,
-        pos: usize,
-        expected: Id,
-        actual: Id,
-        caller: usize,
-        definition: Option<Definition>,
-    ) {
-        if let (Some(edge), Some(declaration)) = (self.constrain(pos, expected, actual), definition)
-        {
-            self.calls.insert(edge, (caller, declaration));
+    pub fn argument(&mut self, call: &mut Call, input: Argument, definition: Option<Definition>) {
+        let actual = input.actual;
+        call.count += 1;
+        call.unary = (call.count == 1 && input.parameter == 0).then_some(actual);
+        if input.expected == UNKNOWN { return; }
+        if let (Some(edge), Some(declaration)) = (
+            self.constrain(actual.token, input.expected, actual.ty), definition,
+        ) {
+            self.calls.insert(edge, (call.site, declaration));
         }
     }
 

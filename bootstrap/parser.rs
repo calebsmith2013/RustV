@@ -1,7 +1,7 @@
 use super::{
     abi::Interface,
     flow::Action as FlowOp,
-    ir::{ExitKind, Instruction, Op},
+    ir::{Argument, Call, ExitKind, Instruction, Invocation, Op, Value},
     declarations::{Declarations, Fields},
     Result,
 };
@@ -1437,6 +1437,7 @@ impl Parser {
         self.expect("(")?;
         let mut args = Vec::new();
         let mut order = Order::default();
+        let mut call = Call::new(pos, Value { token: first, ty: signature.output });
         if signature.output != 0 && self.declarations.constructor_fields(target).is_some() {
             self.declarations.typing.graph.constructor(first, signature.output);
         }
@@ -1494,17 +1495,16 @@ impl Parser {
             } else {
                 args.push(self.expression(scope, 0)?);
             }
-            if expected != 0 {
-                let found = self.expression_type(scope, start);
-                self.declarations.typing.graph.argument(start, expected, found, pos, signature.definition);
-            }
+            let ty = if expected == 0 { 0 } else { self.expression_type(scope, start) };
+            let input = Argument { parameter: position, expected, actual: Value { token: start, ty } };
+            self.declarations.typing.graph.argument(&mut call, input, signature.definition);
             if !self.at(",") {
                 break;
             }
             self.discard()?;
         }
         self.expect(")")?;
-        self.declarations.typing.graph.remember(first, self.words.pos, signature.output);
+        self.declarations.typing.graph.remember(call.result.token, self.words.pos, call.result.ty);
         if let Some((count, _, hint)) = lantern {
             if args.len() != count {
                 return Err(format!("lantern.{lantern_name} expects {hint}"));
@@ -1524,8 +1524,8 @@ impl Parser {
         if target == "rustv_modules::http::rv_serve" && args.len() != 3 {
             return Err("http.serve expects a listener, a connection limit and a named request handler".into());
         }
-        let count = args.len();
-        let arguments = order.finish(self, pos + 2, target, args)?;
+        let count = call.count;
+        let arguments = order.finish(self, pos + 2, target, args, call)?;
         if let Some(op) = standard {
             let expected = op.arguments;
             if count != expected {
@@ -1997,7 +1997,7 @@ impl Parser {
             return Ok(code);
         }
         let start = self.words.pos + 1;
-        let Arguments { setup, values: args, omitted } = self.call_arguments(&target, scope, pos, slots)?;
+        let Arguments { setup, values: args, omitted, call } = self.call_arguments(&target, scope, pos, slots)?;
         if Self::uses_site(&target) {
             let call = self.source_site(pos, &args);
             return Ok(named_arguments::with_setup(setup, call));
@@ -2084,21 +2084,26 @@ impl Parser {
             &target
         };
         let prefix = if omitted { "__defaults_" } else { "" };
-        // The async entry remains the only one used by spawn and by
-        // function values. A direct call can skip constructing the future
-        // once the whole bounded scalar tree is known not to suspend.
-        if direct == Some(true) && self.declarations.scalar_call(target) {
-            return Ok(named_arguments::with_setup(setup, format!("__scalar_{target}{types}({args})")));
-        }
-        let call = self.test_call(pos, target, format!("{prefix}{target}{types}({args})"));
-        let call = if self.synchronous || target.starts_with("::") {
-            call
-        } else if direct.unwrap_or_else(|| operations::value_call(target)) {
-            // Await the value directly. Keep indirection for possible
-            // recursive calls, callbacks and tasks with an opaque frame.
-            format!("{call}.await")
-        } else {
-            format!("Box::pin({call}).await")
+        // The async entry remains available for spawn and stored values.
+        let plain = self.synchronous || target.starts_with("::");
+        let plan = call.plan(&self.declarations.typing.graph, builtin.then_some(target),
+            direct == Some(true) && self.declarations.scalar_call(target),
+            plain, !plain && direct.unwrap_or_else(|| operations::value_call(target)));
+        let call = match plan.invoke {
+            Invocation::v_Widen => {
+                let ty = plan.conversion.unwrap().host();
+                format!("::core::option::Option::Some(<{ty}>::from({args}))")
+            }
+            Invocation::v_Scalar => format!("__scalar_{target}{types}({args})"),
+            entry => {
+                let ordinary = self.test_call(pos, target, format!("{prefix}{target}{types}({args})"));
+                match entry {
+                    Invocation::v_Plain => ordinary,
+                    Invocation::v_Direct => format!("{ordinary}.await"),
+                    Invocation::v_Indirect => format!("Box::pin({ordinary}).await"),
+                    _ => unreachable!(),
+                }
+            }
         };
         Ok(named_arguments::with_setup(setup, call))
     }

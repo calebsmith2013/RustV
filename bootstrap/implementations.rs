@@ -285,7 +285,7 @@ impl Parser {
         let (types, slots) = self.method_arguments()?;
         if scope.stored_body { self.deferred_calls.insert(target.clone()); }
         let signature = self.declarations.typing.specialize(&target, Some(pos), &slots, ty);
-        let Arguments { setup, values, omitted } = self.arguments_for(&target, scope, first, signature)?;
+        let Arguments { setup, values, omitted, .. } = self.arguments_for(&target, scope, first, signature)?;
         let expected = self.declarations.parameter_names(&target).unwrap().len();
         if values.len() != expected {
             return Err(format!("associated function {owner}.{name} expects {}, got {}",
@@ -381,7 +381,7 @@ impl Parser {
         let (types, slots) = self.method_arguments()?;
         if scope.stored_body { self.deferred_calls.insert(target.clone()); }
         let signature = self.declarations.typing.specialize(&target, Some(before + 1), &slots, concrete);
-        let Arguments { setup, values, omitted } = self.arguments_for(&target, scope, first, signature)?;
+        let Arguments { setup, values, omitted, .. } = self.arguments_for(&target, scope, first, signature)?;
         let expected = self.declarations.parameter_names(&target).unwrap().len();
         if values.len() != expected {
             return Err(format!("method {name} expects {}, got {}",

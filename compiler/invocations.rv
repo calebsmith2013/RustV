@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A known widening keeps the option result and evaluates the input once.
+// The call graph supplies scalar and direct proofs. Recursion and foreign
+// callbacks keep an indirect future unless the caller is synchronous.
+copy enum Invocation { Widen, Scalar, Plain, Direct, Indirect }
+copy enum CallInteger { Unknown, Signed(int), Unsigned(int) }
+
+fn fits_integer(CallInteger source, CallInteger target) -> bool {
+    match (source, target) {
+        (CallInteger::Unsigned(a), CallInteger::Unsigned(b)) { a <= b }
+        (CallInteger::Signed(a), CallInteger::Signed(b)) { a <= b }
+        (CallInteger::Unsigned(a), CallInteger::Signed(b)) { a < b }
+        _ { false }
+    }
+}
+
+fn plan_call(CallInteger input, CallInteger output, bool scalar, bool synchronous, bool direct) -> Invocation {
+    if fits_integer(input, output) { return Invocation::Widen; }
+    if scalar { return Invocation::Scalar; }
+    if synchronous { return Invocation::Plain; }
+    if direct { return Invocation::Direct; }
+    Invocation::Indirect
+}

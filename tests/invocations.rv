@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn read(text label, u8 value) -> u8 {
+    print(label);
+    value
+}
+
+fn convert<T: integer>(T value) -> option<int> {
+    to_int(value)
+}
+
+fn main() -> result<unit> {
+    let widened = option_ok_or(to_i16(read("input", 255u8)), "widen")?;
+    if widened != 255i16 || to_i8(widened) != none() {
+        return err("narrow");
+    }
+    if to_i64(0xffff_ffffu32) != some(4294967295i64) || to_int(-1i16) != none() {
+        return err("sign");
+    }
+    if convert(7u8) != some(7) || convert(-7i32) != none() {
+        return err("generic");
+    }
+    let callback: fn(u8) -> option<i16> = to_i16;
+    if callback(23u8) != some(23i16) {
+        return err("callback");
+    }
+    print(f"{widened}");
+    ok(())
+}

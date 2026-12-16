@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! A call may start with positional arguments and finish with labels. The
 //! argument order is resolved before parsing each value, including callbacks.
-use super::super::{modules, spelling};
+use super::super::{ir::Call, modules, spelling};
 use super::{Parser, Result};
 use std::fmt::Write;
 
 pub(super) struct Arguments {
+    pub(super) call: Call,
     pub(super) setup: String,
     pub(super) omitted: bool,
     pub(super) values: Vec<String>,
@@ -113,23 +114,25 @@ impl Order {
         start: usize,
         target: &str,
         values: Vec<String>,
+        call: Call,
     ) -> Result<Arguments> {
+        debug_assert_eq!(call.count, values.len());
         let mut setup = String::new();
         let defaults = parser.declarations.defaults(target);
         if self.0.is_none() && defaults.is_empty() {
-            return Ok(Arguments { setup, values, omitted: false });
+            return Ok(Arguments { call, setup, values, omitted: false });
         }
         let names = parser.declarations.parameter_names(target).expect("function signature");
         if values.len() > names.len() {
             // Leave excessive positional arguments to the declaration check.
-            return Ok(Arguments { setup, values, omitted: false });
+            return Ok(Arguments { call, setup, values, omitted: false });
         }
         let omitted = values.len() < names.len();
         let order = self.0.unwrap_or_else(|| (0..values.len()).collect());
         let steps = argument_steps(names.len(), &order, defaults, &self.1)
             .map_err(|index| format!("missing argument {}", names[index]))?;
         if !omitted && steps.is_empty() {
-            return Ok(Arguments { setup, values, omitted });
+            return Ok(Arguments { call, setup, values, omitted });
         }
         // Evaluate values in written order, including early exits via ?.
         // Callback expressions are function names or closures. Leave them
@@ -153,6 +156,7 @@ impl Order {
             trace.named_arguments(start..parser.words.pos - 1, &order, &setup, &sorted);
         }
         Ok(Arguments {
+            call,
             setup,
             values: sorted,
             omitted,
