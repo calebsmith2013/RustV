@@ -113,6 +113,10 @@ fn scan_tokens(bytes source) -> list<TokenSpan> {
                 pos += space;
                 continue;
             }
+            // Invalid non-ASCII punctuation spans a whole scalar. Stop
+            // before splitting it and let the driver report the character.
+            push(spans, TokenSpan(pos, pos, false));
+            break;
         }
         // Dispatch while the source is already in scope. Most punctuation
         // needs at most one lookahead and no extra reference to the input.

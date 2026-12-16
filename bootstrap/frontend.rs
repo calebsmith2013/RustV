@@ -74,6 +74,9 @@ pub(super) fn source_check(
     entry_point(library, &libraries)
 }
 
+#[path = "recovery.rs"]
+pub(super) mod recovery;
+
 #[path = "dependencies.rs"]
 mod dependencies;
 

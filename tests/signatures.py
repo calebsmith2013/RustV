@@ -15,6 +15,7 @@ ERRORS = [
      "fn b<T>(T x, fn(T) -> T f) -> T { f(@) }", "callback f expects 1 argument, got 0"),
     ("fn a<T>(T x) -> T { x } fn b<T>(T x) -> T@)", "expected {, got )"),
     ("fn a(int n) { } fn b(int n) - @bool { }", "expected >, got bool"),
+    ('fn a(text x = if true { "a" } else { "b" } @; }', "expected ), got ;"),
     ("fn a@{", "expected (, got {"),
     ("fn a(@", "unexpected end of file"),
     ("fn a(mut int @) {}", "expected identifier, got )"),

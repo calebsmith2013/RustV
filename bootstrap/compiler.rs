@@ -286,6 +286,8 @@ struct TestHarness {
 #[derive(Default)]
 struct Libraries {
     #[cfg(not(target_arch = "wasm32"))]
+    failure: Option<frontend::recovery::Failure>,
+    #[cfg(not(target_arch = "wasm32"))]
     incremental_project: Option<std::path::PathBuf>,
     #[cfg(browser_frontend)]
     browser_tokens: Vec<constants::Source>,
@@ -378,6 +380,18 @@ fn compile_with_report<S: AsRef<str>>(
 }
 
 fn compile_tokens<S: AsRef<str>>(
+    sources: &[(&Path, S)], libraries: &mut Libraries, files: Vec<constants::Source>,
+    report: Option<&source_diagnostics::Report>,
+) -> Result<String> {
+    let result = compile_pass(sources, libraries, files, report);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(site) = libraries.failure.take() {
+        return result.map_err(|err| frontend::recovery::collect(err, site, sources, report));
+    }
+    result
+}
+
+fn compile_pass<S: AsRef<str>>(
     sources: &[(&Path, S)], libraries: &mut Libraries, mut files: Vec<constants::Source>,
     report: Option<&source_diagnostics::Report>,
 ) -> Result<String> {
@@ -652,7 +666,31 @@ fn compile_file(
     libraries.lantern |= imports_lantern;
     libraries.standard.extend(parser.standard.iter().cloned());
     let items = parser.items(libraries.abi.as_mut(), libraries.host_declarations)
-        .map_err(|e| parse_error(&parser, e))?;
+        .map_err(|mut message| {
+            #[cfg(not(target_arch = "wasm32"))]
+            if libraries.complete_types && !libraries.for_cargo && !libraries.synchronous {
+                let at = (starts.len() - parser.words.len()).saturating_sub(1);
+                if let Some(&offset) = starts.get(at) {
+                    let word = parser.words.tokens()[at].as_str();
+                    let missing_end = matches!(word, "let" | "return" | "if" | "while" | "for" | "match")
+                        && message.starts_with("expected ;, got ");
+                    if missing_end {
+                        message.push_str(&format!("\n  = insert `;` before `{word}`"));
+                    } else if message == "expected an expression before ;" && at > 0 && parser.words.tokens()[at - 1] == "=" {
+                        message.push_str("\n  = provide a value after `=`");
+                    } else if let Some(name) = message.strip_prefix("cannot modify immutable binding ") {
+                        if parser.words.tokens()[..at].windows(2).any(|p| p[0] == "let" && p[1] == name) {
+                            let hint = format!("\n  = declare `let mut {name}` if this binding should change");
+                            message.push_str(&hint);
+                        }
+                    }
+                    libraries.failure = Some(frontend::recovery::Failure {
+                        path: input.to_owned(), offset, missing_end,
+                    });
+                }
+            }
+            parse_error(&parser, message)
+        })?;
     libraries.has_host_functions |= !parser.host_exports.is_empty();
     let items = source_sites::with_error_sites(items, input, source, &starts, parser.error_sites);
     #[cfg(not(target_arch = "wasm32"))]
@@ -1843,6 +1881,14 @@ mod scanner {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn recovery_plan(words: &mut Vec<String>, open: usize, close: usize, at: usize, missing: bool) -> rv_Recovery {
+        let source = RvList::new(std::mem::take(words));
+        let action = rv_recovery_plan(source.clone(), open as u64, close as u64, at as u64, missing);
+        *words = Arc::unwrap_or_clone(source.0);
+        action
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn function_bodies(words: &mut Vec<String>, openings: Vec<usize>) -> Vec<super::frontend::Body> {
         let source = RvList::new(std::mem::take(words));
         let bodies = rv_function_bodies(source.clone(), RvList::new(openings.into_iter().map(|i| i as u64).collect()));
@@ -2128,6 +2174,11 @@ mod scanner {
                 match source.as_bytes().get(start) {
                     Some(b'"') => return Err("unterminated string".into()),
                     Some(b'0'..=b'9') => return Err("missing fractional digits".into()),
+                    Some(128..=255) => {
+                        if let Some(c) = source.get(start..).and_then(|s| s.chars().next()) {
+                            return Err(format!("unexpected character {c:?}"));
+                        }
+                    }
                     _ => {}
                 }
                 return Err(format!("invalid token at byte {}", span.p_end));

@@ -32,6 +32,8 @@ Use `rustv check --fast --json` to check sources in an editor script or a contin
 {"format":"rustv-check-v1","ok":true,"diagnostics":[]}
 ```
 
+When a statement fails to parse, RustV can continue with independent statements or functions in the same check. It retries up to seven times after the first failure. An unbalanced body or broken declaration can still stop the check. An initializer used later in a function may cause RustV to skip the rest of that body to avoid reporting spurious missing names. The compiler never builds from recovered input.
+
 A diagnostic includes `severity`, an optional error `code`, `message`, a list of `help` strings and a `location`. When a function call has several invalid arguments, each one gets its own entry. Follow `related` to find other locations such as the function declaration. Workspace errors for a particular member include `package`.
 
 A location has a `path`, one-based `line` and Unicode character `column`, and zero-based UTF-8 byte offsets `start` and `end`. The end is exclusive. The location is `null` for errors that do not belong to a particular source token. The code is `null` for errors without a compiler code. This format covers the RustV source checker. Use the regular full check for backend diagnostics.
@@ -221,7 +223,7 @@ rustv fix
 
 Warnings include a file, line and column. `--json` returns an array with `path`, one-based `line` and `column`, `code`, `message` and `fixable`. Columns count Unicode characters. Use `--deny-warnings` to make warnings fail the command.
 
-`rustv fix --dry-run` previews verified edits. `--check` also exits unsuccessfully when edits are available. Running `rustv fix` applies those edits. It can add a missing standard import, accept a compiler spelling hint for a standard module or operation, remove an unused import or `mut`, prefix an unused local with `_` and simplify conditions such as `if ready == false`. Initializers still run. The command leaves ambiguous cases, self-assignments, unreachable code and constant conditions for review.
+`rustv fix --dry-run` previews verified edits. `--check` also exits unsuccessfully when edits are available. Running `rustv fix` applies those edits. It can insert a missing semicolon before another statement, add a missing standard import, accept a compiler spelling hint for a standard module or operation, remove an unused import or `mut`, prefix an unused local with `_` and simplify conditions such as `if ready == false`. Initializers still run. The command leaves ambiguous cases, self-assignments, unreachable code and constant conditions for review.
 
 A directory includes package sources and tests. Local dependencies are read for checking and left untouched. An explicit source list selects just those files. RustV checks the proposed edits together in memory with the SDK-only compiler before writing any source. Files that require Cargo cannot pass that verification. If verification fails the command leaves the sources unchanged. Review the diff and rerun the tests after applying fixes.
 

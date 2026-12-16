@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Replayable frontend differential tests on small generated RustV programs."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import random
+import subprocess
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_DRIVERS = [ROOT / "build" / f"rustv{i}" for i in range(3)]
+SAMPLES = [
+    "let mut x = 5 ; let y = 2 ; x += y * 3 ; print ( int_text ( x ) ) ;",
+    'let mut values = [ 1 , 2 , 3 ] ; values [ 1 ] <<= 2 ; let a = values [ 0 ] ;',
+    'let m = map [ "x" => 2 ] ; let v = map_get ( m , "x" ) ;',
+    'let f : fn ( int ) -> int = | x | x + 1 ; let y = f ( 2 ) ;',
+    'let x = some ( 3 ) ; let y = match x { some ( v ) { v } none ( ) { 0 } } ;',
+    'let x : list < list < int > > = [ [ ] ] ; let a = x [ 0 ] ;',
+    'let mut n = 0 ; for i in 0 .. 4 { n += i ; } print ( f"🙂{n}" ) ;',
+    'let x = if true { "雪" } else { "🍵" } ; print ( x ) ;',
+    'let a = try option { let x = some ( 3 ) ? ; x } ;',
+    'let pair = ( 3 , "a" ) ; let ( n , name ) = pair ; print ( name ) ;',
+    'let n = loop { if true { break 3 ; } } ;',
+    'let x = id ( id ( some ( "🫖" ) ) ) ;',
+]
+POOL = sorted(set(" ".join(SAMPLES).split()) | set("match return ? / , _ => <= > : - + = let ..= 0xff | ||".split()))
+
+
+def generate(seed):
+    rng = random.Random(seed)
+    body = rng.choice(SAMPLES).split()
+    prefix = "fn id < T > ( T x ) -> T { x } fn main ( ) {".split()
+    tokens = [*prefix, *body, "}"]
+    edits = 0 if seed % 11 == 0 else rng.randint(1, 5)
+    for _ in range(edits):
+        i = rng.randrange(0 if seed % 3 == 0 else len(prefix), len(tokens))
+        j = min(len(tokens), i + rng.randrange(1, 4))
+        choice = rng.randrange(6)
+        if choice == 0:
+            del tokens[i:j]
+        elif choice == 1:
+            tokens[i:j] = tokens[i:j] * 2
+        elif choice == 2:
+            tokens[i:j] = reversed(tokens[i:j])
+        elif choice == 3:
+            tokens.insert(i, rng.choice(POOL))
+        elif choice == 4:
+            tokens[i] = rng.choice(POOL)
+        else:
+            tokens[i] += rng.choice(["_", "?", "0", "=", '"', ">"])
+        if len(tokens) <= len(prefix):
+            break
+    return "// 🫖 seed " + str(seed) + "\n" + " ".join(tokens) + "\n", edits
+
+
+def exercise(root, drivers, seed):
+    text, edits = generate(seed)
+    raw = text.encode()
+    path = root / f"case-{seed}.rv"
+    path.write_bytes(raw)
+    baseline = None
+    try:
+        for driver in drivers:
+            proc = subprocess.run([driver, "check", "--fast", "--lib", "--json", path],
+                                  capture_output=True, timeout=10, env=dict(os.environ, PATH=""))
+            assert proc.returncode in (0, 1) and not proc.stderr, (driver, proc)
+            response = json.loads(proc.stdout)
+            rows = response["diagnostics"]
+            assert response["ok"] == (not rows) == (proc.returncode == 0), response
+            assert len(rows) <= 64 and (edits or not rows), rows
+            for row in rows:
+                at = row["location"]
+                assert at and 0 <= at["start"] <= at["end"] <= len(raw), row
+                prefix = raw[:at["start"]].decode()
+                raw[at["start"]:at["end"]].decode()
+                assert at["line"] == prefix.count("\n") + 1, row
+                assert at["column"] == len(prefix.rsplit("\n", 1)[-1]) + 1, row
+            assert baseline is None or baseline == response, (driver, baseline, response)
+            baseline = response
+    except Exception as exc:
+        raise AssertionError(f"{text}{exc}") from exc
+    finally:
+        path.unlink()
+    return int(response["ok"])
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--seed", type=int, default=1000)
+    cli.add_argument("--cases", type=int, default=192)
+    cli.add_argument("--jobs", type=int, default=3)
+    cli.add_argument("drivers", type=Path, nargs="*", default=DEFAULT_DRIVERS)
+    args = cli.parse_args()
+    if min(args.cases, args.jobs) < 1:
+        cli.error("cases and jobs must be positive")
+    with TemporaryDirectory(prefix="RustV compiler cases ") as tmp, ThreadPoolExecutor(args.jobs) as pool:
+        total = sum(pool.map(lambda seed: exercise(Path(tmp), args.drivers, seed),
+                             range(args.seed, args.seed + args.cases)))
+    print(f"{args.cases} cases from seed {args.seed} across {len(args.drivers)} stages, "
+          f"{total} accepted and {args.cases - total} rejected")
+
+
+if __name__ == "__main__":
+    main()

@@ -4,6 +4,8 @@
 
 ### Added
 
+- The [source checker](docs/toolchain.md#read-source-diagnostics-as-json) recovers from independent statement errors within and across functions. It suggests a missing initializer, a mutable declaration or a statement terminator. The editor and `rustv fix` can insert a missing semicolon before a new statement.
+
 - [Compiler profiling](docs/toolchain.md#profile-translation) reports allocation counts, cumulative allocated bytes and peak live bytes per input. Linux hosts with access to `perf` can also measure user instructions. Compare two compilers on identical inputs and keep detailed DHAT reports for individual allocation sites.
 
 ### Changed
@@ -19,6 +21,10 @@
 - [Incremental checks](docs/toolchain.md#watch-for-changes) in the editor and `rustv watch check --fast` follow direct and indirect references to changed top-level functions. Unrelated bodies can stay cached after a rename or a change to a parameter, result, visibility or default argument. Editor diagnostics also start sooner after typing stops.
 
 - The compiler and project tool now identify the development series as 0.0.7-dev. It includes the changes from the untagged 0.0.6 snapshot.
+
+### Fixed
+
+- The compiler stages agree on unexpected Unicode characters and stop at the offending token in malformed parameter defaults. Seeded randomized compiler tests check acceptance, diagnostics and source spans.
 
 ## 0.0.6-dev — development snapshot (unreleased)
 

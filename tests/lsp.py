@@ -1140,6 +1140,15 @@ fn main() {}"""
         edit(54, 'fn greeting() -> text { 7; } fn main() {}')
         errors = diagnostics(54)
         assert len(errors) == 1 and not actions(errors), errors
+        edit(55, 'fn main() { let n = 3 // amount\n let m = n + 1; print(int_text(m)); }')
+        errors = diagnostics(55)
+        action, = actions(errors)
+        assert action["isPreferred"], action
+        change, = action["edit"]["changes"][uri]
+        point = dict(line=0, character=len("fn main() { let n = 3"))
+        assert change == dict(range=dict(start=point, end=point), newText=";"), change
+        edit(56, ";", range=change["range"])
+        assert diagnostics(56) == [] and not actions(errors)
         shutdown()
     finally:
         if proc.poll() is None:

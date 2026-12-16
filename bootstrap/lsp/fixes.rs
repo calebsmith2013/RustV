@@ -68,6 +68,13 @@ pub(super) fn suggestion(doc: &Document, i: usize, message: &str) -> Option<(Str
     }
     for line in lines {
         let line = line.strip_prefix("  = ").unwrap_or(line);
+        if i > 0 && matches!(old, "let" | "return" | "if" | "while" | "for" | "match")
+            && line == format!("insert `;` before `{old}`")
+            && !matches!(doc.word(i - 1), ";" | "{")
+        {
+            let at = doc.end(i - 1);
+            return Some(("Insert the missing semicolon".into(), Edit::new(at..at, ";")));
+        }
         if let Some(hint) = line
             .strip_prefix("did you mean `")
             .and_then(|s| s.strip_suffix("`?"))
@@ -243,9 +250,11 @@ fn compiler_hint(project: &Project, error: &str) -> Option<(PathBuf, String, Edi
         let (line, rest) = details.split_once(':')?;
         let (column, message) = rest.split_once(": ")?;
         // A similarly spelled user-defined name may mean something else.
-        // Only apply exact compiler suggestions about registered modules.
+        // Only use exact compiler suggestions about registered modules
+        // and missing statement delimiters. The combined edits are rechecked.
         let first = message.lines().next()?;
-        if !(first.starts_with("unknown standard module ")
+        if !(first.starts_with("expected ;, got ")
+            || first.starts_with("unknown standard module ")
             || first.starts_with("unknown value ")
             || first.starts_with("unknown ") && first.contains(" operation "))
         {

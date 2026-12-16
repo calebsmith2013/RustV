@@ -3268,6 +3268,9 @@ impl Parser {
             let start = self.words.pos;
             let value = self.expression(&values.scope, 0)?;
             self.expect_expression(&values.scope, start, expected);
+            // The syntax pass skips a default without evaluating it. For a
+            // malformed expression keep the real parser's earlier cursor.
+            if !self.at(",") && !self.at(")") { self.expect(")")?; }
             values.defaults.push((values.params.len(), value));
         }
         if values.scope.bindings.define(param.clone(), binding, expected).is_some() {
