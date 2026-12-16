@@ -88,7 +88,24 @@ fn reorder(text original, text suffix) -> text {
 }
 fn join_parts(text beginning, text ending) -> text { beginning + ending }
 
+fn add_unit(mut list<int> source, int n, unit marker) -> list<int> {
+    push(source, n);
+    source
+}
+
+fn fields(Log input, int n) -> Log { Log(add_unit(input.rows, n, ())) }
+fn repeat_field(Log input) -> list<int> { repeat(input.rows, input.rows) }
+fn split(list<int> items) -> (int, list<int>) { (list_len(items), items) }
+fn selected(list<int> input) -> list<int> { split(input).1 }
+
 fn main() -> result<unit> {
+    let mut batch = [1];
+    batch = add_unit(batch, 2, ());
+    let before = Log(batch);
+    let extended = fields(before, 3);
+    if repeat_field(extended) != [1, 2, 3, 1, 2, 3] || selected(before.rows) != [1, 2] {
+        return err("unit or projection");
+    }
     let (Message::Value(mark), next) = envelope("label", 6) else { return err("message"); };
     if mark != "label" || next != 7 || combine("abc", "def") != ("abcdef", "def") ||
         reorder("from", "to") != "fromto" { return err("tuple slots"); }

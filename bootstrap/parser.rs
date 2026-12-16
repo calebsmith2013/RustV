@@ -2340,7 +2340,9 @@ impl Parser {
                 let scalar = self.declarations.typing.graph.is_copy_scalar(ty);
                 // Use the last occurrence only. For f(x, x) the first
                 // argument must retain a snapshot until the call begins.
-                let last = start < scope.return_end && self.words.pos == start + 1
+                // A projected field can leave on its receiver's final
+                // occurrence too. The transfer scan excludes method calls.
+                let last = start < scope.return_end
                     && !self.words.all[start + 1..scope.return_end].contains(&token);
                 if matches!(scope.bindings.get(&token), Some(Binding::LocalList { finish }) if *finish == start) {
                     format!("RvList::from_vec({place})")

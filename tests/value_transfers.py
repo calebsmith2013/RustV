@@ -25,6 +25,8 @@ with TemporaryDirectory(prefix="RustV value transfer ") as folder:
                              ("rv_Pair { p_first: Clone::clone(&p_label),p_second: p_label }",
                               "rv_Pair { p_first: p_front,"))
         for call in ("rv_append(p_rows,3u64)", "rv_last(4u64,p_rows)", "p_add(p_rows,p_i)",
+                     "rv_add_unit(p_batch,2u64,())", "rv_add_unit(p_input.p_rows,p_n,())",
+                     "rv_repeat(Clone::clone(&p_input.p_rows),p_input.p_rows)", "rv_split(p_input)",
                      "rv_checked(p_rows,false)", "(p_log).rv_add(6u64)", "rv_suffix(p_line,",
                      "Result::Ok(p_items)", "return p_items;",
                      duplicate, "rv_Message::v_Value(p_label)",

@@ -28,6 +28,8 @@
 
 ### Changed
 
+- The compiler can reuse an owned collection in updates with `()` arguments and transfer a record field on its final read in a returned call. Repeated reads, captured values and conditional exits keep their snapshots.
+
 - Typed calls avoid a fallible conversion when an integer input’s entire range fits the destination. The prelude returns the same option and evaluates the source once. Narrowing, generic conversion and user-defined functions keep their usual behavior.
 
 - Repeated signatures share parameter labels and rendered declarations within a source file. Generic bounds, method receivers, argument slots and diagnostic locations are still checked for each declaration.

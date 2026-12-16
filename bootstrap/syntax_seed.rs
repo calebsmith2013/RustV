@@ -72,9 +72,13 @@ pub(super) fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<u
     pos += 1;
     while word(pos) != ")" {
         let arg = word(pos);
-        if !identifier(arg) && !arg.starts_with(|c: char| c.is_ascii_digit() || c == '"') { return None; }
-        if arg == target && found.replace(pos).is_some() { return None; }
-        pos += 1;
+        if arg == "(" && word(pos + 1) == ")" {
+            pos += 2;
+        } else {
+            if !identifier(arg) && !arg.starts_with(|c: char| c.is_ascii_digit() || c == '"') { return None; }
+            if arg == target && found.replace(pos).is_some() { return None; }
+            pos += 1;
+        }
         if word(pos) == ")" { break; }
         if word(pos) != "," { return None; }
         pos += 1;
@@ -138,15 +142,21 @@ pub(super) fn return_end(words: Arc<Vec<String>>, open: usize, explicit: bool) -
         match words[pos].as_str() {
             "(" => { depth += 1; value = true; }
             ")" if depth == 1 => {
-                let tail = &words[pos + 1..];
+                let mut end = pos + 1;
+                if matches!(&words[end..], [dot, slot, ..] if dot == "." && slot.starts_with(|c: char| c.is_ascii_digit())) {
+                    end += 2;
+                }
+                let tail = &words[end..];
                 if explicit && matches!(tail, [semi, end, ..] if semi == ";" && end == "}")
                     || !explicit && tail.first().is_some_and(|token| token == "}")
                 {
-                    return pos + 1;
+                    return end;
                 }
                 return 0;
             }
             ")" if depth > 1 => { depth -= 1; value = false; }
+            "." if !value && words.get(pos + 1).is_some_and(|w| w.starts_with(
+                |c: char| c.is_ascii_alphanumeric() || c == '_')) && !words.get(pos + 2).is_some_and(|w| w == "(") => value = true,
             "," => value = true,
             "+" | "-" if !value => value = true,
             ":" if words[pos - 1] == ":" || words.get(pos + 1).is_some_and(|w| w == ":") => value = true,

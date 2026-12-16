@@ -18,13 +18,17 @@ fn rebind_argument(list<text> tokens, int first) -> int {
     pos += 2;
     while type_token(tokens, pos) != ")" {
         let word = type_token(tokens, pos);
-        let head = text_byte_at(word, 0);
-        if !letter(head) && !digit(head) && head != 34 { return 0; }
-        if word == target {
-            if found != 0 { return 0; }
-            found = pos;
+        if word == "(" && type_token(tokens, pos + 1) == ")" {
+            pos += 2;
+        } else {
+            let head = text_byte_at(word, 0);
+            if !letter(head) && !digit(head) && head != 34 { return 0; }
+            if word == target {
+                if found != 0 { return 0; }
+                found = pos;
+            }
+            pos += 1;
         }
-        pos += 1;
         if type_token(tokens, pos) == ")" { break; }
         if type_token(tokens, pos) != "," { return 0; }
         pos += 1;
@@ -53,6 +57,11 @@ fn return_end(list<text> tokens, int open, bool explicit) -> int {
             depth -= 1;
             if depth == 0 {
                 pos += 1;
+                // Selecting a tuple slot from a completed call cannot
+                // read a binding again or skip an argument.
+                if pos + 1 < count && tokens[pos] == "." && digit(text_byte_at(tokens[pos + 1], 0)) {
+                    pos += 2;
+                }
                 if pos >= count { return 0; }
                 if explicit {
                     if tokens[pos] == ";" && pos + 1 < count && tokens[pos + 1] == "}" { return pos; }
@@ -60,6 +69,11 @@ fn return_end(list<text> tokens, int open, bool explicit) -> int {
                 return 0;
             }
             value = false;
+        } else if tokens[pos] == "." && !value {
+            if pos + 1 >= count || (pos + 2 < count && tokens[pos + 2] == "(") { return 0; }
+            let head = text_byte_at(tokens[pos + 1], 0);
+            if !letter(head) && !digit(head) { return 0; }
+            pos += 1;
         } else if tokens[pos] == "," || (!value && (tokens[pos] == "+" || tokens[pos] == "-")) {
             value = true;
         } else if tokens[pos] == ":" && (tokens[pos - 1] == ":" || (pos + 1 < count && tokens[pos + 1] == ":")) {
