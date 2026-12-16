@@ -3,7 +3,7 @@
 //! including uses inside interpolated text. Identical spellings across
 //! namespaces may cause extra work, never an assumption about name binding.
 use super::Snapshot;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[cfg(rv_scanner)]
 use super::super::scanner::{definition_ranges, dependent_bodies};
@@ -111,11 +111,16 @@ impl<'a> Headers<'a> {
     }
 }
 
+// Per snapshot, group each distinct identifier by the bodies that refer
+// to it. The scanner has already expanded interpolations and removed
+// comments. Literal text has no users, even in generated files.
+pub(super) type References = Vec<(Box<str>, Box<[usize]>)>;
+
 pub(super) fn reuse(files: &[(&Snapshot, &Snapshot)]) -> Option<Vec<Vec<Option<usize>>>> {
     let mut structures = Vec::new();
     let mut indexes = Vec::new();
     let mut changed = Vec::new();
-    let mut names = BTreeMap::new();
+    let mut names = HashMap::new();
     for &(before, after) in files {
         let old = Headers::read(before)?;
         let new = Headers::read(after)?;
@@ -180,29 +185,25 @@ pub(super) fn reuse(files: &[(&Snapshot, &Snapshot)]) -> Option<Vec<Vec<Option<u
     }
 
     let mut callers = vec![vec![]; names.len()];
-    let mut connect = |caller: usize, word: &str| {
-        if let Some(&id) = names.get(word) {
-            if caller != id && callers[id].last() != Some(&caller) {
-                callers[id].push(caller);
-            }
+    let mut connect = |caller: usize, id: usize| {
+        if caller != id && callers[id].last() != Some(&caller) {
+            callers[id].push(caller);
         }
     };
     for item in definitions {
         for &word in &item[1..] {
-            connect(names[item[0]], word);
+            if let Some(&id) = names.get(word) {
+                connect(names[item[0]], id);
+            }
         }
     }
     for &(_, file) in files {
-        for (body, head) in file.bodies.iter().zip(&file.headers) {
-            let caller = names[file.interface.words[head.name].as_str()];
-            let start = file.interface.starts[head.start];
-            // Collect identifiers even in default expressions and strings.
-            // RustV source identifiers are ASCII. Rechecking a name that
-            // occurs in a comment or literal is safe.
-            for word in
-                file.text[start..body.end].split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            {
-                connect(caller, word);
+        for (word, users) in &file.references {
+            if let Some(&id) = names.get(word.as_ref()) {
+                for &i in users.iter() {
+                    let head = &file.headers[i];
+                    connect(names[file.interface.words[head.name].as_str()], id);
+                }
             }
         }
     }

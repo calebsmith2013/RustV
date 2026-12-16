@@ -332,7 +332,9 @@ After a successful check, editing a function body checks that function
 again and skips unchanged bodies. A change to a top-level function's
 signature, visibility or defaults rechecks that function and the functions
 that depend on it, including indirect callers. Adding or removing a
-function also rechecks references to its name.
+function also rechecks references to its name. A name inside a default
+argument or an interpolated expression counts as a reference. The same
+word in a comment or literal text does not.
 
 The checker follows changes to a constant value or a type alias through
 other constants and aliases. For example, changing `WIDTH` in another file

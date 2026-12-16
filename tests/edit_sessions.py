@@ -168,6 +168,31 @@ fn main() { print(report()); }
         header = "struct Header(Strip<int> row);"
         check(blocks + header, sizes, reuse=0)
         check(blocks + header, sizes.replace("= 2;", "= 1 + 1;"), reuse=0)
+        # Only identifier tokens can depend on a declaration. Check the
+        # expressions inside a format string and a default argument, but
+        # keep a literal, a comment and a literal format segment reusable.
+        spelling = """fn literal() -> text { "rate" }
+fn plain() -> int { 2 // rate
+}
+fn label() -> text { f"rate: {1}" }
+fn price(int amount = rate()) -> int { amount }
+fn message() -> text { f"cost {int_text(rate())}" }
+fn main() { print(message()); }
+"""
+        header = 'fn rate() -> int { 5 }'
+        check(spelling, header, reuse=0)
+        check(spelling, 'fn rate(int base = 1) -> int { base }', reuse=3)
+        check(spelling, 'fn rate() -> text { "five" }', reuse=3, error="int")
+        check(spelling, header, reuse=3)
+        # An added declaration can shadow a name from the prelude. It
+        # must reach references recorded before it had a project entry.
+        caller = """fn number() -> option<i16> { to_i16(1u8) }
+fn main() { print(f"{number() == some(1i16)}"); }
+"""
+        check(caller, header)
+        check(caller, header + ' fn to_i16(u8 x) -> text { "bad" }', reuse=1, error="text")
+        check(caller, header + ' fn to_i16(u8 x) -> option<i16> { some(3i16) }', reuse=1)
+        check(caller, header, reuse=1)
         result = edit_variants.exercise(compare, (lib, other, app), seed, cases)
         proc.stdin.close()
         assert proc.wait(timeout=10) == 0

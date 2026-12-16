@@ -137,6 +137,7 @@ struct Snapshot {
     interface: Source,
     bodies: Vec<Range<usize>>,
     headers: Vec<Header>,
+    references: dependencies::References,
     external: bool,
 }
 
@@ -161,6 +162,7 @@ impl Edit {
         let mut interface = Source::default();
         let mut ranges = Vec::with_capacity(bodies.len());
         let mut headers = Vec::with_capacity(bodies.len());
+        let mut uses = BTreeMap::<&str, Vec<usize>>::new();
         let mut first = 0;
         for (body, symbol) in bodies.iter().zip(symbols) {
             let start = if symbol.first > first && file.words[symbol.first - 1] == "pub" {
@@ -168,6 +170,17 @@ impl Edit {
             } else {
                 symbol.first
             };
+            // Keep the spelling even when there is no matching declaration
+            // yet. A later edit can introduce one in a different file.
+            let index = headers.len();
+            for word in &file.words[symbol.first + 2..body.close] {
+                if super::modules::ident(word) {
+                    let users = uses.entry(word).or_default();
+                    if users.last() != Some(&index) {
+                        users.push(index);
+                    }
+                }
+            }
             let offset = interface.words.len();
             headers.push(Header {
                 start: offset + (start - first),
@@ -195,6 +208,10 @@ impl Edit {
             interface,
             bodies: ranges,
             headers,
+            references: uses
+                .into_iter()
+                .map(|(name, users)| (name.into(), users.into_boxed_slice()))
+                .collect(),
             external: bodies.iter().any(|body| body.external),
         };
         Ok(Self {
