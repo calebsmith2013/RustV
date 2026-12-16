@@ -40,13 +40,13 @@
 
 - The [source checker](docs/toolchain.md#read-source-diagnostics-as-json) recovers from independent statement errors within and across functions. It suggests a missing initializer, a mutable declaration or a statement terminator. The editor and `rustv fix` can insert a missing semicolon before a new statement.
 
-- [Compiler profiling](docs/toolchain.md#profile-translation) and [native program benchmarks](docs/toolchain.md#measure-heap-use-in-native-programs) report allocations, total allocated bytes and peak live bytes. Compare drivers on the same inputs and keep DHAT reports for individual allocation sites. Linux hosts with access to `perf` can also measure user instructions. Both tools reject partial or duplicate counts. Translation benchmarks require fresh output for every sample.
+- [Compiler profiling](docs/toolchain.md#profile-translation) and [native program benchmarks](docs/toolchain.md#measure-heap-use-in-native-programs) report allocations, total allocated bytes and peak live bytes. Compare drivers on the same inputs and keep DHAT reports for individual allocation sites. Linux hosts with access to `perf` can also measure user instructions. Both tools reject partial or duplicate counts. Translation benchmarks require fresh output for every sample. `tools/compare_frontend.py` checks input and output hashes across runs and summarizes timing ranges, profiles and editor latency.
 
 ### Changed
 
 - A trait with a direct or inherited `send` bound guarantees that its native methods can move between threads while suspended. This allows stored closures to call them through a generic receiver. If an implementation holds a non-sendable generic argument across a call, add `send` to that argument's type bound or finish using it before the call.
 
-- The source preview and capabilities guide link to the new language and library features. Development notes include reproducible editor, frontend and heap measurements against the untagged 0.0.6 snapshot.
+- The source preview and capabilities guide link to the new language and library features. The [development report](PROJECT-CONTEXT/development.md#measurements-against-006) includes editor latency, frontend time, instruction counts and heap measurements against the untagged 0.0.6 snapshot.
 
 - Portable SDK installation tests now run the native cross-target model and cleanup error check from outside the source tree.
 
@@ -98,7 +98,7 @@
 
 - Calling a trait method on a generic record field reached through `?` now preserves the inferred receiver type even when a concrete implementation overrides the default.
 
-- Malformed array lengths produce matching diagnostic spans in all compiler stages. The differential test suite now mutates declaration headers, trait arguments, bounds and array lengths. `make check-language` also checks distinct accepted cases with the native backend to catch errors shared by all three stages.
+- Malformed array lengths produce matching diagnostic spans in all compiler stages. The differential test suite now mutates declaration headers, trait arguments, bounds and array lengths. `make check-bootstrap` also checks distinct accepted cases with the native backend to catch errors shared by all three stages.
 
 - Named scalar constants carry their type into generic calls and record initializers, including calls to `to_int` and `to_i64`.
 

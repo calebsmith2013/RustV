@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise translation timing without relying on the speed of a CI machine."""
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from pathlib import Path
 import subprocess
 import sys
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from bench_frontend import measure, startup_inputs, translate
+from compare_frontend import editor, timings
 
 wait = subprocess.Popen.wait
 waits = []
@@ -93,4 +95,59 @@ with TemporaryDirectory() as tmp, patch("bench_frontend.translate") as checked:
     else:
         raise AssertionError("a measured round reused stale output")
 
-print("Frontend waits, errors, interleaved workload and driver order, output and fresh checks passed")
+# Compare the measured output hashes even when the drivers generate
+# different translations. Use fixed times so machine load cannot matter.
+def reject(function, *args):
+    try:
+        function(*args)
+    except ValueError:
+        return
+    raise AssertionError("inconsistent benchmark reports were accepted")
+
+
+first, second = rows[:2]
+first["median_ms"] = dict(new=4, reference=2)
+second["median_ms"] = dict(new=6, reference=8)
+one = dict(runs=[first, second], command="emit-module", repetitions=3)
+two = deepcopy(one)
+two["runs"][0]["median_ms"]["new"] = 1
+two["runs"][1]["median_ms"]["new"] = 4
+profile = dict(runs=[dict(workload=row["workload"], input_sha256=row["input_sha256"],
+                          current=dict(sha256=row["sha256"], allocations=0, peak=0),
+                          reference=dict(sha256=row["reference"]["sha256"], allocations=1, peak=16))
+                     for row in reversed(one["runs"])])
+lines = timings([one, two], profile)
+assert any("median time saved +25.00%" in line for line in lines), lines
+assert any("2 -> 0  +100.00%" in line for line in lines), lines
+assert not any(line.startswith("All workloads") and "peak" in line for line in lines)
+for row in profile["runs"]:
+    row["reference"].update(instructions=6, samples=[5, 6, 7])
+    row["current"].update(instructions=3, samples=[1, 4, 3])
+assert any("12 -> 6  +50.00%" in s for s in timings([one], profile))
+for values in ([3], [0, 3, 4], [1, 4, 5]):
+    mismatch = deepcopy(profile)
+    mismatch["runs"][0]["current"]["samples"] = values
+    reject(timings, [one], mismatch)
+for key in ("sha256", "input_sha256"):
+    mismatch = deepcopy(two)
+    mismatch["runs"][0][key] = "f" * 64
+    reject(timings, [one, mismatch])
+for driver in ("reference", "current"):
+    mismatch = deepcopy(profile)
+    mismatch["runs"][1][driver]["sha256"] = "f" * 64
+    reject(timings, [one, two], mismatch)
+reject(timings, [one, dict(two, repetitions=7)])
+reject(timings, [one, dict(two, runs=[first])])
+reject(timings, [one, dict(two, runs=[first, first])])
+
+sample = dict(compiler="new", files=4, functions=8, frontend=False, definitions=True,
+              milliseconds=dict(open=[200], alias=[2, 4], constant=[6, 8]))
+body = dict(sample, definitions=False, milliseconds=dict(open=[180], edit=[1], error=[3],
+                                                        repair=[5], signature=[7]))
+lines = editor([sample, body, dict(sample, frontend=True)])
+totals = [line for line in lines if line.startswith("All edits")]
+assert len(totals) == 2 and "8 samples" in totals[0] and "4 samples" in totals[1], totals
+assert "median 4.5 ms" in totals[0] and "max 8.0 ms" in totals[0], totals
+for invalid in ([2], [2, float("nan")], [2, 0]):
+    reject(editor, [dict(sample, milliseconds=dict(sample["milliseconds"], alias=invalid))])
+print("Frontend waits, fresh output, timing and profile comparisons and editor samples passed")

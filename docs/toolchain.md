@@ -617,6 +617,22 @@ Read `build/profile-frontend.json` for total allocation counts, bytes allocated 
 
 On Linux, add `--instructions 5` to collect the median of five hardware instruction counts per workload with `perf`. Each measurement needs one unscaled count of user instructions covering the whole run. Use `--no-heap` with that option to skip Valgrind and omit `--keep`. The timing and profiling tools require fresh output in each round. Each translation must match the same compiler’s warmup byte for byte. Different compilers can emit different code.
 
+To compare repeated translations, save each timing run with a distinct
+`--output` name. Use the same `--reference`, inputs and repetition count
+each time. The following command also reads a profile of those inputs.
+
+```sh
+python3 tools/compare_frontend.py build/round-*.json --profile build/profile-frontend.json
+```
+
+The report checks input and translation hashes before showing the range
+for each workload and the median reduction across runs. It keeps peak
+memory separate for each process. Omit `--profile` for timing alone.
+Add `--edits build/edits.jsonl` to summarize output saved from
+`python3 tools/bench_edits.py --json build/rustv1`. The editor section
+reports initial opens separately from edits and groups measurements by
+compiler, project size and checking mode.
+
 ### Startup for short commands
 
 A standalone native program can run on the calling thread if all its source

@@ -18,19 +18,32 @@ Use the [untagged 0.0.6 snapshot](https://github.com/ktheindifferent/RustV/commi
 
 ### Measurements against 0.0.6
 
-Compare [`46272c1`](https://github.com/ktheindifferent/RustV/commit/46272c1) against `8c4c731`. Both stage-one drivers used `-Copt-level=2` and rustc 1.99.0-nightly (`8ab9fdff5`) on a shared x86-64 Linux host on 2026-12-16. The same 23 compiler files from the baseline went into both drivers. All input hashes matched. Each driver reproduced its own translation in every round and under profiling.
+Compare [`696977a`](https://github.com/ktheindifferent/RustV/commit/696977a) with [`8c4c731`](https://github.com/ktheindifferent/RustV/commit/8c4c731). Both stage-one drivers used `-Copt-level=2` and rustc 1.99.0-nightly (`8ab9fdff5`) on a shared x86-64 Linux host on 2026-12-16. Both translated the same 23 baseline compiler files and the same generated inputs. Input hashes matched. Every timed and profiled translation reproduced that driver's warmup output.
 
 | Translation workload | Allocations before → after | Peak live bytes before → after | Instructions saved | Time saved across five runs |
 | --- | ---: | ---: | ---: | ---: |
-| Compiler sources | 113,355 → 86,382 | 1,263,591 → 1,260,737 | 17.4% | 8.1–13.9% |
-| Generic headers | 107,585 → 63,702 | 2,778,090 → 2,212,605 | 27.0% | 21.0–33.4% |
-| Comparisons | 74,475 → 46,885 | 1,811,417 → 1,561,532 | 22.6% | 12.0–25.1% |
-| 4,000 linked variables | 243,246 → 72,280 | 5,716,684 → 5,495,993 | 53.7% | 8.7–49.6% |
+| Compiler sources | 113,262 → 86,289 | 1,263,591 → 1,260,737 | 17.4% | 8.8–14.3% |
+| Generic headers | 107,580 → 63,697 | 2,778,090 → 2,212,605 | 26.8% | 28.0–32.9% |
+| Comparisons | 74,470 → 46,880 | 1,811,417 → 1,561,532 | 22.4% | 15.6–18.4% |
+| 4,000 linked variables | 243,241 → 72,275 | 5,716,684 → 5,495,993 | 53.4% | 47.2–49.4% |
 
-- **Frontend time** fell by a median **30.23%** against a 25% goal. Each run compared the sums of the four workload medians over 61 interleaved rounds after warmup. The five reductions were 30.35%, 17.03%, 30.23%, 26.90% and 31.70%. The second run missed the target. Clock speed varied during the measurements. These numbers exclude native compilation and linking.
-- **Generic translation** used **27.04% fewer instructions** against a 20% goal. The medians of seven counts were 64,222,205 and 46,853,922 user-space instructions.
-- **Heap allocations** fell by **50.02%** against a 20% goal, from 538,661 to 269,249 across all four translations. Total bytes allocated fell by 11.11%. Compare peaks separately per process.
-- **Editor diagnostics** stayed below the 50 ms goal for all measured edits. Across two 19-round runs in opposite driver orders, median times for a valid body edit dropped from 68.7 ms to 20.2–21.0 ms. An invalid edit took 20.3–21.3 ms and adding a function took 20.5–27.9 ms. The slowest edit was 33.3 ms. These include the editor delay, transport and indexing for a 12-file project with 176 library functions. The current checker alone took 4.6 ms for a typical valid edit.
+- **Frontend time** fell by a median **30.68%** against a 25% goal. Each run compared the sums of the four workload medians over 61 interleaved rounds after warmup. The five reductions were 30.68%, 29.12%, 30.50%, 32.39% and 30.92%. These measurements exclude native compilation and linking.
+- **Generic translation** used **26.81% fewer instructions** against a 20% goal. The medians of seven full user-space counts were 64,170,586 and 46,967,943 instructions. All four workloads together used 36.09% fewer instructions.
+- **Heap allocations** fell by **50.03%** against a 20% goal, from 538,553 to 269,141 across four translations. Total bytes allocated fell by 17.40%, from 42,557,464 to 35,150,350. Compare live peaks separately per process.
+- **Editor diagnostics** arrived within the 50 ms goal on all 468 edits. The median was 16.7 ms, the 95th percentile 23.0 ms and the maximum 44.2 ms. The four initial document opens took 16.9–44.5 ms and are counted separately. The timing includes the editor delay, transport and indexing in a 12-file project with 176 library functions.
+
+| Editor change | 0.0.6 median | 0.0.7 median | 0.0.7 p95 |
+| --- | ---: | ---: | ---: |
+| Valid function body | 68.2 ms | 16.0 ms | 18.6 ms |
+| Argument type error | 69.1 ms | 17.4 ms | 24.3 ms |
+| Repair | 68.2 ms | 16.4 ms | 18.7 ms |
+| Added function | 91.8 ms | 21.0 ms | 22.5 ms |
+| Array length constant | — | 12.4 ms | 23.2 ms |
+| Array element alias | — | 12.2 ms | 23.4 ms |
+
+Each row combines two runs of 39 changes. Reverse the driver order on the second run. The array tests require 0.0.7. The current checker alone took a median 5.0 ms for a valid body edit.
+
+Shared-host results can vary. In an earlier series during development, one of five runs saved only 19.38% overall and its comparison workload took 31.4% longer. Keep the complete range when repeating the measurements.
 
 ### Reproduce the measurements
 
@@ -54,9 +67,15 @@ do
 done
 python3 tools/profile_frontend.py --compiler-sources "$base/compiler" \
   --links 4000 --instructions 7 --reference "$old" "$new"
-python3 tools/bench_edits.py --rounds 19 "$old" "$new"
-python3 tools/bench_edits.py --rounds 19 "$new" "$old"
-python3 tools/bench_edits.py --frontend --rounds 19 "$new"
+python3 tools/bench_edits.py --json --rounds 39 "$old" "$new" > build/edits.jsonl
+python3 tools/bench_edits.py --json --rounds 39 "$new" "$old" >> build/edits.jsonl
+for run in 1 2
+do
+  python3 tools/bench_edits.py --definitions --json --rounds 39 "$new" >> build/edits.jsonl
+done
+python3 tools/bench_edits.py --frontend --rounds 39 "$new"
+python3 tools/compare_frontend.py build/round-[1-5].json \
+  --profile build/profile-frontend.json --edits build/edits.jsonl
 ```
 
 ## 0.0.6 development
