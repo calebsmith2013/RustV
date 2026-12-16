@@ -342,6 +342,14 @@ An input index and its unnormalized contribution to an output sample. [resample.
 
 A reusable [line view](api/text.md#lay-out-a-dialogue-box) that trims Unicode whitespace and skips blank lines as you iterate.
 
+### `text.Builder`
+
+A [reusable output buffer](api/text.md#reuse-a-text-builder) for UTF-8 text. Updates preserve prior snapshots. A builder that owns its buffer exclusively can reuse reserved space.
+
+### `text.View`
+
+An immutable [UTF-8 range](api/text.md#share-a-slice-of-text) with shared backing storage. Views compare by their selected text. Subview offsets count from the start of the current view.
+
 ### `text.Lines`
 
 A reusable, lazy view from `text.iter_lines`. A loop yields text without LF or CRLF terminators. An empty input has no lines, and a trailing newline adds no final empty item.

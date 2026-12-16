@@ -2094,6 +2094,16 @@ args	text.alphanumeric	value
 args	text.ascii_digits	value
 args	text.ascii_hex	value
 args	text.ascii_lower	value
+args	text.builder
+args	text.builder_append	output	value
+args	text.builder_append_view	output	value
+args	text.builder_clear	output
+args	text.builder_finish	output
+args	text.builder_len	output
+args	text.builder_push	output	code
+args	text.builder_reserve	output	additional
+args	text.builder_truncate	output	end
+args	text.builder_view	output
 args	text.byte_len	value
 args	text.char_at	value	index
 args	text.char_count	value
@@ -2153,6 +2163,7 @@ args	text.strip_edges	value	prefix	suffix
 args	text.strip_extension	value
 args	text.strip_prefix	value	prefix
 args	text.strip_suffix	value	suffix
+args	text.subview	value	start	end
 args	text.take_chars	value	count
 args	text.trim	value
 args	text.trim_ascii_identifier	value	extra
@@ -2161,6 +2172,15 @@ args	text.trim_end_slashes	value
 args	text.trim_start	value
 args	text.truncate_utf8	value	bytes
 args	text.upper	value
+args	text.view	value
+args	text.view_byte	value	index
+args	text.view_find	value	needle
+args	text.view_join	parts	separator
+args	text.view_len	value
+args	text.view_scalar	value	offset
+args	text.view_split	value	separator
+args	text.view_text	value
+args	text.view_trim	value
 args	text.wrap	value	width
 args	text_append	value	suffix
 args	text_byte_at	input	index
@@ -2226,6 +2246,9 @@ args	unicode.at	value	index
 args	unicode.count	value
 args	unicode.ellipsize	value	columns	marker
 args	unicode.equivalent	left	right
+args	unicode.from_utf16	units
+args	unicode.grapheme_view	value	start	end
+args	unicode.grapheme_views	value
 args	unicode.graphemes	value
 args	unicode.index	value	offset
 args	unicode.is_normalized	value	normalization
@@ -2237,10 +2260,16 @@ args	unicode.replace	value	start	end	replacement
 args	unicode.reverse	value
 args	unicode.sentences	value
 args	unicode.slice	value	start	end
+args	unicode.split_columns	value	columns
 args	unicode.truncate	value	columns
+args	unicode.utf16	value
+args	unicode.utf16_index	value	offset
+args	unicode.utf16_len	value
+args	unicode.utf16_offset	value	index
 args	unicode.width	value
 args	unicode.width_cjk	value
 args	unicode.word_spans	value
+args	unicode.word_views	value
 args	unicode.words	value
 args	unicode.wrap	value	columns
 args	url.decode_segment	segment

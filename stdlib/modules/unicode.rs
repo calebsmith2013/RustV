@@ -234,3 +234,41 @@ pub async fn rv_wrap(value: String, columns: u64) -> Result<RvList<String>, Stri
     lines.push(value[start..].to_owned());
     Ok(RvList::new(lines))
 }
+
+use super::text::View;
+
+pub async fn rv_grapheme_views(value: View) -> RvList<View> {
+    RvList::from_vec(value.as_str().grapheme_indices(true)
+        .map(|(at, cluster)| value.part(at, at + cluster.len())).collect())
+}
+
+pub async fn rv_word_views(value: View) -> RvList<View> {
+    RvList::from_vec(value.as_str().unicode_word_indices()
+        .map(|(at, word)| value.part(at, at + word.len())).collect())
+}
+
+pub async fn rv_grapheme_view(value: View, start: u64, end: u64) -> Option<View> {
+    let range = span(value.as_str(), start, end)?;
+    Some(value.part(range.start, range.end))
+}
+
+pub async fn rv_split_columns(value: View, columns: u64) -> (View, View) {
+    let data = value.as_str();
+    let mut left = columns;
+    let mut end = 0;
+    for cluster in data.graphemes(true) {
+        let needed = cluster.width() as u64;
+        if needed > left { break; }
+        left -= needed;
+        end += cluster.len();
+    }
+    (value.part(0, end), value.part(end, data.len()))
+}
+
+#[allow(unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
+mod conversions {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode.rs"));
+}
+pub use conversions::*;

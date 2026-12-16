@@ -44,6 +44,8 @@ fn support() -> String {
 fn text_module() -> String {
     let segments = include_str!("../stdlib/modules/text_segments.rs")
         .replace("use rustv_std::", "use super::super::super::");
+    let storage = include_str!("../stdlib/modules/text_storage.rs")
+        .replace("use rustv_std::", "use super::super::super::");
     let decimal = include_str!("../stdlib/modules/decimal.rs");
     include_str!("../stdlib/modules/text.rs")
         .replace("\r\n", "\n")
@@ -51,6 +53,10 @@ fn text_module() -> String {
         .replace(
             "#[path = \"text_segments.rs\"]\nmod segments;",
             &format!("mod segments {{\n{segments}\n}}"),
+        )
+        .replace(
+            "#[path = \"text_storage.rs\"]\nmod storage;",
+            &format!("mod storage {{\n{storage}\n}}"),
         )
         .replace(
             "#[path = \"decimal.rs\"]\nmod decimal;",

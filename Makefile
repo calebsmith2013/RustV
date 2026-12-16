@@ -1,4 +1,4 @@
-COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/source_diagnostics.rs bootstrap/json.rs bootstrap/assets.rs bootstrap/launch.rs bootstrap/web.rs web/entry.rs docs/tutorials/glow.rv bootstrap/synchronous.rs bootstrap/abi.rs bootstrap/abi_runtime.rs bootstrap/abi_bytes.rs bootstrap/abi_arrays.rs bootstrap/abi_memory.rs bootstrap/abi_slices.rs bootstrap/scalar.rs bootstrap/pure.rs bootstrap/exit_status.rs native/engine.rs native/canvas.rs core/lantern_math.rv stdlib/modules/math.rs stdlib/modules/text.rs stdlib/modules/decimal.rs stdlib/modules/text_segments.rs bootstrap/parser.rs bootstrap/reads.rs bootstrap/signatures.rs bootstrap/tables.rs bootstrap/mutations.rs bootstrap/runtime.rs bootstrap/value_types.rs bootstrap/collections.rs bootstrap/maps.rs bootstrap/map_serde.rs bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
+COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/source_diagnostics.rs bootstrap/json.rs bootstrap/assets.rs bootstrap/launch.rs bootstrap/web.rs web/entry.rs docs/tutorials/glow.rv bootstrap/synchronous.rs bootstrap/abi.rs bootstrap/abi_runtime.rs bootstrap/abi_bytes.rs bootstrap/abi_arrays.rs bootstrap/abi_memory.rs bootstrap/abi_slices.rs bootstrap/scalar.rs bootstrap/pure.rs bootstrap/exit_status.rs native/engine.rs native/canvas.rs core/lantern_math.rv stdlib/modules/math.rs stdlib/modules/text.rs stdlib/modules/decimal.rs stdlib/modules/text_segments.rs stdlib/modules/text_storage.rs bootstrap/parser.rs bootstrap/reads.rs bootstrap/signatures.rs bootstrap/tables.rs bootstrap/mutations.rs bootstrap/runtime.rs bootstrap/value_types.rs bootstrap/collections.rs bootstrap/maps.rs bootstrap/map_serde.rs bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
 COMPILER_SOURCES += bootstrap/declarations.rs bootstrap/flow.rs bootstrap/calls.rs bootstrap/literals.rs bootstrap/interpolation.rs bootstrap/patterns.rs bootstrap/pattern_types.rs bootstrap/list_patterns.rs bootstrap/pattern_matrix.rs bootstrap/coverage.rs bootstrap/inference.rs bootstrap/semantic_types.rs bootstrap/collection_literals.rs bootstrap/sets.rs stdlib/modules/seq.rs
 COMPILER_SOURCES += core/lantern_collision.rv core/lantern_rect.rv core/lantern_grid.rv core/lantern_mesh.rv core/lantern_movement.rv core/tween.rv
 COMPILER_SOURCES += core/lantern_camera.rv
@@ -57,7 +57,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,binary collections csv editing geo glob graph grid history io iter matrix music numeric option pcm ranges resample result stats test time tween))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,binary collections csv editing geo glob graph grid history io iter matrix music numeric option pcm ranges resample result stats test time tween unicode))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -338,6 +338,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	build/test-gitbox-training-text
 	build/rustv2 emit-module core/tween.rv -o build/tween-stage2.rs
 	cmp build/tween.rs build/tween-stage2.rs
+	build/rustv2 emit-module core/unicode.rv -o build/unicode-stage2.rs
+	cmp build/unicode.rs build/unicode-stage2.rs
 	build/rustv2 emit-module core/editing.rv -o build/editing-stage2.rs
 	cmp build/editing.rs build/editing-stage2.rs
 	build/rustv2 emit-module core/graph.rv -o build/graph-stage2.rs
@@ -622,6 +624,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/structured_errors.py
 	python3 tests/json_stream.py
 	python3 tests/csv_typed.py
+	python3 tests/text_storage.py
 	python3 tests/unicode.py
 	python3 tests/frequency.py
 	python3 tests/raster_filters.py

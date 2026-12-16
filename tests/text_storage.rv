@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as t;
+
+fn part(t.View base) -> t.View {
+    option_unwrap_or(t.subview(base, 1, 5), base)
+}
+
+fn snapshot(t.Builder data) -> t.View { t.builder_view(data) }
+fn reserved() -> result<t.Builder> {
+    let mut data = t.builder_reserve(t.builder(), 128)?;
+    data = t.builder_append(data, "hello");
+    ok(data)
+}
+fn extend(mut t.Builder data) -> t.Builder {
+    data = t.builder_append(data, "!");
+    data
+}
+
+fn main() -> result<unit> {
+    let view = t.view("A🌱éZ");
+    let sprout = part(view);
+    if t.view_len(sprout) != 4 || t.view_text(sprout) != "🌱" || sprout != t.view("🌱") ||
+        t.view_byte(sprout, 0) != some(240u8) || t.view_scalar(sprout, 0) != some(127793u32) ||
+        t.view_scalar(sprout, 1) != none() || t.view_byte(sprout, 4) != none() ||
+        t.view_find(view, "é") != some(5) { return err("slice"); }
+    let max = 18446744073709551615;
+    if t.view_byte(sprout, max) != none() || t.view_scalar(sprout, max) != none() ||
+        t.subview(view, 3, 7) != none() || t.subview(view, 0, 9) != none() ||
+        t.subview(view, 5, 1) != none() || t.subview(view, 8, 8) != some(t.view("")) ||
+        t.subview(view, 0, max) != none() { return err("bounds"); }
+    let value = t.view("  a,,雪,  ");
+    let pieces = t.view_split(t.view_trim(value), ",");
+    if t.view_join(pieces, "/")? != "a//雪/" || t.view_join(t.view_split(view, ""), "|")? != "|A|🌱|é|Z|" ||
+        t.view_trim(t.view("   ")) != t.view("") || t.view_join([], ",")? != "" { return err("split"); }
+    let start = reserved()?;
+    let shared = snapshot(start);
+    let mut out = extend(start);
+    out = t.builder_append_view(out, sprout);
+    out = option_ok_or(t.builder_push(out, 0x96ea), "push")?;
+    if t.builder_len(out) != 13 || t.builder_finish(out) != "hello!🌱雪" ||
+        t.view_text(shared) != "hello" || t.builder_finish(start) != "hello" { return err("builder"); }
+    if t.builder_truncate(out, 7) != none() || t.builder_truncate(out, max) != none() ||
+        t.builder_push(out, 0xd800) != none() || t.builder_push(out, 0x110000) != none() ||
+        t.builder_push(out, max) != none() || is_ok(t.builder_reserve(out, max)) { return err("invalid"); }
+    let keep = option_ok_or(t.builder_truncate(out, 10), "truncate")?;
+    if t.builder_finish(keep) != "hello!🌱" || t.builder_len(t.builder_clear(keep)) != 0 ||
+        t.builder_len(out) != 13 { return err("truncate"); }
+    let mut many = t.builder();
+    for _ in 0..10000 { many = t.builder_append_view(many, sprout); }
+    if t.builder_len(many) != 40000 { return err("long"); }
+    print("text storage ok");
+    ok(())
+}

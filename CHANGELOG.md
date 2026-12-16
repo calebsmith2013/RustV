@@ -4,6 +4,8 @@
 
 ### Added
 
+- Shared [UTF-8 views](docs/api/text.md#share-a-slice-of-text) and [text builders](docs/api/text.md#reuse-a-text-builder) support checked subranges and snapshot-preserving edits. `std unicode` adds [UTF-16 conversion](docs/api/unicode.md#convert-utf-16-positions) and shared slices for words, graphemes and column fitting.
+
 - [Typed layouts](docs/api/binary.md#describe-a-fixed-record) in `std binary` compose integers, floats and byte fields into lists, tuples and application records. Incremental decoders accept arbitrary chunk boundaries and preserve completed values and absolute error offsets.
 
 - New [`std numeric`](docs/api/numeric.md) provides double-precision complex arithmetic, polynomial operations and root finding, fixed quadrature rules and adaptive Simpson integration with an evaluation limit. RustV library callbacks declared `mut fn` can record state across samples.

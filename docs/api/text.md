@@ -798,3 +798,136 @@ Remove leading Unicode whitespace and keep the rest of the text, including trail
 ### `text.iter_trimmed_lines`
 
 Iterate over nonempty lines after trimming Unicode whitespace. LF and CRLF end a line. Break early to skip the rest. Reuse the same view in another loop to start again.
+
+## Share a slice of text
+
+A [view](../api-types.md#textview) keeps its source alive. Subviews share the bytes. All offsets are relative to the current view, so a split field starts at zero even when it came from the middle of a line.
+
+```rustv
+use std text as t;
+
+fn main() -> result<unit> {
+    let line = t.view_trim(t.view("  café:雪  "));
+    let colon = option_ok_or(t.view_find(line, ":"), "separator")?;
+    let name = option_ok_or(t.subview(line, 0, colon), "name")?;
+    if t.view_len(name) != 5 || t.view_byte(name, 3) != some(195u8) ||
+        t.view_scalar(name, 3) != some(233u32) || t.view_text(name) != "café" {
+        return err("name");
+    }
+    print(t.view_join(t.view_split(line, ":"), "|")?);
+    ok(())
+}
+```
+
+```text
+café|雪
+```
+
+### `text.view`
+
+Create an immutable view over a text value. Keeping even a short view keeps the full source buffer alive. Use `view_text` to retain only a small selection.
+
+### `text.view_len`
+
+Read the UTF-8 byte length in constant time.
+
+### `text.subview`
+
+Share the range starting at `start` and ending just before `end`. Both byte positions must be UTF-8 boundaries. A reversed range, invalid boundary or out-of-range index gives `none()`.
+
+### `text.view_byte`
+
+Read a single `u8` at a byte index, including continuation bytes. An out-of-range index returns `none()`.
+
+### `text.view_scalar`
+
+Read the `u32` Unicode scalar starting at the byte offset. An invalid boundary or the end of the view gives `none()`.
+
+### `text.view_find`
+
+Find the first byte offset of a literal substring. An empty needle matches at zero.
+
+### `text.view_trim`
+
+Share the part left after removing leading and trailing Unicode whitespace.
+
+### `text.view_split`
+
+Return views between literal separators, preserving empty fields. An empty separator yields one view per Unicode scalar with empty views at both ends.
+
+### `text.view_join`
+
+Join a list of views with a separator, reserving space for the complete result before copying. An unrepresentable or unavailable capacity gives an error.
+
+### `text.view_text`
+
+Materialize the selected bytes as ordinary text. When the only owner holds a view of the entire buffer, the result can reuse that allocation.
+
+## Reuse a text builder
+
+Use a [builder](../api-types.md#textbuilder) when you want to append many pieces or keep intermediate snapshots. Assign each update back to the builder. Taking a view shares the current contents. A later edit leaves that view unchanged.
+
+```rustv
+use std text as t;
+
+fn main() -> result<unit> {
+    let mut out = t.builder_reserve(t.builder(), 64)?;
+    out = t.builder_append(out, "rain");
+    let early = t.builder_view(out);
+    let space = t.view(" ");
+    out = t.builder_append_view(out, space);
+    out = option_ok_or(t.builder_push(out, 0x1f331), "scalar")?;
+    let short = option_ok_or(t.builder_truncate(out, 4), "boundary")?;
+    if t.builder_view(short) != early || t.builder_len(t.builder_clear(short)) != 0 {
+        return err("snapshot");
+    }
+    print(t.view_text(early));
+    print(t.builder_finish(out));
+    ok(())
+}
+```
+
+```text
+rain
+rain 🌱
+```
+
+### `text.builder`
+
+Start an empty UTF-8 builder.
+
+### `text.builder_reserve`
+
+Request space for at least the given number of additional bytes. An impossible capacity or a failed reservation returns an error. Saving another snapshot can require a new allocation on the next write.
+
+### `text.builder_append`
+
+Append ordinary text and return the updated builder. An empty suffix leaves the buffer unchanged.
+
+### `text.builder_append_view`
+
+Append a view directly without creating an intermediate string.
+
+### `text.builder_push`
+
+Append one Unicode scalar. Surrogates and values above U+10FFFF return `none()`.
+
+### `text.builder_truncate`
+
+Keep the requested byte prefix. Return `none()` if the position is outside the text or splits a scalar.
+
+### `text.builder_clear`
+
+Remove all text. A uniquely owned builder retains its allocation for reuse.
+
+### `text.builder_len`
+
+Get the current length in UTF-8 bytes.
+
+### `text.builder_view`
+
+Share an immutable snapshot of the buffer. A later update can reuse the allocation once no other owner needs it.
+
+### `text.builder_finish`
+
+Return the finished text. A unique builder transfers its allocation to the result. If a snapshot still shares the buffer, the result gets its own copy.

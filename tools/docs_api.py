@@ -128,7 +128,7 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("binary", "collections", "editing", "geo", "graph", "grid", "history", "io", "iter", "matrix", "music", "numeric", "option", "pcm", "ranges", "resample", "result", "stats", "test", "tween")
+RUSTV_MODULES = ("binary", "collections", "editing", "geo", "graph", "grid", "history", "io", "iter", "matrix", "music", "numeric", "option", "pcm", "ranges", "resample", "result", "stats", "test", "tween", "unicode")
 
 
 def lantern_sources():
@@ -225,6 +225,8 @@ def type_name(group, raw):
         return "io." + word
     if word in ("task::Receiver", "task::Sender"):
         return word.replace("::", ".")
+    if group == "unicode" and word == "View":
+        return "text.View"
     if group == "docopt" and word == "Diagnostic":
         return "cli.Diagnostic"
     if group in ("csv", "stats") and word in ("Row", "Rows"):

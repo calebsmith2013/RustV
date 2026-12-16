@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// UTF-16 code units are typed values independent of byte order. A scalar
+// outside the BMP always occupies one high and one low surrogate.
+use std text;
+
+fn utf16(text value) -> list<u16> {
+    let mut out = list<u16>();
+    for code in text.codepoints(value) {
+        if code < 0x10000 {
+            push(out, option_unwrap_or(to_u16(code), 0u16));
+        } else {
+            let pair = code - 0x10000;
+            push(out, option_unwrap_or(to_u16(0xd800 + (pair >> 10)), 0u16));
+            push(out, option_unwrap_or(to_u16(0xdc00 + (pair & 1023)), 0u16));
+        }
+    }
+    out
+}
+
+fn from_utf16(list<u16> units) -> result<text> {
+    let mut output = "";
+    let mut i = 0;
+    let n = list_len(units);
+    while i < n {
+        let first = option_unwrap_or(to_int(units[i]), 0);
+        if first >= 0xd800 && first < 0xdc00 {
+            if i + 1 == n { return err(f"unpaired high surrogate at unit {i}"); }
+            let second = option_unwrap_or(to_int(units[i + 1]), 0);
+            if second < 0xdc00 || second >= 0xe000 { return err(f"unpaired high surrogate at unit {i}"); }
+            let code = 0x10000 + ((first - 0xd800) << 10) + (second - 0xdc00);
+            text_push_codepoint(output, code);
+            i += 2;
+        } else {
+            if first >= 0xdc00 && first < 0xe000 { return err(f"unpaired low surrogate at unit {i}"); }
+            text_push_codepoint(output, first);
+            i += 1;
+        }
+    }
+    ok(output)
+}
+
+fn utf16_len(text value) -> int {
+    let mut units = 0;
+    for code in text.codepoints(value) {
+        units += if code < 0x10000 { 1 } else { 2 };
+    }
+    units
+}
+
+// Walk once, counting complete scalars. Include the final boundary even
+// for empty input and reject positions inside either encoding.
+fn utf16_offset(text value, int index) -> option<int> {
+    let mut offset = 0;
+    let mut units = 0;
+    for code in text.codepoints(value) {
+        if units == index { return some(offset); }
+        if units > index { return none(); }
+        if code < 0x80 { offset += 1; }
+        else if code < 0x800 { offset += 2; }
+        else if code < 0x10000 { offset += 3; }
+        else { offset += 4; units += 1; }
+        units += 1;
+    }
+    if units == index { return some(offset); }
+    none()
+}
+
+fn utf16_index(text value, int offset) -> option<int> {
+    let mut pos = 0;
+    let mut units = 0;
+    for code in text.codepoints(value) {
+        if pos == offset { return some(units); }
+        if pos > offset { return none(); }
+        if code < 0x80 { pos += 1; }
+        else if code < 0x800 { pos += 2; }
+        else if code < 0x10000 { pos += 3; }
+        else { pos += 4; units += 1; }
+        units += 1;
+    }
+    if pos == offset { return some(units); }
+    none()
+}

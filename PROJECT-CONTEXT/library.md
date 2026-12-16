@@ -14,6 +14,12 @@ The `integer` bound and its host traits in `bootstrap/scalar.rs` cover all eight
 
 Run `python3 tests/widths.py` for all six narrow widths, C type spellings, constants, checked conversions, rotations and signed arithmetic. Use `python3 tests/integer_math.py` for three-stage equality, 4,096 pairs on each 64-bit type against a wide-integer reference, shifts up to the largest `int`, and freestanding code. Use `python3 tests/native_library.py` for C99 and C++17 and `tests/language_programs.py` for native and compiled WebAssembly.
 
+## Shared text storage
+
+`stdlib/modules/text_storage.rs` backs `text.View` and `text.Builder` with shared strings. Only make a subview after checking both UTF-8 boundaries relative to the current view. Keep the entire backing buffer alive while any view references it. Unique builders update in place. Preserve snapshots by copying on a later edit. Inline the exact same storage implementation in `bootstrap/synchronous.rs`.
+
+`core/unicode.rv` converts typed UTF-16 units and rejects positions inside scalars and surrogate pairs. `stdlib/modules/unicode.rs` returns views over the pinned grapheme and word boundaries. Run `python3 tests/text_storage.py` to check shared addresses through an embedded host, snapshot behavior, overflow and Python UTF-16 comparisons. The Unicode module targets native and compiled web. The text module also supports embedded code.
+
 ## UTF-8 byte reads
 
 `text_byte_at` and `byte_at` in `bootstrap/pure.rs` share a checked index conversion. Keep values beyond `usize::MAX` out of bounds on compiled WebAssembly. The parser borrows a local or field only for a simple offset. A computed offset may change the original binding. `tests/borrowed_reads.py` and `tests/text_bytes.rv` cover both paths, callbacks and shadowing. The RustV syntax and type parsers use this public operation in place of a private host function.

@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as t;
+use std unicode as u;
+
+fn main() -> result<unit> {
+    let label = "A🌱éZ";
+    let expected = [65u16, 55356u16, 57137u16, 233u16, 90u16];
+    if u.utf16(label) != expected || u.utf16_len(label) != 5 || u.from_utf16(expected)? != label {
+        return err("units");
+    }
+    if u.utf16_offset(label, 1) != some(1) || u.utf16_offset(label, 2) != none() ||
+        u.utf16_offset(label, 3) != some(5) || u.utf16_offset(label, 5) != some(8) ||
+        u.utf16_index(label, 2) != none() || u.utf16_index(label, 5) != some(3) ||
+        u.utf16_index(label, 8) != some(5) || u.utf16_index(label, ~0) != none() ||
+        u.utf16_offset("", 0) != some(0) || u.utf16_index("", 0) != some(0) {
+        return err("offsets");
+    }
+    if u.from_utf16([1u16, 55296u16]) != err("unpaired high surrogate at unit 1") ||
+        is_ok(u.from_utf16([55296u16, 65u16])) ||
+        u.from_utf16([56320u16]) != err("unpaired low surrogate at unit 0") {
+        return err("surrogates");
+    }
+    let v = t.view_trim(t.view("  é🌱🇮🇪! "));
+    if t.view_join(u.grapheme_views(v), "|")? != "é|🌱|🇮🇪|!" ||
+        t.view_join(u.word_views(t.view("hi, café 42.")), "-")? != "hi-café-42" ||
+        u.grapheme_view(v, 1, 3) != some(t.view("🌱🇮🇪")) || u.grapheme_view(v, 5, 5) != none() {
+        return err("views");
+    }
+    let (head, tail) = u.split_columns(v, 2);
+    let (left, right) = u.split_columns(v, 3);
+    if head != t.view("é") || tail != t.view("🌱🇮🇪!") || left != t.view("é🌱") ||
+        right != t.view("🇮🇪!") { return err("wide"); }
+    print("unicode boundaries ok");
+    ok(())
+}

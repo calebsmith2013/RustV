@@ -182,3 +182,88 @@ Add spaces to reach a minimum width. Align `left`, `right` or `center`. For cent
 ### `unicode.wrap`
 
 Start a new line before the next cluster would exceed the width. Keep spaces and empty lines. Preserve an oversized cluster on its own line. CR, LF and CRLF each end a line. Zero width returns an error. For wrapping at whitespace see `text.wrap`.
+
+## Convert UTF-16 positions
+
+A position in a UTF-16 document counts code units. RustV text ranges count UTF-8 bytes. The sprout below occupies two UTF-16 units and four UTF-8 bytes. Both conversion functions include the boundary after the final character.
+
+```rustv
+use std unicode as u;
+
+fn main() -> result<unit> {
+    let s = "A🌱z";
+    let units = u.utf16(s);
+    if u.from_utf16(units)? != s || u.utf16_offset(s, 2) != none() {
+        return err("surrogates");
+    }
+    let offset = option_ok_or(u.utf16_offset(s, 3), "index")?;
+    let index = option_ok_or(u.utf16_index(s, offset), "offset")?;
+    print(f"{u.utf16_len(s)} {offset} {index}");
+    ok(())
+}
+```
+
+```text
+4 5 3
+```
+
+### `unicode.utf16`
+
+Encode a string as a list of `u16` code units. This adds no byte order mark. To choose a byte order for storage, use a [binary layout](binary.md#choose-field-types).
+
+### `unicode.from_utf16`
+
+Decode code units into text. An unpaired high or low surrogate gives an error containing its zero-based unit position.
+
+### `unicode.utf16_len`
+
+Count UTF-16 code units without building the encoded list.
+
+### `unicode.utf16_offset`
+
+Convert a UTF-16 unit index to a UTF-8 byte offset. Positions between two halves of a surrogate pair and positions past the end return `none()`.
+
+### `unicode.utf16_index`
+
+Convert a UTF-8 byte offset to a UTF-16 unit index. An offset inside a scalar or past the end returns `none()`.
+
+## Share words and graphemes
+
+Use [text views](text.md#share-a-slice-of-text) to segment part of a larger string while keeping the original bytes. A [grapheme cluster](#walk-visible-characters) can contain several scalars.
+
+```rustv
+use std text as t;
+use std unicode as u;
+
+fn main() -> result<unit> {
+    let line = t.view("é🌱!");
+    let (prefix, rest) = u.split_columns(line, 3);
+    if u.grapheme_view(line, 0, 2) != some(prefix) || t.view_text(rest) != "!" {
+        return err("columns");
+    }
+    print(t.view_join(u.grapheme_views(prefix), "|")?);
+    print(t.view_join(u.word_views(t.view("New York.")), "/")?);
+    ok(())
+}
+```
+
+```text
+é|🌱
+New/York
+```
+
+### `unicode.grapheme_views`
+
+Return one view for each extended grapheme cluster. The source buffer is shared.
+
+### `unicode.word_views`
+
+Return views for the same words as `unicode.words`, without copying each word's text.
+
+### `unicode.grapheme_view`
+
+Select a half-open range of grapheme cluster indices. An empty range at the end is valid. Reversed and out-of-range bounds return `none()`.
+
+### `unicode.split_columns`
+
+Return the longest prefix that fits in the requested display columns together with the remainder. The split respects whole grapheme clusters. A cluster wider than the available space stays in the remainder.

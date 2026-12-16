@@ -1,5 +1,9 @@
 use rustv_std::RvSlice;
 
+#[path = "text_storage.rs"]
+mod storage;
+pub use storage::*;
+
 #[path = "text_segments.rs"]
 mod segments;
 pub use segments::{

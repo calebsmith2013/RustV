@@ -2121,6 +2121,16 @@ text	alphanumeric	text	text
 text	ascii_digits	bool	text
 text	ascii_hex	bool	text
 text	ascii_lower	text	text
+text	builder	text.Builder
+text	builder_append	text.Builder	text.Builder	text
+text	builder_append_view	text.Builder	text.Builder	text.View
+text	builder_clear	text.Builder	text.Builder
+text	builder_finish	text	text.Builder
+text	builder_len	int	text.Builder
+text	builder_push	option<text.Builder>	text.Builder	int
+text	builder_reserve	result<text.Builder>	text.Builder	int
+text	builder_truncate	option<text.Builder>	text.Builder	int
+text	builder_view	text.View	text.Builder
 text	byte_len	int	text
 text	char_at	option<text>	text	int
 text	char_count	int	text
@@ -2180,6 +2190,7 @@ text	strip_edges	result<text>	text	text	text
 text	strip_extension	text	text
 text	strip_prefix	option<text>	text	text
 text	strip_suffix	option<text>	text	text
+text	subview	option<text.View>	text.View	int	int
 text	take_chars	text	text	int
 text	trim	text	text
 text	trim_ascii_identifier	text	text	text
@@ -2188,6 +2199,15 @@ text	trim_end_slashes	text	text
 text	trim_start	text	text
 text	truncate_utf8	text	text	int
 text	upper	text	text
+text	view	text.View	text
+text	view_byte	option<u8>	text.View	int
+text	view_find	option<int>	text.View	text
+text	view_join	result<text>	list<text.View>	text
+text	view_len	int	text.View
+text	view_scalar	option<u32>	text.View	int
+text	view_split	list<text.View>	text.View	text
+text	view_text	text	text.View
+text	view_trim	text.View	text.View
 text	wrap	result<list<text>>	text	int
 time	format_rfc3339	result<text>	int
 time	format_utc	result<text>	int	int
@@ -2235,6 +2255,9 @@ unicode	at	option<text>	text	int
 unicode	count	int	text
 unicode	ellipsize	text	text	int	text
 unicode	equivalent	bool	text	text
+unicode	from_utf16	result<text>	list<u16>
+unicode	grapheme_view	option<text.View>	text.View	int	int
+unicode	grapheme_views	list<text.View>	text.View
 unicode	graphemes	list<text>	text
 unicode	index	option<int>	text	int
 unicode	is_normalized	result<bool>	text	text
@@ -2246,10 +2269,16 @@ unicode	replace	option<text>	text	int	int	text
 unicode	reverse	text	text
 unicode	sentences	list<text>	text
 unicode	slice	option<text>	text	int	int
+unicode	split_columns	(text.View, text.View)	text.View	int
 unicode	truncate	text	text	int
+unicode	utf16	list<u16>	text
+unicode	utf16_index	option<int>	text	int
+unicode	utf16_len	int	text
+unicode	utf16_offset	option<int>	text	int
 unicode	width	int	text
 unicode	width_cjk	int	text
 unicode	word_spans	list<(int, int)>	text
+unicode	word_views	list<text.View>	text.View
 unicode	words	list<text>	text
 unicode	wrap	result<list<text>>	text	int
 url	decode_segment	result<text>	text

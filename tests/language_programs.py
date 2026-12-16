@@ -43,6 +43,8 @@ FIXTURES = {
     "matrix": "det -4 fit 0.90 0.90\n",
     "stats_numeric": "line 9 -2 sample 2\n",
     "stats_windows": "windows 4 median 3 range 7\n",
+    "utf16": "unicode boundaries ok\n",
+    "text_storage": "text storage ok\n",
     "unicode": "é 5 9\n",
     "csv_typed": 'CSV record 3 field "count": expected an integer\ntyped CSV ok\n',
     "borrowed_reads": "11\n",

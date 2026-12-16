@@ -95,7 +95,7 @@ pub(super) fn lookup(target: &str) -> Result<Option<Operation<'_>>> {
         "collections" => "collection",
         "seq" => "sequence",
         "binary" | "error" | "graph" | "grid" | "history" | "iter" | "matrix" | "music" | "numeric" |
-        "option" | "ranges" | "result" | "stats" | "task" | "test" => module,
+        "option" | "ranges" | "result" | "stats" | "task" | "test" | "unicode" => module,
         "fs" | "io" => "file",
         _ => return Ok(None),
     };
