@@ -11,6 +11,7 @@ import target_parity
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = {
     "target_parity": target_parity.transcript(),
+    "target_pipeline": target_parity.PIPELINE,
     "portable_language": "milk 00->04, tea 02->05\n",
     "default_arguments": "read 3\nread 1\nread 2\nread 6\n123 456 5\n",
     "methods": "receiver\n3\n1\n2\nok! 123\n",

@@ -48,6 +48,7 @@ def transcript():
     return "\n".join(rows) + "\n"
 
 
+PIPELINE = "rows 3, initial keys 0\nrows 1, initial keys 0\nbad tag\n"
 FAILURE = Path(__file__).with_name("target_failure.rv")
 CLEANUP = b"close input\nfinish\n"
 MESSAGE = b"Error: record short at 2\n"
@@ -72,8 +73,10 @@ if __name__ == "__main__":
     from module_examples import program, STAGES
     with TemporaryDirectory(prefix="RustV target semantics ") as tmp:
         program(Path(tmp), Path(__file__).with_suffix(".rv"), transcript())
+        program(Path(tmp), Path(__file__).with_name("target_pipeline.rv"), PIPELINE)
         for driver in STAGES:
             native_error(driver, Path(tmp))
             if len(STAGES) == 3:
                 embedded_error(driver, Path(tmp))
     print("384 arithmetic, collection, binary and error transitions matched the Python model")
+    print("Streaming records, associated keys and deferred snapshots matched on both exit paths")

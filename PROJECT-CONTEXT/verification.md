@@ -105,7 +105,10 @@ when moving the baseline. Leave the public installer pins on stable.
 Use `--web DRIVER` with an installed Lantern component to compare the
 same exact outputs using the compiled WebAssembly target. Run
 `python3 tests/target_parity.py` with all three drivers to include synchronous
-hosts. Pass a single driver to check a native installation without external
+hosts. [The streaming fixture](../tests/target_pipeline.rv) uses an associated
+type as a hash key and checks inferred closures, array lengths, ordered
+iteration and deferred snapshots across both success and failure.
+Pass a single driver to check a native installation without external
 Rust tools. `tests/installers.py` does this during the offline upgrade check.
 The Python model covers 384 combined integer, collection and binary
 transitions. A separate failing program checks nested cleanup and the

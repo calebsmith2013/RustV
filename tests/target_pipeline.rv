@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std binary;
+use std collections as c;
+use std seq;
+
+const WIDTH = 2;
+type Token = array<u8, WIDTH>;
+hash struct Key(Token data);
+
+trait Decoder<A> {
+    type Item: hash;
+    fn decode(self, A raw) -> result<Self::Item>;
+}
+
+struct Tag();
+impl Decoder<Token> for Tag {
+    type Item = Key;
+    fn decode(self, Token raw) -> result<Key> {
+        if raw[0] == 0u8 {
+            return err("bad tag");
+        }
+        ok(Key(raw))
+    }
+}
+
+fn histogram<D, A>(D decoder, list<A> rows) -> result<c.HashMap<D::Item, int>> where D: Decoder<A> {
+    let mut counts = c.hash_map::<D::Item, int>();
+    // Report the captured map on both normal and early returns.
+    defer print(f"rows {list_len(rows)}, initial keys {counts.count}");
+    for row in rows {
+        let key = decoder.decode(row)?;
+        let previous = option_unwrap_or(c.hash_get(counts, key), 0);
+        counts = c.hash_put(counts, key, previous + 1);
+    }
+    ok(counts)
+}
+
+fn read_tags() -> result<list<Token>, binary.Error> {
+    let shape = binary.pair_layout(binary.u8_layout(), binary.u8_layout())?;
+    // Split the first pair across two chunks, then repeat it after a second key.
+    let head = binary.feed(binary.decoder(shape)?, b"A");
+    let rest = binary.feed(head, b"BCDAB");
+    binary.finish_stream(rest)?;
+    ok(seq.map(rest.items, |(x, y)| array[x, y]))
+}
+
+fn main() -> result<unit> {
+    let ok(rows) = read_tags() else {
+        return err("layout");
+    };
+    let table = histogram(Tag(), rows)?;
+    let keys = seq.map(c.hash_keys(table), |k| array_get::<u8, WIDTH>(k.data, 0));
+    if keys != [some(65u8), some(67u8)] || c.hash_get(table, Key(rows[0])) != some(2) {
+        return err("counts");
+    }
+    let err(message) = histogram(Tag(), [array[0u8; WIDTH]]) else {
+        return err("zero tag accepted");
+    };
+    print(message);
+    ok(())
+}
