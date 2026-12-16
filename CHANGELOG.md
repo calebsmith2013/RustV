@@ -118,6 +118,8 @@
 
 ### Fixed
 
+- [Project API references](docs/toolchain.md#generate-a-project-api-reference) list types that use empty trait implementations, including those that inherit every method. HTML links types, traits and their direct dependents. JSON exposes the same relationships as optional arrays of qualified names.
+
 - [Mutable callbacks](docs/language.md#mutable-callbacks) work through stored functions, nested calls, named arguments and suspended tasks. A callback can advance its caller's counter repeatedly. Two callbacks can read the same counter if neither writes it.
 
 - The [line coverage](docs/toolchain.md#measure-line-coverage) test checks all 32 task results in any completion order. A job finishing early could previously fail the compiler checks.

@@ -19,7 +19,7 @@ async function check(engine, url) {
             page.on('request', request => { if (request.url() !== url) errors.push(request.url()); });
             await page.goto(url);
             assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
-            assert.equal(await page.locator('article').count(), 3);
+            assert.equal(await page.locator('article').count(), 6);
             assert.equal(await page.locator('img').count(), 0);
             const menu = page.locator('aside details');
             assert.equal(await menu.evaluate(node => node.open), width > 768);
@@ -37,19 +37,25 @@ async function check(engine, url) {
             await page.waitForURL(url + '#deliveries.score');
             await page.locator('article:visible pre a').click();
             await page.waitForURL(url + '#deliveries.Stop');
-            assert.equal(await page.locator('article:visible').count(), 3);
+            assert.equal(await page.locator('article:visible').count(), 6);
             assert.equal(await input.inputValue(), '');
             await input.fill('unmatched');
             assert.ok(await page.locator('#rv-empty').isVisible());
             await input.press('Escape');
-            assert.equal(await page.locator('article:visible').count(), 3);
+            assert.equal(await page.locator('article:visible').count(), 6);
+            await page.locator('article[id="deliveries.Stop"] p a[href="#deliveries.Route"]').click();
+            await page.waitForURL(url + '#deliveries.Route');
+            await page.locator('article[id="deliveries.Route"] pre a').click();
+            await page.waitForURL(url + '#deliveries.Named');
+            await page.locator('article[id="deliveries.Named"] p a[href="#deliveries.Stop"]').click();
+            await page.waitForURL(url + '#deliveries.Stop');
             assert.deepEqual(errors, []);
             await page.close();
         }
         const page = await browser.newPage({ javaScriptEnabled: false });
         await page.goto(url);
         assert.equal(await page.getByRole('searchbox').count(), 0);
-        assert.equal(await page.locator('article:visible').count(), 3);
+        assert.equal(await page.locator('article:visible').count(), 6);
         await page.locator('nav a[href="#deliveries.score"]').click();
         await page.waitForURL(url + '#deliveries.score');
         console.log(engine.name() + ' offline links, filtering, mobile layout and script-free reading passed');
@@ -65,6 +71,10 @@ async function check(engine, url) {
         writeFileSync(file, `module deliveries;
 // An address with <img src=x> and </script>.
 pub struct Stop(int number);
+pub trait Named { fn name(self) -> text { "pending" } }
+pub trait Route: Named {}
+impl Named for Stop {}
+impl Route for Stop {}
 // Check a delivery.
 pub fn score(Stop stop) -> int { stop.number * 2 }
 `);

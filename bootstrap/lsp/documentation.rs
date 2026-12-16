@@ -18,6 +18,14 @@ const USAGE: &str =
 const JSON: &str = r#"{"format":"rustv-doc-v1","#;
 pub(super) const HEADER: &str = "<!doctype html>\n<!-- RustV project reference v1 -->\n";
 
+#[derive(Default)]
+pub(super) struct TraitLinks {
+    pub implements: BTreeSet<String>,
+    pub implemented_by: BTreeSet<String>,
+    pub supertraits: BTreeSet<String>,
+    pub required_by: BTreeSet<String>,
+}
+
 pub(super) struct Item<'a> {
     pub doc: &'a Document,
     pub def: &'a Definition,
@@ -26,6 +34,7 @@ pub(super) struct Item<'a> {
     pub qualified: String,
     pub id: String,
     pub contract: String,
+    pub links: TraitLinks,
     pub public: bool,
     pub file: String,
     pub line: usize,
@@ -117,6 +126,7 @@ fn items<'a>(index: &'a Index, root: &Path, private: bool) -> Result<Vec<Item<'a
                 id,
                 owner,
                 contract,
+                links: TraitLinks::default(),
                 public,
                 file: file.clone(),
                 line,
@@ -126,7 +136,52 @@ fn items<'a>(index: &'a Index, root: &Path, private: bool) -> Result<Vec<Item<'a
     result.sort_by(|a, b| {
         (&a.doc.namespace, &a.qualified, a.kind).cmp(&(&b.doc.namespace, &b.qualified, b.kind))
     });
+    link_traits(index, &mut result);
     Ok(result)
+}
+
+// Read the implementation headers themselves. A marker trait or an impl
+// using only defaults has no method declaration from which to infer a link.
+// Both ends must be in the selected project and visibility level.
+fn link_traits(index: &Index, items: &mut [Item<'_>]) {
+    let types: BTreeMap<_, _> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| matches!(item.def.kind, 10 | 11 | 23))
+        .map(|(i, item)| (item.qualified.clone(), i))
+        .collect();
+    for path in &index.owned {
+        let doc = &index.files[path];
+        for (name, pos) in &doc.implementations {
+            let owner = qualify(&doc.namespace, name);
+            let Some(&ty) = types.get(&owner) else {
+                continue;
+            };
+            let Some(Key::Item(ns, name)) = doc.key(*pos) else {
+                continue;
+            };
+            let contract = qualify(&ns, &name);
+            let Some(&parent) = types.get(&contract) else {
+                continue;
+            };
+            items[ty].links.implements.insert(contract);
+            items[parent].links.implemented_by.insert(owner);
+        }
+    }
+    for i in 0..items.len() {
+        if items[i].def.kind != 11 {
+            continue;
+        }
+        for (ns, name) in items[i].doc.parents(items[i].def).0 {
+            let contract = qualify(&ns, &name);
+            let Some(&parent) = types.get(&contract) else {
+                continue;
+            };
+            let child = items[i].qualified.clone();
+            items[i].links.supertraits.insert(contract);
+            items[parent].links.required_by.insert(child);
+        }
+    }
 }
 
 pub(super) type Modules = BTreeMap<String, String>;
@@ -162,12 +217,24 @@ fn json(name: &str, private: bool, items: &[Item<'_>], modules: &Modules) -> Str
     let rows = items.iter().map(|i| {
         let def = i.def;
         let params = def.params.iter().map(|p| quote(p)).collect::<Vec<_>>().join(",");
+        let mut links = String::new();
+        for (label, names) in [
+            ("implements", &i.links.implements),
+            ("implemented_by", &i.links.implemented_by),
+            ("supertraits", &i.links.supertraits),
+            ("required_by", &i.links.required_by),
+        ] {
+            if !names.is_empty() {
+                let values = names.iter().map(|name| quote(name)).collect::<Vec<_>>().join(",");
+                links.push_str(&format!(r#","{label}":[{values}]"#));
+            }
+        }
         format!(concat!(
             r#"{{"name":{},"qualified":{},"id":{},"kind":{},"module":{},"owner":{},"trait":{},"public":{},"#,
-            r#""file":{},"line":{},"signature":{},"params":[{}],"docs":{}}}"#
+            r#""file":{},"line":{},"signature":{},"params":[{}],"docs":{}{}}}"#
         ), quote(&def.name), quote(&i.qualified), quote(&i.id), quote(i.kind),
             quote(&i.doc.namespace), quote(&i.owner), quote(&i.contract), i.public,
-            quote(&i.file), i.line, quote(&def.detail), params, quote(&def.docs))
+            quote(&i.file), i.line, quote(&def.detail), params, quote(&def.docs), links)
     }).collect::<Vec<_>>().join(",");
     format!(
         "{JSON}\"project\":{},\"private\":{private},\"modules\":{{{descriptions}}},\"items\":[{rows}]}}\n",

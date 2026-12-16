@@ -43,7 +43,7 @@ pub(super) struct Document {
     // First token of the method name -> trait name in impl Trait for Type.
     pub contracts: BTreeMap<usize, usize>,
     // Include empty implementations, which may inherit every method.
-    implementations: Vec<(String, usize)>,
+    pub(super) implementations: Vec<(String, usize)>,
     // Last token of a callback header -> opening pipe. Signature help
     // skips both the parameter commas and an optional result annotation.
     pub callback_headers: BTreeMap<usize, usize>,
@@ -663,7 +663,7 @@ type TraitName = (String, String);
 impl Document {
     // Resolve aliases in the declaring file. Keep built-ins separate
     // from user traits, even when the parent is in the root module.
-    fn parents(&self, d: &Definition) -> (Vec<TraitName>, Vec<&str>) {
+    pub(super) fn parents(&self, d: &Definition) -> (Vec<TraitName>, Vec<&str>) {
         let mut names = Vec::new();
         let mut builtins = Vec::new();
         let mut i = d.index + 1;

@@ -196,9 +196,13 @@ rustv doc --check --json -o api.json
 
 Place `//` or `///` comments directly above a module, declaration, method or variant. Wrap a name such as `` `orders.Order` `` in backticks to link to that declaration. HTML in comments appears as text. The page groups signatures by module and shows source locations, record fields, enum payloads and trait implementations.
 
+Follow **Implements** from a record or enum to a trait, or **Implemented by** to go back. An empty `impl` counts even when all methods use defaults. A trait's signature links to its direct [supertraits](language.md#supertraits). **Required by** lists the traits that name it as a parent.
+
 By default the reference includes shared top-level declarations and `pub` items from local modules. The application's `main` function, separate test files and dependency declarations are omitted. Use `--private` to include internal module declarations. Inspect the output before sharing it, especially comments, constant values and default arguments.
 
 A directory or `RustV.toml` selects a project. Use `--locked` to check its dependency lock. You can also pass source files explicitly. Use `--stdout` to print HTML. `--json` prints a `rustv-doc-v1` object with the project name, module descriptions and a list of declarations. Supply `-o FILE` to save either format. `--check` compares the saved file with the current sources without changing anything. It fails for a missing or outdated file. Repeated writes accept a previous RustV reference in the same format.
+
+The JSON entries have optional `implements`, `implemented_by`, `supertraits` and `required_by` arrays. Each contains sorted, qualified declaration names. The arrays list direct links between declarations in this reference. Empty arrays are omitted. Built-in bounds such as `ord` remain in the signature. For a generic implementation, check the `impl` declaration for any additional bounds on its type arguments. The `trait` field on a method identifies its contract.
 
 Use `rustv docs` to search the installed SDK manual.
 

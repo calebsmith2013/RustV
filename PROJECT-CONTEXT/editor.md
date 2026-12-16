@@ -147,6 +147,8 @@ The CLI uses the same source index as the editor. `bootstrap/lsp/project.rs` tra
 
 `rustv doc` uses `lsp/documentation.rs` and `lsp/reference.rs` to generate HTML or JSON from the same project selection and public signatures as the language server. Keep `rustv docs` for the SDK manual. Use relative source paths and deterministic ordering. Render text from user files as escaped data. Only links to collected declarations belong in the page. `--check` and stdout modes leave the project untouched.
 
+Collect trait links from `Document::implementations` and `Document::parents` after selecting visible declarations. Empty implementations can live in a different file from the type. Resolve the alias at the header, then check both endpoints against the reference. HTML and JSON use the same sorted links. `--check` must detect removing an empty public implementation even when no signatures change.
+
 Run `python3 tests/project_docs.py` across all three stages. With Playwright installed, run `node tests/project_docs.cjs build/rustv1` for offline navigation, search, narrow screens and script-free reading in Chromium and Firefox.
 
 ## Native language server

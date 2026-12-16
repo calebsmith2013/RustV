@@ -110,18 +110,11 @@ pub(super) fn html(
         .map(|i| i.id.as_str())
         .collect();
     let mut modules = BTreeMap::new();
-    let mut implementors = BTreeMap::<_, BTreeSet<_>>::new();
     for item in items {
         modules
             .entry(&item.doc.namespace)
             .or_insert_with(Vec::new)
             .push(item);
-        if !item.contract.is_empty() && names.contains(item.owner.as_str()) {
-            implementors
-                .entry(&item.contract)
-                .or_default()
-                .insert(&item.owner);
-        }
     }
     let title = escape(name);
     let count = items.len();
@@ -178,13 +171,21 @@ pub(super) fn html(
                 };
                 write!(body, "<p>Implements <code>{label}</code></p>").unwrap();
             }
-            if let Some(owners) = implementors.get(&item.qualified) {
-                let links = owners
+            // Direct parents are already linked in the trait signature.
+            for (label, related) in [
+                ("Implements", &item.links.implements),
+                ("Implemented by", &item.links.implemented_by),
+                ("Required by", &item.links.required_by),
+            ] {
+                if related.is_empty() {
+                    continue;
+                }
+                let links = related
                     .iter()
-                    .map(|owner| link(owner, owner))
+                    .map(|name| link(name, name))
                     .collect::<Vec<_>>()
                     .join(", ");
-                write!(body, "<p>Implemented by <code>{links}</code></p>").unwrap();
+                write!(body, "<p>{label} <code>{links}</code></p>").unwrap();
             }
             if !item.def.docs.is_empty() {
                 writeln!(body, "<p class=\"notes\">{}</p>", notes(item, &names)).unwrap();

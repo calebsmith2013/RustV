@@ -93,6 +93,23 @@ pub fn first<T>(T x) -> T { x }
 /// Preserve the spaces inside the default value.
 pub fn title(text name = "raw  text") -> text { name }
 """)
+    # Separate files can contain empty impls and private declarations
+    # that share a public parent through a local module alias.
+    (src / "labels.rv").write_text("""// Shipping labels.
+module labels;
+pub trait Ready { fn ready(self) -> bool { true } }
+""")
+    rules = src / "rules.rv"
+    rules.write_text("""module orders;
+use local labels as tags;
+pub trait Packed: tags.Ready {}
+trait Hidden: tags.Ready {}
+impl tags.Ready for Order {}
+impl Packed for Order {}
+impl Hidden for Order {}
+impl tags.Ready for Internal {}
+impl<T: ord> tags.Ready for Status<T> {}
+""")
     out = base / ".rustv/doc/index.html"
 
     def run(*args, fail=None, cwd=base):
@@ -110,7 +127,7 @@ pub fn title(text name = "raw  text") -> text { name }
     data = json.loads(run("--json", cwd=src))
     assert data["project"] == "market" and data["format"] == "rustv-doc-v1"
     assert not out.parent.exists()
-    assert data["modules"] == {"orders": "Orders for the week."}
+    assert data["modules"] == {"labels": "Shipping labels.", "orders": "Orders for the week."}
     entries = {s["qualified"]: s for s in data["items"]}
     assert {"single", "orders.Order", "orders.Order.price", "orders.Order.total", "orders.Priced.total",
             "orders.Order.scaled", "orders.Status", "orders.Status::Ready", "orders.Status::Held",
@@ -119,6 +136,18 @@ pub fn title(text name = "raw  text") -> text { name }
     assert "Preserve the spaces" in entries["orders.title"]["docs"]
     assert entries["orders.Order.scaled"]["params"] == ["int factor = 2"]
     assert entries["orders.Order.total"]["trait"] == "orders.Priced"
+    assert entries["orders.Priced"]["implemented_by"] == ["orders.Order"]
+    assert entries["orders.Order"]["implements"] == ["labels.Ready", "orders.Packed", "orders.Priced"]
+    assert entries["labels.Ready"]["implemented_by"] == ["orders.Order", "orders.Status"]
+    assert entries["labels.Ready"]["required_by"] == ["orders.Packed"]
+    assert entries["orders.Packed"]["supertraits"] == ["labels.Ready"]
+    assert entries["orders.Packed"]["implemented_by"] == ["orders.Order"]
+    assert entries["orders.Status"]["implements"] == ["labels.Ready"]
+    assert "orders.Hidden" not in str(data) and "orders.Internal" not in str(data)
+    internal = {s["qualified"]: s for s in json.loads(run("--private", "--json"))["items"]}
+    assert internal["labels.Ready"]["implemented_by"] == ["orders.Internal", "orders.Order", "orders.Status"]
+    assert internal["labels.Ready"]["required_by"] == ["orders.Hidden", "orders.Packed"]
+    assert "orders.Hidden" in internal["orders.Order"]["implements"]
     assert entries["orders.Order"]["line"] == 6 and entries["orders.Order"]["file"] == "src/order.rv"
     assert entries["orders.Status::Waiting"]["docs"] == "Waiting for the carrier."
     assert entries["orders.Status::Held"]["signature"] == "Held { text reason }"
@@ -128,6 +157,12 @@ pub fn title(text name = "raw  text") -> text { name }
     page = Page(html)
     assert all(e["id"] in page.targets for e in entries.values())
     assert "orders.Order" in page.links and "orders.Order.total" in page.links, page.links
+    ready = html.split('<article id="labels.Ready">', 1)[1].split("</article>", 1)[0]
+    assert 'Implemented by <code><a href="#orders.Order">orders.Order</a>, ' in ready
+    assert 'Required by <code><a href="#orders.Packed">' in ready
+    packed = html.split('<article id="orders.Packed">', 1)[1].split("</article>", 1)[0]
+    assert '<a href="#labels.Ready">tags.Ready</a>' in packed
+    assert "orders.Hidden" not in html
     assert "&lt;img" in html and "&lt;/script&gt;" in html and "&amp; HTML" in html
     for fragment in ["secret_fn", "Internal", "from_dependency", "test_only", "fn main", str(temp)]:
         assert fragment not in html, fragment
@@ -138,6 +173,17 @@ pub fn title(text name = "raw  text") -> text { name }
     run("--json", "-o", dest)
     assert json.loads(dest.read_bytes()) == data
     run("--check", "--json", "-o", dest)
+    # Removing a private impl leaves the public page current. Removing
+    # a public empty impl changes both formats, even with no method edits.
+    text = rules.read_text()
+    rules.write_text(text.replace("impl Hidden for Order {}", ""))
+    run("--check")
+    run("--check", "--json", "-o", dest)
+    rules.write_text(text.replace("impl Packed for Order {}", ""))
+    run("--check", fail="out of date")
+    run("--check", "--json", "-o", dest, fail="out of date")
+    assert out.read_text() == html and json.loads(dest.read_bytes()) == data
+    rules.write_text(text)
     # The output does not depend on absolute source locations.
     copy = temp / "other"
     shutil.copytree(base, copy, ignore=shutil.ignore_patterns(".rustv"))
