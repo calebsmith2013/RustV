@@ -30,7 +30,7 @@
 
 - Ten [rolling statistics](docs/api/stats.md#measure-variation-in-a-moving-window) operations in RustV compute bounds, population summaries, spread, medians and percentiles. Numerical statistics run in synchronous hosts, native programs and compiled WebAssembly. CSV byte tables use the native runtime.
 
-- A [RustV, Rust and C comparison](docs/capabilities.md) lists target limits, groups the standard modules by task and reports measured native CPU times.
+- A [RustV, Rust and C comparison](docs/capabilities.md) lists target limits, groups the standard modules by task and compares native instruction counts across five verified workloads. The measurements include the latest list and counter optimizations.
 
 - [`box<T>`](docs/api/core.md#store-one-recursive-child) supports recursive records and enums with a fixed number of children. `box(value)` shares immutable storage and `unbox(link)` returns the contained value. Typed JSON uses the inner representation.
 

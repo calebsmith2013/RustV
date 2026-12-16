@@ -52,7 +52,7 @@ The C column uses the [C11 committee draft](https://www.open-std.org/jtc1/sc22/w
 
 ## Measure the cost
 
-For five million iterations, RustV and Rust executed almost the same number of instructions in the two arithmetic loops. The biggest gap between them was reading a record with text into a local variable. RustV executed about 26% more instructions there.
+For five million iterations, RustV and Rust were within 0.2% of each other in instruction count on four of the five workloads. RustV executed about 10% more instructions when reading two fields and checking a text prefix.
 
 The table shows median **millions of user-space instructions** over five rounds on x86-64 Linux. Each sample includes startup, building the input and printing the answer. The [benchmark](toolchain.md#native-execution-speed) rotates program order and checks every result.
 
@@ -60,10 +60,10 @@ The table shows median **millions of user-space instructions** over five rounds 
 | --- | ---: | ---: | ---: |
 | Inline integer arithmetic | 50.4 | 50.3 | 70.1 |
 | Same arithmetic in a helper | 50.4 | 50.3 | 70.1 |
-| Indexed integer reads | 94.3 | 77.4 | 87.1 |
-| Bind a record and read its number and text length | 122.9 | 97.6 | 128.9 |
-| Read two fields and check a text prefix | 135.4 | 116.4 | 133.9 |
+| Indexed integer reads | 77.5 | 77.4 | 87.1 |
+| Bind a record and read its number and text length | 97.6 | 97.6 | 128.9 |
+| Read two fields and check a text prefix | 127.6 | 116.4 | 133.9 |
 
-The compilers were [RustV at d39741f](https://github.com/ktheindifferent/RustV/commit/d39741f) with `-O`, Rust 1.99 nightly with level 3 optimization and overflow checks, and GCC 14.2 with `-O3`. Reproduce the table with `python3 tools/bench_native.py --instructions --rounds 5` on Linux with `perf`.
+The compilers were [RustV at 66bac37](https://github.com/ktheindifferent/RustV/commit/66bac37) with `-O`, Rust 1.99 nightly with level 3 optimization and overflow checks, and GCC 14.2 with `-O3`. Reproduce the table with `python3 tools/bench_native.py --instructions --rounds 5` on Linux with `perf`.
 
-Instruction counts alone cannot predict elapsed time. Run `make bench-native` for timing, `make bench-startup` for short commands and a workload from your application before choosing a language on speed alone.
+Instruction counts alone cannot predict elapsed time. For example, [timing the two RustV versions](https://github.com/ktheindifferent/RustV/blob/main/PROJECT-CONTEXT/development.md#local-lists-and-counters-on-2026-12-16) on the prefix workload showed a 45% reduction in median paired CPU time alongside a 5.8% reduction in instructions. Run `make bench-native` for timing, `make bench-startup` for short commands and a workload from your application before choosing a language on speed alone.

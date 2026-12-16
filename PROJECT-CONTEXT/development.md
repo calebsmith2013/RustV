@@ -15,15 +15,15 @@ The [0.0.5 development snapshot](https://github.com/ktheindifferent/RustV/commit
 
 ### Local lists and counters on 2026-12-16
 
-Compare to `94ccf77` with `python3 tools/bench_native.py --count 5000000 --seed 314159 --rounds 5 --instructions --reference previous/build/rustv1`. Run again without `--instructions` for 20 rounds. On shared x86-64 Linux the final version produced these median paired reductions. The timing run used two fixed logical CPUs.
+Compare `66bac37` to `94ccf77` with `python3 tools/bench_native.py --count 5000000 --seed 314159 --rounds 5 --instructions --reference previous/build/rustv1`. Run again without `--instructions` for 20 rounds. On shared x86-64 Linux the newer version produced these median paired reductions. The timing run used two fixed logical CPUs.
 
 | Workload | User instructions | Process CPU time | Elapsed time | CPU wins |
 | --- | ---: | ---: | ---: | ---: |
-| Indexed integers | 17.9% | 10.1% | 12.2% | 18/20 |
-| Records with text | 20.5% | 12.9% | 12.0% | 16/20 |
-| Direct field reads | 5.8% | 45.6% | 45.2% | 19/20 |
+| Indexed integers | 17.9% | 13.4% | 12.1% | 19/20 |
+| Records with text | 20.5% | 24.3% | 24.4% | 20/20 |
+| Direct field reads | 5.8% | 45.1% | 45.2% | 20/20 |
 
-The arithmetic and helper controls varied by less than 1%. All runs validated results against the other implementations. These are workload measurements. The temporary version with local vectors alone retired fewer instructions on field reads but took more cycles. Allowing a simple conditional counter to add zero reduced missed branches from 1.32 million to about 7,000. To inspect this separately, compile `tools/kernels/native.rv` with `build -O` and run `perf stat -e cycles:u,instructions:u,branches:u,branch-misses:u -- ./native fields 5000000 314159`.
+Median paired CPU time differed by under 1.4% on the arithmetic and helper controls. The [language comparison](../docs/capabilities.md#measure-the-cost) gives the instruction counts for RustV, Rust and C. All runs validated results against the other implementations. These are workload measurements. The temporary version with local vectors alone retired fewer instructions on field reads but took more cycles. Allowing a simple conditional counter to add zero reduced missed branches from 1.32 million to about 7,000. To inspect this separately, compile `tools/kernels/native.rv` with `build -O` and run `perf stat -e cycles:u,instructions:u,branches:u,branch-misses:u -- ./native fields 5000000 314159`.
 
 ### Type solver performance on 2026-12-15
 
