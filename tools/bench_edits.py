@@ -7,14 +7,17 @@ from pathlib import Path
 from queue import Queue
 from statistics import median
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 from time import perf_counter
 
 
-def project(root, files, functions):
-    for f in range(files - 1):
-        (root / f"lib{f}.rv").write_text("".join(f"""
+MAIN = "fn main() { print(int_text(sample_0_0(1))); }\n"
+
+
+def library(f, functions):
+    return "".join(f"""
 fn sample_{f}_{i}(int value) -> int {{
     let points = [value, value + 1, value + 2];
     let mut total = {i};
@@ -23,9 +26,14 @@ fn sample_{f}_{i}(int value) -> int {{
     }}
     total
 }}
-""" for i in range(functions)), encoding="utf-8")
+""" for i in range(functions))
+
+
+def project(root, files, functions):
+    for f in range(files - 1):
+        (root / f"lib{f}.rv").write_text(library(f, functions), encoding="utf-8")
     entry = root / "main.rv"
-    entry.write_text("fn main() { print(int_text(sample_0_0(1))); }\n", encoding="utf-8")
+    entry.write_text(MAIN, encoding="utf-8")
     return entry
 
 
@@ -37,6 +45,28 @@ type Row = array<{element}, WIDTH>;
 fn input() -> Row {{ array[1; WIDTH] }}
 fn main() {{ print(int_text(sample_0_0(input()[0]))); }}
 """
+
+
+def frame(payload):
+    body = json.dumps(payload).encode()
+    return f"Content-Length: {len(body)}\r\n\r\n".encode() + body
+
+
+def replay(kind, files, functions, rounds):
+    """Frame one initial snapshot and a sequence of edits to a virtual project."""
+    root = Path("build/edit-profile").resolve()
+    inputs = [[str(root / f"lib{i}.rv"), library(i, functions)] for i in range(max(1, files - 1))]
+    prefix = inputs.pop()[1] if files == 1 else ""
+    for i in range(rounds + 1):
+        if kind == "constant":
+            source = definition_edit(1 + i % 8, "Element")
+        elif kind == "alias":
+            source = definition_edit(4, "int" if i % 2 else "Element")
+        elif kind == "signature":
+            source = MAIN + (f"fn another_{i}() {{}}\n" if i else "")
+        else:
+            source = MAIN.replace("(1)", f"({i + 1})")
+        yield frame([*inputs, [str(root / "main.rv"), prefix + source]])
 
 
 def trial(compiler, entry, args):
@@ -57,8 +87,7 @@ def trial(compiler, entry, args):
             messages.put(None)
 
     def packet(payload):
-        data = json.dumps(payload).encode()
-        proc.stdin.write(f"Content-Length: {len(data)}\r\n\r\n".encode() + data)
+        proc.stdin.write(frame(payload))
         proc.stdin.flush()
 
     def send(method, params=None, **extra):
@@ -147,7 +176,9 @@ def trial(compiler, entry, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("compilers", nargs="+", type=Path)
+    parser.add_argument("compilers", nargs="*", type=Path)
+    parser.add_argument("--emit-stream", choices=("edit", "signature", "constant", "alias"),
+                        help="write snapshots for lsp --check-stream to stdout without starting a compiler")
     parser.add_argument("--files", type=int, default=12)
     parser.add_argument("--functions", type=int, default=16, help="functions per library file")
     parser.add_argument("--rounds", type=int, default=10)
@@ -155,6 +186,16 @@ def main():
     parser.add_argument("--definitions", action="store_true", help="edit constants and aliases used by a fixed array")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    if args.emit_stream:
+        if args.compilers or args.json or args.frontend or args.definitions:
+            parser.error("--emit-stream takes a workload and sizes only")
+        if min(args.files, args.functions) < 1 or args.rounds < 0:
+            parser.error("choose a positive file and function count and nonnegative rounds")
+        for request in replay(args.emit_stream, args.files, args.functions, args.rounds):
+            sys.stdout.buffer.write(request)
+        return
+    if not args.compilers:
+        parser.error("supply a compiler or use --emit-stream")
     if args.files < 2 or args.rounds < 1 or args.functions < 1:
         parser.error("choose at least two files, one function and one round")
     with TemporaryDirectory(prefix="RustV edits ") as tmp:

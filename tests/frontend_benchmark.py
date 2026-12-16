@@ -2,6 +2,7 @@
 """Exercise translation timing without relying on the speed of a CI machine."""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -9,6 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from bench_edits import replay
 from bench_frontend import measure, startup_inputs, translate
 from compare_frontend import editor, timings
 
@@ -150,4 +152,34 @@ assert len(totals) == 2 and "8 samples" in totals[0] and "4 samples" in totals[1
 assert "median 4.5 ms" in totals[0] and "max 8.0 ms" in totals[0], totals
 for invalid in ([2], [2, float("nan")], [2, 0]):
     reject(editor, [dict(sample, milliseconds=dict(sample["milliseconds"], alias=invalid))])
-print("Frontend waits, fresh output, timing and profile comparisons and editor samples passed")
+
+
+def snapshots(kind, files=3, rounds=2):
+    frames = list(replay(kind, files, 2, rounds))
+    assert len(frames) == rounds + 1
+    result = []
+    libraries = None
+    for packet in frames:
+        header, data = packet.split(b"\r\n\r\n", 1)
+        assert header == f"Content-Length: {len(data)}".encode()
+        pairs = json.loads(data)
+        assert all(Path(name).is_absolute() for name, _ in pairs)
+        sources = {Path(name).name: text for name, text in pairs}
+        assert len(sources) == len(pairs) == files
+        main = sources.pop("main.rv")
+        assert ("fn sample_0_0" in main) == (files == 1)
+        if result:
+            assert sources == libraries and main != result[-1]
+        else:
+            libraries = sources
+        result.append(main)
+    return result
+
+
+for files in (1, 3):
+    for kind, marker in (("edit", "sample_0_0(2)"), ("signature", "another_1"),
+                         ("constant", "COUNT = 2"), ("alias", "array<int, WIDTH>")):
+        initial, changed, following = snapshots(kind, files)
+        assert marker not in initial and marker in changed and marker not in following
+        assert snapshots(kind, files, 0) == [initial]
+print("Frontend waits, fresh output, comparisons, editor samples and replay streams passed")

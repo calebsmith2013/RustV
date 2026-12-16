@@ -635,6 +635,30 @@ Add `--edits build/edits.jsonl` to summarize output saved from
 reports initial opens separately from edits and groups measurements by
 compiler, project size and checking mode.
 
+### Replay editor changes
+
+Use a saved request stream to measure the incremental checker with a profiler.
+Each request carries the full project in memory. Generate the stream once,
+then feed the same bytes to each driver. This example opens a 12-file
+project and changes a constant 70 times.
+
+```sh
+python3 tools/bench_edits.py --emit-stream constant --rounds 70 > build/edits.stream
+build/rustv1 lsp --check-stream < build/edits.stream > build/edits.reply
+```
+
+Choose `edit` for a function body, `signature` for a new function,
+`constant` for an array length or `alias` for its element type.
+Use `--rounds 0` for the initial check alone. Use `--files 1 --functions 176`
+to put all 176 helpers and the entry point in a single file.
+
+The reply contains one framed JSON record per request. Check for empty
+`errors` and `diagnostics` and inspect the number of `reused` functions.
+On Linux you can prefix the compiler command with `perf stat -e instructions:u`
+or `valgrind --tool=dhat`. For end-to-end edit latency, run
+`python3 tools/bench_edits.py build/rustv1` to include the editor queue,
+index and transport.
+
 ### Startup for short commands
 
 A standalone native program can run on the calling thread if all its source
