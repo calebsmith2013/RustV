@@ -50,7 +50,7 @@
 
 - The source preview and capabilities guide link to the new language and library features. The [Linux benchmarks](PROJECT-CONTEXT/development.md#measurements-against-006) measured 31.43% less combined frontend time and 50.03% fewer compiler allocations across four workloads against the untagged 0.0.6 snapshot. Editor diagnostics arrived within 41 ms for all 468 measured edits.
 
-- Portable SDK installation tests now run the native cross-target model and cleanup error check from outside the source tree.
+- Portable SDK installation tests now run the native cross-target model and cleanup error check from outside the source tree. [All six hosts](https://github.com/ktheindifferent/RustV/actions/runs/49796226891) passed the offline upgrade from 0.0.4 and matched the expected output of 71 programs on native and compiled WebAssembly targets.
 
 - Type checking now shares one table of type arguments between RustV and the compiler driver. Common signatures use stack storage while resolving their children, reducing allocations for generic calls and long chains of inferred variables.
 
@@ -106,7 +106,7 @@
 
 - Named scalar constants carry their type into generic calls and record initializers, including calls to `to_int` and `to_i64`.
 
-- The compiler stages agree on unexpected Unicode characters and stop at the offending token in malformed parameter defaults. Seeded randomized compiler tests check acceptance, diagnostics and source spans. Editor tests alternate generated programs and declarations, comparing text and JSON diagnostics with fresh checks after every revision.
+- The compiler stages agree on unexpected Unicode characters and stop at the offending token in malformed parameter defaults. [Randomized checks](PROJECT-CONTEXT/verification.md#007-development-checks) compared acceptance, diagnostics and source spans across 200,000 cases. The native checker verified each distinct accepted input. Editor tests alternate generated programs and declarations, comparing text and JSON diagnostics with fresh checks after every revision.
 
 ## 0.0.6-dev — development snapshot (unreleased)
 

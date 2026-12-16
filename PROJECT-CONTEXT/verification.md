@@ -56,6 +56,23 @@ controls the read-only attribute. In `tests/release_archives.py` compare
 the SDK tar mode to the source mode on Windows. ZIP execute bits depend
 on the name and the Lantern archive always uses regular data files.
 
+## 0.0.7 development checks
+
+On 2026-12-16 the three stages built from [`0cef5dd`](https://github.com/ktheindifferent/RustV/commit/0cef5dd) agreed on acceptance, diagnostics and UTF-8 locations for 200,000 generated cases. Of those, 21,391 passed the frontend and 178,609 were rejected. After removing duplicate accepted inputs, the native checker verified 107 declarations and 319 programs without executing them.
+
+```sh
+python3 tests/compiler_fuzz.py --native --seed 0 --cases 100000 --jobs 2 --declarations
+python3 tests/compiler_fuzz.py --native --seed 0 --cases 100000 --jobs 2
+python3 tests/edit_sessions.py --seed 0 --cases 1600 --mutations 5000
+python3 tests/edit_sessions.py --seed 4000 --cases 48 --mutations 5000
+```
+
+Across these two editor runs each stage matched fresh text and JSON diagnostics on 1,648 three-file project edits and 10,000 generated edits. The editor kept its state through failures and repairs. See [incremental checks](architecture.md#incremental-source-checks) for the invalidation rules and [measurements](development.md#measurements-against-006) for diagnostic latency.
+
+All three stages agreed on 51 complete language guide programs. All 39 documented outputs matched. The local manual passed checks for 375 HTML pages and 26,507 links, plus offline reading, print and keyboard navigation in Chromium and Firefox. The [hosted SDK checks](#language-and-offline-upgrade-checks) ran separately.
+
+All nine Linux targets in `make check` passed in groups at [`2fa9d8b`](https://github.com/ktheindifferent/RustV/commit/2fa9d8b). The 191 Python test invocations matched the list from `make -n check`. All three compiler checksums stayed unchanged. For the Gitbox tests, `make -o build/rustv-linux-full-sdk.tar.gz check-gitbox check-gitbox-mcp` reused only the document engines from an existing Linux archive.
+
 ## Check changes against a tagged release
 
 Run `make build/rustv2` and `python3 tools/check_compatibility.py --reference /path/to/0.0.4/rustv1 --lint` from a checkout with the `v0.0.4` tag. Use `--revision` to compare a different local revision with its matching compiler. The [source comparison](../docs/toolchain.md#check-source-compatibility) records the resolved commit, accepted inputs, skips, lint rejections and differences in `build/source-compatibility.json`. `python3 tests/source_compatibility.py` checks that mismatched versions, emission failures, changed output and changed diagnostics are caught. A change in reference acceptance counts warrants investigation.
@@ -80,7 +97,7 @@ usable with a single compiler argument on Windows, Linux and macOS.
 
 If a hosted Apple Silicon job ends before obtaining a runner, check the job annotations. For a separate development run on macOS 26, use `targets=aarch64-apple-darwin`, `language_only=true` and `macos_26=true`. The default and release runs keep macOS 15. Check the selected target's installation and test output because jobs for unselected targets skip their build steps.
 
-The [six-host run at `edb1c6f`](https://github.com/ktheindifferent/RustV/actions/runs/49529769036) passed on 2026-12-15, including [Apple Silicon on macOS 15](https://github.com/ktheindifferent/RustV/actions/runs/49529769036/job/152521518453) after a runner retry. The [macOS 26 job at `51a6fed`](https://github.com/ktheindifferent/RustV/actions/runs/49538463146/job/152521007942) used identical compiler, library and test sources. Each installed SDK passed the offline upgrade from 0.0.4, checksum rejection, reinstall, editor checks, the 16 language and library programs on native and compiled WebAssembly, and the [Lantern component](../tests/lantern_component.py) replay and 2,048-pixel comparison.
+The [six-host run at `0cef5dd`](https://github.com/ktheindifferent/RustV/actions/runs/49796226891) passed on 2026-12-16 on x86-64 and ARM64 Linux, Windows and macOS. It used `targets=all`, `language_only=true` and `macos_26=true` for [Apple Silicon](https://github.com/ktheindifferent/RustV/actions/runs/49796226891/job/153416291322). Each installed SDK passed the offline upgrade from 0.0.4, checksum rejection, reinstall and editor checks. All 71 language and library fixtures matched their expected output on both native and compiled WebAssembly targets. Each host also passed the [Lantern component](../tests/lantern_component.py) replay and 2,048-pixel comparison.
 
 On Windows, `tests/installers.py` clears the inherited `PSModulePath`
 for the 0.0.4 update process. Its embedded script needs the Windows
