@@ -1201,6 +1201,9 @@ impl Parser {
         // A qualified record's generated module path also contains ::.
         // Only a variant has a name between the type and its payload.
         let variant = !self.at("{");
+        if self.declarations.complete_types {
+            self.declarations.typing.constructor_owner(pos, &target, variant);
+        }
         if variant {
             let suffix = format!("::v_{}", self.name()?);
             target.push_str(&suffix);

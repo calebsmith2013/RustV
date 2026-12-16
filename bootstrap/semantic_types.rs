@@ -756,6 +756,22 @@ impl Types {
             .is_some_and(|fields| fields.iter().any(|(field, _)| *field == label))
     }
 
+    // All local headers are available before parsing bodies. Keep this
+    // check on the type token, even for a positional variant whose payload
+    // diagnostics belong on the later variant name.
+    pub fn constructor_owner(&mut self, pos: usize, target: &str, variant: bool) {
+        let Some(name) = target.strip_prefix("rv_") else { return };
+        if self.model.records.contains_key(name) || self.model.enums.contains(name)
+            || self.model.aliases.contains_key(name)
+        {
+            return;
+        }
+        let choices = self.model.enums.iter().filter(|_| variant)
+            .chain(self.model.records.keys().filter(|_| !variant))
+            .map(String::as_str).filter(|s| !s.starts_with("__rv_local_"));
+        self.graph.note(pos, "E0412", super::spelling::unknown("type", name, choices));
+    }
+
     pub fn constructor_fields(&self, target: &str) -> Option<&[String]> {
         let name = target.strip_prefix("rv_")?;
         self.model

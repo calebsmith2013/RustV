@@ -1181,7 +1181,18 @@ fn main() {}"""
         assert error["code"] == "E0308" and "bool" in error["message"], error
         edit(122, 'fn main() {}')
         assert diagnostics(122) == []
-        edit(123, 'fn main() { let n =')
+        sample = "enum Job { Send(int) } fn main() { let x = Jbo::Send(2); }"
+        edit(123, sample)
+        errors = diagnostics(123)
+        error, = errors
+        assert error["code"] == "E0412", error
+        action, = actions(errors)
+        span = dict(start=position(sample, "Jbo"), end=position(sample, "Jbo", 3))
+        change, = action["edit"]["changes"][uri]
+        assert change == dict(range=span, newText="Job"), change
+        edit(124, "Job", range=span)
+        assert diagnostics(124) == []
+        edit(125, 'fn main() { let n =')
         shutdown()
     finally:
         if proc.poll() is None:

@@ -92,6 +92,8 @@
 
 - The HTML manual builds with the new collection extensions. Their native examples and signatures remain in the reference while the example runner loads the collection operations it supports.
 
+- Unknown types in record constructors, enum variants and matching patterns now produce `E0412` at the type name. The editor offers a replacement when one declared type of the right kind is the closest match.
+
 - The checker rejects method calls on unrelated receivers even when a trait or another record has a matching name. Calls inside an inferred closure use the receiver's visibility, argument types and result type.
 
 - Calling a trait method on a generic record field reached through `?` now preserves the inferred receiver type even when a concrete implementation overrides the default.

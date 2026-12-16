@@ -103,6 +103,31 @@ fn main() {
         main.write_text("fn main() { chose(1, 2); }")
         unknown, = run(main, lib)
         assert token(unknown) == "chose" and "choose" in unknown["help"][0]
+        main.write_text("trait Read { type Item; fn read(self) -> Self::Item; }\n"
+                        "fn next<S: Read>(S x) -> S { Item::x.read() }")
+        unknown, = run("--lib", main)
+        assert token(unknown) == "Item" and unknown["code"] == "E0412", unknown
+        # Unknown constructor types must point at the type token, including
+        # positional payloads. The valid declarations follow the calls.
+        constructors = """fn main() {
+    let a = Jbo::Waiting;
+    let b = Jbo::Send(1);
+    let c = Jbo::Print::{label: "ok"};
+    let d = Boexd::{n: 1};
+    if let Boexd::{n} = Boxed(2) {}
+    if let Jbo::Send(n) = Job::Waiting {}
+}
+enum Job { Waiting, Send(int), Print {text label} }
+struct Boxed(int n);
+"""
+        main.write_text(constructors)
+        unknowns = run(main)
+        assert [token(r) for r in unknowns] == ["Jbo"] * 3 + ["Boexd"] * 2 + ["Jbo"], unknowns
+        for row in unknowns:
+            hint = "Job" if token(row) == "Jbo" else "Boxed"
+            assert row["code"] == "E0412" and f"did you mean `{hint}`?" in row["help"], row
+        main.write_text(constructors.replace("Jbo", "Job").replace("Boexd", "Boxed"))
+        run(main, ok=True)
         main.write_text("fn main() { print(")
         eof, = run(main)
         assert eof["location"]["start"] == len(main.read_bytes()), eof

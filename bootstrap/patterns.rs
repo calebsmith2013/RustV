@@ -648,6 +648,10 @@ impl Parser {
         use super::syntax::{self, rv_PatternPath::*};
         let mut tag = if self.at(":") { format!("rv_{token}") } else { self.qualified(token)? };
         self.path_separator()?;
+        if self.declarations.complete_types {
+            let variant = !self.at("{");
+            self.declarations.typing.constructor_owner(pos, &tag, variant);
+        }
         let (form, next) = syntax::pattern_path(self.words.all.clone(), self.words.pos);
         self.words.pos = next;
         match form {

@@ -122,7 +122,9 @@ fn other(list<Entry<(int, text)>> rows) {}
         assert result.stderr.count("unknown type Unknown") == 20, result.stderr
 
     # Emitted modules can be linked to types supplied by the embedding host.
-    source.write_text("fn pass(HostType item) -> HostType { item }")
+    source.write_text("fn pass(HostType item) -> HostType { item }\n"
+                      "fn empty() -> HostType { HostType::Empty }\n")
     for stage in STAGES:
-        subprocess.run([stage, "emit-module", source, "-o", work / "host.rs"], check=True)
+        for mode in ("emit-module", "emit-sync"):
+            subprocess.run([stage, mode, source, "-o", work / "host.rs"], check=True)
 print("Generic type aliases, forward references, module privacy, JSON and diagnostics passed")
