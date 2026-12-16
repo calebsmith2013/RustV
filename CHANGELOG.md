@@ -80,6 +80,8 @@
 
 ### Fixed
 
+- The [language guide](docs/language.md) uses a valid function name in the `where` example and type-first parameters in the associated type example. `make check-language` now checks complete guide programs across all stages and compares native output with the guide.
+
 - Checks and editor fixes recognize missing semicolons before `defer`, `spawn`, `loop`, `break` and `continue`. A completed loop or cleanup block no longer hides independent errors after a broken initializer.
 
 - The standalone symbol index check now includes its generic header parser and covers nested function types in a qualified trait implementation, including incomplete headers.

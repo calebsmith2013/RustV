@@ -37,6 +37,8 @@ When checking search in `tests/docs_read_browser.cjs`, match a module prefix aga
 
 Run `node tests/web_console.cjs build/lantern-local/rustv1 --compiled --browser` to compare native, playground and compiled web output. The web console counts empty arguments toward its 256-argument limit. Its 32 KiB budget includes UTF-8 argument bytes, separators between arguments and standard input. Test the exact limit and the first rejected byte. Keep CRLF, a final lone carriage return and embedded NUL coverage in standard input.
 
+Run `python3 tests/language_guide.py` for [language guide](../docs/language.md) programs with a `main` function. The test checks the source and compares translations on every stage. A `text` block immediately after the source also checks the native output on the last stage. Keep the argument list, any required assets and the two-file module example in the test inputs. This check is part of `make check-language`.
+
 When adding a [runnable example to a chapter](../docs/README.md#maintain-the-guides), include its `guide-` ID and exact output in `guide_outputs` in `tests/docs.py`. A successful site build and link check alone leave this comparison untested.
 
 In `tests/docs_api.py`, select the SDK from the example's resolved `uses`. The `calls` list only identifies the entries the topic documents. The `lantern.shade` example exercises this distinction by rendering its result with `lantern.frame`. Without a Lantern SDK, the core driver can still type-check the program.

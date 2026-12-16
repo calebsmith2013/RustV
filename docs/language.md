@@ -361,9 +361,21 @@ fn read(option<int> input) -> option<int> {
     defer { print(name); }
     some(input? + 1)
 }
+
+fn main() {
+    let present = read(some(4));
+    let missing = read(none::<int>());
+}
 ```
 
-Both `read(some(4))` and `read(none::<int>())` print `result` then `input`.
+```text
+result
+input
+result
+input
+```
+
+Both calls run the same cleanup, even though the second leaves through `?`.
 RustV evaluates a block’s final value, return value or break value before
 running cleanup. A `break`, `continue` or `?` runs only the actions for
 blocks it leaves. Cleanup outside a local `try` stays pending.
@@ -870,15 +882,19 @@ it separately on each call from the arguments and the expected result.
 To keep a signature readable, put bounds after the return type. For a function returning `unit`, put the clause after the parameter list.
 
 ```rustv
-fn clamp<T>(T value, T low, T high) -> T where T: ord {
+fn limit_to<T>(T value, T low, T high) -> T where T: ord {
     if value < low { return low; }
     if value > high { return high; }
     value
 }
 
 fn main() {
-    print(int_text(clamp(7, 1, 5)));
+    print(int_text(limit_to(7, 1, 5)));
 }
+```
+
+```text
+5
 ```
 
 Separate parameters with commas in `where T: ord + show, U: eq`. A trailing comma is allowed. Inline bounds and predicates on the same parameter combine. A duplicate or contradictory bound produces an error.
@@ -1170,7 +1186,11 @@ fn main() {
 }
 ```
 
-The call infers `A` as `int` and `B` as `text`. It prints `row 12`. A generic implementation such as `impl<T> Convert<list<T>, T> for Last<T>` can supply both arguments from the same `T`. Declare one implementation of a trait per receiver type. The [generic trait tests](../tests/generic_traits.rv) also cover a default method that returns a pair of converted values.
+```text
+row 12
+```
+
+The call infers `A` as `int` and `B` as `text`. A generic implementation such as `impl<T> Convert<list<T>, T> for Last<T>` can supply both arguments from the same `T`. Declare one implementation of a trait per receiver type. The [generic trait tests](../tests/generic_traits.rv) also cover a default method that returns a pair of converted values.
 
 #### Associated types
 
@@ -1188,11 +1208,11 @@ impl<T> Source for Cell<T> {
     fn read(self) -> Self::Item { self.value }
 }
 
-fn read<S: Source>(source: S) -> S::Item {
+fn read<S: Source>(S source) -> S::Item {
     source.read()
 }
 
-fn heading<S>(source: S) -> text where S: Source<Item = text> {
+fn heading<S>(S source) -> text where S: Source<Item = text> {
     "# " + source.read()
 }
 
@@ -1200,6 +1220,11 @@ fn main() {
     print(heading(Cell("Notes")));
     print(int_text(read(Cell(12))));
 }
+```
+
+```text
+# Notes
+12
 ```
 
 A declaration such as `type Item: ord + show;` promises ordering and interpolation for every implementation. An equality binding such as `Source<Item = text>` restricts a particular caller. If the trait also takes positional arguments, write them first, as in `Transform<int, Output = text>`. The [associated type tests](../tests/associated_types.rv) include nested projections, record fields and default methods.
@@ -1422,7 +1447,7 @@ In compiled programs, an optional fill character goes before the alignment. Put 
 | `0.125f64` | `{ratio:+.1%}` | `+12.5%` |
 | `0.125f64` | `{ratio:.<7.1%}` | `12.5%..` |
 
-An omitted percentage precision means zero decimal places. Ties use the same rounding as `.0`. A fill is one Unicode scalar. Control characters, braces, colons, double quotes and backslashes cannot serve as fills. Each field evaluates its expression once. A decimal precision or percentage needs `f32` or `f64`. A base needs `int` or `i64`. The compiler and editor report known type mismatches at each expression, including inferred results of generic calls.
+An omitted percentage precision means zero decimal places. Ties use the same rounding as `.0`. A fill is one Unicode scalar. Control characters, braces, colons, double quotes and backslashes cannot serve as fills. Each field evaluates its expression once. A decimal precision or percentage needs `f32` or `f64`. Binary, octal and hexadecimal formats accept all integer widths. The compiler and editor report known type mismatches at each expression, including inferred results of generic calls.
 
 ## Embed a file
 
@@ -1755,6 +1780,11 @@ fn main() {
         print(f"{i} {value}");
     }
 }
+```
+
+```text
+0 0
+1 12
 ```
 
 Use `array[1, 2, 3]` to infer the length or `array<int, 0>[]` for an explicit empty array. The repeated form `array[value; N]` evaluates `value` once and copies it to each slot. Plain `[value; count]` still creates a dynamically sized list. Parenthesize shifts in a length, as in `array<int, (1 << 3)>`.

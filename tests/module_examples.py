@@ -11,10 +11,10 @@ STAGES = [Path(p).resolve() for p in sys.argv[1:]] or [ROOT / "build" / f"rustv{
 SUFFIX = ".exe" if os.name == "nt" else ""
 
 
-def run(work, source, driver=None):
+def run(work, source, driver=None, *, args=()):
     app = work / ("example" + SUFFIX)
     subprocess.run([driver or STAGES[-1], "build", source, "-o", app], check=True, timeout=180)
-    return subprocess.check_output([app], encoding="utf-8", timeout=30)
+    return subprocess.check_output([app, *args], encoding="utf-8", timeout=30)
 
 
 def program(work, source, expected):
