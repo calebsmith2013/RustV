@@ -44,6 +44,8 @@
 
 ### Changed
 
+- The source preview and capabilities guide link to the new language and library features. Development notes include reproducible editor, frontend and heap measurements against the untagged 0.0.6 snapshot.
+
 - Portable SDK installation tests now run the native cross-target model and cleanup error check from outside the source tree.
 
 - Type checking now shares one table of type arguments between RustV and the compiler driver. Common signatures use stack storage while resolving their children, reducing allocations for generic calls and long chains of inferred variables.

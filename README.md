@@ -4,7 +4,7 @@ RustV is an experimental async-first programming language with a first-party cor
 
 [RustV 0.0.4](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.4) is available for Linux, macOS and Windows on x86-64 and ARM64. [Install the SDK](#install-rustv-with-one-command), [try the playground](https://ktheindifferent.github.io/RustV/) or [read the changelog](CHANGELOG.md). RustV’s compiler and original SDK code are [GPL-3.0-only](LICENSE). Bundled third-party components retain their own licenses.
 
-[Build the `main` branch from source](#build-and-run) to try **0.0.7-dev**, including [standalone checks](docs/toolchain.md#check-rustv-without-a-rust-compiler), [methods](docs/language.md#methods-on-records-and-enums), [function values](docs/language.md#function-values), [lazy iterators](docs/api/iter.md) and [project API documentation](docs/toolchain.md#generate-a-project-api-reference). The one-line installers still use the stable 0.0.4 SDK. [Compare RustV with Rust and C](docs/capabilities.md) and see which features each target supports.
+[Build the `main` branch from source](#build-and-run) to try **0.0.7-dev**. It adds [generic traits and associated types](docs/language.md#generic-traits), [fixed-width integers](docs/language.md#fixed-width-integers), [fixed-size arrays](docs/language.md#fixed-size-arrays) and [`defer`](docs/language.md#run-cleanup-on-block-exit). The library now includes [hash maps and sets](docs/api/collections.md#keep-keys-in-insertion-order), [buffered streams](docs/api/streams.md) and [parallel iterators](docs/api/parallel.md). The one-line installers still use the stable 0.0.4 SDK. [Compare RustV with Rust and C](docs/capabilities.md) and see which features each target supports.
 
 ## New in 0.0.4
 

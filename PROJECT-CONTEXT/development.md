@@ -8,23 +8,56 @@ Keep the source preview in [the README](../README.md) separate from the stable i
 
 Use the [untagged 0.0.6 snapshot](https://github.com/ktheindifferent/RustV/commit/8c4c731) as the baseline. Preserve stable installer pins and tags. Focus on the language, libraries and compiler. Leave new games, tutorials, playground work and publication on hold. Compatibility becomes a goal at 1.0.
 
-### Scope and verification
+### Work in this development line
 
-These are development goals. Track implemented behavior in the changelog and keep the [verification guide](verification.md) current.
+1. The [language guide](../docs/language.md) covers associated types, generic traits, `where` clauses, six small integer types, fixed-size arrays, closure and nested generic inference, and `defer`.
+2. [Typed instructions](architecture.md#typed-instructions) drive checks, folding and emission for operators, calls and exits. The [incremental frontend](architecture.md#incremental-source-checks) rechecks affected functions after interface edits. The Rust seed is independent. Rust still provides the driver, parts of the checker and the native backend.
+3. The [library](library.md) adds rings, bitsets, hash collections, complex numbers, polynomial operations, integration, binary layouts and streaming decoders, text storage and Unicode operations, search, sorting and combinatorics. Native programs also have reader and writer traits, buffered pipelines, parallel iterators, pools and scopes. The [manual](../docs/api.md) indexes 2,442 calls. `rustv --modules --json` lists 70 native modules, 25 synchronous and 35 compiled web modules.
+4. See the measured results below. The [bootstrap report](../tools/bootstrap_report.py) counted 36 RustV components and 100 functions across the three stages, up from 23 and 75. The target was at least 35 components.
+5. Multi-error reports include suggestions and verified fixes. The [verification guide](verification.md) covers randomized programs, typed diagnostics, cross-target behavior and profiling.
 
-1. Grow the language with associated types, generic traits, `where` constraints, small signed and unsigned integers, fixed arrays, better closure and nested generic inference and scoped `defer`.
-2. Introduce typed intermediate code for independent checks, optimizations and emission. Move parsing and semantic decisions into RustV. Recheck dependent code after interface edits. Keep the Rust seed independent and compare all three stages.
-3. Extend collections with rings, bitsets, hash maps and sets. Add complex numbers, polynomials, integration, binary layouts and streaming decoding, text builders, views, Unicode operations, searching, sorting, combinatorics, buffered reader and writer traits, parallel iterators, worker pools and task scopes.
-4. Measure editor diagnostics below 50 ms, 25% less frontend time, 20% fewer generic translation instructions, 20% fewer compiler allocations and at least 35 RustV compiler components. Use identical inputs from `8c4c731`, optimized drivers and repeatable measurements. Track slowdowns alongside gains.
-5. Improve multi-error diagnostics and suggestions. Exercise randomized language inputs, compare arithmetic, collection and error behavior across targets, and make allocation and memory profiling repeatable.
+### Measurements against 0.0.6
 
-### Compiler baseline
+Compare [`46272c1`](https://github.com/ktheindifferent/RustV/commit/46272c1) against `8c4c731`. Both stage-one drivers used `-Copt-level=2` and rustc 1.99.0-nightly (`8ab9fdff5`) on a shared x86-64 Linux host on 2026-12-16. The same 23 compiler files from the baseline went into both drivers. All input hashes matched. Each driver reproduced its own translation in every round and under profiling.
 
-Use stage-one drivers built with `-Copt-level=2`. Supply the 23 RustV compiler files at `8c4c731` to both drivers with `--compiler-sources`. The four [translation workloads](../docs/toolchain.md#profile-translation) include 4,000 linked variables. Two DHAT runs on Linux at that revision agreed on 538,661 allocations (113,355 compiler, 107,585 generic headers, 74,475 comparisons and 243,246 linked variables). The median instruction count on generic headers was 64.2 million. The 20% reduction targets are at most 430,928 allocations and 51.36 million instructions. For elapsed time, compare sums of the four workload medians in paired runs of `tools/bench_frontend.py --links 4000`. Use the same benchmark script for both drivers. It interleaves all workloads in a round after warmup. Repeat the comparison and retain the range because CPU frequency can vary during a run.
+| Translation workload | Allocations before → after | Peak live bytes before → after | Instructions saved | Time saved across five runs |
+| --- | ---: | ---: | ---: | ---: |
+| Compiler sources | 113,355 → 86,382 | 1,263,591 → 1,260,737 | 17.4% | 8.1–13.9% |
+| Generic headers | 107,585 → 63,702 | 2,778,090 → 2,212,605 | 27.0% | 21.0–33.4% |
+| Comparisons | 74,475 → 46,885 | 1,811,417 → 1,561,532 | 22.6% | 12.0–25.1% |
+| 4,000 linked variables | 243,246 → 72,280 | 5,716,684 → 5,495,993 | 53.7% | 8.7–49.6% |
 
-### Editor feedback
+- **Frontend time** fell by a median **30.23%** against a 25% goal. Each run compared the sums of the four workload medians over 61 interleaved rounds after warmup. The five reductions were 30.35%, 17.03%, 30.23%, 26.90% and 31.70%. The second run missed the target. Clock speed varied during the measurements. These numbers exclude native compilation and linking.
+- **Generic translation** used **27.04% fewer instructions** against a 20% goal. The medians of seven counts were 64,222,205 and 46,853,922 user-space instructions.
+- **Heap allocations** fell by **50.02%** against a 20% goal, from 538,661 to 269,249 across all four translations. Total bytes allocated fell by 11.11%. Compare peaks separately per process.
+- **Editor diagnostics** stayed below the 50 ms goal for all measured edits. Across two 19-round runs in opposite driver orders, median times for a valid body edit dropped from 68.7 ms to 20.2–21.0 ms. An invalid edit took 20.3–21.3 ms and adding a function took 20.5–27.9 ms. The slowest edit was 33.3 ms. These include the editor delay, transport and indexing for a 12-file project with 176 library functions. The current checker alone took 4.6 ms for a typical valid edit.
 
-Compare optimized stage-one compilers with `python3 tools/bench_edits.py --rounds 15 OLD NEW` on the 12-file input. On shared Linux, two runs reversing the driver order gave median valid edit times of 62.6 and 70.4 ms at `8c4c731`, then 26.6 and 29.3 ms with [dependency tracking](architecture.md#incremental-source-checks) and the shorter editor delay. Adding a function took 92.8 and 94.5 ms before, then 32.4 and 31.1 ms. These include the delay, transport and indexing. Use `--frontend` for the current checker alone.
+### Reproduce the measurements
+
+Use two source directories at the revisions above. In each, build a stage-one driver with the same toolchain.
+
+```sh
+make build/scanner.rs
+RUSTV_SCANNER_RS="$PWD/build/scanner.rs" rustc --edition=2021 -Copt-level=2 \
+  --cfg rv_scanner bootstrap/compiler.rs -o build/optimized
+```
+
+From the newer directory, set `base` to the earlier directory and use the newer [benchmark tools](../docs/toolchain.md#profile-translation) for both drivers. Choose an available CPU for `taskset`. On Linux the profile uses Valgrind DHAT and `perf`.
+
+```sh
+old="$base/build/optimized"
+new=build/optimized
+for run in 1 2 3 4 5
+do
+  taskset -c 5 python3 tools/bench_frontend.py --compiler-sources "$base/compiler" \
+    --links 4000 --repetitions 61 --reference "$old" --output "build/round-$run.json" "$new"
+done
+python3 tools/profile_frontend.py --compiler-sources "$base/compiler" \
+  --links 4000 --instructions 7 --reference "$old" "$new"
+python3 tools/bench_edits.py --rounds 19 "$old" "$new"
+python3 tools/bench_edits.py --rounds 19 "$new" "$old"
+python3 tools/bench_edits.py --frontend --rounds 19 "$new"
+```
 
 ## 0.0.6 development
 
