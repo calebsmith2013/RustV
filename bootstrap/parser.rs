@@ -3651,9 +3651,20 @@ impl Parser {
         if member && !defaults.is_empty() {
             return Err("trait methods cannot have parameter defaults".into());
         }
-        if matches!(kind, FunctionKind::Required(_)) && !self.at("{") {
-            self.expect(";")?;
-            return Ok(format!("{signature} {entry} -> {result};\n"));
+        if let FunctionKind::Required(owner) = kind {
+            if !self.synchronous && self.declarations.contracts.parents.guarantees(owner).any(|b| b == "send") {
+                let body = if self.at("{") {
+                    Some(self.body_with_prefix(scope, Some(&result), &prefix)?)
+                } else {
+                    self.expect(";")?;
+                    None
+                };
+                return Ok(function_values::send_definition(signature, &entry, &result, body.as_deref()));
+            }
+            if !self.at("{") {
+                self.expect(";")?;
+                return Ok(format!("{signature} {entry} -> {result};\n"));
+            }
         }
         if defaults.is_empty() {
             let body = self.body_with_prefix(scope, Some(&result), &prefix)?;

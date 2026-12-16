@@ -16,6 +16,19 @@ pub(super) fn native_callback(name: &str, arity: usize) -> String {
     format!("async |{}| p_{name}.rv_invoke({}).await", args.join(","), super::tuple_code(args))
 }
 
+// Name the guarantee for trait methods and recursive factories. An
+// async fn alone leaves it unknown for a generic receiver.
+pub(super) fn send_definition(signature: &str, entry: &str, output: &str, body: Option<&str>) -> String {
+    let signature = if signature == "async fn" { "fn" } else { "pub fn" };
+    let header = format!("{signature} {entry} -> impl std::future::Future<Output={output}> + Send");
+    // Keep the declared output as the expected type of a closure
+    // or branch in tail position, including a dyn Fn coercion.
+    match body {
+        None => format!("{header};\n"),
+        Some(body) => format!("{header} {{ async move {{ let result: {output} = {body}; result }} }}"),
+    }
+}
+
 impl Parser {
     // A stored function returns a Send future. If it calls its own factory
     // again, inferring the factory's Send bound from that same closure would
@@ -25,10 +38,7 @@ impl Parser {
         &self, target: &str, signature: &str, entry: &str, output: &str, body: &str,
     ) -> String {
         if !self.synchronous && self.deferred_calls.contains(target) {
-            let signature = if signature == "async fn" { "fn" } else { "pub fn" };
-            // Keep the declared output as the expected type of a closure
-            // or branch in tail position, including a dyn Fn coercion.
-            format!("{signature} {entry} -> impl std::future::Future<Output={output}> + Send {{ async move {{ let result: {output} = {body}; result }} }}")
+            send_definition(signature, entry, output, Some(body))
         } else {
             format!("{signature} {entry} -> {output} {body}")
         }

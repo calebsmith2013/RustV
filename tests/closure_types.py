@@ -13,6 +13,13 @@ INVALID = [
     ('let f = |x| x.item.len; let n = f(Cell(Row("hi")));', 'E0609'),
     ('let f = |x| x.item.name; let a = f(Cell(Row("hi"))); let b = f(Cell(3));', 'E0308'),
     ('let f = |x: Cell<_>| x.item.name; let a = f(Cell(1));', 'E0609'),
+    ('let f = |x| x.caption(2); let value = f(Row("ok"));', 'expected `text`, found `int`'),
+    ('let f = |x| x.caption("!"); let value: int = f(Row("ok"));', 'E0308'),
+    ('let f = |x| x.caption("!"); let value = f(false);', 'unknown method caption on `bool`'),
+    ('let f = |x| x.caption("!"); let value = f(Cell(1));', 'unknown method caption'),
+    ('let f = |x| x.unpack(); let value: bool = f(Cell(2));', 'E0308'),
+    ('let n = array[1, 2].unpack();', 'unknown method unpack on `array`'),
+    ('let n = [1, 2].unpack();', 'unknown method unpack on `list`'),
     ('let f = |x: _| x;', 'E0282'),
     ('let f = |x: Bad| x;', 'unknown type'),
     ('let f = |x:| 3;', 'expected identifier'),
@@ -23,12 +30,12 @@ with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     source = ROOT / "tests/closure_types.rv"
     program(work, source, "fern a fern\n")
+    declarations = source.read_text(encoding="utf-8").split("fn main()", 1)[0]
     for stage in STAGES:
         subprocess.run([stage, "fmt", "--check", source], check=True, timeout=15)
         test = work / "example.rv"
         for snippet, message in INVALID:
-            test.write_text("struct Row(text name); struct Cell<T>(T item); fn main() { "
-                            + snippet + " }", encoding="utf-8")
+            test.write_text(declarations + "fn main() { " + snippet + " }", encoding="utf-8")
             result = subprocess.run([stage, "check", "--fast", test],
                                     capture_output=True, text=True, timeout=20)
             assert result.returncode and message in result.stderr, (stage, snippet, result.stderr)

@@ -488,6 +488,13 @@ struct Header {
     output: Shape,
 }
 
+struct PendingMethod {
+    site: usize,
+    receiver: Id,
+    slots: Vec<Id>,
+    function: Id,
+}
+
 #[derive(Default)]
 pub(super) struct Types {
     model: Model,
@@ -495,6 +502,7 @@ pub(super) struct Types {
     sdk: HashSet<String>,
     pub opaque_imports: bool,
     active: HashMap<String, Id>,
+    pending_methods: Vec<PendingMethod>,
     pub graph: Graph,
     pub rules: Rules,
     pub standalone: bool,
@@ -513,6 +521,7 @@ impl Types {
     pub fn begin_file(&mut self, mut words: &[String]) {
         self.imports.clear();
         self.sdk.clear();
+        self.pending_methods.clear();
         self.opaque_imports = false;
         while words.first().is_some_and(|word| word == "use") {
             let Some(end) = words.iter().position(|word| word == ";") else {
@@ -796,9 +805,48 @@ impl Types {
         Ok(output)
     }
 
+    // An unannotated closure may only acquire its receiver type at a
+    // later call. Project the inputs and output from an unknown function
+    // until we can instantiate the right method on that receiver.
+    pub fn deferred_method(&mut self, site: usize, receiver: Id, slots: Vec<Id>) -> Interface {
+        let function = self.graph.fresh();
+        self.pending_methods.push(PendingMethod { site, receiver, slots, function });
+        self.callable(site, function)
+    }
+
+    fn finish_methods(&mut self, words: &[String], receivers: super::methods::ReceiverCheck<'_>) {
+        let mut pending = std::mem::take(&mut self.pending_methods);
+        while !pending.is_empty() {
+            // A method's result can be the receiver of another call.
+            // Share one constraint solution until the next pass.
+            let mut links = None;
+            let before = pending.len();
+            pending.retain(|call| {
+                let id = self.resolve(call.receiver, &mut links);
+                let Some((ty, _)) = self.graph.parts(id) else { return false };
+                if ty == "?" { return true; }
+                let target = receivers.resolve(&words[call.site], ty,
+                    self.graph.parameter_name(id), self.graph.parameter_bounds(id));
+                match target {
+                    Ok(target) => {
+                        let signature = self.specialize(&target, Some(call.site), &call.slots, id);
+                        let mut parts = signature.inputs;
+                        parts.push(signature.output);
+                        let function = self.graph.term("fn", parts);
+                        self.graph.expect(call.site, call.function, function);
+                    }
+                    Err(title) => self.graph.note(call.site, "E0599", title),
+                }
+                false
+            });
+            if pending.len() == before { break; }
+        }
+    }
+
     pub fn finish(&mut self, words: &[String], starts: &[usize], types: Option<&mut super::inference::LocalTypes>,
-        inputs: Option<&mut Inputs>) -> Vec<super::inference::Issue> {
+        inputs: Option<&mut Inputs>, receivers: super::methods::ReceiverCheck<'_>) -> Vec<super::inference::Issue> {
         self.active.clear();
+        self.finish_methods(words, receivers);
         let graph = std::mem::take(&mut self.graph);
         graph.finish(words, starts, types, &self.rules, |graph, pos, id, field| {
             self.model.read(graph, pos, id, field)

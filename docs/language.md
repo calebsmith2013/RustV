@@ -564,7 +564,10 @@ that can fail, such as `some(n)`, use `if let` or `match` inside the callback.
 A later call can supply the type of a stored closure. For example, given
 `struct Row(text name);`, the call `title(Row("fern"))` tells RustV that
 `let title = |row| row.name;` takes a `Row`. Inference follows nested record
-fields, tuples, arrays and generic arguments. To specify an input type,
+fields, tuples, arrays and generic arguments. It also checks method
+calls such as `|row| row.title()` against the inferred receiver. When
+methods with the same name take different argument lists or labels,
+give the receiver a type, as in `|row: Row| row.title()`. For a field,
 write `|row: Row| row.name` or leave a partial annotation such as
 `|cell: Cell<_>| cell.item.name`. All calls to one stored closure must
 agree on the same argument types.
@@ -1044,7 +1047,12 @@ Rain count 2
   several [JSON record types](api/json.md#decode-a-known-shape). Use `json struct`
   for each record that should cross the file boundary.
 * Use `T: send` for owned values you can pass to and share with a native
-  task. The native compiler checks the thread-safety and lifetime requirements.
+  task. To call a method on a generic receiver inside a stored closure,
+  declare `send` on the trait that provides it, as in
+  `trait Reader: send { fn title(self) -> text; }`. The method can then
+  move between threads while suspended. A trait that inherits `Reader`
+  makes the same promise for its own methods. The native compiler checks
+  implementations, including any values held across a suspension.
 
 For a misspelling such as `T: integre`, RustV suggests `integer` when it
 is the unique closest match. It also checks the names of declared traits.

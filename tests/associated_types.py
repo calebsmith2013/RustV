@@ -9,6 +9,7 @@ from module_examples import ROOT, STAGES, program, run
 
 BAD = [
     ('trait Wrong<Self> {}', 'reserved type parameter Self'),
+    ('fn a<S: Source>(bool v) -> S::Item { v.read() }', 'unknown method read on `bool`'),
     ('fn a() { let v: (text, text) = read(Double(Cell(3))); }', 'expected `text`, found `int`'),
     ('fn a() { let u: text = read(Cell(3)); }', 'expected `text`, found `int`'),
     ('fn a() { let u: text = required(Cell(3)); }', 'expected `text`, found `int`'),

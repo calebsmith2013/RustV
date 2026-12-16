@@ -756,7 +756,9 @@ fn compile_file(
     let checks = declarations.finish_file(&starts);
     let types = libraries.local_types.as_mut().map(|files| files.entry(input.to_owned()).or_default());
     let issues = declarations.typing.finish(parser.words.tokens(), &starts, types,
-        (!libraries.frontend_only).then_some(&mut parser.closure_inputs));
+        (!libraries.frontend_only).then_some(&mut parser.closure_inputs), methods::ReceiverCheck {
+            methods: &declarations.methods, contracts: &declarations.contracts, namespace: &declarations.namespace,
+        });
     let mut items = items;
     if !parser.closure_inputs.is_empty() {
         parser.closure_inputs.apply(&mut items, |_, _| {});

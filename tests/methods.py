@@ -49,6 +49,19 @@ impl Order {
         assert len(reports) == 1, reports
     main.write_text("use local shop; fn main() { let fee = shop.Order(2).fee(); }")
     rejects(project, "shop.Order.fee is private")
+    # Two methods share an argument layout. Only the receiver that is
+    # inferred after the closure determines visibility and result type.
+    shared = """use local shop;
+struct Counter();
+impl Counter { fn fee(self) -> text { "free" } }
+fn main() {
+    let fee = |x| x.fee();
+"""
+    main.write_text(shared + "    print(fee(Counter()));\n}")
+    for stage in STAGES:
+        assert run(work, project, stage) == "free\n"
+    main.write_text(shared + "    let n = fee(shop.Order(2));\n}")
+    rejects(project, "shop.Order.fee is private")
     main.write_text("use local shop; impl shop.Order { fn extra(self) {} } fn main() {}")
     rejects(project, "define methods in the same module")
     for fragment, error in [

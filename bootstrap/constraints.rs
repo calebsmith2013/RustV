@@ -115,7 +115,12 @@ impl Contracts {
     }
 
     pub fn receiver<'a>(&'a self, name: &'a str, method: &str) -> Result<&'a str> {
-        let generic = self.bounds.get(name);
+        self.receiver_from(name, method, self.bounds.get(name).map(Vec::as_slice))
+    }
+
+    pub fn receiver_from<'a>(
+        &'a self, name: &'a str, method: &str, generic: Option<&'a [String]>,
+    ) -> Result<&'a str> {
         if generic.is_none() && self.parents.get(name).is_none() { return Ok(name); }
         let roots = generic.into_iter().flatten().map(String::as_str)
             .chain(generic.is_none().then_some(name));

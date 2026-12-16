@@ -3,6 +3,47 @@ struct Row(text name);
 eq struct Cell<T>(T item);
 type Page<T> = Cell<list<Cell<T>>>;
 
+struct Badge();
+impl Badge {
+    fn caption(self, int suffix) -> int {
+        suffix
+    }
+}
+impl Row {
+    fn caption(self, text suffix) -> text {
+        self.name + suffix
+    }
+}
+impl<T> Cell<T> {
+    fn unpack(self) -> T {
+        self.item
+    }
+}
+
+trait Reader: send {
+    fn title(self) -> text;
+}
+trait Named: Reader {
+    fn label(self) -> text {
+        self.title()
+    }
+}
+impl Reader for Row {
+    fn title(self) -> text {
+        self.name
+    }
+}
+impl Named for Row {}
+
+fn describe<S: Named>(S item) -> text {
+    let title = |x| x.title();
+    let label = |x| x.label();
+    if title(item) != label(item) {
+        return "mismatch";
+    }
+    label(item)
+}
+
 fn apply<T, U>(fn(T) -> U read, T data) -> U {
     read(data)
 }
@@ -15,6 +56,11 @@ fn unpair<T: send>(Cell<T> cell) -> T {
 fn main() -> result<unit> {
     let title = |r| r.name;
     let name = title(Row("fern"));
+    let caption = |x| x.unpack().caption(suffix: "!");
+    let number = |x| x.caption(suffix: 3);
+    if caption(Cell(Row(name))) != "fern!" || number(Badge()) != 3 || describe(Row(name)) != name {
+        return err("method");
+    }
     let take = |page| page.item[0].item.name;
     let page: Page<Row> = Cell([Cell(Row(name))]);
     let result = apply(|record| record.item[0].item.name, page);

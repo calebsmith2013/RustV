@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Parse methods using the same generics, argument ordering and task scopes
 //! as free functions. The receiver is a RustV value, evaluated exactly once.
+use super::super::methods::Lookup;
 use super::{Arguments, Parser, Result, Scope};
 
 #[derive(Clone, Copy)]
@@ -281,7 +282,7 @@ impl Parser {
         let pos = self.words.pos;
         let name = self.name()?;
         let target = self.declarations.methods.resolve(Some(owner), &name,
-            &self.declarations.namespace, true, |_, _| false)?;
+            &self.declarations.namespace, Lookup::Associated, |_, _| false)?;
         let (types, slots) = self.method_arguments()?;
         if scope.stored_body { self.deferred_calls.insert(target.clone()); }
         let signature = self.declarations.typing.specialize(&target, Some(pos), &slots, ty);
@@ -333,7 +334,7 @@ impl Parser {
             }
             return Ok(ty);
         }
-        let target = methods.resolve(Some(resolved), "iter", &self.declarations.namespace, false, |_, _| false)?;
+        let target = methods.resolve(Some(resolved), "iter", &self.declarations.namespace, Lookup::Method, |_, _| false)?;
         let output = self.declarations.typing.iterator_method(&target, first, source)?;
         if scope.stored_body { self.deferred_calls.insert(target); }
         *expression = if self.synchronous {
@@ -372,19 +373,23 @@ impl Parser {
                 return Err(format!("no bound on {parameter} provides method {name}"));
             }
         }
-        let target = match methods.resolve(resolved, name, &self.declarations.namespace, false, |a, b| self.declarations.same_parameters(a, b)) {
+        let pending = ty != 0 && !resolved.is_some_and(|name| methods.known(name));
+        let lookup = if pending { Lookup::Layout } else { Lookup::Method };
+        let target = match methods.resolve(resolved, name, &self.declarations.namespace, lookup,
+            |a, b| self.declarations.same_parameters(a, b)) {
             Ok(key) => key,
             Err(_) if !self.external.is_empty() && owner.is_none() => {
                 return self.call(&format!("({receiver}).{name}"), scope);
             }
             Err(message) => return Err(message),
         };
-        // An unresolved receiver can borrow a common label layout. That
-        // does not establish the concrete type of the first candidate.
-        let concrete = if resolved.is_some_and(|name| methods.known(name)) { ty } else { 0 };
         let (types, slots) = self.method_arguments()?;
         if scope.stored_body { self.deferred_calls.insert(target.clone()); }
-        let signature = self.declarations.typing.specialize(&target, Some(before + 1), &slots, concrete);
+        let signature = if pending {
+            self.declarations.typing.deferred_method(before + 1, ty, slots)
+        } else {
+            self.declarations.typing.specialize(&target, Some(before + 1), &slots, ty)
+        };
         let Arguments { setup, values, omitted, .. } = self.arguments_for(&target, scope, first, signature)?;
         let expected = self.declarations.parameter_names(&target).unwrap().len();
         if values.len() != expected {

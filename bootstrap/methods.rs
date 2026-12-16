@@ -4,6 +4,35 @@
 use super::{signatures, spelling, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+// When a later use of a closure fixes its input type, its original
+// type parameter bounds still apply even after leaving that scope.
+pub(super) struct ReceiverCheck<'a> {
+    pub methods: &'a Methods,
+    pub contracts: &'a super::constraints::Contracts,
+    pub namespace: &'a str,
+}
+
+impl ReceiverCheck<'_> {
+    pub fn resolve(
+        &self, name: &str, ty: &str, parameter: Option<&str>, bounds: &[String],
+    ) -> Result<String> {
+        let owner = match parameter {
+            Some(param) => self.contracts.receiver_from(param, name, Some(bounds))?,
+            None if self.methods.known(ty) => ty,
+            None => return Err(format!("unknown method {name} on `{ty}`")),
+        };
+        self.methods.resolve(Some(owner), name, self.namespace, Lookup::Method, |_, _| false)
+    }
+}
+
+pub(super) enum Lookup {
+    Associated,
+    Method,
+    // Only borrow a shared argument layout. The actual receiver must
+    // pass method lookup with its own visibility and trait bounds later.
+    Layout,
+}
+
 pub(super) struct Candidate {
     pub matches: bool,
     pub associated: bool,
@@ -198,17 +227,19 @@ impl Methods {
     // same name take different numbers of arguments. Never guess between
     // incompatible method signatures on an inferred value.
     pub fn resolve(
-        &self, receiver: Option<&str>, name: &str, namespace: &str, associated: bool,
+        &self, receiver: Option<&str>, name: &str, namespace: &str, lookup: Lookup,
         equivalent: impl Fn(&str, &str) -> bool,
     ) -> Result<String> {
+        let associated = matches!(lookup, Lookup::Associated);
+        let provisional = matches!(lookup, Lookup::Layout);
         let receiver = receiver.map(|ty| self.expand(ty)).filter(|ty| self.known(ty));
         let owners: Vec<_> = self.owners.get(name).into_iter().flatten().collect();
         let mut initial: Option<String> = None;
         let choices = owners.iter().map(|&owner| {
             let target = key(owner, name);
-            let contract = self.traits.contains(owner);
+            let contract = !provisional && self.traits.contains(owner);
             let associated = self.associated.contains(&target);
-            let visible = self.public.contains(&target)
+            let visible = provisional || self.public.contains(&target)
                 || self.types.get(owner).is_none_or(|ns| ns.is_empty() || ns == namespace);
             let equivalent = if receiver.is_some() || contract || associated {
                 true
@@ -221,7 +252,7 @@ impl Methods {
             Candidate { matches: receiver == Some(owner.as_str()), contract, associated, visible, equivalent }
         }).collect();
         match select_method(receiver.is_some(), associated, choices) {
-            Choice::Use(i) if self.ambiguous.contains(&key(owners[i], name)) =>
+            Choice::Use(i) if !provisional && self.ambiguous.contains(&key(owners[i], name)) =>
                 Err(format!("ambiguous method {name} on {}, provided by multiple traits", owners[i])),
             Choice::Use(i) => Ok(self.signature(owners[i], name)),
             Choice::Hidden(i) => Err(format!("{}.{name} is private\n  = add `pub` to its declaration to share it", owners[i])),

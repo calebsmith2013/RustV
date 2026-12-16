@@ -59,6 +59,20 @@ impl Row {
 impl SizedRow for Row {{ {implementation} }}
 trait SizedRow {{ fn size(self, int extra) -> int; }}
 """, "SizedRow.size", problem)
+    reject(work, """trait Reader: send { fn read(self) -> int; }
+struct Row(int value);
+impl Reader for Row { fn read(self) -> int { self.value } }
+fn unbounded<S>(S item) -> int {
+    let read = |x| x.read();
+    read(item)
+}
+fn unrelated() {
+    let read = |x| x.read();
+    let first = read(true);
+    let another = [2].read();
+}
+""", "no bound on S provides method read", "unknown method read on `bool`",
+           "unknown method read on `list`", ":5:22: error[E0599]", ":9:22: error[E0599]")
     good = work / "main.rv"
     good.write_text(boxed + """trait Keep {
     fn repeat(self, list<Self> values) -> Self;

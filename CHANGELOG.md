@@ -24,7 +24,7 @@
 
 - Ring buffers and packed bitsets in [`std collections`](docs/api/collections.md#keep-the-newest-samples) support bounded history, resize, eviction, checked flag updates and word-wide set operations. Saved snapshots preserve their previous contents.
 
-- Closure parameters can take explicit or partial types like `|row: Row, cell: Cell<_>|`. Later calls can infer record fields inside stored closures and nested generic callbacks. Native and standalone output use the same inferred inputs as the source checker.
+- Closure parameters can take explicit or partial types like `|row: Row, cell: Cell<_>|`. Later calls can infer record fields and method receivers inside stored closures and nested generic callbacks. Native and standalone output use the same inferred inputs as the source checker.
 
 - `defer` schedules an expression or block on normal scope exit, including early returns, loop transfers and `?`. Values are captured at registration. Native cleanup can suspend and join spawned tasks.
 
@@ -43,6 +43,8 @@
 - [Compiler profiling](docs/toolchain.md#profile-translation) and [native program benchmarks](docs/toolchain.md#measure-heap-use-in-native-programs) report allocations, total allocated bytes and peak live bytes. Compare drivers on the same inputs and keep DHAT reports for individual allocation sites. Linux hosts with access to `perf` can also measure user instructions. Both tools reject partial or duplicate counts. Translation benchmarks require fresh output for every sample.
 
 ### Changed
+
+- A trait with a direct or inherited `send` bound guarantees that its native methods can move between threads while suspended. This allows stored closures to call them through a generic receiver. If an implementation holds a non-sendable generic argument across a call, add `send` to that argument's type bound or finish using it before the call.
 
 - The source preview and capabilities guide link to the new language and library features. Development notes include reproducible editor, frontend and heap measurements against the untagged 0.0.6 snapshot.
 
@@ -89,6 +91,8 @@
 - Constructors such as `streams.Memory(offset: 1, data: bytes)` accept the parameter names from the API reference and evaluate arguments in written order. The generated signature tests cover stream bounds, array lengths and calls with reordered arguments.
 
 - The HTML manual builds with the new collection extensions. Their native examples and signatures remain in the reference while the example runner loads the collection operations it supports.
+
+- The checker rejects method calls on unrelated receivers even when a trait or another record has a matching name. Calls inside an inferred closure use the receiver's visibility, argument types and result type.
 
 - Calling a trait method on a generic record field reached through `?` now preserves the inferred receiver type even when a concrete implementation overrides the default.
 
