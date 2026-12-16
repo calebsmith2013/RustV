@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DRIVERS = [ROOT / "build" / f"rustv{i}" for i in range(3)]
 SAMPLES = [
+    'let f = | x : int | | y | x + y ; let add = f ( 3 ) ; let y = add ( 2 ) ;',
     'let x = "later" ; defer print ( x ) ; defer { let y = 1 ; }',
     "let mut x = 5 ; let y = 2 ; x += y * 3 ; print ( int_text ( x ) ) ;",
     'let mut values = [ 1 , 2 , 3 ] ; values [ 1 ] <<= 2 ; let a = values [ 0 ] ;',

@@ -4,6 +4,8 @@
 
 ### Added
 
+- Closure parameters can take explicit or partial types like `|row: Row, cell: Cell<_>|`. Later calls can infer record fields inside stored closures and nested generic callbacks. Native and standalone output use the same inferred inputs as the source checker.
+
 - `defer` schedules an expression or block on normal scope exit, including early returns, loop transfers and `?`. Values are captured at registration. Native cleanup can suspend and join spawned tasks.
 
 - Traits can declare [associated types](docs/language.md#associated-types) with bounds. Use `Self::Item` in methods, `T::Item` in generic code and `Source<Item = text>` to constrain a call.

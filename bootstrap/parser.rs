@@ -327,7 +327,7 @@ impl Tokens {
 enum ClosureMode {
     Stored,
     Borrowed { arity: usize, writable: bool },
-    Action { arity: usize, expected: super::inference::Id },
+    Action { arity: usize },
     Job(usize),
 }
 
@@ -397,6 +397,7 @@ pub(super) struct Parser {
     // Unlike the current function's join list, this flag spans the whole file.
     pub(super) has_spawn: bool,
     pub(super) deferred_calls: HashSet<String>,
+    pub(super) closure_inputs: super::semantic_types::Inputs,
     pub(super) shared_callbacks: BTreeSet<String>,
     pub(super) game_loop: bool,
     pub(super) canvas: bool,
@@ -1301,6 +1302,13 @@ impl Parser {
             while !self.at("|") {
                 let ty = self.declarations.typing.graph.fresh();
                 params.push(self.callback_pattern(&mut inner, params.len(), &mut setup, ty)?);
+                if self.at(":") {
+                    self.discard()?;
+                    let at = self.words.pos;
+                    self.read_type(true)?;
+                    let declared = self.declarations.annotation(&self.words.all[at..self.words.pos]);
+                    self.declarations.typing.graph.expect(at, declared, ty);
+                }
                 parts.push(ty);
                 if !self.at(",") { break; }
                 self.discard()?;
@@ -1343,7 +1351,9 @@ impl Parser {
         self.flow.close();
         self.declarations.typing.graph.remember(first, self.words.pos, id);
         let body = if setup.is_empty() { body } else { format!("{{ {setup}{body} }}") };
-        self.finish_closure(scope, uses, mode, params, result, body)
+        let tupled = !self.synchronous && matches!(mode, ClosureMode::Stored | ClosureMode::Action { .. });
+        let args = self.closure_inputs.register(id, params, tupled, self.synchronous);
+        self.finish_closure(scope, uses, mode, args, result, body)
     }
 
     fn call_arguments(&mut self, target: &str, scope: &Scope, first: usize, types: &[super::inference::Id]) -> Result<Arguments> {
@@ -1437,7 +1447,7 @@ impl Parser {
                 let stored = self.stored_argument(scope);
                 if !stored { order.inline_callback(position); }
                 let callback = if !self.synchronous && declared.is_some_and(|slot| slot.writable) {
-                    self.action_argument(scope, arity, stored, expected)?
+                    self.action_argument(scope, arity, stored)?
                 } else if stored {
                     self.forward_value(scope, arity)?
                 } else if job && (self.at("|") || self.at("||")) {

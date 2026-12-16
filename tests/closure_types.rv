@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct Row(text name);
+eq struct Cell<T>(T item);
+type Page<T> = Cell<list<Cell<T>>>;
+
+fn apply<T, U>(fn(T) -> U read, T data) -> U {
+    read(data)
+}
+
+fn unpair<T: send>(Cell<T> cell) -> T {
+    let take = |x| x.item;
+    take(cell)
+}
+
+fn main() -> result<unit> {
+    let title = |r| r.name;
+    let name = title(Row("fern"));
+    let take = |page| page.item[0].item.name;
+    let page: Page<Row> = Cell([Cell(Row(name))]);
+    let result = apply(|record| record.item[0].item.name, page);
+    if take(page) != "fern" || result != "fern" {
+        return err("page");
+    }
+    let prefix = |r| |s| s + r.name;
+    let join = prefix(Row(result));
+    if join("a ") != "a fern" {
+        return err("nested");
+    }
+    let compose = |r: Row, n: int| r.name + int_text(n);
+    let partial = |x: Cell<_>| x.item.name;
+    if compose(Row("A"), 7) != "A7" || partial(Cell(Row("A"))) != "A" {
+        return err("typed");
+    }
+    let pair = |(r, suffix)| r.name + suffix;
+    if pair((Row("fern"), "s")) != "ferns" {
+        return err("pair");
+    }
+    let first = |rows| rows[0].name;
+    if first(array[Row("ok")]) != "ok" {
+        return err("array");
+    }
+    let wrap = |row| some(Cell([row.name]));
+    if wrap(Row("fern")) != some(Cell(["fern"])) {
+        return err("option");
+    }
+    print(f"{unpair(Cell(name))} {join("a ")}");
+    ok(())
+}

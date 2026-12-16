@@ -25,6 +25,23 @@ pub(super) struct Trace {
 }
 
 impl Trace {
+    // Late callback types can resize parameter lists. Retain the original
+    // source ranges for the callback body and every expression after it.
+    pub(super) fn resolve_inputs(&mut self, inputs: &super::semantic_types::Inputs) {
+        for fragment in &mut self.pending {
+            let mut edits = Vec::new();
+            inputs.apply(&mut fragment.rendered, |at, shift| edits.push((at, shift)));
+            if edits.is_empty() { continue; }
+            let adjust = |pos: usize| {
+                let i = edits.partition_point(|&(end, _)| end <= pos);
+                if i > 0 { pos.saturating_add_signed(edits[i - 1].1) } else { pos }
+            };
+            for span in &mut fragment.spans {
+                span.generated = adjust(span.generated.start)..adjust(span.generated.end);
+            }
+        }
+    }
+
     // A reordered call generates two pieces in different orders. Match
     // the initializers in source order and the actual call in parameter
     // order. Both a temporary and its use refer to the value the caller

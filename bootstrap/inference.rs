@@ -1130,6 +1130,7 @@ impl Graph {
         types: Option<&mut LocalTypes>,
         rules: &super::obligations::Rules,
         resolve: impl Fn(&mut Graph, usize, Id, &Read) -> Id,
+        on_solved: impl FnOnce(&Graph, &[Id]),
     ) -> Vec<Issue> {
         if self.edges.is_empty() && self.requirements.is_empty() && self.notes.is_empty() && self.bounds.is_empty()
             && self.expansion_limit.is_none()
@@ -1147,6 +1148,7 @@ impl Graph {
             }];
         }
         let Solution { links, conflicts, .. } = solution;
+        on_solved(&self, &links);
         if let (Some(types), Some(locals)) = (types, self.locals.as_ref()) {
             for (&pos, &id) in locals {
                 if id == UNKNOWN { continue; }

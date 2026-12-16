@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Preserve the solved shape of a callback parameter even if a field is
+// opaque. Input arguments may be provided after the closure itself.
+fn closure_input(text name, text known, list<text> fields, bool synchronous) -> text {
+    if name == "tuple" { return tuple_type(fields); }
+    if name == "fn" && list_len(fields) > 0 {
+        let result = fields[list_len(fields) - 1];
+        let mut args = list<text>();
+        for i in 0..list_len(fields) - 1 { push(args, fields[i]); }
+        if synchronous {
+            return "std::sync::Arc<dyn Fn(" + text_join(args, ",") + ") -> " + result + " + Send + Sync>";
+        }
+        return "RvFunction<" + tuple_type(args) + "," + result + ">";
+    }
+    let code = match name {
+        "list" { "RvList" }
+        "set" { "RvSet" }
+        "array" { "RvArray" }
+        "box" { "RvBox" }
+        "map" { "RvMap" }
+        "map_key_view" { "RvMapKeys" }
+        "map_value_view" { "RvMapValues" }
+        "option" { "Option" }
+        "result" { "std::result::Result" }
+        _ { if known != "" { known } else { builtin_type(name) } }
+    };
+    if code == "" { return "_"; }
+    if list_len(fields) == 0 { return code; }
+    code + "<" + text_join(fields, ",") + ">"
+}
+
+fn closure_signature(list<text> patterns, list<text> inputs, bool tupled) -> text {
+    if tupled {
+        let args = tuple_type(patterns);
+        for input in inputs {
+            if input != "_" { return args + ": " + tuple_type(inputs); }
+        }
+        return args;
+    }
+    let mut args = list<text>();
+    for i, pattern in patterns {
+        if inputs[i] == "_" { push(args, pattern); }
+        else { push(args, pattern + ": " + inputs[i]); }
+    }
+    text_join(args, ",")
+}

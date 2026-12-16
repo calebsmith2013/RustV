@@ -29,6 +29,7 @@ FIXTURES = {
     "recursive_values": "20 end\n",
     "boxed_values": "28 hello!\n",
     "boxed_json": '{"value":1,"next":{"value":2,"next":null}}\n',
+    "closure_types": "fern a fern\n",
     "function_values": "42 start increment 7\n",
     "library_functions": "library functions ok\n",
     "mutable_functions": "mutable callbacks ok\n",

@@ -7,6 +7,9 @@ use super::signatures;
 use super::obligations::{bounds, Rules};
 use std::collections::{HashMap, HashSet};
 
+#[path = "closure_types.rs"]
+mod closure_types;
+pub(super) use closure_types::Inputs;
 #[path = "standard_types.rs"]
 mod standard;
 #[path = "type_requirements.rs"]
@@ -761,11 +764,14 @@ impl Types {
         Ok(output)
     }
 
-    pub fn finish(&mut self, words: &[String], starts: &[usize], types: Option<&mut super::inference::LocalTypes>) -> Vec<super::inference::Issue> {
+    pub fn finish(&mut self, words: &[String], starts: &[usize], types: Option<&mut super::inference::LocalTypes>,
+        inputs: Option<&mut Inputs>) -> Vec<super::inference::Issue> {
         self.active.clear();
         let graph = std::mem::take(&mut self.graph);
         graph.finish(words, starts, types, &self.rules, |graph, pos, id, field| {
             self.model.read(graph, pos, id, field)
+        }, |graph, links| {
+            if let Some(inputs) = inputs { inputs.resolve(&self.model, graph, links); }
         })
     }
 
@@ -820,57 +826,6 @@ impl Types {
                 .project(pos, signature.pending, Projection::Input(index));
         }
         signature.inputs.get(index).copied().unwrap_or(UNKNOWN)
-    }
-
-    // An adapter hides the expected inputs while Rust resolves fields in
-    // the callback. Preserve the known shapes. An argument may supply the
-    // element type of a generic list or tuple even without explicit types.
-    pub fn callback_inputs(&mut self, expected: Id) -> Vec<String> {
-        let Some(("fn", [args @ .., _])) = self.graph.parts(expected) else { return Vec::new() };
-        let mut links = None;
-        let mut budget = 256;
-        args.to_vec().into_iter().map(|ty| self.input_hint(ty, &mut links, &mut budget)).collect()
-    }
-
-    fn input_hint(&mut self, ty: Id, links: &mut Option<Vec<Id>>, budget: &mut usize) -> String {
-        // A short alias can expand to billions of fields. Prefer a hole
-        // over an unbounded annotation and leave the final check intact.
-        if *budget == 0 { return "_".into(); }
-        *budget -= 1;
-        let ty = self.resolve(ty, links);
-        let Some((name, fields)) = self.graph.parts(ty) else { return "_".into() };
-        if fields.len() > *budget { return "_".into(); }
-        let target = match name {
-            "tuple" => "",
-            "fn" => "RvFunction",
-            "array" => "RvArray",
-            n if n.parse::<u32>().is_ok() => return n.to_owned(),
-            "list" => "RvList",
-            "box" => "RvBox",
-            "option" => "Option",
-            "map" => "RvMap",
-            "result" => "std::result::Result",
-            "Mount" => "RvMount",
-            "Space" => "RvSpace",
-            _ if self.model.records.contains_key(name) => &format!("rv_{name}"),
-            _ if standard::fields(name).is_some() => match name.split_once('.') {
-                Some(("parquet", item)) => &format!("rustv_parquet::{item}"),
-                Some(("lantern", item)) => &format!("lantern::rv_{item}"),
-                Some((module, item)) => &format!("rustv_modules::{module}::{item}"),
-                _ => return "_".into(),
-            },
-            _ => return "_".into(),
-        };
-        if fields.is_empty() { return if target.is_empty() { "_".into() } else { target.into() }; }
-        let mut items = fields.to_vec().into_iter().map(|ty| self.input_hint(ty, links, budget)).collect::<Vec<_>>();
-        match target {
-            "" => super::parser::tuple_code(items),
-            "RvFunction" => {
-                let result = items.pop().unwrap();
-                format!("RvFunction<{},{}>", super::parser::tuple_code(items), result)
-            }
-            _ => format!("{target}<{}>", items.join(",")),
-        }
     }
 
     pub fn clear_parameters(&mut self) {

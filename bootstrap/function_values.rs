@@ -87,17 +87,13 @@ impl Parser {
     }
 
     fn owned_function(
-        &self, params: &[String], body: &str, output: Option<&str>, captures: Captures,
+        &self, args: &str, body: &str, output: Option<&str>, captures: Captures,
     ) -> String {
         let Captures { setup, each, .. } = captures;
         let result = output.unwrap_or("_");
         if self.synchronous {
-            let args = params.join(",");
             return format!("{{ {setup}std::sync::Arc::new(move |{args}| -> {result} {body}) }}");
         }
-        // Each call owns a snapshot. Leave coercion to the expected type
-        // so a record argument's fields are known while checking the body.
-        let args = super::tuple_code(params.to_vec());
         let future = format!("std::pin::Pin<Box<dyn std::future::Future<Output={result}> + Send>>");
         format!("{{ {setup}RvFunction(std::sync::Arc::new(move |{args}| -> {future} {{ {each}Box::pin(async move {body}) }})) }}")
     }
@@ -286,18 +282,17 @@ impl Scope {
 
 impl Parser {
     pub(super) fn finish_closure(
-        &mut self, scope: &Scope, uses: Uses, mode: ClosureMode, params: Vec<String>,
+        &mut self, scope: &Scope, uses: Uses, mode: ClosureMode, args: String,
         result: Option<String>, body: String,
     ) -> Result<String> {
         let captures = self.captures(scope, uses, mode)?;
         if matches!(mode, ClosureMode::Stored) {
-            return Ok(self.owned_function(&params, &body, result.as_deref(), captures));
+            return Ok(self.owned_function(&args, &body, result.as_deref(), captures));
         }
         let annotation = result.as_ref().map_or_else(String::new, |ty| format!(" -> {ty}"));
-        if let ClosureMode::Action { expected, .. } = mode {
-            return Ok(self.action_closure(captures, expected, params, &annotation, &body));
+        if let ClosureMode::Action { .. } = mode {
+            return Ok(self.action_closure(captures, &args, &annotation, &body));
         }
-        let args = params.join(",");
         let Captures { setup, each, .. } = captures;
         if matches!(mode, ClosureMode::Job(_)) {
             // Jobs own fresh copies. Keep the concrete future type so a
@@ -316,10 +311,10 @@ impl Parser {
     }
 
     pub(super) fn action_argument(
-        &mut self, scope: &Scope, arity: usize, stored: bool, expected: Id,
+        &mut self, scope: &Scope, arity: usize, stored: bool,
     ) -> Result<String> {
         if self.at("|") || self.at("||") {
-            return self.closure(scope, ClosureMode::Action { arity, expected });
+            return self.closure(scope, ClosureMode::Action { arity });
         }
         let reborrow = matches!(self.words.as_slice().first().and_then(|name| scope.bindings.get(name)),
             Some(Binding::Callback { writable: true, .. }));
@@ -333,13 +328,8 @@ impl Parser {
     }
 
     fn action_closure(
-        &mut self, captures: Captures, expected: Id, params: Vec<String>, annotation: &str, body: &str,
+        &mut self, captures: Captures, pattern: &str, annotation: &str, body: &str,
     ) -> String {
-        let mut pattern = super::tuple_code(params);
-        let items = self.declarations.typing.callback_inputs(expected);
-        if items.iter().any(|ty| ty != "_") {
-            write!(pattern, ": {}", super::tuple_code(items)).unwrap();
-        }
         let Captures { setup, states, args, .. } = captures;
         let call = format!("async move |{args}{pattern}|{annotation} {body}");
         if states.is_empty() {

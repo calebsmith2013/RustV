@@ -536,6 +536,14 @@ takes two arguments. The second is a pair. Record patterns such as
 value alongside the parts. Parameter bindings are immutable. For a pattern
 that can fail, such as `some(n)`, use `if let` or `match` inside the callback.
 
+A later call can supply the type of a stored closure. For example, given
+`struct Row(text name);`, the call `title(Row("fern"))` tells RustV that
+`let title = |row| row.name;` takes a `Row`. Inference follows nested record
+fields, tuples, arrays and generic arguments. To specify an input type,
+write `|row: Row| row.name` or leave a partial annotation such as
+`|cell: Cell<_>| cell.item.name`. All calls to one stored closure must
+agree on the same argument types.
+
 In this example each call
 to `filter` reads the same cutoff, and `map_indexed` receives the index
 before the score. Raise the cutoff to 9 and run it again.

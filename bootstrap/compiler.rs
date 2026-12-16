@@ -555,6 +555,7 @@ fn compile_file(
         spawned: false,
         has_spawn: false,
         deferred_calls: Default::default(),
+        closure_inputs: Default::default(),
         shared_callbacks: Default::default(),
         game_loop: false,
         canvas: false,
@@ -734,7 +735,15 @@ fn compile_file(
     *declarations = parser.declarations;
     let checks = declarations.finish_file(&starts);
     let types = libraries.local_types.as_mut().map(|files| files.entry(input.to_owned()).or_default());
-    let issues = declarations.typing.finish(parser.words.tokens(), &starts, types);
+    let issues = declarations.typing.finish(parser.words.tokens(), &starts, types,
+        (!libraries.frontend_only).then_some(&mut parser.closure_inputs));
+    let mut items = items;
+    if !parser.closure_inputs.is_empty() {
+        parser.closure_inputs.apply(&mut items, |_, _| {});
+        if let Some(trace) = &mut parser.trace {
+            trace.resolve_inputs(&parser.closure_inputs);
+        }
+    }
     #[cfg(browser_frontend)]
     libraries.browser_tokens.push(constants::Source {
         words: parser.words.browser_words(), starts: starts.clone(),
@@ -1727,6 +1736,14 @@ mod scanner {
             }).collect();
             Ok(Clause { keyword: clause.p_keyword as usize, end, bounds })
         }).collect()
+    }
+
+    pub(super) fn closure_input(name: &str, known: String, fields: Vec<String>, synchronous: bool) -> String {
+        rv_closure_input(name.to_owned(), known, RvList::new(fields), synchronous)
+    }
+
+    pub(super) fn closure_signature(patterns: Vec<String>, inputs: Vec<String>, tupled: bool) -> String {
+        rv_closure_signature(RvList::new(patterns), RvList::new(inputs), tupled)
     }
 
     pub(super) fn cleanup_plan(exit: &super::ir::Exit, active: Arc<Vec<u64>>) -> super::ir::ExitPlan {
