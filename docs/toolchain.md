@@ -593,6 +593,19 @@ Earlier versions could include an extra polling delay on Unix. Positive reductio
 mean the new driver took less time. Totals add the three medians. They
 exclude the Rust backend and linker.
 
+### Profile translation
+
+Run the profiler with Valgrind installed. Supply a previous driver and a shared set of compiler sources to compare versions. This command profiles the same four workloads as `bench_frontend.py --links 4000`.
+
+```sh
+python3 tools/profile_frontend.py --reference previous/build/rustv1 \
+  --compiler-sources previous/compiler --keep build/heap build/rustv1
+```
+
+Read `build/profile-frontend.json` for total allocation counts, bytes allocated over the whole process and live bytes at the global heap peak. The detailed reports in `build/heap` identify allocation sites. Run the timing benchmark separately to avoid the cost of instrumentation.
+
+On Linux, add `--instructions 5` to collect the median of five hardware instruction counts per workload with `perf`. Use `--no-heap` with that option to skip Valgrind. Each profiled translation must match an ordinary run of the same compiler byte for byte. Different compilers can emit different code.
+
 ### Startup for short commands
 
 A standalone native program can run on the calling thread if all its source

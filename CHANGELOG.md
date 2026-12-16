@@ -2,6 +2,10 @@
 
 ## Unreleased — 0.0.7-dev
 
+### Added
+
+- [Compiler profiling](docs/toolchain.md#profile-translation) reports allocation counts, cumulative allocated bytes and peak live bytes per input. Linux hosts with access to `perf` can also measure user instructions. Compare two compilers on identical inputs and keep detailed DHAT reports for individual allocation sites.
+
 ### Changed
 
 - [Incremental checks](docs/toolchain.md#watch-for-changes) in the editor and `rustv watch check --fast` follow direct and indirect references to changed top-level functions. Unrelated bodies can stay cached after a rename or a change to a parameter, result, visibility or default argument. Editor diagnostics also start sooner after typing stops.

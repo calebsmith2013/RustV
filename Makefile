@@ -397,6 +397,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/symbols.py
 	python3 tests/staged_build.py
 	python3 tests/frontend_benchmark.py
+	python3 tests/frontend_profile.py
 	python3 tests/source_compatibility.py
 	python3 tests/reproducible.py
 	python3 tests/incremental.py
