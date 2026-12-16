@@ -1980,6 +1980,12 @@ mod scanner {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn definition_ranges(words: &[&str]) -> Vec<(usize, usize)> {
+        let words = RvList::new(words.iter().map(|w| (*w).to_owned()).collect());
+        rv_definition_ranges(words).0.iter().map(|&(a, b)| (a as usize, b as usize)).collect()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn dependent_bodies(callers: Vec<Vec<usize>>, changes: Vec<usize>) -> Vec<bool> {
         let ids = |v: Vec<usize>| RvList::new(v.into_iter().map(|i| i as u64).collect());
         rv_dependent_bodies(RvList::new(callers.into_iter().map(ids).collect()), ids(changes)).into_vec()

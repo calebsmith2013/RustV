@@ -13,3 +13,30 @@ fn dependent_bodies(list<list<int>> callers, list<int> changes) -> list<bool> {
     }
     affected
 }
+
+// Top-level aliases and constants have an explicit name. A change to the
+// right hand side only affects uses of that name. Keep associated types
+// and other declarations inside a block on the full checking path.
+fn definition_ranges(list<text> words) -> list<(int, int)> {
+    let mut ranges = list<(int, int)>();
+    let mut depth = 0;
+    let mut pos = 0;
+    while pos < list_len(words) {
+        if words[pos] == "{" { depth += 1; }
+        if words[pos] == "}" && depth > 0 { depth -= 1; }
+        if depth == 0 && (words[pos] == "const" || words[pos] == "type") &&
+            (pos == 0 || words[pos - 1] == ";" || words[pos - 1] == "}" || words[pos - 1] == "pub") {
+            let name = pos + 1;
+            let mut end = name;
+            while end < list_len(words) && words[end] != ";" && words[end] != "{" && words[end] != "}" {
+                end += 1;
+            }
+            if end >= name + 3 && end < list_len(words) && words[end] == ";" {
+                push(ranges, (name, end));
+                pos = end;
+            }
+        }
+        pos += 1;
+    }
+    ranges
+}

@@ -332,10 +332,16 @@ After a successful check, editing a function body checks that function
 again and skips unchanged bodies. A change to a top-level function's
 signature, visibility or defaults rechecks that function and the functions
 that depend on it, including indirect callers. Adding or removing a
-function also rechecks references to its name. Changing a method signature,
-import, constant, type or file list rechecks the whole project. Functions
-that embed files always check their inputs. A failed edit leaves the last
-successful snapshot intact. The cache disappears when you stop watching.
+function also rechecks references to its name.
+
+The checker follows changes to a constant value or a type alias through
+other constants and aliases. For example, changing `WIDTH` in another file
+can affect a function returning `Row` when `type Row = array<int, WIDTH>;`.
+Unrelated functions can stay cached. Changes that reach a record, trait
+or method signature trigger a full check, as do changes to imports or
+the file list. Functions that embed files always check their inputs.
+A failed edit leaves the last successful snapshot intact. The cache
+disappears when you stop watching.
 Use `--lib` or `--locked` as needed. The separate `--incremental-dir`
 option applies to native checks and builds.
 

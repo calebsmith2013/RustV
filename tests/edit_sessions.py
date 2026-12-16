@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Compare an incremental frontend process with independent cold checks."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -8,14 +9,14 @@ from queue import Queue
 from threading import Thread
 from tempfile import TemporaryDirectory
 
-from module_examples import STAGES
+import edit_variants
 
 
 def frame(data):
     return f"Content-Length: {len(data)}\r\n\r\n".encode() + data
 
 
-def exercise(driver, root):
+def exercise(driver, root, seed, cases):
     env = dict(os.environ, PATH="")
     app = root / "main.rv"
     lib = root / "lib.rv"
@@ -38,10 +39,7 @@ pub fn rate(int n = if true { 1 } else { 4 }) -> int { n }
     proc = subprocess.Popen([driver, "lsp", "--check-stream"], cwd=root, env=env,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
-    def check(main=source, module=library, *, extra=None, reuse=None, error=None):
-        files = {lib: module, app: main}
-        if extra:
-            files[other] = extra
+    def compare(files):
         for path, text in files.items():
             path.write_text(text, encoding="utf-8")
         cold = subprocess.run([driver, "check", "--fast", "--lib", *files], cwd=root, env=env,
@@ -58,10 +56,18 @@ pub fn rate(int n = if true { 1 } else { 4 }) -> int { n }
                                     cwd=root, env=env, capture_output=True, text=True, timeout=15)
         assert structured.returncode == cold.returncode and not structured.stderr, structured
         assert json.loads(structured.stdout)["diagnostics"] == reply["diagnostics"], (structured, reply)
+        assert cold.returncode in (0, 1), cold
+        return not cold.returncode, reply
+
+    def check(main=source, module=library, *, extra=None, reuse=None, error=None):
+        files = {lib: module, app: main}
+        if extra:
+            files[other] = extra
+        valid, reply = compare(files)
         if error:
-            assert cold.returncode and error in reply["errors"], reply
+            assert not valid and error in reply["errors"], reply
         else:
-            assert cold.returncode == 0 and not reply["errors"], reply
+            assert valid and not reply["errors"], reply
         if reuse is not None:
             assert reply["reused"] == reuse, (reuse, reply)
 
@@ -123,6 +129,46 @@ fn main() { print(display()); }
         check(template + branches.replace('leaf(int n)', 'leaf(int n = 4)'), reuse=4)
         check(template + branches.replace('leaf(int n) -> int { n }', 'leaf(text n) -> int { 1 }'),
               reuse=4, error="text")
+        # Values flow across a module boundary, a derived constant and
+        # an array alias before they reach a function signature.
+        sizes = """module sizes;
+pub const BASE = 2;
+pub fn spare() -> int { 7 }
+"""
+        blocks = """use local sizes as s;
+const WIDTH = s.BASE + 1;
+type Cell = int;
+type Strip<T> = array<T, WIDTH>;
+fn data() -> Strip<Cell> { array[1, 2, 3] }
+fn read() -> int { data()[2] }
+fn report() -> text { f"{read()}" }
+fn idle() -> int { s.spare() }
+fn main() { print(report()); }
+"""
+        check(blocks, sizes, reuse=0)
+        check(blocks, sizes.replace("= 2;", "= 1;"), reuse=2, error="expected array length 2")
+        check(blocks, sizes, reuse=6)
+        check(blocks, sizes.replace("= 2;", "= 1 + 1;"), reuse=2)
+        check(blocks, sizes, reuse=2)
+        check(blocks.replace("Cell = int", "Cell = text"), sizes, reuse=2, error="expected `text`")
+        check(blocks.replace("array<T, WIDTH>", "array<T, (WIDTH + 1)>"), sizes,
+              reuse=2, error="expected array length 4")
+        check(blocks.replace("BASE + 1", "BASE + 0"), sizes, reuse=2, error="expected array length 2")
+        check(blocks, sizes, reuse=6)
+        # A name used only by one body invalidates its callers, including
+        # expressions inside an interpolation. Invalid edits never become
+        # the baseline for a later clean check.
+        indexed = blocks.replace("data()[2]", "data()[LIMIT]") + "const LIMIT = 2;"
+        check(indexed, sizes, reuse=0)
+        check(indexed.replace("LIMIT = 2", "LIMIT = 3"), sizes, reuse=3, error="out of bounds")
+        check(indexed.replace("LIMIT = 2", "LIMIT = 0"), sizes, reuse=3)
+        check(indexed.replace("LIMIT = 2", "LIMIT = 1 / 0"), sizes, reuse=3, error="division by zero")
+        # A changed definition used in a record can affect a field access
+        # without a direct reference to the name. Fall back to a full check.
+        header = "struct Header(Strip<int> row);"
+        check(blocks + header, sizes, reuse=0)
+        check(blocks + header, sizes.replace("= 2;", "= 1 + 1;"), reuse=0)
+        result = edit_variants.exercise(compare, (lib, other, app), seed, cases)
         proc.stdin.close()
         assert proc.wait(timeout=10) == 0
     finally:
@@ -171,9 +217,24 @@ fn main() { print(display()); }
     finally:
         watch.terminate()
         watch.wait(timeout=10)
+    return result
 
 
-with TemporaryDirectory(prefix="RustV edit session ") as folder:
-    for driver in STAGES:
-        exercise(driver, Path(folder).resolve())
-print("Incremental checks match cold diagnostics through edits, recovery, API and asset changes")
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--cases", type=int, default=48)
+    cli.add_argument("--seed", type=int, default=0)
+    root = Path(__file__).resolve().parents[1]
+    cli.add_argument("drivers", type=Path, nargs="*", default=[root / "build" / f"rustv{i}" for i in range(3)])
+    args = cli.parse_args()
+    if args.cases < 1:
+        cli.error("choose at least one edit")
+    with TemporaryDirectory(prefix="RustV edit session ") as folder:
+        for driver in args.drivers:
+            accepted, reused = exercise(driver.resolve(), Path(folder).resolve(), args.seed, args.cases)
+            print(f"{driver.name} matched {args.cases} fresh checks, {accepted} accepted, {reused} edits reused prior work")
+    print("Incremental checks match cold diagnostics through edits, recovery, API and asset changes")
+
+
+if __name__ == "__main__":
+    main()

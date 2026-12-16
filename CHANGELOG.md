@@ -74,7 +74,7 @@
 
 - The checker and emitter share [typed instructions](PROJECT-CONTEXT/architecture.md#typed-instructions) for operators and writes. Local assignments avoid temporary expression strings and preserve snapshots when values are shared.
 
-- [Incremental checks](docs/toolchain.md#watch-for-changes) in the editor and `rustv watch check --fast` follow direct and indirect references to changed top-level functions. Unrelated bodies can stay cached after a rename or a change to a parameter, result, visibility or default argument. Editor diagnostics also start sooner after typing stops.
+- [Incremental checks](docs/toolchain.md#watch-for-changes) in the editor and `rustv watch check --fast` follow direct and indirect references to top-level functions, constant values and type aliases, including fixed array lengths imported across files. Unrelated bodies can stay cached after a rename or a change to a parameter, result, visibility or default argument. Editor diagnostics also start sooner after typing stops.
 
 - The compiler and project tool now identify the development series as 0.0.7-dev. It includes the changes from the untagged 0.0.6 snapshot.
 

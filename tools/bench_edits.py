@@ -29,9 +29,21 @@ fn sample_{f}_{i}(int value) -> int {{
     return entry
 
 
-def trial(compiler, entry, rounds, frontend=False):
+def definition_edit(width, element):
+    return f"""const COUNT = {width};
+const WIDTH = COUNT + 1;
+type Element = int;
+type Row = array<{element}, WIDTH>;
+fn input() -> Row {{ array[1; WIDTH] }}
+fn main() {{ print(int_text(sample_0_0(input()[0]))); }}
+"""
+
+
+def trial(compiler, entry, args):
+    rounds, frontend = args.rounds, args.frontend
     messages = Queue()
-    timings = {"open": [], "edit": [], "error": [], "repair": [], "signature": []}
+    kinds = ("constant", "alias") if args.definitions else ("edit", "error", "repair", "signature")
+    timings = {kind: [] for kind in ("open", *kinds)}
     mode = "--check-stream" if frontend else "--stdio"
     proc = subprocess.Popen([compiler, "lsp", mode], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
@@ -73,8 +85,12 @@ def trial(compiler, entry, rounds, frontend=False):
             packet([*inputs, [str(entry), text]])
             item = receive(lambda msg: "errors" in msg)
             timings[kind].append((perf_counter() - start) * 1000)
-            reuse = kind != "open"
-            assert (item["reused"] > 0) == reuse, item
+            if args.definitions:
+                # Only input and main depend on the changed declaration.
+                expected = 0 if kind == "open" else len(inputs) * args.functions
+                assert item["reused"] == expected, (expected, item)
+            else:
+                assert (item["reused"] > 0) == (kind != "open"), item
             if kind == "error":
                 assert "expected `int`" in item["errors"], item
             else:
@@ -99,14 +115,23 @@ def trial(compiler, entry, rounds, frontend=False):
             send("initialize", dict(rootUri=entry.parent.as_uri(), capabilities={}), id=1)
             assert "result" in receive(lambda m: m.get("id") == 1)
             send("initialized", {})
-        source = entry.read_text(encoding="utf-8")
-        change("open", source)
-        for i in range(rounds):
-            change("edit", source.replace("(1)", f"({i + 2})"))
-            change("error", source.replace("(1)", '("bad")'))
-            change("repair", source.replace("(1)", f"({i + 99})"))
-        for i in range(rounds):
-            change("signature", source + f"fn another_{i}() {{}}\n")
+        if args.definitions:
+            element = "Element"
+            change("open", definition_edit(1, element))
+            for i in range(rounds):
+                size = i % 8 + 2
+                change("constant", definition_edit(size, element))
+                element = "int" if element == "Element" else "Element"
+                change("alias", definition_edit(size, element))
+        else:
+            source = entry.read_text(encoding="utf-8")
+            change("open", source)
+            for i in range(rounds):
+                change("edit", source.replace("(1)", f"({i + 2})"))
+                change("error", source.replace("(1)", '("bad")'))
+                change("repair", source.replace("(1)", f"({i + 99})"))
+            for i in range(rounds):
+                change("signature", source + f"fn another_{i}() {{}}\n")
         if not frontend:
             send("shutdown", id=2)
             assert receive(lambda m: m.get("id") == 2).get("result") is None
@@ -127,6 +152,7 @@ def main():
     parser.add_argument("--functions", type=int, default=16, help="functions per library file")
     parser.add_argument("--rounds", type=int, default=10)
     parser.add_argument("--frontend", action="store_true", help="measure the frontend alone with no debounce")
+    parser.add_argument("--definitions", action="store_true", help="edit constants and aliases used by a fixed array")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     if args.files < 2 or args.rounds < 1 or args.functions < 1:
@@ -134,10 +160,10 @@ def main():
     with TemporaryDirectory(prefix="RustV edits ") as tmp:
         entry = project(Path(tmp).resolve(), args.files, args.functions)
         for compiler in args.compilers:
-            result = trial(compiler.resolve(), entry, args.rounds, args.frontend)
+            result = trial(compiler.resolve(), entry, args)
             if args.json:
                 print(json.dumps(dict(compiler=str(compiler), files=args.files, functions=args.functions,
-                                      frontend=args.frontend, milliseconds=result)), flush=True)
+                                      frontend=args.frontend, definitions=args.definitions, milliseconds=result)), flush=True)
             else:
                 mode = "frontend only" if args.frontend else "includes editor debounce"
                 print(f"{compiler} • {args.files} files • {args.rounds} rounds • {mode}")

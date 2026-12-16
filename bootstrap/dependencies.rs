@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Recheck references to changed function interfaces, including stored
-//! functions and uses inside interpolated text. Identical spellings across
+//! Recheck references to changed functions, constants and type aliases,
+//! including uses inside interpolated text. Identical spellings across
 //! namespaces may cause extra work, never an assumption about name binding.
 use super::Snapshot;
 use std::collections::BTreeMap;
 
 #[cfg(rv_scanner)]
-use super::super::scanner::dependent_bodies;
+use super::super::scanner::{definition_ranges, dependent_bodies};
 
 #[cfg(not(rv_scanner))]
 fn dependent_bodies(callers: Vec<Vec<usize>>, mut changes: Vec<usize>) -> Vec<bool> {
@@ -18,6 +18,59 @@ fn dependent_bodies(callers: Vec<Vec<usize>>, mut changes: Vec<usize>) -> Vec<bo
         }
     }
     affected
+}
+
+#[cfg(not(rv_scanner))]
+fn definition_ranges(words: &[&str]) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut depth = 0usize;
+    let mut pos = 0;
+    while pos < words.len() {
+        match words[pos] {
+            "{" => depth += 1,
+            "}" => depth = depth.saturating_sub(1),
+            "const" | "type"
+                if depth == 0 && (pos == 0 || matches!(words[pos - 1], ";" | "}" | "pub")) =>
+            {
+                let name = pos + 1;
+                let mut end = name;
+                while end < words.len() && !matches!(words[end], ";" | "{" | "}") {
+                    end += 1;
+                }
+                if end >= name + 3 && words.get(end) == Some(&";") {
+                    ranges.push((name, end));
+                    pos = end;
+                }
+            }
+            _ => (),
+        }
+        pos += 1;
+    }
+    ranges
+}
+
+// Split only after a structural change. Keep the kind, visibility and
+// delimiters of each definition in the surrounding structure.
+struct Definitions<'a> {
+    other: Vec<&'a str>,
+    items: Vec<&'a [&'a str]>,
+}
+
+impl<'a> Definitions<'a> {
+    fn read(words: &'a [&str]) -> Self {
+        let mut other = Vec::new();
+        let mut items = Vec::new();
+        let mut first = 0;
+        if words.iter().any(|w| matches!(*w, "const" | "type")) {
+            for (name, end) in definition_ranges(words) {
+                other.extend_from_slice(&words[first..name]);
+                items.push(&words[name..end]);
+                first = end;
+            }
+        }
+        other.extend_from_slice(&words[first..]);
+        Self { other, items }
+    }
 }
 
 struct Headers<'a> {
@@ -59,15 +112,17 @@ impl<'a> Headers<'a> {
 }
 
 pub(super) fn reuse(files: &[(&Snapshot, &Snapshot)]) -> Option<Vec<Vec<Option<usize>>>> {
+    let mut structures = Vec::new();
     let mut indexes = Vec::new();
     let mut changed = Vec::new();
     let mut names = BTreeMap::new();
     for &(before, after) in files {
         let old = Headers::read(before)?;
         let new = Headers::read(after)?;
-        if old.structure != new.structure || old.methods.len() != new.methods.len() {
+        if old.methods.len() != new.methods.len() {
             return None;
         }
+        structures.push((old.structure, new.structure));
         let mut previous = vec![None; after.bodies.len()];
         for (&key, &(index, header)) in &new.functions {
             match old.functions.get(key) {
@@ -94,7 +149,49 @@ pub(super) fn reuse(files: &[(&Snapshot, &Snapshot)]) -> Option<Vec<Vec<Option<u
         }
     }
 
+    let mut definitions = Vec::new();
+    let mut other = Vec::new();
+    if structures.iter().any(|(before, after)| before != after) {
+        // Unchanged files can forward a changed name through an alias or a
+        // derived constant. Keep those edges, including across module imports.
+        for (before, after) in &structures {
+            let new = Definitions::read(after);
+            if before != after {
+                let old = Definitions::read(before);
+                if old.other != new.other || old.items.len() != new.items.len() {
+                    return None;
+                }
+                for (a, b) in old.items.iter().zip(&new.items) {
+                    if a[0] != b[0] {
+                        return None;
+                    }
+                    if a != b {
+                        changed.push(b[0]);
+                    }
+                }
+            }
+            other.extend(new.other);
+            for item in new.items {
+                let next = names.len();
+                names.entry(item[0]).or_insert(next);
+                definitions.push(item);
+            }
+        }
+    }
+
     let mut callers = vec![vec![]; names.len()];
+    let mut connect = |caller: usize, word: &str| {
+        if let Some(&id) = names.get(word) {
+            if caller != id && callers[id].last() != Some(&caller) {
+                callers[id].push(caller);
+            }
+        }
+    };
+    for item in definitions {
+        for &word in &item[1..] {
+            connect(names[item[0]], word);
+        }
+    }
     for &(_, file) in files {
         for (body, head) in file.bodies.iter().zip(&file.headers) {
             let caller = names[file.interface.words[head.name].as_str()];
@@ -105,11 +202,7 @@ pub(super) fn reuse(files: &[(&Snapshot, &Snapshot)]) -> Option<Vec<Vec<Option<u
             for word in
                 file.text[start..body.end].split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
             {
-                if let Some(&id) = names.get(word) {
-                    if caller != id && callers[id].last() != Some(&caller) {
-                        callers[id].push(caller);
-                    }
-                }
+                connect(caller, word);
             }
         }
     }
@@ -117,6 +210,14 @@ pub(super) fn reuse(files: &[(&Snapshot, &Snapshot)]) -> Option<Vec<Vec<Option<u
         callers,
         changed.into_iter().map(|name| names[name]).collect(),
     );
+    // Records, implementations and method signatures can expose a value
+    // implicitly. Recheck the project when a changed name reaches one.
+    if other
+        .iter()
+        .any(|word| names.get(word).is_some_and(|&id| affected[id]))
+    {
+        return None;
+    }
     for (row, &(_, file)) in indexes.iter_mut().zip(files) {
         for (old, head) in row.iter_mut().zip(&file.headers) {
             if affected[names[file.interface.words[head.name].as_str()]] {
