@@ -80,6 +80,8 @@
 
 ### Fixed
 
+- The standalone symbol index check now includes its generic header parser and covers nested function types in a qualified trait implementation, including incomplete headers.
+
 - The full function-reference test now instantiates array lengths with a constant and uses concrete byte readers and writers for stream bounds.
 
 - The HTML manual builds with the new collection extensions. Their native examples and signatures remain in the reference while the example runner loads the collection operations it supports.

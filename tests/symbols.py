@@ -10,7 +10,9 @@ from module_examples import ROOT, STAGES, program
 with TemporaryDirectory(prefix="RustV symbol scan ") as temp:
     work = Path(temp)
     source = work / "symbols.rv"
-    source.write_text((ROOT / "compiler/symbols.rv").read_text(encoding="utf-8") + """
+    indexer = "\n".join((ROOT / "compiler" / name).read_text(encoding="utf-8")
+                        for name in ("generics.rv", "symbols.rv"))
+    source.write_text(indexer + """
 fn main() -> result<unit> {
     let words = [
         "struct", "Point", "(", "int", "x", ")", ";",
@@ -27,6 +29,10 @@ fn main() -> result<unit> {
         "}",
         "impl", "other", ".", "Show", "for", "Tag", "{",
             "fn", "show", "(", "self", ")", "{", "}",
+        "}",
+        "impl", "<", "T", ">", "other", ".", "Read", "<", "fn", "(", "T", ")", "-", ">",
+            "list", "<", "T", ">", ">", "for", "Cell", "<", "T", ">", "{",
+            "fn", "read", "(", "self", ")", "{", "}",
         "}",
         "fn", "unfinished", "(",
     ];
@@ -74,6 +80,8 @@ Point impl Read {
 Point fn get {
 Tag impl other {
 Tag fn show {
+Cell impl < {
+Cell fn read {
 - fn unfinished EOF
 """)
     for tail in ("Read(", "Read((T,", "Read { list<T> items,", "Read { fn(T) ->", "Read(bool }", "Read { T name )"):
