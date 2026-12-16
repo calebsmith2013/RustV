@@ -10,6 +10,31 @@ pub(crate) struct Failure {
     pub missing_end: bool,
 }
 
+// The diagnostic and both fix clients use the same set of statement starts.
+pub(crate) fn statement_start(word: &str) -> bool {
+    #[cfg(rv_scanner)]
+    { super::super::scanner::rv_statement_start(word.to_owned()) }
+    #[cfg(not(rv_scanner))]
+    { matches!(word, "let" | "return" | "if" | "while" | "for" | "match" | "loop"
+        | "break" | "continue" | "defer" | "spawn") }
+}
+
+pub(crate) fn add_hint(words: &[String], at: usize, message: &mut String) -> bool {
+    let word = words[at].as_str();
+    let missing_end = message.starts_with("expected ;, got ") && statement_start(word);
+    if missing_end {
+        message.push_str(&format!("\n  = insert `;` before `{word}`"));
+    } else if message == "expected an expression before ;" && at > 0 && words[at - 1] == "=" {
+        message.push_str("\n  = provide a value after `=`");
+    } else if let Some(name) = message.strip_prefix("cannot modify immutable binding ") {
+        if words[..at].windows(2).any(|p| p[0] == "let" && p[1] == name) {
+            let hint = format!("\n  = declare `let mut {name}` if this binding should change");
+            message.push_str(&hint);
+        }
+    }
+    missing_end
+}
+
 #[cfg(rv_scanner)]
 use super::super::scanner::{recovery_plan, rv_Recovery as Plan};
 
@@ -38,6 +63,12 @@ fn recovery_plan(
             "}" | "@}" if depth == 0 => return Plan::v_Body,
             "}" | "@}" => depth -= 1,
             _ => (),
+        }
+        if pos < at && depth == 0 && word == "}" && pos + 1 < close
+            && matches!(words[start].as_str(), "if" | "match" | "while" | "for" | "loop" | "defer")
+            && statement_start(&words[pos + 1])
+        {
+            start = pos + 1;
         }
         if pos == at && missing_end {
             return Plan::v_Semicolon;

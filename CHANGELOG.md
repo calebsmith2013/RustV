@@ -80,6 +80,8 @@
 
 ### Fixed
 
+- Checks and editor fixes recognize missing semicolons before `defer`, `spawn`, `loop`, `break` and `continue`. A completed loop or cleanup block no longer hides independent errors after a broken initializer.
+
 - The standalone symbol index check now includes its generic header parser and covers nested function types in a qualified trait implementation, including incomplete headers.
 
 - The full function-reference test now instantiates array lengths with a constant and uses concrete byte readers and writers for stream bounds.

@@ -63,6 +63,37 @@ with TemporaryDirectory(prefix="RustV recovery ") as tmp:
     assert unexpected["message"] == "unexpected character '🫖'", unexpected
     a.write_text("fn main() { let x = ;")
     assert len(issues(a)) == 1
+    actions = """fn child() {}
+fn main() {
+    let a = 1 // keep me
+    defer { print(int_text(a)); }
+    let b = 2
+    spawn child();
+    let c = 3
+    loop {
+        let _d = a + b
+        break;
+    }
+    while false {
+        let _e = c
+        continue;
+    }
+}
+"""
+    a.write_text(actions.replace("while false", "let x = ; while false"))
+    rows = issues(a)
+    assert len(rows) == 6 and "provide a value" in rows[4]["help"][0], rows
+    heads = ("defer", "spawn", "loop", "break", "continue")
+    assert [r["help"][0] for r in rows if r["help"][0].startswith("insert")] == [
+        f"insert `;` before `{word}`" for word in heads], rows
+    for driver in STAGES:
+        a.write_text(actions)
+        preview = run(driver, "fix", a, "--dry-run", code=0)
+        assert preview.stdout.count("Insert the missing semicolon") == len(heads), preview
+        assert a.read_text() == actions
+        run(driver, "fix", a, code=0)
+        assert "1; // keep me" in a.read_text()
+        run(driver, "check", "--fast", a, code=0)
     original = "fn main() {\n    let n = 1 // item\n    let x = n + 1\n    return;\n}\n"
     for driver in STAGES:
         a.write_text(original)

@@ -32,7 +32,7 @@ Use `rustv check --fast --json` to check sources in an editor script or a contin
 {"format":"rustv-check-v1","ok":true,"diagnostics":[]}
 ```
 
-When a statement fails to parse, RustV can continue with independent statements or functions in the same check. It retries up to seven times after the first failure. An unbalanced body or broken declaration can still stop the check. An initializer used later in a function may cause RustV to skip the rest of that body to avoid reporting spurious missing names. The compiler never builds from recovered input.
+When a statement fails to parse, RustV can continue with independent statements or functions in the same check. It retries up to seven times after the first failure. An unbalanced body or broken declaration can still stop the check. An initializer used later in a function may cause RustV to skip the rest of that body to avoid reporting spurious missing names. For a missing semicolon before a statement such as `defer` or `continue`, `rustv fix --dry-run` previews the insertion before any trailing comment. The compiler never builds from recovered input.
 
 A diagnostic includes `severity`, an optional error `code`, `message`, a list of `help` strings and a `location`. When a function call has several invalid arguments, each one gets its own entry. Follow `related` to find other locations such as the function declaration. Workspace errors for a particular member include `package`.
 

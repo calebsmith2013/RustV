@@ -4,6 +4,16 @@
 // name would produce a misleading second error.
 copy enum Recovery { Semicolon, Remove(int, int), Body }
 
+// A missing terminator before these statements can be repaired without
+// discarding the following statement or the binding before it.
+fn statement_start(text word) -> bool {
+    match word {
+        "let" | "return" | "if" | "while" | "for" | "match" | "loop" |
+        "break" | "continue" | "defer" | "spawn" { true }
+        _ { false }
+    }
+}
+
 fn recovery_plan(list<text> words, int open, int close, int at, bool missing_end) -> Recovery {
     let mut start = open + 1;
     let mut depth = 0;
@@ -14,6 +24,14 @@ fn recovery_plan(list<text> words, int open, int close, int at, bool missing_end
         } else if word == "}" || word == "@}" {
             if depth == 0 { return Recovery::Body; }
             depth -= 1;
+        }
+        // A completed block statement may have no trailing semicolon.
+        // Keep it intact when isolating a later broken initializer.
+        if pos < at && depth == 0 && word == "}" && pos + 1 < close &&
+            (words[start] == "if" || words[start] == "match" || words[start] == "while" ||
+             words[start] == "for" || words[start] == "loop" || words[start] == "defer") &&
+            statement_start(words[pos + 1]) {
+            start = pos + 1;
         }
         if pos == at && missing_end { return Recovery::Semicolon; }
         if word != ";" || depth != 0 { continue; }

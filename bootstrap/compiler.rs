@@ -723,24 +723,14 @@ fn compile_file(
     libraries.lantern |= imports_lantern;
     libraries.standard.extend(parser.standard.iter().cloned());
     let items = parser.items(libraries.abi.as_mut(), libraries.host_declarations)
-        .map_err(|mut message| {
+        .map_err(|message| {
+            #[cfg(not(target_arch = "wasm32"))]
+            let mut message = message;
             #[cfg(not(target_arch = "wasm32"))]
             if libraries.complete_types && !libraries.for_cargo && !libraries.synchronous {
                 let at = (starts.len() - parser.words.len()).saturating_sub(1);
                 if let Some(&offset) = starts.get(at) {
-                    let word = parser.words.tokens()[at].as_str();
-                    let missing_end = matches!(word, "let" | "return" | "if" | "while" | "for" | "match")
-                        && message.starts_with("expected ;, got ");
-                    if missing_end {
-                        message.push_str(&format!("\n  = insert `;` before `{word}`"));
-                    } else if message == "expected an expression before ;" && at > 0 && parser.words.tokens()[at - 1] == "=" {
-                        message.push_str("\n  = provide a value after `=`");
-                    } else if let Some(name) = message.strip_prefix("cannot modify immutable binding ") {
-                        if parser.words.tokens()[..at].windows(2).any(|p| p[0] == "let" && p[1] == name) {
-                            let hint = format!("\n  = declare `let mut {name}` if this binding should change");
-                            message.push_str(&hint);
-                        }
-                    }
+                    let missing_end = frontend::recovery::add_hint(parser.words.tokens(), at, &mut message);
                     libraries.failure = Some(frontend::recovery::Failure {
                         path: input.to_owned(), offset, missing_end,
                     });

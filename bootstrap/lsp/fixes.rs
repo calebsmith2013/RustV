@@ -68,7 +68,8 @@ pub(super) fn suggestion(doc: &Document, i: usize, message: &str) -> Option<(Str
     }
     for line in lines {
         let line = line.strip_prefix("  = ").unwrap_or(line);
-        if i > 0 && matches!(old, "let" | "return" | "if" | "while" | "for" | "match")
+        if i > 0 && line.starts_with("insert `;` before ")
+            && super::super::frontend::recovery::statement_start(old)
             && line == format!("insert `;` before `{old}`")
             && !matches!(doc.word(i - 1), ";" | "{")
         {
