@@ -46,7 +46,7 @@
 
 - A trait with a direct or inherited `send` bound guarantees that its native methods can move between threads while suspended. This allows stored closures to call them through a generic receiver. If an implementation holds a non-sendable generic argument across a call, add `send` to that argument's type bound or finish using it before the call.
 
-- The source preview and capabilities guide link to the new language and library features. The [development report](PROJECT-CONTEXT/development.md#measurements-against-006) includes editor latency, frontend time, instruction counts and heap measurements against the untagged 0.0.6 snapshot.
+- The source preview and capabilities guide link to the new language and library features. The [Linux benchmarks](PROJECT-CONTEXT/development.md#measurements-against-006) measured 31.43% less combined frontend time and 50.03% fewer compiler allocations across four workloads against the untagged 0.0.6 snapshot. Editor diagnostics arrived within 41 ms for all 468 measured edits.
 
 - Portable SDK installation tests now run the native cross-target model and cleanup error check from outside the source tree.
 

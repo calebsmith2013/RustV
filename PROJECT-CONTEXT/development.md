@@ -12,38 +12,46 @@ Use the [untagged 0.0.6 snapshot](https://github.com/ktheindifferent/RustV/commi
 
 1. The [language guide](../docs/language.md) covers associated types, generic traits, `where` clauses, six small integer types, fixed-size arrays, closure and nested generic inference, and `defer`.
 2. [Typed instructions](architecture.md#typed-instructions) drive checks, folding and emission for operators, calls and exits. The [incremental frontend](architecture.md#incremental-source-checks) rechecks affected functions after edits to function interfaces, constants and type aliases. The Rust seed is independent. Rust still provides the driver, parts of the checker and the native backend.
-3. The [library](library.md) adds rings, bitsets, hash collections, complex numbers, polynomial operations, integration, binary layouts and streaming decoders, text storage and Unicode operations, search, sorting and combinatorics. Native programs also have reader and writer traits, buffered pipelines, parallel iterators, pools and scopes. The [manual](../docs/api.md) indexes 2,442 calls. `rustv --modules --json` lists 70 native modules, 25 synchronous and 35 compiled web modules.
+3. The [library](library.md) adds rings, bitsets, hash collections, complex numbers, polynomial operations, integration, binary layouts and streaming decoders, text storage and Unicode operations, search, sorting and combinatorics. Native programs also have reader and writer traits, buffered pipelines, parallel iterators, pools and scopes. The [manual](../docs/api.md) grew from 2,258 to 2,442 calls, adding 174 standard library calls and ten core calls. `rustv --modules --json` lists 70 native modules, 25 synchronous and 35 compiled web modules.
 4. See the measured results below. The [bootstrap report](../tools/bootstrap_report.py) counted 36 RustV components and 103 functions across the three stages, up from 23 and 75. The target was at least 35 components.
-5. Multi-error reports include suggestions and verified fixes. The [verification guide](verification.md) covers randomized programs, typed diagnostics, cross-target behavior and profiling.
+5. Multi-error reports include suggestions and verified fixes. The [verification guide](verification.md) covers randomized programs, typed diagnostics, cross-target behavior and profiling. [One cross-target test](../tests/target_pipeline.rv) decodes records from two byte chunks, counts typed keys and checks deferred cleanup on success and failure.
 
 ### Measurements against 0.0.6
 
-Compare [`696977a`](https://github.com/ktheindifferent/RustV/commit/696977a) with [`8c4c731`](https://github.com/ktheindifferent/RustV/commit/8c4c731). Both stage-one drivers used `-Copt-level=2` and rustc 1.99.0-nightly (`8ab9fdff5`) on a shared x86-64 Linux host on 2026-12-16. Both translated the same 23 baseline compiler files and the same generated inputs. Input hashes matched. Every timed and profiled translation reproduced that driver's warmup output.
+Compare [`0cef5dd`](https://github.com/ktheindifferent/RustV/commit/0cef5dd) with [`8c4c731`](https://github.com/ktheindifferent/RustV/commit/8c4c731). Both stage-one drivers used `-Copt-level=2` and rustc 1.99.0-nightly (`8ab9fdff5`) on a shared x86-64 Linux host on 2026-12-16. Both translated the same 23 baseline compiler files and the same generated inputs. Input hashes matched. Every timed and profiled translation reproduced that driver's warmup output.
 
 | Translation workload | Allocations before → after | Peak live bytes before → after | Instructions saved | Time saved across five runs |
 | --- | ---: | ---: | ---: | ---: |
-| Compiler sources | 113,262 → 86,289 | 1,263,591 → 1,260,737 | 17.4% | 8.8–14.3% |
-| Generic headers | 107,580 → 63,697 | 2,778,090 → 2,212,605 | 26.8% | 28.0–32.9% |
-| Comparisons | 74,470 → 46,880 | 1,811,417 → 1,561,532 | 22.4% | 15.6–18.4% |
-| 4,000 linked variables | 243,241 → 72,275 | 5,716,684 → 5,495,993 | 53.4% | 47.2–49.4% |
+| Compiler sources | 113,262 → 86,289 | 1,263,591 → 1,260,737 | 17.3% | 12.18% to 17.61% |
+| Generic headers | 107,580 → 63,697 | 2,778,090 → 2,212,605 | 26.8% | 26.80% to 32.26% |
+| Comparisons | 74,470 → 46,880 | 1,811,417 → 1,561,532 | 22.4% | −8.54% to 19.56% |
+| 4,000 linked variables | 243,241 → 72,275 | 5,716,684 → 5,495,993 | 53.4% | 46.99% to 74.90% |
 
-- **Frontend time** fell by a median **30.68%** against a 25% goal. Each run compared the sums of the four workload medians over 61 interleaved rounds after warmup. The five reductions were 30.68%, 29.12%, 30.50%, 32.39% and 30.92%. These measurements exclude native compilation and linking.
-- **Generic translation** used **26.81% fewer instructions** against a 20% goal. The medians of seven full user-space counts were 64,170,586 and 46,967,943 instructions. All four workloads together used 36.09% fewer instructions.
-- **Heap allocations** fell by **50.03%** against a 20% goal, from 538,553 to 269,141 across four translations. Total bytes allocated fell by 17.40%, from 42,557,464 to 35,150,350. Compare live peaks separately per process.
-- **Editor diagnostics** arrived within the 50 ms goal on all 468 edits. The median was 16.7 ms, the 95th percentile 23.0 ms and the maximum 44.2 ms. The four initial document opens took 16.9–44.5 ms and are counted separately. The timing includes the editor delay, transport and indexing in a 12-file project with 176 library functions.
+- **Frontend time** fell by a median **31.43%** against a 25% goal. Each run compared the sums of the four workload medians over 61 interleaved rounds after warmup. The five reductions were 31.43%, 52.63%, 31.05%, 35.41% and 31.43%. These measurements exclude native compilation and linking.
+- **Generic translation** used **26.79% fewer instructions** against a 20% goal. The medians of seven full user-space counts were 64,165,639 and 46,978,275 instructions. All four workloads together used 36.04% fewer instructions.
+- **Heap allocations** fell by **50.03%** against a 20% goal, from 538,553 to 269,141 across four translations. Total bytes allocated fell by 17.40%, from 42,557,464 to 35,150,346. Compare live peaks separately per process.
+- **Editor diagnostics** arrived within the 50 ms goal on all 468 edits. The median was 15.5 ms, the 95th percentile 18.8 ms and the maximum 41.0 ms. The four initial document opens took 17.3–42.2 ms and are counted separately. The timing includes the editor delay, transport and indexing in a 12-file project with 176 library functions.
 
 | Editor change | 0.0.6 median | 0.0.7 median | 0.0.7 p95 |
 | --- | ---: | ---: | ---: |
-| Valid function body | 68.2 ms | 16.0 ms | 18.6 ms |
-| Argument type error | 69.1 ms | 17.4 ms | 24.3 ms |
-| Repair | 68.2 ms | 16.4 ms | 18.7 ms |
-| Added function | 91.8 ms | 21.0 ms | 22.5 ms |
-| Array length constant | — | 12.4 ms | 23.2 ms |
-| Array element alias | — | 12.2 ms | 23.4 ms |
+| Valid function body | 67.6 ms | 15.4 ms | 17.9 ms |
+| Argument type error | 68.7 ms | 16.0 ms | 18.9 ms |
+| Repair | 68.2 ms | 15.5 ms | 18.2 ms |
+| Added function | 82.9 ms | 16.4 ms | 18.5 ms |
+| Array length constant | — | 10.9 ms | 18.3 ms |
+| Array element alias | — | 11.1 ms | 19.3 ms |
 
-Each row combines two runs of 39 changes. Reverse the driver order on the second run. The array tests require 0.0.7. The current checker alone took a median 5.0 ms for a valid body edit.
+Each row combines two runs of 39 changes. Reverse the driver order on the second run. The array tests require 0.0.7. The current checker alone took a median 5.3 ms for a valid body edit.
 
-Shared-host results can vary. In an earlier series during development, one of five runs saved only 19.38% overall and its comparison workload took 31.4% longer. Keep the complete range when repeating the measurements.
+Shared-host results vary. In the second run the linked-variable case saved 74.90% while the comparison case took 8.54% longer. Both extremes are included. An earlier development run saved only 19.38% overall. Keep the complete range when repeating the measurements.
+
+### Cost of indexing editor references
+
+Before the index, [`ced37bb`](https://github.com/ktheindifferent/RustV/commit/ced37bb) took 50.2 ms on one constant edit. Compare that driver with [`0cef5dd`](https://github.com/ktheindifferent/RustV/commit/0cef5dd) to isolate the change. The [request stream](../docs/toolchain.md#replay-editor-changes) for each workload contained one opening and 70 edits. Each pair of drivers returned identical diagnostics and reuse counts.
+
+The median of seven `perf` counts fell by **38.88%** for a constant, **38.91%** for an alias and **39.98%** for adding a function. Creating the index cost 6.81% more instructions for an opening alone. The run of ordinary body edits used 0.61% more instructions including the opening. On the constant workload, DHAT reported a peak of 700,510 live bytes, up from 681,905.
+
+Use the current `tools/bench_edits.py --emit-stream` with each of `constant`, `alias`, `signature` and `edit` and pass `--rounds 70`. Use `--emit-stream constant --rounds 0` for the opening alone. Alternate driver order and redirect the saved input again for each process.
 
 ### Reproduce the measurements
 
