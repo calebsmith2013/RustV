@@ -86,6 +86,8 @@ This release includes the 0.0.5 and 0.0.6 development snapshots documented below
 
 ### Fixed
 
+- The [Linux SDK checker](docs/README.md#run-lessons-from-an-installation) stages each program’s declared assets in a fresh project directory. The station-sign example can read its greeting fixture during `--all-lessons` and the default package check.
+
 - The offline manual tests check exactly which `option` and `result` calls the interpreter can run and exercise explicit generic calls there. The [stored function](docs/language.md#function-values) check runs on native, synchronous and compiled WebAssembly targets, which support saving a generic function for later use.
 
 - `numeric.quadratic` keeps finite roots when an intermediate ratio would overflow. Near a repeated root it distinguishes real and complex pairs even when the products in the discriminant round to the same value.

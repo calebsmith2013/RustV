@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -161,12 +162,16 @@ def check_lessons(sdk, work, all_lessons):
             if not replay.is_relative_to(sdk) or replay.suffix != ".json":
                 raise ValueError(f"unexpected lesson replay {replay}")
             json.loads(replay.read_text())
+        assets = {}
         for name in item.get("assets", []):
+            if Path(name).is_absolute() or ".." in Path(name).parts:
+                raise ValueError(f"unexpected lesson asset {name}")
             asset = (source.parent / name).resolve(strict=True)
             if not asset.is_relative_to(source.parent) or not asset.is_file():
                 raise ValueError(f"unexpected lesson asset {asset}")
+            assets[name] = asset
         if not all_lessons and item["id"] not in {
-            "names", "contrast", "station-report", "swatches", "kingfisher", "ferry", "lens"
+            "names", "contrast", "station-report", "test-a-sign", "swatches", "kingfisher", "ferry", "lens"
         }:
             continue
         if item.get("visual") and not (sdk / "lantern-engine").is_dir():
@@ -180,8 +185,15 @@ def check_lessons(sdk, work, all_lessons):
         if item.get("live"):
             image = work / (item["id"] + ".png")
             runtime = dict(env, RUSTV_LANTERN_PREVIEW_FRAME="17", RUSTV_LANTERN_PREVIEW_FILE=str(image))
-        output = subprocess.run([binary, *item.get("args", [])], input=item.get("stdin", "").encode(),
-                                capture_output=True, env=runtime, cwd=work, timeout=15)
+        # Runtime fixtures are relative to the project, even for a standalone
+        # executable. Keep edits and undeclared files out of the next run.
+        with tempfile.TemporaryDirectory(dir=work) as project:
+            for name, asset in assets.items():
+                target = Path(project) / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(asset, target)
+            output = subprocess.run([binary, *item.get("args", [])], input=item.get("stdin", "").encode(),
+                                    capture_output=True, env=runtime, cwd=project, timeout=15)
         if item.get("live") and not image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
             raise RuntimeError(f"no preview for {item['id']}")
         if output.returncode or output.stderr or output.stdout != item["output"].encode():

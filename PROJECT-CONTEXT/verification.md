@@ -29,6 +29,8 @@ To verify linking too, build `make compiler-lantern` with a matching engine chec
 
 Linux archives ship package sources with their unit tests. Keep the package file patterns in `tools/package_backend.py` and `LINUX_SDK_INPUTS` aligned when adding modules. `tools/check_staged_sdk.py` checks the extracted archive for nested metrics tests.
 
+Run `python3 tools/check_staged_sdk.py build/rustv-linux-lantern-web-sdk.tar.gz --all-lessons` to exercise every bundled program. The checker copies the assets declared in `docs/tutorials/lessons.json` into an isolated working directory per program. The native `test.fixture` reads relative to that directory. Keep `test-a-sign` in the default smoke test and run `python3 tests/sdk_package_list.py` for file isolation and path checks.
+
 Run `make compiler-lantern-web docs` before `python3 tests/web_target.py build/lantern-local --browser --compare-playground` to check exports, native preview frames, audio samples and offline players. The local SDK links `site` to `../site` so the browser export uses the checkout manual even when it was built later. `tests/lantern_build.py` checks the link. Distributable SDKs package the actual files. A new visual project has both `main.rv` and `RustV.toml`. Compare their bytes before and after export. During replay the compiled player sets an exit status only on its last frame. Check `game.number` on earlier frames.
 
 For a long manual comparison during SDK development, set `RUSTV_DOCS_SDK` to a complete, matched native SDK directory and `RUSTV_LANTERN_SDK` to its engine-enabled counterpart. `python3 tests/docs.py` uses those drivers while comparing each example. Replacing libraries in the active build directory during a comparison can mix versions.
