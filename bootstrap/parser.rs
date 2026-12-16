@@ -1,6 +1,7 @@
 use super::{
     abi::Interface,
     flow::Action as FlowOp,
+    ir::{Instruction, Op},
     declarations::{Declarations, Fields},
     Result,
 };
@@ -2369,7 +2370,8 @@ impl Parser {
                 if pending.is_none() && operators.is_empty() {
                     let end = self.expression_type(scope, right);
                     let graph = &mut self.declarations.typing.graph;
-                    let result = graph.binary((first, ty), &op, position, (right, end));
+                    let instruction = Instruction::binary((first, ty), &op, position, (right, end))?;
+                    let result = graph.check_operation(instruction).result;
                     graph.remember(first, self.words.pos, result);
                     lhs = super::scanner::binary_pair(lhs, op, rhs);
                     break;
@@ -2394,7 +2396,8 @@ impl Parser {
                     let (b, y, _) = operands[op + 1];
                     let position = operands[op].2;
                     let name = binary_operator(&self.words.all[position..]).unwrap();
-                    operands[left].1 = graph.binary((a, x), name, position, (b, y));
+                    let instruction = Instruction::binary((a, x), name, position, (b, y))?;
+                    operands[left].1 = graph.check_operation(instruction).result;
                 }
                 graph.remember(first, self.words.pos, operands[0].1);
                 lhs = code;
@@ -2419,7 +2422,8 @@ impl Parser {
                 if optional { self.flow.close(); }
                 let right = self.expression_type(scope, start);
                 let graph = &mut self.declarations.typing.graph;
-                let result = graph.binary((first, left), &op, position, (start, right));
+                let instruction = Instruction::binary((first, left), &op, position, (start, right))?;
+                let result = graph.check_operation(instruction).result;
                 graph.remember(first, self.words.pos, result);
                 // Match compiler/expressions.rv. Only the literal can skip
                 // the payload's equality bound, on either side of the test.
@@ -2869,8 +2873,35 @@ impl Parser {
         Ok((code, true))
     }
 
+    // Plain local writes have no field lookup, delayed index or temporary
+    // borrow. Keep the resolved operands as positions through emission.
+    fn local_store(&mut self, scope: &Scope, code: &mut String) -> bool {
+        let [dst, op, src, end, ..] = self.words.as_slice() else { return false };
+        if op != "=" || end != ";" || self.trace.is_some() || scope.counter_guard.is_some()
+            || !matches!(scope.bindings.get(dst), Some(Binding::Mutable))
+            || !matches!(scope.bindings.get(src), Some(Binding::Mutable | Binding::Immutable))
+        {
+            return false;
+        }
+        let first = self.words.pos;
+        let ty = |name: &str| scope.types.get(name).copied().unwrap_or_default();
+        let Ok(instruction) = Instruction::binary((first, ty(dst)), op, first + 1, (first + 2, ty(src)))
+            else { return false };
+        scope.access(dst, first, true);
+        scope.record(src, first + 2);
+        let store = self.declarations.typing.graph.check_operation(instruction);
+        code.push_str("p_");
+        code.push_str(dst);
+        code.push_str(if store.snapshot { " = Clone::clone(&p_" } else { " = p_" });
+        code.push_str(src);
+        code.push_str(if store.snapshot { ");\n" } else { ";\n" });
+        self.words.pos += 4;
+        true
+    }
+
     fn statement_inner(&mut self, scope: &mut Scope, code: &mut String) -> Result<()> {
         use syntax::rv_Statement::*;
+        if self.local_store(scope, code) { return Ok(()); }
         let first = self.words.pos;
         let (form, next) = syntax::statement(
             self.words.all.clone(), first, scope.loop_kind != LoopKind::Outside,
@@ -3007,28 +3038,27 @@ impl Parser {
                     scope.transfer = syntax::rebind_argument(self.words.all.clone(), first);
                 }
                 let value = self.expression(scope, 0)?;
-                if ty != 0 {
-                    let right = self.expression_type(scope, start);
-                    self.declarations.typing.graph.binary((first, ty), &op, position, (start, right));
-                }
+                let right = self.expression_type(scope, start);
+                let instruction = Instruction::binary((first, ty), &op, position, (start, right))?;
+                let checked = self.declarations.typing.graph.check_operation(instruction);
                 let value = if let Some(guard) = scope.counter_guard.take() {
                     format!("if {guard} {{ {value} }} else {{ 0 }}")
                 } else { value };
                 // Bind the right side once, after the indices and before
                 // borrowing the destination. An assignment method fixes
                 // the rhs type even for a payload inferred through `?`.
-                let method = match op.as_str() {
-                    "+=" => Some("RvAdd::rv_add_assign"),
-                    "-=" => Some("RvNumber::rv_sub_assign"),
-                    "*=" => Some("RvNumber::rv_mul_assign"),
-                    "/=" => Some("RvNumber::rv_div_assign"),
-                    "%=" => Some("RvNumber::rv_rem_assign"),
-                    "&=" => Some("RvInteger::rv_and_assign"),
-                    "|=" => Some("RvInteger::rv_or_assign"),
-                    "^=" => Some("RvInteger::rv_xor_assign"),
-                    "<<=" => Some("RvInteger::rv_shl_assign"),
-                    ">>=" => Some("RvInteger::rv_shr_assign"),
-                    "=" => None,
+                let method = match checked.instruction.op {
+                    Op::v_Add => Some("RvAdd::rv_add_assign"),
+                    Op::v_Subtract => Some("RvNumber::rv_sub_assign"),
+                    Op::v_Multiply => Some("RvNumber::rv_mul_assign"),
+                    Op::v_Divide => Some("RvNumber::rv_div_assign"),
+                    Op::v_Remainder => Some("RvNumber::rv_rem_assign"),
+                    Op::v_BitAnd => Some("RvInteger::rv_and_assign"),
+                    Op::v_BitOr => Some("RvInteger::rv_or_assign"),
+                    Op::v_BitXor => Some("RvInteger::rv_xor_assign"),
+                    Op::v_ShiftLeft => Some("RvInteger::rv_shl_assign"),
+                    Op::v_ShiftRight => Some("RvInteger::rv_shr_assign"),
+                    Op::v_Store => None,
                     _ => return Err(format!("unsupported assignment operator `{op}`")),
                 };
                 if let Some(index) = element {

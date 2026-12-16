@@ -3,6 +3,7 @@
 //! by the host, unrecognized signatures and incomplete expressions. A "?" is
 //! a fresh inference variable, never shared between different calls.
 use super::interpolation::Field;
+use super::ir::{Checked, Instruction, Op, Rule};
 use std::borrow::Cow;
 use std::sync::Arc;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -823,58 +824,56 @@ impl Graph {
         }
     }
 
-    pub fn binary(
-        &mut self,
-        left: (usize, Id),
-        op: &str,
-        pos: usize,
-        right: (usize, Id),
-    ) -> Id {
-        let (at, lhs) = left;
-        let (start, rhs) = right;
-        let mut tag_only = false;
-        if matches!(op, "==" | "!=") {
-            // Comparing against a literal none() tests only the tag.
-            for (pos, ty) in [left, right] {
-                if self.empty_options.get(&ty).is_some_and(|literal| literal.outer == pos) {
-                    self.empty_options.remove(&ty);
-                    tag_only = true;
+    // A checked instruction can be consumed immediately. Delayed type
+    // variables keep their original slots until all constraints are solved.
+    pub fn check_operation(&mut self, instruction: Instruction) -> Checked {
+        use Rule::*;
+        let left = instruction.left;
+        let right = instruction.right;
+        let (lhs, rhs) = (left.ty, right.ty);
+        let mut tag = false;
+        if matches!(instruction.op, Op::v_Equal | Op::v_Unequal) {
+            for part in [left, right] {
+                if self.empty_options.get(&part.ty).is_some_and(|lit| lit.outer == part.token) {
+                    self.empty_options.remove(&part.ty);
+                    tag = true;
                 }
             }
         }
-        match op {
-            "&&" | "||" => {
-                let boolean = self.atom("bool");
-                self.expect(at, boolean, lhs);
-                self.expect(start, boolean, rhs);
-                boolean
+        let scalar = instruction.update && self.is_copy_scalar(rhs);
+        let (rule, snapshot) = instruction.plan(tag, scalar);
+        let mut result = lhs;
+        match rule {
+            v_Logical => {
+                result = self.atom("bool");
+                self.expect(left.token, result, lhs);
+                self.expect(right.token, result, rhs);
             }
-            "<<" | ">>" | "<<=" | ">>=" => {
+            v_Shift => {
                 let count = self.atom("int");
-                self.expect(start, count, rhs);
-                self.require(pos, lhs, Requirement::Integer);
-                lhs
+                self.expect(right.token, count, rhs);
+                self.require(instruction.site, lhs, Requirement::Integer);
             }
             _ => {
-                self.expect(start, lhs, rhs);
-                let requirement = match op {
-                    "==" | "!=" | "<" | "<=" | ">" | ">=" => {
-                        let check = if op == "==" || op == "!=" {
-                            Requirement::Equality
-                        } else { Requirement::Comparison };
-                        if !tag_only { self.require(pos, lhs, check); }
-                        return self.atom("bool");
-                    }
-                    "=" => return lhs,
-                    "+" => Requirement::Add,
-                    "+=" => Requirement::Append,
-                    "&" | "^" | "|" | "&=" | "^=" | "|=" => Requirement::Integer,
-                    _ => Requirement::Number,
+                self.expect(right.token, lhs, rhs);
+                if tag || matches!(rule, v_Equality | v_Ordering) {
+                    result = self.atom("bool");
+                }
+                let requirement = match rule {
+                    v_Equality => Some(Requirement::Equality),
+                    v_Ordering => Some(Requirement::Comparison),
+                    v_Sum => Some(Requirement::Add),
+                    v_Append => Some(Requirement::Append),
+                    v_Mask => Some(Requirement::Integer),
+                    v_Arithmetic => Some(Requirement::Number),
+                    _ => None,
                 };
-                self.require(pos, lhs, requirement);
-                lhs
+                if let Some(bound) = requirement {
+                    self.require(instruction.site, lhs, bound);
+                }
             }
         }
+        Checked { instruction, result, snapshot }
     }
 
     fn require(&mut self, pos: usize, id: Id, requirement: Requirement) {

@@ -42,6 +42,7 @@ mod play;
 #[cfg(not(target_arch = "wasm32"))]
 mod web;
 mod parser;
+mod ir;
 mod source_sites;
 mod calls;
 mod signatures;

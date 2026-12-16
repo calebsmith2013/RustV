@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct Row(int score, list<int> cells);
+
+fn copy_back<T>(mut T old, T value) -> T {
+    old = value;
+    old
+}
+
+fn main() -> result<unit> {
+    let mut source = Row(2, [3, 5]);
+    let mut dest = Row(0, [0]);
+    dest = source;
+    source.cells[1] ^= 1;
+    dest.cells[0] += dest.score;
+    let saved = copy_back(source, dest);
+    dest = dest;
+    dest.score *= 7;
+    if source.cells[0] != 3 || source.cells[1] != 4 {
+        return err("source");
+    }
+    if saved.cells[1] != 5 || saved.score != 2 {
+        return err("snapshot");
+    }
+    let mut mask = 1;
+    let update = 7;
+    mask = update;
+    mask <<= 65;
+    if mask != dest.score || mask + 3 * 2 != 20 {
+        return err("scalar");
+    }
+    let mut label = "first";
+    let item = "second";
+    label = item;
+    label += "!";
+    if label != "second!" || item != "second" {
+        return err("text");
+    }
+    print(f"{mask} {label} {saved.cells[0]}");
+    ok(())
+}

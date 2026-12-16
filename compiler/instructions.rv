@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Backend-independent decisions about typed operations. Types are slots
+// in the file's inference graph, including zero for an opaque host type.
+copy enum Opcode {
+    Store, Add, Subtract, Multiply, Divide, Remainder,
+    BitAnd, BitOr, BitXor, ShiftLeft, ShiftRight,
+    And, Or, Equal, Unequal, Less, LessEqual, Greater, GreaterEqual
+}
+copy enum OperandRule {
+    Same, Logical, Equality, Ordering, Arithmetic, Sum, Append, Mask, Shift
+}
+copy struct OperationPlan(OperandRule rule, bool snapshot);
+
+fn plan_operation(Opcode op, bool update, bool tag, bool scalar) -> OperationPlan {
+    let rule = match op {
+        Opcode::Store { OperandRule::Same }
+        Opcode::And | Opcode::Or { OperandRule::Logical }
+        Opcode::Equal | Opcode::Unequal {
+            if tag { OperandRule::Same } else { OperandRule::Equality }
+        }
+        Opcode::Less | Opcode::LessEqual | Opcode::Greater | Opcode::GreaterEqual {
+            OperandRule::Ordering
+        }
+        Opcode::Add { if update { OperandRule::Append } else { OperandRule::Sum } }
+        Opcode::BitAnd | Opcode::BitOr | Opcode::BitXor { OperandRule::Mask }
+        Opcode::ShiftLeft | Opcode::ShiftRight { OperandRule::Shift }
+        Opcode::Subtract | Opcode::Multiply | Opcode::Divide | Opcode::Remainder {
+            OperandRule::Arithmetic
+        }
+    };
+    // A borrowed location must retain the old value until the write.
+    OperationPlan(rule, update && !scalar)
+}

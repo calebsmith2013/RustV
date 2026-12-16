@@ -345,6 +345,12 @@ run independently before adding it to that set.
 
 `Scope::comparison_operand` in `bootstrap/parser.rs` allows Rust to borrow simple operands directly. Require full expression boundaries. `Parser::subscript` can borrow a known list element via `RvList::element_ref` when the receiver is a simple place, `Scope::pure_offset` identifies a safe index and the other operand is also a simple read. Test both an index and another operand that mutate the list with `python3 tests/borrowed_reads.py`. Keep snapshots for calls and other computed values. Check generated code and mutation order with `python3 tests/binary_expressions.py` and `node tests/tuples.cjs`. The driver also caches the RustV representation of each file's imports after its header and skips callback discovery for headers without `fn`. Verify with `python3 tests/signatures.py`, `python3 tests/value_calls.py` and `make bench-frontend`.
 
+## Typed instructions
+
+`bootstrap/ir.rs` describes binary operations and writes as an opcode, the operator location, operand locations and type slots. A slot stays valid as inference resolves it. Slot zero is reserved for opaque host values. The seed and `compiler/instructions.rv` select the operand constraints and snapshot policy. `Graph::check_operation` applies the constraints and returns a checked instruction with an output slot. The parser emits plain local stores directly, preserving snapshots of shared values. Keep indexed, borrowed, traced and conditional writes on the full place path. The representation is streamed. Calls, branches and foreign code still have separate lowering paths.
+
+Run `python3 tests/instructions.py`, `python3 tests/operator_order.py` and `python3 tests/bit_updates.py` to compare emission, aliasing, evaluation order and failed assignments.
+
 ## Compound assignments
 
 Keep `assignment_at` in `compiler/syntax.rv` in sync with the seed, `bit_assignment` in `bootstrap/parser.rs`, formatting and lint. Recognize `>>=` after a writable place. Scanning it as one token would break `list<list<int>>=...`. The scanner sees `<<=` as `<` followed by `<=`. The formatter must preserve the distinct tokens of a spaced `< < =`.

@@ -41,6 +41,7 @@ FIXTURES = {
     "csv_typed": 'CSV record 3 field "count": expected an integer\ntyped CSV ok\n',
     "borrowed_reads": "11\n",
     "text_bytes": "UTF-8 bytes ok\n",
+    "instructions": "14 second! 5\n",
     "bit_updates": "bit updates ok\n",
     "binary_packets": "binary ok\n",
     "value_transfers": "transfers ok\n",
