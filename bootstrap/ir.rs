@@ -75,6 +75,23 @@ impl Instruction {
         site: usize,
         right: (usize, Id),
     ) -> super::Result<Self> {
+        let (op, update) = Self::operator(token)?;
+        Ok(Self {
+            op,
+            site,
+            update,
+            left: Value {
+                token: left.0,
+                ty: left.1,
+            },
+            right: Value {
+                token: right.0,
+                ty: right.1,
+            },
+        })
+    }
+
+    pub fn operator(token: &str) -> super::Result<(Op, bool)> {
         use Op::*;
         let (op, update) = match token {
             "=" => (v_Store, true),
@@ -104,19 +121,7 @@ impl Instruction {
                 (kind, plain.is_some())
             }
         };
-        Ok(Self {
-            op,
-            site,
-            left: Value {
-                token: left.0,
-                ty: left.1,
-            },
-            right: Value {
-                token: right.0,
-                ty: right.1,
-            },
-            update,
-        })
+        Ok((op, update))
     }
 
     #[cfg(rv_scanner)]

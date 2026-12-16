@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[path = "cleanup.rs"]
 mod cleanup;
+#[path = "expression_ir.rs"]
+mod expression_ir;
 
 #[path = "reads.rs"]
 mod reads;
@@ -397,6 +399,7 @@ pub(super) struct Parser {
     // Unlike the current function's join list, this flag spans the whole file.
     pub(super) has_spawn: bool,
     pub(super) deferred_calls: HashSet<String>,
+    pub(super) folded: Option<expression_ir::Constant>,
     pub(super) closure_inputs: super::semantic_types::Inputs,
     pub(super) shared_callbacks: BTreeSet<String>,
     pub(super) game_loop: bool,
@@ -2401,133 +2404,8 @@ impl Parser {
             }
             return Ok(lhs);
         }
-        #[cfg(rv_scanner)]
-        {
-            let mut values = Vec::new();
-            let mut operators = Vec::new();
-            let mut levels = Vec::new();
-            let mut operands = Vec::new();
-            let mut start = first;
-            let mut optional = false;
-            let operator = |words: &[String]| {
-                binary_operator(words).map(super::scanner::binary_operator)
-                    .filter(|(level, _)| *level > 0 && *level >= minimum)
-            };
-            let mut pending = operator(self.words.as_slice());
-            while let Some((level, op)) = pending {
-                if !optional && matches!(op.as_str(), "&&" | "||") {
-                    optional = true;
-                    self.flow.push(FlowOp::v_Optional);
-                }
-                let ty = self.expression_type(scope, start);
-                let position = self.words.pos;
-                self.words.pos += if matches!(op.as_str(), "<<" | ">>" | ">=") { 2 } else { 1 };
-                let right = self.words.pos;
-                let rhs = self.expression(scope, PREFIX)?;
-                pending = operator(self.words.as_slice());
-                // Each vector stays empty for a single operator. In that
-                // case the sole reduction also determines the result type.
-                if pending.is_none() && operators.is_empty() {
-                    let end = self.expression_type(scope, right);
-                    let graph = &mut self.declarations.typing.graph;
-                    let instruction = Instruction::binary((first, ty), &op, position, (right, end))?;
-                    let result = graph.check_operation(instruction).result;
-                    graph.remember(first, self.words.pos, result);
-                    lhs = super::scanner::binary_pair(lhs, op, rhs);
-                    break;
-                }
-                operands.push((start, ty, position));
-                values.push(lhs);
-                operators.push(op);
-                levels.push(u64::from(level));
-                start = right;
-                lhs = rhs;
-            }
-            if optional { self.flow.close(); }
-            if !operators.is_empty() {
-                values.push(lhs);
-                let ty = self.expression_type(scope, start);
-                operands.push((start, ty, self.words.pos));
-                let (code, order) = super::scanner::binary_expression(values, operators, levels);
-                let graph = &mut self.declarations.typing.graph;
-                for (left, op) in order {
-                    let (left, op) = (left as usize, op as usize);
-                    let (a, x, _) = operands[left];
-                    let (b, y, _) = operands[op + 1];
-                    let position = operands[op].2;
-                    let name = binary_operator(&self.words.all[position..]).unwrap();
-                    let instruction = Instruction::binary((a, x), name, position, (b, y))?;
-                    operands[left].1 = graph.check_operation(instruction).result;
-                }
-                graph.remember(first, self.words.pos, operands[0].1);
-                lhs = code;
-            }
-        }
-        #[cfg(not(rv_scanner))]
-        {
-            let mut opens = Vec::new();
-            while let Some(op) = binary_operator(self.words.as_slice()) {
-                let precedence = precedence(op);
-                if precedence == 0 || precedence < minimum {
-                    break;
-                }
-                let op = op.to_owned();
-                let position = self.words.pos;
-                let left = self.expression_type(scope, first);
-                self.words.pos += if matches!(op.as_str(), "<<" | ">>" | ">=") { 2 } else { 1 };
-                let start = self.words.pos;
-                let optional = matches!(op.as_str(), "&&" | "||");
-                if optional { self.flow.push(FlowOp::v_Optional); }
-                let rhs = self.expression(scope, precedence + 1)?;
-                if optional { self.flow.close(); }
-                let right = self.expression_type(scope, start);
-                let graph = &mut self.declarations.typing.graph;
-                let instruction = Instruction::binary((first, left), &op, position, (start, right))?;
-                let result = graph.check_operation(instruction).result;
-                graph.remember(first, self.words.pos, result);
-                // Match compiler/expressions.rv. Only the literal can skip
-                // the payload's equality bound, on either side of the test.
-                if matches!(op.as_str(), "==" | "!=")
-                    && (lhs == "Option::None" || rhs == "Option::None")
-                {
-                    // Two empty literals have no payload type to infer.
-                    if lhs == "Option::None" && rhs == "Option::None" {
-                        lhs = (op == "==").to_string();
-                        continue;
-                    }
-                    let method = if op == "==" { "is_none" } else { "is_some" };
-                    let value = if lhs == "Option::None" {
-                        rhs
-                    } else {
-                        lhs.insert_str(0, &opens.iter().rev().copied().collect::<String>());
-                        lhs
-                    };
-                    lhs = format!("::core::option::Option::{method}(&({value}))");
-                    opens.clear();
-                    continue;
-                }
-                if matches!(op.as_str(), "+" | "<<" | ">>") {
-                    opens.push(match op.as_str() {
-                        "<<" => "RvInteger::rv_shift_left(",
-                        ">>" => "RvInteger::rv_shift_right(",
-                        _ => "RvAdd::rv_plus(",
-                    });
-                    lhs.push(',');
-                } else {
-                    opens.push("(");
-                    lhs.push(' ');
-                    lhs.push_str(&op);
-                    lhs.push(' ');
-                }
-                match op.as_str() {
-                    "&" | "^" | "|" => lhs.push_str(&format!("RvInteger::bits({rhs})")),
-                    _ => lhs.push_str(&rhs),
-                }
-                lhs.push(')');
-            }
-            if !opens.is_empty() {
-                lhs.insert_str(0, &opens.iter().rev().copied().collect::<String>());
-            }
+        if let Some(op) = self.infix(minimum)? {
+            lhs = self.binary_tail(scope, first, minimum, lhs, op)?;
         }
         if let Some(trace) = &mut self.trace {
             trace.record(first..self.words.pos, &lhs);

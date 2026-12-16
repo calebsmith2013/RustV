@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Schedule a flat infix expression in dependency order. Each reduction
+// consumes the current slots at left and operator + 1, and stores its
+// result in left. Equal precedences associate to the left.
+fn reductions(list<int> levels) -> list<(int, int)> {
+    let mut pending = list<int>();
+    let mut order = list<(int, int)>();
+    let end = list_len(levels);
+    for i in 0..=end {
+        let level = if i == end { 0 } else { levels[i] };
+        while list_len(pending) > 0 {
+            let op = pending[list_len(pending) - 1];
+            if levels[op] < level { break; }
+            list_pop(pending);
+            let left = if list_len(pending) == 0 { 0 } else { pending[list_len(pending) - 1] + 1 };
+            push(order, (left, op));
+        }
+        if i < end { push(pending, i); }
+    }
+    order
+}

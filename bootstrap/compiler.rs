@@ -556,6 +556,7 @@ fn compile_file(
         has_spawn: false,
         deferred_calls: Default::default(),
         closure_inputs: Default::default(),
+        folded: None,
         shared_callbacks: Default::default(),
         game_loop: false,
         canvas: false,
@@ -2186,33 +2187,19 @@ mod scanner {
         (Arc::unwrap_or_clone(parsed.p_params.0), output.p_next as usize, result)
     }
 
-    pub fn binary_operator(op: &str) -> (u8, String) {
-        // These frequent expression boundaries cannot introduce a binary
-        // operator. Avoid allocating a RustV text argument for each one.
+    pub fn precedence(op: &str) -> u8 {
         match op {
-            ")" | "]" | "}" | "{" | ";" | "," => (0, String::new()),
-            _ => {
-                let (level, spelling) = rv_binary_operator(op.to_owned());
-                (level as u8, spelling)
-            }
+            ")" | "]" | "}" | "{" | ";" | "," => 0,
+            _ => rv_binary_operator(op.to_owned()) as u8,
         }
     }
 
-    pub fn precedence(op: &str) -> u8 {
-        binary_operator(op).0
+    pub fn reductions(levels: Vec<u64>) -> Vec<(u64, u64)> {
+        rv_reductions(RvList::new(levels)).into_vec()
     }
 
-    pub fn binary_pair(lhs: String, op: String, rhs: String) -> String {
-        rv_binary_pair(lhs, op, rhs)
-    }
-
-    pub fn binary_expression(values: Vec<String>, ops: Vec<String>, levels: Vec<u64>)
-        -> (String, Vec<(u64, u64)>)
-    {
-        let expression = rv_binary_expression(
-            RvList::new(values), RvList::new(ops), RvList::new(levels), 0, 1,
-        );
-        (expression.p_code, Arc::unwrap_or_clone(expression.p_order.0))
+    pub fn binary_expression(values: Vec<String>, steps: Vec<rv_BinaryStep>) -> String {
+        rv_binary_expression(RvList::new(values), RvList::new(steps))
     }
 
     pub fn record_fields(tokens: Vec<String>) -> Option<Vec<usize>> {

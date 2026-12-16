@@ -379,7 +379,9 @@ Evaluate indices and the right operand before taking the destination's mutable b
 
 ## Operator order
 
-`compiler/expressions.rv` returns the owned operator spelling with its precedence. For a single operator, `bootstrap/parser.rs` can check the operand types and call `binary_pair` directly. A tighter pair on the right can also avoid a recursive call when the next operator has at most the enclosing precedence. Record the pair's reduction before reducing the enclosing operator. The seed uses an independent precedence parser. Run `python3 tests/operator_order.py` and `python3 tests/binary_expressions.py` for the two paths, mixed precedence, option presence and long expressions.
+The shared parser in `bootstrap/expression_ir.rs` collects typed operands. `compiler/reductions.rv` schedules each pair in dependency order, associating equal levels to the left. Check every operation, including discarded constants, before folding. `compiler/folding.rv` can replace a pair of known unsigned or boolean operands with one value, preserving width and masked shifts. A call, a signed or floating operand, an overflow or an invalid divisor retains its original operation. Parentheses pass a constant only across an exact token range.
+
+`compiler/expressions.rv` emits the surviving instructions iteratively. Leaf slots precede operation slots. A pair uses the same checker and optimizer without allocating a schedule. The seed implements reduction, folding and rendering independently. Run `python3 tests/folding.py`, `python3 tests/operator_order.py` and `python3 tests/binary_expressions.py` for constant and mixed programs, precedence, option presence and long expressions.
 
 ## Literal option comparisons
 

@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn value(text name, int n) -> int {
+    print(name);
+    n
+}
+fn main() -> result<unit> {
+    let bias = 3 * 4 + 2;
+    let count = value("left", 1) + (3 * 4 + 2) * value("right", 5);
+    if bias != 14 || count != 71 {
+        return err("order");
+    }
+    let mask = ((17u8 << 12) | 3u8) ^ 5u8;
+    let skip = 4 > 9 && value("skip", 0) == 0;
+    let take = 1 < 2 || value("skip", 1) == 1;
+    if skip || !take || mask != 22u8 {
+        return err("branches");
+    }
+    let measured = (value("call", 42) + 1) * 0;
+    print(f"{count} {mask} {measured}");
+    ok(())
+}

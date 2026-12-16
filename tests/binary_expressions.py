@@ -21,9 +21,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "Clone::clone(&p_a.p_label) != Box::pin(rv_edit" in body
         assert "Clone::clone(&p_values) != RvList::new" in body
     count = 512
-    source.write_text("fn calculate() -> bool { return 1" + " - 2 * 3" * count + " == 0 || true && false; }")
-    arithmetic = "(" * count + "1u64" + " - (2u64 * 3u64))" * count
-    expected = f"return (({arithmetic} == 0u64) || (true && false));"
+    source.write_text("fn calculate(int n, bool ready) -> bool { return 1" + " - n * 3" * count + " == 0 || ready && false; }")
+    arithmetic = "(" * count + "1u64" + " - (p_n * 3u64))" * count
+    expected = f"return (({arithmetic} == 0u64) || (p_ready && false));"
     for n in range(3):
         subprocess.run([root / "build" / f"rustv{n}", "emit-module", source, "-o", output], check=True)
         assert expected in output.read_text(), f"stage {n} changed operator grouping"
