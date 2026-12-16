@@ -71,6 +71,10 @@ The parser records the start of a qualified `error.here()` or `error.trace(...)`
 
 Run `python3 tests/control_paths.py` for branch combinations and backend comparisons. `python3 tests/edit_sessions.py` checks deletion and restoration of a function body.
 
+### Deferred actions
+
+`compiler/cleanup.rv` selects the reverse suffix of active actions for each typed exit in `bootstrap/ir.rs`. Token positions identify lexical block, iteration and local propagation boundaries. `bootstrap/cleanup.rs` saves the exit value once and emits one-shot closures or native futures. Each callable resets its enclosing loop, propagation and cleanup boundaries. The stored-function capture rules freeze the registration snapshot. Check with `python3 tests/defer.py`.
+
 ## Local propagation
 
 The seed and `compiler/syntax.rv` recognize `try option` and `try result` as expression prefixes. `bootstrap/parser.rs` gives each block a local destination for `RvPropagate::branch` and uses explicit loop targets when necessary. This preserves the surrounding task, return and loop scopes. Reset both targets inside callbacks. In the worker, `Propagated` also exits an ordinary call but is the only signal a try block handles. Cover nested control flow, custom errors, synchronous hosts and typed JSON with `python3 tests/syntax.py` and `node tests/try_blocks.cjs`.

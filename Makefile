@@ -9,7 +9,7 @@ COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests
 COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs bootstrap/methods.rs bootstrap/implementations.rs bootstrap/function_values.rs bootstrap/constraints.rs bootstrap/supertraits.rs bootstrap/obligations.rs
 COMPILER_SOURCES += bootstrap/type_aliases.rs bootstrap/layout.rs bootstrap/standard_types.rs bootstrap/type_requirements.rs bootstrap/catalog_index.rs bootstrap/standard.api bootstrap/records.api bootstrap/library_types.api
 COMPILER_SOURCES += bootstrap/syntax_seed.rs
-COMPILER_SOURCES += bootstrap/dependencies.rs bootstrap/ir.rs bootstrap/locals.rs bootstrap/integers.rs bootstrap/clauses.rs bootstrap/generics.rs bootstrap/trait_types.rs bootstrap/associated_types.rs bootstrap/recovery.rs
+COMPILER_SOURCES += bootstrap/dependencies.rs bootstrap/ir.rs bootstrap/locals.rs bootstrap/integers.rs bootstrap/clauses.rs bootstrap/cleanup.rs bootstrap/generics.rs bootstrap/trait_types.rs bootstrap/associated_types.rs bootstrap/recovery.rs
 COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs) bootstrap/lsp/catalog.api bootstrap/lsp/reference.css bootstrap/lsp/reference.js
 COMPILER_SOURCES += core/lantern_clock.rv core/lantern_rhythm.rv
 COMPILER_SOURCES += core/lantern_scene.rv core/lantern_motion.rv core/lantern_animation.rv
@@ -451,6 +451,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/inference_graphs.py
 	python3 tests/comparisons.py
 	python3 tests/control_paths.py
+	python3 tests/defer.py
 	python3 tests/layouts.py
 	python3 tests/boxed_values.py
 	python3 tests/synchronous.py

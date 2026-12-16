@@ -334,6 +334,33 @@ The `bonus` binding is local to the successful arm. A final expression
 ends just that block. A `return` or a failed `?` inside the arm leaves
 the enclosing function or callback.
 
+## Run cleanup on block exit
+
+Use `defer expression;` or `defer { statements }` to schedule a unit action at the
+end of the current block. Registration takes a snapshot of each captured
+value. The expression itself runs on exit. Actions run in reverse order.
+
+```rustv
+fn read(option<int> input) -> option<int> {
+    let mut name = "input";
+    defer print(name);
+    name = "result";
+    defer { print(name); }
+    some(input? + 1)
+}
+```
+
+Both `read(some(4))` and `read(none::<int>())` print `result` then `input`.
+RustV evaluates a block’s final value, return value or break value before
+running cleanup. A `break`, `continue` or `?` runs only the actions for
+blocks it leaves. Cleanup outside a local `try` stays pending.
+
+A deferred action has its own return boundary. A bare `return;` ends that
+action. It cannot break an outer loop, change captured variables or retain
+a borrowed callback. On native targets cleanup can suspend and join child
+tasks. These guarantees apply to ordinary control flow. A process abort,
+panic or a dropped future can interrupt cleanup.
+
 ## Handle failure in a block
 
 Use `try option { ... }` or `try result { ... }` to keep a failed

@@ -237,7 +237,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             completion(&mut list, key, 3, &item.signature, &item.summary);
         }
         for name in [
-            "fn", "host", "impl", "trait", "where", "self", "const", "let", "mut", "copy", "eq", "ord", "struct", "enum", "type", "use", "std", "local",
+            "fn", "host", "impl", "trait", "where", "defer", "self", "const", "let", "mut", "copy", "eq", "ord", "struct", "enum", "type", "use", "std", "local",
             "module", "pub", "for", "while", "loop", "try", "if", "else", "in", "match", "return", "continue",
             "break", "spawn", "true", "false",
         ] {

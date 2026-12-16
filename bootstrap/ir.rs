@@ -144,3 +144,61 @@ impl Instruction {
         (rule, self.update && !scalar)
     }
 }
+
+// Scoped control transfers share one cleanup plan across targets. Save
+// an exit value before running any user code that precedes the transfer.
+#[cfg(rv_scanner)]
+pub(super) use super::scanner::rv_ExitKind as ExitKind;
+
+#[cfg(not(rv_scanner))]
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy)]
+pub(super) enum ExitKind {
+    v_Return,
+    v_Break,
+    v_Continue,
+    v_Propagate,
+    v_Tail,
+}
+
+pub(super) struct Exit {
+    pub kind: ExitKind,
+    pub value: Option<Value>,
+    pub block: usize,
+    pub iteration: usize,
+    pub attempt: usize,
+}
+
+#[derive(Default)]
+pub(super) struct ExitPlan {
+    pub actions: Vec<u64>,
+    pub preserve: bool,
+}
+
+impl Exit {
+    pub fn plan(&self, active: &std::sync::Arc<Vec<u64>>) -> ExitPlan {
+        #[cfg(rv_scanner)]
+        {
+            super::scanner::cleanup_plan(self, active.clone())
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            let boundary = match self.kind {
+                ExitKind::v_Return => 0,
+                ExitKind::v_Break | ExitKind::v_Continue => self.iteration,
+                ExitKind::v_Propagate => self.attempt,
+                ExitKind::v_Tail => self.block,
+            };
+            let actions: Vec<_> = active
+                .iter()
+                .rev()
+                .copied()
+                .take_while(|&site| site >= boundary as u64)
+                .collect();
+            ExitPlan {
+                preserve: self.value.is_some() && !actions.is_empty(),
+                actions,
+            }
+        }
+    }
+}

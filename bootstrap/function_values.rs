@@ -39,6 +39,10 @@ impl Parser {
             && super::syntax::callback_once(self.words.all.clone(), scope.callback_body, at, name)
     }
 
+    pub(super) fn cleanup_captures(&mut self, scope: &Scope, uses: Uses) -> Result<String> {
+        Ok(self.captures(scope, uses, ClosureMode::Stored)?.setup)
+    }
+
     fn captures(
         &mut self, scope: &Scope, uses: Uses, mode: ClosureMode,
     ) -> Result<Captures> {

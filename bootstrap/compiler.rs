@@ -1729,6 +1729,12 @@ mod scanner {
         }).collect()
     }
 
+    pub(super) fn cleanup_plan(exit: &super::ir::Exit, active: Arc<Vec<u64>>) -> super::ir::ExitPlan {
+        let plan = rv_cleanup_plan(exit.kind, RvList(active), exit.block as u64, exit.iteration as u64,
+            exit.attempt as u64, exit.value.is_some());
+        super::ir::ExitPlan { actions: plan.p_actions.into_vec(), preserve: plan.p_preserve }
+    }
+
     pub(super) fn array_lengths(words: &mut Vec<String>) -> Vec<(usize, usize)> {
         let source = RvList::new(std::mem::take(words));
         let lengths = rv_array_lengths(source.clone());

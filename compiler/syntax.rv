@@ -5,6 +5,7 @@
 enum Statement {
     For,
     Return(bool),
+    Defer,
     While,
     Loop,
     BreakValue,
@@ -78,6 +79,7 @@ fn parse_statement(list<text> tokens, int pos, bool in_loop) -> ParsedStatement 
     if pos < list_len(tokens) && tokens[pos] == "let" { return binding_statement(tokens, pos + 1); }
     let word = type_token(tokens, pos);
     if word == "for" { return ParsedStatement(Statement::For, pos); }
+    if word == "defer" { return ParsedStatement(Statement::Defer, pos + 1); }
     if word == "return" {
         if type_token(tokens, pos + 1) == ";" {
             return ParsedStatement(Statement::Return(false), pos + 2);

@@ -1,11 +1,14 @@
 use super::{
     abi::Interface,
     flow::Action as FlowOp,
-    ir::{Instruction, Op},
+    ir::{ExitKind, Instruction, Op},
     declarations::{Declarations, Fields},
     Result,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+#[path = "cleanup.rs"]
+mod cleanup;
 
 #[path = "reads.rs"]
 mod reads;
@@ -128,6 +131,8 @@ struct Scope {
     output_hint: Option<std::rc::Rc<str>>,
     tail_type: super::inference::Id,
     receivers: HashMap<String, String>,
+    cleanup: Option<std::sync::Arc<Vec<u64>>>,
+    iteration_start: usize,
     loop_kind: LoopKind,
     loop_target: Option<usize>,
     loop_value: super::inference::Id,
@@ -448,6 +453,7 @@ impl Parser {
     }
 
     fn check_binding(&self, name: &str) -> Result<()> {
+        if name == "defer" { return Err("defer is a reserved keyword".into()); }
         if self.declarations.constants.contains_key(name) {
             return Err(format!("binding {name} conflicts with a constant"));
         }
@@ -557,7 +563,7 @@ impl Parser {
     }
     pub(super) fn reserved_name(name: &str) -> bool {
         matches!(name, "_" | "lantern" | "as" | "use" | "fn" | "mut" | "let" | "const"
-            | "struct" | "enum" | "copy" | "return" | "spawn" | "if" | "else" | "match"
+            | "struct" | "enum" | "copy" | "return" | "spawn" | "defer" | "if" | "else" | "match"
             | "for" | "in" | "while" | "break" | "continue" | "true" | "false" | "unit")
     }
 
@@ -1285,14 +1291,8 @@ impl Parser {
             ClosureMode::Action { arity, .. } => (Some(arity), true),
             ClosureMode::Job(arity) => (Some(arity), false),
         };
-        let mut inner = scope.clone();
-        inner.loop_kind = LoopKind::Outside;
-        inner.loop_target = None;
-        inner.loop_value = 0;
-        inner.try_target = None;
-        inner.output_hint = None;
+        let mut inner = scope.callable_scope();
         inner.stored_body |= matches!(mode, ClosureMode::Stored | ClosureMode::Job(_));
-        inner.in_callback = true;
         let uses = inner.begin_capture(mode, writable);
         let mut params = Vec::new();
         let mut parts = Vec::new();
@@ -2619,6 +2619,7 @@ impl Parser {
         // An arm supplies the value of its branch. An explicit return
         // still targets the enclosing function or closure.
         scope.tail_type = tail_type;
+        let opening = self.words.pos;
         self.expect("{")?;
         code.push_str("{\n");
         code.push_str(prefix);
@@ -2632,6 +2633,7 @@ impl Parser {
             }
             self.flow.block(self.words.pos, tail_type);
         }
+        self.finish_block(&scope, code, opening);
         self.expect("}")?;
         code.push_str("}\n");
         Ok(())
@@ -2688,6 +2690,7 @@ impl Parser {
     }
 
     fn propagate(&self, scope: &Scope, value: String) -> String {
+        if scope.cleanup.is_some() { return self.propagate_with_cleanup(scope, &value); }
         if let Some((target, _)) = scope.try_target {
             return format!("(match RvPropagate::branch({value}) {{ Ok(next) => next, Err(exit) => break '__rv_try_{target} exit }})");
         }
@@ -2703,6 +2706,7 @@ impl Parser {
     // crosses a labelled block. Label only units using local propagation.
     fn enter_loop(&self, scope: &mut Scope, kind: LoopKind, code: &mut String) {
         scope.loop_kind = kind;
+        scope.iteration_start = self.words.pos;
         scope.loop_value = 0;
         if self.words.try_blocks {
             let target = self.words.pos;
@@ -2971,16 +2975,18 @@ impl Parser {
         match form {
             v_Failure(message) => return Err(message),
             v_For => return self.for_loop(scope, code, None),
+            v_Defer => return self.defer(scope, code, first),
             v_Return(false) => {
                 let unit = self.declarations.typing.graph.atom("unit");
                 self.declarations.typing.graph.expect(first, scope.return_type, unit);
+                self.exit_actions(scope, ExitKind::v_Return, code);
                 code.push_str("return;\n");
                 return Ok(());
             }
             v_Return(true) => {
                 let start = self.words.pos;
                 let value = self.expression(scope, 0)?;
-                self.expect_expression(scope, start, scope.return_type);
+                let value = self.transfer_value(scope, ExitKind::v_Return, start, scope.return_type, value);
                 let closure = scope.output_hint.as_ref().filter(|_| {
                     self.words.all[start..self.words.pos].iter().any(|word| matches!(word.as_str(), "|" | "||"))
                 });
@@ -3010,18 +3016,24 @@ impl Parser {
                 }
                 let start = self.words.pos;
                 let value = self.expression(scope, 0)?;
-                self.expect_expression(scope, start, scope.loop_value);
+                let value = self.transfer_value(scope, ExitKind::v_Break, start, scope.loop_value, value);
                 code.push_str("break");
                 if let Some(target) = scope.loop_target {
                     code.push_str(&format!(" '__rv_loop_{target}"));
                 }
-                code.push_str(&format!(" {value};\n"));
+                if scope.loop_target.is_some() && value.starts_with('{') {
+                    code.push_str(&format!(" ({value});\n"));
+                } else {
+                    code.push_str(&format!(" {value};\n"));
+                }
             }
             v_Exit(keyword) => {
                 if keyword == "break" && scope.loop_value != 0 {
                     let unit = self.declarations.typing.graph.atom("unit");
                     self.declarations.typing.graph.expect(first, scope.loop_value, unit);
                 }
+                let kind = if keyword == "break" { ExitKind::v_Break } else { ExitKind::v_Continue };
+                self.exit_actions(scope, kind, code);
                 code.push_str(&keyword);
                 if let Some(target) = scope.loop_target {
                     code.push_str(&format!(" '__rv_loop_{target}"));
@@ -3030,6 +3042,7 @@ impl Parser {
                 return Ok(());
             }
             v_Bind { p_name: local, p_mutable: writable, p_pattern: pattern } => {
+                if local == "defer" { return Err("defer is a reserved keyword".into()); }
                 if pattern || self.declarations.constants.contains_key(&local) || self.starts_library_type(&local) {
                     if writable && local != "(" { return Err("let-else bindings are immutable".into()); }
                     return self.let_pattern(local, writable, scope, code);
@@ -3555,6 +3568,7 @@ impl Parser {
             "print",
             "sleep",
             "spawn",
+            "defer",
             "return",
             "let",
             "if",

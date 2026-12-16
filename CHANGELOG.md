@@ -4,6 +4,8 @@
 
 ### Added
 
+- `defer` schedules an expression or block on normal scope exit, including early returns, loop transfers and `?`. Values are captured at registration. Native cleanup can suspend and join spawned tasks.
+
 - Traits can declare [associated types](docs/language.md#associated-types) with bounds. Use `Self::Item` in methods, `T::Item` in generic code and `Source<Item = text>` to constrain a call.
 
 - Generic traits accept type arguments in implementations and bounds. RustV checks method signatures after substitution and infers output types through nested generic calls, including default methods.

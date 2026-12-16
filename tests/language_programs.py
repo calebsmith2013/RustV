@@ -24,6 +24,7 @@ FIXTURES = {
     "ordered_library": "library keys ok\n",
     "inferred_bindings": "🌱\n2..4\n",
     "inference_holes": "inferred types ok\n",
+    "defer": "return\nflush\nclose\nfail\nclose\noption\noption\ntry\niteration 0\nmiddle\niteration 1\niteration 2\nvalue\nloop\nf 0\nf 7\nunit\ndone\nnew\ninside\noriginal\n",
     "control_paths": "21 22 4 16\n",
     "recursive_values": "20 end\n",
     "boxed_values": "28 hello!\n",

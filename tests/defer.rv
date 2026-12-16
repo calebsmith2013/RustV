@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn evaluated(text name, int value) -> int {
+    print(name);
+    value
+}
+fn read(bool fail) -> result<int> {
+    defer print("close");
+    if fail {
+        defer print("fail");
+        let n: int = err::<int>("lost")?;
+        return ok(n);
+    }
+    defer {
+        print("flush");
+    }
+    return ok(evaluated("return", 8));
+}
+fn choose(option<int> n) -> option<int> {
+    defer print("option");
+    some(n? + 1)
+}
+fn finish() {
+    defer print("unit");
+    return;
+}
+fn main() -> result<unit> {
+    let mut name = "original";
+    defer print(name);
+    name = "new";
+    defer {
+        defer print("inside");
+        print(name);
+    }
+    let v = read(false)?;
+    if v != 8 || read(true) != err("lost") {
+        return err("return");
+    }
+    if choose(none()) != none() || choose(some(2)) != some(3) {
+        return err("option");
+    }
+    let t: result<int> = try result {
+        defer print("try");
+        err::<int>("here")?
+    };
+    if t != err("here") {
+        return err("try");
+    }
+    for i in 0..4 {
+        defer print(f"iteration {i}");
+        if i == 0 {
+            continue;
+        }
+        if i == 2 {
+            break;
+        }
+        print("middle");
+    }
+    let number = loop {
+        defer print("loop");
+        break evaluated("value", 13);
+    };
+    let f: fn(int) -> int = |x| {
+        defer print(f"f {x}");
+        if x == 0 {
+            return 1;
+        }
+        x + 1
+    };
+    if number != 13 || f(0) != 1 || f(7) != 8 {
+        return err("callback");
+    }
+    finish();
+    print("done");
+    ok(())
+}

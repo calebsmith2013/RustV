@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// An exit owns precisely the actions registered inside its destination.
+// Source positions increase inside the current callable. On leaving a
+// loop or a local try, enclosing cleanup stays pending.
+copy enum ExitKind { Return, Break, Continue, Propagate, Tail }
+struct ExitPlan(list<int> actions, bool preserve);
+
+fn cleanup_plan(ExitKind kind, list<int> active, int block, int iteration, int attempt, bool value) -> ExitPlan {
+    let boundary = match kind {
+        ExitKind::Return { 0 }
+        ExitKind::Break | ExitKind::Continue { iteration }
+        ExitKind::Propagate { attempt }
+        ExitKind::Tail { block }
+    };
+    let mut actions = list<int>();
+    let mut i = list_len(active);
+    while i > 0 {
+        i -= 1;
+        if active[i] < boundary { break; }
+        push(actions, active[i]);
+    }
+    ExitPlan(actions, value && list_len(actions) > 0)
+}

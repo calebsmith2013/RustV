@@ -7,6 +7,7 @@ use std::sync::Arc;
 pub(super) enum rv_Statement {
     v_For,
     v_Return(bool),
+    v_Defer,
     v_While,
     v_Loop,
     v_BreakValue,
@@ -204,6 +205,7 @@ pub(super) fn statement(
     let next = pos + 1;
     match word {
         "for" => (v_For, pos),
+        "defer" => (v_Defer, next),
         "return" if at(next) == ";" => (v_Return(false), next + 1),
         "return" => (v_Return(true), next),
         "while" => (v_While, next),
