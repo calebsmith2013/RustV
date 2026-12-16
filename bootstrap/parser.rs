@@ -247,8 +247,14 @@ pub(super) fn tuple_code(items: Vec<String>) -> String {
     if items.is_empty() { "()".into() } else { format!("({},)", items.join(",")) }
 }
 
+struct ParameterText {
+    rendered: String,
+    names: Vec<String>,
+}
+
 #[derive(Default)]
 struct Parameters {
+    shared: Option<std::rc::Rc<ParameterText>>,
     interface: super::semantic_types::Interface,
     params: Vec<String>,
     names: Vec<String>,
@@ -364,7 +370,14 @@ impl DataProperties {
 #[derive(Default)]
 pub(super) struct HeaderSyntax {
     generics: Option<ParsedHeader<TypeParameters>>,
-    signature: Option<ParsedHeader<(Vec<syntax::rv_SignatureParameter>, String)>>,
+    signature: Option<ParsedHeader<PreparedSignature>>,
+}
+
+#[cfg(rv_scanner)]
+struct PreparedSignature {
+    parameters: Vec<(usize, Binding, Option<String>)>,
+    output: String,
+    text: std::rc::Rc<ParameterText>,
 }
 
 #[cfg(rv_scanner)]
@@ -3208,7 +3221,7 @@ impl Parser {
     }
 
     #[cfg(not(rv_scanner))]
-    fn signature(&mut self, values: &mut Parameters) -> Result<String> {
+    fn signature(&mut self, values: &mut Parameters, _borrowed: bool) -> Result<String> {
         while !self.at(")") {
             let writable = self.at("mut");
             if writable { self.take()?; }
@@ -3239,28 +3252,41 @@ impl Parser {
     }
 
     #[cfg(rv_scanner)]
-    fn signature(&mut self, values: &mut Parameters) -> Result<String> {
+    fn signature(&mut self, values: &mut Parameters, borrowed: bool) -> Result<String> {
         let start = self.words.pos;
-        let previous = self.headers.signature.as_ref().filter(|h| !values.exported && h.matches(&self.words));
-        let (params, next, result) = if let Some(header) = previous {
-            let (mut params, output) = header.value.clone();
-            for param in &mut params {
-                param.p_next = (param.p_next - header.start as u64) + start as u64;
-            }
-            (params, start + (header.next - header.start), Ok(output))
-        } else {
-            let parsed = super::scanner::parse_signature(
-                self.words.all.clone(), start, self.type_imports(), self.synchronous, values.exported,
-            );
-            if let (params, next, Ok(output)) = &parsed {
-                if !values.exported && self.words.all.get(*next).is_some_and(|s| s == "{") {
-                    self.headers.signature = Some(ParsedHeader {
-                        start, next: *next, value: (params.clone(), output.clone()),
-                    });
+        let share = !values.exported && !borrowed;
+        if share && self.headers.signature.as_ref().is_some_and(|h| h.matches(&self.words)) {
+            // Parameter text and layout have no type IDs. Bind fresh slots
+            // and record references at this declaration's own positions.
+            let cached = self.headers.signature.take().unwrap();
+            let layout = &cached.value;
+            let next = start + (cached.next - cached.start);
+            for (i, (offset, binding, receiver)) in layout.parameters.iter().enumerate() {
+                let end = start + offset;
+                self.reference_types(self.words.pos..end - 1)?;
+                self.words.pos = end;
+                let name = &layout.text.names[i];
+                self.check_binding(name)?;
+                let expected = values.interface.inputs.get(i).copied().unwrap_or(0);
+                if values.scope.bindings.define(name.clone(), *binding, expected).is_some() {
+                    return Err(format!("duplicate parameter {name}"));
+                }
+                if let Some(ty) = receiver {
+                    values.scope.receivers.insert(name.clone(), ty.clone());
                 }
             }
-            parsed
-        };
+            self.reference_types(self.words.pos..next)?;
+            self.words.pos = next;
+            values.shared = Some(layout.text.clone());
+            let result = layout.output.clone();
+            self.headers.signature = Some(cached);
+            return Ok(result);
+        }
+        let (params, next, result) = super::scanner::parse_signature(
+            self.words.all.clone(), start, self.type_imports(), self.synchronous, values.exported,
+        );
+        let cache = share && result.is_ok() && self.words.all.get(next).is_some_and(|s| s == "{");
+        let mut parameters = Vec::new();
         for param in params {
             self.reference_types(self.words.pos..param.p_next as usize - 1)?;
             self.words.pos = param.p_next as usize;
@@ -3272,9 +3298,22 @@ impl Parser {
                 Binding::Immutable
             };
             self.parameter(values, param.p_name, param.p_code, binding)?;
+            if cache && values.defaults.is_empty() {
+                let receiver = values.scope.receivers.get(values.names.last().unwrap()).cloned();
+                parameters.push((self.words.pos - start, binding, receiver));
+            }
         }
-        if result.is_ok() {
+        if let Ok(output) = &result {
             self.reference_types(self.words.pos..next)?;
+            if cache && values.defaults.is_empty() {
+                let text = std::rc::Rc::new(ParameterText {
+                    rendered: values.params.join(","),
+                    names: std::mem::take(&mut values.names),
+                });
+                values.shared = Some(text.clone());
+                let value = PreparedSignature { parameters, output: output.clone(), text };
+                self.headers.signature = Some(ParsedHeader { start, next, value });
+            }
         }
         self.type_result(next, result)
     }
@@ -3504,25 +3543,26 @@ impl Parser {
             receiver = "self,";
             if !self.at(")") { self.expect(",")?; }
         }
-        let mut result = self.signature(&mut values)?;
+        let mut result = self.signature(&mut values, borrowed)?;
         values.scope.return_type = values.interface.output;
         if !self.synchronous && (result.contains("dyn Fn(") || result.contains("rv_")) {
             // This includes aliases and nested function types. Other
             // outputs need no extra coercions at explicit returns.
             values.scope.output_hint = Some(std::rc::Rc::from(result.as_str()));
         }
-        let Parameters { mut params, names, defaults, external: external_params, scope, .. } = values;
+        let Parameters { mut params, names, shared, defaults, external: external_params, scope, .. } = values;
+        let names = shared.as_ref().map_or(&names, |text| &text.names);
         if let Some(abi) = abi {
             abi.export(&name, external_params, &result)?;
         }
-        if owner.is_none() { self.declarations.function(&name, params.len())?; }
+        if owner.is_none() { self.declarations.function(&name, names.len())?; }
         if borrowed {
             if let Some(lifetime) = Interface::slice_borrows(&mut params, &mut result) {
                 parameters.insert(0, lifetime.into());
             }
         }
         let generics = if parameters.is_empty() { String::new() } else { format!("<{}>", parameters.join(",")) };
-        if owner.is_none() && name == "main" && (!params.is_empty() || !matches!(result.as_str(),
+        if owner.is_none() && name == "main" && (!names.is_empty() || !matches!(result.as_str(),
             "()" | "u64" | "std::result::Result<(),String>" | "std::result::Result<u64,String>")) {
             return Err("expected fn main()".into());
         }
@@ -3535,7 +3575,10 @@ impl Parser {
             (false, true) => "#[inline] pub fn",
             (false, false) => "pub async fn",
         };
-        let entry = format!("rv_{name}{generics}({receiver}{})", params.join(","));
+        let entry = match &shared {
+            Some(text) => format!("rv_{name}{generics}({receiver}{})", text.rendered),
+            None => format!("rv_{name}{generics}({receiver}{})", params.join(",")),
+        };
         let forwarding_types = || {
             let types = parameters.iter().filter_map(|param| param.split_once(':').map(|t| t.0)).collect::<Vec<_>>();
             if types.is_empty() { String::new() } else { format!("::<{}>", types.join(",")) }

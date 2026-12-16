@@ -11,6 +11,7 @@ EXPECTED = b"14\n6\n8\n16\n18\n42\n3\n42\n7\n"
 # The marker is the error column. Keep an earlier error even when the rest
 # of the same header is malformed.
 ERRORS = [
+    ("fn first(int value) { }\nfn main(int value@) { }", "expected fn main()"),
     ("fn a<T>(T x, fn(T) -> T f) -> T { f(x) }\n"
      "fn b<T>(T x, fn(T) -> T f) -> T { f(@) }", "callback f expects 1 argument, got 0"),
     ("fn a<T>(T x) -> T { x } fn b<T>(T x) -> T@)", "expected {, got )"),

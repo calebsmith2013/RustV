@@ -37,6 +37,10 @@ fn closure_signature(list<text> patterns, list<text> inputs, bool tupled) -> tex
         }
         return args;
     }
+    if list_len(patterns) == 1 {
+        if inputs[0] == "_" { return patterns[0]; }
+        return text_join([patterns[0], ": ", inputs[0]], "");
+    }
     let mut args = list<text>();
     for i, pattern in patterns {
         if inputs[i] == "_" { push(args, pattern); }

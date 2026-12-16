@@ -24,6 +24,8 @@
 
 ### Changed
 
+- Repeated signatures share parameter labels and rendered declarations within a source file. Generic bounds, method receivers, argument slots and diagnostic locations are still checked for each declaration.
+
 - `text_append` can borrow text directly from a separate list with a simple index. It preserves snapshot semantics for shared destinations and effectful index expressions. The compiler uses this when emitting expressions.
 
 - Native and standalone compilation fold unsigned integer and boolean expressions after checking their types. They preserve operand widths, masked shifts, error cases, evaluation order and calls with side effects. Long infix expressions use an iterative instruction schedule.

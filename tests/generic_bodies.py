@@ -33,6 +33,9 @@ def reject(work, source, *errors, native=False):
 with TemporaryDirectory(prefix="RustV generic bodies ") as tmp:
     work = Path(tmp)
     program(work, ROOT / "tests/generic_bodies.rv", "generic bodies ok\n")
+    reject(work, """fn first<T: eq>(T item) -> bool { item == item }
+fn second<T>(T item) -> bool { item == item }
+""", "declare `T: eq`")
     reject(work, """fn constant<T>(T item) -> T { 9 }
 fn exchange<A, B>(A x, B y) -> A { y }
 fn defaulted<V>(V value = false) -> V { value }
