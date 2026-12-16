@@ -8,6 +8,8 @@
 
 ### Changed
 
+- Functions with matching parameter and result declarations share immutable type information. Related diagnostics still point to each called function.
+
 - The compiler shares local names and type information across nested scopes. Flat generic aliases and shallow type checks take a shorter path while recursive and shared types keep their expansion limits.
 
 - Parsing repeated function signatures reuses syntax within one file. The scanner collects tokens in local storage, and comparisons such as `items[i] == name` avoid copying the name when both operands are simple reads.

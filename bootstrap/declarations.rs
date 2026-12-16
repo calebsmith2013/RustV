@@ -38,7 +38,7 @@ enum Usage {
 }
 
 struct Signature {
-    layout: Layout,
+    layout: std::rc::Rc<Layout>,
     body: Option<(usize, usize)>,
     direct: bool,
     scalar: bool,
@@ -181,8 +181,10 @@ impl Declarations {
         let symbols = super::symbols::source_symbols(storage);
         let words = std::sync::Arc::new(std::mem::take(storage));
         let mut enclosing: (&[String], &[String]) = (&[], &[]);
+        let mut previous: Option<(&[String], String)> = None;
         for symbol in symbols {
             let item = &words[symbol.first..symbol.end];
+            let last = previous.take();
             let name = &item[1];
             if matches!(item[0].as_str(), "struct" | "enum" | "type") {
                 self.typing.layout_site(item, file, starts[symbol.first + 1],
@@ -225,9 +227,22 @@ impl Declarations {
                     } else {
                         format!("rv_{name}")
                     };
-                    self.typing.declare(&target, item, open, (symbol.owner != 0).then_some(enclosing),
-                        (file, starts[symbol.first]));
-                    let shape = super::signatures::signature(&words, symbol.end - header.len()..symbol.end);
+                    // Share adjacent free-function declarations only after
+                    // comparing every token except the function name. Do
+                    // not share receivers, body positions or inference IDs.
+                    let shared = last.as_ref().filter(|(tokens, _)| symbol.owner == 0 && *tokens == &item[2..])
+                        .and_then(|(_, key)| {
+                            let layout = self.signatures.get(key)?.layout.clone();
+                            self.typing.repeat(key, &target, file, starts[symbol.first]).then_some(layout)
+                        });
+                    if symbol.owner == 0 {
+                        previous = Some((&item[2..], target.clone()));
+                    }
+                    let shape = shared.unwrap_or_else(|| {
+                        self.typing.declare(&target, item, open, (symbol.owner != 0).then_some(enclosing),
+                            (file, starts[symbol.first]));
+                        std::rc::Rc::new(super::signatures::signature(&words, symbol.end - header.len()..symbol.end))
+                    });
                     if symbol.owner > 0 && words[symbol.owner - 1] == "trait" {
                         let owner = &words[symbol.owner];
                         self.contracts.members.entry(owner.clone()).or_default().push(

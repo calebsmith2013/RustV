@@ -318,7 +318,7 @@ impl Shape {
 #[derive(Default)]
 struct Model {
     layouts: Vec<layout::Site>,
-    functions: HashMap<String, Header>,
+    functions: HashMap<String, Declared>,
     records: HashMap<String, (String, Vec<String>)>,
     enums: HashSet<String>,
     variants: HashMap<String, Vec<String>>,
@@ -402,10 +402,21 @@ struct Member {
     receiver: Shape,
 }
 
+// Locations belong to declarations. Only the immutable type syntax can
+// be shared. Generic variables are still created at each use.
+struct Declared {
+    definition: Definition,
+    header: std::rc::Rc<Header>,
+}
+
+impl std::ops::Deref for Declared {
+    type Target = Header;
+    fn deref(&self) -> &Header { &self.header }
+}
+
 struct Header {
     parameter_names: Vec<String>,
     member: Option<Box<Member>>,
-    definition: Option<Definition>,
     variables: usize,
     bounds: Vec<(usize, String)>,
     params: Vec<Shape>,
@@ -475,6 +486,16 @@ impl Types {
         }
     }
 
+    pub fn repeat(&mut self, previous: &str, target: &str, file: usize, offset: usize) -> bool {
+        let Some(old) = self.model.functions.get(previous) else { return false };
+        let header = old.header.clone();
+        self.model.functions.insert(target.into(), Declared {
+            definition: Definition { file, offset, kind: "function" },
+            header,
+        });
+        true
+    }
+
     pub fn declare(
         &mut self,
         target: &str,
@@ -535,9 +556,8 @@ impl Types {
         };
         self.model.functions.insert(
             target.into(),
-            Header {
-                parameter_names: names.into_iter().take_while(|&name| name != "Self").map(str::to_owned).collect(),
-                definition: Some(Definition {
+            Declared {
+                definition: Definition {
                     file: definition.0,
                     offset: definition.1,
                     kind: if item[0] == "struct" {
@@ -547,12 +567,15 @@ impl Types {
                     } else {
                         "function"
                     },
+                },
+                header: std::rc::Rc::new(Header {
+                    parameter_names: names.into_iter().take_while(|&name| name != "Self").map(str::to_owned).collect(),
+                    variables: explicit,
+                    bounds: requirements,
+                    member,
+                    params,
+                    output,
                 }),
-                variables: explicit,
-                bounds: requirements,
-                member,
-                params,
-                output,
             },
         );
     }
@@ -619,18 +642,16 @@ impl Types {
             self.model.variants.insert(target.clone(), fields);
             self.model.functions.insert(
                 target,
-                Header {
-                    parameter_names: vec![],
-                    definition: Some(Definition {
-                        file,
-                        offset: starts[span.name],
-                        kind: "variant",
+                Declared {
+                    definition: Definition { file, offset: starts[span.name], kind: "variant" },
+                    header: std::rc::Rc::new(Header {
+                        parameter_names: vec![],
+                        variables: variables.len(),
+                        bounds: bounds(&item[2..]),
+                        member: None,
+                        params,
+                        output: Shape::Named(name.clone(), arguments),
                     }),
-                    variables: variables.len(),
-                    bounds: bounds(&item[2..]),
-                    member: None,
-                    params,
-                    output: Shape::Named(name.clone(), arguments),
                 },
             );
         }
@@ -919,10 +940,9 @@ impl Types {
     fn bind_signature(
         &mut self, target: &str, site: Option<usize>, slots: &[Id], receiver: Id, reference: bool,
     ) -> Interface {
-        let header = self
-            .model
-            .functions
-            .get(target)
+        let declared = self.model.functions.get(target);
+        let definition = declared.map(|entry| entry.definition);
+        let header = declared.map(|entry| entry.header.as_ref())
             .or_else(|| site.and_then(|_| match self.sdk_call(target) {
                 Some((module, item)) => standard::sdk_header(module, item),
                 None => standard::header(target),
@@ -986,7 +1006,7 @@ impl Types {
             }
             for (index, bound) in &header.bounds {
                 if let Some(&id) = variables.get(*index) {
-                    self.graph.bound(site, id, bound, header.definition);
+                    self.graph.bound(site, id, bound, definition);
                 }
             }
         }
@@ -1003,7 +1023,7 @@ impl Types {
             receiver: this,
             inputs,
             output,
-            definition: header.definition,
+            definition,
         }
     }
 }

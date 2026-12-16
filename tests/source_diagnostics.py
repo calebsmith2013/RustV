@@ -50,6 +50,14 @@ with TemporaryDirectory(prefix="RustV source diagnostics ") as tmp:
         if first is None:
             first = rows
         assert rows == first
+        # Adjacent identical declarations can share parameter syntax,
+        # never the call target or the related declaration location.
+        main.write_text("fn a<T>(T x, int n) -> T { x }\n"
+                        "fn b<T>(T x, int n) -> T { x }\n"
+                        'fn main() { let y = b("hi", false); let z = a(1, "n"); }')
+        pair = run(main)
+        assert [token(row) for row in pair] == ["false", '"n"'], pair
+        assert [r["related"][0]["location"]["line"] for r in pair] == [2, 1], pair
         # The primary error stays on the closing brace. Recommend removing
         # a final semicolon only for a complete expression of the right type.
         for signature, body in [
