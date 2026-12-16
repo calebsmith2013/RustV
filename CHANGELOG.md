@@ -1,6 +1,8 @@
 # RustV changelog
 
-## Unreleased — 0.0.7-dev
+## [0.0.7](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.7) — 2026-12-16
+
+This release includes the 0.0.5 and 0.0.6 development snapshots documented below. When upgrading from 0.0.4, review the language changes in all three sections and install a matching Lantern component if you use native windows or compiled WebAssembly.
 
 ### Added
 
@@ -48,7 +50,7 @@
 
 - A trait with a direct or inherited `send` bound guarantees that its native methods can move between threads while suspended. This allows stored closures to call them through a generic receiver. If an implementation holds a non-sendable generic argument across a call, add `send` to that argument's type bound or finish using it before the call.
 
-- The source preview and capabilities guide link to the new language and library features. The [Linux benchmarks](PROJECT-CONTEXT/development.md#measurements-against-006) measured 31.43% less combined frontend time and 50.03% fewer compiler allocations across four workloads against the untagged 0.0.6 snapshot. Editor diagnostics arrived within 41 ms for all 468 measured edits.
+- The release overview and capabilities guide link to the new language and library features. The [Linux benchmarks](PROJECT-CONTEXT/development.md#measurements-against-006) measured 31.43% less combined frontend time and 50.03% fewer compiler allocations across four workloads against the untagged 0.0.6 snapshot. Editor diagnostics arrived within 41 ms for all 468 measured edits.
 
 - Portable SDK installation tests now run the native cross-target model and cleanup error check from outside the source tree. [All six hosts](https://github.com/ktheindifferent/RustV/actions/runs/49796226891) passed the offline upgrade from 0.0.4 and matched the expected output of 71 programs on native and compiled WebAssembly targets.
 
@@ -80,7 +82,7 @@
 
 - [Incremental checks](docs/toolchain.md#watch-for-changes) in the editor and `rustv watch check --fast` follow direct and indirect references to top-level functions, constant values and type aliases, including fixed array lengths imported across files. Unrelated bodies can stay cached after a rename or a change to a parameter, result, visibility or default argument. The checker indexes identifiers once per file revision and ignores matches in comments and literal text. The editor checks an isolated edit after 8 ms, coalesces bursts and counts time already spent waiting on a previous check.
 
-- The compiler and project tool now identify the development series as 0.0.7-dev. It includes the changes from the untagged 0.0.6 snapshot.
+- The compiler, project tool and one-line installers now use 0.0.7. The [offline installation instructions](README.md#install-rustv-offline) link to the matching SDKs and checksums.
 
 ### Fixed
 
@@ -110,7 +112,7 @@
 
 ## 0.0.6-dev — development snapshot (unreleased)
 
-This series adds standalone source checks, inherited trait methods and 214 calls to the [API catalog](bootstrap/lsp/catalog.api) since the 0.0.5 development snapshot. See [development status](PROJECT-CONTEXT/development.md) for measurements and SDK checks. The stable installers still provide 0.0.4.
+This series adds standalone source checks, inherited trait methods and 214 calls to the [API catalog](bootstrap/lsp/catalog.api) since the 0.0.5 development snapshot. See [development status](PROJECT-CONTEXT/development.md) for measurements and SDK checks. This snapshot shipped as part of 0.0.7.
 
 ### Added
 

@@ -7,7 +7,7 @@ Rust backend. Application builds never create a Cargo project.
 
 ## Use a release kit
 
-The RustV 0.0.4 downloads for Linux, macOS and Windows each come in x86-64
+The RustV 0.0.7 downloads for Linux, macOS and Windows each come in x86-64
 and ARM64 editions. Choose the host that runs `rustv`. Each archive has
 the matching Rust compiler and Cargo, [SQLite](sqlite.md), [host metrics](host-metrics.md),
 [loopback HTTP](local-http.md) and a copy of the offline playground.
@@ -33,7 +33,7 @@ optional component below to generate compiled WebAssembly.
 ## Add Lantern to a release kit
 
 The base kit can run `rustv play` and export a self-contained HTML game
-with `rustv package`. RustV 0.0.4 kits with a matching
+with `rustv package`. RustV 0.0.7 kits with a matching
 component can also open a native window, render a PNG preview and
 compile the game to WebAssembly. Check the kit first.
 
@@ -286,7 +286,7 @@ archives.
 
 ### Precompile data libraries
 
-All six 0.0.4 release kits include precompiled data libraries. Older
+All six 0.0.7 release kits include precompiled data libraries. Older
 0.0.3 kits require a rebuild to add them. Check for a `data-libs` line
 in the target's `sdk.version`.
 For a custom kit, add `--data-libs` while preparing it. The builder
@@ -337,11 +337,11 @@ python3 tools/build_portable_sdk.py --package sqlite --package host_metrics --pa
 ```
 
 Add `--package sqlite_store` for [checked SQLite transactions](api/sqlite_store.md).
-The 0.0.4 portable kits include this binding. The 0.0.2 archives
+The 0.0.7 portable kits include this binding. The 0.0.2 archives
 include only the read package.
 
 Add `--package zip_writer` for [in-memory ZIP files](api/zip_writer.md).
-RustV 0.0.4 portable kits include it. This supplies the
+RustV 0.0.7 portable kits include it. This supplies the
 precompiled Rust `zip` crate with the flate2 DEFLATE backend for Rust
 hosts. Run `python3 tests/zip_writer.py KIT` to link both compiler stages
 and check a native archive with an independent reader.
@@ -540,7 +540,7 @@ component notices before redistributing an SDK. See
 [the compiler tests](../tests/prebuilt_runtime.py) for a clean environment
 check using both stages with an empty PATH.
 
-On the development branch, `rustv doctor --quick` checks each installed
+In RustV 0.0.7, `rustv doctor --quick` checks each installed
 target pack and the recorded runtime digests. For Lantern core, it also
 checks the files needed to check a game and run its tests. If either file
 is missing, reinstall the matching SDK. Headless packs omit both files.
@@ -551,10 +551,10 @@ The unqualified multi-target build still selects the host by default.
 
 ## Export prebuilt targets
 
-In 0.0.4, use `rustv targets --export` to share targets between
+In 0.0.7, use `rustv targets --export` to share targets between
 compatible installations. To produce packs, start with the
 [`--prebuilt-runtime` kit](#prepare-native-linker-inputs-once) above.
-An installed 0.0.4 SDK can receive them. Choose a new directory
+An installed 0.0.7 SDK can receive them. Choose a new directory
 outside the producer's kit with an existing parent. Repeat `--target` to
 check and export only those targets, or omit it to check and export
 every installed pack.
@@ -724,16 +724,16 @@ The tests execute only binaries matching the host triple.
 ## Module coverage
 
 Run `rustv1 --modules` to list the standard modules shared by the installed packs.
-The development compiler also [lists imports by target](cli.md#list-available-imports) with `rustv1 --modules --json`.
+The compiler also [lists imports by target](cli.md#list-available-imports) with `rustv1 --modules --json`.
 These include `cli`, `csv`, `fs`, `grid`, `hash`, `math`, `music`, `seq`,
 `text`, `time` and `url`. Existing platform limits on individual operations
 still apply. Compressed JSON snapshots require the full profile.
-RustV 0.0.4 kits include [`std crypto`](api/crypto.md) and can read
+RustV 0.0.7 kits include [`std crypto`](api/crypto.md) and can read
 existing [`encoding.open_aes256_gcm`](api/encoding.md#open-an-authenticated-message)
 messages. Use a full build for this operation on 0.0.2.
 
 Kits prepared without `--headless` include `qr`, `raster`, `sdl`, Lantern
-core and the public types for checking games. In RustV 0.0.4,
+core and the public types for checking games. In RustV 0.0.7,
 [run game logic tests](lantern-web.md#check-the-harvest-in-pearlight)
 with `rustv test`. You can test movement and scoring without a display.
 Native engine calls need the [Lantern component](#add-lantern-to-a-release-kit) or the combined Linux Lantern SDK.

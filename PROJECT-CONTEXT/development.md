@@ -1,14 +1,12 @@
 # Development status
 
-RustV 0.0.7-dev is in development on public main. RustV 0.0.4 is the stable release. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
+RustV [0.0.7](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.7) is the stable release for Linux, macOS and Windows on x86-64 and ARM64. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
 
-Keep the source preview in [the README](../README.md) separate from the stable install commands. At release time, move the tested features into the release overview and update the installer links and pins together.
+## 0.0.7 release
 
-## 0.0.7 development
+The release includes the untagged 0.0.5 and 0.0.6 snapshots. Use [`8c4c731`](https://github.com/ktheindifferent/RustV/commit/8c4c731) as the 0.0.6 baseline for the measurements below. Keep [installer links](../README.md#install-rustv-with-one-command) and offline defaults on the released SDK during subsequent development. Source compatibility becomes a goal at 1.0.
 
-Use the [untagged 0.0.6 snapshot](https://github.com/ktheindifferent/RustV/commit/8c4c731) as the baseline. Preserve stable installer pins and tags. Focus on the language, libraries and compiler. Leave new games, tutorials, playground work and publication on hold. Compatibility becomes a goal at 1.0.
-
-### Work in this development line
+### Changes since the 0.0.6 snapshot
 
 1. The [language guide](../docs/language.md) covers associated types, generic traits, `where` clauses, six small integer types, fixed-size arrays, closure and nested generic inference, and `defer`.
 2. [Typed instructions](architecture.md#typed-instructions) drive checks, folding and emission for operators, calls and exits. The [incremental frontend](architecture.md#incremental-source-checks) rechecks affected functions after edits to function interfaces, constants and type aliases. The Rust seed is independent. Rust still provides the driver, parts of the checker and the native backend.
@@ -238,7 +236,7 @@ For the compiled target, set `LANTERN_ENGINE_DIR` to the [matching engine checko
 
 ## Release boundaries
 
-- [0.0.4](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.4) and the [GitHub Pages manual](https://ktheindifferent.github.io/RustV/) are the stable baseline for Linux, macOS and Windows on x86-64 and ARM64.
+- [0.0.7](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.7) and the [GitHub Pages manual](https://ktheindifferent.github.io/RustV/) are the stable baseline for Linux, macOS and Windows on x86-64 and ARM64.
 - Pin the [offline installer links](../README.md#install-rustv-offline), checksum list and online commands to the same release. At release time, `VERSION`, the importer manifest and lock, and both installers’ online and offline defaults must agree. Test the three stable downloads together using a temporary `HOME` on Unix or `-InstallRoot` and `-NoPath` on Windows. Check the installed `rustv1 --version` against the tag.
 - The [native SDK workflow](../.github/workflows/portable-sdk.yml) checks the installer on six hosts. Use `language_only=true` during development to skip the full manual and uploads. Release kits require a matching complete manual. Verification leaves the release and Pages unchanged.
 - Portable kits include the data libraries, Lantern core and the offline playground. `rustv sdk add lantern` installs matching native and compiled web targets on all six hosts. The [combined Linux SDK](../docs/lantern.md#use-the-linux-lantern-sdk) adds native and compiled web targets. Check [the engine pin and source inventories](architecture.md) when packaging them.

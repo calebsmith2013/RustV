@@ -502,7 +502,7 @@ makes both `engine.Camera` and `lantern.Vec3` available. Rust and host bindings 
 
 ## Local modules
 
-In 0.0.4, put `module deliveries;` at the start of a file to give
+In 0.0.7, put `module deliveries;` at the start of a file to give
 its functions, constants and types their own names. Here is a two-file
 example. In the [playground](playground.md#work-with-multiple-files),
 choose **Files**, create `day.rv` and put the following code there.
