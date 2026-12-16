@@ -42,6 +42,10 @@ pub(super) fn adds_bound(bound: &str, candidate: &str) -> bool {
     matches!(bound_proof(bound, candidate), Proof::Missing)
 }
 
+pub(super) fn conflicts_with(bound: &str, candidate: &str) -> bool {
+    matches!(bound_proof(bound, candidate), Proof::Conflict)
+}
+
 impl Parameter {
     pub fn problem(&self, needed: &str) -> Option<String> {
         #[cfg(rv_scanner)]
@@ -134,10 +138,48 @@ pub(super) fn bounds(header: &[String]) -> Vec<(usize, String)> {
 
 #[derive(Default)]
 pub(super) struct Rules {
+    pub parents: super::supertraits::Parents,
     declarations: HashMap<String, HashMap<String, Vec<(usize, String)>>>,
 }
 
 impl Rules {
+    pub fn parameter_problem(&self, parameter: &Parameter, bound: &str) -> Option<String> {
+        if self.parents.empty() {
+            return parameter.problem(bound);
+        }
+        let custom = bound != "<=" && !super::constraints::BOUNDS.iter().any(|&(name, _)| name == bound);
+        if custom {
+            if self.parents.walk(parameter.bounds.iter().map(String::as_str)).any(|name| name == bound) {
+                return None;
+            }
+        } else if parameter.bounds.iter().flat_map(|name| self.parents.guarantees(name))
+            .any(|parent| matches!(bound_proof(parent, bound), Proof::Implied))
+        {
+            return None;
+        }
+        // Report the bounds that the caller wrote. An impossible pair of
+        // inherited requirements must never become a proposed source edit.
+        let problem = parameter.problem(bound)?;
+        for current in &parameter.bounds {
+            if self.parents.excludes(current, bound) {
+                return Some(format!("the `{current}` bound on {} excludes `{bound}`", parameter.name));
+            }
+        }
+        if parameter.name != "Self" && self.parents.get(bound).is_some() && !parameter.bounds.is_empty() {
+            let ancestors: HashSet<_> = self.parents.walk([bound]).collect();
+            let mut shorter = Parameter { name: parameter.name.clone(), bounds: vec![] };
+            for current in &parameter.bounds {
+                if !ancestors.contains(current.as_str()) && !self.parents.guarantees(bound).any(|parent|
+                    matches!(bound_proof(parent, current), Proof::Implied)
+                ) {
+                    shorter.bounds.push(current.clone());
+                }
+            }
+            return shorter.problem(bound);
+        }
+        Some(problem)
+    }
+
     pub fn declared(&self, name: &str) -> bool {
         self.declarations.contains_key(name)
     }
@@ -214,7 +256,7 @@ impl Rules {
                 continue;
             }
             if let Some(parameter) = parameters.get(&id) {
-                if let Some(problem) = parameter.problem(bound) {
+                if let Some(problem) = self.parameter_problem(parameter, bound) {
                     return Some((id, bound, problem));
                 }
                 continue;

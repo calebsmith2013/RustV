@@ -151,6 +151,8 @@ Run `python3 tests/project_docs.py` across all three stages. With Playwright ins
 
 ## Native language server
 
+For a generic receiver, `Index::trait_bounds` in `bootstrap/lsp/index.rs` follows module-qualified supertraits and tracks visited declarations. Editor buffers may contain incomplete headers or cycles. Keep the traversal independent of a successful compile. `bootstrap/lsp/features.rs` uses the inherited bounds for member completion and filters redundant, conflicting or cyclic choices at a bound. Quick fixes compare canonical names from the compiler suggestion against local aliases. Preserve the spelling of unrelated bounds and avoid deleting comments. Run `python3 tests/lsp.py --catalog`.
+
 For a discarded block result the primary diagnostic stays on the closing brace. The related location identifies the exact semicolon. `fixes::semicolon` matches both positions and the current document URI before offering a one-character deletion. `tests/lsp.py` exercises UTF-16, CRLF, comments and stale requests.
 
 Generic bound fixes in `bootstrap/lsp/fixes.rs` use source symbols, the type parameter list and the compiler's existing bound implications. Locate a method's own parameter before checking its enclosing implementation. Preserve trait aliases and comments. Leave changes to an API's constraints out of the automatic CLI fixer. Run `python3 tests/lsp.py build/rustv1` for stale diagnostics, unsaved edits and a round trip through the checker.

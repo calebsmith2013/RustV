@@ -6,7 +6,7 @@ COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs $(wild
 COMPILER_SOURCES += bootstrap/testing.rs bootstrap/benchmark.rs bootstrap/test_assertions.rs bootstrap/source_sites.rs bootstrap/test_coverage.rs bootstrap/test_hits.rs bootstrap/named_arguments.rs
 COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests.rs web/preview.html $(wildcard bootstrap/starter_tests/*.rv)
-COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs bootstrap/methods.rs bootstrap/implementations.rs bootstrap/function_values.rs bootstrap/constraints.rs bootstrap/obligations.rs
+COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs bootstrap/methods.rs bootstrap/implementations.rs bootstrap/function_values.rs bootstrap/constraints.rs bootstrap/supertraits.rs bootstrap/obligations.rs
 COMPILER_SOURCES += bootstrap/type_aliases.rs bootstrap/layout.rs bootstrap/standard_types.rs bootstrap/type_requirements.rs bootstrap/catalog_index.rs bootstrap/standard.api bootstrap/records.api bootstrap/library_types.api
 COMPILER_SOURCES += bootstrap/syntax_seed.rs
 COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs) bootstrap/lsp/catalog.api bootstrap/lsp/reference.css bootstrap/lsp/reference.js
@@ -387,6 +387,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/associated.py
 	python3 tests/traits.py
 	python3 tests/trait_defaults.py
+	python3 tests/supertraits.py
 	python3 tests/user_iteration.py
 	python3 tests/function_values.py
 	python3 tests/library_functions.py

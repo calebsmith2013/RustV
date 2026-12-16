@@ -68,7 +68,7 @@ still requires the complete version-matched manual. Both paths use
 the same native kit builder, archive writer, checksum handling and
 installed compiler checks. `tests/installers.py` runs source diagnostics,
 inference, transfers, indexed reads, integer math, library functions,
-runtime selection, storage and desktop and scene tests from a temporary
+supertraits, runtime selection, storage, desktop and scene tests from a temporary
 working directory with the installed command. Keep those checks
 usable with a single compiler argument on Windows, Linux and macOS.
 

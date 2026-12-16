@@ -244,6 +244,7 @@ impl Declarations {
                 "trait" => {
                     enclosing = (&[], &[]);
                     self.contracts.members.entry(name.clone()).or_default();
+                    self.contracts.parents.discover(item, file, starts[symbol.first + 1]);
                     self.methods.trait_name(name);
                 }
                 "type" => {

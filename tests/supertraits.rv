@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A shared ancestor supplies one method, even through two parents.
+trait Summary: ByDay + ByAmount {
+    fn total(self) -> int { self.day() + self.amount() + self.value() }
+}
+trait ByDay: Metric {
+    fn day(self) -> int { self.value() + 1 }
+}
+trait ByAmount: Metric {
+    fn amount(self) -> int { self.value() + 2 }
+}
+trait Metric: ord {
+    fn value(self) -> int;
+    fn precedes(self, Self other) -> bool { self < other }
+}
+
+ord struct Row(int n);
+impl Summary for Row {}
+impl ByDay for Row {}
+impl ByAmount for Row {}
+impl Metric for Row { fn value(self) -> int { self.n } }
+
+ord struct Cell<T: ord>(int n, T key);
+impl<T: ord> Metric for Cell<T> { fn value(self) -> int { self.n } }
+impl<T: ord> ByAmount for Cell<T> {
+    fn amount(self) -> int { self.value() + 5 }
+}
+impl<T: ord> ByDay for Cell<T> {}
+impl<T: ord> Summary for Cell<T> {}
+
+fn score<T: Metric>(T x) -> int { x.value() }
+fn combine<T: Summary>(T a, T b) -> int {
+    let keys = set[a, b];
+    if a < b && set_contains(keys, a) && a.precedes(other: b) {
+        return score(a) + b.total();
+    }
+    a.value() + score(b)
+}
+
+fn existing<T: Summary + Metric>(T row) -> int { row.value() }
+fn main() -> result<unit> {
+    if combine(Row(2), Row(5)) != 20 || combine(Row(7), Row(4)) != 11 {
+        return err("inherited bounds");
+    }
+    if existing(Row(9)) != 9 || Row(6).total() != 21 { return err("diamond"); }
+    let a = Cell(3, "a");
+    let b = Cell(7, "b");
+    if combine(a, b) != 30 { return err("override"); }
+    print("inherited traits ok");
+    ok(())
+}

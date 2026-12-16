@@ -12,6 +12,7 @@ FIXTURES = {
     "methods": "receiver\n3\n1\n2\nok! 123\n",
     "traits": "tea 7\ntea 7\ntea/-\n",
     "associated": "health\nname\nKal Sam 7 Kal\n",
+    "supertraits": "inherited traits ok\n",
     "trait_defaults": "£6 £pass 10\n",
     "user_iteration": "once\niteration ok\n",
     "generic_bodies": "generic bodies ok\n",

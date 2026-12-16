@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Supertraits](docs/language.md#supertraits) let a trait require other traits and built-in bounds. For example, `trait Scored: Priced + ord` gives a generic `T: Scored` the methods of `Priced` and a total order. RustV checks parent implementations, reports inheritance cycles and follows inherited methods in the editor. Quick fixes drop weaker bounds and avoid proposals that would be impossible to satisfy.
+
 - All 56 [sequence operations](docs/api/seq.md) accept explicit and partially inferred type arguments. Use `seq.unique::<int>([])` to type an empty input or store `seq.map::<int, text>`. The compiler checks ordering and equality bounds at the call or reference.
 
 - [Function values](docs/language.md#function-values) can refer to core and standard library functions. Store `int_text`, give `math.saturating_add` a function type, or pass `math.count_ones::<i64>` as a callback. User functions also accept explicit type arguments without a call. A stored function can pass callbacks through grid, iterator and I/O helpers, use one in a loop or forward it to more than one operation.

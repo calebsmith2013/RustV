@@ -511,7 +511,12 @@ fn main() {
         assert len(refs) == 3, refs
         sample = """trait Priced { fn price(self, int tax) -> int; }
 trait Named { fn name(self) -> text; }
-fn describe<T: Priced + Named>(T row) -> text {
+trait Ordered: ord + Priced {}
+trait Stock: Ordered {}
+trait Sale: Stock {}
+trait Decimal: float {}
+trait Ratio: Decimal {}
+fn describe<T: Stock + Named>(T row) -> text {
     f"{row.name()} {row.price(tax: 3)}"
 }
 fn main() {}"""
@@ -521,7 +526,9 @@ fn main() {}"""
         assert at_label("definition", "name()")["range"]["start"] == position(sample, "name(self")
         assert {c["label"] for c in at_label("completion", "price(tax:")} == {"price", "name"}
         selected = {c["label"] for c in at_label("completion", "Named>(")}
-        assert "Named" in selected and "Priced" not in selected, selected
+        assert "Named" in selected and not {"Priced", "Ordered", "Stock", "ord", "eq", "float", "Decimal", "Ratio"} & selected, selected
+        choices = {c["label"] for c in at_label("completion", "Priced {}")}
+        assert {"Priced", "Named"} <= choices and not {"Ordered", "Stock", "Sale", "ord", "eq", "Decimal", "Ratio"} & choices, choices
         sample = """fn main() {
     let base = 11;
     let adjust: fn(int) -> int = |n| n + base;
@@ -679,12 +686,16 @@ fn main() { let m = Mark(3); let few = m.rank(n: 2); }"""
         implementation.write_text("""module orders;
 use local labels as tags;
 pub struct Order(text name);
+pub trait Stamp: tags.Labeled {
+    fn stamp(self) -> text { self.label(prefix: "#") }
+}
+impl Stamp for Order {}
 impl tags.Labeled for Order {
     fn label(self, text prefix) -> text { prefix + self.name }
 }""")
         sample = """use local orders as shop;
 use local labels as tags;
-fn describe<T: tags.Labeled>(T item) -> text { item.label(prefix: "order ") }
+fn describe<T: shop.Stamp>(T item) -> text { item.label(prefix: "order ") }
 fn main() {
     let tea = shop.Order("tea");
     print(describe(tea));
@@ -693,9 +704,11 @@ fn main() {
         edit(36, sample)
         assert diagnostics(36) == []
         assert at_label("definition", 'label(prefix: "order')["uri"] == contract.as_uri()
+        assert {c["label"] for c in at_label("completion", 'label(prefix: "order')} == {"stamp", "label"}
         assert at_label("definition", 'label(prefix: "hot')["uri"] == implementation.as_uri()
         edits = at_label("rename", 'label(prefix: "hot', newName="display")["changes"]
         assert set(edits) == {uri, contract.as_uri(), implementation.as_uri()} and len(edits[uri]) == 2, edits
+        assert len(edits[implementation.as_uri()]) == 2, edits
         sample = """enum State<T> { Ready(T), Waiting, Held { text reason } }
 enum Other { Ready(int), Last }
 fn score(State<int> item) -> int {
@@ -1070,22 +1083,28 @@ fn main() {}"""
         # The check names the original module. Use the spelling in this file.
         day.write_text("""module sunrise;
 pub trait Named { fn title(self) -> text; }
+pub trait Ordered: Named + ord {}
 pub fn label<T: Named>(T x) -> text { x.title() }
+pub fn number<T: Ordered>(T x) -> int { 1 }
 """, encoding="utf-8")
         qualified = """use local sunrise as day;
 fn report<T: send>(T x) -> text { day.label(x) }
 fn mask<T: day.Named + number>(T x) -> T { x & x }
+fn amount<T: day.Named>(T x) -> int { day.number(x) }
+fn total<T: send + day.Named + eq>(T x) -> int { day.number(x) }
 fn both<T: eq + // keep this note
     add>(T x) -> T { -x }
 fn main() {}"""
         edit(47, qualified)
         errors = diagnostics(47)
-        assert len(errors) == 3, errors
+        assert len(errors) == 5, errors
         updates = [edit_of(action) for action in actions(errors)]
-        assert {c["newText"] for c in updates} == {" + day.Named", "integer"}, updates
+        assert {c["newText"] for c in updates} == {" + day.Named", "integer", "day.Ordered", "send + day.Ordered"}, updates
+        (upgrade,) = [c for c in updates if c["newText"] == "day.Ordered"]
+        assert upgrade["range"]["end"]["character"] - upgrade["range"]["start"]["character"] == len("day.Named")
         # Leave disconnected comments alone. Never turn a conflicting bound into a fix.
-        assert all(c["range"]["start"]["line"] in (1, 2) for c in updates)
-        edit(48, "fn mask<T: float>(T x) -> T { x & x } fn main() {}")
+        assert all(c["range"]["start"]["line"] in (1, 2, 3, 4) for c in updates)
+        edit(48, "trait Decimal: float {} fn mask<T: Decimal>(T x) -> T { x & x } fn main() {}")
         errors = diagnostics(48)
         assert len(errors) == 1 and "excludes" in errors[0]["message"] and not actions(errors), errors
         # Fix only the misspelling. The CLI and editor share the same location.

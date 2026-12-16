@@ -83,6 +83,15 @@ fn solve_layout(count: usize, slots: usize, rules: Vec<Rule>) -> (Vec<usize>, Ve
     (vec![], active)
 }
 
+// Supertraits are unconditional dependencies. Reuse the same iterative
+// cycle finder and source order as recursive layout validation.
+#[cfg(not(rv_scanner))]
+pub(crate) fn dependency_cycle(count: usize, edges: Vec<(usize, usize)>) -> Vec<usize> {
+    let rules = edges.into_iter()
+        .map(|(owner, target)| Rule { owner, target, needs: Vec::new() }).collect();
+    solve_layout(count, 0, rules).0
+}
+
 struct Plan<'a> {
     names: HashMap<&'a str, usize>,
     first: Vec<usize>,

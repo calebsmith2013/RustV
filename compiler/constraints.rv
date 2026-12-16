@@ -81,3 +81,35 @@ fn parse_bounds(list<text> tokens, int start, text parameter, bool freestanding,
         pos = item.next + 1;
     }
 }
+
+// An inherited built-in bound should be as useful as one written by the
+// caller. Each row contains the direct supertraits of a declaration.
+// Propagate their built-in bounds once, in dependency order. Diamond
+// paths join by union and a long chain needs no recursive calls.
+fn inherited_bounds(list<list<int>> parents, mut list<int> masks) -> (list<int>, list<int>) {
+    let count = list_len(parents);
+    let mut children = [list<int>(); count];
+    let mut remaining = list<int>();
+    let mut ready = list<int>();
+    for index, bases in parents {
+        push(remaining, list_len(bases));
+        if list_len(bases) == 0 { push(ready, index); }
+        for base in bases { push(children[base], index); }
+    }
+    let mut done = 0;
+    while let some(base) = list_pop(ready) {
+        done += 1;
+        for index in children[base] {
+            masks[index] |= masks[base];
+            remaining[index] -= 1;
+            if remaining[index] == 0 { push(ready, index); }
+        }
+    }
+    if done == count { return (masks, []); }
+    // The layout solver already finds a concrete path in source order.
+    let mut edges = list<LayoutRule>();
+    for owner, bases in parents {
+        for base in bases { push(edges, LayoutRule(owner, base, [])); }
+    }
+    ([], layout_cycle(count, edges, [0; list_len(edges)]))
+}

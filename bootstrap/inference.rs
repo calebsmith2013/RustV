@@ -1189,8 +1189,8 @@ impl Graph {
             }
             let term = &self.terms[actual as usize];
             if let (Some(parameter), Some(needed)) = (self.parameters.get(&actual), requirement.bound()) {
-                let problem = parameter.problem(needed).or_else(|| match requirement {
-                    Requirement::Field(Field::Signed) => parameter.problem("show"),
+                let problem = rules.parameter_problem(parameter, needed).or_else(|| match requirement {
+                    Requirement::Field(Field::Signed) => rules.parameter_problem(parameter, "show"),
                     _ => None,
                 });
                 if let Some(title) = problem {

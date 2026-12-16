@@ -1094,6 +1094,40 @@ trait with `pub trait`. Import the module and use its qualified name in
 a bound or an implementation, for example `T: orders.Scored`. Put each
 implementation in the module defining the record or enum.
 
+#### Supertraits
+
+A trait can require other traits and built-in bounds. In this example
+`Scored` requires both `Priced` and `ord`. Any function with a
+`T: Scored` parameter can call `price` and compare two values of type `T`.
+
+```rustv
+trait Priced { fn price(self) -> int; }
+trait Scored: Priced + ord {
+    fn points(self) -> int { self.price() + 1 }
+}
+
+ord struct Ticket(int cost);
+impl Priced for Ticket { fn price(self) -> int { self.cost } }
+impl Scored for Ticket {}
+
+fn better<T: Scored>(T a, T b) -> int {
+    if a < b { a.points() } else { b.points() }
+}
+
+fn main() { print(int_text(better(Ticket(5), Ticket(3)))); }
+```
+
+This prints `4`. Supply each trait's methods in its own `impl`.
+An empty `impl Scored` selects the default `points` method.
+Implementing only `Priced` leaves the type ineligible for `better`.
+
+Requirements carry through several levels. If two parents both require
+`Priced`, the shared `price` method is available once. If they each
+declare their own method named `price`, a call through the combined
+bound is ambiguous. A cycle in the trait declarations is an error.
+The [supertrait tests](../tests/supertraits.rv)
+show how a generic type can implement two traits that share a parent.
+
 ## Generic records and enums
 
 Put type parameters after the name of a record or enum. In this example

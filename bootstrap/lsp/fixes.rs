@@ -138,7 +138,8 @@ pub(super) fn bound(
         .strip_prefix("declare `")?
         .strip_suffix("` in the type parameters")?
         .split_once(": ")?;
-    let needed = trait_name(doc, bounds.rsplit(" + ").next()?)?;
+    let mut proposed = bounds.rsplit(" + ");
+    let needed = trait_name(doc, proposed.next()?)?;
     if needed == "json" && !doc.imports.contains_key("json") {
         return None;
     }
@@ -171,8 +172,20 @@ pub(super) fn bound(
         if last > end || (last < end && doc.word(last + 1) != "+") {
             return None;
         }
-        if last == at && !super::super::obligations::adds_bound(&needed, doc.word(at)) {
-            weaker.push(at);
+        // The compiler has already accounted for implied bounds and
+        // supertraits. Compare canonical names while retaining local spelling.
+        let qualifier = if last == at {
+            doc.namespace.as_str()
+        } else {
+            let (true, module) = doc.imports.get(doc.word(at))? else { return None };
+            module.as_str()
+        };
+        let retain = proposed.clone().any(|value| {
+            let (ns, name) = value.split_once('.').unwrap_or(("", value));
+            name == doc.word(last) && (ns == qualifier || (ns.is_empty() && last == at))
+        });
+        if !retain {
+            weaker.push((at, last));
         } else {
             kept.push(doc.text.get(doc.offset(at)..doc.end(last))?);
         }
@@ -180,7 +193,11 @@ pub(super) fn bound(
     }
     let edit = match weaker.as_slice() {
         [] => Edit::new(after..after, format!(" + {needed}")),
-        [i] => Edit::new(doc.offset(*i)..doc.end(*i), needed),
+        [(first, last)] => {
+            let span = doc.offset(*first)..doc.end(*last);
+            if doc.text.get(span.clone())?.contains('/') { return None; }
+            Edit::new(span, needed)
+        }
         _ => {
             let span = doc.offset(start + 2)..after;
             // Preserve comments between bounds, even when two or more

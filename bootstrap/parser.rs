@@ -3305,6 +3305,7 @@ impl Parser {
     // parsers. Its declaration gives it scope in fields, function signatures
     // and bodies, including local annotations and callback types.
     fn type_parameters(&mut self, owner: Option<&str>) -> Result<TypeParameters> {
+        let start = self.words.pos;
         let parameters = self.parse_parameters(owner).map_err(|mut error| {
             if error.starts_with("unknown bound ") {
                 self.declarations.contracts.bound_hint(
@@ -3314,6 +3315,11 @@ impl Parser {
             }
             error
         })?;
+        if let Some((slot, at)) = self.declarations.contracts.parents.conflict(&self.words.all[start..self.words.pos]) {
+            let name = parameters.names[slot].strip_prefix("rv_").unwrap_or(&parameters.names[slot]);
+            self.words.pos = start + at + 1;
+            return Err(format!("float cannot be combined with integer or ord for {name}"));
+        }
         for parameter in &parameters.names {
             let name = parameter.strip_prefix("rv_").unwrap_or(parameter);
             if self.declarations.is_parameter(name) {

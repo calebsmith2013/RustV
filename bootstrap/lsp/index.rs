@@ -658,6 +658,38 @@ impl Document {
     }
 }
 
+type TraitName = (String, String);
+
+impl Document {
+    // Resolve aliases in the declaring file. Keep built-ins separate
+    // from user traits, even when the parent is in the root module.
+    fn parents(&self, d: &Definition) -> (Vec<TraitName>, Vec<&str>) {
+        let mut names = Vec::new();
+        let mut builtins = Vec::new();
+        let mut i = d.index + 1;
+        if self.word(i) == ":" {
+            loop {
+                i += 1;
+                let name = self.word(i);
+                if self.word(i + 1) == "." {
+                    let Some((true, module)) = self.imports.get(name) else { break };
+                    i += 2;
+                    names.push((module.clone(), self.word(i).to_owned()));
+                } else if super::super::constraints::BOUNDS.iter().any(|&(b, _)| b == name) {
+                    builtins.push(name);
+                } else if identifier(name) {
+                    names.push((self.namespace.clone(), name.to_owned()));
+                } else {
+                    break;
+                }
+                if self.word(i + 1) != "+" { break; }
+                i += 1;
+            }
+        }
+        (names, builtins)
+    }
+}
+
 pub(super) struct Index {
     pub files: BTreeMap<PathBuf, Document>,
     pub paths: Vec<PathBuf>,
@@ -943,8 +975,64 @@ impl Index {
             .then(|| (file.namespace.clone(), item.name.clone()))
     }
 
+    // Incomplete editor buffers can contain cycles. Keep module names
+    // on each link and visit a common ancestor just once.
+    pub fn trait_bounds(&self, mut roots: Vec<TraitName>) -> (Vec<TraitName>, BTreeSet<&str>) {
+        let mut names = Vec::new();
+        let mut builtins = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        roots.reverse();
+        while let Some(item) = roots.pop() {
+            if !seen.insert(item.clone()) { continue; }
+            let key = Key::Item(item.0.clone(), item.1.clone());
+            let Some((file, d)) = self.find(&key) else { continue };
+            if d.kind != 11 { continue; }
+            names.push(item);
+            let (parents, bounds) = file.parents(d);
+            roots.extend(parents.into_iter().rev());
+            builtins.extend(bounds);
+        }
+        (names, builtins)
+    }
+
+    // Walk from invalid parents to their children once per completion
+    // request. This also excludes any choice that would create a cycle.
+    pub fn excluded_traits(
+        &self, owner: Option<TraitName>, active: &BTreeSet<&str>,
+    ) -> BTreeSet<TraitName> {
+        let mut result = BTreeSet::new();
+        if owner.is_none() && active.is_empty() { return result; }
+        let mut pending: Vec<_> = owner.into_iter().collect();
+        let mut children = BTreeMap::<TraitName, Vec<TraitName>>::new();
+        for file in self.files.values() {
+            for d in file.definitions.iter().filter(|d| d.kind == 11) {
+                let (parents, bounds) = file.parents(d);
+                let name = (file.namespace.clone(), d.name.clone());
+                for parent in parents {
+                    children.entry(parent).or_default().push(name.clone());
+                }
+                if bounds.iter().any(|bound| active.iter().any(|current|
+                    super::super::obligations::conflicts_with(current, bound)
+                )) {
+                    pending.push(name);
+                }
+            }
+        }
+        while let Some(item) = pending.pop() {
+            if result.insert(item.clone()) {
+                if let Some(next) = children.remove(&item) {
+                    pending.extend(next);
+                }
+            }
+        }
+        result
+    }
+
     pub fn receivers(&self, doc: &Document, end: usize) -> Vec<(String, String)> {
         if let Some(concrete) = self.receiver(doc, end, 0) {
+            if self.find(&Key::Item(concrete.0.clone(), concrete.1.clone())).is_some_and(|(_, d)| d.kind == 11) {
+                return self.trait_bounds(vec![concrete]).0;
+            }
             return vec![concrete];
         }
         // A generic parameter can promise methods through several traits.
@@ -968,7 +1056,7 @@ impl Index {
             if doc.word(i + 1) != "+" { break; }
             i += 2;
         }
-        result
+        self.trait_bounds(result).0
     }
 
     fn receiver(&self, doc: &Document, mut end: usize, depth: usize) -> Option<(String, String)> {

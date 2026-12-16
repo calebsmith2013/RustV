@@ -54,7 +54,15 @@ fn library_members(api: &Catalog, module: &str, types: bool, mut add: impl FnMut
     }
 }
 
-fn bound_slot(before: &str) -> Option<&str> {
+fn bound_slot(before: &str) -> Option<(Option<&str>, &str)> {
+    let tail = before.rsplit(['{', '}', ';']).next()?;
+    if let Some((header, bounds)) = tail.split_once(':') {
+        let mut words = header.split_whitespace().rev();
+        let name = words.next();
+        if words.next() == Some("trait") && !bounds.contains(['<', '>', '(', ')', '=']) {
+            return (bounds.trim().is_empty() || bounds.trim_end().ends_with('+')).then_some((name, bounds));
+        }
+    }
     let (header, parameters) = before.rsplit_once('<')?;
     if parameters.contains(['>', '(', ')', '{', '}', ';', '=']) {
         return None;
@@ -64,7 +72,7 @@ fn bound_slot(before: &str) -> Option<&str> {
         return None;
     }
     let (_, bounds) = parameters.rsplit(',').next()?.split_once(':')?;
-    (bounds.trim().is_empty() || bounds.trim_end().ends_with('+')).then_some(bounds)
+    (bounds.trim().is_empty() || bounds.trim_end().ends_with('+')).then_some((None, bounds))
 }
 
 fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> String {
@@ -76,9 +84,23 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
     let before = &source[..source.len() - prefix.len()];
     let line = before.rsplit(['\n', ';']).next().unwrap_or("").trim();
     let mut list = BTreeMap::new();
-    if let Some(bounds) = bound_slot(before) {
+    if let Some((owner, bounds)) = bound_slot(before) {
+        let direct = bounds.split('+').map(str::trim).filter(|word| !word.is_empty());
+        let roots = direct.clone().filter_map(|bound| {
+            if let Some((alias, name)) = bound.split_once('.') {
+                let (true, module) = doc.imports.get(alias.trim())? else { return None };
+                Some((module.clone(), name.trim().to_owned()))
+            } else {
+                Some((doc.namespace.clone(), bound.to_owned()))
+            }
+        }).collect();
+        let (known, mut active) = index.trait_bounds(roots);
+        active.extend(direct.clone());
+        let parent = owner.map(|name| (doc.namespace.clone(), name.to_owned()));
+        let mut excluded = index.excluded_traits(parent, &active);
+        excluded.extend(known);
         for &(name, detail) in super::super::constraints::BOUNDS {
-            if bounds.split('+').map(str::trim).filter(|word| !word.is_empty())
+            if active.iter()
                 .all(|word| super::super::obligations::adds_bound(word, name))
             {
                 completion(&mut list, name, 14, detail, "");
@@ -93,9 +115,9 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                 }) {
                     format!("{alias}.{}", d.name)
                 } else { continue };
-                if !bounds.split('+').any(|word| word.trim() == name) {
-                    completion(&mut list, &name, 8, &d.detail, &d.docs);
-                }
+                let key = (file.namespace.clone(), d.name.clone());
+                if excluded.contains(&key) || active.contains(name.as_str()) { continue; }
+                completion(&mut list, &name, 8, &d.detail, &d.docs);
             }
         }
     } else if line == "use std" {

@@ -48,6 +48,7 @@ mod signatures;
 mod symbols;
 mod methods;
 mod constraints;
+mod supertraits;
 mod obligations;
 mod coverage;
 mod inference;
@@ -408,6 +409,12 @@ fn compile_tokens<S: AsRef<str>>(
     if !libraries.synchronous && !libraries.frontend_only {
         declarations.plan_calls(&files);
     }
+    let parents = &mut declarations.contracts.parents;
+    if let Some((site, message)) = parents.link() {
+        let (input, source) = &sources[site.file];
+        return Err(source_error(report, input, source.as_ref(), site.offset, message));
+    }
+    declarations.typing.rules.parents = parents.clone();
     declarations.methods.link_defaults(&declarations.contracts);
     declarations.constants = constants::fold(&mut files).map_err(|(index, token, message)| {
         let (input, source) = &sources[index];
@@ -1708,6 +1715,14 @@ mod scanner {
         Arc::unwrap_or_clone(rv_flow_fallthrough(RvList::new(actions)).0)
     }
 
+    pub(super) fn inherited_bounds(parents: Vec<Vec<usize>>, masks: Vec<u64>) -> (Vec<u64>, Vec<usize>) {
+        let rows = parents.into_iter().map(|row| {
+            RvList::new(row.into_iter().map(|n| n as u64).collect())
+        }).collect();
+        let (facts, cycle) = rv_inherited_bounds(RvList::new(rows), RvList::new(masks));
+        (facts.into_vec(), cycle.0.iter().map(|&n| n as usize).collect())
+    }
+
     pub(super) fn solve_layout(count: usize, slots: usize, rules: Vec<super::semantic_types::layout::Rule>)
         -> (Vec<usize>, Vec<bool>)
     {
@@ -1926,6 +1941,14 @@ mod scanner {
                 synchronous,
             }
         }
+    }
+
+    pub fn trait_bounds(
+        words: Arc<Vec<String>>, start: usize, name: &str, freestanding: bool, traits: Vec<String>,
+    ) -> (usize, super::Result<String>) {
+        let parsed = rv_parse_bounds(RvList(words), start as u64, name.to_owned(), freestanding, RvList::new(traits));
+        let result = if parsed.p_error.is_empty() { Ok(parsed.p_code) } else { Err(parsed.p_error) };
+        (parsed.p_next as usize, result)
     }
 
     pub fn parse_type(

@@ -30,6 +30,7 @@ pub(super) struct Requirement {
 #[derive(Default)]
 pub(super) struct Contracts {
     pub exported: BTreeSet<String>,
+    pub parents: super::supertraits::Parents,
     pub members: BTreeMap<String, Vec<Requirement>>,
     defined: BTreeSet<String>,
     implementations: BTreeSet<(String, String)>,
@@ -57,11 +58,13 @@ impl Contracts {
         while end + 2 < words.len() && words[end + 1] == "+" {
             end += 2;
         }
-        let others: BTreeSet<_> = (start..=end)
+        let owner = (start >= 3 && words[start - 3] == "trait" && words[start - 1] == ":")
+            .then(|| words[start - 2].as_str());
+        let direct = (start..=end)
             .step_by(2)
             .filter(|&i| i != at)
-            .map(|i| words[i].as_str())
-            .collect();
+            .map(|i| words[i].as_str());
+        let others: BTreeSet<_> = self.parents.walk(direct).collect();
         let builtins: Vec<_> = BOUNDS
             .iter()
             .map(|&(name, _)| name)
@@ -76,7 +79,11 @@ impl Contracts {
             .members
             .keys()
             .map(String::as_str)
-            .filter(|name| !others.contains(name));
+            .filter(|&name| !others.contains(name))
+            .filter(|&name| !self.parents.guarantees(name).any(|candidate| {
+                others.iter().any(|current| super::obligations::conflicts_with(current, candidate))
+            }))
+            .filter(|&name| !owner.is_some_and(|ty| self.parents.walk([name]).any(|b| b == ty)));
         let candidates = builtins.iter().copied().chain(traits);
         if let Some(replacement) = super::spelling::closest(name, candidates) {
             message.push_str(&format!("\n  = did you mean `{replacement}`?"));
@@ -105,9 +112,15 @@ impl Contracts {
     }
 
     pub fn receiver<'a>(&'a self, name: &'a str, method: &str) -> Result<&'a str> {
-        let Some(bounds) = self.bounds.get(name) else { return Ok(name) };
-        let mut matches = bounds.iter().filter(|ty| self.members[*ty].iter().any(|m| m.name == method));
+        let generic = self.bounds.get(name);
+        if generic.is_none() && self.parents.get(name).is_none() { return Ok(name); }
+        let roots = generic.into_iter().flatten().map(String::as_str)
+            .chain(generic.is_none().then_some(name));
+        let mut matches = self.parents.walk(roots).filter(|&ty| {
+            self.members.get(ty).is_some_and(|items| items.iter().any(|m| m.name == method))
+        });
         let Some(first) = matches.next() else {
+            if generic.is_none() { return Ok(name); }
             return Err(format!("no bound on {name} provides method {method}"));
         };
         if let Some(second) = matches.next() {

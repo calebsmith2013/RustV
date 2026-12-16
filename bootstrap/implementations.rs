@@ -22,13 +22,39 @@ impl<'a> FunctionKind<'a> {
 }
 
 impl Parser {
+    #[cfg(rv_scanner)]
+    fn type_bounds(&mut self, name: &str) -> Result<String> {
+        let (next, bound) = super::super::scanner::trait_bounds(
+            self.words.all.clone(), self.words.pos, name, self.freestanding,
+            self.declarations.contracts.members.keys().cloned().collect(),
+        );
+        self.words.pos = next;
+        bound
+    }
+
     pub(super) fn trait_definition(&mut self) -> Result<String> {
         self.expect("trait")?;
         let name = self.name()?;
         self.declarations.contracts.define(&name)?;
         self.exports.push(format!("rv_{name}"));
+        let bounds = if self.at(":") {
+            self.discard()?;
+            let bounds = self.type_bounds(&name).map_err(|mut message| {
+                if message.starts_with("unknown bound ") {
+                    self.declarations.contracts.bound_hint(
+                        &mut message, &self.words.all, self.words.pos.saturating_sub(1),
+                        self.freestanding, self.standard.contains("json"),
+                    );
+                }
+                message
+            })?;
+            if bounds.contains("::DeserializeOwned") && !self.standard.contains("json") {
+                return Err("the json bound requires use std json;".into());
+            }
+            bounds
+        } else { String::new() };
         self.expect("{")?;
-        let mut code = format!("#[allow(async_fn_in_trait)] pub trait rv_{name}: Clone + Sized {{\n");
+        let mut code = format!("#[allow(async_fn_in_trait)] pub trait rv_{name}: Clone + Sized{bounds} {{\n");
         while !self.at("}") {
             self.declarations.begin_item();
             self.declarations.bind_parameters(None, &["rv_Self".into()]);
@@ -58,7 +84,16 @@ impl Parser {
             self.declarations.contracts.implement(name, &owner)?;
             format!("rv_{name} for ")
         } else { String::new() };
+        let start = self.words.pos;
         let target = self.ty()?;
+        if let Some(contract) = &contract {
+            let id = self.declarations.annotation(&self.words.all[start..self.words.pos]);
+            if let Some((bounds, site)) = self.declarations.contracts.parents.get(contract) {
+                for bound in bounds {
+                    self.declarations.typing.graph.bound(start, id, bound, Some(site));
+                }
+            }
+        }
         self.expect("{")?;
         let mut code = format!("impl{} {base}{target} {{\n", generics.declaration());
         let mut provided = Vec::new();
