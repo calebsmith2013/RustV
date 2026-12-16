@@ -137,7 +137,7 @@ struct Scope {
 
 impl Scope {
     // Rust comparisons read both places by reference. A call, indexing
-    // operation or larger expression on either side can mutate a binding
+    // operation with effects or larger expression can mutate a binding
     // before the comparison. Only elide snapshots for two complete reads.
     fn comparison_operand(&self, before: &[String], after: &[String]) -> bool {
         let left = |s: &str| matches!(s, "(" | "{" | "if" | "while" | "return" | "break" | "=" | "&&" | "||" | ",");
@@ -178,6 +178,15 @@ impl Scope {
         while let [rest @ .., dot, _] = lhs {
             if dot != "." { break; }
             lhs = rest;
+        }
+        // The left index has already been evaluated when we read the
+        // right place. Borrow through a simple index only, never a call.
+        if let [.., start, name, open, key, close] = lhs {
+            if close == "]" && open == "[" && left(start) && self.bindings.contains_key(name)
+                && self.pure_offset(std::slice::from_ref(key))
+            {
+                return true;
+            }
         }
         matches!(lhs, [.., start, first] if left(start) && simple(first))
     }
@@ -245,7 +254,7 @@ struct Parameters {
 
 // The type declaration and the positional constructor carry the bounds.
 // The constructed type mentions just the parameter names.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct TypeParameters {
     bounds: Vec<String>,
     names: Vec<String>,
@@ -342,6 +351,31 @@ impl DataProperties {
     }
 }
 
+// Keep one parsed declaration of each shape per file. Reuse syntax
+// only, including the token following the declaration. Each occurrence
+// still binds fresh type variables and receives its own reference checks.
+#[cfg(rv_scanner)]
+#[derive(Default)]
+pub(super) struct HeaderSyntax {
+    generics: Option<ParsedHeader<TypeParameters>>,
+    signature: Option<ParsedHeader<(Vec<syntax::rv_SignatureParameter>, String)>>,
+}
+
+#[cfg(rv_scanner)]
+struct ParsedHeader<T> {
+    start: usize,
+    next: usize,
+    value: T,
+}
+
+#[cfg(rv_scanner)]
+impl<T> ParsedHeader<T> {
+    fn matches(&self, tokens: &Tokens) -> bool {
+        let width = self.next - self.start;
+        tokens.as_slice().get(..=width) == Some(&tokens.all[self.start..=self.next])
+    }
+}
+
 pub(super) struct Parser {
     pub(super) flow: super::flow::Flow,
     pub(super) declarations: Declarations,
@@ -369,6 +403,8 @@ pub(super) struct Parser {
     pub(super) aliases: BTreeMap<String, String>,
     #[cfg(rv_scanner)]
     pub(super) type_imports: std::cell::OnceCell<syntax::TypeImports>,
+    #[cfg(rv_scanner)]
+    pub(super) headers: HeaderSyntax,
     pub(super) words: Tokens,
 }
 
@@ -3016,10 +3052,13 @@ impl Parser {
                         .or_else(|| self.declarations.methods.receiver(&self.words.all[start..self.words.pos], &scope.receivers));
                     if let Some(owner) = owner { scope.receivers.insert(local.clone(), owner); }
                 }
-                if scope.bindings.insert(local.clone(), binding).is_some() {
-                    return Err(format!("duplicate binding {local}"));
+                use std::fmt::Write;
+                writeln!(code, "let {mutable}p_{local}{annotation} = {value};").unwrap();
+                use std::collections::hash_map::Entry;
+                match scope.bindings.entry(local) {
+                    Entry::Occupied(slot) => return Err(format!("duplicate binding {}", slot.key())),
+                    Entry::Vacant(slot) => { slot.insert(binding); }
                 }
-                code.push_str(&format!("let {mutable}p_{local}{annotation} = {value};\n"));
             }
             v_Assignment => {
                 let first = self.words.pos;
@@ -3282,13 +3321,27 @@ impl Parser {
 
     #[cfg(rv_scanner)]
     fn signature(&mut self, values: &mut Parameters) -> Result<String> {
-        let (params, next, result) = super::scanner::parse_signature(
-            self.words.all.clone(),
-            self.words.pos,
-            self.type_imports(),
-            self.synchronous,
-            values.exported,
-        );
+        let start = self.words.pos;
+        let previous = self.headers.signature.as_ref().filter(|h| !values.exported && h.matches(&self.words));
+        let (params, next, result) = if let Some(header) = previous {
+            let (mut params, output) = header.value.clone();
+            for param in &mut params {
+                param.p_next = (param.p_next - header.start as u64) + start as u64;
+            }
+            (params, start + (header.next - header.start), Ok(output))
+        } else {
+            let parsed = super::scanner::parse_signature(
+                self.words.all.clone(), start, self.type_imports(), self.synchronous, values.exported,
+            );
+            if let (params, next, Ok(output)) = &parsed {
+                if !values.exported && self.words.all.get(*next).is_some_and(|s| s == "{") {
+                    self.headers.signature = Some(ParsedHeader {
+                        start, next: *next, value: (params.clone(), output.clone()),
+                    });
+                }
+            }
+            parsed
+        };
         for param in params {
             self.reference_types(self.words.pos..param.p_next as usize - 1)?;
             self.words.pos = param.p_next as usize;
@@ -3365,6 +3418,11 @@ impl Parser {
     fn parse_parameters(&mut self, owner: Option<&str>) -> Result<TypeParameters> {
         if !self.at("<") { return Ok(TypeParameters::default()); }
         self.discard()?;
+        let start = self.words.pos;
+        if let Some(header) = self.headers.generics.as_ref().filter(|h| owner.is_none() && h.matches(&self.words)) {
+            self.words.pos += header.next - header.start;
+            return Ok(header.value.clone());
+        }
         let (next, result) = super::scanner::parse_type_parameters(
             self.words.all.clone(), self.words.pos, owner.unwrap_or_default(),
             self.freestanding, self.standard.contains("json"),
@@ -3372,7 +3430,11 @@ impl Parser {
         );
         self.words.pos = next;
         let (names, bounds) = result?;
-        Ok(TypeParameters { names, bounds })
+        let params = TypeParameters { names, bounds };
+        if owner.is_none() && self.at("(") {
+            self.headers.generics = Some(ParsedHeader { start, next, value: params.clone() });
+        }
+        Ok(params)
     }
 
     #[cfg(not(rv_scanner))]

@@ -524,6 +524,8 @@ fn compile_file(
         aliases: Default::default(),
         #[cfg(rv_scanner)]
         type_imports: Default::default(),
+        #[cfg(rv_scanner)]
+        headers: Default::default(),
         words: words.into(),
     };
     let parse_error = |parser: &Parser, message: String| {

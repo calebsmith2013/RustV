@@ -11,6 +11,10 @@ EXPECTED = b"14\n6\n8\n16\n18\n42\n3\n42\n7\n"
 # The marker is the error column. Keep an earlier error even when the rest
 # of the same header is malformed.
 ERRORS = [
+    ("fn a<T>(T x, fn(T) -> T f) -> T { f(x) }\n"
+     "fn b<T>(T x, fn(T) -> T f) -> T { f(@) }", "callback f expects 1 argument, got 0"),
+    ("fn a<T>(T x) -> T { x } fn b<T>(T x) -> T@)", "expected {, got )"),
+    ("fn a(int n) { } fn b(int n) - @bool { }", "expected >, got bool"),
     ("fn a@{", "expected (, got {"),
     ("fn a(@", "unexpected end of file"),
     ("fn a(mut int @) {}", "expected identifier, got )"),

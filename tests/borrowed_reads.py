@@ -33,6 +33,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "rv_text_join(Clone::clone(&p_names)," in module
         assert "Box::pin(rv_fixed(" not in module
         assert "Box::pin(rv_index(" in module
+        assert "Clone::clone(&p_sought)" not in module
         assert "Clone::clone(&p_pick)" not in module
         assert "Clone::clone(&p_a)" not in module
         assert 'String::push_str(&mut p_title,":")' in module

@@ -24,6 +24,14 @@ fn pair(map<text, list<int>> values, result<int, text> value) -> int {
 }
 
 // Helpers in a second source file during bootstrap testing.
+fn apply_one<T, U>(T item, fn(T) -> U convert) -> U { convert(item) }
+fn apply_two<T, U>(T item, fn(T) -> U convert) -> U { convert(item) }
+fn as_number(text x) -> int { 3 }
+fn as_text(int x) -> text { int_text(x) }
+fn round_trip() -> int {
+    let label = apply_one(7, as_text);
+    apply_two(label, as_number)
+}
 fn pass(int x, mut fn(int) -> int increment) -> int { return increment(x); }
 fn feed(int x, mut fn(int) -> int increment) -> int {
     return pass(x, increment) + increment(2) + pass(1, increment);

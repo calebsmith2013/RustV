@@ -98,8 +98,12 @@ fn scan_tokens(bytes source) -> list<TokenSpan> {
     let mut after_dot = false;
     loop {
         let c = byte_at(source, pos);
-        if c == 256 { return spans; }
-        if c == 32 || c >= 9 && c <= 13 {
+        if c == 256 { break; }
+        if c == 32 {
+            pos += 1;
+            continue;
+        }
+        if c >= 9 && c <= 13 {
             pos += 1;
             continue;
         }
@@ -132,7 +136,7 @@ fn scan_tokens(bytes source) -> list<TokenSpan> {
         };
         if span.kind == 3 {
             push(spans, TokenSpan(pos, span.end, false));
-            return spans;
+            break;
         }
         if span.kind == 2 {
             push(spans, TokenSpan(pos, span.end, true));
@@ -140,4 +144,5 @@ fn scan_tokens(bytes source) -> list<TokenSpan> {
         }
         pos = span.end;
     }
+    spans
 }

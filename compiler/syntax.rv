@@ -51,17 +51,17 @@ fn assignment_at(list<text> tokens, int start) -> bool {
 }
 
 fn binding_statement(list<text> tokens, int start) -> ParsedStatement {
-    let mutable = type_token(tokens, start) == "mut";
+    let mutable = start < list_len(tokens) && tokens[start] == "mut";
     let pos = if mutable { start + 1 } else { start };
     let name = type_token(tokens, pos);
     if name == "" {
         return ParsedStatement(Statement::Failure("unexpected end of file"), pos);
     }
-    let next = type_token(tokens, pos + 1);
     let head = text_byte_at(name, 0);
     let pattern = name == "true" || name == "false" || name == "-" || name == "[" || name == "(" ||
-        digit(head) || head == 34 || (name == "_" && (next == "=" || next == "as")) || next == "(" ||
-        (next == ":" && type_token(tokens, pos + 2) == ":");
+        digit(head) || head == 34 || (pos + 1 < list_len(tokens) &&
+            (tokens[pos + 1] == "(" || (name == "_" && (tokens[pos + 1] == "=" || tokens[pos + 1] == "as")))) ||
+        (pos + 2 < list_len(tokens) && tokens[pos + 1] == ":" && tokens[pos + 2] == ":");
     if !pattern && !letter(head) {
         return ParsedStatement(Statement::Failure("expected identifier, got " + name), pos + 1);
     }
@@ -75,6 +75,7 @@ fn required_token(text word, text expected) -> text {
 }
 
 fn parse_statement(list<text> tokens, int pos, bool in_loop) -> ParsedStatement {
+    if pos < list_len(tokens) && tokens[pos] == "let" { return binding_statement(tokens, pos + 1); }
     let word = type_token(tokens, pos);
     if word == "for" { return ParsedStatement(Statement::For, pos); }
     if word == "return" {
@@ -97,7 +98,6 @@ fn parse_statement(list<text> tokens, int pos, bool in_loop) -> ParsedStatement 
         if next != ";" { return ParsedStatement(Statement::Failure(required_token(next, ";")), pos + 2); }
         return ParsedStatement(Statement::Exit(word), pos + 2);
     }
-    if word == "let" { return binding_statement(tokens, pos + 1); }
     if assignment_at(tokens, pos) { return ParsedStatement(Statement::Assignment, pos); }
     if word == "spawn" { return ParsedStatement(Statement::Spawn, pos); }
     if word == "if" || word == "match" {
@@ -173,8 +173,11 @@ fn wrap_primary(text left, text right, bool prefix, int next) -> ParsedPrimary {
 fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool synchronous) -> ParsedPrimary {
     let end = list_len(tokens);
     if pos >= end { return ParsedPrimary(Primary::Failure("unexpected end of file"), pos); }
-    let word = tokens[pos];
     let next = pos + 1;
+    if pos + 2 < end && tokens[pos] == "none" && tokens[next] == "(" && tokens[pos + 2] == ")" {
+        return ParsedPrimary(Primary::Code("Option::None"), pos + 3);
+    }
+    let word = tokens[pos];
     if word == "@text" { return ParsedPrimary(Primary::Interpolation, next); }
     if word == "@}" {
         return ParsedPrimary(Primary::Failure("expected an expression before the end of the interpolation field"), next);

@@ -8,6 +8,8 @@
 
 ### Changed
 
+- Parsing repeated function signatures reuses syntax within one file. The scanner collects tokens in local storage, and comparisons such as `items[i] == name` avoid copying the name when both operands are simple reads.
+
 - The checker and emitter share [typed instructions](PROJECT-CONTEXT/architecture.md#typed-instructions) for operators and writes. Local assignments avoid temporary expression strings and preserve snapshots when values are shared.
 
 - [Incremental checks](docs/toolchain.md#watch-for-changes) in the editor and `rustv watch check --fast` follow direct and indirect references to changed top-level functions. Unrelated bodies can stay cached after a rename or a change to a parameter, result, visibility or default argument. Editor diagnostics also start sooner after typing stops.

@@ -5,7 +5,12 @@ fn index(mut fn() -> int choose) -> int { choose() }
 fn select_key(mut fn() -> text choose) -> text { choose() }
 fn fixed(int a, int b, bool pick) -> int { if pick { a } else { b } }
 
+fn lookup(list<text> names, int pos, text sought) -> bool {
+    names[pos] == sought
+}
+
 fn main() -> result<unit> {
+    if !lookup(["red", "blue"], 1, "blue") { return err("indexed comparison"); }
     let key = "blue";
     let mut table = map<text,int>();
     put(table, key, 9);
