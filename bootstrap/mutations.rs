@@ -107,16 +107,25 @@ impl Mutation {
                 let words = &parser.words.all[first_argument..parser.words.pos];
                 let suffix = match words {
                     [word] if word.starts_with('"') => Some(word.clone()),
-                    [root, ..] if *root != parser.words.all[start] => scope
-                        .simple_place(words)
-                        .map(|source| format!("String::as_str(&{source})")),
+                    // An index must also be independent of the destination.
+                    // Access through a shared list snapshot is safe when
+                    // its root is distinct, even if the buffers alias.
+                    [_, ..] if !words.contains(&parser.words.all[start]) => {
+                        let reads = super::reads::Reads { scope, graph: &parser.declarations.typing.graph };
+                        reads.text_piece(words)
+                    }
                     _ => None,
                 };
                 if let Some(read) = suffix {
                     if let Some(trace) = &mut parser.trace {
                         trace.record(first_argument..parser.words.pos, &read);
                     }
-                    format!("String::push_str(&mut {place},{read})")
+                    if words.iter().any(|word| word == "[") {
+                        // Preserve which index fails first.
+                        format!("{{let suffix = {read}; String::push_str(&mut {place},suffix)}}")
+                    } else {
+                        format!("String::push_str(&mut {place},{read})")
+                    }
                 } else {
                     format!("{{let text = {text}; String::push_str(&mut {place},&text)}}")
                 }

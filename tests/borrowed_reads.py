@@ -40,6 +40,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "String::push_str(&mut p_title,String::as_str(&p_row.0))" in module
         assert "String::push_str(&mut p_title,String::as_str(&p_key))" in module
         assert "let text = Clone::clone(&p_title)" in module
+        assert module.count("let suffix = String::as_str(RvList::element_ref(&p_labels,") == 2
     program(work, source, "11\n")
 
     text_bytes = ROOT / "tests/text_bytes.rv"

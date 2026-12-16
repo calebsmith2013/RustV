@@ -81,12 +81,35 @@ fn binary_expression(list<text> values, list<BinaryStep> steps) -> text {
             continue;
         }
         let step = steps[slot - count];
+        // Mirror the pair delimiters as literal appends. Returning a
+        // String for every delimiter would allocate three times per step.
         if phase == 3 {
             text_append(out, "))");
         } else if phase == 2 {
-            text_append(out, binary_close(step.op));
+            match step.op {
+                Opcode::BitAnd | Opcode::BitOr | Opcode::BitXor { text_append(out, "))"); }
+                _ { text_append(out, ")"); }
+            }
         } else if phase == 1 {
-            text_append(out, binary_middle(step.op));
+            match step.op {
+                Opcode::Add | Opcode::ShiftLeft | Opcode::ShiftRight { text_append(out, ","); }
+                Opcode::Subtract { text_append(out, " - "); }
+                Opcode::Multiply { text_append(out, " * "); }
+                Opcode::Divide { text_append(out, " / "); }
+                Opcode::Remainder { text_append(out, " % "); }
+                Opcode::BitAnd { text_append(out, " & RvInteger::bits("); }
+                Opcode::BitOr { text_append(out, " | RvInteger::bits("); }
+                Opcode::BitXor { text_append(out, " ^ RvInteger::bits("); }
+                Opcode::And { text_append(out, " && "); }
+                Opcode::Or { text_append(out, " || "); }
+                Opcode::Equal { text_append(out, " == "); }
+                Opcode::Unequal { text_append(out, " != "); }
+                Opcode::Less { text_append(out, " < "); }
+                Opcode::LessEqual { text_append(out, " <= "); }
+                Opcode::Greater { text_append(out, " > "); }
+                Opcode::GreaterEqual { text_append(out, " >= "); }
+                Opcode::Store { text_append(out, " = "); }
+            }
             push(pending, (slot, 2));
             push(pending, (step.right, 0));
         } else {
@@ -105,7 +128,12 @@ fn binary_expression(list<text> values, list<BinaryStep> steps) -> text {
                     continue;
                 }
             }
-            text_append(out, binary_open(step.op));
+            match step.op {
+                Opcode::Add { text_append(out, "RvAdd::rv_plus("); }
+                Opcode::ShiftLeft { text_append(out, "RvInteger::rv_shift_left("); }
+                Opcode::ShiftRight { text_append(out, "RvInteger::rv_shift_right("); }
+                _ { text_append(out, "("); }
+            }
             push(pending, (slot, 1));
             push(pending, (step.left, 0));
         }

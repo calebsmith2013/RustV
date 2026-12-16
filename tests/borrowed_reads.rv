@@ -61,6 +61,13 @@ fn main() -> result<unit> {
     text_append(sections[1], sections[0]);
     text_append(title, title);
     text_append(title, key);
+    let mut label = "new";
+    let labels = [" first", " second"];
+    text_append(label, labels[at]);
+    text_append(label, labels[1]);
+    if label != "new first second" { return err("indexed append"); }
+    text_append(label, labels[index(|| { text_clear(label); 1 })]);
+    if label != " second" { return err("indexed evaluation"); }
     if title != "ccblue" || sections[1] != "edc" { return err("append snapshot"); }
     if text_join([key, "雪", row.0,], ":",) != "blue:雪:b" { return err("join parts"); }
     if text_join(page.names, row.0) != "redbblue" { return err("join list"); }
