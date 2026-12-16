@@ -73,6 +73,8 @@ All three stages agreed on 51 complete language guide programs. All 39 documente
 
 All nine Linux targets in `make check` passed in groups at [`2fa9d8b`](https://github.com/ktheindifferent/RustV/commit/2fa9d8b). The 191 Python test invocations matched the list from `make -n check`. All three compiler checksums stayed unchanged. For the Gitbox tests, `make -o build/rustv-linux-full-sdk.tar.gz check-gitbox check-gitbox-mcp` reused only the document engines from an existing Linux archive.
 
+Keep `tests/type_arguments.rv` usable by `node tests/type_arguments.cjs`. The interpreter supports explicit generic calls such as `combine::<int, int>(4, 6)`. Storing `combine::<int, int>` in a local requires the compiled targets. Exercise that case in `tests/function_values.rv` with `python3 tests/function_values.py` and `python3 tests/language_programs.py --web build/lantern-local/rustv1`.
+
 ## Check changes against a tagged release
 
 Run `make build/rustv2` and `python3 tools/check_compatibility.py --reference /path/to/0.0.4/rustv1 --lint` from a checkout with the `v0.0.4` tag. Use `--revision` to compare a different local revision with its matching compiler. The [source comparison](../docs/toolchain.md#check-source-compatibility) records the resolved commit, accepted inputs, skips, lint rejections and differences in `build/source-compatibility.json`. `python3 tests/source_compatibility.py` checks that mismatched versions, emission failures, changed output and changed diagnostics are caught. A change in reference acceptance counts warrants investigation.

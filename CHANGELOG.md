@@ -86,6 +86,8 @@ This release includes the 0.0.5 and 0.0.6 development snapshots documented below
 
 ### Fixed
 
+- The offline manual test now exercises explicit generic calls in the interpreter. The [stored function](docs/language.md#function-values) check runs on native, synchronous and compiled WebAssembly targets, which support saving a generic function for later use.
+
 - `numeric.quadratic` keeps finite roots when an intermediate ratio would overflow. Near a repeated root it distinguishes real and complex pairs even when the products in the discriminant round to the same value.
 
 - The [language guide](docs/language.md) uses a valid function name in the `where` example and type-first parameters in the associated type example. `make check-language` now checks complete guide programs across all stages and compares native output with the guide.

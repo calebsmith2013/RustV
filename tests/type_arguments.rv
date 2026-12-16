@@ -10,8 +10,7 @@ fn defaulted<T>(option<T> item, T fallback) -> T { option_unwrap_or(item, fallba
 fn init<T>() -> Status<T> { Status::<T>::Waiting }
 
 fn main() -> result<unit> {
-    let pair = combine::<int, int>;
-    if pair(4, 6) != (4, 6) { return err("function value"); }
+    if combine::<int, int>(4, 6) != (4, 6) { return err("explicit arguments"); }
     let mut rows = empty::<Row<int>>();
     push(rows, combine::<_, int>("x", 11));
     let (key, n) = rows[0];
