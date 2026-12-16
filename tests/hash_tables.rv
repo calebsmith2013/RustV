@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std collections as c;
+
+hash struct Cell(text name, u16 row);
+
+fn colliding() -> list<int> {
+    // Twenty-five keys in eight buckets force a chain of length four.
+    let mut groups = map<int, list<int>>();
+    for key in 0..25 {
+        let bucket = hash_code(key) % 8;
+        let mut group = option_unwrap_or(map_get(groups, bucket), list<int>());
+        push(group, key);
+        if list_len(group) == 4 { return group; }
+        put(groups, bucket, group);
+    }
+    list<int>()
+}
+
+fn main() -> result<unit> {
+    let keys = colliding();
+    if list_len(keys) != 4 { return err("chain length"); }
+    let mut table = c.hash_map::<int, int>();
+    for key in keys { table = c.hash_put(table, key, key); }
+    if list_len(table.heads) != 8 { return err("bucket count"); }
+    let old = table;
+    table = c.hash_put(table, keys[1], 92);
+    let (middle, rest) = c.hash_take(table, keys[1]);
+    if middle != some(92) || c.hash_get(old, keys[1]) != some(keys[1]) { return err("middle"); }
+    table = c.hash_remove(rest, keys[3]);
+    table = c.hash_remove(table, keys[0]);
+    if c.hash_keys(table) != [keys[2]] || !c.hash_contains(table, keys[2]) { return err("links"); }
+    table = c.hash_put(table, keys[0], 100);
+    let (missing, same) = c.hash_take(table, keys[1]);
+    if missing != none() || c.hash_values(same) != [keys[2], 100] { return err("reinsertion"); }
+    let compact = c.hash_compact(same);
+    if list_len(compact.rows) != 2 || c.hash_entries(compact) != c.hash_entries(same) { return err("compact"); }
+
+    let a = Cell("red", 1u16);
+    let b = Cell("blue", 1u16);
+    let prices = c.hash_from([(a, some(1)), (b, some(2)), (a, none())]);
+    if prices.count != 2 || c.hash_keys(prices) != [a, b] || c.hash_get(prices, a) != some(none()) {
+        return err("optional value");
+    }
+    let both = c.hash_set([b, a, b]);
+    if !c.hash_set_contains(both, a) || c.hash_set_values(both) != [b, a] { return err("unique"); }
+    let first = c.hash_set_remove(both, a);
+    if c.hash_set_len(c.hash_set_insert(first, a)) != 2 || c.hash_set_contains(first, a) { return err("update"); }
+    let last = c.hash_set([a]);
+    if c.hash_set_values(c.hash_intersection(both, first)) != [b] ||
+        c.hash_set_values(c.hash_difference(both, first)) != [a] ||
+        c.hash_set_values(c.hash_union(last, both)) != [a, b] { return err("set order"); }
+
+    let mut live = c.hash_set::<int>([]);
+    for i in 0..4096 { live = c.hash_set_insert(live, i); }
+    let snapshot = live;
+    for i in 0..4096 { live = c.hash_set_remove(live, i); }
+    if c.hash_set_len(live) != 0 || list_len(live.entries.heads) != 8 ||
+        c.hash_set_len(snapshot) != 4096 || !c.hash_set_contains(snapshot, 4095) { return err("resize"); }
+    print("hash tables ok");
+    ok(())
+}

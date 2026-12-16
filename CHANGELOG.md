@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Hash maps and sets](docs/api/collections.md#keep-keys-in-insertion-order) in `std collections` preserve insertion order, handle collisions by equality, and automatically reclaim vacant rows. Keys can be generic records or enums with `hash`.
+
 - The [`hash` bound](docs/language.md#hashable-keys) and `hash struct` or `hash enum` enable equality and process-local `hash_code` on structural keys. `hash` is now reserved as a trait name. Rename a custom trait of that name before upgrading.
 
 - Ring buffers and packed bitsets in [`std collections`](docs/api/collections.md#keep-the-newest-samples) support bounded history, resize, eviction, checked flag updates and word-wide set operations. Saved snapshots preserve their previous contents.

@@ -599,6 +599,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/queue_storage.py
 	python3 tests/ordered_collections.py
 	python3 tests/rings.py
+	python3 tests/hash_tables.py
 	python3 tests/hash_keys.py
 	python3 tests/ordered_types.py
 	python3 tests/graph.py

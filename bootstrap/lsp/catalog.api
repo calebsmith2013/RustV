@@ -135,6 +135,8 @@ args	cli.visible_alias	arg	long	short
 args	clock_metrics.linux_discipline
 args	collections.BitSet	size	words
 args	collections.Deque	left	right
+args	collections.HashMap	count	heads	links	rows
+args	collections.HashSet	entries
 args	collections.Job	priority	value	rest
 args	collections.MultiMap	groups
 args	collections.Popped	value	rest
@@ -162,6 +164,26 @@ args	collections.entries	table
 args	collections.filter_map_values	table	transform
 args	collections.from_entries	pairs
 args	collections.front	items
+args	collections.hash_compact	table
+args	collections.hash_contains	table	key
+args	collections.hash_difference	left	right
+args	collections.hash_entries	table
+args	collections.hash_from	pairs
+args	collections.hash_get	table	key
+args	collections.hash_intersection	left	right
+args	collections.hash_keys	table
+args	collections.hash_map
+args	collections.hash_put	table	key	value
+args	collections.hash_remove	table	key
+args	collections.hash_set	values
+args	collections.hash_set_contains	items	key
+args	collections.hash_set_insert	items	key
+args	collections.hash_set_len	items
+args	collections.hash_set_remove	items	key
+args	collections.hash_set_values	items
+args	collections.hash_take	table	key
+args	collections.hash_union	left	right
+args	collections.hash_values	table
 args	collections.highest	jobs
 args	collections.keys_by_value	table
 args	collections.map_values	table	transform

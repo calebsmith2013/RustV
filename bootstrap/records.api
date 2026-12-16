@@ -13,6 +13,8 @@ record	cli.Diagnostic	text message	int status	bool stderr
 record	clock_metrics.Discipline	int state	int status_flags	bool synchronized
 record	collections.BitSet	int size	list<int> words
 record	collections.Deque	list<T> left	list<T> right
+record	collections.HashMap	int count	list<int> heads	list<int> links	list<option<(K, V)>> rows
+record	collections.HashSet	collections.HashMap<K, unit> entries
 record	collections.Job	int priority	T value	collections.PriorityQueue<T> rest
 record	collections.MultiMap	map<K, list<V>> groups
 record	collections.Popped	T value	collections.Deque<T> rest

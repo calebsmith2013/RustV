@@ -182,6 +182,18 @@ A [bounded sequence](api/collections.md#keep-the-newest-samples). The oldest ite
 
 `int size` · `list<int> words`
 
+### `collections.HashMap`
+
+A [hash table](api/collections.md#keep-keys-in-insertion-order) with insertion-ordered rows. Use `hash_entries` to read live pairs. The bucket and link indices are process-local.
+
+`int count` · `list<int> heads` · `list<int> links` · `list<option<(K, V)>> rows`
+
+### `collections.HashSet`
+
+A [set of hashable values](api/collections.md#combine-hash-sets). Its backing map stores one unit value for each live key.
+
+`collections.HashMap<K, unit> entries`
+
 ### `collections.Deque`
 
 A [double-ended queue](api/collections.md). The front half is stored in

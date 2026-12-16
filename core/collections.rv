@@ -562,3 +562,177 @@ fn bit_complement(mut BitSet bits) -> BitSet {
     if tail != 0 { bits.words[n - 1] &= (1 << tail) - 1; }
     bits
 }
+
+// Separate chaining with one-based row numbers. Zero terminates a chain.
+// Rows give every traversal insertion order, independent of the hash seed.
+// Removing a row clears its contents without invalidating other row numbers.
+struct HashMap<K: hash, V>(int count, list<int> heads, list<int> links, list<option<(K, V)>> rows);
+struct HashSet<K: hash>(HashMap<K, unit> entries);
+
+fn hash_map<K: hash, V>() -> HashMap<K, V> {
+    HashMap(0, [for _ in 0..8 { 0 }], list<int>(), list<option<(K, V)>>())
+}
+
+fn hash_get<K: hash, V>(HashMap<K, V> table, K key) -> option<V> {
+    if table.count == 0 { return none(); }
+    let mut link = table.heads[hash_code(key) % list_len(table.heads)];
+    while link != 0 {
+        let (other, value) = table.rows[link - 1]?;
+        if key == other { return some(value); }
+        link = table.links[link - 1];
+    }
+    none()
+}
+
+fn hash_contains<K: hash, V>(HashMap<K, V> table, K key) -> bool {
+    if let some(_) = hash_get(table, key) { return true; }
+    false
+}
+
+// Rebuild in one pass. Leave enough room for the next insertion. Avoid
+// retaining duplicate copies of old entries once the last snapshot dies.
+fn hash_compact<K: hash, V>(HashMap<K, V> table) -> HashMap<K, V> {
+    let mut capacity = 8;
+    while table.count >= capacity / 2 { capacity *= 2; }
+    if list_len(table.heads) == capacity && list_len(table.rows) == table.count { return table; }
+    let mut heads = [for _ in 0..capacity { 0 }];
+    let mut links = list<int>();
+    let mut rows = list<option<(K, V)>>();
+    for row in table.rows {
+        if let some((key, value)) = row {
+            let bucket = hash_code(key) % capacity;
+            push(links, heads[bucket]);
+            push(rows, some((key, value)));
+            heads[bucket] = list_len(rows);
+        }
+    }
+    HashMap(list_len(rows), heads, links, rows)
+}
+
+fn hash_put<K: hash, V>(mut HashMap<K, V> table, K key, V value) -> HashMap<K, V> {
+    let code = hash_code(key);
+    let capacity = list_len(table.heads);
+    if table.count != 0 {
+        let mut link = table.heads[code % capacity];
+        while link != 0 {
+            if let some((other, _)) = table.rows[link - 1] {
+                if key == other {
+                    table.rows[link - 1] = some((key, value));
+                    return table;
+                }
+            }
+            link = table.links[link - 1];
+        }
+    }
+    if list_len(table.rows) >= capacity - capacity / 4 {
+        table = hash_compact(table);
+    }
+    let bucket = code % list_len(table.heads);
+    push(table.links, table.heads[bucket]);
+    push(table.rows, some((key, value)));
+    table.heads[bucket] = list_len(table.rows);
+    table.count += 1;
+    table
+}
+
+fn hash_from<K: hash, V>(list<(K, V)> pairs) -> HashMap<K, V> {
+    let mut table = hash_map::<K, V>();
+    for (key, value) in pairs { table = hash_put(table, key, value); }
+    table
+}
+
+fn hash_take<K: hash, V>(mut HashMap<K, V> table, K key) -> (option<V>, HashMap<K, V>) {
+    if table.count == 0 { return (none(), table); }
+    let bucket = hash_code(key) % list_len(table.heads);
+    let mut previous = 0;
+    let mut link = table.heads[bucket];
+    while link != 0 {
+        let next = table.links[link - 1];
+        if let some((other, value)) = table.rows[link - 1] {
+            if key == other {
+                if previous == 0 {
+                    table.heads[bucket] = next;
+                } else {
+                    table.links[previous - 1] = next;
+                }
+                table.rows[link - 1] = none();
+                table.count -= 1;
+                if table.count < list_len(table.rows) / 3 { table = hash_compact(table); }
+                return (some(value), table);
+            }
+        }
+        previous = link;
+        link = next;
+    }
+    (none(), table)
+}
+
+fn hash_remove<K: hash, V>(HashMap<K, V> table, K key) -> HashMap<K, V> {
+    hash_take(table, key).1
+}
+
+fn hash_entries<K: hash, V>(HashMap<K, V> table) -> list<(K, V)> {
+    let mut out = list<(K, V)>();
+    for row in table.rows { if let some(pair) = row { push(out, pair); } }
+    out
+}
+
+fn hash_keys<K: hash, V>(HashMap<K, V> table) -> list<K> {
+    let mut out = list<K>();
+    for row in table.rows { if let some((key, _)) = row { push(out, key); } }
+    out
+}
+
+fn hash_values<K: hash, V>(HashMap<K, V> table) -> list<V> {
+    let mut out = list<V>();
+    for row in table.rows { if let some((_, value)) = row { push(out, value); } }
+    out
+}
+
+fn hash_set<K: hash>(list<K> values) -> HashSet<K> {
+    let mut table = hash_map::<K, unit>();
+    for key in values { table = hash_put(table, key, ()); }
+    HashSet(table)
+}
+
+fn hash_set_insert<K: hash>(HashSet<K> items, K key) -> HashSet<K> {
+    HashSet(hash_put(items.entries, key, ()))
+}
+
+fn hash_set_remove<K: hash>(HashSet<K> items, K key) -> HashSet<K> {
+    HashSet(hash_remove(items.entries, key))
+}
+
+fn hash_set_contains<K: hash>(HashSet<K> items, K key) -> bool {
+    hash_contains(items.entries, key)
+}
+
+fn hash_set_values<K: hash>(HashSet<K> items) -> list<K> {
+    hash_keys(items.entries)
+}
+
+fn hash_set_len<K: hash>(HashSet<K> items) -> int {
+    items.entries.count
+}
+
+fn hash_union<K: hash>(HashSet<K> left, HashSet<K> right) -> HashSet<K> {
+    let mut out = left.entries;
+    for key in hash_set_values(right) { out = hash_put(out, key, ()); }
+    HashSet(out)
+}
+
+fn hash_intersection<K: hash>(HashSet<K> left, HashSet<K> right) -> HashSet<K> {
+    let mut out = hash_map::<K, unit>();
+    for key in hash_set_values(left) {
+        if hash_set_contains(right, key) { out = hash_put(out, key, ()); }
+    }
+    HashSet(out)
+}
+
+fn hash_difference<K: hash>(HashSet<K> left, HashSet<K> right) -> HashSet<K> {
+    let mut out = hash_map::<K, unit>();
+    for key in hash_set_values(left) {
+        if !hash_set_contains(right, key) { out = hash_put(out, key, ()); }
+    }
+    HashSet(out)
+}

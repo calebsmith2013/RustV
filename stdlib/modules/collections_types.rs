@@ -7,3 +7,5 @@ pub type Stack<T> = rv_Stack<T>;
 pub type MultiMap<K, V> = rv_MultiMap<K, V>;
 pub type Ring<T> = rv_Ring<T>;
 pub type BitSet = rv_BitSet;
+pub type HashMap<K, V> = rv_HashMap<K, V>;
+pub type HashSet<K> = rv_HashSet<K>;

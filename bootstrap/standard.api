@@ -121,6 +121,8 @@ cli	values	list<text>	cli.Matches	text
 cli	visible_alias	cli.Argument	cli.Argument	text	text
 collections	BitSet	collections.BitSet	int	list<int>
 collections	Deque	<T>	collections.Deque<T>	list<T>	list<T>
+collections	HashMap	<K:hash,V>	collections.HashMap<K, V>	int	list<int>	list<int>	list<option<(K, V)>>
+collections	HashSet	<K:hash>	collections.HashSet<K>	collections.HashMap<K, unit>
 collections	Job	<T>	collections.Job<T>	int	T	collections.PriorityQueue<T>
 collections	MultiMap	<K:ord,V>	collections.MultiMap<K, V>	map<K, list<V>>
 collections	Popped	<T>	collections.Popped<T>	T	collections.Deque<T>
@@ -148,6 +150,26 @@ collections	entries	<K:ord,V>	list<(K, V)>	map<K, V>
 collections	filter_map_values	<K:ord,V,U>	map<K, U>	map<K, V>	fn(K, V) -> option<U>
 collections	from_entries	<K:ord,V>	map<K, V>	list<(K, V)>
 collections	front	<T>	option<T>	collections.Deque<T>
+collections	hash_compact	<K:hash,V>	collections.HashMap<K, V>	collections.HashMap<K, V>
+collections	hash_contains	<K:hash,V>	bool	collections.HashMap<K, V>	K
+collections	hash_difference	<K:hash>	collections.HashSet<K>	collections.HashSet<K>	collections.HashSet<K>
+collections	hash_entries	<K:hash,V>	list<(K, V)>	collections.HashMap<K, V>
+collections	hash_from	<K:hash,V>	collections.HashMap<K, V>	list<(K, V)>
+collections	hash_get	<K:hash,V>	option<V>	collections.HashMap<K, V>	K
+collections	hash_intersection	<K:hash>	collections.HashSet<K>	collections.HashSet<K>	collections.HashSet<K>
+collections	hash_keys	<K:hash,V>	list<K>	collections.HashMap<K, V>
+collections	hash_map	<K:hash,V>	collections.HashMap<K, V>
+collections	hash_put	<K:hash,V>	collections.HashMap<K, V>	collections.HashMap<K, V>	K	V
+collections	hash_remove	<K:hash,V>	collections.HashMap<K, V>	collections.HashMap<K, V>	K
+collections	hash_set	<K:hash>	collections.HashSet<K>	list<K>
+collections	hash_set_contains	<K:hash>	bool	collections.HashSet<K>	K
+collections	hash_set_insert	<K:hash>	collections.HashSet<K>	collections.HashSet<K>	K
+collections	hash_set_len	<K:hash>	int	collections.HashSet<K>
+collections	hash_set_remove	<K:hash>	collections.HashSet<K>	collections.HashSet<K>	K
+collections	hash_set_values	<K:hash>	list<K>	collections.HashSet<K>
+collections	hash_take	<K:hash,V>	(option<V>, collections.HashMap<K, V>)	collections.HashMap<K, V>	K
+collections	hash_union	<K:hash>	collections.HashSet<K>	collections.HashSet<K>	collections.HashSet<K>
+collections	hash_values	<K:hash,V>	list<V>	collections.HashMap<K, V>
 collections	highest	<T>	option<int>	collections.PriorityQueue<T>
 collections	keys_by_value	<K:ord,V:ord>	map<V, list<K>>	map<K, V>
 collections	map_values	<K:ord,V,U>	map<K, U>	map<K, V>	fn(K, V) -> U

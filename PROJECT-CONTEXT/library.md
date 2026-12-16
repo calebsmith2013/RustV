@@ -376,3 +376,5 @@ Run `python3 tests/file_ops.py` for competing edits, native names, exchanged tem
 ## Hashable keys
 
 `hash` implies equality, independently of `ord`. `integer` implies both. Keep `compiler/{constraints,obligations,parameters}.rv` and their seed paths in sync. `bootstrap/pure.rs` uses one process-local seed so calls on equal values agree. Cross-target tests must compare lookup results or equality, never a literal hash code. Run `python3 tests/hash_keys.py` for nested, generic, recursive and imported keys.
+
+`HashMap` and `HashSet` in `core/collections.rv` use separate chaining with one-based links, zero for the end, and insertion-ordered optional rows. Rebuild from live pairs across processes. The 75% fullness threshold counts vacant rows, rebuilding below half full to amortize churn. Preserve transfers in `table = hash_put(table, key, ())` and final projections when editing the compiler. Run `python3 tests/hash_tables.py` for forced collisions, removal at each link, shrinking, snapshot isolation and an independent dictionary oracle.

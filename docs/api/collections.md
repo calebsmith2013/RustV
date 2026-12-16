@@ -2,6 +2,8 @@
 
 Use [map entries](#ordered-map-entries) to convert between maps and pairs. [Transform values](#transform-map-values), [combine maps](#combine-two-maps) or [compare snapshots](#compare-map-snapshots) while keeping the original maps available.
 
+Use a [hash map](#keep-keys-in-insertion-order) or [hash set](#combine-hash-sets) when you need insertion order and fast key lookups.
+
 Use a [stack](#save-and-restore-a-stack) for last-in, first-out access or a [multimap](#keep-several-values-per-key) when one key needs several values. See [graphs](graph.md) for relationships between keys.
 
 Use a deque when either end of a sequence can change. Choose a priority queue when the most important item should come out first. Both hold one type of value, including your own records. Every operation returns a new value, so a saved copy still represents the previous state.
@@ -678,3 +680,151 @@ Flip every flag in the declared range, leaving unused high bits clear.
 ### `collections.BitSet`
 
 Restore the size and packed words together. The least significant bit of word zero holds index zero. Use the exact number of words and keep all padding bits clear. For checked construction from indices, use `bitset_from`.
+
+## Keep keys in insertion order
+
+A hash map uses [hashable keys](../language.md#hashable-keys). Updating an existing key leaves it in place. Removing a key and inserting it again moves it to the end. Choose a built-in `map` when you need sorted keys or ranges.
+
+```rustv
+use std collections as c;
+
+fn main() -> result<unit> {
+    let mut stock = c.hash_map::<text, int>();
+    stock = c.hash_put(stock, "green", 3);
+    stock = c.hash_put(stock, "red", 4);
+    stock = c.hash_put(stock, "green", 9);
+    print(text_join(c.hash_keys(stock), " "));
+    let copy = c.HashMap(stock.count, stock.heads, stock.links, stock.rows);
+    let (amount, rest) = c.hash_take(copy, "green");
+    print(int_text(option_ok_or(amount, "missing")?));
+    let more = c.hash_from([("blue", 3), ("green", 2), ("red", 5)]);
+    let compact = c.hash_compact(c.hash_remove(more, "missing"));
+    if c.hash_values(rest) != [4] || !c.hash_contains(compact, "green") ||
+        c.hash_get(compact, "blue") != some(3) { return err("stock"); }
+    let rows = c.hash_entries(compact);
+    print(text_join([for (key, _) in rows { key }], " "));
+    ok(())
+}
+```
+
+```text
+green red
+9
+blue green red
+```
+
+### `collections.hash_map`
+
+Create an empty [hash map](../api-types.md#collectionshashmap). Use `hash_map::<K, V>()` to provide a key type and value type. Read `table.count` for the number of live keys.
+
+### `collections.hash_from`
+
+Collect key and value pairs. Each key keeps its first position and last value.
+
+### `collections.hash_get`
+
+Look up a key, returning `none()` on a miss. A present key storing `none()` returns `some(none())`. Lookups check equality within one bucket, including when hash codes collide.
+
+### `collections.hash_contains`
+
+Check whether the key has a row, regardless of its value.
+
+### `collections.hash_put`
+
+Insert or replace one entry. Assign the returned table back to the same variable to reuse its storage when possible. Updating a shared snapshot can copy the table.
+
+### `collections.hash_take`
+
+Return the previous value as an option together with the remaining map. A missing key returns `none()` and the unchanged map.
+
+### `collections.hash_remove`
+
+Return a map without the key. Other keys keep their relative positions.
+
+### `collections.hash_entries`
+
+List the live key and value pairs in insertion order. Use these pairs to save or transfer a map and rebuild it with `hash_from`.
+
+### `collections.hash_keys`
+
+List each current key once in insertion order.
+
+### `collections.hash_values`
+
+List the current values in the same order as `hash_keys`, preserving duplicates.
+
+### `collections.hash_compact`
+
+Rebuild the buckets and remove vacant rows without changing insertion order. This takes time proportional to the number of stored rows. Normal updates resize and reclaim space automatically.
+
+### `collections.HashMap`
+
+Reconstruct a snapshot from the count, bucket heads, links and rows of the **same map in this process**. Keep these fields together and unchanged. Bucket positions depend on a process-local hash seed. For external data use `hash_from`.
+
+## Combine hash sets
+
+A [hash set](../api-types.md#collectionshashset) lists distinct values in order of first appearance. The left set determines the order of shared elements.
+
+```rustv
+use std collections as c;
+
+fn main() -> result<unit> {
+    let first = c.hash_set(["red", "green", "red"]);
+    let second = c.hash_set_insert(c.hash_set(["green"]), "blue");
+    let saved = c.HashSet(first.entries);
+    print(text_join(c.hash_set_values(c.hash_union(saved, second)), " "));
+    print(text_join(c.hash_set_values(c.hash_intersection(saved, second)), " "));
+    print(text_join(c.hash_set_values(c.hash_difference(saved, second)), " "));
+    let rest = c.hash_set_remove(second, "green");
+    if c.hash_set_contains(rest, "green") { return err("still present"); }
+    print(int_text(c.hash_set_len(second)));
+    ok(())
+}
+```
+
+```text
+red green blue
+green
+red
+2
+```
+
+### `collections.hash_set`
+
+Collect unique hashable values from a list. Write `hash_set::<text>([])` for an empty set of text.
+
+### `collections.hash_set_insert`
+
+Add a value at the end if absent and return the updated set.
+
+### `collections.hash_set_remove`
+
+Return a set without the value. Removing an absent value leaves the order unchanged.
+
+### `collections.hash_set_contains`
+
+Check membership using the same equality rules as `hash_get`.
+
+### `collections.hash_set_values`
+
+Get the distinct values in insertion order. Save this list to rebuild a set in another process.
+
+### `collections.hash_set_len`
+
+Read the number of distinct values without building a list.
+
+### `collections.hash_union`
+
+Keep the entire left set and append unseen values in their order from the right set.
+
+### `collections.hash_intersection`
+
+Keep values common to both sets, in the order of the left set.
+
+### `collections.hash_difference`
+
+Keep values in the left set that are absent from the right set.
+
+### `collections.HashSet`
+
+Restore the backing map from the `entries` field of a set in the same process. Use `hash_set` for ordinary construction.

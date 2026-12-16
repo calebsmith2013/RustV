@@ -18,6 +18,8 @@ cli	Matches	-
 clock_metrics	Discipline	-
 collections	BitSet	-	eq
 collections	Deque	T	none
+collections	HashMap	K:hash,V	none
+collections	HashSet	K:hash	none
 collections	Job	T	none
 collections	MultiMap	K:ord,V	none
 collections	Popped	T	none
