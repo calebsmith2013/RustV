@@ -42,11 +42,47 @@ pub(super) fn iterable(name: &str) -> bool {
         "map_key_view" | "map_value_view") || view_index(name).is_some()
 }
 
-pub(super) struct Term {
-    pub name: Cow<'static, str>,
-    // The solver can be replayed after a deferred field is resolved.
-    // Reuse the immutable argument lists across the RustV boundary.
-    pub args: Arc<Vec<Id>>,
+// Keep type arguments together. Replaying inference after resolving a field
+// shares the table for the duration of a solve, with no per-term reference counts.
+#[derive(Default)]
+pub(super) struct Terms {
+    nodes: Vec<Node>,
+    pub arguments: Arc<Vec<Id>>,
+}
+
+struct Node {
+    name: Cow<'static, str>,
+    end: usize,
+}
+
+pub(super) struct Term<'a> {
+    pub name: &'a str,
+    pub args: &'a [Id],
+}
+
+impl Terms {
+    fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn at(&self, id: Id) -> Term<'_> {
+        // Slot zero is the empty unknown term. All other ranges start
+        // at the preceding end, even when several leaf types are adjacent.
+        let index = id as usize;
+        let node = &self.nodes[index];
+        let start = self.nodes[index.saturating_sub(1)].end;
+        Term { name: &node.name, args: &self.arguments[start..node.end] }
+    }
+
+    #[cfg(rv_scanner)]
+    pub fn ranges(&self) -> impl ExactSizeIterator<Item = (&str, std::ops::Range<usize>)> {
+        let mut start = 0;
+        self.nodes.iter().map(move |node| {
+            let range = start..node.end;
+            start = node.end;
+            (node.name.as_ref(), range)
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -64,7 +100,7 @@ pub(super) enum Projection {
 
 impl Projection {
     fn select(self, source: &Term) -> Id {
-        match (self, source.name.as_ref(), source.args.as_slice()) {
+        match (self, source.name, source.args) {
             (Self::Item(byte), "bytes", _) => byte,
             (Self::Item(_) | Self::IterValue(..), "array", &[first, _]) => first,
             (Self::Item(_), "list", &[first]) => first,
@@ -120,17 +156,17 @@ pub(super) fn root(links: &[Id], mut id: Id) -> Id {
 use super::scanner::solve_types;
 
 #[cfg(not(rv_scanner))]
-fn solve_types(terms: &[Term], edges: &[Edge]) -> Solution {
+fn solve_types(terms: &Terms, edges: &[Edge]) -> Solution {
     enum BindingCheck { Valid, Opaque, Recursive }
 
-    fn can_bind(terms: &[Term], links: &[Id], variable: Id, other: Id) -> BindingCheck {
+    fn can_bind(terms: &Terms, links: &[Id], variable: Id, other: Id) -> BindingCheck {
         let mut pending = vec![other];
         let mut seen = HashSet::new();
         while let Some(next) = pending.pop() {
             let id = root(links, next);
             if id == variable { return BindingCheck::Recursive; }
             if id == UNKNOWN { return BindingCheck::Opaque; }
-            let args = &terms[id as usize].args;
+            let args = terms.at(id).args;
             if !args.is_empty() && seen.insert(id) { pending.extend(args.iter().copied()); }
         }
         BindingCheck::Valid
@@ -147,7 +183,7 @@ fn solve_types(terms: &[Term], edges: &[Edge]) -> Solution {
         let actual = match edge.access {
             Projection::Direct => edge.actual,
             access => {
-                let source = &terms[root(&links, edge.actual) as usize];
+                let source = &terms.at(root(&links, edge.actual));
                 if source.name == "?" {
                     waiting.push(i as Id);
                 }
@@ -162,8 +198,8 @@ fn solve_types(terms: &[Term], edges: &[Edge]) -> Solution {
             if a == b || a == UNKNOWN || b == UNKNOWN {
                 continue;
             }
-            let left = &terms[a as usize];
-            let right = &terms[b as usize];
+            let left = &terms.at(a);
+            let right = &terms.at(b);
             if left.name == "?" && right.name == "?" {
                 let (x, y) = (a as usize, b as usize);
                 if ranks[x] < ranks[y] {
@@ -174,7 +210,7 @@ fn solve_types(terms: &[Term], edges: &[Edge]) -> Solution {
                 }
             } else if left.name == "?" || right.name == "?" {
                 let (variable, term) = if left.name == "?" { (a, b) } else { (b, a) };
-                if terms[term as usize].args.is_empty() {
+                if terms.at(term).args.is_empty() {
                     links[variable as usize] = term;
                     continue;
                 }
@@ -245,12 +281,12 @@ impl Requirement {
 
     fn structural(self, term: &Term) -> bool {
         matches!(self, Self::Equality | Self::Comparison)
-            && !matches!(term.name.as_ref(), "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "f32" | "f64" | "bool" |
+            && !matches!(term.name, "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "f32" | "f64" | "bool" |
                 "bytes" | "unit" | "text" | "path")
     }
 
     fn problem(self, term: &Term) -> Option<&'static str> {
-        let name = term.name.as_ref();
+        let name = term.name;
         let integer = matches!(name, "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32");
         let number = integer || matches!(name, "f32" | "f64");
         match self {
@@ -310,7 +346,7 @@ pub(super) struct Graph {
     pub(super) locals: Option<BTreeMap<usize, Id>>,
     inferred: Option<Vec<(usize, Id, Need)>>,
     empty_options: HashMap<Id, EmptyOption>,
-    terms: Vec<Term>,
+    terms: Terms,
     parameters: HashMap<Id, super::obligations::Parameter>,
     scalars: [Id; 10],
     atoms: HashMap<String, Id>,
@@ -378,7 +414,7 @@ impl Graph {
     // can legitimately stay open after solving the surrounding program.
     fn need(&mut self, pos: usize, slot: Id, cause: Need) {
         if let Some(requests) = &mut self.inferred {
-            if slot != UNKNOWN && self.terms[slot as usize].name == "?" {
+            if slot != UNKNOWN && self.terms.at(slot).name == "?" {
                 requests.push((pos, slot, cause));
             }
         }
@@ -388,14 +424,14 @@ impl Graph {
     // Visit shared subtrees once even if an alias repeats its argument.
     fn need_shape(&mut self, pos: usize, value: Id, cause: Need) {
         if self.inferred.is_none() || value == UNKNOWN { return; }
-        if self.terms[value as usize].args.is_empty() {
+        if self.terms.at(value).args.is_empty() {
             return self.need(pos, value, cause);
         }
         let mut seen = HashSet::new();
         let mut stack = vec![value];
         while let Some(id) = stack.pop() {
             if !seen.insert(id) { continue; }
-            let term = &self.terms[id as usize];
+            let term = &self.terms.at(id);
             if term.name == "?" {
                 self.need(pos, id, cause);
             } else {
@@ -414,7 +450,7 @@ impl Graph {
 
     pub fn empty_option(&mut self, pos: usize) -> Id {
         let slot = self.fresh();
-        let value = self.term("option", vec![slot]);
+        let value = self.term("option", [slot]);
         if self.inferred.is_some() {
             self.empty_options.insert(value, EmptyOption { pos, outer: pos, slot });
         }
@@ -448,7 +484,7 @@ impl Graph {
                 let id = root(links, next);
                 if id == slot { return Some(name); }
                 if id != UNKNOWN && seen.insert(id) {
-                    pending.extend(self.terms[id as usize].args.iter().copied());
+                    pending.extend(self.terms.at(id).args.iter().copied());
                 }
             }
         }
@@ -467,7 +503,7 @@ impl Graph {
         let mut sites = HashSet::new();
         for (pos, slot, cause) in requests {
             let actual = root(links, slot);
-            if self.terms[actual as usize].name != "?" || !reported.insert(actual) { continue; }
+            if self.terms.at(actual).name != "?" || !reported.insert(actual) { continue; }
             if self.notes.len() >= 64 { break; }
             // Report one cause per literal even when several of its slots are open.
             if matches!(cause, Need::Value(_)) && !sites.insert(pos) { continue; }
@@ -503,20 +539,19 @@ impl Graph {
         }
     }
 
-    pub fn term(&mut self, name: &'static str, args: Vec<Id>) -> Id {
-        self.add_term(Cow::Borrowed(name), args)
+    pub fn term(&mut self, name: &'static str, args: impl AsRef<[Id]>) -> Id {
+        self.add_term(Cow::Borrowed(name), args.as_ref())
     }
 
-    fn add_term(&mut self, name: Cow<'static, str>, args: Vec<Id>) -> Id {
-        if self.terms.is_empty() {
-            self.terms.push(Term {
-                name: "_".into(),
-                args: Arc::default(),
-            });
+    fn add_term(&mut self, name: Cow<'static, str>, args: &[Id]) -> Id {
+        if self.terms.nodes.is_empty() {
+            self.terms.nodes.push(Node { name: "_".into(), end: 0 });
         }
         let id = self.terms.len() as Id;
-        let args = if args.is_empty() { self.terms[0].args.clone() } else { Arc::new(args) };
-        self.terms.push(Term { name, args });
+        if !args.is_empty() {
+            Arc::make_mut(&mut self.terms.arguments).extend_from_slice(args);
+        }
+        self.terms.nodes.push(Node { name, end: self.terms.arguments.len() });
         id
     }
 
@@ -536,19 +571,19 @@ impl Graph {
                 if let Some(&id) = self.atoms.get(name) {
                     return id;
                 }
-                let id = self.add_term(Cow::Owned(name.into()), vec![]);
+                let id = self.add_term(Cow::Owned(name.into()), &[]);
                 self.atoms.insert(name.to_owned(), id);
                 return id;
             }
         };
         if self.scalars[slot] == UNKNOWN {
-            self.scalars[slot] = self.add_term(Cow::Owned(name.into()), vec![]);
+            self.scalars[slot] = self.add_term(Cow::Owned(name.into()), &[]);
         }
         self.scalars[slot]
     }
 
     pub fn is_copy_scalar(&self, id: Id) -> bool {
-        self.terms.get(id as usize).is_some_and(|term| {
+        self.terms.nodes.get(id as usize).is_some_and(|term| {
             matches!(term.name.as_ref(), "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "f32" | "f64" | "bool" | "unit")
         })
     }
@@ -556,7 +591,7 @@ impl Graph {
     pub fn parameter(&mut self, name: &str, bounds: Vec<String>) -> Id {
         // A separate nominal identity prevents one declaration's T from
         // acquiring constraints from an unrelated declaration or record.
-        let id = self.add_term(Cow::Owned(format!("$param{}", self.parameters.len())), vec![]);
+        let id = self.add_term(Cow::Owned(format!("$param{}", self.parameters.len())), &[]);
         self.parameters.insert(id, super::obligations::Parameter { name: name.into(), bounds });
         id
     }
@@ -570,15 +605,15 @@ impl Graph {
     }
 
     pub fn fresh(&mut self) -> Id {
-        self.term("?", vec![])
+        self.term("?", [])
     }
 
     pub fn parts(&self, id: Id) -> Option<(&str, &[Id])> {
         if id == UNKNOWN {
             return None;
         }
-        let term = &self.terms[id as usize];
-        Some((&term.name, &term.args))
+        let term = &self.terms.at(id);
+        Some((term.name, term.args))
     }
 
     pub fn note(&mut self, pos: usize, code: &'static str, message: String) {
@@ -587,7 +622,7 @@ impl Graph {
         }
     }
 
-    pub fn record(&mut self, name: &str, args: Vec<Id>) -> Id {
+    pub fn record(&mut self, name: &str, args: &[Id]) -> Id {
         if args.is_empty() {
             return self.atom(name);
         }
@@ -619,7 +654,7 @@ impl Graph {
         let arity = parts.len().saturating_sub(1);
         let id = self.term("fn", parts);
         for index in 0..arity {
-            self.need(pos, self.terms[id as usize].args[index], Need::Value(id));
+            self.need(pos, self.terms.at(id).args[index], Need::Value(id));
         }
         self.reserve(pos, id);
         id
@@ -694,7 +729,7 @@ impl Graph {
         if id == UNKNOWN {
             return UNKNOWN;
         }
-        let source = &self.terms[id as usize];
+        let source = &self.terms.at(id);
         if source.name != "?" {
             return access.select(source);
         }
@@ -713,7 +748,7 @@ impl Graph {
     // Keep the map-specific hint only for a malformed pair. An error
     // inside the key or value still reports its own component type.
     pub fn map_pair(&mut self, key: Id, value: Id) -> Id {
-        let id = self.term("tuple", vec![key, value]);
+        let id = self.term("tuple", [key, value]);
         self.map_pairs.insert(id);
         id
     }
@@ -810,7 +845,7 @@ impl Graph {
         }
         let output = self.term(if kind == "result" { "result" } else { "option" }, parts);
         if kind == "result" {
-            self.need(pos, self.terms[output as usize].args[1], Need::Value(output));
+            self.need(pos, self.terms.at(output).args[1], Need::Value(output));
         }
         self.reserve(pos, output);
         (payload, output)
@@ -910,7 +945,7 @@ impl Graph {
         // An inferred return type may still be waiting on a call argument.
         // Keep unknown host types opaque and skip known compatible values.
         if id != UNKNOWN {
-            let term = &self.terms[id as usize];
+            let term = &self.terms.at(id);
             if term.name == "?" || self.parameters.contains_key(&id) || requirement.problem(term).is_some()
                 || self.inferred.is_some() && requirement.structural(term)
             {
@@ -967,12 +1002,12 @@ impl Graph {
     fn show(&self, links: &[Id], id: Id, budget: &mut usize) -> Option<String> {
         let id = root(links, id);
         *budget = budget.checked_sub(1)?;
-        let term = &self.terms[id as usize];
+        let term = &self.terms.at(id);
         if term.name == "?" || id == UNKNOWN {
             return Some("_".into());
         }
         if let Some(parameter) = self.parameters.get(&id) { return Some(parameter.name.clone()); }
-        if term.args.is_empty() || view_index(&term.name).is_some() {
+        if term.args.is_empty() || view_index(term.name).is_some() {
             return Some(term.name.to_string());
         }
         let args = term
@@ -998,8 +1033,8 @@ impl Graph {
     // constraint. A short alias can expand to billions of tuple fields.
     fn describe(&self, links: &[Id], id: Id) -> String {
         self.show(links, id, &mut 192).unwrap_or_else(|| {
-            let term = &self.terms[root(links, id) as usize];
-            match term.name.as_ref() {
+            let term = &self.terms.at(root(links, id));
+            match term.name {
                 "tuple" => format!("tuple with {} elements", term.args.len()),
                 "fn" => "fn(…) -> …".into(),
                 name => format!("{name}<…>"),
@@ -1016,7 +1051,7 @@ impl Graph {
             let pair = (root(links, a), root(links, b));
             if pair.0 == UNKNOWN || pair.1 == UNKNOWN { return false; }
             if !seen.insert(pair) { continue; }
-            let (left, right) = (&self.terms[pair.0 as usize], &self.terms[pair.1 as usize]);
+            let (left, right) = (&self.terms.at(pair.0), &self.terms.at(pair.1));
             if left.name == "?" || left.name != right.name || left.args.len() != right.args.len() {
                 return false;
             }
@@ -1045,8 +1080,8 @@ impl Graph {
             if a == b || a == UNKNOWN || b == UNKNOWN || !seen.insert((a, b)) {
                 continue;
             }
-            let lhs = &self.terms[a as usize];
-            let rhs = &self.terms[b as usize];
+            let lhs = &self.terms.at(a);
+            let rhs = &self.terms.at(b);
             if lhs.name != rhs.name || lhs.args.len() != rhs.args.len() {
                 let links: Vec<_> = (0..self.terms.len() as Id).collect();
                 return Some(self.mismatch_names(&links, (expected, actual), (a, b)));
@@ -1082,7 +1117,7 @@ impl Graph {
             let mut changed = false;
             for (edge, receiver, field) in reads {
                 let source = root(&solution.links, receiver);
-                if source == UNKNOWN || self.terms[source as usize].name == "?" {
+                if source == UNKNOWN || self.terms.at(source).name == "?" {
                     if let Some(name) = field {
                         fields.push((edge, receiver, name));
                     }
@@ -1092,7 +1127,7 @@ impl Graph {
                 self.projection_site = position;
                 let value = match field {
                     Some(name) => resolve(self, position, source, &name),
-                    None => self.edges[edge].access.select(&self.terms[source as usize]),
+                    None => self.edges[edge].access.select(&self.terms.at(source)),
                 };
                 let read = &mut self.edges[edge];
                 read.actual = value;
@@ -1104,7 +1139,7 @@ impl Graph {
                 let links = &mut solution.links;
                 links.extend(links.len() as Id..self.terms.len() as Id);
                 let target = root(links, read.expected);
-                if self.terms[target as usize].name == "?" {
+                if self.terms.at(target).name == "?" {
                     links[target as usize] = root(links, value);
                 }
             }
@@ -1165,8 +1200,8 @@ impl Graph {
                 let constraint = &self.edges[edge];
                 let a = root(&links, constraint.expected);
                 let b = root(&links, constraint.actual);
-                let recursive = self.terms[left as usize].name == "?" || self.terms[right as usize].name == "?";
-                let result = self.terms[right as usize].name == "result";
+                let recursive = self.terms.at(left).name == "?" || self.terms.at(right).name == "?";
+                let result = self.terms.at(right).name == "result";
                 let outer = if matches!(constraint.access, Projection::Direct)
                     && (self.records.contains(&a) && self.records.contains(&b) || result && b != right)
                 {
@@ -1185,7 +1220,7 @@ impl Graph {
                         .filter(|&pos| words[pos] == ";" && id != UNKNOWN && self.same_type(&links, a, id))
                         .map(|pos| Hint::RemoveSemicolon(starts[pos]))
                 } else if result && (a, b) == (left, right)
-                    && self.terms[right as usize].args.first()
+                    && self.terms.at(right).args.first()
                         .is_some_and(|&payload| self.same_type(&links, payload, left))
                 {
                     Some(Hint::Propagate)
@@ -1201,9 +1236,9 @@ impl Graph {
                         "cannot infer a finite type because this type would contain itself".into()
                     } else if expected.parse::<u32>().is_ok() && found.parse::<u32>().is_ok() {
                         format!("expected array length {expected}, found {found}")
-                    } else if self.terms[left as usize].name == "sdk.Future" {
+                    } else if self.terms.at(left).name == "sdk.Future" {
                         format!("`await_rust` expects a future, found `{found}`")
-                    } else if self.terms[right as usize].name == "sdk.Future" {
+                    } else if self.terms.at(right).name == "sdk.Future" {
                         format!("expected `{expected}`, found `{found}`\n  = wrap the SDK call in `await_rust(...)`")
                     } else if self.map_pairs.contains(&left) {
                         format!("a map comprehension needs a (key, value) pair, found `{found}`")
@@ -1220,14 +1255,14 @@ impl Graph {
                 break;
             }
             let actual = root(&links, id);
-            if actual == UNKNOWN || self.terms[actual as usize].name == "?" {
+            if actual == UNKNOWN || self.terms.at(actual).name == "?" {
                 continue;
             }
-            let term = &self.terms[actual as usize];
+            let term = &self.terms.at(actual);
             if let Requirement::ArrayIndex(index) = requirement {
                 if term.name == "array" {
                     if let Some(size) = term.args.get(1).and_then(|n|
-                        self.terms[root(&links, *n) as usize].name.parse::<u64>().ok())
+                        self.terms.at(root(&links, *n)).name.parse::<u64>().ok())
                     {
                         if index >= size {
                             issues.push(Issue {
@@ -1269,7 +1304,7 @@ impl Graph {
                     if part != actual {
                         message.push_str(&format!(" inside `{}`", self.describe(&links, actual)));
                     }
-                    if equality && rules.declared(&self.terms[part as usize].name) {
+                    if equality && rules.declared(self.terms.at(part).name) {
                         message.push_str("\n  = add `eq` before the declaration if all its fields support equality");
                     }
                     message
@@ -1284,12 +1319,12 @@ impl Graph {
             let mut culprit = actual;
             if let Requirement::Payload { exit, local } = requirement {
                 let target = root(&links, exit);
-                let kind = &self.terms[target as usize].name;
-                if problem.is_none() && target != UNKNOWN && kind != "?" && kind != &term.name {
+                let kind = self.terms.at(target).name;
+                if problem.is_none() && target != UNKNOWN && kind != "?" && kind != term.name {
                     if !local {
                         culprit = target;
                     }
-                    problem = Some(match (local, term.name.as_ref()) {
+                    problem = Some(match (local, term.name) {
                         (true, "option") => "try result needs a result before ?",
                         (true, _) => "try option needs an option before ?",
                         (false, "option") => "`?` on an option needs an option return type or `try option`",

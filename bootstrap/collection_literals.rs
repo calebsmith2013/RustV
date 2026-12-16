@@ -30,7 +30,7 @@ impl Parser {
     }
 
     fn list_items(&mut self, scope: &Scope, first: usize, element: Id) -> Result<String> {
-        let list = self.declarations.typing.graph.term("list", vec![element]);
+        let list = self.declarations.typing.graph.term("list", [element]);
         if self.at("]") {
             self.declarations.typing.graph.incomplete_value(first, list);
         }
@@ -138,7 +138,7 @@ impl Parser {
         }
         let graph = &mut self.declarations.typing.graph;
         let len = graph.atom(&size.to_string());
-        let array = graph.term("array", vec![elem, len]);
+        let array = graph.term("array", [elem, len]);
         if values.is_empty() { graph.incomplete_value(start, array); }
         graph.remember(start, self.words.pos, array);
         let items = values.join(",");

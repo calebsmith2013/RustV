@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Generic requirements are attached to the same fresh slots as the call.
 //! Evaluate them after inference, independently of declaration order.
-use super::inference::{root, Id, Term, UNKNOWN};
+use super::inference::{root, Id, Terms, UNKNOWN};
 use std::collections::{HashMap, HashSet};
 
 // Unlike a fresh call slot, a declaration parameter cannot be bound to
@@ -232,7 +232,7 @@ impl Rules {
 
     pub fn failure<'a>(
         &'a self,
-        terms: &[Term],
+        terms: &Terms,
         links: &[Id],
         parameters: &HashMap<Id, Parameter>,
         id: Id,
@@ -245,7 +245,7 @@ impl Rules {
             if id == UNKNOWN || !seen.insert((id, bound)) {
                 continue;
             }
-            let term = &terms[id as usize];
+            let term = terms.at(id);
             if term.name == "?" {
                 continue;
             }
@@ -255,12 +255,12 @@ impl Rules {
                 }
                 continue;
             }
-            let facts = self.declarations.get(term.name.as_ref());
+            let facts = self.declarations.get(term.name);
             let conditions = facts.and_then(|set| set.get(bound));
-            let library = super::semantic_types::comparison_bound(&term.name, bound);
+            let library = super::semantic_types::comparison_bound(term.name, bound);
             let declared = facts.is_some() || library.is_some();
             let implemented = conditions.is_some() || library == Some(true);
-            match bound_rule(&term.name, bound, declared, implemented) {
+            match bound_rule(term.name, bound, declared, implemented) {
                 Rule::Accept => {
                     for (slot, constraint) in conditions.into_iter().flatten().rev() {
                         if let Some(arg) = term.args.get(*slot) {

@@ -1789,14 +1789,14 @@ mod scanner {
         lengths.0.iter().map(|&(start, end)| (start as usize, end as usize)).collect()
     }
 
-    pub(super) fn solve_types(terms: &[super::inference::Term], edges: &[super::inference::Edge])
+    pub(super) fn solve_types(terms: &super::inference::Terms, edges: &[super::inference::Edge])
         -> super::inference::Solution
     {
         use rv_TypeKind as Kind;
         // Intern only names without a dedicated projection or binding rule.
         let mut names = std::collections::HashMap::new();
-        let terms = RvList::new(terms.iter().map(|ty| rv_TypeTerm {
-            p_kind: match ty.name.as_ref() {
+        let nodes = RvList::new(terms.ranges().map(|(name, args)| rv_TypeTerm {
+            p_kind: match name {
                 "?" => Kind::v_Variable,
                 "bytes" => Kind::v_Bytes,
                 "list" => Kind::v_List,
@@ -1819,7 +1819,8 @@ mod scanner {
                     }
                 },
             },
-            p_args: RvList(ty.args.clone()),
+            p_start: args.start as u64,
+            p_arity: args.len() as u64,
         }).collect());
         use super::inference::Projection;
         let edges = RvList::new(edges.iter().map(|edge| rv_TypeEdge {
@@ -1837,7 +1838,7 @@ mod scanner {
                 Projection::Output => rv_Projection::v_Output,
             },
         }).collect());
-        let result = rv_infer_types(terms, edges);
+        let result = rv_infer_types(nodes, RvList(terms.arguments.clone()), edges);
         super::inference::Solution {
             links: Arc::unwrap_or_clone(result.p_links.0),
             waiting: Arc::unwrap_or_clone(result.p_waiting.0),

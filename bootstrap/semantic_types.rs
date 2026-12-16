@@ -42,6 +42,28 @@ enum Shape {
     Composite(&'static str, Vec<Shape>),
 }
 
+// Resolve children first because each may append its own type arguments.
+// Keep the common list, pair, result and array cases on the stack.
+enum Arguments {
+    Empty,
+    One(Id),
+    Pair([Id; 2]),
+    Many(Vec<Id>),
+}
+
+impl std::ops::Deref for Arguments {
+    type Target = [Id];
+
+    fn deref(&self) -> &[Id] {
+        match self {
+            Self::Empty => &[],
+            Self::One(id) => std::slice::from_ref(id),
+            Self::Pair(ids) => ids,
+            Self::Many(ids) => ids,
+        }
+    }
+}
+
 impl Shape {
     fn read(words: &[String], names: &[&str], imports: Option<&Imports>) -> Self {
         let mut pos = 0;
@@ -207,12 +229,21 @@ impl Shape {
         })
     }
 
-    fn composite(graph: &mut Graph, name: &'static str, parts: Vec<Id>) -> Id {
-        match (name, parts.as_slice()) {
+    fn composite(graph: &mut Graph, name: &'static str, parts: &[Id]) -> Id {
+        match (name, parts) {
             ("iter.Mapper", [_, _]) => graph.term("fn", parts),
-            ("iter.Reducer", &[a, t]) => graph.term("fn", vec![a, t, a]),
+            ("iter.Reducer", &[a, t]) => graph.term("fn", [a, t, a]),
             ("iter.Mapper" | "iter.Reducer", _) => UNKNOWN,
             _ => graph.term(name, parts),
+        }
+    }
+
+    fn arguments(fields: &[Shape], mut resolve: impl FnMut(&Shape) -> Id) -> Arguments {
+        match fields {
+            [] => Arguments::Empty,
+            [a] => Arguments::One(resolve(a)),
+            [a, b] => Arguments::Pair([resolve(a), resolve(b)]),
+            _ => Arguments::Many(fields.iter().map(resolve).collect()),
         }
     }
 
@@ -234,10 +265,9 @@ impl Shape {
                     if *arity == fields.len() && fields.iter().all(Shape::simple) {
                         if let Self::Composite(name, args) = body {
                             if args.iter().all(Shape::simple) && args.len() < 32 {
-                                let parts = fields.iter().map(|field| field.leaf(graph, parameters).unwrap())
-                                    .collect::<Vec<_>>();
-                                let args = args.iter().map(|field| field.leaf(graph, &parts).unwrap()).collect();
-                                return Self::composite(graph, name, args);
+                                let parts = Self::arguments(fields, |field| field.leaf(graph, parameters).unwrap());
+                                let args = Self::arguments(args, |field| field.leaf(graph, &parts).unwrap());
+                                return Self::composite(graph, name, &args);
                             }
                         }
                     }
@@ -248,10 +278,10 @@ impl Shape {
             }
             _ => unreachable!(),
         };
-        let parts = fields.iter().map(|field| field.instance(graph, model, parameters)).collect();
+        let parts = Self::arguments(fields, |field| field.instance(graph, model, parameters));
         match self {
-            Self::Composite(name, _) => Self::composite(graph, name, parts),
-            Self::Named(name, _) => graph.record(name, parts),
+            Self::Composite(name, _) => Self::composite(graph, name, &parts),
+            Self::Named(name, _) => graph.record(name, &parts),
             _ => unreachable!(),
         }
     }
@@ -324,11 +354,13 @@ impl Shape {
                             }
                         }
                     } else {
-                        graph.record(name, parts)
+                        graph.record(name, &parts)
                     }
                 }
                 Step::Apply(Self::Composite(name, _), start) => {
-                    Self::composite(graph, name, values.split_off(start))
+                    let id = Self::composite(graph, name, &values[start..]);
+                    values.truncate(start);
+                    id
                 }
                 Step::Apply(_, _) => unreachable!(),
                 Step::FinishAlias => {

@@ -1939,7 +1939,7 @@ impl Parser {
         let suffix = format!("::<{}>", types.join(","));
         if self.at(".") {
             if let Some(owner) = target.strip_prefix("rv_").filter(|t| self.declarations.methods.declared(t)) {
-                let ty = self.declarations.typing.graph.record(owner, slots);
+                let ty = self.declarations.typing.graph.record(owner, &slots);
                 return self.associated_call(scope, pos, owner, format!("{target}{suffix}"), ty);
             }
         }
@@ -2222,12 +2222,12 @@ impl Parser {
                     self.end_arguments()?;
                     let graph = &mut self.declarations.typing.graph;
                     let wrapped = match self.words.all[first].as_str() {
-                        "some" => graph.term("option", vec![item]),
+                        "some" => graph.term("option", [item]),
                         "ok" => graph.result(first, item, true),
                         "err" => graph.result(first, item, false),
                         "await_rust" if item != 0 => {
                             let output = graph.fresh();
-                            let future = graph.term("sdk.Future", vec![output]);
+                            let future = graph.term("sdk.Future", [output]);
                             graph.expect(start, future, item);
                             output
                         }

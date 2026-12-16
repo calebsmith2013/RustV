@@ -6,7 +6,9 @@ copy enum TypeKind {
     Variable, Bytes, Text, List, Array, Set, Map, Keys, Values, Iterator(int),
     Tuple, Option, Result, Function, Named(int)
 }
-struct TypeTerm(TypeKind kind, list<int> args);
+// Arguments occupy a contiguous range in one immutable table shared by
+// every term. Empty terms can share a start position.
+copy struct TypeTerm(TypeKind kind, int start, int arity);
 struct TypePair(int expected, int actual);
 enum Projection {
     Direct, Item(int), IterIndex(int), IterValue(int, int),
@@ -30,17 +32,17 @@ fn type_root(list<int> links, int id) -> int {
 // underlying type graph, without expanding every path through it.
 copy enum BindingCheck { Valid, Opaque, Recursive }
 
-fn can_bind_type(list<TypeTerm> terms, list<int> links, int variable, int term) -> BindingCheck {
+fn can_bind_type(list<TypeTerm> terms, list<int> parts, list<int> links, int variable, int term) -> BindingCheck {
     // A tuple or container of leaves cannot contain a hidden cycle.
     // Check the same right-to-left order as the work stack below.
-    let fields = terms[term].args;
-    let mut index = list_len(fields);
+    let fields = terms[term];
+    let mut index = fields.arity;
     while index > 0 {
         index -= 1;
-        let child = type_root(links, fields[index]);
+        let child = type_root(links, parts[fields.start + index]);
         if child == variable { return BindingCheck::Recursive; }
         if child == 0 { return BindingCheck::Opaque; }
-        if list_len(terms[child].args) != 0 { break; }
+        if terms[child].arity != 0 { break; }
         if index == 0 { return BindingCheck::Valid; }
     }
     let mut pending = [term];
@@ -49,24 +51,24 @@ fn can_bind_type(list<TypeTerm> terms, list<int> links, int variable, int term) 
         let id = type_root(links, next);
         if id == variable { return BindingCheck::Recursive; }
         if id == 0 { return BindingCheck::Opaque; }
-        let args = terms[id].args;
-        if list_len(args) == 0 || !set_insert(seen, id) { continue; }
-        for part in args { push(pending, part); }
+        let node = terms[id];
+        if node.arity == 0 || !set_insert(seen, id) { continue; }
+        for i in 0..node.arity { push(pending, parts[node.start + i]); }
     }
     BindingCheck::Valid
 }
 
 // A generic call or a list element can be a receiver. Resolve its type
 // using earlier constraints before selecting the next part of the value.
-fn projected_type(TypeTerm source, Projection access) -> int {
+fn projected_type(TypeTerm source, list<int> parts, Projection access) -> int {
     match access {
         Projection::Item(byte_type) {
             if source.kind == TypeKind::Bytes { return byte_type; }
-            if source.kind == TypeKind::Array && list_len(source.args) == 2 { return source.args[0]; }
-            if source.kind == TypeKind::List && list_len(source.args) == 1 { return source.args[0]; }
+            if source.kind == TypeKind::Array && source.arity == 2 { return parts[source.start]; }
+            if source.kind == TypeKind::List && source.arity == 1 { return parts[source.start]; }
         }
         Projection::IterIndex(index) {
-            if source.kind == TypeKind::Map && list_len(source.args) == 2 { return source.args[0]; }
+            if source.kind == TypeKind::Map && source.arity == 2 { return parts[source.start]; }
             match source.kind {
                 TypeKind::Array | TypeKind::List | TypeKind::Bytes | TypeKind::Text | TypeKind::Set |
                 TypeKind::Keys | TypeKind::Values | TypeKind::Iterator(_) { return index; }
@@ -78,35 +80,35 @@ fn projected_type(TypeTerm source, Projection access) -> int {
                 TypeKind::Bytes { return byte_type; }
                 TypeKind::Text { return character; }
                 TypeKind::List | TypeKind::Set | TypeKind::Iterator(_) {
-                    if list_len(source.args) == 1 { return source.args[0]; }
+                    if source.arity == 1 { return parts[source.start]; }
                 }
-                TypeKind::Array { if list_len(source.args) == 2 { return source.args[0]; } }
-                TypeKind::Keys { if list_len(source.args) == 2 { return source.args[0]; } }
+                TypeKind::Array { if source.arity == 2 { return parts[source.start]; } }
+                TypeKind::Keys { if source.arity == 2 { return parts[source.start]; } }
                 TypeKind::Map | TypeKind::Values {
-                    if list_len(source.args) == 2 { return source.args[1]; }
+                    if source.arity == 2 { return parts[source.start + 1]; }
                 }
                 _ {}
             }
         }
         Projection::Tuple(index) {
-            if source.kind == TypeKind::Tuple && index < list_len(source.args) { return source.args[index]; }
+            if source.kind == TypeKind::Tuple && index < source.arity { return parts[source.start + index]; }
         }
         Projection::Payload {
-            if (source.kind == TypeKind::Option || source.kind == TypeKind::Result) && list_len(source.args) > 0 {
-                return source.args[0];
+            if (source.kind == TypeKind::Option || source.kind == TypeKind::Result) && source.arity > 0 {
+                return parts[source.start];
             }
         }
         Projection::Error {
-            if source.kind == TypeKind::Result && list_len(source.args) == 2 { return source.args[1]; }
+            if source.kind == TypeKind::Result && source.arity == 2 { return parts[source.start + 1]; }
         }
         Projection::Input(index) {
-            if source.kind == TypeKind::Function && index + 1 < list_len(source.args) {
-                return source.args[index];
+            if source.kind == TypeKind::Function && index + 1 < source.arity {
+                return parts[source.start + index];
             }
         }
         Projection::Output {
-            if source.kind == TypeKind::Function && list_len(source.args) > 0 {
-                return source.args[list_len(source.args) - 1];
+            if source.kind == TypeKind::Function && source.arity > 0 {
+                return parts[source.start + source.arity - 1];
             }
         }
         Projection::Direct {}
@@ -114,7 +116,7 @@ fn projected_type(TypeTerm source, Projection access) -> int {
     0
 }
 
-fn infer_types(list<TypeTerm> terms, list<TypeEdge> edges) -> InferredTypes {
+fn infer_types(list<TypeTerm> terms, list<int> parts, list<TypeEdge> edges) -> InferredTypes {
     let mut links = [for id in 0..list_len(terms) { id }];
     let mut ranks = [for id in 0..list_len(terms) { 0 }];
     let mut conflicts = list<TypeConflict>();
@@ -129,7 +131,7 @@ fn infer_types(list<TypeTerm> terms, list<TypeEdge> edges) -> InferredTypes {
                 // The call that supplies a callback's input type can follow
                 // the callback. Retry only reads whose input was unresolved.
                 if source.kind == TypeKind::Variable { push(waiting, edge); }
-                projected_type(source, check.access)
+                projected_type(source, parts, check.access)
             }
         };
         push(pending, TypePair(check.expected, input));
@@ -152,14 +154,14 @@ fn infer_types(list<TypeTerm> terms, list<TypeEdge> edges) -> InferredTypes {
                 }
             } else if expected.kind == TypeKind::Variable || actual.kind == TypeKind::Variable {
                 let (variable, term) = if expected.kind == TypeKind::Variable { (a, b) } else { (b, a) };
-                if list_len(terms[term].args) == 0 { links[variable] = term; continue; }
-                let decision = can_bind_type(terms, links, variable, term);
+                if terms[term].arity == 0 { links[variable] = term; continue; }
+                let decision = can_bind_type(terms, parts, links, variable, term);
                 if decision == BindingCheck::Recursive {
                     push(conflicts, TypeConflict(edge, a, b));
                     break;
                 }
                 if decision == BindingCheck::Valid { links[variable] = term; }
-            } else if expected.kind != actual.kind || list_len(expected.args) != list_len(actual.args) {
+            } else if expected.kind != actual.kind || expected.arity != actual.arity {
                 push(conflicts, TypeConflict(edge, a, b));
                 break;
             } else {
@@ -167,10 +169,10 @@ fn infer_types(list<TypeTerm> terms, list<TypeEdge> edges) -> InferredTypes {
                 // remember pairs so a shared subtree is checked only once.
                 pairs += 1;
                 if pairs > 32 && !set_insert(seen, (a, b)) { continue; }
-                let mut n = list_len(expected.args);
+                let mut n = expected.arity;
                 while n > 0 {
                     n -= 1;
-                    push(pending, TypePair(expected.args[n], actual.args[n]));
+                    push(pending, TypePair(parts[expected.start + n], parts[actual.start + n]));
                 }
             }
         }

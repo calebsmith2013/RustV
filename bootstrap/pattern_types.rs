@@ -28,7 +28,7 @@ impl Case {
             }
             Self::Tuple(items) => {
                 let fields: Vec<_> = items.iter().map(|_| graph.fresh()).collect();
-                let tuple = graph.term("tuple", fields.clone());
+                let tuple = graph.term("tuple", &fields);
                 graph.expect(pos, input, tuple);
                 for (item, field) in items.iter().zip(fields) {
                     item.bind_types(parser, scope, pos, field);
@@ -36,7 +36,7 @@ impl Case {
             }
             Self::List(pattern) => {
                 let element = graph.fresh();
-                let list = graph.term("list", vec![element]);
+                let list = graph.term("list", [element]);
                 graph.expect(pos, input, list);
                 if let Some(name) = pattern.rest.as_ref().filter(|name| *name != "_") {
                     let binding = scope.bindings.infer(name, list);
@@ -50,13 +50,13 @@ impl Case {
                 let (output, fields) = match tag.as_str() {
                     "Option::Some" => {
                         let item = graph.fresh();
-                        (graph.term("option", vec![item]), vec![item])
+                        (graph.term("option", [item]), vec![item])
                     }
                     "Result::Ok" | "Result::Err" => {
                         let value = graph.fresh();
                         let error = graph.fresh();
                         let field = if tag == "Result::Ok" { value } else { error };
-                        (graph.term("result", vec![value, error]), vec![field])
+                        (graph.term("result", [value, error]), vec![field])
                     }
                     _ => {
                         let signature = types.interface(tag, Some(pos));

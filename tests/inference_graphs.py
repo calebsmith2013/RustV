@@ -62,6 +62,18 @@ fn keep<T>(T x) -> T { x }
     check("type Row<T> = (T, T); fn good<X>(Row<X> x) -> (X, X) { x }")
     check("type Row<T> = (T, T); fn bad(Row<int> x) -> (int, text) { x }",
           "expected `text`, found `int`")
+    # Interleave empty, unary and wider terms. Project the ends of each
+    # tuple through a generic receiver, then resolve its fields again.
+    mixed = header + "fn spans() {\n"
+    for i, width in enumerate((2, 9, 3, 22, 5, 31, 2)):
+        parts = ", ".join(['"begin"'] + ["false"] * (width - 2) + ["7"])
+        mixed += f"let row{i} = Item(({parts}));\n"
+        mixed += f"let start{i}: text = keep(row{i}).value.0;\n"
+        mixed += f"let end{i}: int = keep(row{i}).value.{width - 1};\n"
+    mixed += "}\n"
+    check(mixed)
+    check(mixed.replace("end5: int", "end5: bool"), "expected `bool`, found `int`")
+    check(mixed.replace("start6: text", "start6: int"), "expected `int`, found `text`")
     links = linked_variables(1024)
     check(links)
     check(links.replace("v0 = some(5);", "v0 = some(5); v1023 = some(false);"), "expected `int`, found `bool`")
