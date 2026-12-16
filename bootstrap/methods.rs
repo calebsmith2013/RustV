@@ -132,7 +132,8 @@ impl Methods {
         let owner = &item[1];
         self.types.insert(owner.clone(), namespace.into());
         self.outputs.insert(owner.clone(), owner.clone());
-        if let Some(open) = item.iter().position(|t| t == "(") {
+        let open = super::generics::after(item, 2);
+        if item.get(open).is_some_and(|t| t == "(") {
             let mut members = HashMap::new();
             for field in signatures::parameters(item, open, item.len().saturating_sub(1)) {
                 members.insert(item[field.name].clone(), item[field.start].clone());

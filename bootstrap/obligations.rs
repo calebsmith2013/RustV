@@ -124,16 +124,7 @@ fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> Rul
 // A header has already been split from its parameters. Leave malformed
 // declarations for the parser and never treat a bound as a fresh variable.
 pub(super) fn bounds(header: &[String]) -> Vec<(usize, String)> {
-    let mut result = vec![];
-    let mut slot = 0;
-    for pair in header.windows(2) {
-        match pair[0].as_str() {
-            "," => slot += 1,
-            ":" | "+" => result.push((slot, pair[1].clone())),
-            _ => {}
-        }
-    }
-    result
+    super::generics::bounds(header).map(|(slot, _, bound)| (slot, bound.to_owned())).collect()
 }
 
 #[derive(Default)]
@@ -204,11 +195,7 @@ impl Rules {
     // An implementation can introduce extra requirements, with parameters
     // in a different order than the type declaration. Map by name.
     pub fn implement(&mut self, header: &[String], target: &[String], name: &str) {
-        let names: Vec<_> = header
-            .windows(2)
-            .filter(|w| w[0] == "<" || w[0] == ",")
-            .map(|w| &w[1])
-            .collect();
+        let names = super::generics::names(header);
         let mut conditions = vec![];
         // Only plain parameter arguments have a direct slot. Specializations
         // with nested patterns also receive the backend's structural check.

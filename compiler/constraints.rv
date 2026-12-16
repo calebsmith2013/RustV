@@ -77,8 +77,9 @@ fn parse_bounds(list<text> tokens, int start, text parameter, bool freestanding,
             return ParsedType("", item.next,
                 "unknown bound " + name + " for " + parameter);
         }
-        if type_token(tokens, item.next) != "+" { break ParsedType(code, item.next, ""); }
-        pos = item.next + 1;
+        let next = after_arguments(tokens, item.next, list_len(tokens));
+        if type_token(tokens, next) != "+" { break ParsedType(code, next, ""); }
+        pos = next + 1;
     }
 }
 

@@ -3390,7 +3390,7 @@ impl Parser {
     fn type_header(&mut self, owner: Option<&str>) -> Result<TypeParameters> {
         let start = self.words.pos;
         let parameters = self.type_parameters(owner)?;
-        if !parameters.names.is_empty() {
+        if !parameters.names.is_empty() && self.declarations.contracts.arity.is_empty() {
             self.declarations.typing.bind_type_header(&self.words.all[start..self.words.pos]);
         }
         Ok(parameters)
@@ -3401,7 +3401,7 @@ impl Parser {
     // and bodies, including local annotations and callback types.
     fn type_parameters(&mut self, owner: Option<&str>) -> Result<TypeParameters> {
         let start = self.words.pos;
-        let parameters = self.parse_parameters(owner).map_err(|mut error| {
+        let mut parameters = self.parse_parameters(owner).map_err(|mut error| {
             if error.starts_with("unknown bound ") {
                 self.declarations.contracts.bound_hint(
                     &mut error, &self.words.all, self.words.pos.saturating_sub(1),
@@ -3422,6 +3422,12 @@ impl Parser {
             }
         }
         self.declarations.bind_parameters(owner, &parameters.names);
+        if !self.declarations.contracts.arity.is_empty() && !parameters.names.is_empty() {
+            self.declarations.typing.bind_type_header(&self.words.all[start..self.words.pos]);
+        }
+        if !self.declarations.contracts.arity.is_empty() || self.words.all[start..self.words.pos].iter().skip(1).any(|w| w == "<") {
+            self.applied_bounds(start, &mut parameters.bounds)?;
+        }
         self.declarations.contracts.bind(&parameters.names, &parameters.bounds);
         Ok(parameters)
     }
@@ -3514,6 +3520,7 @@ impl Parser {
                 }
                 _ => return Err(format!("unknown bound {bound} for {name}")),
             });
+            self.words.pos = super::generics::after(&self.words.all, self.words.pos);
             if !self.at("+") { return Ok(code); }
             self.discard()?;
         }

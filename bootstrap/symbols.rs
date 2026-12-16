@@ -32,28 +32,14 @@ pub(super) fn header_end(words: &[String], start: usize) -> usize {
 }
 
 #[cfg(not(rv_scanner))]
-fn implementation_owner(words: &[String], mut pos: usize, end: usize) -> usize {
-    if pos < end && words[pos] == "<" {
-        let mut depth = 1;
-        pos += 1;
-        while pos < end && depth != 0 {
-            match words[pos].as_str() {
-                "<" => depth += 1,
-                ">" => depth -= 1,
-                _ => (),
-            }
-            pos += 1;
-        }
-    }
-    if pos + 4 < end && words[pos + 1] == "." && words[pos + 3] == "for" {
-        pos + 4
-    } else if pos + 2 < end && words[pos + 1] == "for" {
-        pos + 2
-    } else if pos < end {
-        pos
-    } else {
-        0
-    }
+fn implementation_owner(words: &[String], start: usize, end: usize) -> usize {
+    let words = &words[..end];
+    let pos = super::generics::after(words, start);
+    if pos >= end { return 0; }
+    let mut next = pos + 1;
+    if next < end && words[next] == "." { next += 2; }
+    next = super::generics::after(words, next);
+    if next + 1 < end && words[next] == "for" { next + 1 } else { pos }
 }
 
 #[cfg(not(rv_scanner))]

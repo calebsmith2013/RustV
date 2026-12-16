@@ -11,6 +11,8 @@ use std::collections::{HashMap, HashSet};
 mod standard;
 #[path = "type_requirements.rs"]
 mod type_requirements;
+#[path = "trait_types.rs"]
+mod trait_types;
 pub(super) use type_requirements::ordered_key;
 #[path = "layout.rs"]
 pub(super) mod layout;
@@ -326,6 +328,8 @@ impl Shape {
 #[derive(Default)]
 struct Model {
     layouts: Vec<layout::Site>,
+    type_applications: HashMap<String, Vec<trait_types::Application>>,
+    implementations: HashMap<String, HashMap<String, trait_types::Instance>>,
     functions: HashMap<String, Declared>,
     records: HashMap<String, (String, Vec<String>)>,
     enums: HashSet<String>,
@@ -426,6 +430,7 @@ struct Header {
     parameter_names: Vec<String>,
     member: Option<Box<Member>>,
     variables: usize,
+    applications: Vec<trait_types::Application>,
     bounds: Vec<(usize, String)>,
     params: Vec<Shape>,
     output: Shape,
@@ -446,11 +451,7 @@ pub(super) struct Types {
 // Only take declared parameter names. A bound can contain other type
 // names, including a trait imported from another module.
 fn variables(words: &[String]) -> Vec<&str> {
-    words
-        .windows(2)
-        .filter(|pair| matches!(pair[0].as_str(), "<" | ",") && super::modules::ident(&pair[1]))
-        .map(|pair| pair[1].as_str())
-        .collect()
+    super::generics::names(words)
 }
 
 impl Types {
@@ -537,6 +538,10 @@ impl Types {
             names.push("Self");
             Box::new(Member { parameters: parameters.len(), receiver })
         });
+        let mut applications = trait_types::applications(&item[2..open], &names, &self.imports, 0);
+        if let Some((generics, _)) = owner {
+            applications.extend(trait_types::applications(generics, &names, &self.imports, explicit));
+        }
         let params = signatures::parameters(item, open, close)
             .into_iter()
             .skip(usize::from(owner.is_some() && signatures::receiver_width(&item[open + 1..]) != 0))
@@ -580,6 +585,7 @@ impl Types {
                     parameter_names: names.into_iter().take_while(|&name| name != "Self").map(str::to_owned).collect(),
                     variables: explicit,
                     bounds: requirements,
+                    applications,
                     member,
                     params,
                     output,
@@ -600,10 +606,8 @@ impl Types {
     }
 
     pub fn record(&mut self, item: &[String], fields: Vec<String>, definition: (usize, usize)) {
-        let Some(open) = item.iter().position(|word| word == "(" || word == "{") else {
-            return;
-        };
-        if open < 2 || item[open] != "(" {
+        let open = super::generics::after(item, 2);
+        if item.get(open).is_none_or(|word| word != "(") {
             return;
         }
         let name = &item[1];
@@ -656,6 +660,7 @@ impl Types {
                         parameter_names: vec![],
                         variables: variables.len(),
                         bounds: bounds(&item[2..]),
+                        applications: trait_types::applications(&item[2..], &variables, &self.imports, 0),
                         member: None,
                         params,
                         output: Shape::Named(name.clone(), arguments),
@@ -712,7 +717,7 @@ impl Types {
     fn resolve(&mut self, value: Id, links: &mut Option<Vec<Id>>) -> Id {
         if !matches!(self.graph.parts(value), Some(("?", _))) { return value; }
         let links = links.get_or_insert_with(|| self.graph.inferred(|graph, pos, id, field| {
-            self.model.record_field(graph, pos, id, field)
+            self.model.read(graph, pos, id, field)
         }));
         super::inference::root(links, value)
     }
@@ -743,7 +748,7 @@ impl Types {
         self.active.clear();
         let graph = std::mem::take(&mut self.graph);
         graph.finish(words, starts, types, &self.rules, |graph, pos, id, field| {
-            self.model.record_field(graph, pos, id, field)
+            self.model.read(graph, pos, id, field)
         })
     }
 
@@ -883,6 +888,10 @@ impl Types {
         let mut supplied = required.clone();
         supplied.extend((0..member.parameters).map(|i| graph.atom(&format!("V{i}"))));
         let this = member.receiver.instance(&mut graph, &self.model, &supplied);
+        if let Some(instance) = self.model.implementations.get(owner).and_then(|set| set.get(contract)) {
+            required.extend(instance.args.iter().map(|arg|
+                arg.instance(&mut graph, &self.model, &supplied[have.variables..])));
+        }
         required.push(this);
         supplied.push(this);
         let signature = |header: &Header| {
@@ -993,7 +1002,13 @@ impl Types {
                     let name = target.rsplit('.').next().unwrap_or(target);
                     self.graph.note(pos, "E0107", format!("method {name} expects {} type arguments, got {}", header.variables, slots.len()));
                 }
-                variables.extend((0..member.parameters).map(|_| self.graph.fresh()));
+                if matches!(member.receiver, Shape::Opaque) && member.parameters > 0 {
+                    let contract = target.trim_start_matches('@').split('.').next().unwrap();
+                    variables.extend((0..member.parameters).map(|i|
+                        self.graph.trait_argument(pos, receiver, contract, i)));
+                } else {
+                    variables.extend((0..member.parameters).map(|_| self.graph.fresh()));
+                }
             }
             let expected = member.receiver.instance(&mut self.graph, &self.model, &variables);
             if let Some(pos) = site {
@@ -1004,11 +1019,17 @@ impl Types {
                 if this == UNKNOWN && matches!(member.receiver, Shape::Opaque) {
                     if let Some((contract, _)) = target.strip_prefix('@').and_then(|s| s.split_once('.')) {
                         this = self.graph.parameter("Self", vec![contract.into()]);
+                        if member.parameters > 0 {
+                            self.graph.arguments.insert((this, contract.to_owned()), variables[header.variables..].to_vec());
+                        }
                     }
                 }
                 self.active.insert("Self".into(), this);
             }
             variables.push(this);
+        }
+        if !header.applications.is_empty() {
+            self.model.apply_traits(&mut self.graph, site, &header.applications, &variables);
         }
         if let Some(site) = site {
             for (index, &slot) in variables.iter().take(header.variables).enumerate() {

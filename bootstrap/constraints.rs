@@ -30,6 +30,7 @@ pub(super) struct Requirement {
 #[derive(Default)]
 pub(super) struct Contracts {
     pub exported: BTreeSet<String>,
+    pub arity: HashMap<String, usize>,
     pub parents: super::supertraits::Parents,
     pub members: BTreeMap<String, Vec<Requirement>>,
     defined: BTreeSet<String>,
@@ -103,7 +104,8 @@ impl Contracts {
         if self.members.is_empty() { return; }
         for (name, requirements) in names.iter().zip(declarations) {
             let traits: Vec<_> = requirements.split(" + ").filter_map(|bound| {
-                bound.strip_prefix("rv_").filter(|n| self.members.contains_key(*n)).map(str::to_owned)
+                bound.strip_prefix("rv_").map(|n| n.split('<').next().unwrap())
+                    .filter(|n| self.members.contains_key(*n)).map(str::to_owned)
             }).collect();
             if !traits.is_empty() {
                 self.bounds.insert(name.trim_start_matches("rv_").to_owned(), traits);

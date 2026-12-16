@@ -297,6 +297,11 @@ struct EmptyOption {
     slot: Id,
 }
 
+pub(super) enum Read {
+    Field(String),
+    Argument(String, usize),
+}
+
 #[derive(Default)]
 pub(super) struct Graph {
     // Binding token to inference ID. Resolve only after the last constraint,
@@ -313,7 +318,8 @@ pub(super) struct Graph {
     records: HashSet<Id>,
     map_pairs: HashSet<Id>,
     initializers: HashMap<Id, (usize, usize)>,
-    deferred_fields: Vec<(usize, Id, String)>,
+    deferred_fields: Vec<(usize, Id, Read)>,
+    pub arguments: HashMap<(Id, String), Vec<Id>>,
     // Edges preserve source order, independently of reordered named arguments.
     edges: Vec<Edge>,
     positions: Vec<usize>,
@@ -757,9 +763,20 @@ impl Graph {
     // argument or a previous field resolves. Reserve this read's place
     // before any later annotation can constrain its result.
     pub fn defer_field(&mut self, pos: usize, receiver: Id, field: &str) -> Id {
+        self.defer_read(pos, receiver, Read::Field(field.into()))
+    }
+
+    pub fn trait_argument(&mut self, pos: usize, receiver: Id, name: &str, slot: usize) -> Id {
+        if receiver == UNKNOWN { return UNKNOWN; }
+        if let Some(args) = self.arguments.get(&(receiver, name.to_owned())) {
+            return args.get(slot).copied().unwrap_or(UNKNOWN);
+        }
+        self.defer_read(pos, receiver, Read::Argument(name.into(), slot))
+    }
+
+    fn defer_read(&mut self, pos: usize, receiver: Id, read: Read) -> Id {
         let result = self.fresh();
-        self.deferred_fields
-            .push((self.edges.len(), receiver, field.into()));
+        self.deferred_fields.push((self.edges.len(), receiver, read));
         self.edges.push(Edge {
             expected: result,
             actual: UNKNOWN,
@@ -1036,11 +1053,11 @@ impl Graph {
 
     // A caller may need several related types before final checking.
     // Resolve them from a single snapshot of the constraints so far.
-    pub fn inferred(&mut self, resolve: impl Fn(&mut Graph, usize, Id, &str) -> Id) -> Vec<Id> {
+    pub fn inferred(&mut self, resolve: impl Fn(&mut Graph, usize, Id, &Read) -> Id) -> Vec<Id> {
         self.solve(resolve).links
     }
 
-    fn solve(&mut self, resolve: impl Fn(&mut Graph, usize, Id, &str) -> Id) -> Solution {
+    fn solve(&mut self, resolve: impl Fn(&mut Graph, usize, Id, &Read) -> Id) -> Solution {
         let mut solution = solve_types(&self.terms, &self.edges);
         // Merge unresolved projections with named fields in source order.
         // Each successful read retires its edge permanently. Forward the
@@ -1100,7 +1117,7 @@ impl Graph {
         starts: &[usize],
         types: Option<&mut LocalTypes>,
         rules: &super::obligations::Rules,
-        resolve: impl Fn(&mut Graph, usize, Id, &str) -> Id,
+        resolve: impl Fn(&mut Graph, usize, Id, &Read) -> Id,
     ) -> Vec<Issue> {
         if self.edges.is_empty() && self.requirements.is_empty() && self.notes.is_empty() && self.bounds.is_empty()
             && self.expansion_limit.is_none()

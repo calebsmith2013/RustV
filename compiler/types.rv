@@ -135,8 +135,9 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         if name == "array" {
             if pos >= end || tokens[pos] != "," { return expected_type_token(tokens, pos, ","); }
             pos += 1;
-            if pos >= end || !digit(text_byte_at(tokens[pos], 0)) {
-                return ParsedType("", pos, "an array length must be a constant int");
+            if pos >= end { return ParsedType("", pos, "unexpected end of file"); }
+            if !decimal_length(tokens[pos]) {
+                return ParsedType("", pos + 1, "an array length must be a constant int");
             }
             second = tokens[pos];
             pos += 1;

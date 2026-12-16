@@ -1096,6 +1096,33 @@ fn main() {
 `Self` is the implementing type. Here `bump` returns an updated `Order`
 and the program prints 8.
 
+#### Generic traits
+
+Give a trait type parameters when callers need to relate the receiver, its inputs and its output. The implementation can bind them to concrete types or to expressions involving its own parameters.
+
+```rustv
+trait Convert<A, B> {
+    fn convert(self, A value) -> B;
+}
+
+struct Prefix(text label);
+impl Convert<int, text> for Prefix {
+    fn convert(self, int value) -> text {
+        self.label + int_text(value)
+    }
+}
+
+fn apply<C, A, B>(C f, A value) -> B where C: Convert<A, B> {
+    f.convert(value)
+}
+
+fn main() {
+    print(apply(Prefix("row "), 12));
+}
+```
+
+The call infers `A` as `int` and `B` as `text`. It prints `row 12`. A generic implementation such as `impl<T> Convert<list<T>, T> for Last<T>` can supply both arguments from the same `T`. Declare one implementation of a trait per receiver type. The [generic trait tests](../tests/generic_traits.rv) also cover a default method that returns a pair of converted values.
+
 #### Default trait methods
 
 A method that ends with `;` is required. A body gives the method a

@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
+trait Convert<A, B> {
+    fn convert(self, A value) -> B;
+    fn pair(self, A a, A b) -> (B, B) {
+        (self.convert(a), self.convert(b))
+    }
+}
+
+struct Label(text prefix);
+impl Convert<int, text> for Label {
+    fn convert(self, int value) -> text {
+        self.prefix + int_text(value)
+    }
+}
+
+struct Last<T>(T fallback);
+impl<T> Convert<list<T>, T> for Last<T> {
+    fn convert(self, list<T> value) -> T {
+        option_unwrap_or(list_last(value), self.fallback)
+    }
+}
+
+fn select<C, A, B>(C converter, A item) -> B where C: Convert<A, B> {
+    converter.convert(item)
+}
+fn apply<A, B, C: Convert<A, B>>(C converter, A a, A b) -> (B, B) {
+    converter.pair(a, b)
+}
+
+fn main() -> result<unit> {
+    let label = Label("#");
+    let text_label = select(label, 2);
+    let names = apply(label, 3, 4);
+    let last = Last(9);
+    let picked = select(last, [1, 2]);
+    let empty = select(last, []);
+    if text_label != "#2" || names != ("#3", "#4") {
+        return err("convert");
+    }
+    if picked != 2 || empty != 9 {
+        return err("infer");
+    }
+    print(f"{text_label} {names.0} {names.1} {picked} {empty}");
+    ok(())
+}

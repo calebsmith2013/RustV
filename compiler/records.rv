@@ -4,11 +4,7 @@ fn record_layout(list<text> tokens) -> option<list<int>> {
     let count = list_len(tokens);
     if count < 5 { return none(); }
     if tokens[0] != "struct" { return none(); }
-    let mut pos = 2;
-    if tokens[pos] == "<" {
-        while pos < count && tokens[pos] != ">" { pos += 1; }
-        pos += 1;
-    }
+    let mut pos = after_arguments(tokens, 2, count);
     if pos >= count || tokens[pos] != "(" { return none(); }
     pos += 1;
     let mut fields = list<int>();

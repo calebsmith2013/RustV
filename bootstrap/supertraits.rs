@@ -80,11 +80,12 @@ fn inherited_bounds(parents: Vec<Vec<usize>>, mut masks: Vec<u64>) -> (Vec<u64>,
 
 impl Parents {
     pub fn discover(&mut self, header: &[String], file: usize, offset: usize) {
-        if header.get(2).is_none_or(|word| word != ":") {
+        let start = super::generics::after(header, 2);
+        if header.get(start).is_none_or(|word| word != ":") {
             return;
         }
         // Ordinary bound parsing diagnoses incomplete and unknown names.
-        let direct: Vec<_> = super::obligations::bounds(&header[2..])
+        let direct: Vec<_> = super::obligations::bounds(&header[start..])
             .into_iter()
             .map(|(_, name)| name)
             .collect();
@@ -148,22 +149,15 @@ impl Parents {
         if self.empty() {
             return None;
         }
-        let mut slot = 0;
+        let mut previous = 0;
         let mut mask = 0;
-        for (i, pair) in header.windows(2).enumerate() {
-            match pair[0].as_str() {
-                "," => {
-                    slot += 1;
-                    mask = 0;
-                }
-                ":" | "+" => {
-                    mask |= self.mask(&pair[1]);
-                    if incompatible(mask) {
-                        return Some((slot, i + 1));
-                    }
-                }
-                _ => (),
+        for (slot, at, name) in super::generics::bounds(header) {
+            if previous != slot {
+                previous = slot;
+                mask = 0;
             }
+            mask |= self.mask(name);
+            if incompatible(mask) { return Some((slot, at)); }
         }
         None
     }

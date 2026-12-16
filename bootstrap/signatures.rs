@@ -32,7 +32,8 @@ pub(super) struct Layout {
 #[cfg(not(rv_scanner))]
 pub(super) fn record_names(record: &[String]) -> Vec<String> {
     let mut names = Vec::new();
-    let Some(open) = record.iter().position(|token| token == "(") else { return names };
+    let open = super::generics::after(record, 2);
+    if record.get(open).is_none_or(|token| token != "(") { return names; }
     let mut depth = 0;
     let mut start = open + 1;
     for (i, token) in record.iter().enumerate().skip(start) {

@@ -32,14 +32,64 @@ impl Parser {
         bound
     }
 
+    // Parse arguments with the normal type reader so aliases, type parameters
+    // and qualified library types get the same checks as function inputs.
+    fn trait_arguments(&mut self, name: &str) -> Result<String> {
+        let arity = self.declarations.contracts.arity.get(name).copied().unwrap_or(0);
+        let mut args = Vec::new();
+        let start = self.words.pos;
+        let explicit = self.at("<");
+        if explicit {
+            self.discard()?;
+            while !self.at(">") {
+                args.push(self.ty()?);
+                if !self.at(",") { break; }
+                self.discard()?;
+            }
+            self.expect(">")?;
+        }
+        if args.len() != arity || explicit && arity == 0 {
+            return Err(format!("trait {name} expects {arity} type arguments, got {}", args.len()));
+        }
+        if args.is_empty() { return Ok(String::new()); }
+        self.declarations.trait_use(name, start - 1, &self.words.all[start..self.words.pos], args.len());
+        Ok(format!("<{}>", args.join(",")))
+    }
+
+    pub(super) fn applied_bounds(
+        &mut self, start: usize, rendered: &mut [String],
+    ) -> Result<()> {
+        let end = self.words.pos;
+        let words = self.words.all.clone();
+        for (slot, index, name) in super::super::generics::bounds(&words[start..end]) {
+            let pos = start + index + 1;
+            if words.get(pos).is_none_or(|t| t != "<")
+                && !self.declarations.contracts.arity.contains_key(name)
+            { continue; }
+            self.words.pos = pos;
+            let code = self.trait_arguments(name)?;
+            if !code.is_empty() {
+                let Some(bound) = rendered.get_mut(slot) else { return Err("invalid trait parameter".into()); };
+                let target = format!("rv_{name}");
+                *bound = bound.split(" + ").map(|b| {
+                    if b == target { format!("{target}{code}") } else { b.to_owned() }
+                }).collect::<Vec<_>>().join(" + ");
+            }
+        }
+        self.words.pos = end;
+        Ok(())
+    }
+
     pub(super) fn trait_definition(&mut self) -> Result<String> {
         self.expect("trait")?;
         let name = self.name()?;
         self.declarations.contracts.define(&name)?;
+        let generics = self.type_header(Some(&name))?;
         self.exports.push(format!("rv_{name}"));
         let bounds = if self.at(":") {
             self.discard()?;
-            let bounds = self.type_bounds(&name).map_err(|mut message| {
+            let start = self.words.pos - 1;
+            let mut bounds = self.type_bounds(&name).map_err(|mut message| {
                 if message.starts_with("unknown bound ") {
                     self.declarations.contracts.bound_hint(
                         &mut message, &self.words.all, self.words.pos.saturating_sub(1),
@@ -48,15 +98,18 @@ impl Parser {
                 }
                 message
             })?;
+            self.applied_bounds(start, std::slice::from_mut(&mut bounds))?;
             if bounds.contains("::DeserializeOwned") && !self.standard.contains("json") {
                 return Err("the json bound requires use std json;".into());
             }
             bounds
         } else { String::new() };
         self.expect("{")?;
-        let mut code = format!("#[allow(async_fn_in_trait)] pub trait rv_{name}: Clone + Sized{bounds} {{\n");
+        let mut code = format!("#[allow(async_fn_in_trait)] pub trait rv_{name}{}: Clone + Sized{bounds} {{\n", generics.declaration());
         while !self.at("}") {
             self.declarations.begin_item();
+            self.declarations.bind_parameters(None, &generics.names);
+            self.declarations.contracts.bind(&generics.names, &generics.bounds);
             self.declarations.bind_parameters(None, &["rv_Self".into()]);
             code.push_str(&self.function(None, false, FunctionKind::Required(&name))?);
         }
@@ -68,8 +121,11 @@ impl Parser {
     pub(super) fn implementation(&mut self) -> Result<String> {
         self.expect("impl")?;
         let generics = self.type_header(None)?;
-        let contract = if self.words.as_slice().get(1).is_some_and(|t| t == "for") {
+        let after = super::super::generics::after(self.words.as_slice(), 1);
+        let mut arguments = String::new();
+        let contract = if self.words.as_slice().get(after).is_some_and(|t| t == "for") {
             let name = self.name()?;
+            arguments = self.trait_arguments(&name)?;
             self.expect("for")?;
             Some(name)
         } else { None };
@@ -82,7 +138,7 @@ impl Parser {
         }
         let base = if let Some(name) = &contract {
             self.declarations.contracts.implement(name, &owner)?;
-            format!("rv_{name} for ")
+            format!("rv_{name}{arguments} for ")
         } else { String::new() };
         let start = self.words.pos;
         let target = self.ty()?;

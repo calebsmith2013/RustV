@@ -45,6 +45,7 @@ mod parser;
 mod ir;
 mod integers;
 mod clauses;
+mod generics;
 mod locals;
 mod source_sites;
 mod calls;

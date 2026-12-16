@@ -130,6 +130,10 @@ impl Declarations {
     // Register only the type portions of a signature or expression.
     // Local module paths are already resolved to one symbol. Check SDK
     // paths against this file's imports, including any module aliases.
+    pub(super) fn trait_use(&mut self, name: &str, pos: usize, tail: &[String], count: usize) {
+        self.typing.type_use(pos, None, name, tail, count, &self.parameters);
+    }
+
     pub(super) fn reference_types(&mut self, words: &[String], range: std::ops::Range<usize>) {
         let end = range.end;
         for i in range {
@@ -182,6 +186,7 @@ impl Declarations {
         let words = std::sync::Arc::new(std::mem::take(storage));
         let mut enclosing: (&[String], &[String]) = (&[], &[]);
         let mut previous: Option<(&[String], String)> = None;
+        let mut public_contract = false;
         for symbol in symbols {
             let item = &words[symbol.first..symbol.end];
             let last = previous.take();
@@ -203,15 +208,20 @@ impl Declarations {
             match item[0].as_str() {
                 "impl" => {
                     let implemented = symbol.owner >= symbol.first + 3 && words[symbol.owner - 1] == "for";
-                    let limit = if implemented { symbol.owner - 2 } else { symbol.owner };
+                    let limit = if implemented {
+                        super::generics::after(&words[..symbol.owner], symbol.first + 1)
+                    } else { symbol.owner };
+                    public_contract = implemented && self.contracts.exported.contains(&words[limit]);
                     enclosing = (&words[symbol.first + 1..limit], &words[symbol.owner..symbol.end]);
                     if implemented {
                         self.typing.rules.implement(enclosing.0, enclosing.1, &words[limit]);
                         self.methods.implements(&words[symbol.owner], &words[limit]);
+                        self.typing.implementation(enclosing.0, enclosing.1, &words[limit..symbol.owner-1]);
                     }
                 }
                 "fn" => {
-                    let Some(open) = item.iter().position(|t| t == "(") else { continue };
+                    let open = super::generics::after(item, 2);
+                    if item.get(open).is_none_or(|t| t != "(") { continue; }
                     let mut header = &item[open + 1..];
                     let target = if methods {
                         let owner = (symbol.owner != 0).then(|| words[symbol.owner].as_str());
@@ -221,8 +231,7 @@ impl Declarations {
                             if header.first().is_some_and(|t| t == ",") { header = &header[1..]; }
                         }
                         let public = symbol.first > 0 && words[symbol.first - 1] == "pub"
-                            || symbol.owner >= 2 && words[symbol.owner - 1] == "for"
-                                && self.contracts.exported.contains(&words[symbol.owner - 2]);
+                            || symbol.owner > 0 && public_contract;
                         self.methods.function(item, owner, public, receiver == 0)
                     } else {
                         format!("rv_{name}")
@@ -257,7 +266,15 @@ impl Declarations {
                     self.signatures.insert(target, Signature { layout: shape, body, direct: false, scalar: false });
                 }
                 "trait" => {
-                    enclosing = (&[], &[]);
+                    public_contract = false;
+                    let stop = super::generics::after(item, 2);
+                    let params = &item[2..stop];
+                    enclosing = (params, &[]);
+                    if !params.is_empty() {
+                        let count = super::generics::names(params).len();
+                        self.contracts.arity.insert(name.clone(), count);
+                        self.typing.type_requirements(&item[..stop], file, starts[symbol.first + 1]);
+                    }
                     self.contracts.members.entry(name.clone()).or_default();
                     self.contracts.parents.discover(item, file, starts[symbol.first + 1]);
                     self.methods.trait_name(name);

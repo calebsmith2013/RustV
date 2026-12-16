@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A trait or implementation can carry a nested argument list. Ignore
+// function result arrows and parenthesized constant expressions.
+fn after_arguments(list<text> words, int start, int end) -> int {
+    if start >= end || words[start] != "<" { return start; }
+    let mut depth = 1;
+    let mut parens = 0;
+    for pos in start + 1..end {
+        match words[pos] {
+            "(" { parens += 1; }
+            ")" { if parens > 0 { parens -= 1; } }
+            "<" { if parens == 0 { depth += 1; } }
+            ">" {
+                if parens == 0 && words[pos - 1] != "-" {
+                    depth -= 1;
+                    if depth == 0 { return pos + 1; }
+                }
+            }
+            _ {}
+        }
+    }
+    end
+}
+
+// Keep the owner index on the record or enum. Trait arguments belong to
+// the contract, so nested types in the contract cannot become receivers.
+fn implementation_owner(list<text> words, int start, int end) -> int {
+    let pos = after_arguments(words, start, end);
+    if pos >= end { return 0; }
+    let mut next = pos + 1;
+    if next < end && words[next] == "." { next += 2; }
+    next = after_arguments(words, next, end);
+    if next + 1 < end && words[next] == "for" { return next + 1; }
+    pos
+}

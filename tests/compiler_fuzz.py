@@ -28,11 +28,31 @@ SAMPLES = [
 POOL = sorted(set(" ".join(SAMPLES).split()) | set("match return ? / , _ => <= > : - + = let ..= 0xff | ||".split()))
 
 
-def generate(seed):
+DECLARATIONS = [
+    "trait To < A , B > { fn to ( self , A x ) -> B ; } "
+    "struct Row ( ) ; impl To < int , int > for Row { fn to ( self , int x ) -> int { x } }",
+    "trait Measure < T : integer > { fn size ( self ) -> T ; } "
+    "fn count < R , U : integer > ( R row ) -> U where R : Measure < U > { row . size ( ) }",
+    "struct Wrap < T > ( T value ) where T : eq ; "
+    "fn same < T > ( T a , T b ) -> bool where T : eq { a == b }",
+    "const N = 1 + 1 ; type Row < T > = array < T , N > ; "
+    "fn first < T > ( Row < T > a ) -> T { a [ 0 ] }",
+    "fn repeat ( ) -> array < array < u16 , 2 > , 3 > { array [ array [ 0u16 ; 2 ] ; 3 ] }",
+]
+HEADER_POOL = sorted(set(POOL) | set(" ".join(DECLARATIONS).split()))
+
+
+def generate(seed, declarations=False):
     rng = random.Random(seed)
-    body = rng.choice(SAMPLES).split()
-    prefix = "fn id < T > ( T x ) -> T { x } fn main ( ) {".split()
-    tokens = [*prefix, *body, "}"]
+    if declarations:
+        prefix = []
+        tokens = rng.choice(DECLARATIONS).split()
+        words = HEADER_POOL
+    else:
+        body = rng.choice(SAMPLES).split()
+        prefix = "fn id < T > ( T x ) -> T { x } fn main ( ) {".split()
+        tokens = [*prefix, *body, "}"]
+        words = POOL
     edits = 0 if seed % 11 == 0 else rng.randint(1, 5)
     for _ in range(edits):
         i = rng.randrange(0 if seed % 3 == 0 else len(prefix), len(tokens))
@@ -45,9 +65,9 @@ def generate(seed):
         elif choice == 2:
             tokens[i:j] = reversed(tokens[i:j])
         elif choice == 3:
-            tokens.insert(i, rng.choice(POOL))
+            tokens.insert(i, rng.choice(words))
         elif choice == 4:
-            tokens[i] = rng.choice(POOL)
+            tokens[i] = rng.choice(words)
         else:
             tokens[i] += rng.choice(["_", "?", "0", "=", '"', ">"])
         if len(tokens) <= len(prefix):
@@ -55,8 +75,8 @@ def generate(seed):
     return "// 🫖 seed " + str(seed) + "\n" + " ".join(tokens) + "\n", edits
 
 
-def exercise(root, drivers, seed):
-    text, edits = generate(seed)
+def exercise(root, drivers, seed, declarations=False):
+    text, edits = generate(seed, declarations)
     raw = text.encode()
     path = root / f"case-{seed}.rv"
     path.write_bytes(raw)
@@ -88,6 +108,7 @@ def exercise(root, drivers, seed):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--declarations", action="store_true", help="mutate headers, constraints and array sizes")
     cli.add_argument("--seed", type=int, default=1000)
     cli.add_argument("--cases", type=int, default=192)
     cli.add_argument("--jobs", type=int, default=3)
@@ -96,7 +117,7 @@ def main():
     if min(args.cases, args.jobs) < 1:
         cli.error("cases and jobs must be positive")
     with TemporaryDirectory(prefix="RustV compiler cases ") as tmp, ThreadPoolExecutor(args.jobs) as pool:
-        total = sum(pool.map(lambda seed: exercise(Path(tmp), args.drivers, seed),
+        total = sum(pool.map(lambda seed: exercise(Path(tmp), args.drivers, seed, args.declarations),
                              range(args.seed, args.seed + args.cases)))
     print(f"{args.cases} cases from seed {args.seed} across {len(args.drivers)} stages, "
           f"{total} accepted and {args.cases - total} rejected")

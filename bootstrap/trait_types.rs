@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Trait applications carry type arguments between a receiver and a
+//! signature. Resolve them alongside delayed field reads so an argument
+//! appearing later in the call can determine an earlier parameter.
+use super::super::{generics, inference::Read};
+use super::{variables, Graph, Id, Imports, Model, Shape, Types, UNKNOWN};
+
+pub(super) struct Application {
+    pub slot: usize,
+    pub name: String,
+    pub args: Vec<Shape>,
+}
+
+pub(super) struct Instance {
+    pub target: Shape,
+    pub parameters: usize,
+    pub args: Vec<Shape>,
+}
+
+fn arguments(words: &[String], names: &[&str], imports: &Imports) -> Vec<Shape> {
+    if words.first().is_none_or(|w| w != "<") {
+        return vec![];
+    }
+    let mut args = vec![];
+    let mut pos = 1;
+    while words.get(pos).is_some_and(|word| word != ">") {
+        let Some(shape) = Shape::parse(words, &mut pos, names, Some(imports), 0) else {
+            break;
+        };
+        args.push(shape);
+        if words.get(pos).is_none_or(|word| word != ",") {
+            break;
+        }
+        pos += 1;
+    }
+    args
+}
+
+pub(super) fn applications(
+    words: &[String],
+    names: &[&str],
+    imports: &Imports,
+    offset: usize,
+) -> Vec<Application> {
+    let mut result = vec![];
+    if words.len() < 5 {
+        return result;
+    }
+    for (slot, at, name) in generics::bounds(words) {
+        if words.get(at + 1).is_some_and(|t| t == "<") {
+            let args = arguments(&words[at + 1..], names, imports);
+            result.push(Application {
+                slot: offset + slot,
+                name: name.to_owned(),
+                args,
+            });
+        }
+    }
+    result
+}
+
+impl Types {
+    pub fn implementation(
+        &mut self,
+        parameters: &[String],
+        target: &[String],
+        contract: &[String],
+    ) {
+        let Some(name) = contract.first() else { return };
+        let Some(owner) = target.first() else { return };
+        if contract.len() == 1 {
+            return;
+        }
+        let names = variables(parameters);
+        let instance = Instance {
+            target: Shape::read(target, &names, Some(&self.imports)),
+            parameters: names.len(),
+            args: arguments(&contract[1..], &names, &self.imports),
+        };
+        self.model
+            .implementations
+            .entry(owner.clone())
+            .or_default()
+            .insert(name.clone(), instance);
+    }
+}
+
+// Find how the implementation names its parameters, including reordered
+// arguments and parameters nested inside a type on the receiver.
+fn match_slots(shape: &Shape, id: Id, graph: &Graph, slots: &mut [Id]) {
+    match shape {
+        Shape::Parameter(i) => {
+            if let Some(slot) = slots.get_mut(*i) {
+                *slot = id;
+            }
+        }
+        Shape::Named(_, args) | Shape::Composite(_, args) => {
+            if let Some((_, fields)) = graph.parts(id) {
+                for (arg, &item) in args.iter().zip(fields) {
+                    match_slots(arg, item, graph, slots);
+                }
+            }
+        }
+        _ => (),
+    }
+}
+
+impl Model {
+    pub(super) fn apply_traits(
+        &self,
+        graph: &mut Graph,
+        site: Option<usize>,
+        uses: &[Application],
+        slots: &[Id],
+    ) {
+        for bound in uses {
+            let Some(&receiver) = slots.get(bound.slot) else {
+                continue;
+            };
+            let actual = bound
+                .args
+                .iter()
+                .map(|shape| shape.instance(graph, self, slots))
+                .collect::<Vec<_>>();
+            if let Some(pos) = site {
+                for (i, &expected) in actual.iter().enumerate() {
+                    let provided = graph.trait_argument(pos, receiver, &bound.name, i);
+                    graph.expect(pos, expected, provided);
+                }
+            } else {
+                graph
+                    .arguments
+                    .insert((receiver, bound.name.clone()), actual);
+            }
+        }
+    }
+
+    pub(super) fn read(&self, graph: &mut Graph, pos: usize, source: Id, access: &Read) -> Id {
+        match access {
+            Read::Field(name) => self.record_field(graph, pos, source, name),
+            Read::Argument(contract, i) => {
+                if let Some(args) = graph.arguments.get(&(source, contract.clone())) {
+                    return args.get(*i).copied().unwrap_or(UNKNOWN);
+                }
+                let Some((owner, _)) = graph.parts(source) else {
+                    return UNKNOWN;
+                };
+                let Some(instance) = self
+                    .implementations
+                    .get(owner)
+                    .and_then(|impls| impls.get(contract))
+                else {
+                    return UNKNOWN;
+                };
+                let mut slots = vec![UNKNOWN; instance.parameters];
+                match_slots(&instance.target, source, graph, &mut slots);
+                instance
+                    .args
+                    .get(*i)
+                    .map(|shape| shape.instance(graph, self, &slots))
+                    .unwrap_or(UNKNOWN)
+            }
+        }
+    }
+}

@@ -35,3 +35,18 @@ fn array_lengths(list<text> tokens) -> list<(int, int)> {
     }
     ranges
 }
+
+// Well-formed length expressions have already been folded. On unfinished
+// input the type parser can still see the raw token at the length slot.
+fn decimal_length(text token) -> bool {
+    let mut i = 0;
+    let mut n = 0;
+    loop {
+        let c = text_byte_at(token, i);
+        if c == 256 { return i > 0; }
+        i += 1;
+        if !digit(c) { return false; }
+        n = n * 10 + (c - 48);
+        if n > 4294967295 { return false; }
+    }
+}

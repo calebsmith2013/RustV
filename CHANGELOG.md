@@ -4,6 +4,8 @@
 
 ### Added
 
+- Generic traits accept type arguments in implementations and bounds. RustV checks method signatures after substitution and infers output types through nested generic calls, including default methods.
+
 - Generic functions, methods, records, enums and implementations accept trailing `where` clauses. Bounds combine with inline declarations and participate in editor method lookup.
 
 - Fixed-size `array<T, N>` values support constant lengths, repeated and explicit literals, iteration, checked indexed writes and nested arrays. Use `array_len`, `array_get` and `array_to_list` for inspection, optional reads and growable copies.
@@ -29,6 +31,8 @@
 - The compiler and project tool now identify the development series as 0.0.7-dev. It includes the changes from the untagged 0.0.6 snapshot.
 
 ### Fixed
+
+- Malformed array lengths produce matching diagnostic spans in all compiler stages. The differential test suite now mutates declaration headers, trait arguments, bounds and array lengths.
 
 - Named scalar constants carry their type into generic calls and record initializers, including calls to `to_int` and `to_i64`.
 

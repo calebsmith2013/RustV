@@ -74,19 +74,19 @@ impl Types {
         if item.get(2).is_none_or(|word| word != "<") {
             return;
         }
-        let end = item
-            .iter()
-            .position(|word| word == "(")
-            .unwrap_or(item.len());
+        let end = super::super::generics::after(item, 2);
         let requirements = bounds(&item[2..end]);
-        if requirements.is_empty() {
-            return;
-        }
-        let kind = if item[0] == "struct" {
-            "record"
-        } else {
-            "enum"
+        if requirements.is_empty() { return; }
+        let kind = match item[0].as_str() {
+            "trait" => "trait",
+            "struct" => "record",
+            _ => "enum",
         };
+        let params = &item[2..end];
+        let applied = super::trait_types::applications(params, &variables(params), &self.imports, 0);
+        if !applied.is_empty() {
+            self.model.type_applications.insert(item[1].clone(), applied);
+        }
         self.model.type_bounds.insert(
             item[1].clone(),
             (Definition { file, offset, kind }, requirements),
@@ -95,7 +95,8 @@ impl Types {
 
     pub fn bind_type_header(&mut self, header: &[String]) {
         let requirements = bounds(header);
-        for (slot, name) in variables(header).into_iter().enumerate() {
+        let names = variables(header);
+        for (slot, &name) in names.iter().enumerate() {
             let bounds = requirements
                 .iter()
                 .filter(|(i, _)| *i == slot)
@@ -103,6 +104,11 @@ impl Types {
                 .collect();
             self.active
                 .insert(name.to_owned(), self.graph.parameter(name, bounds));
+        }
+        let uses = super::trait_types::applications(header, &names, &self.imports, 0);
+        if !uses.is_empty() {
+            let slots = names.iter().map(|name| self.active[*name]).collect::<Vec<_>>();
+            self.model.apply_traits(&mut self.graph, None, &uses, &slots);
         }
     }
 
@@ -183,6 +189,12 @@ impl Types {
         for (slot, bound) in requirements {
             if let Some(&id) = args.get(*slot) {
                 self.graph.bound(positions[*slot], id, bound, definition);
+            }
+        }
+
+        if module.is_none() {
+            if let Some(applied) = self.model.type_applications.get(item) {
+                self.model.apply_traits(&mut self.graph, Some(site), applied, &args);
             }
         }
 

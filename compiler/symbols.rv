@@ -49,23 +49,6 @@ fn header_end(list<text> words, int start) -> int {
     return pos;
 }
 
-fn implementation_owner(list<text> words, int start, int end) -> int {
-    let mut pos = start;
-    if pos < end && words[pos] == "<" {
-        let mut depth = 1;
-        pos += 1;
-        while pos < end && depth != 0 {
-            if words[pos] == "<" { depth += 1; }
-            if words[pos] == ">" { depth -= 1; }
-            pos += 1;
-        }
-    }
-    if pos + 4 < end && words[pos + 1] == "." && words[pos + 3] == "for" { return pos + 4; }
-    if pos + 2 < end && words[pos + 1] == "for" { return pos + 2; }
-    if pos >= end { return 0; }
-    return pos;
-}
-
 fn source_symbols(list<text> words) -> list<SourceSymbol> {
     let mut result = list<SourceSymbol>();
     let empty = list<VariantSpan>();
