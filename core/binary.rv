@@ -137,3 +137,272 @@ fn pack_signed(i64 value) -> bytes {
 fn pack_frame(bytes payload) -> bytes {
     buf.concat(pack_varint(buf.len(payload)), payload)
 }
+
+// A layout owns its conversion functions so it can be composed once and
+// reused by readers, writers and incremental decoders.
+struct Layout<T: send>(int width, fn(Reader) -> result<Read<T>, Error> load, fn(T) -> result<bytes, Error> store);
+struct Mapping<A: send, B: send>(fn(A) -> B unpack, fn(B) -> A pack);
+
+fn read_layout<T: send>(Reader input, Layout<T> layout) -> result<Read<T>, Error> {
+    let part = section(input, layout.width)?;
+    let item = layout.load(part.value)?;
+    if item.rest.offset != part.rest.offset || item.rest.end != part.rest.offset {
+        return err(Error(input.offset, "layout"));
+    }
+    ok(Read(item.value, part.rest))
+}
+
+fn write_layout<T: send>(Layout<T> layout, T value) -> result<bytes, Error> {
+    let data = layout.store(value)?;
+    if buf.len(data) != layout.width { return err(Error(0, "layout")); }
+    ok(data)
+}
+
+fn bytes_layout(int width) -> Layout<bytes> {
+    Layout(width, |input: Reader| take(input, width), |data: bytes| ok(data))
+}
+
+fn pair_layout<A: send, B: send>(Layout<A> left, Layout<B> right) -> result<Layout<(A, B)>, Error> {
+    let width = option_ok_or(math.checked_add(left.width, right.width), Error(0, "overflow"))?;
+    let out: Layout<(A, B)> = Layout(width, |input: Reader| {
+        let a = read_layout(input, left)?;
+        let b = read_layout(a.rest, right)?;
+        ok(Read((a.value, b.value), b.rest))
+    }, |item: (A, B)| {
+        let a = write_layout(left, item.0)?;
+        let b = write_layout(right, item.1)?;
+        ok(buf.concat(a, b))
+    });
+    ok(out)
+}
+
+fn list_layout<T: send>(Layout<T> element, int count) -> result<Layout<list<T>>, Error> {
+    if element.width == 0 && count != 0 { return err(Error(0, "width")); }
+    let width = option_ok_or(math.checked_mul(element.width, count), Error(0, "overflow"))?;
+    let out: Layout<list<T>> = Layout(width, |input: Reader| {
+        let mut at = input;
+        let mut items = list<T>();
+        for _ in 0..count {
+            let entry = read_layout(at, element)?;
+            push(items, entry.value);
+            at = entry.rest;
+        }
+        ok(Read(items, at))
+    }, |items: list<T>| {
+        if list_len(items) != count { return err(Error(0, "count")); }
+        let mut parts = list<bytes>();
+        for item in items { push(parts, write_layout(element, item)?); }
+        ok(buf.join(parts, b""))
+    });
+    ok(out)
+}
+
+fn map_layout<A: send, B: send>(Layout<A> base, Mapping<A, B> convert) -> Layout<B> {
+    Layout(base.width, |input: Reader| {
+        let part = read_layout(input, base)?;
+        ok(Read(convert.unpack(part.value), part.rest))
+    }, |value: B| write_layout(base, convert.pack(value)))
+}
+
+// Read signed two's complement, extending from the actual field width.
+// The shift must remain below 64 even for the full-width case.
+fn twos(Reader input, int width, bool little) -> result<Read<i64>, Error> {
+    let item = uint(input, width, little)?;
+    let shift = (8 - width) * 8;
+    ok(Read(math.i64_from_bits(item.value << shift) >> shift, item.rest))
+}
+
+fn pack_twos(i64 value, int width, bool little) -> result<bytes, Error> {
+    if width == 0 || width > 8 { return err(Error(0, "width")); }
+    let shift = (8 - width) * 8;
+    let bits = math.i64_bits(value);
+    let raw = bits << shift;
+    if (math.i64_from_bits(raw) >> shift) != value { return err(Error(0, "overflow")); }
+    pack_uint(raw >> shift, width, little)
+}
+
+fn u8_layout() -> Layout<u8> {
+    Layout(1, |input: Reader| {
+        let part = uint(input, 1, false)?;
+        let value = option_ok_or(to_u8(part.value), Error(input.offset, "overflow"))?;
+        ok(Read(value, part.rest))
+    }, |value: u8| pack_uint(option_unwrap_or(to_int(value), 0), 1, false))
+}
+
+fn i8_layout() -> Layout<i8> {
+    Layout(1, |input: Reader| {
+        let part = twos(input, 1, false)?;
+        let value = option_ok_or(to_i8(part.value), Error(input.offset, "overflow"))?;
+        ok(Read(value, part.rest))
+    }, |value: i8| pack_twos(option_unwrap_or(to_i64(value), 0i64), 1, false))
+}
+
+fn u16_layout(bool little) -> Layout<u16> {
+    Layout(2, |input: Reader| {
+        let part = uint(input, 2, little)?;
+        let value = option_ok_or(to_u16(part.value), Error(input.offset, "overflow"))?;
+        ok(Read(value, part.rest))
+    }, |value: u16| pack_uint(option_unwrap_or(to_int(value), 0), 2, little))
+}
+
+fn i16_layout(bool little) -> Layout<i16> {
+    Layout(2, |input: Reader| {
+        let part = twos(input, 2, little)?;
+        let value = option_ok_or(to_i16(part.value), Error(input.offset, "overflow"))?;
+        ok(Read(value, part.rest))
+    }, |value: i16| pack_twos(option_unwrap_or(to_i64(value), 0i64), 2, little))
+}
+
+fn u32_layout(bool little) -> Layout<u32> {
+    Layout(4, |input: Reader| {
+        let part = uint(input, 4, little)?;
+        let value = option_ok_or(to_u32(part.value), Error(input.offset, "overflow"))?;
+        ok(Read(value, part.rest))
+    }, |value: u32| pack_uint(option_unwrap_or(to_int(value), 0), 4, little))
+}
+
+fn i32_layout(bool little) -> Layout<i32> {
+    Layout(4, |input: Reader| {
+        let part = twos(input, 4, little)?;
+        let value = option_ok_or(to_i32(part.value), Error(input.offset, "overflow"))?;
+        ok(Read(value, part.rest))
+    }, |value: i32| pack_twos(option_unwrap_or(to_i64(value), 0i64), 4, little))
+}
+
+fn int_layout(bool little) -> Layout<int> {
+    Layout(8, |input: Reader| uint(input, 8, little), |value: int| pack_uint(value, 8, little))
+}
+
+fn i64_layout(bool little) -> Layout<i64> {
+    Layout(8, |input: Reader| twos(input, 8, little), |value: i64| pack_twos(value, 8, little))
+}
+
+fn f32_layout(bool little) -> Layout<f32> {
+    Layout(4, |input: Reader| {
+        let part = uint(input, 4, little)?;
+        let value = math.from_bits(part.value);
+        ok(Read(value, part.rest))
+    }, |value: f32| pack_uint(math.bits(value), 4, little))
+}
+
+fn f64_layout(bool little) -> Layout<f64> {
+    Layout(8, |input: Reader| {
+        let part = uint(input, 8, little)?;
+        let value = math.from_bits64(part.value);
+        ok(Read(value, part.rest))
+    }, |value: f64| pack_uint(math.bits64(value), 8, little))
+}
+
+// Width zero selects canonical length-prefixed frames. Otherwise width
+// is the fixed record size. Keep fragments separately until a whole
+// record arrives, so short input chunks do not repeatedly copy a prefix.
+struct Pending(int offset, int shift, int size, int filled, list<bytes> parts, option<Error> error);
+struct Decoder<T: send>(int width, int limit, fn(Reader) -> result<Read<T>, Error> load, Pending pending, list<T> items);
+
+fn decoder<T: send>(Layout<T> layout) -> result<Decoder<T>, Error> {
+    if layout.width == 0 { return err(Error(0, "width")); }
+    let state = Pending(0, 0, layout.width, 0, [], none());
+    ok(Decoder(layout.width, layout.width, layout.load, state, list<T>()))
+}
+
+fn frame_decoder(int limit) -> Decoder<bytes> {
+    let state = Pending(0, 0, 0, 0, [], none());
+    Decoder(0, limit, |input: Reader| take(input, remaining(input)), state, list<bytes>())
+}
+
+fn feed<T: send>(mut Decoder<T> stream, bytes chunk) -> Decoder<T> {
+    stream.items = list<T>();
+    if let some(_) = stream.pending.error { return stream; }
+    let n = buf.len(chunk);
+    if math.checked_add(stream.pending.offset, n) == none() {
+        stream.pending.error = some(Error(stream.pending.offset, "overflow"));
+        return stream;
+    }
+    if stream.pending.shift > 63 || stream.pending.shift % 7 != 0 ||
+        stream.pending.shift / 7 > stream.pending.offset ||
+        stream.pending.filled > stream.pending.offset ||
+        stream.pending.filled > stream.pending.size ||
+        (stream.width != 0 && (stream.pending.size != stream.width || stream.pending.shift != 0)) {
+        stream.pending.error = some(Error(stream.pending.offset, "bounds"));
+        return stream;
+    }
+    let mut pos = 0;
+    while pos < n {
+        if stream.width == 0 && (stream.pending.size == 0 || stream.pending.shift != 0) {
+            let digit = byte_at(chunk, pos);
+            let shift = stream.pending.shift;
+            let at = stream.pending.offset;
+            if shift == 63 && digit > 1 {
+                stream.pending.error = some(Error(at, "overflow"));
+                break;
+            }
+            if shift != 0 && digit == 0 {
+                stream.pending.error = some(Error(at, "overlong"));
+                break;
+            }
+            stream.pending.size |= (digit & 127) << shift;
+            stream.pending.offset += 1;
+            pos += 1;
+            if digit >= 128 {
+                stream.pending.shift += 7;
+                continue;
+            }
+            if stream.pending.size > stream.limit {
+                stream.pending.error = some(Error(at - shift / 7, "limit"));
+                break;
+            }
+            stream.pending.shift = 0;
+        }
+        let size = stream.pending.size;
+        let need = size - stream.pending.filled;
+        if need > n - pos {
+            if pos != n {
+                let piece = if pos == 0 { chunk } else { chunk[pos..n] };
+                push(stream.pending.parts, piece);
+                stream.pending.filled += n - pos;
+                stream.pending.offset += n - pos;
+            }
+            break;
+        }
+        let end = pos + need;
+        let mut data = if pos == 0 && end == n { chunk } else { chunk[pos..end] };
+        if stream.pending.filled != 0 {
+            push(stream.pending.parts, data);
+            data = buf.join(stream.pending.parts, b"");
+            stream.pending.parts = list<bytes>();
+        }
+        if buf.len(data) != size {
+            stream.pending.error = some(Error(stream.pending.offset, "bounds"));
+            break;
+        }
+        let start = stream.pending.offset - stream.pending.filled;
+        stream.pending.offset += need;
+        stream.pending.filled = 0;
+        stream.pending.size = stream.width;
+        pos = end;
+        match stream.load(reader(data)) {
+            ok(part) {
+                if part.rest.offset != size || part.rest.end != size {
+                    stream.pending.error = some(Error(start, "layout"));
+                    break;
+                }
+                push(stream.items, part.value);
+            }
+            err(problem) {
+                if problem.offset > size { stream.pending.error = some(Error(start, "layout")); }
+                else { stream.pending.error = some(Error(start + problem.offset, problem.code)); }
+                break;
+            }
+        }
+    }
+    stream
+}
+
+fn finish_stream<T: send>(Decoder<T> stream) -> result<unit, Error> {
+    if let some(problem) = stream.pending.error { return err(problem); }
+    if stream.pending.shift != 0 || stream.pending.filled != 0 ||
+        (stream.width == 0 && stream.pending.size != 0) {
+        return err(Error(stream.pending.offset, "short"));
+    }
+    ok(())
+}

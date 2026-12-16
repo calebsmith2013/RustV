@@ -3,7 +3,11 @@
 # Each row contains a qualified record name and its typed fields in declaration order.
 record	Mount	int id	int parent	path root	path target	path source	text kind	int major	int minor
 record	Space	int unit	int blocks	int free	int available	int files	int files_free	int files_available
+record	binary.Decoder	int width	int limit	fn(binary.Reader) -> result<binary.Read<T>, binary.Error> load	binary.Pending pending	list<T> items
 record	binary.Error	int offset	text code
+record	binary.Layout	int width	fn(binary.Reader) -> result<binary.Read<T>, binary.Error> load	fn(T) -> result<bytes, binary.Error> store
+record	binary.Mapping	fn(A) -> B unpack	fn(B) -> A pack
+record	binary.Pending	int offset	int shift	int size	int filled	list<bytes> parts	option<binary.Error> error
 record	binary.Read	T value	binary.Reader rest
 record	binary.Reader	bytes data	int offset	int end
 record	bytes.AsciiRun	int offset	int length	text text

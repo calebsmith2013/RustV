@@ -14,17 +14,38 @@ args	audio.play_wav	path
 args	await_rust	future
 args	base_image	asset	mesh	primitive
 args	base_uv_set	asset	mesh	primitive
+args	binary.Decoder	width	limit	load	pending	items
 args	binary.Error	offset	code
+args	binary.Layout	width	load	store
+args	binary.Mapping	unpack	pack
+args	binary.Pending	offset	shift	size	filled	parts	error
 args	binary.Read	value	rest
 args	binary.Reader	data	offset	end
 args	binary.byte	input
+args	binary.bytes_layout	width
+args	binary.decoder	layout
 args	binary.expect	input	prefix
+args	binary.f32_layout	little
+args	binary.f64_layout	little
+args	binary.feed	stream	chunk
 args	binary.finish	input
+args	binary.finish_stream	stream
 args	binary.frame	input	limit
+args	binary.frame_decoder	limit
+args	binary.i16_layout	little
+args	binary.i32_layout	little
+args	binary.i64_layout	little
+args	binary.i8_layout
+args	binary.int_layout	little
+args	binary.list_layout	element	count
+args	binary.map_layout	base	convert
 args	binary.pack_frame	payload
 args	binary.pack_signed	value
+args	binary.pack_twos	value	width	little
 args	binary.pack_uint	value	width	little
 args	binary.pack_varint	value
+args	binary.pair_layout	left	right
+args	binary.read_layout	input	layout
 args	binary.reader	data
 args	binary.remaining	input
 args	binary.section	input	size
@@ -32,8 +53,13 @@ args	binary.signed	input
 args	binary.skip	input	count
 args	binary.string	input	limit
 args	binary.take	input	size
+args	binary.twos	input	width	little
+args	binary.u16_layout	little
+args	binary.u32_layout	little
+args	binary.u8_layout
 args	binary.uint	input	width	little
 args	binary.varint	input
+args	binary.write_layout	layout	value
 args	bool_then_some	condition	value
 args	borrow	value
 args	box	value

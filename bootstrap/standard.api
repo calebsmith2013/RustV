@@ -7,17 +7,38 @@ archive	file	result<unit>	archive.Writer	text	bytes	int
 archive	finish	result<unit>	archive.Writer
 archive	link	result<unit>	archive.Writer	text	text
 audio	play_wav	result<unit>	path
+binary	Decoder	<T:send>	binary.Decoder<T>	int	int	fn(binary.Reader) -> result<binary.Read<T>, binary.Error>	binary.Pending	list<T>
 binary	Error	binary.Error	int	text
+binary	Layout	<T:send>	binary.Layout<T>	int	fn(binary.Reader) -> result<binary.Read<T>, binary.Error>	fn(T) -> result<bytes, binary.Error>
+binary	Mapping	<A:send,B:send>	binary.Mapping<A, B>	fn(A) -> B	fn(B) -> A
+binary	Pending	binary.Pending	int	int	int	int	list<bytes>	option<binary.Error>
 binary	Read	<T>	binary.Read<T>	T	binary.Reader
 binary	Reader	binary.Reader	bytes	int	int
 binary	byte	result<binary.Read<int>, binary.Error>	binary.Reader
+binary	bytes_layout	binary.Layout<bytes>	int
+binary	decoder	<T:send>	result<binary.Decoder<T>, binary.Error>	binary.Layout<T>
 binary	expect	result<binary.Reader, binary.Error>	binary.Reader	bytes
+binary	f32_layout	binary.Layout<f32>	bool
+binary	f64_layout	binary.Layout<f64>	bool
+binary	feed	<T:send>	binary.Decoder<T>	binary.Decoder<T>	bytes
 binary	finish	result<unit, binary.Error>	binary.Reader
+binary	finish_stream	<T:send>	result<unit, binary.Error>	binary.Decoder<T>
 binary	frame	result<binary.Read<binary.Reader>, binary.Error>	binary.Reader	int
+binary	frame_decoder	binary.Decoder<bytes>	int
+binary	i16_layout	binary.Layout<i16>	bool
+binary	i32_layout	binary.Layout<i32>	bool
+binary	i64_layout	binary.Layout<i64>	bool
+binary	i8_layout	binary.Layout<i8>
+binary	int_layout	binary.Layout<int>	bool
+binary	list_layout	<T:send>	result<binary.Layout<list<T>>, binary.Error>	binary.Layout<T>	int
+binary	map_layout	<A:send,B:send>	binary.Layout<B>	binary.Layout<A>	binary.Mapping<A, B>
 binary	pack_frame	bytes	bytes
 binary	pack_signed	bytes	i64
+binary	pack_twos	result<bytes, binary.Error>	i64	int	bool
 binary	pack_uint	result<bytes, binary.Error>	int	int	bool
 binary	pack_varint	bytes	int
+binary	pair_layout	<A:send,B:send>	result<binary.Layout<(A, B)>, binary.Error>	binary.Layout<A>	binary.Layout<B>
+binary	read_layout	<T:send>	result<binary.Read<T>, binary.Error>	binary.Reader	binary.Layout<T>
 binary	reader	binary.Reader	bytes
 binary	remaining	int	binary.Reader
 binary	section	result<binary.Read<binary.Reader>, binary.Error>	binary.Reader	int
@@ -25,8 +46,13 @@ binary	signed	result<binary.Read<i64>, binary.Error>	binary.Reader
 binary	skip	result<binary.Reader, binary.Error>	binary.Reader	int
 binary	string	result<binary.Read<text>, binary.Error>	binary.Reader	int
 binary	take	result<binary.Read<bytes>, binary.Error>	binary.Reader	int
+binary	twos	result<binary.Read<i64>, binary.Error>	binary.Reader	int	bool
+binary	u16_layout	binary.Layout<u16>	bool
+binary	u32_layout	binary.Layout<u32>	bool
+binary	u8_layout	binary.Layout<u8>
 binary	uint	result<binary.Read<int>, binary.Error>	binary.Reader	int	bool
 binary	varint	result<binary.Read<int>, binary.Error>	binary.Reader
+binary	write_layout	<T:send>	result<bytes, binary.Error>	binary.Layout<T>	T
 bytes	all_in_set	bool	bytes	bytes
 bytes	ascii_runs	result<bytes.AsciiRuns>	bytes	text	int	int	int	int	bool
 bytes	chunks	bytes.Chunks	bytes	int

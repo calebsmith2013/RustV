@@ -397,6 +397,30 @@ The absolute byte position and a [short error code](api/binary.md#locate-a-malfo
 
 `int offset` · `text code`
 
+### `binary.Layout`
+
+A [fixed representation](api/binary.md#describe-a-fixed-record) of a value of type `T`. A layout owns the loader and store function used to convert the value.
+
+`int width` · `fn(binary.Reader) -> result<binary.Read<T>, binary.Error> load` · `fn(T) -> result<bytes, binary.Error> store`
+
+### `binary.Mapping`
+
+A [pair of conversions](api/binary.md#describe-a-fixed-record) between the original field type and an application type.
+
+`fn(A) -> B unpack` · `fn(B) -> A pack`
+
+### `binary.Pending`
+
+[Stream state](api/binary.md#feed-chunks-to-a-decoder) between input chunks. `offset` is absolute and `filled` counts the payload bytes already received.
+
+`int offset` · `int shift` · `int size` · `int filled` · `list<bytes> parts` · `option<binary.Error> error`
+
+### `binary.Decoder`
+
+An [incremental reader](api/binary.md#feed-chunks-to-a-decoder) for fixed records or length-prefixed frames. `items` holds only the values completed by the latest call to `feed`.
+
+`int width` · `int limit` · `fn(binary.Reader) -> result<binary.Read<T>, binary.Error> load` · `binary.Pending pending` · `list<T> items`
+
 ### `bytes.Chunks`
 
 A view over nonoverlapping pieces of a byte buffer. `bytes.chunks` includes a short final piece and `bytes.chunks_exact` discards it. Choose a positive chunk size.

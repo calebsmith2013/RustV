@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Typed layouts](docs/api/binary.md#describe-a-fixed-record) in `std binary` compose integers, floats and byte fields into lists, tuples and application records. Incremental decoders accept arbitrary chunk boundaries and preserve completed values and absolute error offsets.
+
 - New [`std numeric`](docs/api/numeric.md) provides double-precision complex arithmetic, polynomial operations and root finding, fixed quadrature rules and adaptive Simpson integration with an evaluation limit. RustV library callbacks declared `mut fn` can record state across samples.
 
 - [Hash maps and sets](docs/api/collections.md#keep-keys-in-insertion-order) in `std collections` preserve insertion order, handle collisions by equality, and automatically reclaim vacant rows. Keys can be generic records or enums with `hash`.

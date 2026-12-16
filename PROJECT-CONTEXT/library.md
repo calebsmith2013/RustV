@@ -32,6 +32,8 @@ All 56 `std seq` exports declare type parameters. Use their declaration order fo
 
 `core/binary.rv` uses absolute byte offsets and an exclusive end. A section shares the input buffer. Check a requested length against the available size before adding it to the offset, including for manually constructed readers. Unsigned LEB128 accepts only the shortest encoding. The tenth byte may only contribute bit 63. Signed values use ZigZag, including the minimum `i64`.
 
+`Layout<T>` owns both conversion functions. Check the declared byte count on read and write. `Decoder<T>` uses width zero for framed bytes and positive widths for typed records. Keep prefix state across chunks and only join fragments at the end of a record. Each `feed` resets `items` but preserves the first failure. Translate loader errors to the stream's absolute offset. Run `python3 tests/binary_layouts.py` for mixed-endian records, split points, malformed prefixes, fixed-width layouts and arbitrary signed widths.
+
 Run `python3 tests/binary.py` for fixed widths in both byte orders, independent integer and frame vectors, all 256 tenth bytes, malformed sections, cursor offsets and the five reference examples. `tests/language_programs.py` includes `tests/binary_packets.rv` in the native and compiled WebAssembly checks.
 
 ## Intervals and selections

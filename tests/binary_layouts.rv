@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std binary as b;
+use std bytes;
+use std math;
+
+eq struct Reading(u16 sensor, i32 value);
+
+fn layout() -> result<b.Layout<Reading>, b.Error> {
+    let fields = b.pair_layout(b.u16_layout(false), b.i32_layout(true))?;
+    let convert = b.Mapping(|pair: (u16, i32)| Reading(pair.0, pair.1), |item: Reading| (item.sensor, item.value));
+    ok(b.map_layout(fields, convert))
+}
+
+fn fails<T>(result<T, b.Error> attempt, int offset, text code) -> bool {
+    let err(problem) = attempt else { return false; };
+    problem == b.Error(offset, code)
+}
+
+fn records() -> result<unit, b.Error> {
+    let sample = layout()?;
+    let batch = b.list_layout(sample, 2)?;
+    let values = [Reading(258u16, -2i32), Reading(65535u16, -2147483648i32)];
+    let wire = b.write_layout(batch, values)?;
+    if wire != hex"0102feffffffffff00000080" || batch.width != 12 { return err(b.Error(0, "packing")); }
+    let result = b.read_layout(b.reader(bytes.concat(wire, b"!")), batch)?;
+    if result.value != values || b.remaining(result.rest) != 1 { return err(b.Error(0, "unpacking")); }
+    let n = bytes.len(wire);
+    for split in 0..=n {
+        let initial = b.decoder(sample)?;
+        let first = b.feed(initial, wire[0..split]);
+        let wait = b.feed(first, b"");
+        let last = b.feed(wait, wire[split..n]);
+        b.finish_stream(last)?;
+        let mut output = first.items;
+        for item in last.items { push(output, item); }
+        if output != values || last.pending.offset != n || list_len(wait.items) != 0 ||
+            initial.pending.offset != 0 { return err(b.Error(split, "split")); }
+        if split % 6 != 0 && !fails(b.finish_stream(first), split, "short") { return err(b.Error(split, "partial")); }
+    }
+    let float = b.f32_layout(true);
+    let double = b.f64_layout(false);
+    let raw = b.write_layout(float, math.from_bits(2143294004))?;
+    let read = b.read_layout(b.reader(raw), float)?;
+    let signed_zero = b.write_layout(double, -0f64)?;
+    if math.bits(read.value) != 2143294004 || signed_zero != hex"8000000000000000" {
+        return err(b.Error(0, "float bits"));
+    }
+    let giant = b.bytes_layout(18446744073709551615);
+    if !fails(b.pair_layout(giant, float), 0, "overflow") || !fails(b.list_layout(giant, 2), 0, "overflow") ||
+        !fails(b.decoder(b.bytes_layout(0)), 0, "width") ||
+        !fails(b.read_layout(b.reader(b"x"), sample), 1, "short") ||
+        !fails(b.write_layout(batch, []), 0, "count") ||
+        !fails(b.write_layout(b.bytes_layout(2), b"x"), 0, "layout") { return err(b.Error(0, "limits")); }
+    let wrong = b.Layout(2, |input: b.Reader| b.byte(input), |value: int| b.pack_uint(value, 1, true));
+    if !fails(b.read_layout(b.reader(b"ab"), wrong), 0, "layout") ||
+        !fails(b.write_layout(wrong, 1), 0, "layout") { return err(b.Error(0, "width check")); }
+    let tagged = b.Layout(2, |input: b.Reader| {
+        let tag = b.byte(input)?;
+        let rest = b.expect(tag.rest, b"!")?;
+        ok(b.Read(tag.value, rest))
+    }, |value: int| ok(bytes.concat(b.pack_uint(value, 1, true)?, b"!")));
+    let old = b.feed(b.decoder(tagged)?, b"a!b");
+    let bad = b.feed(old, b"!c?");
+    if bad.items != [98] || !fails(b.finish_stream(bad), 5, "mismatch") ||
+        !fails(b.finish_stream(b.feed(bad, b"d!")), 5, "mismatch") { return err(b.Error(0, "absolute error")); }
+    ok(())
+}
+
+fn frames() -> result<unit, b.Error> {
+    let large = option_ok_or(bytes.from_octets([for i in 0..150 { i }]), b.Error(0, "octets"))?;
+    let payloads = [b"", b"red", large, b""];
+    let wire = bytes.join([for data in payloads { b.pack_frame(data) }], b"");
+    let n = bytes.len(wire);
+    for split in 0..=n {
+        let start = b.frame_decoder(150);
+        let left = b.feed(start, wire[0..split]);
+        let right = b.feed(left, wire[split..n]);
+        let mut output = left.items;
+        for data in right.items { push(output, data); }
+        if output != payloads || right.pending.offset != n { return err(b.Error(split, "frames")); }
+        b.finish_stream(right)?;
+    }
+    let mut stream = b.frame_decoder(150);
+    let mut all = list<bytes>();
+    for i in 0..n {
+        let part = wire[i..i + 1];
+        stream = b.feed(stream, part);
+        for data in stream.items { push(all, data); }
+    }
+    if all != payloads { return err(b.Error(0, "single byte")); }
+    b.finish_stream(stream)?;
+    let small = b.frame_decoder(3);
+    let limited = b.feed(b.feed(small, hex"0080"), hex"01");
+    if !fails(b.finish_stream(limited), 1, "limit") ||
+        !fails(b.finish_stream(b.feed(small, hex"80")), 1, "short") ||
+        !fails(b.finish_stream(b.feed(small, hex"02")), 1, "short") ||
+        !fails(b.finish_stream(b.feed(small, hex"0201")), 2, "short") ||
+        !fails(b.finish_stream(b.feed(small, hex"80808080808080808002")), 9, "overflow") {
+        return err(b.Error(0, "header"));
+    }
+    let malformed = b.feed(small, hex"01788000");
+    if malformed.items != [b"x"] || !fails(b.finish_stream(malformed), 3, "overlong") {
+        return err(b.Error(0, "completed prefix"));
+    }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    if let err(problem) = records() { return err(f"record {problem.code} at {problem.offset}"); }
+    if let err(problem) = frames() { return err(f"frame {problem.code} at {problem.offset}"); }
+    print("binary layouts ok");
+    ok(())
+}
