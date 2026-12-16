@@ -111,8 +111,30 @@ fn second(int n) -> result<int> {
     ok(n)
 }
 
+type Attempt = fn(int) -> result<int>;
+
+fn retried(mut fn(int) -> result<int> step) -> result<int> {
+    task.retry(2, 0, 0, step)
+}
+
+fn resumed(int start) -> result<int> {
+    let mut count = start;
+    let read = retried(|attempt| {
+        sleep(1);
+        count += 1;
+        if attempt == 1 { return err("again"); }
+        ok(count)
+    })?;
+    ok(read + count)
+}
+
 fn attempts() -> result<unit> {
-    let stored: fn(int) -> result<int> = second;
+    let stored: Attempt = second;
+    let retry: fn(Attempt) -> result<int> = retried;
+    let job = resumed;
+    let group: task.Group<result<int>> = task.group();
+    task.submit(group, 4, job);
+    if retry(stored)? != 2 || task.try_gather(group)? != [12] { return err("suspended callback"); }
     if task.retry(2, 0, 0, second)? != 2 || task.retry(2, 0, 0, stored)? != 2 {
         return err("retry a function value");
     }

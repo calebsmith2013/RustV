@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+type Next = fn() -> int;
+struct Row(int value);
+struct Stepper(Next step);
+
+fn two(mut fn() -> int step) -> int { step() + step() }
+fn pair(mut fn() -> int left, mut fn() -> int right) -> int { left() + right() }
+fn repeat(mut fn() -> int step) -> int { two(step) + two(step) }
+fn plus(int n, mut fn() -> int step) -> int { n + step() }
+
+fn combine(mut fn() -> int left, mut fn() -> int right) -> int {
+    two(|| left() + right()) + plus(step: left, n: right())
+}
+
+fn forward(fn() -> int read, mut fn() -> int next) -> int {
+    let mut count = 0;
+    let total = two(|| {
+        count += 1;
+        read() + next() + count
+    });
+    total + count
+}
+
+fn nested(int start) -> int {
+    let mut n = start;
+    let total = two(|| {
+        let old: Next = || n;
+        two(|| {
+            n += 1;
+            old() + n
+        })
+    });
+    total + n
+}
+
+fn visit<T>(T item, mut fn((T, int)) -> int inspect) -> int {
+    inspect((item, 3))
+}
+
+fn provide(mut fn(Next) -> int run) -> int { run(one) }
+fn one() -> int { 1 }
+fn seven() -> int { 7 }
+fn from_field(fn() -> int step) -> fn(Stepper) -> int { |s| s.step() + 1 }
+
+fn main() -> result<unit> {
+    let saved: fn(Next) -> int = repeat;
+    let both: fn(Next, Next) -> int = combine;
+    let mixed: fn(Next, Next) -> int = forward;
+    if saved(one) != 4 || both(one, seven) != 24 || mixed(one, seven) != 21 {
+        return err("stored callback adapter");
+    }
+    let mut cursor = 0;
+    let mut seen = list<int>();
+    let advances = repeat(|| {
+        cursor += 1;
+        push(seen, cursor);
+        cursor
+    });
+    if advances != 10 || seen != [1, 2, 3, 4] || cursor != 4 { return err("forwarding"); }
+    if pair(|| cursor, || cursor) != 8 { return err("shared reads"); }
+    let run = nested;
+    if run(1) != 27 || run(1) != 27 { return err("nested state"); }
+    let row = visit(Row(4), |(r, offset)| { cursor += r.value; cursor + offset });
+    if row != 11 || provide(|step| { cursor += step(); cursor }) != 9 { return err("inference"); }
+    let select = from_field(seven);
+    if select(Stepper(one)) != 2 { return err("field label"); }
+    print("mutable callbacks ok");
+    ok(())
+}

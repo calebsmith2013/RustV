@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -12,14 +13,17 @@ from module_examples import ROOT, STAGES, SUFFIX
 BINDINGS = """host fn sum(int a, int b) -> int;
 host fn duplicate<T: eq>(T value) -> T;
 host fn twice(int x, fn(int) -> int op) -> int;
+host fn advance(mut fn(int) -> int step) -> int;
 host fn empty<T>() -> option<T>;
 host fn unused() -> bool;
 """
 CODE = """fn measure(int base) -> int {
     let zero = empty::<int>();
     let start = duplicate(base);
-    twice(start, |n| sum(b: 1, a: n))
+    let mut count = twice(start, |n| sum(b: 1, a: n));
+    advance(|n| { count = sum(count, n); count })
 }
+fn increment() -> fn(int) -> int { |n| sum(n, 1) }
 """
 RUST = """
 #![forbid(unsafe_code)]
@@ -29,6 +33,7 @@ mod host {
     pub(crate) fn rv_duplicate<T>(value: T) -> T { value }
     pub(crate) fn rv_empty<T>() -> Option<T> { None }
     pub(crate) fn rv_twice(x: u64, op: impl Fn(u64) -> u64) -> u64 { op(op(x)) }
+    pub(crate) fn rv_advance(mut step: impl FnMut(u64) -> u64) -> u64 { step(1); step(2) }
     pub(crate) fn rv_unused() -> bool { true }
 }
 """
@@ -37,7 +42,13 @@ fn main() {
     use std::future::Future;
     use std::task::{Context, Poll, Waker};
     let mut result = std::pin::pin!(device::rv_measure(40));
-    assert_eq!(result.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(42));
+    assert_eq!(result.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(45));
+    let mut future = std::pin::pin!(async {
+        let value: RvFunction<(u64,), u64> = device::rv_increment().await;
+        assert_eq!(value.rv_call((3,)).await, 4);
+        device::rv_advance(RvDirect(async |(n,)| n + 1)).await
+    });
+    assert_eq!(future.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(3));
 }
 """
 BAD = [
@@ -69,12 +80,16 @@ def verify_host(work, mode, single):
     if mode == "async":
         host = host.replace("pub(crate) fn", "pub(crate) async fn").replace("impl Fn(", "impl AsyncFn(")
         host = host.replace("op(op(x))", "op(op(x).await).await")
-        host += 'mod device { use super::host; include!("device.rs"); }\n' + ASYNC
+        host = host.replace("impl FnMut(", "impl AsyncFnMut(")
+        host = host.replace("step(1); step(2)", "step(1).await; step(2).await")
+        shutil.copyfile(ROOT / "stdlib/callbacks.rs", work / "callbacks.rs")
+        host += '#[macro_use] mod callbacks; use callbacks::*;\n'
+        host += 'mod device { use super::*; include!("device.rs"); }\n' + ASYNC
     else:
         wrapper = 'include!("device.rs");'
         if mode == "inline":
             wrapper = "mod rustv { " + wrapper + " }"
-        host += wrapper + "\nfn main() { assert_eq!(rustv::rv_measure(40), 42); }\n"
+        host += wrapper + "\nfn main() { assert_eq!(rustv::rv_measure(40), 45); }\n"
     rust.write_text(host, encoding="utf-8")
     cmd = ["rustc", "--edition=2024", rust, "-o", exe]
     subprocess.run(cmd, check=True, timeout=90)

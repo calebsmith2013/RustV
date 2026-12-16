@@ -798,6 +798,13 @@ sequence operations take read-only callbacks. Captures must obey the host's
 borrowing rules. Give callbacks that run within the same call distinct
 mutable state, or combine their writes in one callback.
 
+You can store `pair` itself. With `type Next = fn() -> int;`, the binding
+`let saved: fn(Next) -> int = pair;` takes a stored function. Each
+`saved(next)` calls that function twice. A stored closure keeps a snapshot
+of its captures. To update the caller's cursor, pass a mutable callback
+directly to `pair` or forward one from another `mut fn` parameter.
+Two callbacks may read the same cursor when neither changes it.
+
 Lantern's `sketch` and `run` accept mutable callbacks. Try a
 [tap counter](lantern-sketch.md#keep-a-score-between-frames) that
 keeps its score from one frame to the next.

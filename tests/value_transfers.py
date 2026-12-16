@@ -35,9 +35,12 @@ with TemporaryDirectory(prefix="RustV value transfer ") as folder:
                      nested, "rv_suffix(p_back,", "rv_suffix(Clone::clone(&p_saved),",
                      "rv_repeat(Clone::clone(&p_items),"):
             assert call in code, (mode, call)
+        # The async adapter lends the original list on each invocation.
+        # The call must still snapshot its contents before appending.
+        captured = "(*p_again)" if mode == "emit-module" else "p_again"
         for call in ("rv_checked(Clone::clone(&p_rows),true)", "rv_maybe(Clone::clone(&p_rows))",
                      "rv_repeat(Clone::clone(&p_rows),Clone::clone(&p_rows))",
-                     "rv_append(Clone::clone(&p_again),8u64)",
+                     f"rv_append(Clone::clone(&{captured}),8u64)",
                      "rv_append(Clone::clone(&p_rows),(RvList::len(&p_rows)",
                      "rv_suffix(Clone::clone(&p_line),Clone::clone(&p_line))"):
             assert call in code, (mode, call)

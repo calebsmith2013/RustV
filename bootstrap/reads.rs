@@ -19,8 +19,9 @@ impl Reads<'_> {
         if !self.scope.bindings.contains_key(name) {
             return None;
         }
+        let place = self.scope.place(name);
         if rest.first().is_none_or(|word| word != "[") {
-            return Scope::field_path(format!("&p_{name}"), rest);
+            return Scope::field_path(format!("&{place}"), rest);
         }
         let ty = *self.scope.types.get(name)?;
         if self.graph.parts(ty)?.0 != "list" {
@@ -35,9 +36,9 @@ impl Reads<'_> {
         };
         let fields = &rest[end + 1..];
         if fields.is_empty() || matches!(fields, [word] if word == ",") {
-            return Some(format!("RvList::element_ref(&p_{name},{index})"));
+            return Some(format!("RvList::element_ref(&{place},{index})"));
         }
-        Scope::field_path(format!("&RvList::element_ref(&p_{name},{index})"), fields)
+        Scope::field_path(format!("&RvList::element_ref(&{place},{index})"), fields)
     }
 
     // A JSON value owns its whole tree. Read simple bindings in place and

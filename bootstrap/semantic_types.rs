@@ -663,10 +663,16 @@ impl Types {
         self.model.record_field(&mut self.graph, pos, id, field)
     }
 
-    pub fn resolved(&mut self, value: Id) -> Id {
-        self.graph.resolved(value, |graph, pos, id, field| {
+    fn resolve(&mut self, value: Id, links: &mut Option<Vec<Id>>) -> Id {
+        if !matches!(self.graph.parts(value), Some(("?", _))) { return value; }
+        let links = links.get_or_insert_with(|| self.graph.inferred(|graph, pos, id, field| {
             self.model.record_field(graph, pos, id, field)
-        })
+        }));
+        super::inference::root(links, value)
+    }
+
+    pub fn resolved(&mut self, value: Id) -> Id {
+        self.resolve(value, &mut None)
     }
 
     pub fn iterator_method(&mut self, target: &str, site: usize, receiver: Id) -> Result<Id, String> {
@@ -746,6 +752,55 @@ impl Types {
                 .project(pos, signature.pending, Projection::Input(index));
         }
         signature.inputs.get(index).copied().unwrap_or(UNKNOWN)
+    }
+
+    // An adapter hides the expected inputs while Rust resolves fields in
+    // the callback. Preserve the known shapes. An argument may supply the
+    // element type of a generic list or tuple even without explicit types.
+    pub fn callback_inputs(&mut self, expected: Id) -> Vec<String> {
+        let Some(("fn", [args @ .., _])) = self.graph.parts(expected) else { return Vec::new() };
+        let mut links = None;
+        let mut budget = 256;
+        args.to_vec().into_iter().map(|ty| self.input_hint(ty, &mut links, &mut budget)).collect()
+    }
+
+    fn input_hint(&mut self, ty: Id, links: &mut Option<Vec<Id>>, budget: &mut usize) -> String {
+        // A short alias can expand to billions of fields. Prefer a hole
+        // over an unbounded annotation and leave the final check intact.
+        if *budget == 0 { return "_".into(); }
+        *budget -= 1;
+        let ty = self.resolve(ty, links);
+        let Some((name, fields)) = self.graph.parts(ty) else { return "_".into() };
+        if fields.len() > *budget { return "_".into(); }
+        let target = match name {
+            "tuple" => "",
+            "fn" => "RvFunction",
+            "list" => "RvList",
+            "box" => "RvBox",
+            "option" => "Option",
+            "map" => "RvMap",
+            "result" => "std::result::Result",
+            "Mount" => "RvMount",
+            "Space" => "RvSpace",
+            _ if self.model.records.contains_key(name) => &format!("rv_{name}"),
+            _ if standard::fields(name).is_some() => match name.split_once('.') {
+                Some(("parquet", item)) => &format!("rustv_parquet::{item}"),
+                Some(("lantern", item)) => &format!("lantern::rv_{item}"),
+                Some((module, item)) => &format!("rustv_modules::{module}::{item}"),
+                _ => return "_".into(),
+            },
+            _ => return "_".into(),
+        };
+        if fields.is_empty() { return if target.is_empty() { "_".into() } else { target.into() }; }
+        let mut items = fields.to_vec().into_iter().map(|ty| self.input_hint(ty, links, budget)).collect::<Vec<_>>();
+        match target {
+            "" => super::parser::tuple_code(items),
+            "RvFunction" => {
+                let result = items.pop().unwrap();
+                format!("RvFunction<{},{}>", super::parser::tuple_code(items), result)
+            }
+            _ => format!("{target}<{}>", items.join(",")),
+        }
     }
 
     pub fn clear_parameters(&mut self) {

@@ -6,6 +6,10 @@
 extern crate self as rustv_std;
 use std::{future::Future, path::PathBuf, sync::Arc};
 
+#[path = "../stdlib/callbacks.rs"]
+mod callbacks;
+pub use callbacks::{RvAction, RvDirect, RvFunction};
+
 pub mod prelude {
     pub use super::*;
     pub type TaskFuture<T> = std::pin::Pin<Box<dyn Future<Output = T> + Send>>;

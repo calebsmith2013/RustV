@@ -27,6 +27,7 @@ FIXTURES = {
     "boxed_json": '{"value":1,"next":{"value":2,"next":null}}\n',
     "function_values": "42 start increment 7\n",
     "library_functions": "library functions ok\n",
+    "mutable_functions": "mutable callbacks ok\n",
     "pattern_coverage": "3 4\n4 10 11\n",
     "json_stream": "$.items[1].quantity: expected int, found text at line 1 column 68\n茶🍵 123 4\n",
     "format_fields": "read 0\nread 1\n+12.5% ···12.5%\n",

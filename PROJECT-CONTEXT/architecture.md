@@ -109,6 +109,26 @@ For default methods, discovery records whether a trait declaration has a body. A
 
 Read-only async callbacks with local captures receive a snapshot outside the loop. A closure that uses a borrowed callback parameter still borrows it. Sorting and the sequence library accept `AsyncFn` so captures can live in the callback itself. For mutable retry callbacks, `__rustv_attempts!` in `stdlib/modules/task_jobs.rs` keeps the concrete callback and its borrow in the same future. The backend otherwise fails to establish `Send` for submitted jobs. The callback expression runs once and each attempt can update local state. Run `python3 tests/task_channels.py` and `python3 tests/synchronous.py` after a compiler and SDK rebuild.
 
+### Mutable callbacks
+
+`compiler/types.rv` and the seed use an input tuple for both `RvFunction`
+and `RvAction`. The former hides the erased function and future lifetimes
+from the backend's `Send` checks. The latter lets the caller lend state
+again after each suspension. Both native and compiled web SDKs export
+`stdlib/callbacks.rs`. Rebuild the SDK with the compiler, including
+`core/iter.rv`. The iterator cursor calls its RustV `next` function on
+both synchronous and asynchronous hosts.
+
+`bootstrap/function_values.rs` records resolved local uses in each closure
+and propagates writes through nested blocks. Give `rv_borrow!` a shared
+reference for reads and a mutable reference for writes. Keep these
+captures separate so the backend can infer independent borrow lifetimes
+without a heap allocation per invocation. `Types::callback_inputs` in
+`bootstrap/semantic_types.rs` supplies record and function shapes to the
+adapter. Resolve any nested generic inputs from one inference snapshot.
+Verify with `python3 tests/library_functions.py`, `python3 tests/task_channels.py`,
+`python3 tests/host_functions.py` and `python3 tests/iter.py`.
+
 ### Recursive closures
 
 For a callback argument, `compiler/callbacks.rv` and the independent seed

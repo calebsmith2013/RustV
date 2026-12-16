@@ -2,6 +2,11 @@
 // offending token, or to EOF. The driver uses that cursor for source locations.
 struct ParsedType(text code, int next, text error);
 
+fn tuple_type(list<text> fields) -> text {
+    if list_len(fields) == 0 { return "()"; }
+    return text_join(["(", text_join(fields, ","), ",)"], "");
+}
+
 fn type_token(list<text> tokens, int pos) -> text {
     // Index after checking the bound so each token is copied only once.
     return if pos < list_len(tokens) { tokens[pos] } else { "" };
@@ -86,11 +91,11 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
         if cursor + 2 >= end || tokens[cursor + 2] != ">" { return expected_type_token(tokens, cursor + 2, ">"); }
         let output = parse_type(tokens, cursor + 3, standard, external, aliases, synchronous, infer, depth + 1);
         if output.error != "" { return output; }
-        let result = if synchronous { output.code } else {
-            text_join(["std::pin::Pin<Box<dyn std::future::Future<Output=", output.code, "> + Send>>"], "")
-        };
-        let parameters = text_join(args, ",");
-        return ParsedType(text_join(["std::sync::Arc<dyn Fn(", parameters, ") -> ", result,
+        if !synchronous {
+            let tuple = tuple_type(args);
+            return ParsedType(text_join(["RvFunction<", tuple, ",", output.code, ">"], ""), output.next, "");
+        }
+        return ParsedType(text_join(["std::sync::Arc<dyn Fn(", text_join(args, ","), ") -> ", output.code,
             " + Send + Sync>"], ""), output.next, "");
     }
     if name == "_" {
@@ -114,7 +119,7 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
             cursor += 1;
         }
         if cursor >= end { return expected_type_token(tokens, cursor, ")"); }
-        let tuple = if list_len(fields) == 0 { "()" } else { "(" + text_join(fields, ",") + ",)" };
+        let tuple = tuple_type(fields);
         return ParsedType(tuple, cursor + 1, "");
     }
     if !letter(text_byte_at(name, 0)) { return type_name_at(tokens, start); }
@@ -369,7 +374,10 @@ fn parse_signature(list<text> tokens, int start, list<text> standard, list<text>
         let name = type_name_at(tokens, item.next);
         if name.error != "" { return ParsedSignature(params, name); }
         let mut code = item.code;
-        if callback {
+        if callback && writable && !synchronous {
+            let args = tuple_type(inputs);
+            code = text_join(["impl RvAction<", args, ",", code, ">"], "");
+        } else if callback {
             let trait_name = if synchronous { "Fn" } else { "std::ops::AsyncFn" };
             let suffix = if writable { "Mut" } else { "" };
             let parameters = text_join(inputs, ",");

@@ -72,6 +72,8 @@
 
 ### Changed
 
+- The [asynchronous Rust interface](docs/embedded.md#typed-host-functions) now uses `RvFunction` for stored functions and `RvAction` for mutable callback parameters. Regenerate modules with the matching SDK. Rust callers can pass `RvDirect(async |(n,)| n + 1)` for a one-argument mutable callback. Synchronous hosts keep `FnMut`.
+
 - [Short native commands](docs/toolchain.md#startup-for-short-commands) can start without a pool of scheduler threads. Programs using only the core and synchronous module set write console output directly when there is no `spawn`. Timers and blocking I/O still work. Run `make bench-startup` to measure fresh processes. Linux users with access to `perf` can add `--instructions` to the [native benchmark](docs/toolchain.md#native-execution-speed) for an instruction count. [Measured results](docs/capabilities.md#measure-the-cost)
 
 - Installed SDK verification exercises [structured source diagnostics](docs/toolchain.md#read-source-diagnostics-as-json), inference errors, transfers of local values, indexed reads, integer math, function values and standalone commands on each supported host. Linux packagers can set `TMPDIR` to unpack and test an archive on a separate volume.
@@ -109,6 +111,8 @@
 - The source compiler and Cargo project tool identify this development series as 0.0.6-dev. Pre-1.0 language and library interfaces can change between versions.
 
 ### Fixed
+
+- [Mutable callbacks](docs/language.md#mutable-callbacks) work through stored functions, nested calls, named arguments and suspended tasks. A callback can advance its caller's counter repeatedly. Two callbacks can read the same counter if neither writes it.
 
 - The [line coverage](docs/toolchain.md#measure-line-coverage) test checks all 32 task results in any completion order. A job finishing early could previously fail the compiler checks.
 

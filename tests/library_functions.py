@@ -37,6 +37,7 @@ with TemporaryDirectory(prefix="RustV library functions ") as tmp:
     work = Path(tmp)
     source = ROOT / "tests/library_functions.rv"
     program(work, source, "library functions ok\n")
+    program(work, ROOT / "tests/mutable_functions.rv", "mutable callbacks ok\n")
     # Direct calls and a single transfer need no extra handle. Keep
     # each reused parameter's allocation outside the callback and loop.
     modules = set()

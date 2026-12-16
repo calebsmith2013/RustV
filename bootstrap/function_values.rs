@@ -2,12 +2,18 @@
 //! A function value owns snapshots. Existing callback parameters may still
 //! borrow a caller's locals, so they cannot escape into a stored closure.
 use super::super::{inference::Id, semantic_types};
-use super::{Binding, Parser, Result, Scope};
+use super::{Binding, ClosureMode, Parser, Result, Scope};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
 fn arguments(n: usize) -> Vec<String> {
     (0..n).map(|i| format!("arg{i}")).collect()
+}
+
+// Native handlers and host declarations accept a normal async closure.
+pub(super) fn native_callback(name: &str, arity: usize) -> String {
+    let args = arguments(arity);
+    format!("async |{}| p_{name}.rv_invoke({}).await", args.join(","), super::tuple_code(args))
 }
 
 impl Parser {
@@ -33,58 +39,63 @@ impl Parser {
             && super::syntax::callback_once(self.words.all.clone(), scope.callback_body, at, name)
     }
 
-    pub(super) fn snapshot(&mut self, scope: &Scope, start: usize, borrowed: bool) -> Result<String> {
-        let mut captured = BTreeMap::new();
-        let words = &self.words.all;
-        for i in start..self.words.pos {
-            let name = &words[i];
-            let Some(binding) = scope.bindings.get(name) else { continue };
-            if i > start && words[i - 1] == "." || i >= 2 && words[i - 2] == ":" && words[i - 1] == ":" {
-                continue;
-            }
-            if words.get(i + 1).is_some_and(|s| s == ":") && words.get(i + 2).is_some_and(|s| s != ":") {
-                continue;
-            }
-            if borrowed && matches!(binding, Binding::Callback { writable: false, .. }) {
-                let moved = self.move_callback(scope, i, name);
-                if !moved {
+    fn captures(
+        &mut self, scope: &Scope, uses: Uses, mode: ClosureMode,
+    ) -> Result<Captures> {
+        let mut captures = Captures::default();
+        let action = matches!(mode, ClosureMode::Action { .. });
+        let implicit = matches!(mode, ClosureMode::Borrowed { writable, .. } if writable || self.synchronous);
+        for (name, (pos, write)) in std::mem::take(&mut *uses.borrow_mut()) {
+            let Some(binding) = scope.bindings.get(&name) else { continue };
+            // A use in a nested closure also counts as a use in its parent.
+            scope.access(&name, pos, write);
+            if implicit { continue; }
+            match binding {
+                Binding::Callback { writable: true, .. } if action => {
+                    captures.loan(&name, true, scope.reborrow(&name));
+                    continue;
+                }
+                Binding::Immutable | Binding::Mutable | Binding::Lent { .. } if action => {
+                    let prefix = if write { "&mut " } else { "&" };
+                    captures.loan(&name, write, format!("{prefix}{}", scope.place(&name)));
+                    continue;
+                }
+                Binding::Callback { writable: false, .. }
+                    if action || matches!(mode, ClosureMode::Borrowed { .. }) =>
+                {
+                    if self.move_callback(scope, pos, &name) {
+                        write!(captures.setup, "let p_{name} = p_{name}; ").unwrap();
+                        continue;
+                    }
                     self.shared_callbacks.insert(name.clone());
                 }
-                captured.insert(name, moved);
-                continue;
+                Binding::Callback { .. } | Binding::FrozenCallback => {
+                    return Err(format!("stored function cannot capture borrowed callback {name}"));
+                }
+                _ => {}
             }
-            if matches!(binding, Binding::Callback { .. } | Binding::FrozenCallback) {
-                return Err(format!("stored function cannot capture borrowed callback {name}"));
-            }
-            captured.insert(name, false);
-        }
-        let mut setup = String::new();
-        for (name, moved) in captured {
-            if moved {
-                write!(setup, "let p_{name} = p_{name}; ").unwrap();
-            } else {
-                write!(setup, "let p_{name} = Clone::clone(&p_{name}); ").unwrap();
+            write!(captures.setup, "let p_{name} = Clone::clone(&{}); ", scope.place(&name)).unwrap();
+            if matches!(mode, ClosureMode::Stored | ClosureMode::Job(_)) {
+                write!(captures.each, "let p_{name} = Clone::clone(&p_{name}); ").unwrap();
             }
         }
-        Ok(setup)
+        Ok(captures)
     }
 
-    pub(super) fn owned_function(
-        &self, params: &[String], body: &str, output: Option<&str>, captures: &str,
+    fn owned_function(
+        &self, params: &[String], body: &str, output: Option<&str>, captures: Captures,
     ) -> String {
-        let args = params.join(",");
+        let Captures { setup, each, .. } = captures;
         let result = output.unwrap_or("_");
-        let (result, inner) = if self.synchronous {
-            (result.to_owned(), body.to_owned())
-        } else {
-            // Clone snapshots into each future. Calling the same function
-            // twice must not move a capture out of its environment.
-            let future = format!("std::pin::Pin<Box<dyn std::future::Future<Output={result}> + Send>>");
-            (future, format!("{{ {captures}Box::pin(async move {body}) }}"))
-        };
-        // Leave coercion to the expected type so a record argument's
-        // fields can be resolved while checking the closure body.
-        format!("{{ {captures}std::sync::Arc::new(move |{args}| -> {result} {inner}) }}")
+        if self.synchronous {
+            let args = params.join(",");
+            return format!("{{ {setup}std::sync::Arc::new(move |{args}| -> {result} {body}) }}");
+        }
+        // Each call owns a snapshot. Leave coercion to the expected type
+        // so a record argument's fields are known while checking the body.
+        let args = super::tuple_code(params.to_vec());
+        let future = format!("std::pin::Pin<Box<dyn std::future::Future<Output={result}> + Send>>");
+        format!("{{ {setup}RvFunction(std::sync::Arc::new(move |{args}| -> {future} {{ {each}Box::pin(async move {body}) }})) }}")
     }
 
     pub(super) fn stored_reference(
@@ -104,35 +115,41 @@ impl Parser {
         let ty = self.declarations.typing.function_reference(&target, first, self.words.pos, slots);
         let mut params = arguments(arity);
         let mut args = params.clone();
+        let mut inputs = vec![String::from("_"); arity];
         for (i, param) in params.iter_mut().enumerate() {
-            let slot = self.declarations.callback_slot(&target, i).map(|slot| slot.arity)
+            let declared = self.declarations.callback_slot(&target, i);
+            let slot = declared.map(|slot| slot.arity)
                 .or_else(|| callbacks.iter().find(|(index, _)| *index == i).map(|(_, n)| *n));
             if let Some(n) = slot {
-                // A stored callback is an Arc. The original declaration
-                // borrows a callable, so forward the owned value by closure.
-                let values = (0..n).map(|j| format!("item{j}")).collect::<Vec<_>>().join(",");
-                args[i] = format!("move |{values}| {param}({values})");
-                let inputs = vec!["_"; n].join(",");
-                let output = if self.synchronous { "_" }
-                    else { "std::pin::Pin<Box<dyn std::future::Future<Output=_> + Send>>" };
-                write!(param, ": std::sync::Arc<dyn Fn({inputs}) -> {output} + Send + Sync>").unwrap();
+                let names = (0..n).map(|j| format!("item{j}")).collect::<Vec<_>>();
+                let items = names.join(",");
+                let types = vec![String::from("_"); n];
+                if self.synchronous {
+                    args[i] = format!("move |{items}| {param}({items})");
+                    write!(param, ": std::sync::Arc<dyn Fn({}) -> _ + Send + Sync>", types.join(",")).unwrap();
+                } else {
+                    inputs[i] = format!("RvFunction<{},_>", super::tuple_code(types));
+                    if !declared.is_some_and(|slot| slot.writable) {
+                        args[i] = format!("move |{items}| {param}.rv_call({})", super::tuple_code(names));
+                    }
+                }
             }
         }
-        let mut call = if Self::uses_site(&target) {
+        let call = if Self::uses_site(&target) {
             self.site_value(first, &args)
         } else {
             format!("{target}{suffix}({})", args.join(","))
         };
         // Use the callee's future directly. A second async block forces
         // the backend to prove Send across borrowed callback lifetimes.
-        let result = if self.synchronous { "_" } else {
-            call = format!("Box::pin({call})");
-            "std::pin::Pin<Box<dyn std::future::Future<Output=_> + Send>>"
-        };
+        if !self.synchronous {
+            let params = super::tuple_code(params);
+            let inputs = super::tuple_code(inputs);
+            return Ok(format!("{{ let callback: RvFunction<{inputs},_> = RvFunction(std::sync::Arc::new(move |{params}| Box::pin({call}))); callback }}"));
+        }
         let params = params.join(",");
-        let value = format!("std::sync::Arc::new(move |{params}| -> {result} {{ {call} }})");
-        let mut inputs = vec!["_"; arity];
-        if self.synchronous && self.standard.contains("engine") {
+        let value = format!("std::sync::Arc::new(move |{params}| -> _ {{ {call} }})");
+        if self.standard.contains("engine") {
             // Canvas and Input borrow their host for just one call. Name
             // those types in Fn so each invocation gets fresh lifetimes.
             let graph = &self.declarations.typing.graph;
@@ -142,7 +159,7 @@ impl Parser {
                         Some(("engine.Canvas", _)) => "rustv_modules::engine::Canvas",
                         Some(("engine.Input", _)) => "rustv_modules::engine::Input",
                         _ => "_",
-                    };
+                    }.into();
                 }
             }
         }
@@ -156,7 +173,7 @@ impl Parser {
     pub(super) fn stored_argument(&self, scope: &Scope) -> bool {
         let Some(name) = self.words.as_slice().first() else { return false };
         let binding = scope.bindings.get(name);
-        let local = matches!(binding, Some(Binding::Immutable | Binding::Mutable));
+        let local = matches!(binding, Some(Binding::Immutable | Binding::Mutable | Binding::Lent { .. }));
         let target = format!("rv_{name}");
         let declared = self.declarations.is_function(&target);
         let factory = binding.is_some() || name == "option_unwrap_or"
@@ -166,8 +183,11 @@ impl Parser {
 
     pub(super) fn forward_value(&mut self, scope: &Scope, arity: usize) -> Result<String> {
         let value = self.expression(scope, 0)?;
-        let args = arguments(arity).join(",");
-        Ok(format!("{{ let __stored = {value}; move |{args}| __stored({args}) }}"))
+        let names = arguments(arity);
+        let args = names.join(",");
+        let call = if self.synchronous { format!("__stored({args})") }
+            else { format!("__stored.rv_call({})", super::tuple_code(names)) };
+        Ok(format!("{{ let __stored = {value}; move |{args}| {call} }}"))
     }
 
     pub(super) fn invoke_value(&mut self, first: usize, value: &str, scope: &Scope) -> Result<String> {
@@ -176,7 +196,152 @@ impl Parser {
         let target = format!("({value})");
         let arguments = self.arguments_for(&target, scope, first, signature)?;
         self.declarations.typing.graph.call(first, ty, arguments.values.len());
-        let call = arguments.render(&target);
-        Ok(if self.synchronous { call } else { format!("{call}.await") })
+        if self.synchronous { return Ok(arguments.render(&target)); }
+        let args = super::tuple_code(arguments.values);
+        Ok(super::named_arguments::with_setup(arguments.setup, format!("{target}.rv_call({args}).await")))
+    }
+}
+
+#[derive(Default)]
+struct Captures {
+    setup: String,
+    each: String,
+    states: String,
+    args: String,
+}
+
+impl Captures {
+    fn loan(&mut self, name: &str, writable: bool, value: String) {
+        let kind = if writable { "mut" } else { "" };
+        write!(self.args, "p_{name},").unwrap();
+        write!(self.states, "p_{name}[{kind}]={value},").unwrap();
+    }
+}
+
+// All blocks in one closure contribute their first use and any writes.
+// Recording resolved names avoids treating field labels as captures.
+pub(super) type Uses = std::rc::Rc<std::cell::RefCell<BTreeMap<String, (usize, bool)>>>;
+
+impl Scope {
+    pub(super) fn begin_capture(&mut self, mode: ClosureMode, writable: bool) -> Uses {
+        let uses = Uses::default();
+        self.uses = Some(uses.clone());
+        if matches!(mode, ClosureMode::Action { .. }) {
+            self.action = true;
+            for binding in self.bindings.values_mut() {
+                *binding = match *binding {
+                    Binding::Mutable => Binding::Lent { writable: true },
+                    Binding::Immutable => Binding::Lent { writable: false },
+                    other => other,
+                };
+            }
+        } else if !writable {
+            for binding in self.bindings.values_mut() {
+                *binding = match *binding {
+                    Binding::Mutable | Binding::Lent { .. } => Binding::Immutable,
+                    Binding::Callback { writable: true, .. } => Binding::FrozenCallback,
+                    other => other,
+                };
+            }
+        }
+        uses
+    }
+
+    pub(super) fn record(&self, name: &str, pos: usize) {
+        self.access(name, pos, false);
+    }
+
+    pub(super) fn access(&self, name: &str, pos: usize, write: bool) {
+        if let Some(uses) = &self.uses {
+            let mut uses = uses.borrow_mut();
+            if let Some((_, changed)) = uses.get_mut(name) {
+                *changed |= write;
+            } else {
+                uses.insert(name.into(), (pos, write));
+            }
+        }
+    }
+
+    pub(super) fn place(&self, name: &str) -> String {
+        self.place_with_capacity(name, 0)
+    }
+
+    pub(super) fn place_with_capacity(&self, name: &str, extra: usize) -> String {
+        let lent = self.action && matches!(self.bindings.get(name), Some(Binding::Lent { .. }));
+        let mut value = String::with_capacity(name.len() + extra + if lent { 5 } else { 2 });
+        value.push_str(if lent { "(*p_" } else { "p_" });
+        value.push_str(name);
+        if lent { value.push(')'); }
+        value
+    }
+
+    pub(super) fn reborrow(&self, name: &str) -> String {
+        if self.action { format!("&mut *p_{name}") } else { format!("&mut p_{name}") }
+    }
+}
+
+impl Parser {
+    pub(super) fn finish_closure(
+        &mut self, scope: &Scope, uses: Uses, mode: ClosureMode, params: Vec<String>,
+        result: Option<String>, body: String,
+    ) -> Result<String> {
+        let captures = self.captures(scope, uses, mode)?;
+        if matches!(mode, ClosureMode::Stored) {
+            return Ok(self.owned_function(&params, &body, result.as_deref(), captures));
+        }
+        let annotation = result.as_ref().map_or_else(String::new, |ty| format!(" -> {ty}"));
+        if let ClosureMode::Action { expected, .. } = mode {
+            return Ok(self.action_closure(captures, expected, params, &annotation, &body));
+        }
+        let args = params.join(",");
+        let Captures { setup, each, .. } = captures;
+        if matches!(mode, ClosureMode::Job(_)) {
+            // Jobs own fresh copies. Keep the concrete future type so a
+            // worker can spawn it without allocating a second future.
+            let body = match result {
+                Some(ty) => format!("{{ let output: {ty} = {body}; output }}"),
+                None => body,
+            };
+            return Ok(format!("{{ {setup}move |{args}| {{ {each}async move {body} }} }}"));
+        }
+        if !setup.is_empty() {
+            return Ok(format!("{{ {setup}async move |{args}|{annotation} {body} }}"));
+        }
+        let prefix = if self.synchronous { "" } else { "async " };
+        Ok(format!("{prefix}|{args}|{annotation} {body}"))
+    }
+
+    pub(super) fn action_argument(
+        &mut self, scope: &Scope, arity: usize, stored: bool, expected: Id,
+    ) -> Result<String> {
+        if self.at("|") || self.at("||") {
+            return self.closure(scope, ClosureMode::Action { arity, expected });
+        }
+        let reborrow = matches!(self.words.as_slice().first().and_then(|name| scope.bindings.get(name)),
+            Some(Binding::Callback { writable: true, .. }));
+        if stored { return self.expression(scope, 0); }
+        let callback = self.callback_argument(scope, arity, true, true, true)?;
+        if reborrow { return Ok(callback); }
+        let args = arguments(arity);
+        let values = args.join(",");
+        let pattern = super::tuple_code(args);
+        Ok(format!("{{ let action = {callback}; RvDirect(async move |{pattern}| action({values}).await) }}"))
+    }
+
+    fn action_closure(
+        &mut self, captures: Captures, expected: Id, params: Vec<String>, annotation: &str, body: &str,
+    ) -> String {
+        let mut pattern = super::tuple_code(params);
+        let items = self.declarations.typing.callback_inputs(expected);
+        if items.iter().any(|ty| ty != "_") {
+            write!(pattern, ": {}", super::tuple_code(items)).unwrap();
+        }
+        let Captures { setup, states, args, .. } = captures;
+        let call = format!("async move |{args}{pattern}|{annotation} {body}");
+        if states.is_empty() {
+            format!("{{ {setup}RvDirect({call}) }}")
+        } else {
+            format!("{{ {setup}rv_borrow!({states}=>{call}) }}")
+        }
     }
 }

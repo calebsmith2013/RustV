@@ -48,7 +48,7 @@ impl<T: Clone + Send + Sync + 'static> Advance for Cursor<T> {
 
     async fn rustv_next(&mut self) -> Option<Self::Item> {
         let source = self.rest.take()?;
-        let (value, tail) = (source.p_next)().await?;
+        let (value, tail) = rv_next(source).await?;
         self.rest = Some(tail);
         Some(value)
     }

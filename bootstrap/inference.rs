@@ -1029,14 +1029,10 @@ impl Graph {
         None
     }
 
-    // Lowering a user-defined iteration needs the concrete receiver
-    // before emitting the loop. Solve only when it is still a variable,
-    // leaving any unresolved reads available to the final type check.
-    pub fn resolved(
-        &mut self, id: Id, resolve: impl Fn(&mut Graph, usize, Id, &str) -> Id,
-    ) -> Id {
-        if !matches!(self.parts(id), Some(("?", _))) { return id; }
-        root(&self.solve(resolve).links, id)
+    // A caller may need several related types before final checking.
+    // Resolve them from a single snapshot of the constraints so far.
+    pub fn inferred(&mut self, resolve: impl Fn(&mut Graph, usize, Id, &str) -> Id) -> Vec<Id> {
+        self.solve(resolve).links
     }
 
     fn solve(&mut self, resolve: impl Fn(&mut Graph, usize, Id, &str) -> Id) -> Solution {

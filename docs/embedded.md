@@ -134,6 +134,18 @@ declaration against the host when compiling the combined crate, including
 functions that have no callers. The generated wrappers are private to the
 crate. For C or C++ entry points see [native libraries](native.md).
 
+Regenerate asynchronous modules when upgrading the SDK and import
+`rustv_std::prelude::*` where you include the module. In 0.0.6-dev, an
+owned RustV function of type `fn(int) -> int` has the Rust type
+`RvFunction<(u64,), u64>`. Call it with `value.rv_call((3,)).await`.
+The input tuple is `()` for zero arguments and `(a, b)` for two.
+
+When Rust **calls** a generated asynchronous function with a
+`mut fn(int) -> int` parameter, it can supply
+`RvDirect(async |(n,)| n + 1)`. When RustV calls a `host fn` with that
+parameter, the generated wrapper supplies an ordinary Rust
+`impl AsyncFnMut(u64) -> u64`. Synchronous modules still use `FnMut`.
+
 ## Share an ordered map with Rust
 
 Pass a shop's price list from Rust to RustV and back. Save this function

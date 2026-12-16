@@ -7,4 +7,7 @@ include!("../bootstrap/png.rs");
 include!("../bootstrap/json.rs");
 include!("../bootstrap/glb.rs");
 
+mod callbacks;
+pub use callbacks::{RvAction, RvDirect, RvFunction};
+
 pub mod prelude;
