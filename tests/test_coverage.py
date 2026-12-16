@@ -150,6 +150,20 @@ fn test_pool() -> result<unit> {
 ''')
     invoke(driver, explicit, "--lcov", report)
     assert records(report) == {explicit: {5: 1, 6: 1, 7: 0, 12: 1, 13: 1, 14: 1, 15: 1, 16: 1, 19: 1}}
+    # A conditional increment on a separate line runs only on a hit.
+    explicit.write_text("""fn hits(bool good) -> int {
+    let mut n = 0;
+    if good {
+        n += 1;
+    }
+    n
+}
+fn test_hit() -> bool { hits(true) == 1 }
+fn test_miss() -> bool { hits(false) == 0 }
+""", encoding="utf-8")
+    invoke(driver, explicit, "--lcov", report)
+    lines = records(report)[explicit]
+    assert lines[3] == 2 and lines[4] == 1, lines
     explicit.write_text("fn test_empty() {}\n")
     invoke(driver, explicit, "--coverage", error="no executable RustV lines")
 print("Line coverage, missed ranges, thresholds, failed tests, project scope and LCOV passed")

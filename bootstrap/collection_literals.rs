@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Literal construction and comprehension sinks share ordinary loop lowering.
 use super::super::inference::{Id, UNKNOWN};
-use super::{Parser, Result, Scope};
+use super::{syntax, Binding, ExpressionSite, Parser, Result, Scope};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Collection {
@@ -13,7 +13,7 @@ pub(super) enum Collection {
 impl Collection {
     pub(super) fn insert(self) -> &'static str {
         match self {
-            Self::List => "RvList::append(&mut __items, __item);",
+            Self::List => "__items.push(__item);",
             Self::Set => "RvSet::insert(&mut __items, __item);",
             Self::Map => {
                 "let (__key, __value) = __item; RvMap::insert(&mut __items, __key, __value);"
@@ -35,7 +35,7 @@ impl Parser {
             self.declarations.typing.graph.incomplete_value(first, list);
         }
         if self.at("for") {
-            let mut code = String::from("{ let mut __items = RvList::new(Vec::new());\n");
+            let mut code = String::from("{ let mut __items = Vec::new();\n");
             self.for_loop(scope, &mut code, Some((Collection::List, element)))?;
             if !self.at("]") {
                 return Err(
@@ -43,7 +43,7 @@ impl Parser {
                 );
             }
             self.take()?;
-            code.push_str("__items }");
+            code.push_str("RvList::from_vec(__items) }");
             self.declarations
                 .typing
                 .graph
@@ -112,7 +112,9 @@ impl Parser {
         Ok((code, ty))
     }
 
-    pub(super) fn collection(&mut self, scope: &Scope, name: &str, start: usize) -> Result<String> {
+    pub(super) fn collection(
+        &mut self, scope: &Scope, name: &str, start: usize, site: ExpressionSite<'_>,
+    ) -> Result<String> {
         let explicit = self.at("<");
         if explicit {
             self.take()?;
@@ -167,6 +169,19 @@ impl Parser {
                 .typing
                 .graph
                 .remember(start, self.words.pos, whole);
+            if let ExpressionSite::MutableInitializer { name, binding } = site {
+                if kind == Collection::List && self.at(";") && !scope.in_callback
+                    && self.external.is_empty()
+                    && !scope.bindings.contains_key("push") && !scope.bindings.contains_key("list_len")
+                    && self.declarations.constructor_fields("rv_list_len").is_none()
+                    && self.declarations.constructor_fields("rv_push").is_none()
+                {
+                    if let Some(finish) = syntax::local_list(self.words.all.clone(), name, self.words.pos + 1) {
+                        *binding = Binding::LocalList { finish };
+                        return Ok(format!("Vec::<{arg}>::new()"));
+                    }
+                }
+            }
             return Ok(format!("{}::new({empty})", ty.replacen('<', "::<", 1)));
         }
         self.take()?;

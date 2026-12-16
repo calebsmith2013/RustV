@@ -1878,6 +1878,11 @@ mod scanner {
         (pos != 0).then_some(pos)
     }
 
+    pub fn local_list(words: Arc<Vec<String>>, name: usize, first: usize) -> Option<usize> {
+        let pos = rv_local_list(RvList(words), name as u64, first as u64) as usize;
+        (pos != 0).then_some(pos)
+    }
+
     pub fn final_input(words: Arc<Vec<String>>, first: usize, block: usize) -> Option<usize> {
         let pos = rv_final_input(RvList(words), first as u64, block as u64) as usize;
         (pos != 0).then_some(pos)

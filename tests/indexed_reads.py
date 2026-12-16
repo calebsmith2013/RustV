@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
-from module_examples import program, run, STAGES
+from module_examples import program, run, STAGES, SUFFIX
 
 
 def translate(source):
@@ -33,6 +33,35 @@ with TemporaryDirectory(prefix="RustV indexed reads ") as folder:
     assert "rv_text_byte_at((p_words).element(2u64)" in code
     assert code.count("rv_text_join(") == 2
     program(work, source, "indexed reads agree\n")
+
+    source = source.with_name("local_lists.rv")
+    code = translate(source)
+    for local in ("values", "records", "labels", "names", "words", "groups", "part"):
+        assert f"let mut p_{local} = Vec::<" in code, local
+    for shared in ("kept", "modified", "outer", "saved", "rows", "taken", "sent"):
+        assert f"let mut p_{shared} = RvList::<" in code, shared
+    assert "RvList::slice_ref(&p_records,p_j).p_label" in code
+    assert "Vec::push(&mut p_values,arg)" in code
+    assert "Vec::len(&p_labels)" in code
+    assert "RvList::from_vec(p_values)" in code
+    assert "return RvList::from_vec(p_labels);" in code
+    assert "RvList::from_vec(__items)" in code
+    program(work, source, "local lists ok\n")
+
+    # A local vector and a shared list must check the same bounds.
+    bounds = work / "bounds.rv"
+    bounds.write_text("""fn main() {
+    let mut xs = list<int>();
+    push(xs, 7);
+    let past = xs[1];
+    print(int_text(past));
+}
+""", encoding="utf-8")
+    assert "RvList::slice_ref(&p_xs,1u64)" in translate(bounds)
+    app = work / ("bounds" + SUFFIX)
+    subprocess.run([STAGES[-1], "build", bounds, "-o", app], check=True, timeout=180)
+    result = subprocess.run([app], capture_output=True, timeout=30)
+    assert result.returncode and b"list index out of bounds" in result.stderr, result
 
     # Only the selected JSON node needs to escape. Preserve a snapshot
     # of the entire input if computing the key can replace that input.

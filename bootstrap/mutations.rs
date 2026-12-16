@@ -1,5 +1,27 @@
 use super::{Parser, Place, Result, Scope};
 
+impl Parser {
+    // For a single, local integer counter the false arm can add or subtract
+    // zero. This gives the backend a choice of a select or a branch, while
+    // keeping the ordinary checked update and evaluating the guard once.
+    // Never visit a computed destination or change coverage hit counts.
+    pub(super) fn counter_arm(&self, scope: &Scope) -> bool {
+        let [open, name, op, literal, semi, close, tail @ ..] = self.words.as_slice() else {
+            return false;
+        };
+        if open != "{" || semi != ";" || close != "}" || !matches!(op.as_str(), "+=" | "-=")
+            || tail.first().is_some_and(|word| word == "else") || self.probes.is_some()
+            || self.playground.is_some()
+        {
+            return false;
+        }
+        let Some(&ty) = scope.types.get(name) else { return false };
+        let Some((kind @ ("int" | "i64"), _)) = self.declarations.typing.graph.parts(ty)
+            else { return false };
+        super::integer_value(literal, false).is_ok_and(|(_, signed)| signed == (kind == "i64"))
+    }
+}
+
 pub(super) enum Mutation {
     NoArgs(&'static str),
     OneArg(&'static str),
@@ -55,6 +77,7 @@ impl Mutation {
         // An argument may read or update the same place. Evaluate arguments in
         // source order before borrowing the destination for the final update.
         let first_argument = parser.words.pos + 1;
+        let local = parser.words.pos == start + 1 && scope.local_list(&parser.words.all[start]);
         let mut argument = || {
             parser.expect(",")?;
             let at = parser.words.pos;
@@ -67,6 +90,7 @@ impl Mutation {
         let code = match self {
             Self::NoArgs(method) => format!("{method}(&mut {place})"),
             Self::OneArg(method) => {
+                let method = if local && method == "RvList::append" { "Vec::push" } else { method };
                 let arg = argument()?;
                 format!("{{let arg = {arg}; {method}(&mut {place},arg)}}")
             }

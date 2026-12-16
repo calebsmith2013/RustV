@@ -302,6 +302,14 @@ For `rows[i].label.title`, `Parser::subscript` can project through a checked `Rv
 
 `Reads::buffer_read` borrows literal text and simple text or byte paths. In `Parser::match_body`, borrow a text subject only when every arm has no bindings or guard. A guard that mutates the subject must leave a snapshot for the next arm. Keep the type-specific conversion even when the Rust method can also accept other types. `Parser::field_read_binding` only borrows a list entry for an immutable local whose remaining straight-line block uses the local exclusively through fields and never reuses the input. Captures, computed indices and ambiguous uses keep their snapshots. Run `python3 tests/buffer_reads.py` and `python3 tests/language_programs.py`.
 
+### Local lists and integer conversions
+
+`local_list` in `compiler/transfers.rv` and the seed in `bootstrap/syntax_seed.rs` examine up to 384 tokens after a fresh mutable list. Require a push, check every use in the block and allow only direct pushes, length checks, simple indexed reads and an optional final transfer. A possible capture, rebinding of a built-in, uncertain read or earlier escape keeps ordinary shared storage. The lookahead limit bounds work for generated files with many declarations.
+
+`ExpressionSite::MutableInitializer` in `bootstrap/parser.rs` restricts storage selection to the whole initializer. `Binding::LocalList` records the exact final use. `RvList::from_vec` shares the vector once there or after a comprehension. Both representations use `RvList::slice_ref` for the bounds check. For integer conversions the owning functions and `Reads::value_read` both use `RvRead` in `bootstrap/pure.rs`. Test with `python3 tests/indexed_reads.py`, `python3 tests/integer_math.py` and `python3 tests/value_calls.py`. The first two accept a path to an installed compiler.
+
+`Parser::counter_arm` in `bootstrap/mutations.rs` accepts a single addition or subtraction of a literal on a known local `int` or `i64`. The guard selects the operand before the destination is borrowed. The ordinary assignment still performs the checked update. Exclude indexed targets, `if let`, `else`, non-integers and coverage runs. See `tests/conditional_updates.rv` and `python3 tests/test_coverage.py`.
+
 ### Native entry point
 
 `Libraries::serial_entry` in `bootstrap/compiler.rs` uses the complete import

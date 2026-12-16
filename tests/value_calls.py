@@ -166,7 +166,7 @@ with tempfile.TemporaryDirectory(prefix="value calls ") as directory:
                          "rustv_modules::collections::rv_values", "rustv_modules::history::rv_start",
                          "rustv_modules::history::rv_can_undo", "rustv_modules::collections::rv_changes",
                          "rustv_modules::json::rv_encode_record", "rustv_modules::math::rv_real",
-                         "rv_int_text", "rv_map_get", "rv_map_len", "rv_option_unwrap_or"):
+                         "RvRead::rv_int_text", "rv_map_get", "rv_map_len", "rv_option_unwrap_or"):
                 assert f"{name}(" in module and f"Box::pin({name}(" not in module, (stage, name)
             for name in ("rustv_modules::seq::rv_map", "rustv_modules::collections::rv_map_values",
                          "rv_descend", "rv_recur", "rv_other", "p_transform", "p_build",

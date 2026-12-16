@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct Sample(text label);
+
+fn parse_pair(Sample a, text b) -> result<(i64, int)> {
+    let left = parse_i64(a.label)?;
+    let right = parse_int(b)?;
+    if a.label != i64_text(left) || b != int_text(right) { return err("round trip"); }
+    ok((left, right))
+}
+
+fn main() -> result<unit> {
+    let high = 18446744073709551615;
+    let low = -9223372036854775808i64;
+    let pair = parse_pair(Sample("-9223372036854775808"), "18446744073709551615")?;
+    if pair != (low, high) || int_text(0) != "0" || i64_text(-12i64) != "-12" {
+        return err("limits");
+    }
+    let unsigned = parse_int;
+    let signed = parse_i64;
+    let render = int_text;
+    let show = i64_text;
+    if render(high) != int_text(high) || show(low) != i64_text(low) { return err("stored"); }
+    for s in ["+7", "0008", "-1", " 1", "9 ", "", "1_0", "雪", "18446744073709551616", "-9223372036854775809"] {
+        if parse_int(s) != unsigned(s) || parse_i64(s) != signed(s) { return err("parse " + s); }
+    }
+    if parse_int(int_text(43))? != 43 || parse_i64("-1")? != -1i64 { return err("computed"); }
+    print("integer text ok");
+    ok(())
+}

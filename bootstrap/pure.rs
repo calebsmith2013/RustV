@@ -43,6 +43,26 @@ impl RvRead {
     }
 
     #[inline]
+    pub fn rv_int_text(value: u64) -> String {
+        value.to_string()
+    }
+
+    #[inline]
+    pub fn rv_i64_text(value: i64) -> String {
+        value.to_string()
+    }
+
+    #[inline]
+    pub fn rv_parse_int(input: &str) -> Result<u64, String> {
+        input.parse::<u64>().map_err(|e| e.to_string())
+    }
+
+    #[inline]
+    pub fn rv_parse_i64(input: &str) -> Result<i64, String> {
+        input.parse::<i64>().map_err(|e| e.to_string())
+    }
+
+    #[inline]
     fn byte_at(data: &[u8], index: u64) -> u64 {
         usize::try_from(index)
             .ok()
@@ -52,12 +72,15 @@ impl RvRead {
 }
 
 pub async fn rv_int_text(value: u64) -> String {
-    value.to_string()
+    RvRead::rv_int_text(value)
 }
 
-pub async fn rv_i64_text(value: i64) -> String { value.to_string() }
+pub async fn rv_i64_text(value: i64) -> String {
+    RvRead::rv_i64_text(value)
+}
+
 pub async fn rv_parse_i64(value: String) -> Result<i64, String> {
-    value.parse::<i64>().map_err(|e| e.to_string())
+    RvRead::rv_parse_i64(&value)
 }
 pub async fn rv_text_join(parts: RvList<String>, separator: String) -> String {
     parts.0.join(&separator)
@@ -66,7 +89,7 @@ pub async fn rv_text_split(text: String, separator: String) -> RvList<String> {
     RvList::new(text.split(&separator).map(str::to_owned).collect())
 }
 pub async fn rv_parse_int(text: String) -> Result<u64, String> {
-    text.parse::<u64>().map_err(|e| e.to_string())
+    RvRead::rv_parse_int(&text)
 }
 
 pub async fn rv_csv_row(cells: RvList<String>) -> String {

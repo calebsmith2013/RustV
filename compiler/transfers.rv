@@ -139,3 +139,54 @@ fn final_input(list<text> tokens, int first, int block) -> int {
     }
     0
 }
+
+// A fresh list can stay in a local vector while the only operations are
+// pushes, length checks and reads through a simple index. Return the end
+// of its block or the final read that hands the whole list to its caller.
+// Unknown uses, writes through a subscript and possible captures keep the
+// normal copy-on-write list. Bound the lookahead for wide generated files.
+fn local_list(list<text> tokens, int name, int first) -> int {
+    let count = list_len(tokens);
+    let target = tokens[name];
+    let mut depth = 0;
+    let mut pushed = false;
+    let mut pos = first;
+    while pos < count && pos - first < 384 {
+        let word = tokens[pos];
+        if word == "}" {
+            if depth == 0 { return if pushed { pos } else { 0 }; }
+            depth -= 1;
+        } else if word == "{" {
+            depth += 1;
+        } else if word == "||" || word == "|" || word == "spawn" || word == "@{" {
+            return 0;
+        } else if (word == "push" || word == "list_len") && type_token(tokens, pos + 1) != "(" {
+            // A new binding can shadow a built-in even after our declaration.
+            return 0;
+        } else if word == target {
+            let prev = tokens[pos - 1];
+            let next = type_token(tokens, pos + 1);
+            let simple = prev == "(" && tokens[pos - 3] != "." && tokens[pos - 3] != ":";
+            if simple && tokens[pos - 2] == "push" && next == "," {
+                pushed = true;
+            } else if simple && tokens[pos - 2] == "list_len" && next == ")" {
+                // The length is a read of this binding alone.
+            } else if next == "[" && !simple && prev != "." {
+                let end = pos + 3;
+                let op = type_token(tokens, end);
+                if op != "]" {
+                    if op != "+" && op != "-" && op != "&" && op != "%" { return 0; }
+                    if !digit(text_byte_at(type_token(tokens, end + 1), 0)) || type_token(tokens, end + 2) != "]" { return 0; }
+                }
+                let head = text_byte_at(type_token(tokens, pos + 2), 0);
+                if !letter(head) && !digit(head) { return 0; }
+                if assignment_at(tokens, pos) { return 0; }
+            } else if pushed && depth == 0 && (prev == "}" || prev == ";" || prev == "return") &&
+                (next == "}" || (next == ";" && type_token(tokens, pos + 2) == "}")) {
+                return pos;
+            } else { return 0; }
+        }
+        pos += 1;
+    }
+    0
+}

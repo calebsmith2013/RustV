@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as strings;
+
+struct Row(int number, text label);
+
+fn collect<T>(T a, T b) -> list<T> {
+    let mut values = list<T>();
+    push(values, a);
+    push(values, b);
+    push(values, values[0]);
+    values
+}
+
+fn digits(int count) -> list<text> {
+    let mut labels = list<text>();
+    while list_len(labels) < count {
+        push(labels, int_text(list_len(labels)));
+    }
+    return labels;
+}
+
+fn score(int count) -> int {
+    let mut records = list<Row>();
+    for i in 0..count { push(records, Row(i, int_text(i))); }
+    let mut total = 0;
+    for j in 0..list_len(records) {
+        total += records[j].number;
+        if strings.starts_with(records[j].label, "1") { total += 1; }
+    }
+    total
+}
+
+fn copy_fields() -> text {
+    let mut names = list<Row>();
+    push(names, Row(7, "a"));
+    let first = names[0].label;
+    push(names, Row(8, "b"));
+    let row = names[1];
+    first + row.label
+}
+
+fn select(int index) -> text {
+    let mut words = list<text>();
+    push(words, "A");
+    push(words, "B");
+    if words[index & 1] == "A" { return words[1]; }
+    words[0]
+}
+
+fn nested() -> int {
+    let mut groups = list<list<int>>();
+    push(groups, [1, 2]);
+    let mut total = 0;
+    for i in 0..2 {
+        let mut part = list<int>();
+        push(part, groups[0][i]);
+        total += part[0];
+    }
+    total
+}
+
+fn snapshot() -> bool {
+    let mut kept = list<text>();
+    push(kept, "a");
+    let original = kept;
+    push(kept, "b");
+    original == ["a"] && kept == ["a", "b"]
+}
+
+fn changed() -> int {
+    let mut modified = list<Row>();
+    push(modified, Row(1, "a"));
+    modified[0].number += 2;
+    modified[0].number
+}
+
+fn edit_inner() -> list<int> {
+    let mut outer = list<list<int>>();
+    push(outer, [1]);
+    push(outer[0], 2);
+    outer[0]
+}
+
+fn captured() -> int {
+    let mut saved = list<int>();
+    push(saved, 11);
+    let old: fn() -> int = || list_len(saved);
+    push(saved, 22);
+    old() + saved[1]
+}
+
+fn head(list<int> values) -> int { values[0] }
+fn shadow() -> int {
+    let mut rows = list<int>();
+    push(rows, 8);
+    let list_len: fn(list<int>) -> int = head;
+    list_len(rows)
+}
+
+enum Event { push(list<int>, int), list_len(list<int>) }
+
+fn qualified() -> int {
+    let mut taken = list<int>();
+    push(taken, 3);
+    let e = Event::push(taken, 4);
+    let mut sent = list<int>();
+    push(sent, 3);
+    let x = Event::list_len(sent);
+    let left = match e { Event::push(xs, item) { xs[0] + item } _ { 0 } };
+    let right = match x { Event::list_len(xs) { xs[0] } _ { 0 } };
+    left + right
+}
+
+fn main() -> result<unit> {
+    if qualified() != 10 { return err("enum constructor"); }
+    if shadow() != 8 { return err("local function"); }
+    if collect("tea", "ice") != ["tea", "ice", "tea"] { return err("generic return"); }
+    if digits(3) != ["0", "1", "2"] || digits(0) != [] { return err("return"); }
+    if score(12) != 69 || score(0) != 0 || copy_fields() != "ab" { return err("fields"); }
+    if select(0) != "B" || select(3) != "A" || nested() != 3 { return err("read"); }
+    if !snapshot() || changed() != 3 || edit_inner() != [1, 2] || captured() != 23 {
+        return err("snapshot or mutation");
+    }
+    let words = [for n in 0..3 { int_text(n) }];
+    if words != digits(3) { return err("comprehension"); }
+    print("local lists ok");
+    ok(())
+}

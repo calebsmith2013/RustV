@@ -72,6 +72,10 @@
 
 ### Changed
 
+- A fresh list built with `push` can stay in local storage until it leaves its block. List comprehensions also share the result only when complete. Indexed reads still check bounds. A snapshot, callback capture or write through a subscript keeps the usual copy-on-write storage.
+
+- Ordinary calls to `int_text`, `i64_text`, `parse_int` and `parse_i64` avoid creating a future. Parsing can borrow text from a variable or field. Stored versions of the same functions keep their calling convention. A conditional integer update such as `if keep { count += 1; }` can select the increment or zero while preserving checked arithmetic.
+
 - The [asynchronous Rust interface](docs/embedded.md#typed-host-functions) now uses `RvFunction` for stored functions and `RvAction` for mutable callback parameters. Regenerate modules with the matching SDK. Rust callers can pass `RvDirect(async |(n,)| n + 1)` for a one-argument mutable callback. Synchronous hosts keep `FnMut`.
 
 - [Short native commands](docs/toolchain.md#startup-for-short-commands) can start without a pool of scheduler threads. Programs using only the core and synchronous module set write console output directly when there is no `spawn`. Timers and blocking I/O still work. Run `make bench-startup` to measure fresh processes. Linux users with access to `perf` can add `--instructions` to the [native benchmark](docs/toolchain.md#native-execution-speed) for an instruction count. [Measured results](docs/capabilities.md#measure-the-cost)

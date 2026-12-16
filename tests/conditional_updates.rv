@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn hit(mut fn() -> bool read) -> bool { read() }
+
+fn update(int start, bool yes) -> (int, i64) {
+    let mut count = start;
+    let mut diff = -4i64;
+    if yes { count += 1; }
+    if yes { diff -= 2i64; }
+    if !yes { diff += 0x1i64; }
+    (count, diff)
+}
+
+fn edge(bool yes) -> int {
+    let mut cap = 18446744073709551615;
+    if yes { cap += 1; }
+    cap
+}
+
+fn main() -> result<unit> {
+    if update(4, true) != (5, -6i64) || update(4, false) != (4, -3i64) {
+        return err("conditional counters");
+    }
+    if edge(false) != 18446744073709551615 { return err("overflow"); }
+    let mut seen = 0;
+    if hit(|| { seen += 1; false }) { seen += 100; }
+    if hit(|| { seen += 1; true }) { seen += 2; }
+    if seen != 4 { return err("order"); }
+    let mut empty = list<int>();
+    if false { empty[0] += 1; }
+    if false { seen += 1; } else { seen += 2; }
+    if true { seen += 1; seen += 2; }
+    if let some(_) = some(4) { seen -= 1; }
+    let mut x = 0;
+    if true { x += 0x10; }
+    if false { x -= 0b100; }
+    if x != 16 { return err("radix"); }
+    if false { x -= 18; }
+    if x != 16 { return err("underflow"); }
+    let mut price = 1.5f64;
+    if true { price += 2.5f64; }
+    if price != 4.0f64 { return err("float"); }
+    if seen != 8 { return err("control"); }
+    print("conditional counters ok");
+    ok(())
+}

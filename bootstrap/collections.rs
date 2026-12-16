@@ -36,9 +36,16 @@ impl<T: Clone> RvList<T> {
         Self(Arc::new(values))
     }
 
+    #[inline]
     pub fn element_ref(&self, index: u64) -> &T {
+        Self::slice_ref(&self.0, index)
+    }
+
+    /// Use the same checked lookup before and after sharing the list.
+    #[inline]
+    pub fn slice_ref(values: &[T], index: u64) -> &T {
         let i = usize::try_from(index).expect("list index exceeds platform size");
-        self.0.get(i).expect("list index out of bounds")
+        values.get(i).expect("list index out of bounds")
     }
 
     pub fn element(&self, index: u64) -> T {

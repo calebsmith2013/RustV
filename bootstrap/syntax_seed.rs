@@ -570,3 +570,54 @@ pub(super) fn callback_once(words: Arc<Vec<String>>, body: usize, at: usize, nam
     }
     false
 }
+
+// Seed counterpart of local_list in compiler/transfers.rv.
+pub(super) fn local_list(words: Arc<Vec<String>>, name: usize, first: usize) -> Option<usize> {
+    let target = &words[name];
+    let mut depth = 0;
+    let mut pushed = false;
+    let token = |i: usize| words.get(i).map_or("", String::as_str);
+    for pos in first..words.len().min(first + 384) {
+        match token(pos) {
+            "}" if depth == 0 => return pushed.then_some(pos),
+            "}" => depth -= 1,
+            "{" => depth += 1,
+            "||" | "|" | "spawn" | "@{" => return None,
+            "push" | "list_len" if token(pos + 1) != "(" => return None,
+            word if word == target => {
+                let prev = token(pos - 1);
+                let next = token(pos + 1);
+                let simple = prev == "(" && !matches!(token(pos - 3), "." | ":");
+                if simple && token(pos - 2) == "push" && next == "," {
+                    pushed = true;
+                } else if simple && token(pos - 2) == "list_len" && next == ")" {
+                    // A length read.
+                } else if next == "[" && !simple && prev != "." {
+                    let op = token(pos + 3);
+                    if op != "]"
+                        && (!matches!(op, "+" | "-" | "&" | "%")
+                            || !token(pos + 4).as_bytes().first()?.is_ascii_digit()
+                            || token(pos + 5) != "]")
+                    {
+                        return None;
+                    }
+                    let lead = token(pos + 2).as_bytes().first()?;
+                    if !(lead.is_ascii_alphanumeric() || *lead == b'_') || assignment(&words[pos..])
+                    {
+                        return None;
+                    }
+                } else if pushed
+                    && depth == 0
+                    && matches!(prev, "}" | ";" | "return")
+                    && (next == "}" || (next == ";" && token(pos + 2) == "}"))
+                {
+                    return Some(pos);
+                } else {
+                    return None;
+                }
+            }
+            _ => (),
+        }
+    }
+    None
+}

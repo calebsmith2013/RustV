@@ -35,10 +35,11 @@ impl Reads<'_> {
             offset => self.scope.simple_place(offset)?,
         };
         let fields = &rest[end + 1..];
+        let read = self.scope.list_read(name, &place, &index);
         if fields.is_empty() || matches!(fields, [word] if word == ",") {
-            return Some(format!("RvList::element_ref(&{place},{index})"));
+            return Some(read);
         }
-        Scope::field_path(format!("&RvList::element_ref(&{place},{index})"), fields)
+        Scope::field_path(format!("&{read}"), fields)
     }
 
     // A JSON value owns its whole tree. Read simple bindings in place and
@@ -185,6 +186,16 @@ impl Reads<'_> {
         args: &[String],
     ) -> Option<String> {
         let by_index = match (target, args.len()) {
+            // Integer conversions cannot suspend. Keep the typed runtime
+            // entry points and borrow simple text for a direct parse.
+            ("rv_int_text" | "rv_i64_text", 1) => {
+                return Some(format!("RvRead::{target}({})", args[0]));
+            }
+            ("rv_parse_int" | "rv_parse_i64", 1) => {
+                let text = self.text_piece(words)
+                    .unwrap_or_else(|| format!("String::as_str(&({}))", args[0]));
+                return Some(format!("RvRead::{target}({text})"));
+            }
             ("rv_text_join", 2) => return self.text_join(words),
             (
                 "rustv_modules::text::rv_byte_len"

@@ -10,8 +10,20 @@ The editor catalog now indexes 2,258 calls. The manual contains 584 API examples
 
 The [0.0.5 development snapshot](https://github.com/ktheindifferent/RustV/commit/511e65c) is part of main and has no release tag. Use it as a performance baseline. Backward compatibility becomes a goal at 1.0. Until then prioritize language semantics, the compiler architecture, library design and speed. Record intentional source changes in the changelog. Keep the three compiler stages in agreement and verify current programs on native and compiled WebAssembly. Leave playground changes, new games and tutorials on hold.
 
-- RustV now checks sources without a backend, resolves inferred generic bounds, and supports associated functions and default trait methods. User-defined iteration and 35 more iterator operations work on main. The compiler has 23 RustV components containing 73 functions, including callback classification, spelling suggestions, recursive data validation, block exit checks, argument planning, generic body checks, incremental edits, native call planning and single-use argument transfers. [Architecture](architecture.md#incremental-source-checks)
+- RustV now checks sources without a backend, resolves inferred generic bounds, and supports associated functions and default trait methods. User-defined iteration and 35 more iterator operations work on main. The compiler has 23 RustV components containing 74 functions, including callback classification, spelling suggestions, recursive data validation, block exit checks, argument planning, generic body checks, incremental edits, native call planning and single-use argument transfers. [Architecture](architecture.md#incremental-source-checks)
 - On 2026-12-15, two stage-one compilers built with `-Copt-level=2` ran the [edit benchmark](../tools/bench_edits.py) on a shared Linux host. Over 12 rounds with 12 files and 176 library functions, median valid edit time fell from 1,414 ms at `511e65c` to 73 ms. Errors took 233 ms and 72 ms respectively. This includes the switch to source checks and the editor delay changing from 140 to 60 ms. The current frontend alone took 9 ms per body edit and 35 ms per signature change over 20 rounds. Treat these as workload observations. Native compilation is separate.
+
+### Local lists and counters on 2026-12-16
+
+Compare to `94ccf77` with `python3 tools/bench_native.py --count 5000000 --seed 314159 --rounds 5 --instructions --reference previous/build/rustv1`. Run again without `--instructions` for 20 rounds. On shared x86-64 Linux the final version produced these median paired reductions. The timing run used two fixed logical CPUs.
+
+| Workload | User instructions | Process CPU time | Elapsed time | CPU wins |
+| --- | ---: | ---: | ---: | ---: |
+| Indexed integers | 17.9% | 10.1% | 12.2% | 18/20 |
+| Records with text | 20.5% | 12.9% | 12.0% | 16/20 |
+| Direct field reads | 5.8% | 45.6% | 45.2% | 19/20 |
+
+The arithmetic and helper controls varied by less than 1%. All runs validated results against the other implementations. These are workload measurements. The temporary version with local vectors alone retired fewer instructions on field reads but took more cycles. Allowing a simple conditional counter to add zero reduced missed branches from 1.32 million to about 7,000. To inspect this separately, compile `tools/kernels/native.rv` with `build -O` and run `perf stat -e cycles:u,instructions:u,branches:u,branch-misses:u -- ./native fields 5000000 314159`.
 
 ### Type solver performance on 2026-12-15
 

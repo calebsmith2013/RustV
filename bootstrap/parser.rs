@@ -78,10 +78,20 @@ mod operations;
 enum Binding {
     Immutable,
     Mutable,
+    // An unshared list. Only the last whole-list use needs a wrapper.
+    LocalList { finish: usize },
     // A local borrowed by an enclosing mutable callback.
     Lent { writable: bool },
     Callback { arity: usize, writable: bool },
     FrozenCallback,
+}
+
+// Only a complete initializer can choose local storage. Nested
+// expressions and loop sources cannot change the binding's representation.
+enum ExpressionSite<'a> {
+    Value,
+    LoopSource,
+    MutableInitializer { name: usize, binding: &'a mut Binding },
 }
 
 // Only the innermost loop may receive a break. A callback starts a new
@@ -112,6 +122,8 @@ struct Scope {
     uses: Option<function_values::Uses>,
     callback_body: usize,
     transfer: Option<usize>,
+    // Present only in an arm consisting of one integer counter update.
+    counter_guard: Option<Box<str>>,
     return_end: usize,
     output_hint: Option<std::rc::Rc<str>>,
     tail_type: super::inference::Id,
@@ -189,6 +201,15 @@ impl Scope {
             return None;
         }
         Self::field_path(self.place(root), fields)
+    }
+
+    fn local_list(&self, name: &str) -> bool {
+        matches!(self.bindings.get(name), Some(Binding::LocalList { .. }))
+    }
+
+    fn list_read(&self, name: &str, place: &str, index: &str) -> String {
+        let method = if self.local_list(name) { "slice_ref" } else { "element_ref" };
+        format!("RvList::{method}(&{place},{index})")
     }
 
     fn field_path(mut place: String, fields: &[String]) -> Option<String> {
@@ -1483,7 +1504,7 @@ impl Parser {
             Some(Binding::Immutable | Binding::Lent { writable: false } | Binding::Callback { .. } | Binding::FrozenCallback) => {
                 return Err(format!("cannot modify immutable binding {local}"))
             }
-            Some(Binding::Mutable | Binding::Lent { writable: true }) => {}
+            Some(Binding::Mutable | Binding::LocalList { .. } | Binding::Lent { writable: true }) => {}
         }
         let mut ty = scope.types.get(&local).copied().unwrap_or_default();
         scope.access(&local, self.words.pos - 1, true);
@@ -1592,6 +1613,8 @@ impl Parser {
             && matches!(self.declarations.typing.graph.parts(receiver), Some(("list", _)))
             && scope.pure_offset(&self.words.all[pos + 1..self.words.pos])
             && scope.simple_place(&self.words.all[first..pos]).is_some();
+        let name = &self.words.all[first];
+        let local = first + 1 == pos && scope.local_list(name);
         let mut indexed = if slice {
             let inclusive = self.take()? == "..=";
             let end = if self.at("]") {
@@ -1611,14 +1634,14 @@ impl Parser {
         {
             // Comparison borrows both operands. Keep the ordinary owned
             // read if the index or the other operand can change the list.
-            format!("(*RvList::element_ref(&{value},{start}))")
-        } else if project {
-            format!("RvList::element_ref(&{value},{start})")
-        } else if self.at("]")
+            format!("(*{})", scope.list_read(name, value, &start))
+        } else if project || (self.at("]")
             && matches!(self.declarations.typing.graph.parts(receiver), Some(("list", _)))
-            && self.field_read_binding(first, pos, scope, value)
+            && self.field_read_binding(first, pos, scope, value))
         {
-            format!("RvList::element_ref(&{value},{start})")
+            scope.list_read(name, value, &start)
+        } else if local {
+            format!("Clone::clone({})", scope.list_read(name, value, &start))
         } else {
             format!("({value}).element({start})")
         };
@@ -1966,7 +1989,8 @@ impl Parser {
                     trace.borrow_arguments(start, "");
                 }
                 return Ok(if target == "rv_list_len" {
-                    format!("({inspect}(&{place}) as u64)")
+                    let method = if scope.local_list(&self.words.all[start]) { "Vec::len" } else { inspect };
+                    format!("({method}(&{place}) as u64)")
                 } else {
                     format!("{inspect}(&{place})")
                 });
@@ -2017,7 +2041,7 @@ impl Parser {
     }
 
     fn expression(&mut self, scope: &Scope, minimum: u8) -> Result<String> {
-        self.expression_in(scope, minimum, false)
+        self.expression_in(scope, minimum, ExpressionSite::Value)
     }
 
     fn interpolated_text(&mut self, scope: &Scope) -> Result<String> {
@@ -2056,7 +2080,7 @@ impl Parser {
         Ok(code)
     }
 
-    fn expression_in(&mut self, scope: &Scope, minimum: u8, loop_source: bool) -> Result<String> {
+    fn expression_in(&mut self, scope: &Scope, minimum: u8, site: ExpressionSite<'_>) -> Result<String> {
         use syntax::rv_Primary::*;
         let first = self.words.pos;
         if self.at("|") || self.at("||") {
@@ -2146,7 +2170,7 @@ impl Parser {
                     format!("std::sync::Arc::<[u8]>::from({input})")
                 }
             }
-            v_Collection(token) => self.collection(scope, &token, first)?,
+            v_Collection(token) => self.collection(scope, &token, first, site)?,
             v_List => self.list_literal(scope)?,
             v_Group => {
                 let mut items = vec![];
@@ -2174,7 +2198,7 @@ impl Parser {
             v_Loop => format!("({})", self.loop_expression(scope)?),
             v_TryBlock(kind) => self.try_block(scope, first, &kind)?,
             v_Conditional => format!("({})", self.conditional(scope, true)?.0),
-            v_Name(token) => self.primary_name(token, scope, loop_source)?,
+            v_Name(token) => self.primary_name(token, scope, matches!(site, ExpressionSite::LoopSource))?,
         };
         self.finish_expression(scope, first, minimum, lhs)
     }
@@ -2227,7 +2251,9 @@ impl Parser {
                 // argument must retain a snapshot until the call begins.
                 let last = start < scope.return_end && self.words.pos == start + 1
                     && !self.words.all[start + 1..scope.return_end].contains(&token);
-                if scalar || last || scope.transfer == Some(start)
+                if matches!(scope.bindings.get(&token), Some(Binding::LocalList { finish }) if *finish == start) {
+                    format!("RvList::from_vec({place})")
+                } else if scalar || last || scope.transfer == Some(start)
                     || (self.at(".") && !self.external.is_empty() && !self.declarations.methods.enabled()) || self.simple_index()
                     || scope.comparison_operand(&self.words.all[..start], self.words.as_slice())
                 {
@@ -2648,7 +2674,7 @@ impl Parser {
         };
         self.expect("in")?;
         let start = self.words.pos;
-        let mut collection = self.expression_in(scope, 0, true)?;
+        let mut collection = self.expression_in(scope, 0, ExpressionSite::LoopSource)?;
         let source = self.expression_type(scope, start);
         let range = self.at_range();
         let source = if range { source } else {
@@ -2810,8 +2836,14 @@ impl Parser {
             self.flow.push(FlowOp::v_Guard);
             let (guard, success) = self.condition(scope)?;
             self.flow.close();
-            code.push_str(&format!("if {guard} "));
-            let arm = success.unwrap_or_else(|| scope.clone());
+            let counter = !require_else && code.is_empty() && success.is_none()
+                && self.counter_arm(scope);
+            let mut arm = success.unwrap_or_else(|| scope.clone());
+            if counter {
+                arm.counter_guard = Some(guard.into_boxed_str());
+            } else {
+                code.push_str(&format!("if {guard} "));
+            }
             self.block_with_prefix(arm, &mut code, "", output)?;
             if !require_else && !self.at("else") {
                 // The unselected path always has a unit result.
@@ -2916,7 +2948,7 @@ impl Parser {
                     if writable && local != "(" { return Err("let-else bindings are immutable".into()); }
                     return self.let_pattern(local, writable, scope, code);
                 }
-                let (binding, mutable) = if writable {
+                let (mut binding, mutable) = if writable {
                     (Binding::Mutable, "mut ")
                 } else {
                     (Binding::Immutable, "")
@@ -2934,7 +2966,12 @@ impl Parser {
                 };
                 self.expect("=")?;
                 let start = self.words.pos;
-                let value = self.expression(scope, 0)?;
+                let site = if writable && annotation.is_empty() {
+                    ExpressionSite::MutableInitializer { name: token, binding: &mut binding }
+                } else {
+                    ExpressionSite::Value
+                };
+                let value = self.expression_in(scope, 0, site)?;
                 let found = self.expression_type(scope, start);
                 self.declarations.typing.graph.expect(start, expected, found);
                 let ty = if expected == 0 { found } else { expected };
@@ -2974,6 +3011,9 @@ impl Parser {
                     let right = self.expression_type(scope, start);
                     self.declarations.typing.graph.binary((first, ty), &op, position, (start, right));
                 }
+                let value = if let Some(guard) = scope.counter_guard.take() {
+                    format!("if {guard} {{ {value} }} else {{ 0 }}")
+                } else { value };
                 // Bind the right side once, after the indices and before
                 // borrowing the destination. An assignment method fixes
                 // the rhs type even for a payload inferred through `?`.
