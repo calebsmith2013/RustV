@@ -2,6 +2,8 @@
 """Mutate a three-file RustV program, keeping the last valid revision."""
 import random
 
+import compiler_fuzz
+
 
 # Repeated entries weight common, well-typed edits. The first choice in
 # each row makes a valid starting project. Change names across imports,
@@ -73,6 +75,24 @@ def exercise(compare, paths, seed, cases):
             previous = candidate
         elif index == 0:
             raise AssertionError(("initial project", reply))
+        accepted += valid
+        reused += reply["reused"] > 0
+    return accepted, reused
+
+
+def mutations(compare, library, main, seed, count):
+    """Alternate whole programs and declarations without clearing the editor state."""
+    accepted = reused = 0
+    for index in range(count):
+        number = seed + index // 2
+        declarations = index % 2 == 1
+        source, edits = compiler_fuzz.generate(number, declarations)
+        try:
+            valid, reply = compare({library: "fn kept() -> int { 41 }\n", main: source})
+            assert edits or valid, reply
+        except AssertionError as exc:
+            raise AssertionError(f"Replay with --seed {seed} --mutations {index + 1}\n"
+                                 f"case {number}, declarations={declarations}\n{source}\n{exc}") from exc
         accepted += valid
         reused += reply["reused"] > 0
     return accepted, reused

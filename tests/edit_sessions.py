@@ -16,7 +16,7 @@ def frame(data):
     return f"Content-Length: {len(data)}\r\n\r\n".encode() + data
 
 
-def exercise(driver, root, seed, cases):
+def exercise(driver, root, seed, cases, mutations):
     env = dict(os.environ, PATH="")
     app = root / "main.rv"
     lib = root / "lib.rv"
@@ -194,6 +194,7 @@ fn main() { print(f"{number() == some(1i16)}"); }
         check(caller, header + ' fn to_i16(u8 x) -> option<i16> { some(3i16) }', reuse=1)
         check(caller, header, reuse=1)
         result = edit_variants.exercise(compare, (lib, other, app), seed, cases)
+        generated = edit_variants.mutations(compare, lib, app, seed, mutations)
         proc.stdin.close()
         assert proc.wait(timeout=10) == 0
     finally:
@@ -242,22 +243,29 @@ fn main() { print(f"{number() == some(1i16)}"); }
     finally:
         watch.terminate()
         watch.wait(timeout=10)
-    return result
+    return result, generated
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--cases", type=int, default=48)
+    cli.add_argument("--mutations", type=int, default=48,
+                     help="alternate generated programs and declarations in the same session")
     cli.add_argument("--seed", type=int, default=0)
     root = Path(__file__).resolve().parents[1]
     cli.add_argument("drivers", type=Path, nargs="*", default=[root / "build" / f"rustv{i}" for i in range(3)])
     args = cli.parse_args()
-    if args.cases < 1:
-        cli.error("choose at least one edit")
+    if args.cases < 1 or args.mutations < 0:
+        cli.error("choose at least one project edit and a nonnegative mutation count")
     with TemporaryDirectory(prefix="RustV edit session ") as folder:
         for driver in args.drivers:
-            accepted, reused = exercise(driver.resolve(), Path(folder).resolve(), args.seed, args.cases)
-            print(f"{driver.name} matched {args.cases} fresh checks, {accepted} accepted, {reused} edits reused prior work")
+            project, generated = exercise(driver.resolve(), Path(folder).resolve(), args.seed,
+                                          args.cases, args.mutations)
+            for name, count, (accepted, reused) in (("project edits", args.cases, project),
+                                                     ("generated edits", args.mutations, generated)):
+                if count:
+                    print(f"{driver.name} {name} matched fresh diagnostics "
+                          f"({count} total, {accepted} accepted, {reused} reused prior work)")
     print("Incremental checks match cold diagnostics through edits, recovery, API and asset changes")
 
 

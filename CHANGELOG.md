@@ -104,7 +104,7 @@
 
 - Named scalar constants carry their type into generic calls and record initializers, including calls to `to_int` and `to_i64`.
 
-- The compiler stages agree on unexpected Unicode characters and stop at the offending token in malformed parameter defaults. Seeded randomized compiler tests check acceptance, diagnostics and source spans.
+- The compiler stages agree on unexpected Unicode characters and stop at the offending token in malformed parameter defaults. Seeded randomized compiler tests check acceptance, diagnostics and source spans. Editor tests alternate generated programs and declarations, comparing text and JSON diagnostics with fresh checks after every revision.
 
 ## 0.0.6-dev — development snapshot (unreleased)
 
