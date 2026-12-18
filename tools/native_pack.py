@@ -239,7 +239,7 @@ def inline(value):
     # cargo metadata supplies the resolved member list. Keep source values
     # such as workspace inheritance, package metadata and target declarations.
     if isinstance(value, dict):
-        return "{ " + ", ".join(f"{toml_key(k)} = {inline(v)}" for k, v in value.items()) + " }"
+        return "{ " + ", ".join(f"{toml_key(k)} = {inline(v)}" for k, v in sorted(value.items())) + " }"
     if isinstance(value, list):
         return "[" + ", ".join(map(inline, value)) + "]"
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
@@ -275,11 +275,14 @@ def local_manifest(path, members, member):
         for name in list(profile.get("package", {})):
             if name != "*" and name.split("@")[0] not in local:
                 del profile["package"][name]
-    lines = [f"{toml_key(k)} = {inline(v)}" for k, v in data.items() if not isinstance(v, dict)]
-    for name, table in data.items():
+    # Different TOML readers enumerate tables in different orders. Keep the
+    # manifest bytes stable for build scripts and include_str! consumers.
+    entries = sorted(data.items())
+    lines = [f"{toml_key(k)} = {inline(v)}" for k, v in entries if not isinstance(v, dict)]
+    for name, table in entries:
         if isinstance(table, dict):
             lines.append("[" + toml_key(name) + "]")
-            lines.extend(f"{toml_key(k)} = {inline(v)}" for k, v in table.items())
+            lines.extend(f"{toml_key(k)} = {inline(v)}" for k, v in sorted(table.items()))
     return ("\n".join(lines) + "\n").encode()
 
 

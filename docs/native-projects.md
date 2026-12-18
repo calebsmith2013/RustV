@@ -116,6 +116,9 @@ from editing a native project. Both project commands use the installed
 Python 3.9 and 3.10 use the SDK’s `rustv-import` to read TOML. Update
 that executable with the helper. Python 3.11 and later use the built-in
 `tomllib` module. No Python packages are required for this workflow.
+The helper sorts keys in the local Cargo manifests it generates. After
+updating the helper you may see a one-time rewrite. Switching interpreters
+then keeps the same manifest bytes, including for projects that embed them.
 
 Use a trusted SDK, project and pack. Build scripts and procedural macros run on
 the host. A checksum detects changed files but does not establish the

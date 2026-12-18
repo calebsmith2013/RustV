@@ -177,7 +177,10 @@ on stdin to the kit's [TOML reader](../tools/rust-import/src/pack_toml.rs)
 using `rustv-import --pack-toml`. It reuses the importer's TOML parser and
 the bootstrap JSON string encoder. Reject TOML values the packed
 manifest writer cannot round-trip. Python 3.11+ uses `tomllib`. Neither
-path installs Python packages. Run `python3 tests/native_pack_python.py build`
+path installs Python packages. Sort generated table keys at every level
+and retain array order. Switching readers used to change the embedded
+bytes of `include_str!("../Cargo.toml")` and force an unnecessary rebuild.
+Run `python3 tests/native_pack_python.py build`
 to compare typed values, hashing and record validation, then run
 `python3 tests/native_pack.py build` with each interpreter on PATH.
 

@@ -18,6 +18,7 @@ sample = r'''
 name = "tool"
 version = "1.2.3"
 [package.metadata]
+z = [{ second = "b", first = "a" }, "after"]
 "escaped.\"key" = "tréma\t\\\n\u0001"
 limits = [true, false, -1, 0.125, 2.0]
 [target.'cfg(unix)'.dependencies]
@@ -45,6 +46,15 @@ for invalid in ("not a table", "k=1\nk=2", "k=nan", "k=1979-05-27"):
         raise AssertionError("invalid TOML was accepted")
 
 with tempfile.TemporaryDirectory() as tmp:
+    manifest = Path(tmp) / "Cargo.toml"
+    manifest.write_text(sample, encoding="utf-8")
+    members = {"local/Cargo.toml": {"name": "local"}}
+    with patch.object(pack, "tomllib", reader):
+        generated = pack.local_manifest(manifest, members, None)
+    assert reader.loads(generated.decode()) == parsed
+    if pack.tomllib is not None:
+        assert pack.local_manifest(manifest, members, None) == generated
+
     file = Path(tmp) / "archive"
     with patch.object(pack, "hashlib", SimpleNamespace(sha256=hashlib.sha256)):
         for data in (b"", bytes(range(256)) * 8193):
