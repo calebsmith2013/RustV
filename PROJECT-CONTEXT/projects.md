@@ -160,6 +160,14 @@ on its filename or in a parent directory. Check both the stable and
 embedded toolchains. Keep the metadata test's unrelated member,
 ambient value and out-of-tree rejection cases.
 
+An external native search path requires an explicitly selected
+`PKG_CONFIG_SYSROOT_DIR`. Prefer the target-specific setting. Keep
+only paths relative to that root in the binding table. Check containment
+and directory existence before every build. Pin the root in the private
+output cache to avoid reusing links after a sysroot change. The fixture
+moves the root, rejects missing directories and requires a static library
+added only to the consumer's relocated SDK.
+
 At build time a separate manifest tree retains local dependencies, assets,
 build scripts and features. A private Cargo home and a local-only lockfile
 keep external resolution out of this step. The adapter checks each unit

@@ -149,8 +149,15 @@ This workflow covers normal application builds. Use regular project
 commands to run tests. Keep local external path dependencies under a
 workspace-level `vendor` directory, outside the workspace membership.
 All member projects must live inside the staged root. The pack handles
-Rust library dependencies and native search paths inside Cargo's output
-tree.
+Rust libraries and native archives in Cargo's output tree.
+
+For platform libraries outside the build tree, set the target's absolute
+pkg-config sysroot for both commands. For example, export
+`PKG_CONFIG_SYSROOT_DIR_x86_64_unknown_linux_gnu=/opt/linux-sdk`.
+The pack records library search directories relative to that root.
+Supply the matching platform SDK on the build host, at its local path.
+The pack includes no system libraries. A different root requires a new
+output directory. Other external search directories are rejected.
 
 If an external package declares Cargo `links`, each local build script
 receives its own dependency metadata through `DEP_*` variables. The pack

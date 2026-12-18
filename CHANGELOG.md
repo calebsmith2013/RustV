@@ -4,7 +4,7 @@
 
 ### Added
 
-- [Native dependency packs](docs/native-projects.md#reuse-compiled-dependencies) let a staged project use precompiled libraries, build dependencies and host proc macros with an empty Cargo home. Prepare a pack once per compiler, target, profile and feature selection. Local build scripts retain direct dependency settings, files and JSON file lists when the pack moves. Repeat builds can reuse verified files on filesystems with precise POSIX change times.
+- [Native dependency packs](docs/native-projects.md#reuse-compiled-dependencies) let a staged project use precompiled libraries, build dependencies and host proc macros with an empty Cargo home. Prepare a pack once per compiler, target, profile and feature selection. Local build scripts retain direct dependency settings, files and JSON file lists when the pack moves. Native system search paths can move with the target's pkg-config sysroot. Repeat builds can reuse verified files on filesystems with precise POSIX change times.
 
 - [API guide checks](docs/README.md#maintain-the-guides) can compare generated modules, host callbacks, C headers and slice bindings across all three compiler stages. Use `python3 tests/docs_api.py --from-source --stages` to include full type checks for SDK and Rust imports.
 

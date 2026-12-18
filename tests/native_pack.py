@@ -41,6 +41,9 @@ with tempfile.TemporaryDirectory(prefix="RustV native packs ") as folder:
     env = dict(os.environ, CARGO_HOME=str(box / "cargo"), CARGO_NET_OFFLINE="true",
                DEP_COUNT_DATA_PRIVATE="ambient-value",
                RUSTV_BUILD_HISTORY=str(history), PYTHONDONTWRITEBYTECODE="1")
+    for key in list(env):
+        if "PKG_CONFIG_SYSROOT_DIR" in key:
+            del env[key]
     write(root / "RustV.toml", "[workspace]\n")
     write(root / "Cargo.toml", """[workspace]
 members = ["modules/*"]
@@ -67,6 +70,12 @@ measure = { path = "vendor/count", package = "count" }
         println!("cargo:outside={}", std::path::Path::new(&path).display());
     }
     println!("cargo:rustc-link-search=native={}", native.display());
+    let target = std::env::var("TARGET").unwrap().replace('-', "_");
+    let scoped = format!("PKG_CONFIG_SYSROOT_DIR_{target}");
+    if let Some(root) = std::env::var_os(scoped).or_else(|| std::env::var_os("PKG_CONFIG_SYSROOT_DIR")) {
+        let libdir = std::path::Path::new(&root).join("usr").join("lib");
+        println!("cargo:rustc-link-search=native={}", libdir.display());
+    }
     let mut f = std::fs::OpenOptions::new().create(true).append(true)
         .open(std::env::var("RUSTV_BUILD_HISTORY").unwrap()).unwrap();
     f.write_all(b"dependency\\n").unwrap();
@@ -97,6 +106,8 @@ measure.workspace = true
 [features]
 extra = ["dep:declare"]
 """, """
+#[link(name="rustv_test_platform", kind="static")]
+extern "C" {}
 #[cfg(feature="extra")]
 pub fn value() -> u64 { scalar::scale() + declare::number!() }
 #[cfg(not(feature="extra"))]
@@ -159,6 +170,10 @@ fn main() {
     invoke("prepare", "unsupported build metadata file")
     del env["RUSTV_TEST_OUTSIDE"]
     assert not archive.exists()
+    sdk = box / "target libraries"
+    write(sdk / "usr/lib/ignored-system.a", "must remain in the platform SDK")
+    root_key = "PKG_CONFIG_SYSROOT_DIR" + ("_" + TARGET.replace("-", "_") if TARGET else "")
+    env[root_key] = str(sdk)
     invoke("prepare")
     count = history.read_bytes()
     assert count and count.splitlines() == [b"dependency"] * len(count.splitlines())
@@ -167,6 +182,7 @@ fn main() {
     assert not list(archive.rglob("*sample_tool*"))
     assert list(archive.rglob("libmarker.a"))
     assert not list(archive.rglob("ignored-private-data.txt"))
+    assert not list(archive.rglob("ignored-system.a"))
     plan = json.loads((archive / "pack.json").read_bytes())
     assert list(plan["scripts"]) == ["modules/tool/env"]
     assert "ambient-value" not in str(plan)
@@ -175,6 +191,15 @@ fn main() {
     assert not any("scalar" in p for p in plan["files"])
     archive = archive.rename(box / "moved library pack")
     env["CARGO_HOME"] = str(home)
+    sdk = sdk.rename(box / "relocated target libraries β")
+    del env[root_key]
+    invoke("build", "requires PKG_CONFIG_SYSROOT_DIR")
+    env[root_key] = str(box)
+    invoke("build", "missing system library directory")
+    env[root_key] = str(sdk)
+    # rustc must be able to locate an archive the pack never included.
+    invoke("build", "rustv_test_platform")
+    (sdk / "usr/lib/librustv_test_platform.a").write_bytes(b"!<arch>\n")
     invoke("build")
     suffix = (".exe" if "windows" in TARGET else "") if TARGET else SUFFIX
     binary = output / (TARGET or "") / "debug" / ("sample-tool" + suffix)
@@ -184,6 +209,11 @@ fn main() {
     else:
         check_target(binary, TARGET)
     before = binary.stat().st_mtime_ns
+    another = box / "other root"
+    (another / "usr/lib").mkdir(parents=True)
+    env[root_key] = str(another)
+    invoke("build", "different pack or system root")
+    env[root_key] = str(sdk)
     invoke("build")
     assert binary.stat().st_mtime_ns == before
     # A same-size edit to either side of the cached copy needs attention.

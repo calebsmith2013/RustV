@@ -28,8 +28,8 @@ fn bind(&mut Command compiler, &[text] args) -> io::Result<()> {
     let relative = member()?;
     let name = field(args, "--crate-name")?;
     let kind = field(args, "--crate-type")?;
-    let directory = directory("RUSTV_PACK_UNITS")?.join(relative);
-    let record = directory.join(format!("{name}.{kind}"));
+    let units = directory("RUSTV_PACK_UNITS")?.join(relative);
+    let record = units.join(format!("{name}.{kind}"));
     let mut features: list<text> = args.windows(2)
         .filter(|p| p[0] == "--cfg" && p[1].starts_with("feature="))
         .map(|p| p[1].clone()).collect();
@@ -42,7 +42,7 @@ fn bind(&mut Command compiler, &[text] args) -> io::Result<()> {
                 values.extend_from_slice(pair);
             }
         }
-        fs::create_dir_all(directory)?;
+        fs::create_dir_all(units)?;
         return fs::write(record, values.join("\0"));
     }
 
@@ -62,7 +62,12 @@ fn bind(&mut Command compiler, &[text] args) -> io::Result<()> {
             || !path.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
             return err(io::Error::other("invalid native binding"));
         }
-        compiler.arg(flag).arg(format!("{key}={}", libs.join(path).display()));
+        if flag == "-L" && key == "sysroot" {
+            let folder = directory("RUSTV_PACK_SYSROOT")?.join(path);
+            compiler.arg("-L").arg(format!("native={}", folder.display()));
+        } else {
+            compiler.arg(flag).arg(format!("{key}={}", libs.join(path).display()));
+        }
     }
     ok(())
 }

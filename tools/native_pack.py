@@ -347,7 +347,37 @@ def restore_scripts(records, cache, libraries):
         put(cache / "scripts", relative(name), "\0".join(data).encode())
 
 
-def bind_records(records, objects, pack, libraries):
+def system_root(env, target):
+    """Use a target's explicit pkg-config root, never infer one from a host path."""
+    key = "PKG_CONFIG_SYSROOT_DIR"
+    names = [key + "_" + t for t in (target, target.replace("-", "_"))] if target else []
+    names.extend([("TARGET_" if target else "HOST_") + key, key])
+    for name in names:
+        if name in env:
+            path = Path(env[name])
+            if not path.is_absolute():
+                raise ValueError(f"expected an absolute path for {name}")
+            return path.resolve()
+    return None
+
+
+def check_system(units, target, env):
+    paths = {value.split("=", 1)[1] for unit in units.values() for value in unit[2::2]
+             if value.startswith("sysroot=")}
+    if not paths:
+        return None
+    root = system_root(env, target)
+    if not root:
+        raise ValueError("this native pack requires PKG_CONFIG_SYSROOT_DIR for the target")
+    for name in sorted(paths):
+        folder = (root / relative(name)).resolve()
+        if not folder.is_relative_to(root) or not folder.is_dir():
+            raise ValueError(f"missing system library directory beneath the target root: {name}")
+    env["RUSTV_PACK_SYSROOT"] = str(root)
+    return root
+
+
+def bind_records(records, objects, pack, libraries, root):
     local, externs, folders = libraries
     native = {}
     units = {}
@@ -370,8 +400,13 @@ def bind_records(records, objects, pack, libraries):
                     raise ValueError(f"unresolved external crate {key} in {name}")
                 result.extend(["--extern", key + "=" + externs[path]])
             elif key == "native":
+                if not path.is_relative_to(objects):
+                    if not root or not path.is_relative_to(root) or not path.is_dir():
+                        raise ValueError("external native path must be inside the target PKG_CONFIG_SYSROOT_DIR")
+                    subdir = relative(path.relative_to(root).as_posix())
+                    result.extend(["-L", "sysroot=" + subdir.as_posix()])
+                    continue
                 if path not in native:
-                    path.relative_to(objects)
                     directory = f"native/{len(native)}"
                     native[path] = directory
                     for item in sorted(path.iterdir()):
@@ -418,7 +453,7 @@ def prepare(options, env):
             subprocess.run(args, cwd=stubs, env=env, check=True, stdout=events)
             events.seek(0)
             built = libraries(map(json.loads, events), stubs, objects, pack / "lib", members, options.target, roots)
-        units = bind_records(work / "records", objects, pack, built)
+        units = bind_records(work / "records", objects, pack, built, system_root(env, options.target))
         data["scripts"] = script_inputs(work / "scripts", pack / "lib", roots)
         data.update(members=members, source=inputs, units=units, files=inventory(pack / "lib"))
         if source_id(options.source, members) != inputs:
@@ -466,18 +501,21 @@ def build(options, env):
     members = data["members"]
     if data["source"] != source_id(options.source, members):
         raise ValueError("project manifests, lockfile or vendor sources changed")
+    root = check_system(data["units"], options.target, env)
     output = options.target_dir
     output.mkdir(parents=True, exist_ok=True)
     cache = output / ".native-pack"
     stamp = cache / "identity"
     pack_id = digest(plan)
+    if root:
+        pack_id += "\n" + hashlib.sha256(os.fsencode(root)).hexdigest()
     if cache.is_symlink():
         raise ValueError("unexpected link in the native pack cache")
     snapshot = cache / "verified.json"
     previous = {}
     if stamp.exists():
         if stamp.read_text(encoding="ascii") != pack_id:
-            raise ValueError("use a separate target directory for a different pack")
+            raise ValueError("use a separate target directory for a different pack or system root")
         if snapshot.is_file():
             previous = json.loads(snapshot.read_bytes())
     checked = verify_libraries(pack / "lib", data["files"], previous.get("libraries", {}))
