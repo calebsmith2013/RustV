@@ -236,6 +236,13 @@ same-size edits with the original mtime and replacement by a symlink.
 The [commands and limits](../docs/native-projects.md#reuse-compiled-dependencies)
 apply to a single staged root and one backend target at a time.
 
+For parallel checks, [the helper](../tools/native_pack.py) splits the
+remaining archives into at most four batches. Hash each file separately
+and retain the original inventory order. Check the complete set of names
+before trusting a match. Use `python3 tests/native_pack_verification.py tools`
+to cover first use, cached entries, ambiguous signatures, extra files,
+corruption and intentional exclusions without a compiler.
+
 Run `python3 tests/native_pack.py build` with the compiler and importer.
 An optional second argument selects a cross target. Set
 `RUSTV_TEST_BUNDLED=1` for a kit containing both Rust and Cargo. The fixture

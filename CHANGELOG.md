@@ -12,6 +12,9 @@
   Groups share the archives and use separate build directories.
   Add `--libraries-only` to an export to build the selected libraries
   without compiling the application or running its build script.
+  With `--jobs N`, preparing, exporting and using packs can now hash
+  large sets of libraries with up to four readers. Each file keeps its
+  own SHA-256 checksum.
 
 ### Changed
 

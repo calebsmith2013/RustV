@@ -177,6 +177,9 @@ one trusted project. On POSIX systems with precise change times, the
 adapter can reuse verification of unchanged files. It rechecks directory
 entries on every build. A fresh output directory always verifies every
 library. An explicit target adds its triple before the profile.
+Use `--jobs N` to allow up to four parallel SHA-256 readers when at least
+two files totaling 8 MiB or more need checking. This also applies to
+preparation and library exports. The default and `--jobs 1` read serially.
 A changed lockfile, manifest, vendor tree, compiler,
 profile or feature selection requires a fresh pack and output directory.
 

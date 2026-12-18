@@ -85,6 +85,8 @@ leaf = { path = "../../libs/leaf" }
         cmd = [COMPILER, "project", action, project, "--pack", archive, "--package", "example", *flags]
         if output:
             cmd.extend(["--target-dir", output])
+        if action == "build":
+            cmd.extend(["--jobs", "2"])
         if TARGET:
             cmd.extend(["--target", TARGET])
             if env.get("RUSTV_TEST_SDK_ROOT"):

@@ -241,7 +241,7 @@ def export(options, data, args, work, env, inventory, relative, before, loads):
         (pack / "dependencies.json").write_bytes(manifest)
         copy_libraries(options.pack / "lib", libs)
         result = deepcopy(data)
-        if inventory(libs) != data["files"]:
+        if inventory(libs, options.jobs) != data["files"]:
             raise ValueError("dependency pack changed during export")
         folder = libs / "workspace"
         folder.mkdir()
@@ -252,7 +252,7 @@ def export(options, data, args, work, env, inventory, relative, before, loads):
         result["units"] = bindings(data["units"], required, test_only, artifacts, relative)
         if inputs(options.source, selected, inventory) != before:
             raise ValueError("workspace library sources changed during export")
-        result["files"].update({"workspace/" + k: v for k, v in inventory(folder).items()})
+        result["files"].update({"workspace/" + k: v for k, v in inventory(folder, options.jobs).items()})
         result["workspace_libraries"] = {
             "inputs": before, "key": options.library_key, "dependencies": hashlib.sha256(manifest).hexdigest(),
         }

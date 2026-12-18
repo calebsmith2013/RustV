@@ -71,8 +71,27 @@ def files(root, excluded=(), base=""):
                 raise ValueError(f"expected regular file: {item.path}")
 
 
-def inventory(root):
-    return {p: digest(root / p) for p, _ in files(root)}
+def hashes(root, pending, jobs):
+    """Read each pending library once, keeping small and cached checks serial."""
+    def batch(names):
+        return {name: digest(root / name) for name in names}
+
+    workers = min(jobs or 1, 4, len(pending))
+    if workers < 2 or sum(pending.values()) < 8 * 1024 * 1024:
+        return batch(pending)
+
+    from concurrent.futures import ThreadPoolExecutor
+    # Distribute the largest archives first. Submit one batch per reader
+    # even when an SDK contains thousands of small libraries.
+    ordered = sorted(pending, key=pending.get, reverse=True)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = pool.map(batch, (ordered[i::workers] for i in range(workers)))
+        values = {name: value for group in results for name, value in group.items()}
+    return {name: values[name] for name in pending}
+
+
+def inventory(root, jobs=None):
+    return hashes(root, {p: info.st_size for p, info in files(root)}, jobs)
 
 
 def signature(info):
@@ -84,14 +103,18 @@ def signature(info):
     return [info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
-def verify_libraries(root, expected, previous, excluded=()):
-    current = {name: signature(info) for name, info in files(root, excluded)}
+def verify_libraries(root, expected, previous, excluded=(), jobs=None):
+    current = {}
+    pending = {}
+    for name, info in files(root, excluded):
+        key = signature(info)
+        current[name] = key
+        if not key or key != previous.get(name):
+            pending[name] = info.st_size
     if current.keys() != expected.keys():
         raise ValueError("native pack library inventory mismatch")
-    for name, key in current.items():
-        if key and key == previous.get(name):
-            continue
-        if digest(root / name) != expected[name]:
+    for name, value in hashes(root, pending, jobs).items():
+        if value != expected[name]:
             raise ValueError(f"native pack library inventory mismatch: {name}")
     return current
 
@@ -544,7 +567,7 @@ def prepare(options, env):
             built = libraries(map(json.loads, events), stubs, objects, pack / "lib", members, options.target, roots)
         units, native = bind_records(work / "records", objects, pack, built, root)
         data["scripts"] = script_inputs(work / "scripts", pack / "lib", roots, native)
-        data.update(members=members, source=inputs, units=units, files=inventory(pack / "lib"))
+        data.update(members=members, source=inputs, units=units, files=inventory(pack / "lib", options.jobs))
         if source_id(options.source, members) != inputs:
             raise ValueError("project dependencies changed during preparation")
         (pack / "pack.json").write_text(json.dumps(data, sort_keys=True, indent=2) + "\n", encoding="utf-8")
@@ -625,7 +648,8 @@ def build(options, env):
     # The original recipe has no search path or direct bindings into
     # lib/workspace. Source builds should never need the old local rlibs.
     excluded = ("workspace",) if options.rebuild_libraries else ()
-    checked = verify_libraries(pack / "lib", data["files"], previous.get("libraries", {}), excluded)
+    checked = verify_libraries(pack / "lib", data["files"], previous.get("libraries", {}),
+                               excluded, options.jobs)
     if not stamp.exists():
         if any(output.iterdir()):
             raise ValueError("choose an empty target directory for the first packed build")
