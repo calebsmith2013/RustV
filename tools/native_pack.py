@@ -655,7 +655,8 @@ def build(options, env):
     args = command(options, env)
     if options.export_pack:
         with exclusive(options.export_pack):
-            native_libraries.export(options, data, args, work, env, inventory, relative, export_inputs)
+            native_libraries.export(options, data, args, work, env, inventory, relative,
+                                    export_inputs, tomllib.loads)
     else:
         subprocess.run(args, cwd=work, env=env, check=True)
 

@@ -248,7 +248,9 @@ to an older kit without the new project commands.
 
 An explicit `build --export-pack` can add featureless workspace libraries
 to a new format 3 archive. [The exporter](../tools/native_libraries.py)
-requires a closed set of unconditional local dependencies. Capture only
+requires a closed set of unconditional local dependencies. Pass it the
+pack driver's TOML reader so it sees the same dependency graph when the
+host interpreter has no built-in TOML support. Capture only
 the rlibs in Cargo's JSON messages from this build. Check all files in
 the selected package trees before and after compilation and on use.
 Callers identify external build inputs with `--library-key`. The original

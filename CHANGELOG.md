@@ -6,6 +6,7 @@
 - A packed project build can [export selected workspace libraries](docs/native-projects.md#precompile-workspace-libraries) alongside its external dependencies. Supply a matching input key to reuse them in another checkout, or use `--rebuild-libraries` to compile edited local libraries from the same pack. On macOS, exports use copy-on-write clones where available.
   Kits with native unit test packs can also reuse these libraries for
   filtered tests, including a library declared only for development.
+  The exporter uses the same TOML reader as the pack command.
 
 ### Changed
 

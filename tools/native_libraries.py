@@ -14,7 +14,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 
 
 def inputs(source, selected, inventory):
@@ -62,15 +61,15 @@ def validate(options, data, inventory, relative):
     return (), inputs(options.source, selected, inventory)
 
 
-def edges(source, data, selected, relative):
+def edges(source, data, selected, relative, loads):
     """Map local dependencies before the packed manifest drops their edges."""
     members = {meta["name"]: relative(path) for path, meta in data["members"].items()}
-    workspace = tomllib.loads((source / "Cargo.toml").read_text(encoding="utf-8"))
+    workspace = loads((source / "Cargo.toml").read_text(encoding="utf-8"))
     inherited = workspace.get("workspace", {}).get("dependencies", {})
     result = {}
     test_only = {}
     for owner, path in members.items():
-        member = tomllib.loads((source / path).read_text(encoding="utf-8"))
+        member = loads((source / path).read_text(encoding="utf-8"))
         if owner in selected and member["package"].get("links"):
             raise ValueError("precompiled workspace libraries cannot provide build metadata")
         for table in (member, *member.get("target", {}).values()):
@@ -154,9 +153,9 @@ def copy_libraries(source, destination):
                         ignore=lambda folder, _: {"workspace"} if Path(folder) == source else set())
 
 
-def export(options, data, args, work, env, inventory, relative, before):
+def export(options, data, args, work, env, inventory, relative, before, loads):
     selected = packages(data, options.precompile, relative)
-    required, test_only = edges(options.source, data, selected, relative)
+    required, test_only = edges(options.source, data, selected, relative, loads)
     if options.export_pack.exists() or options.export_pack.is_symlink():
         raise ValueError("choose a new directory for --export-pack")
     with tempfile.TemporaryFile() as stream:
