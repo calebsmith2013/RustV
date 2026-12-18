@@ -63,6 +63,12 @@ before distribution. The Apple SDK stays external.
   the pack's startup files and runtime libraries. Windows GNU has a
   native argument adapter in `bootstrap/windows_lld.rs`. An explicit
   target linker takes precedence and disables cache reuse for that link.
+- Native libraries built against newer MinGW headers can require
+  `nanosleep64`. The Zig 0.14.1 winpthreads runtime supplies `nanosleep`.
+  On Windows x86-64, `bootstrap/windows_time.c` checks the two time
+  layouts at setup and emits an LLD fallback directive. A real definition
+  still takes priority. Verify the exported runtime with
+  `python3 tests/native_pack_export.py KIT x86_64-pc-windows-gnu`.
 - `bootstrap/portable_reuse.rs` includes runtime files and LLD in the
   link input stamps. `rustv doctor` checks recorded runtime digests,
   links every installed pack and only runs an exact host target.

@@ -19,6 +19,8 @@
 
 ### Fixed
 
+- The prebuilt Windows GNU linker now resolves `nanosleep64` from libraries compiled with newer MinGW headers. Rebuild and re-export older Windows targets to pick up the fix.
+
 - Reading a byte from a list of text values now compiles on Rust 1.94, including when building the RustV scanner from source. The generated read still borrows the selected string.
 
 - Short Cargo diagnostics now point to the original RustV lines when the temporary project directory is reached through a symlink, including the macOS system temporary folder.

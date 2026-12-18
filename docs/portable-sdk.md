@@ -549,8 +549,11 @@ versions alone cannot make proc macros from one build host usable on another.
 On Linux GNU, the kit carries startup objects, link-time glibc stubs and
 unwind support. Executables still need glibc and the platform loader at
 runtime. For Windows GNU, a native adapter selects the MinGW startup
-object and UCRT import libraries. Other Windows libraries may require
-a separate linker. macOS uses the Mach-O linker directly. This option
+object and UCRT import libraries. If an older target reports an unresolved
+`nanosleep64` from a MinGW library, rebuild the Windows target with the
+updated setup tools and export it again. The compatibility object travels
+with the target. Other Windows libraries may require a separate linker.
+macOS uses the Mach-O linker directly. This option
 supports exactly the five triples above. Use a configured toolchain for
 other targets. An explicit `CARGO_TARGET_..._LINKER` bypasses the prebuilt
 runtime on that target and disables link reuse for it.

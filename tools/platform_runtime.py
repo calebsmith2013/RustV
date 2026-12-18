@@ -102,5 +102,10 @@ def install(pack, target, work, build, source):
     for name, path in runtime_inputs(cache, trace, windows).items():
         shutil.copy2(path, dest / name)
     if windows:
+        # This COFF object contains a weak linker directive, no executable
+        # code. Compile the layout assertions with the runtime's own headers.
+        subprocess.run([env.get("ZIG", "zig"), "cc", "-target", TARGETS[target],
+                        "-fms-extensions", "-g0", "-Werror", "-c", source / "bootstrap/windows_time.c",
+                        "-o", dest / "windows-time.obj"], env=env, check=True)
         subprocess.run(["rustc", "--edition=2021", source / "bootstrap/windows_lld.rs",
                         "-o", dest / ("windows-lld" + SUFFIX)], check=True)

@@ -30,7 +30,19 @@ version = "0.1.0"
 """)
     package = '[package]\nname="{}"\nversion="0.1.0"\nedition="2021"\n'
     write("vendor/measure/Cargo.toml", package.format("measure"))
-    write("vendor/measure/src/lib.rs", "pub fn number() -> u32 { 42 }\n")
+    write("vendor/measure/src/lib.rs", """pub fn number() -> u32 {
+    // Native dependencies built with current MinGW headers reference this
+    // spelling even though x86-64 already uses 64-bit time_t.
+    #[cfg(all(target_os = "windows", target_env = "gnu", target_arch = "x86_64"))]
+    {
+        extern "C" {
+            fn nanosleep64(request: *const core::ffi::c_void, remain: *mut core::ffi::c_void) -> i32;
+        }
+        let _ = std::hint::black_box(nanosleep64 as *const ());
+    }
+    42
+}
+""")
     write("client/Cargo.toml", package.format("client") +
           '[dependencies]\nmeasure={path="../vendor/measure"}\n')
     write("client/build.rv", """use rust native;

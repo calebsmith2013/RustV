@@ -91,6 +91,7 @@ fn run() -> io::Result<ExitCode> {
     libraries.sort_unstable();
     for name in [
         "crt2.obj",
+        "windows-time.obj",
         "libmingw32.lib",
         "unwind.lib",
         "compiler_rt.lib",
