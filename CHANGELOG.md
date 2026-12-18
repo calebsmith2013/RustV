@@ -46,6 +46,8 @@
 
 ### Changed
 
+- [Native project conversion](docs/native-projects.md#import-and-verify) can translate independent modules concurrently, with up to four workers by default. Set `RUSTV_PROJECT_JOBS=1` for serial conversion. Failed modules retain path-ordered diagnostics.
+
 - A trait with a direct or inherited `send` bound guarantees that its native methods can move between threads while suspended. This allows stored closures to call them through a generic receiver. If an implementation holds a non-sendable generic argument across a call, add `send` to that argument's type bound or finish using it before the call.
 
 - The source preview and capabilities guide link to the new language and library features. The [Linux benchmarks](PROJECT-CONTEXT/development.md#measurements-against-006) measured 31.43% less combined frontend time and 50.03% fewer compiler allocations across four workloads against the untagged 0.0.6 snapshot. Editor diagnostics arrived within 41 ms for all 468 measured edits.
@@ -83,6 +85,8 @@
 - The compiler and project tool now identify the development series as 0.0.7-dev. It includes the changes from the untagged 0.0.6 snapshot.
 
 ### Fixed
+
+- Short Cargo diagnostics now point to the original RustV lines when the temporary project directory is reached through a symlink, including the macOS system temporary folder.
 
 - `numeric.quadratic` keeps finite roots when an intermediate ratio would overflow. Near a repeated root it distinguishes real and complex pairs even when the products in the discriminant round to the same value.
 

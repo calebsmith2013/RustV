@@ -29,6 +29,14 @@ syntax before changing a type, parameter, pattern or call. Each imported
 module must lower back to its input bytes, including comments and line
 endings. A syntax error or ambiguous rewrite stops the import.
 
+Multi-file conversions use up to four workers by default, limited by
+available CPUs and the number of modules. Set `RUSTV_PROJECT_JOBS` to an
+integer from 1 to 32 to choose the worker limit. Use 1 for serial
+conversion on memory-constrained machines. This setting controls import,
+verification, emission and project staging, independently of Cargo's
+`--jobs`. Diagnostics stay in sorted path order. A translation error
+leaves the previous staged project in place.
+
 Both import and emit require a new output directory. They copy supporting
 files, preserve executable permissions and skip `.git`, `.rustv`, `target`,
 `node_modules` and `__pycache__`. A symlink or a collision between paired
