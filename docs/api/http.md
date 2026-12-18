@@ -245,6 +245,8 @@ Discard unread data, interrupt pending reads and release the active slot. Closin
 
 ## Serve a local route
 
+For a short example, run `rustv run examples/server.rv` from a checkout with the SDK installed. Use `curl` with the printed URL to receive `Hello from RustV!`. The [source](../../examples/server.rv) binds to an available loopback port and handles one connection.
+
 This example accepts a single connection on the loopback interface. Run it, then open the printed URL in a second terminal with `curl`. Change the connection limit from one to zero to keep accepting requests.
 
 ```rustv

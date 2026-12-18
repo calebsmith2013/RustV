@@ -6,6 +6,8 @@ RustV [0.0.7](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.7) is t
 
 The release includes the untagged 0.0.5 and 0.0.6 snapshots. Use [`8c4c731`](https://github.com/ktheindifferent/RustV/commit/8c4c731) as the 0.0.6 baseline for the measurements below. Keep [installer links](../README.md#install-rustv-with-one-command) and offline defaults on the released SDK during subsequent development. Source compatibility becomes a goal at 1.0.
 
+The [published examples](../README.md#try-another-example) use the native compiler. [Sensor peaks](../examples/sensor_peaks.rv) combines generic methods, bounds, arrays and two integer widths. The [HTTP server](../examples/server.rv) uses `std http` on an OS-assigned loopback port. The prototype's bare `serve` call was never a native API. Keep the [browser target notes](../docs/playground.md#understand-the-browser-target) aligned with the interpreter when changing examples.
+
 ### Changes since the 0.0.6 snapshot
 
 1. The [language guide](../docs/language.md) covers associated types, generic traits, `where` clauses, six small integer types, fixed-size arrays, closure and nested generic inference, and `defer`.

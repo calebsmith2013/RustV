@@ -66,6 +66,8 @@ For native Lantern windows and compiled WebAssembly, run [`rustv sdk add lantern
 
 Native builds use a system linker. Install a C compiler on Linux, Command Line Tools on macOS or the Visual Studio C++ Build Tools for your architecture on Windows. The offline playground runs in a browser.
 
+Already using the 0.0.4 portable SDK? Run `rustv update --check` to see the available version. Use `rustv update` for the base SDK or `rustv update --lantern` to include native Lantern and compiled WebAssembly. Open a new terminal and run `rustv doctor` to check the active tools. See [offline updates](docs/portable-sdk.md#manage-the-sdk) and the [migration notes](CHANGELOG.md).
+
 <details>
 <summary>Optional standalone Rust installation with Rustup</summary>
 
@@ -214,18 +216,23 @@ Cargo. [SDK-only builds](docs/toolchain.md#requiring-precompiled-dependencies)
 
 ## Try another example
 
-| Source | What it demonstrates | Run after compiling |
-| --- | --- | --- |
-| [Word count](examples/word_count.rv) | Unicode whitespace, maps, optional values, CSV | `build/word_count "pear apple pear"` |
-| [Tasks](examples/tasks.rv) | Start a child while the parent continues | `build/tasks` |
-| [Space budget](examples/space_budget.rv) | Linux space queries, error propagation, exit codes | `build/space_budget . 1000` |
-| [Music catalog](examples/music_catalog.rv) | Decode a JSON record, resolve a media URL and emit CSV | `build/music_catalog` |
-| [External URL crate](examples/rust_url/main.rv) | Call Rust directly with Cargo dependencies | `make check-interop` |
-| [WAV inventory](examples/wav_inventory.rv) | Report audio metadata for matching files | `build/wav_inventory "*.wav"` |
-| [Movement](examples/movement.rv) | Advance an actor by half a second using Lantern vectors and record field assignment | `build/movement` |
-| [Station report](examples/station_report.rv) | Filter readings, group stations and find missing entries | `build/station_report` |
+From the checkout, run the examples directly after `make compiler`. With an installed SDK, replace `build/rustv1` with `rustv` for standard library examples. Pass program arguments after `--`.
 
-Use the same build command for each example, replacing the source and output paths. See the [command-line recipes](docs/ports.md) for pipelines that combine several RustV programs.
+| Source | What it demonstrates | Run from the repository root |
+| --- | --- | --- |
+| [Sensor peaks](examples/sensor_peaks.rv) | Compare fixed-size batches of `i16` and `u8` readings with one generic method | `build/rustv1 run examples/sensor_peaks.rv` |
+| [Word count](examples/word_count.rv) | Unicode whitespace, maps, optional values and CSV | `build/rustv1 run examples/word_count.rv -- "pear apple pear"` |
+| [Tasks](examples/tasks.rv) | Start a child while the parent continues | `build/rustv1 run examples/tasks.rv` |
+| [Space budget](examples/space_budget.rv) | Linux space queries, error propagation and exit codes | `build/rustv1 run examples/space_budget.rv -- . 1000` |
+| [Music catalog](examples/music_catalog.rv) | Decode a JSON record, resolve a media URL and emit CSV | `build/rustv1 run examples/music_catalog.rv` |
+| [External URL crate](examples/rust_url/main.rv) | Call Rust directly with Cargo dependencies | `build/rustv1 run examples/rust_url/main.rv` |
+| [WAV inventory](examples/wav_inventory.rv) | Report audio metadata for matching files | `build/rustv1 run examples/wav_inventory.rv -- "*.wav"` |
+| [Movement](examples/movement.rv) | Advance an actor by half a second using Lantern vectors | `build/rustv1 run examples/movement.rv` |
+| [Station report](examples/station_report.rv) | Filter readings, group stations and find missing entries | `build/rustv1 run examples/station_report.rv` |
+
+Compare the [sensor output](docs/language.md#fixed-size-arrays) with your results. The [command-line recipes](docs/ports.md) show how to combine programs in a pipeline.
+
+To try the [HTTP server](examples/server.rv), run `build/rustv1 run examples/server.rv`. It prints a loopback URL with an available port. In another terminal, run `curl` followed by that URL. Expect `Hello from RustV!` and the server to exit after one connection. See [Serve a local route](docs/api/http.md#serve-a-local-route) for a longer-running server.
 
 ## Language and core library
 
@@ -263,4 +270,4 @@ Scanner, parser and mapped backend errors include the RustV file path, line and 
 
 Run `make check` for the bootstrap comparison, language tests and runnable examples. The Linux repository tests use the bundled Git engine. Set `RUSTV_SDK` to an installed full SDK, or Make will build the full archive using Docker and extract its engines for the tests. The test harness uses Python 3. Build products go in `build/`. Use `make sdk` to package the compiler and its matched precompiled libraries. `make bench` measures native build latency and task scheduling.
 
-The earlier Python prototype is available through `./rustv-prototype` with Python 3.11+. Its `check`, `run`, and `build` commands use the prototype language subset. [The HTTP server](examples/server.rv) runs with `./rustv run examples/server.rv` and listens on loopback port 8080.
+The earlier Python prototype is available through `./rustv-prototype` with Python 3.11+. Its `check`, `run` and `build` commands use the prototype language subset. For example, run `./rustv-prototype check examples/tasks.rv`. The `./rustv` launcher uses the compiler built by `make compiler`.

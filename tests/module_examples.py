@@ -17,7 +17,7 @@ def run(work, source, driver=None, *, args=()):
     return subprocess.check_output([app, *args], encoding="utf-8", timeout=30)
 
 
-def program(work, source, expected):
+def program(work, source, expected, *, fallible=True):
     emitted = []
     for stage in STAGES:
         output = run(work, source, stage)
@@ -29,7 +29,9 @@ def program(work, source, expected):
     if emitted:
         assert len(set(emitted)) == 1, source
         with host.open("a", encoding="utf-8") as file:
-            file.write("\nfn main() { rustv::rv_main().unwrap(); }\n")
+            # Only a result-returning main needs the host to check for failure.
+            check = ".unwrap()" if fallible else ""
+            file.write(f"\nfn main() {{ rustv::rv_main(){check}; }}\n")
         app = work / ("host" + SUFFIX)
         subprocess.run(["rustc", "--edition=2021", "-A", "warnings", host, "-o", app],
                        check=True, timeout=120)

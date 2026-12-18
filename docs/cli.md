@@ -136,8 +136,13 @@ build/rustv1 build examples/byte_view.rv -o build/byte-view
 printf 'xRV\377' | NO_COLOR=1 build/byte-view -s1 -c3
 ```
 
-The row reads `00000001 52 56 FF`. The first number is the byte
-offset. `text.radix(value, base, width, uppercase)?` converts an
+The row reads `00000001 52 56 FF`. The first number is the actual byte
+offset. The viewer uses [`cli.range`](api/cli.md#validate-numbers-and-count-switches) to accept lengths
+from 1 through 256 for both `--length` and its alias `--bytes`. Invalid
+lengths exit with status 2 before the viewer opens a file or reads stdin.
+At the end of input a row can contain fewer bytes than requested.
+
+`text.radix(value, base, width, uppercase)?` converts an
 unsigned integer to base 2 through 36, padding with zeros to at least
 `width` digits. Width can be zero through 4096. Larger values retain
 all significant digits.

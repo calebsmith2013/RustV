@@ -1,6 +1,6 @@
 # RustV changelog
 
-## [0.0.7](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.7) — 2026-12-16
+## [0.0.7](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.7) — 2026-12-18
 
 This release includes the 0.0.5 and 0.0.6 development snapshots documented below. When upgrading from 0.0.4, review the language changes in all three sections and install a matching Lantern component if you use native windows or compiled WebAssembly.
 
@@ -38,7 +38,7 @@ This release includes the 0.0.5 and 0.0.6 development snapshots documented below
 
 - Generic functions, methods, records, enums and implementations accept trailing `where` clauses. Bounds combine with inline declarations and participate in editor method lookup.
 
-- Fixed-size `array<T, N>` values support constant lengths, repeated and explicit literals, iteration, checked indexed writes and nested arrays. Use `array_len`, `array_get` and `array_to_list` for inspection, optional reads and growable copies. Explicit calls and function values accept a constant length or `_` as their second argument, as in `array_len::<u8, 4>`.
+- Fixed-size `array<T, N>` values support constant lengths, repeated and explicit literals, iteration, checked indexed writes and nested arrays. Use `array_len`, `array_get` and `array_to_list` for inspection, optional reads and growable copies. Explicit calls and function values accept a constant length or `_` as their second argument, as in `array_len::<u8, 4>`. The [sensor example](examples/sensor_peaks.rv) compares signed and unsigned readings with one generic method.
 
 - [Fixed-width integers](docs/language.md#fixed-width-integers) include `u8`, `u16`, `u32`, `i8`, `i16` and `i32`. Use suffixes such as `255u8` or `-2i16` in constants, ranges and patterns. Shifts and bit formatting use the operand width. Checked conversions such as [`to_u8`](docs/api/core.md#convert-fixed-width-integers) return an option. Generic integer math and C exports support each width.
 
@@ -85,6 +85,10 @@ This release includes the 0.0.5 and 0.0.6 development snapshots documented below
 - The compiler, project tool and one-line installers now use 0.0.7. The [offline installation instructions](README.md#install-rustv-offline) link to the matching SDKs and checksums.
 
 ### Fixed
+
+- The [HTTP example](examples/server.rv) uses `std http` with the current compiler. Use the printed loopback URL in place of the prototype's fixed port 8080. The server exits after one connection. The [byte viewer](examples/byte_view.rv) now rejects lengths outside 1–256 with status 2 before opening a file or consuming input.
+
+- Linux SDK builds use a stable source path for the generated Lantern interface. Rebuilding the interface in a new temporary directory preserves its library and metadata checksums in `sdk.version`.
 
 - `rustv check --fast` now reports `mut` in a type position, including nested callback types and explicit type arguments. A leading `mut` still marks a writable parameter or callback.
 

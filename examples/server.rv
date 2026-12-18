@@ -1,3 +1,17 @@
-fn main() {
-    serve(8080, "Hello from RustV!");
+// SPDX-License-Identifier: GPL-3.0-only
+use std http;
+
+fn greet(http.Request request) -> result<http.Reply> {
+    if request.path == "/" {
+        return http.plain(200, "Hello from RustV!\n");
+    }
+    return http.plain(404, "No such route\n");
+}
+
+fn main() -> result<unit> {
+    // Let the OS choose an available port on this machine. Accept empty bodies.
+    let site = http.listen("127.0.0.1:0", 0)?;
+    print(f"http://{site.address}/");
+    // Finish after the first connection so a single curl request is enough.
+    return http.serve(site, 1, greet);
 }

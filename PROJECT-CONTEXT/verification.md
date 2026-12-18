@@ -103,6 +103,8 @@ usable with a single compiler argument on Windows, Linux and macOS.
 
 If a hosted Apple Silicon job ends before obtaining a runner, check the job annotations. For a separate development run on macOS 26, use `targets=aarch64-apple-darwin`, `language_only=true` and `macos_26=true`. The default and release runs keep macOS 15. Check the selected target's installation and test output because jobs for unselected targets skip their build steps.
 
+The 0.0.7 release suite includes 72 native and compiled WebAssembly programs in `tests/language_programs.py`. The added [sensor program](../examples/sensor_peaks.rv) also runs as a synchronous module in `python3 tests/arrays.py`, which checks the guide output and the diagnostic for a short batch. Run `python3 tests/http_server.py build/rustv0 build/rustv1 build/rustv2` to exercise the example's greeting, missing route and exit. `make check-examples` and `make check-standard` cover the README samples and byte viewer boundaries.
+
 The [six-host run at `0cef5dd`](https://github.com/ktheindifferent/RustV/actions/runs/49796226891) passed on 2026-12-16 on x86-64 and ARM64 Linux, Windows and macOS. It used `targets=all`, `language_only=true` and `macos_26=true` for [Apple Silicon](https://github.com/ktheindifferent/RustV/actions/runs/49796226891/job/153416291322). Each installed SDK passed the offline upgrade from 0.0.4, checksum rejection, reinstall and editor checks. All 71 language and library fixtures matched their expected output on both native and compiled WebAssembly targets. Each host also passed the [Lantern component](../tests/lantern_component.py) replay and 2,048-pixel comparison.
 
 On Windows, `tests/installers.py` clears the inherited `PSModulePath`
@@ -150,6 +152,8 @@ test also compares 2,048 pixels and checks an existing recording.
 `emit_source` stages generated library files and skips replacement when their bytes match. A `.checked` file records the last successful comparison, so an unchanged compiler output can retain its older timestamp. The grouped SDK rule dates all installed artifacts from the start of the successful build because Cargo can supply an earlier timestamp for a cached library. Keep `RUNTIME_SOURCES` in sync with the files included from `stdlib/lib.rs`. Run `python3 tests/generated_sources.py` to compare the include list, force a failure and check the next build after a concurrent edit. For a full check, rebuild after a frontend-only change and compare modification times of `build/vendor.toml`, `build/sdk-deps.list` and the SDK libraries.
 
 ## Repeated optimized builds
+
+The generated Lantern check library uses a temporary directory so parallel or failed builds cannot replace the published interface prematurely. The Make rule remaps that source path before invoking Rust's code generator. Without remapping, two builds of identical inputs differed in `librustv_visual_check.rmeta`, `librustv_visual_check.rlib` and their entries in `sdk.version`. Run `python3 tests/generated_sources.py` to rebuild the pair with a fresh directory and compare both outputs byte for byte.
 
 `python3 tests/reproducible.py build/rustv1` compares optimized SDK applications from independent source roots using the same compiler and libraries. The fixture includes a local dependency and a text asset. `bootstrap/compiler.rs` retains function names and requests a reproducible timestamp on MSVC. Compare binaries within the same target and SDK installation. A packaged Linux SDK can have installation-specific loader paths.
 

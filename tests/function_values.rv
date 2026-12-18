@@ -5,6 +5,8 @@ struct Rule(text name, Change apply);
 struct Selector(fn(Rule) -> text title);
 
 fn main() -> result<unit> {
+    // Store the generic function before calling it. Direct calls alone would
+    // miss a failure when generating the function value for a specific type.
     let pair = combine::<int, int>;
     if pair(4, 6) != (4, 6) { return err("function value"); }
     let twice = double;

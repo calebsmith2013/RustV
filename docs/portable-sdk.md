@@ -80,7 +80,16 @@ rustv docs --print color
 
 Use `rustv update --check` to compare versions without installing anything. It queries the latest stable RustV release on GitHub over HTTPS using curl. Run `rustv update` to install a newer release. A newer development version stays in place. The installer built into the current compiler checks the host archive against the selected release's `SHA256SUMS` and verifies the extracted tools before switching to the new kit. The old version remains on disk.
 
-Use `--version 0.0.2` to request that specific release, including a deliberate downgrade. Use `--from DIRECTORY` to install offline from a trusted directory with the platform archive and checksum list. Offline selection defaults to the running compiler's version. Supply `--version` for a different kit. Choose `--prefix DIRECTORY` for a separate installation, and `--no-path` to leave shell profiles and the Windows user PATH unchanged. On Windows, open a new terminal after an update.
+For an offline upgrade from 0.0.4, put the 0.0.7 portable archive for your host and `SHA256SUMS` in a trusted directory. Open a terminal there and select the new version explicitly. Without `--version`, offline selection defaults to the running compiler's version.
+
+```sh
+rustv update --check --version 0.0.7 --from .
+rustv update --version 0.0.7 --from .
+```
+
+The first command compares versions. The second verifies and installs the archive. To include native Lantern and compiled WebAssembly, place the matching `rustv-…-lantern.tar.gz` in the same directory and append `--lantern` to the second command. Open a new terminal, check `rustv --version` and run `rustv doctor`. With the optional engine, run `rustv sdk verify lantern` too.
+
+An explicit `--version` can also select an older release. Choose `--prefix DIRECTORY` for a separate installation and `--no-path` to leave shell profiles and the Windows user PATH unchanged.
 
 ## Compile a Rust host
 
@@ -348,6 +357,8 @@ and check a native archive with an independent reader.
 
 ## Extend an installed SDK offline
 
+The 0.0.7 portable releases already include the twelve packages selected by `--release-packages`. These include gzip, SQLite reads and transactions, ZIP writing, local HTTP and all the metrics bindings below. Use this section for a custom kit that omits a package or an older compatible kit. Adding an installed binding a second time fails.
+
 Some packages use only libraries already compiled into the portable
 SDK. For example, [gzip](api/gzip.md) reuses the same flate2 library as
 the image module. When preparing a kit from source, add `--package gzip`.
@@ -371,7 +382,7 @@ python3 tools/extend_portable_sdk.py --sdk build/host --package sqlite_store --p
 Use a normal SDK build if your kit lacks the reader's compiled dependencies.
 
 To add [Linux clock status](api/clock_metrics.md) and [resource pressure](api/pressure_metrics.md)
-to a 0.0.2 or current kit with a single precompiled libc and the matching
+to a 0.0.2 or custom kit with a single precompiled libc and the matching
 `rustv_std` in each pack, select either binding or both. Choose only
 packages the kit lacks. Extending the kit keeps its linker requirements.
 On 0.0.2, keep the host C linker on PATH when building the programs.
