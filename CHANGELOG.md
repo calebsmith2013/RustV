@@ -1,5 +1,13 @@
 # RustV changelog
 
+## Unreleased — after 0.0.8
+
+### Added
+
+### Changed
+
+### Fixed
+
 ## [0.0.8](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.8) — 2026-12-18
 
 ### Security
