@@ -23,6 +23,30 @@ DEFAULT_REVISION = "5051e48af419e791d4fad81bb6693ecb3589789e"
 REVISION = os.environ.get("LANTERN_ENGINE_REVISION", DEFAULT_REVISION)
 
 
+def update_pinned_lock(lock):
+    """Apply reviewed security and yanked-package updates to the pinned engine."""
+    updates = [
+        ("pin-project-lite", "0.2.17", "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd",
+         "0.2.19", "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"),
+        ("serde", "1.0.229", "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
+         "1.0.230", "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"),
+        ("serde_core", "1.0.229", "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
+         "1.0.230", "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"),
+        ("serde_derive", "1.0.229", "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348",
+         "1.0.230", "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"),
+        ("serde_json", "1.0.151", "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14",
+         "1.0.157", "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"),
+    ]
+    for name, old_version, old_checksum, version, checksum in updates:
+        entry = 'name = "{}"\nversion = "{}"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "{}"'
+        old = entry.format(name, old_version, old_checksum).encode()
+        new = entry.format(name, version, checksum).encode()
+        if lock.count(old) != 1:
+            raise RuntimeError(f"unrecognized pinned LanternEngine {name} lock entry")
+        lock = lock.replace(old, new)
+    return lock
+
+
 def rustv_engine():
     """Select the engine's own RustV modules when its manifest offers them."""
     manifest = tomllib.loads((SOURCE / "Cargo.toml").read_text())
@@ -119,6 +143,8 @@ def export(repository, *, static_desktop=False):
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         entries = {entry.name: tar.extractfile(entry).read()
                    for entry in tar.getmembers() if entry.isfile()}
+    if REVISION == DEFAULT_REVISION:
+        entries["Cargo.lock"] = update_pinned_lock(entries["Cargo.lock"])
     # Engines with per-window state already process these events. Installing
     # a second observer there would record each touch and pen stroke twice.
     if "src/rustv/pointer.rv" not in entries:

@@ -12,6 +12,10 @@ driver = Path(sys.argv[1] if len(sys.argv) > 1 else root / "build/rustv1").resol
 env = os.environ.copy()
 env.pop("RUSTV_INCREMENTAL_DIR", None)
 env["RUSTV_FORCE_REBUILD"] = "1"
+bundled_macos = sys.platform == "darwin" and (driver.parent / "toolchain/rust").is_dir()
+if bundled_macos:
+    env.pop("DYLD_LIBRARY_PATH", None)
+    env.pop("DYLD_FALLBACK_LIBRARY_PATH", None)
 
 
 def build(work, optimize):
@@ -19,7 +23,13 @@ def build(work, optimize):
     args = [driver, "build"]
     if optimize:
         args.append("-O")
-    subprocess.run([*args, "app", "-o", output], cwd=work, check=True, timeout=180, env=env)
+    if bundled_macos and optimize:
+        result = subprocess.run([*args, "app", "-o", output], cwd=work, timeout=180,
+                                env=env, capture_output=True, text=True)
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        assert "rust-objcopy` failed" not in result.stderr, result.stderr
+    else:
+        subprocess.run([*args, "app", "-o", output], cwd=work, check=True, timeout=180, env=env)
     assert subprocess.check_output([output], cwd=work, timeout=30, text=True) == "light 42\n"
     code = output.read_bytes()
     assert os.fsencode(work) not in code, "absolute input path in executable"
