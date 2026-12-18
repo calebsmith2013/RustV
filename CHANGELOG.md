@@ -1,5 +1,13 @@
 # RustV changelog
 
+## Unreleased — after 0.0.7
+
+### Added
+
+### Changed
+
+### Fixed
+
 ## [0.0.7](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.7) — 2026-12-18
 
 This release includes the 0.0.5 and 0.0.6 development snapshots documented below. When upgrading from 0.0.4, review the language changes in all three sections and install a matching Lantern component if you use native windows or compiled WebAssembly.
