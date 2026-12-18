@@ -216,6 +216,19 @@ platform path need a fresh output directory. A pack prepared with
 kit and its export can use each other's packs. A library pack prepared
 with an ordinary installed Cargo target can also use a matching export.
 
+A native pack can survive a RustV library update. Keep the new
+`target-sdk.version` beside `pack.json`. This copy of the original
+platform manifest lets the driver verify a replacement with the same
+compiler, flags, Rust standard libraries, runtime and file names. Only
+the contents of the RustV module, standard and package archives may
+differ. Use a fresh output directory for the changed platform.
+
+For an older pack, copy the **original** target's `sdk.version` into the
+pack as `target-sdk.version` before upgrading. Both installed and exported
+manifests work. The file must reproduce the original pack fingerprint.
+If you no longer have that manifest, keep the original SDK or prepare a
+new pack with the updated SDK. Exact matches do not need the copy.
+
 The host still builds and runs the project's build scripts and procedural
 macros. The target uses the selected standard library and runtime with the
 kit's LLD unless you set `CARGO_TARGET_<TRIPLE>_LINKER`. A project with C

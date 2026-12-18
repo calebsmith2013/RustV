@@ -6,6 +6,11 @@
 
 - Use `--sdk-root` and `--target` with native dependency packs to select an [installed prebuilt target](docs/native-projects.md#reuse-compiled-dependencies) or a matching [target export](docs/portable-sdk.md#export-prebuilt-targets). When using an export the receiving kit needs only its host toolchain. The new `build --subset` option lets you compile selected applications using a larger pack. Headless selections can omit unused graphical SDKs.
 
+- Keep native dependency packs across RustV library-only updates.
+  A saved target manifest lets the driver check that native compiler,
+  standard library and runtime inputs still match. Use a fresh output
+  directory with the updated target.
+
 - Windows GNU targets built with `--prebuilt-runtime --embed-cargo` now include a resource compiler. A [native project](docs/native-projects.md) using one of these targets can embed icons, versions and manifests without a separate MinGW installation. Set `RC` for resource scripts that require a system SDK or other compiler options.
 
 - Prebuilt Windows GNU targets now include a fallback for `nanosleep64` in libraries compiled with newer MinGW headers. Rebuild and re-export older Windows targets to use it.

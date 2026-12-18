@@ -184,6 +184,29 @@ build script, flag precedence, relocation, warm reuse and stale inputs.
 It also prepares against the original kit and checks both directions of
 reuse between the installed and exported layouts.
 
+### Native pack compatibility
+
+Rebuilding only the RustV libraries can change `sdk.version` and prevent
+a native project from reusing the same external dependency archives.
+The portable driver's `project_target` selects the engine's Rust sysroot
+and prebuilt runtime. It does not link the standalone RustV archives.
+
+In [native_pack.py](../tools/native_pack.py), `prepare` saves the exported
+form of the original platform manifest as `target-sdk.version`. On an
+exact match the existing fast path still works without this file.
+Otherwise, `checked_target_manifest` reconstructs the recorded target stamp
+from that manifest and the full active Rust standard library inventory.
+It compares headers and every file name and digest, ignoring only file
+order and changed contents of `librustv_std.rlib`, `librustv_modules.rlib`
+and `packages/libNAME.rlib`. Unknown entries and runtime tools stay pinned.
+The driver still verifies the active runtime and target version. Output
+directories use the active stamp and runtime path.
+
+The [export fixture](../tests/native_pack_export.py) checks installed
+and detached proofs, reordered entries, an isolated output, stale inputs,
+and rejection of changed compiler, target, flags, library lists, sysroot
+and runtime. Keep the captured reference separate from the active target.
+
 ### Adding packages after export
 
 `tools/extend_portable_sdk.py` uses the pack's sysroot for `target-std`

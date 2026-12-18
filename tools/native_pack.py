@@ -558,10 +558,58 @@ def windows_imports(pack, kit, env, original):
     return ["-C", "dlltool=" + str(tool)]
 
 
+def exported_manifest(manifest):
+    """Spell an installed manifest exactly as targets --export would."""
+    lines = manifest.decode("utf-8").splitlines()
+    if "target-std" in lines:
+        return manifest
+    return "".join(("target-std\n" if line == "portable" else "") + line + "\n"
+                   for line in lines).encode()
+
+
+def target_stamp(manifest, libraries):
+    # Keep the format used by the first SDK-root packs.
+    info = [hashlib.sha256(manifest).hexdigest(), libraries]
+    return hashlib.sha256(json.dumps(info, sort_keys=True).encode()).hexdigest()
+
+
+def native_inputs(manifest):
+    """The native project linker consumes the sysroot and runtime, not RustV modules."""
+    header, files = [], {}
+    for line in manifest.decode("utf-8").splitlines():
+        entry = re.fullmatch(r"([0-9a-f]{64})  (.+)", line)
+        if not entry:
+            header.append(line)
+            continue
+        checksum, name = entry.groups()
+        if name in files:
+            raise ValueError("duplicate entry in target SDK manifest")
+        # Keep filenames, all flags and unknown inputs. Only these RustV
+        # archive contents can vary independently of a native Cargo build.
+        if name in {"librustv_modules.rlib", "librustv_std.rlib"} or re.fullmatch(
+                r"packages/lib[A-Za-z0-9_]+\.rlib", name):
+            checksum = None
+        files[name] = checksum
+    return header, files
+
+
+def checked_target_manifest(pack, manifest, libraries, recorded):
+    """Require proof of the original inputs before admitting a library-only update."""
+    prior = pack / "target-sdk.version"
+    if prior.is_file() and not prior.is_symlink():
+        original = exported_manifest(prior.read_bytes())
+        # Authenticate the entire old manifest against the recorded stamp
+        # using the *current* inventory of Rust standard libraries.
+        if (target_stamp(original, libraries) == recorded
+                and native_inputs(original) == native_inputs(manifest)):
+            return original
+    raise ValueError("this native pack requires a matching --sdk-root")
+
+
 def target_inputs(options, sysroot):
     """Identify the same platform before and after targets --export."""
     if sysroot.name == "target-std":
-        return sysroot.parent, [digest(sysroot.parent / "sdk.version"), inventory(sysroot)]
+        return sysroot.parent, (sysroot.parent / "sdk.version").read_bytes(), inventory(sysroot)
     # The driver accepts an installed target only from the running kit.
     # Mirror target_export.rs without copying the platform and without
     # hashing the host compiler or unrelated target standard libraries.
@@ -570,11 +618,10 @@ def target_inputs(options, sysroot):
     pack = options.sdk_root
     if not (pack / "sdk.version").is_file():
         pack = pack / options.target
-    lines = (pack / "sdk.version").read_text(encoding="utf-8").splitlines()
-    exported = "".join(("target-std\n" if line == "portable" else "") + line + "\n" for line in lines)
+    exported = exported_manifest((pack / "sdk.version").read_bytes())
     prefix = f"lib/rustlib/{options.target}/lib/"
     libraries = {prefix + name: value for name, value in inventory(sysroot / prefix).items()}
-    return pack, [hashlib.sha256(exported.encode()).hexdigest(), libraries]
+    return pack, exported, libraries
 
 
 def installed_platform(kit, target):
@@ -594,7 +641,7 @@ def installed_platform(kit, target):
     return directory
 
 
-def project_target(options, env):
+def project_target(options, env, recorded=None):
     """Add the portable driver's platform options after recording user flags."""
     if not options.sdk_root:
         return None, None
@@ -615,12 +662,17 @@ def project_target(options, env):
         keys = ("RUSTFLAGS", prefix + "_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS")
         original = "\x1f".join(next((env[key] for key in keys if key in env), "").split())
     # A warm Cargo build would otherwise skip a library replaced in place.
-    pack, info = target_inputs(options, Path(flags[1]))
+    pack, manifest, libraries = target_inputs(options, Path(flags[1]))
     if options.target == "x86_64-pc-windows-gnu":
         windows_resources(pack, env)
         flags.extend(windows_imports(pack, options.kit, env, original))
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(filter(None, [original, *flags]))
-    stamp = hashlib.sha256(json.dumps(info, sort_keys=True).encode()).hexdigest()
+    stamp = target_stamp(manifest, libraries)
+    if recorded is not None and stamp != recorded:
+        manifest = checked_target_manifest(options.pack, manifest, libraries, recorded)
+    # Exports must retain the proof for the original dependency archives.
+    # The output cache always uses the active target stamp.
+    options.pack_target_manifest = manifest
     return pack / "runtime", stamp
 
 
@@ -679,6 +731,7 @@ def prepare(options, env):
         runtime, sdk = project_target(options, env)
         if sdk:
             data["toolchain"]["target_sdk"] = sdk
+            (pack / "target-sdk.version").write_bytes(options.pack_target_manifest)
         root = system_root(env, options.target)
         objects = object_directory(options, work, data, inputs, root)
         env.update(RUSTC_WORKSPACE_WRAPPER=adapter(options.kit, work, env),
@@ -762,11 +815,12 @@ def build(options, env):
     expected = recipe(options, env)
     if options.subset:
         select_subset(expected, data)
-    runtime, sdk = project_target(options, env)
+    recorded = data["toolchain"].get("target_sdk")
+    runtime, sdk = project_target(options, env, recorded)
     if "target_sdk" in data["toolchain"]:
-        if data["toolchain"]["target_sdk"] != sdk:
+        if not sdk or not recorded:
             raise ValueError("this native pack requires a matching --sdk-root")
-        expected["toolchain"]["target_sdk"] = sdk
+        expected["toolchain"]["target_sdk"] = recorded
     for k, v in expected.items():
         if data.get(k) != v:
             raise ValueError(f"native pack mismatch: {k}")

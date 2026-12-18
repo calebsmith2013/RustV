@@ -111,6 +111,53 @@ def discovery(kit, temp):
         assert find(temp, other) is None
 
 
+def compatibility(kit, temp):
+    helpers = runpy.run_path(str(kit / "native_pack.py"))
+    validate = helpers["checked_target_manifest"]
+    normalize = helpers["exported_manifest"]
+    libraries = {"lib/rustlib/example/lib/std.rlib": "1" * 64}
+    head = "host: a-test\ntarget: b-test\nprebuilt-runtime\nportable\n"
+    native = "a" * 64 + "  runtime/libc.a\n"
+    extra = "b" * 64 + "  runtime/linker\n"
+    name = "packages/libmetrics.rlib"
+    def archives(ch):
+        return "".join(ch * 64 + "  " + path + "\n" for path in
+                       ("librustv_modules.rlib", "librustv_std.rlib", name))
+
+    prior = (head + native + extra + archives("2")).encode()
+    proof = temp / "target-sdk.version"
+    proof.write_bytes(prior)
+    original = normalize(prior)
+    stamp = helpers["target_stamp"](original, libraries)
+    current = normalize((head + extra + native + archives("3")).encode())
+    assert current != original
+    assert validate(temp, current, libraries, stamp) == original
+    proof.write_bytes(original)
+    assert validate(temp, current, libraries, stamp) == original
+
+    def reject(data=current, inventory=libraries):
+        try:
+            validate(temp, data, inventory, stamp)
+        except ValueError:
+            return
+        raise AssertionError("unexpected target change accepted")
+
+    reject(inventory={"std": "changed"})
+    reject(current.replace(b"a-test", b"z-test"))
+    reject(current.replace(b"b-test", b"z-test"))
+    reject(current.replace(b"portable\n", b"host-toolchain\n"))
+    reject(current.replace(b"a" * 64, b"f" * 64))
+    reject(current.replace(extra.encode(), b""))
+    reject(current + native.encode())
+    reject(current.replace(name.encode(), b"packages/libnew.rlib"))
+    reject(current + b"unrecognized\n")
+    # A previous manifest is evidence only for the exact stored stamp.
+    proof.write_bytes(current)
+    reject()
+    proof.unlink()
+    reject()
+
+
 def exercise(kit, root, targets):
     tools = kit / "toolchain/rust"
     host = subprocess.check_output([tools / ("bin/rustc" + SUFFIX), "-vV"], text=True)
@@ -195,6 +242,35 @@ def exercise(kit, root, targets):
         assert binary.stat().st_mtime_ns == stamp
         assert not (out / ".native-pack/home/registry").exists()
 
+        # An otherwise identical export can enumerate files in a different
+        # order. Preserve the original dependency proof and isolate outputs.
+        manifest = export / target / "sdk.version"
+        prior = manifest.read_bytes()
+        proof = pack / "target-sdk.version"
+        assert proof.read_bytes() == prior
+        lines = prior.splitlines(keepends=True)
+        entries = [i for i, line in enumerate(lines) if line[64:66] == b"  "]
+        first, last = entries[0], entries[-1]
+        lines[first], lines[last] = lines[last], lines[first]
+        changed = b"".join(lines)
+        assert changed != prior
+        manifest.write_bytes(changed)
+        try:
+            run("build", *options, error="separate target directory")
+            upgraded = root / (target + " refreshed output")
+            proof.unlink()
+            run("build", *options, error="requires a matching --sdk-root", output=upgraded)
+            proof.write_bytes(prior.replace(b"target-std\n", b""))
+            log = run("build", *options, output=upgraded)
+            assert "Compiling client" in log and "Compiling measure" not in log
+            check_target(upgraded / binary.relative_to(out), target)
+            assert "Compiling " not in run("build", *options, output=upgraded)
+        finally:
+            manifest.write_bytes(prior)
+            proof.write_bytes(prior)
+        assert "Compiling " not in run("build", *options)
+        assert binary.stat().st_mtime_ns == stamp
+
         # The producing kit can use its own prebuilt target before exporting.
         # The thin kit must not guess the sysroot for a different installation.
         installed = kit / "targets" if (kit / "targets").is_dir() else kit
@@ -266,4 +342,5 @@ if __name__ == "__main__":
         scratch = test / "discovery"
         scratch.mkdir()
         discovery(sdk, scratch)
+        compatibility(sdk, scratch)
         exercise(sdk, test, sys.argv[2:])

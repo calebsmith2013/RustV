@@ -281,7 +281,9 @@ for ordinary Cargo targets. A prebuilt target used during preparation
 binds the pack to its manifest and standard library digests. For an
 installed platform, `target_inputs` constructs the exported file names
 and manifest in memory. This lets a kit reuse a dependency pack prepared
-with the same target in either layout. Avoid capturing the
+with the same target in either layout. A native build also accepts a
+[verified change to the RustV archives](portable-linking.md#native-pack-compatibility)
+when native inputs are identical. Avoid capturing the
 runtime's `-L native` directory as a project dependency. The driver
 supplies that path again after relocation. Output caches include the
 selected platform path to avoid keeping old link inputs. See
