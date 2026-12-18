@@ -8,8 +8,8 @@ path = "lib.rs"
 [dependencies]
 rustv_std = { path = ".." }
 # Gitbox's export format includes the writer version and its encoding choices.
-arrow-array = { version = "=59.2.0", features = ["chrono-tz"] }
-arrow-schema = "=59.2.0"
-arrow-json = "=59.2.0"
-parquet = { version = "=59.2.0", default-features = false, features = ["arrow","snap","zstd"] }
+arrow-array = { version = "=59.3.3", features = ["chrono-tz"] }
+arrow-schema = "=59.3.3"
+arrow-json = "=59.3.3"
+parquet = { version = "=59.3.3", default-features = false, features = ["arrow","snap","zstd"] }
 tempfile = "3"
