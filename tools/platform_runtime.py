@@ -78,7 +78,26 @@ def install_notices(sdk, targets):
     (notices / "zig-version.txt").write_text(details["version"] + "\n", encoding="utf-8")
 
 
-def install(pack, target, work, build, source):
+def install_windows_resources(dest, work, source, env):
+    """Build just the host resource compiler, without embedding a Zig SDK."""
+    zig = env.get("ZIG", "zig")
+    details = json.loads(subprocess.check_output([zig, "env"], env=env))
+    compiler = Path(details["lib_dir"]).resolve() / "compiler"
+    root = compiler / "resinator/main.zig"
+    aro = compiler / "aro/aro.zig"
+    if not root.is_file() or not aro.is_file():
+        raise RuntimeError("Windows resource setup needs Zig 0.14.1 with resinator and aro")
+    tool = work / ("resinator" + SUFFIX)
+    subprocess.run([zig, "build-exe", "-O", "ReleaseSmall", "-fstrip", "--dep", "aro",
+                    f"-Mroot={root}", f"-Maro={aro}", f"-femit-bin={tool}"], env=env, check=True)
+    # Zig also emits a temporary .o beside the executable. Leave it in work.
+    shutil.copy2(tool, dest / tool.name)
+    subprocess.run(["rustc", "--edition=2021", "-O", "-Cstrip=symbols",
+                    source / "bootstrap/windows_windres.rs", "-o", dest / ("windres" + SUFFIX)],
+                   check=True)
+
+
+def install(pack, target, work, build, source, *, cargo=False):
     windows = "-windows-" in target
     dest = pack / "runtime"
     if target.endswith("-apple-darwin"):
@@ -109,3 +128,5 @@ def install(pack, target, work, build, source):
                         "-o", dest / "windows-time.obj"], env=env, check=True)
         subprocess.run(["rustc", "--edition=2021", source / "bootstrap/windows_lld.rs",
                         "-o", dest / ("windows-lld" + SUFFIX)], check=True)
+        if cargo:
+            install_windows_resources(dest, work, source, env)

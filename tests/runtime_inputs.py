@@ -9,9 +9,27 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import platform_runtime as runtime
 import build_portable_sdk as builder
+import native_pack
 
 
 class RuntimeInputs(unittest.TestCase):
+    def test_windows_resource_selection(self):
+        manifest = self.cache / "sdk.version"
+        environment = {"PATH": "user tools"}
+        default = environment.copy()
+        manifest.write_text("prebuilt-runtime\n", encoding="utf-8")
+        native_pack.windows_resources(self.cache, environment)
+        self.assertEqual(environment, default)
+        manifest.write_text("".join(f"{'a' * 64}  runtime/{name}{runtime.SUFFIX}\n"
+                                    for name in ("windres", "resinator")), encoding="utf-8")
+        for key in ("RC", "RC_x86_64-pc-windows-gnu", "RC_x86_64_pc_windows_gnu"):
+            override = {**default, key: "my rc"}
+            native_pack.windows_resources(self.cache, override)
+            self.assertEqual(override, {**default, key: "my rc"})
+        native_pack.windows_resources(self.cache, environment)
+        self.assertEqual(Path(environment["RC_x86_64_pc_windows_gnu"]),
+                         self.cache / "runtime" / ("windres" + runtime.SUFFIX))
+
     def setUp(self):
         cache = tempfile.TemporaryDirectory(prefix="SDK cache (π) ")
         self.addCleanup(cache.cleanup)

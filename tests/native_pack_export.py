@@ -45,10 +45,24 @@ version = "0.1.0"
 """)
     write("client/Cargo.toml", package.format("client") +
           '[dependencies]\nmeasure={path="../vendor/measure"}\n')
+    write("client/includes for rc/resource.h", "#define APP_DATA 10\n")
+    write("client/data.rc", '#include "resource.h"\nAPP_ID APP_DATA { "RustV resource fixture" }\n')
     write("client/build.rv", """use rust native;
 fn main() {
     let target = std::env::var("TARGET").unwrap();
     assert_ne!(target, std::env::var("HOST").unwrap());
+    if target == "x86_64-pc-windows-gnu" {
+        let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("app.lib");
+        let rc = std::env::var_os("RC_x86_64_pc_windows_gnu").unwrap();
+        let probe = std::process::Command::new(&rc).args(["-V", "/?"]).output().unwrap();
+        assert!(probe.status.success() && probe.stdout.starts_with(b"GNU windres"));
+        let status = std::process::Command::new(rc)
+            .args(["--input", "data.rc", "--output-format=coff", "--output"])
+            .arg(&output).args(["--include-dir", "includes for rc", "-D", "APP_ID=1"])
+            .status().unwrap();
+        assert!(status.success());
+        println!("cargo:rustc-link-arg={}", output.display());
+    }
     println!("cargo:rustc-env=CLIENT_TARGET={target}");
 }
 """)
@@ -67,7 +81,8 @@ def exercise(kit, root, targets):
     host = next(line.split()[1] for line in host.splitlines() if line.startswith("host: "))
     env = cache_environment(*targets)
     for key in ("RUSTC", "RUSTFLAGS", "RUSTUP_TOOLCHAIN", "ZIG", "RUSTV_NATIVE_LLD",
-                "CARGO_BUILD_RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"):
+                "CARGO_BUILD_RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS",
+                "RC_x86_64-pc-windows-gnu", "RC_x86_64_pc_windows_gnu", "RC"):
         env.pop(key, None)
     env.update(CARGO_HOME=str(root / "private home"), CARGO_NET_OFFLINE="true")
     if any(t.endswith("-apple-darwin") for t in targets) and not env.get("SDKROOT"):
@@ -132,6 +147,8 @@ def exercise(kit, root, targets):
         assert "Compiling measure" not in log and "Compiling client" in log
         binary = out / target / "debug" / ("client.exe" if "windows" in target else "client")
         check_target(binary, target)
+        if target == "x86_64-pc-windows-gnu":
+            assert b"RustV resource fixture" in binary.read_bytes()
         stamp = binary.stat().st_mtime_ns
         assert "Compiling " not in run("build", *options)
         assert binary.stat().st_mtime_ns == stamp
@@ -149,8 +166,9 @@ def exercise(kit, root, targets):
         version.write_bytes(saved)
         if not target.endswith("-apple-darwin"):
             manifest = (export / target / "sdk.version").read_text(encoding="utf-8")
-            name = next(line.split("  runtime/")[1] for line in manifest.splitlines()
-                        if "  runtime/" in line and "windows-lld" not in line)
+            name = ("resinator" + SUFFIX if "windows" in target else
+                    next(line.split("  runtime/")[1] for line in manifest.splitlines()
+                         if "  runtime/" in line))
             runtime = export / target / "runtime" / name
             runtime.chmod(runtime.stat().st_mode | 0o200)
             with runtime.open("ab") as f:

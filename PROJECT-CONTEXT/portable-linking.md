@@ -69,6 +69,16 @@ before distribution. The Apple SDK stays external.
   layouts at setup and emits an LLD fallback directive. A real definition
   still takes priority. Verify the exported runtime with
   `python3 tests/native_pack_export.py KIT x86_64-pc-windows-gnu`.
+- Windows resource build scripts could still fail on a host without
+  `windres` despite having a prebuilt linker. For embedded Cargo builds,
+  `tools/platform_runtime.py` compiles the host's resinator from Zig's
+  installation once and ships the executable with
+  `bootstrap/windows_windres.rs`. Both tools are in the runtime inventory.
+  `tools/native_pack.py` selects them for an exported Windows GNU target
+  unless the caller specifies a resource compiler. The export test above
+  checks a header, a macro, the linked payload and rejection of a changed
+  resource compiler. Run `rustc --edition=2021 --test bootstrap/windows_windres.rs -o build/resource-tests`
+  and `build/resource-tests` for the argument translations.
 - `bootstrap/portable_reuse.rs` includes runtime files and LLD in the
   link input stamps. `rustv doctor` checks recorded runtime digests,
   links every installed pack and only runs an exact host target.

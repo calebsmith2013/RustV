@@ -353,7 +353,7 @@ def main():
             pack.mkdir(parents=True, exist_ok=True)
             env = base.copy()
             if target in runtimes:
-                platform_runtime.install(pack, target, work, BUILD, ROOT)
+                platform_runtime.install(pack, target, work, BUILD, ROOT, cargo=args.embed_cargo)
             if target in use_zig:
                 install_zig_wrappers(pack, target, env, wrapper, prebuilt=target in runtimes)
             install_libraries(pack, target, env, packages, data_libs=args.data_libs,

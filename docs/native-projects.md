@@ -202,6 +202,16 @@ sources can still need a C toolchain during preparation. Supply any other
 platform headers and libraries required by your project, including the
 Apple SDK for Apple targets.
 
+Windows GNU exports prepared with `--prebuilt-runtime --embed-cargo` also
+carry a small host resource compiler. Native pack commands set
+`RC_x86_64_pc_windows_gnu` for Cargo build scripts such as `embed-resource`.
+The adapter accepts the input, output, include directories, defines and
+code page used to create x86-64 COFF resources. Scripts can use project
+headers, icons, version data and application manifests. The export does
+not contain the Windows SDK headers. Set `RC` or a target-specific
+`RC_<triple>` to select a different compiler. Older exports keep using
+the host tools until regenerated.
+
 To prepare several packs from the same staged workspace, pass an
 optional `--target-dir ./prepare-cache` to each `prepare` command.
 Start with an empty directory. Keep it separate from the application

@@ -553,6 +553,10 @@ object and UCRT import libraries. If an older target reports an unresolved
 `nanosleep64` from a MinGW library, rebuild the Windows target with the
 updated setup tools and export it again. The compatibility object travels
 with the target. Other Windows libraries may require a separate linker.
+Add `--embed-cargo` during setup for a Windows GNU target with the
+[native project's resource compiler](native-projects.md#reuse-compiled-dependencies).
+The builder uses Zig 0.14.1's resinator and Aro sources. Application
+builds can compile project resources without an installed Zig or MinGW.
 macOS uses the Mach-O linker directly. This option
 supports exactly the five triples above. Use a configured toolchain for
 other targets. An explicit `CARGO_TARGET_..._LINKER` bypasses the prebuilt

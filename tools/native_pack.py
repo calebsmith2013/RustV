@@ -514,6 +514,27 @@ def bind_records(records, objects, pack, libraries, root, runtime=None):
     return units, native
 
 
+def windows_resources(pack, env):
+    """Select the verified host tools from a Windows GNU target export."""
+    key = "RC_x86_64_pc_windows_gnu"
+    keys = ("RC_x86_64-pc-windows-gnu", key, "RC")
+    if any(name in env or (os.name == "nt" and name.upper() in env) for name in keys):
+        return
+    # The portable driver already checked the digest of every listed runtime
+    # file. Never pick up an unlisted executable from an older export.
+    manifest = (pack / "sdk.version").read_text(encoding="utf-8")
+    recorded = {line.partition("  runtime/")[2] for line in manifest.splitlines()}
+    if not {"windres" + EXE, "resinator" + EXE} <= recorded:
+        return
+    runtime = pack / "runtime"
+    env[key] = str(runtime / ("windres" + EXE))
+    if os.name == "nt":
+        # GNU-hosted embed-resource looks up windres.exe directly.
+        if os.pathsep in str(runtime):
+            raise ValueError("Windows resource path contains a PATH separator")
+        env["PATH"] = os.pathsep.join(filter(None, (env.get("PATH"), str(runtime))))
+
+
 def project_target(options, env):
     """Add the portable driver's platform options after recording user flags."""
     if not options.sdk_root:
@@ -537,6 +558,8 @@ def project_target(options, env):
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(filter(None, [original, *flags]))
     # A warm Cargo build would otherwise skip a library replaced in place.
     sysroot = Path(flags[1])
+    if options.target == "x86_64-pc-windows-gnu":
+        windows_resources(sysroot.parent, env)
     info = [digest(sysroot.parent / "sdk.version"), inventory(sysroot)]
     stamp = hashlib.sha256(json.dumps(info, sort_keys=True).encode()).hexdigest()
     return sysroot.parent / "runtime", stamp
