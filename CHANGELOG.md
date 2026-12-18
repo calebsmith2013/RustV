@@ -6,6 +6,7 @@
 
 - The Unix installer ignores curl's user configuration and inherited tar options when downloading and extracting release files, preserving its HTTPS and TLS checks and preventing extraction options from changing the install.
 - Updated the XML parser, Arrow and Parquet libraries, Zstandard bindings, and Gitbox compatibility dependencies to versions addressing published RustSec advisories. The bundled Lantern engine also uses a patched JSON dependency. PNG and EXR updates remove the unmaintained Adler crate. Update your SDK and rebuild affected programs; Parquet files now identify the newer writer version.
+- The full Linux SDK refreshes and upgrades its Debian runtime when built, instead of reusing cached packages with available security updates.
 
 ### Changed
 

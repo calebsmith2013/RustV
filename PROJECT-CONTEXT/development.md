@@ -12,6 +12,8 @@ Gitbox's Parquet writer records its library version, so `tests/gitbox_dataset.py
 
 `tests/gitbox_sync.py` identifies its bare backup explicitly with `git --git-dir`; `git -C` is rejected when Git's `safe.bareRepository` is set to `explicit`.
 
+The full Linux SDK's document-engine image pulls a fresh Debian base, bypasses cached layers and upgrades installed packages before adding its tools. This prevents a cached base from shipping known available security updates. Build with `make sdk-linux-full` and check the package inventory under `engines/usr/share/`.
+
 ## 0.0.8 release
 
 This patch release combines the four native tooling changes from [#41](https://github.com/ktheindifferent/RustV/pull/41), [#42](https://github.com/ktheindifferent/RustV/pull/42), [#43](https://github.com/ktheindifferent/RustV/pull/43) and [#44](https://github.com/ktheindifferent/RustV/pull/44) with the [identifier and QR dependency updates](library.md#identifier-and-qr-dependencies). See [native projects](projects.md) for pack preparation and worker limits. Run `python3 tests/runtime_inputs.py` and `python3 tests/zig_archives.py x86_64-unknown-linux-gnu` with Zig installed to exercise the archive adapters.
