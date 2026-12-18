@@ -201,6 +201,17 @@ need to persist. The fresh workspace wrapper records the current units
 every time. Test a second pack and a smaller package selection. Neither
 should rerun the fixture's external build script. The smaller pack must
 omit unrelated macros and metadata even when they remain in the cache.
+Recreate the inert sources in the same locked directory on each run.
+A vendor script can cache its own absolute source path. A random
+directory on the second run left Cargo pointing at the first one.
+
+For import libraries shipped by Windows dependencies, intersect the
+script's Cargo `linked_paths` with that same package's manifest tree
+and the paths passed to a workspace unit. Limit source inputs from
+these directories to regular `.a` and `.lib` files. The native pack
+fixture also checks an unrelated directory and files in other folders.
+Local build scripts see the verified, absolute library directory via
+`RUSTV_PACK_LIBS`. The fixture checks this path after relocation.
 
 Format 2 adds scoped Cargo `links` metadata. Prepare with a clean
 `DEP_*` environment. Inert build scripts record Cargo's direct inputs

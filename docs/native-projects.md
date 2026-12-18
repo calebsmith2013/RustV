@@ -192,7 +192,18 @@ This workflow covers normal application builds. Use regular project
 commands to run tests. Keep local external path dependencies under a
 workspace-level `vendor` directory, outside the workspace membership.
 All member projects must live inside the staged root. The pack handles
-Rust libraries and native archives in Cargo's output tree.
+Rust libraries and native archives in Cargo's output tree. It also
+supports target import libraries that ship inside a dependency, such
+as the Windows GNU archives. Only `.a` and `.lib` files in a directory
+that the dependency declared to Cargo and the application selected
+are copied from package sources.
+
+During a packed build, local build scripts can read `RUSTV_PACK_LIBS`.
+It points to the verified library directory of the selected pack.
+For example, a Windows program may need to copy a runtime DLL from
+an output directory under `$RUSTV_PACK_LIBS/native/` next to its executable.
+Look up the expected filename and target architecture each time.
+The numbered subdirectories can change between packs.
 
 For platform libraries outside the build tree, set the target's absolute
 pkg-config sysroot for both commands. For example, export

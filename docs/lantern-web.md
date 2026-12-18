@@ -18,7 +18,7 @@ For a demonstration that solves the puzzle on its own, add `--replay docs/tutori
 
 ## Preview a game while you edit
 
-The RustV 0.0.7 portable SDK can play a game in a local browser using its copy of the manual. From a checkout, run `make compiler docs` and add the absolute path to `build/` to PATH.
+The RustV 0.0.8 portable SDK can play a game in a local browser using its copy of the manual. From a checkout, run `make compiler docs` and add the absolute path to `build/` to PATH.
 
 ```sh
 rustv new --lantern mygame

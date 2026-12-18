@@ -1,10 +1,10 @@
 # Development status
 
-RustV [0.0.7](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.7) is the stable release for Linux, macOS and Windows on x86-64 and ARM64. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
+RustV [0.0.8](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.8) is the stable release for Linux, macOS and Windows on x86-64 and ARM64. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
 
-## 0.0.8-dev
+## 0.0.8 release
 
-This patch line combines the four native tooling changes from [#41](https://github.com/ktheindifferent/RustV/pull/41), [#42](https://github.com/ktheindifferent/RustV/pull/42), [#43](https://github.com/ktheindifferent/RustV/pull/43) and [#44](https://github.com/ktheindifferent/RustV/pull/44) with the [identifier and QR dependency updates](library.md#identifier-and-qr-dependencies). See [native projects](projects.md) for pack preparation and worker limits. Run `python3 tests/runtime_inputs.py` and `python3 tests/zig_archives.py x86_64-unknown-linux-gnu` with Zig installed to exercise the archive adapters.
+This patch release combines the four native tooling changes from [#41](https://github.com/ktheindifferent/RustV/pull/41), [#42](https://github.com/ktheindifferent/RustV/pull/42), [#43](https://github.com/ktheindifferent/RustV/pull/43) and [#44](https://github.com/ktheindifferent/RustV/pull/44) with the [identifier and QR dependency updates](library.md#identifier-and-qr-dependencies). See [native projects](projects.md) for pack preparation and worker limits. Run `python3 tests/runtime_inputs.py` and `python3 tests/zig_archives.py x86_64-unknown-linux-gnu` with Zig installed to exercise the archive adapters.
 
 ## 0.0.7 release
 

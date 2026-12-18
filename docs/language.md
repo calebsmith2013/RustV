@@ -502,7 +502,7 @@ makes both `engine.Camera` and `lantern.Vec3` available. Rust and host bindings 
 
 ## Local modules
 
-In 0.0.7, put `module deliveries;` at the start of a file to give
+In 0.0.8, put `module deliveries;` at the start of a file to give
 its functions, constants and types their own names. Here is a two-file
 example. In the [playground](playground.md#work-with-multiple-files),
 choose **Files**, create `day.rv` and put the following code there.
@@ -1803,7 +1803,7 @@ Direct indexing checks bounds. The compiler diagnoses out-of-range literal and n
 
 The [sensor example](../examples/sensor_peaks.rv) uses `array<T, 3>` so that the `peak` method can start with the first reading. Starting at zero would report a temperature the freezer sensor never recorded. The method needs `T: ord` to compare readings. Only the report function adds `show` to print the highest value.
 
-From the repository root with the 0.0.7 SDK installed, run the example natively.
+From the repository root with the 0.0.8 SDK installed, run the example natively.
 
 ```sh
 rustv run examples/sensor_peaks.rv

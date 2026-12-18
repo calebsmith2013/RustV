@@ -31,7 +31,7 @@ add_profile_line() {
 }
 
 install_rustv() {
-    version=0.0.7
+    version=0.0.8
     release=
     prefix="$HOME/.local"
     source_dir=
