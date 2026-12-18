@@ -182,6 +182,19 @@ records across Cargo versions with different layouts. Never copy an
 entire cache or retain raw compiler commands, environment dumps or
 application source in a pack.
 
+Pack builds check the original package list by default. With `--subset`,
+`select_subset` accepts only explicitly prepared package names and the
+corresponding qualified features. External features remain unified for
+the prepared suite. The native adapter rejects different local feature
+sets even for transitive dependencies. `selected_units` follows normal
+and build dependencies including aliases and inherited workspace entries
+before checking platform paths. This conservatively includes conditional
+dependencies. A headless selection can omit a graphical SDK when none of
+its reachable units use that SDK. Keep output directories separate when
+changing system roots. Run `python3 tests/native_pack_subset.py KIT`
+with and without `RUSTV_TEST_BUNDLED=1` to check the feature guards,
+system paths and repeat compilation.
+
 The optional preparation `--target-dir` owns a separate cache. Reject a
 nonempty directory without its marker. Separate source roots, compilers,
 targets, platform roots and vendor inputs. Only the external objects

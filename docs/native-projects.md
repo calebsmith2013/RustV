@@ -152,6 +152,26 @@ tools. Repeat `--package` for multiple packages. Use the same package order,
 `--features`, `--target` and `--release` selections in both commands.
 `--jobs` can change independently.
 
+To build just one application from a larger dependency pack, add
+`--subset` to the build. Prepare with explicit workspace member names.
+Qualify each feature with its package name and repeat the features for
+the packages you keep.
+
+```sh
+rustv1 project prepare port --pack ./suite --package reader --package chart \
+    --features reader/view,chart/view
+rustv1 project build port --pack ./suite --subset --package reader \
+    --features reader/view --target-dir ./output
+```
+
+The external libraries retain the features compiled for the whole suite.
+If you need the dependencies resolved for just one package, prepare a
+separate pack. RustV checks each local unit's features, including those
+of shared workspace libraries. A selection that changes them fails.
+Only the selected applications and their local dependencies need their
+system library directories. Use a separate `--target-dir` if you omit a
+platform sysroot used by the full build.
+
 With a development kit that embeds Cargo, use
 [`targets --export`](portable-sdk.md#export-prebuilt-targets) for a backend
 target missing from the build host. The producer needs a kit prepared with
@@ -165,7 +185,7 @@ producer/rustv1 targets --export ./platforms --target "$target"
 kit/rustv1 project prepare example --package example --pack ./libraries \
     --target "$target" --sdk-root ./platforms
 kit/rustv1 project build example --package example --pack ./libraries \
-    --target "$target" --sdk-root ./platforms --target-dir ./output
+    --target "$target" --sdk-root ./platforms --target-dir ./cross-output
 ```
 
 `--sdk-root` implies `--bundled` and requires an explicit target. Keep the

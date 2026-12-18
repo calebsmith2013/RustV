@@ -411,12 +411,45 @@ def system_root(env, target):
     return None
 
 
-def check_system(units, target, env):
-    paths = {value.split("=", 1)[1] for unit in units.values() for value in unit[2::2]
-             if value.startswith("sysroot=")}
+def selected_units(source, plan, packages):
+    """Conservatively include local build and target dependencies of these roots."""
+    manifests = {meta["name"]: relative(name) for name, meta in plan["members"].items()}
+    workspace = tomllib.loads((source / "Cargo.toml").read_text(encoding="utf-8"))
+    inherited = workspace.get("workspace", {}).get("dependencies", {})
+    pending = set(packages)
+    needed = set()
+    while pending:
+        manifest = manifests[pending.pop()]
+        if manifest.parent in needed:
+            continue
+        needed.add(manifest.parent)
+        data = tomllib.loads((source / manifest).read_text(encoding="utf-8"))
+        for table in (data, *data.get("target", {}).values()):
+            for group in ("dependencies", "build-dependencies"):
+                for name, spec in table.get(group, {}).items():
+                    if isinstance(spec, dict) and spec.get("workspace"):
+                        spec = inherited[name]
+                    package = spec.get("package", name) if isinstance(spec, dict) else name
+                    if package in manifests:
+                        pending.add(package)
+    return {key: unit for key, unit in plan["units"].items() if relative(key).parent in needed}
+
+
+def check_system(plan, options, env):
+    def directories(units):
+        return {value.split("=", 1)[1] for unit in units.values() for value in unit[2::2]
+                if value.startswith("sysroot=")}
+
+    paths = directories(plan["units"])
     if not paths:
         return None
-    root = system_root(env, target)
+    root = system_root(env, options.target)
+    if options.subset:
+        paths = directories(selected_units(options.source, plan, options.package))
+        if not paths:
+            # Preserve the full build's output identity when its root is
+            # supplied, but a headless selection may not need a root at all.
+            return root
     if not root:
         raise ValueError("this native pack requires PKG_CONFIG_SYSROOT_DIR for the target")
     for name in sorted(paths):
@@ -614,11 +647,39 @@ def refresh(source, work, members, previous):
     return current
 
 
+def select_subset(expected, plan):
+    """Allow a smaller local build against the original external feature graph."""
+    available = set(plan["packages"])
+    chosen = set(expected["packages"])
+    members = {item["name"] for item in plan["members"].values()}
+    if not chosen or not chosen <= available <= members:
+        raise ValueError("--subset requires explicitly prepared workspace package names")
+
+    def features(config):
+        return set((config or "").replace(",", " ").split())
+
+    # An unqualified feature has no unambiguous owner when dropping roots.
+    # The compiler adapter still checks every local unit, including shared
+    # dependencies whose features may come from multiple packages.
+    selected = set()
+    for feature in features(plan["features"]):
+        owner, _, name = feature.partition("/")
+        if owner not in available or not name or "/" in name:
+            raise ValueError("prepare the pack with package/feature names for --subset")
+        if owner in chosen:
+            selected.add(feature)
+    if selected != features(expected["features"]):
+        raise ValueError("native pack mismatch: features for the selected packages")
+    expected.update(packages=plan["packages"], features=plan["features"])
+
+
 def build(options, env):
     pack = options.pack
     plan = pack / "pack.json"
     data = json.loads(plan.read_bytes())
     expected = recipe(options, env)
+    if options.subset:
+        select_subset(expected, data)
     runtime, sdk = project_target(options, env)
     if "target_sdk" in data["toolchain"]:
         if data["toolchain"]["target_sdk"] != sdk:
@@ -630,7 +691,7 @@ def build(options, env):
     members = data["members"]
     if data["source"] != source_id(options.source, members):
         raise ValueError("project manifests, lockfile or vendor sources changed")
-    root = check_system(data["units"], options.target, env)
+    root = check_system(data, options, env)
     output = options.target_dir
     output.mkdir(parents=True, exist_ok=True)
     cache = output / ".native-pack"
@@ -693,6 +754,8 @@ def parse():
     parser.add_argument("--target-dir", type=Path, help="build output directory or optional separate prepare cache")
     parser.add_argument("--target", help="one installed or exported backend target triple")
     parser.add_argument("--package", action="append", default=[])
+    parser.add_argument("--subset", action="store_true",
+                        help="build selected packages using a larger pack's dependency graph")
     parser.add_argument("--features")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--jobs", type=int)
@@ -701,6 +764,8 @@ def parse():
         parser.error("provide --target-dir for build")
     if args.jobs is not None and args.jobs < 1:
         parser.error("jobs must be positive")
+    if args.subset and (args.action != "build" or not args.package):
+        parser.error("--subset requires build with an explicit --package")
     if args.sdk_root:
         if not args.target:
             parser.error("--sdk-root requires an explicit --target")
