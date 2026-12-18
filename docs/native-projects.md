@@ -217,6 +217,48 @@ objects. Review third-party files before sharing a pack.
 Use the normal Cargo build for other native search paths, directory
 trees, compound paths or metadata that needs the original source tree.
 
+### Precompile workspace libraries
+
+When an application depends on stable workspace libraries, you can save
+them in a new, self-contained pack with the external dependencies. Start
+with a working dependency pack. Suppose `example` uses `util` which in
+turn uses a second workspace library called `leaf`. Select both by Cargo
+package name. Run these commands from the directory containing `port`.
+
+```sh
+rustv1 project build port --pack ./libs --package example --target-dir ./producer \
+    --export-pack ./with-libraries --precompile util --precompile leaf \
+    --library-key "$INPUT_DIGEST"
+rustv1 project build port --pack ./with-libraries --package example \
+    --target-dir ./consumer --library-key "$INPUT_DIGEST"
+```
+
+Set `INPUT_DIGEST` to the lowercase hexadecimal SHA-256 digest of your
+project's additional build inputs. Include files outside the selected
+packages, relevant environment settings and external code generator
+versions. Hash a stable description of the inputs on both machines.
+Do not reuse a constant when these inputs can change. Keep libraries
+with machine-specific, time-dependent or untracked build inputs in the
+ordinary dependency build.
+
+The first command runs local build scripts and compiles the application
+normally. It copies the dependency pack and the requested library archives
+into a new directory. Allow space for both packs. The second command uses
+the exported libraries directly. Their build scripts do not run. You can
+edit the application without rebuilding these libraries. RustV checks the
+key, the contents of each staged library package, and the original pack
+inputs and archive hashes. After a library edit, use the original dependency
+pack or export an updated pack to a new directory.
+
+Use ordinary, featureless `lib` or `rlib` packages in separate directories.
+Include all their local dependencies. Edges to these libraries must be
+unconditional, unrenamed, nonoptional runtime dependencies. Build
+dependencies, packages declaring `links`, and procedural macros belong
+in the ordinary build. Keep the same target, compiler, features and
+profile on both machines. Exported archives can contain project code
+and local paths. Use trusted, private packs and review their contents
+before sharing them.
+
 ## Show editor locations
 
 Use Cargo's short format for one-based file, line and column locations.

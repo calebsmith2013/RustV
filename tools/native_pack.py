@@ -213,10 +213,10 @@ def inline(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
-def local_manifest(path, members, member):
+def local_manifest(path, members, member, precompiled=()):
     """Retain edges between workspace members and their Cargo feature graph."""
     data = tomllib.loads(path.read_text(encoding="utf-8"))
-    local = {m["name"] for m in members.values()}
+    local = {m["name"] for m in members.values()} - set(precompiled)
     data.pop("patch", None)
     data.pop("replace", None)
     tables = [data, *data.get("target", {}).values()]
@@ -478,7 +478,8 @@ def bind_records(records, objects, pack, libraries, root):
 
 
 def recipe(options, env):
-    return {"format": FORMAT, "toolchain": identity(env), "packages": options.package,
+    version = 3 if options.library_key and not options.export_pack else FORMAT
+    return {"format": version, "toolchain": identity(env), "packages": options.package,
             "target": options.target, "release": options.release, "features": options.features}
 
 
@@ -551,7 +552,7 @@ def prepare(options, env):
         print(f"Prepared {len(data['files'])} libraries for {len(units)} units in {output}")
 
 
-def refresh(source, work, members, previous):
+def refresh(source, work, members, previous, precompiled=()):
     """Keep asset paths and stable mtimes, including files used by sibling packages."""
     work.mkdir(exist_ok=True)
     old = dict(files(work))
@@ -567,7 +568,7 @@ def refresh(source, work, members, previous):
             continue
         original = source / name
         if name in manifests:
-            data = local_manifest(original, members, members.get(name))
+            data = local_manifest(original, members, members.get(name), precompiled)
         else:
             data = original.read_bytes()
         put(work, name, data)
@@ -585,8 +586,18 @@ def build(options, env):
     data = json.loads(plan.read_bytes())
     for k, v in recipe(options, env).items():
         if data.get(k) != v:
+            if k == "format" and data.get("format") == 3:
+                raise ValueError("workspace library packs require --library-key and cannot be re-exported")
             raise ValueError(f"native pack mismatch: {k}")
     members = data["members"]
+    precompiled = ()
+    export_inputs = None
+    if options.library_key:
+        try:
+            import native_libraries
+        except ModuleNotFoundError as exc:
+            raise ValueError("workspace libraries require native_libraries.py beside native_pack.py") from exc
+        precompiled, export_inputs = native_libraries.validate(options, data, inventory, relative)
     if data["source"] != source_id(options.source, members):
         raise ValueError("project manifests, lockfile or vendor sources changed")
     root = check_system(data["units"], options.target, env)
@@ -613,7 +624,7 @@ def build(options, env):
         cache.mkdir()
         stamp.write_text(pack_id, encoding="ascii")
     work = cache / "workspace"
-    sources = refresh(options.source, work, members, previous.get("sources", {}))
+    sources = refresh(options.source, work, members, previous.get("sources", {}), precompiled)
     verified = {"libraries": checked, "sources": sources}
     if verified != previous:
         with tempfile.NamedTemporaryFile(dir=cache, delete=False) as f:
@@ -635,7 +646,12 @@ def build(options, env):
     names = {pkg["name"] for pkg in members.values()}
     if any("source" in p or p["name"] not in names for p in resolved["package"]):
         raise ValueError("packed build must contain only local workspace packages")
-    subprocess.run(command(options, env), cwd=work, env=env, check=True)
+    args = command(options, env)
+    if options.export_pack:
+        with exclusive(options.export_pack):
+            native_libraries.export(options, data, args, work, env, inventory, relative, export_inputs)
+    else:
+        subprocess.run(args, cwd=work, env=env, check=True)
 
 
 def parse():
@@ -644,6 +660,12 @@ def parse():
     parser.add_argument("source", type=Path, help="staged native project with Cargo.lock")
     parser.add_argument("--pack", type=Path, required=True)
     parser.add_argument("--kit", type=Path, default=HERE, help="directory containing rustv1 and rustv-import")
+    parser.add_argument("--export-pack", type=Path,
+                        help="after building, write a new pack including the selected local libraries")
+    parser.add_argument("--precompile", action="append", default=[], metavar="PACKAGE",
+                        help="include this workspace library in --export-pack (repeat for local dependencies)")
+    parser.add_argument("--library-key", metavar="SHA256",
+                        help="identify additional inputs to exported workspace libraries")
     parser.add_argument("--bundled", action="store_true", help="use the kit's embedded Cargo and Rust compiler")
     parser.add_argument("--target-dir", type=Path, help="build output directory or optional separate prepare cache")
     parser.add_argument("--target", help="one installed backend target triple")
@@ -652,6 +674,13 @@ def parse():
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--jobs", type=int)
     args = parser.parse_args()
+    if bool(args.precompile) != bool(args.export_pack) or (args.export_pack and not args.library_key):
+        parser.error("supply --export-pack, --precompile and --library-key together")
+    if args.library_key is not None and (args.action != "build" or
+                                         not re.fullmatch("[a-f0-9]{64}", args.library_key)):
+        parser.error("--library-key requires build and a SHA-256 digest in lowercase hex")
+    if args.export_pack:
+        args.export_pack = args.export_pack.resolve()
     if args.action == "build" and not args.target_dir:
         parser.error("provide --target-dir for build")
     if args.jobs is not None and args.jobs < 1:
@@ -664,6 +693,9 @@ def parse():
         if value is None:
             continue
         path = value.resolve()
+        if args.export_pack and key != "kit" and (
+                path.is_relative_to(args.export_pack) or args.export_pack.is_relative_to(path)):
+            parser.error("use a separate directory for --export-pack")
         if key != "kit":
             if any(path.is_relative_to(p) or p.is_relative_to(path) for p in paths):
                 parser.error("use separate project, pack and output directories")

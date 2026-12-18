@@ -1,0 +1,167 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Export selected workspace libraries from a trusted, packed Cargo build.
+
+The original pack remains immutable. Only ordinary, featureless libraries
+with unconditional, unrenamed local edges can leave the Cargo graph. The
+caller owns the key for inputs outside their package directories.
+"""
+from copy import deepcopy
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import tomllib
+
+
+def inputs(source, selected, inventory):
+    result = {}
+    for name, path in sorted(selected.items()):
+        if path == Path("."):
+            raise ValueError("workspace libraries need separate package directories")
+        contents = inventory(source / path)
+        if "Cargo.toml" not in contents:
+            raise ValueError(f"missing workspace library {name}")
+        result[name] = hashlib.sha256(json.dumps(contents, sort_keys=True).encode()).hexdigest()
+    return result
+
+
+def packages(data, names, relative):
+    paths = {meta["name"]: relative(file).parent for file, meta in data["members"].items()}
+    if not names or len(set(names)) != len(names) or not set(names) <= paths.keys():
+        raise ValueError("expected distinct workspace library names")
+    for meta in data["members"].values():
+        if meta["name"] in names and meta["features"]:
+            raise ValueError("precompiled workspace libraries cannot declare features")
+    return {name: paths[name] for name in names}
+
+
+def validate(options, data, inventory, relative):
+    if not options.export_pack:
+        info = data["workspace_libraries"]
+        if not isinstance(info, dict) or not isinstance(info.get("inputs"), dict):
+            raise ValueError("invalid workspace library inventory")
+        if not options.library_key or options.library_key != info["key"]:
+            raise ValueError("workspace library input mismatch: --library-key")
+        selected = packages(data, info["inputs"], relative)
+        if not options.package or set(options.package) & selected.keys():
+            raise ValueError("build application packages outside the precompiled set")
+        if inputs(options.source, selected, inventory) != info["inputs"]:
+            raise ValueError("workspace library sources changed: use the original pack or export again")
+        return selected.keys(), None
+    if options.export_pack.exists() or options.export_pack.is_symlink():
+        raise ValueError("choose a new directory for --export-pack")
+    if not options.package or set(options.package) & set(options.precompile):
+        raise ValueError("select only application packages outside the precompiled set")
+    selected = packages(data, options.precompile, relative)
+    # Take this snapshot before the regular workspace refresh. A source
+    # changed between refresh and compilation must not label an older rlib.
+    return (), inputs(options.source, selected, inventory)
+
+
+def edges(source, data, selected, relative):
+    """Map local dependencies before the packed manifest drops their edges."""
+    members = {meta["name"]: relative(path) for path, meta in data["members"].items()}
+    workspace = tomllib.loads((source / "Cargo.toml").read_text(encoding="utf-8"))
+    inherited = workspace.get("workspace", {}).get("dependencies", {})
+    result = {}
+    for owner, path in members.items():
+        member = tomllib.loads((source / path).read_text(encoding="utf-8"))
+        if owner in selected and member["package"].get("links"):
+            raise ValueError("precompiled workspace libraries cannot provide build metadata")
+        for table in (member, *member.get("target", {}).values()):
+            for group in ("dependencies", "build-dependencies"):
+                for alias, spec in table.get(group, {}).items():
+                    declared = spec
+                    if isinstance(spec, dict) and spec.get("workspace"):
+                        spec = inherited[alias]
+                    dep = spec.get("package", alias) if isinstance(spec, dict) else alias
+                    if dep not in members:
+                        continue
+                    if owner in selected and dep not in selected:
+                        raise ValueError(f"also precompile the local dependency {dep} of {owner}")
+                    if dep not in selected:
+                        continue
+                    if (group != "dependencies" or table is not member or dep != alias or
+                            any(isinstance(record, dict) and record.get("optional")
+                                for record in (declared, spec))):
+                        raise ValueError(f"unsupported workspace library dependency {owner} -> {dep}")
+                    if owner not in selected:
+                        result.setdefault(path.parent, set()).add(dep)
+    if not result:
+        raise ValueError("no application depends on the precompiled libraries")
+    return result
+
+
+def outputs(stream, work, objects, selected):
+    """Use only rlibs named by this Cargo invocation, including fresh units."""
+    manifests = {(work / path / "Cargo.toml").resolve(): name for name, path in selected.items()}
+    result = {}
+    for line in stream:
+        message = json.loads(line)
+        if message["reason"] != "compiler-artifact":
+            continue
+        name = manifests.get(Path(message["manifest_path"]).resolve())
+        target = message["target"]
+        if not name or target["kind"] == ["custom-build"]:
+            continue
+        if (name in result or target["kind"] not in (["lib"], ["rlib"]) or
+                target["crate_types"] not in (["lib"], ["rlib"]) or message["features"]):
+            raise ValueError(f"expected one ordinary, featureless library for {name}")
+        crate = target["name"]
+        archives = [Path(item) for item in message["filenames"] if item.endswith(".rlib")]
+        if (len(archives) != 1 or not re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", crate)
+                or archives[0].is_symlink() or not archives[0].is_file()
+                or not archives[0].resolve().is_relative_to(objects)):
+            raise ValueError(f"missing or unsafe Cargo library for {name}")
+        result[name] = (crate, archives[0])
+    if result.keys() != selected.keys():
+        raise ValueError("the build did not produce every requested workspace library")
+    return result
+
+
+def export(options, data, args, work, env, inventory, relative, before):
+    selected = packages(data, options.precompile, relative)
+    required = edges(options.source, data, selected, relative)
+    if options.export_pack.exists() or options.export_pack.is_symlink():
+        raise ValueError("choose a new directory for --export-pack")
+    with tempfile.TemporaryFile() as stream:
+        subprocess.run([*args, "--message-format=json-render-diagnostics"],
+                       cwd=work, env=env, stdout=stream, check=True)
+        stream.seek(0)
+        artifacts = outputs(stream, work, options.target_dir, selected)
+
+    output = options.export_pack
+    with tempfile.TemporaryDirectory(prefix=".local-libs-", dir=output.parent) as temp:
+        pack = Path(temp) / "pack"
+        libs = pack / "lib"
+        shutil.copytree(options.pack / "lib", libs)
+        result = deepcopy(data)
+        if inventory(libs) != data["files"]:
+            raise ValueError("dependency pack changed during export")
+        folder = libs / "workspace"
+        folder.mkdir()
+        for _, src in artifacts.values():
+            if (folder / src.name).exists():
+                raise ValueError("ambiguous workspace library filename")
+            shutil.copyfile(src, folder / src.name)
+        for path, record in result["units"].items():
+            unit = relative(path)
+            if unit.stem.startswith("build_script_"):
+                continue
+            # A consumer of an unfrozen intermediate still needs the
+            # transitive search path. Bind only direct dependencies by name.
+            record.extend(["-L", "dependency=workspace"])
+            for dep in sorted(required.get(unit.parent, ())):
+                crate, file = artifacts[dep]
+                record.extend(["--extern", f"{crate}=workspace/{file.name}"])
+        if inputs(options.source, selected, inventory) != before:
+            raise ValueError("workspace library sources changed during export")
+        result["files"].update({"workspace/" + k: v for k, v in inventory(folder).items()})
+        result["workspace_libraries"] = {"inputs": before, "key": options.library_key}
+        result["format"] = 3
+        (pack / "pack.json").write_text(json.dumps(result, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        pack.rename(output)
+    print(f"Exported {len(artifacts)} workspace libraries in {output}")

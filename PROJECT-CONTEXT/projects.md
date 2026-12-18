@@ -167,7 +167,8 @@ for the browser checks.
 
 In [the project driver](../tools/rust-import/src/project.rs), route
 `prepare` and `build` with an explicit `--pack` through the installed
-`native_pack.py` and `native_pack.rv` helpers. Hold the workspace
+`native_pack.py` and `native_pack.rv` helpers. Exporting or consuming
+workspace libraries also uses `native_libraries.py`. Hold the workspace
 lock through the helper's exit. Keep the caller's working directory
 for relative options. Arguments after the Cargo separator still pass
 to Cargo. A missing helper must stop the command without a Cargo build.
@@ -239,11 +240,23 @@ Run `python3 tests/native_pack.py build` with the compiler and importer.
 An optional second argument selects a cross target. Set
 `RUSTV_TEST_BUNDLED=1` for a kit containing both Rust and Cargo. The fixture
 relocates a pack, exercises an external proc macro and a build dependency,
-edits an ordinary RustV function and rejects stale inputs. Keep the two
-helper files together in portable and full native SDKs. A kit with the
+edits an ordinary RustV function and rejects stale inputs. Keep the
+pack helpers together in portable and full native SDKs. A kit with the
 helpers exercises both project commands as well as the staged workflow.
-Set `RUSTV_TEST_HELPER_ONLY=1` when testing the two helper files copied
+Set `RUSTV_TEST_HELPER_ONLY=1` when testing the helper files copied
 to an older kit without the new project commands.
+
+An explicit `build --export-pack` can add featureless workspace libraries
+to a new format 3 archive. [The exporter](../tools/native_libraries.py)
+requires a closed set of unconditional local dependencies. Capture only
+the rlibs in Cargo's JSON messages from this build. Check all files in
+the selected package trees before and after compilation and on use.
+Callers identify external build inputs with `--library-key`. The original
+format 2 pack and its adapter remain unchanged. On consumption remove the
+precompiled edges from the local manifests, bind direct libraries by name
+and provide a transitive search directory. See the
+[command limits](../docs/native-projects.md#precompile-workspace-libraries)
+and `python3 tests/native_libraries.py build`.
 
 Use the absolute SDK paths for every bundled Cargo and rustc invocation.
 Windows does not use a child's PATH for Python subprocess selection.

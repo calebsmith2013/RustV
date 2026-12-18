@@ -3,6 +3,7 @@
 ## Unreleased — after 0.0.8
 
 ### Added
+- A packed project build can [export selected workspace libraries](docs/native-projects.md#precompile-workspace-libraries) alongside its external dependencies. Supply a matching input key to reuse them when rebuilding an application in another checkout.
 
 ### Changed
 

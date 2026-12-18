@@ -248,7 +248,7 @@ def bundle(args, stage):
         shutil.copytree(ROOT / "ports/gitbox", stage / "ports/gitbox",
                         ignore=shutil.ignore_patterns("target", ".rustv", "__pycache__"))
         copy(ROOT / "tools/cargo_build.py", stage / "cargo_build.py")
-        for name in ("native_pack.py", "native_pack.rv"):
+        for name in ("native_pack.py", "native_pack.rv", "native_libraries.py"):
             copy(ROOT / "tools" / name, stage / name)
         for lock in ("stdlib/Cargo.lock", "tools/rust-import/Cargo.lock"):
             copy(ROOT / lock, stage / "sources/locks" / lock)

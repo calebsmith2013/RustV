@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Rebuild an application with two explicitly precompiled local libraries."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+KIT = Path(sys.argv[1] if len(sys.argv) > 1 else "build").resolve()
+SUFFIX = ".exe" if os.name == "nt" else ""
+COMPILER = KIT / ("rustv1" + SUFFIX)
+TARGET = sys.argv[2] if len(sys.argv) > 2 else None
+KEY = ["--library-key", "a" * 64]
+
+
+def write(path, text):
+    path.parent.mkdir(exist_ok=True, parents=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def package(path, name, code, deps="", main=False):
+    write(path / "Cargo.toml", f"""[package]
+name = "{name}"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+{deps}
+""")
+    write(path / "src" / ("main.rs" if main else "lib.rs"), code)
+
+
+with tempfile.TemporaryDirectory(prefix="RustV application libraries ") as tmp:
+    base = Path(tmp).resolve()
+    root = base / "input"
+    env = dict(os.environ, CARGO_HOME=str(base / "empty"), CARGO_NET_OFFLINE="true",
+               PYTHONDONTWRITEBYTECODE="1")
+    app = root / "apps/main"
+    lib = root / "libs/util"
+    write(root / "RustV.toml", "[workspace]\n")
+    write(root / "Cargo.toml", """[workspace]
+resolver = "2"
+members = ["libs/*", "apps/*"]
+exclude = ["vendor/add"]
+[workspace.dependencies]
+util = { path = "libs/util" }
+""")
+    package(root / "vendor/add", "add", "pub fn plus(n: u64) -> u64 { n + 1 }\n")
+    package(root / "libs/leaf", "leaf", "pub fn count() -> u64 { add::plus(5) }\n",
+            'add = { path = "../../vendor/add" }')
+    package(lib, "util", "pub fn count() -> u64 { leaf::count() + 1 }\n",
+            'leaf = { path = "../leaf" }')
+    write(lib / "build.rs", """fn main() {
+    assert!(std::env::var_os("RUSTV_FAIL_IF_BUILD_SCRIPT").is_none());
+}
+""")
+    package(root / "apps/helper", "helper", "pub fn read() -> u64 { util::count() }\n",
+            "util.workspace = true")
+    package(app, "example", 'mod policy; fn main() { println!("{}", policy::rustv::rv_next(helper::read())); }\n',
+            'helper = { path = "../helper" }', main=True)
+    subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, env=env, check=True)
+    project = base / "project"
+    subprocess.run([COMPILER, "project", "import", root, "-o", project], env=env, check=True)
+    edit = project / "apps/main/src/policy.rv"
+    write(edit, "fn next(int n) -> int { return n + 1; }\n")
+    pack = base / "dependencies"
+    export = base / "workspace pack"
+    destination = base / "fresh target"
+    producer = base / "producer"
+
+    def run(action, archive, *flags, output=None, error=None):
+        cmd = [COMPILER, "project", action, project, "--pack", archive, "--package", "example", *flags]
+        if output:
+            cmd.extend(["--target-dir", output])
+        if TARGET:
+            cmd.extend(["--target", TARGET])
+        if env.get("RUSTV_TEST_BUNDLED"):
+            cmd.append("--bundled")
+        result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=180)
+        if error:
+            assert result.returncode and error in result.stderr, result.stderr
+        else:
+            assert result.returncode == 0, result.stderr
+        return result.stderr
+
+    run("prepare", pack)
+    original = (pack / "pack.json").read_bytes()
+    flags = [*KEY, "--export-pack", export, "--precompile", "util"]
+    run("build", pack, *flags, "--precompile", "example", output=producer, error="outside the precompiled set")
+    run("build", pack, *flags, "--precompile", "util", output=producer, error="distinct workspace")
+    run("build", pack, *flags, "--precompile", "unknown", output=producer, error="distinct workspace")
+    run("build", pack, *KEY, "--export-pack", pack / "nested", "--precompile", "util",
+        output=producer, error="separate directory")
+    run("build", pack, *flags, output=producer, error="also precompile")
+    assert not export.exists()
+    flags += ["--precompile", "leaf"]
+    run("build", pack, *flags, output=producer)
+    assert (pack / "pack.json").read_bytes() == original
+    run("build", pack, *flags, output=producer, error="choose a new directory")
+    info = json.loads((export / "pack.json").read_bytes())
+    assert info["format"] == 3 and len(info["workspace_libraries"]["inputs"]) == 2
+    assert str(base) not in str(info)
+    assert len(list((export / "lib/workspace").glob("*.rlib"))) == 2
+    assert not list((pack / "lib").rglob("libutil*.rlib"))
+    shutil.rmtree(producer)
+    shutil.rmtree(pack)
+    export = export.rename(base / "moved")
+    env["RUSTV_FAIL_IF_BUILD_SCRIPT"] = "yes"
+    run("build", export, output=destination, error="--library-key")
+    run("build", export, "--library-key", "b" * 64, output=destination, error="input mismatch")
+    assert not destination.exists()
+    log = run("build", export, *KEY, output=destination)
+    assert "Compiling example " in log and "Compiling helper " in log
+    for name in ("leaf", "add", "util"):
+        assert "Compiling " + name + " " not in log
+    assert not (destination / ".native-pack/home/registry").exists()
+    suffix = SUFFIX if not TARGET else (".exe" if "windows" in TARGET else "")
+    binary = destination / (TARGET or "") / "debug" / ("example" + suffix)
+    assert binary.is_file()
+    if not TARGET:
+        assert subprocess.check_output([binary], text=True).strip() == "8"
+    before = binary.stat().st_mtime_ns
+    assert "Compiling " not in run("build", export, *KEY, output=destination)
+    assert binary.stat().st_mtime_ns == before
+    write(edit, "fn next(int n) -> int { return n + 2; }\n")
+    assert "Compiling example " in run("build", export, *KEY, output=destination)
+    if not TARGET:
+        assert subprocess.check_output([binary], text=True).strip() == "9"
+    library = project / "libs/util/src/lib.rv"
+    source = library.read_bytes()
+    old = library.stat()
+    library.write_bytes(source.replace(b"+ 1", b"+ 2"))
+    os.utime(library, ns=(old.st_atime_ns, old.st_mtime_ns))
+    run("build", export, *KEY, output=destination, error="library sources changed")
+    library.write_bytes(source)
+    archive = next((export / "lib/workspace").glob("*.rlib"))
+    old = archive.stat()
+    data = archive.read_bytes()
+    archive.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+    os.utime(archive, ns=(old.st_atime_ns, old.st_mtime_ns))
+    run("build", export, *KEY, output=destination, error="library inventory mismatch")
+    print("Verified workspace library closure, relocation, edits, input keys and damaged archives")
