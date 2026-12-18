@@ -221,3 +221,6 @@ the host toolchain provides `rustc` and `rust-lld`. The macOS linker needs
 compiler process. Avoid depending on a path inherited from rustup.
 `tests/lantern_component.py` clears loader paths and PATH for the
 installed export checks on both Apple architectures.
+`bootstrap/targets.rs` similarly prepends the embedded host `lib` for native
+compiler processes: rustc's `rust-objcopy` needs it when stripping optimized
+builds. `tests/reproducible.py` checks this with loader paths cleared.

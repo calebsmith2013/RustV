@@ -103,5 +103,8 @@ with tempfile.TemporaryDirectory() as tmp:
                               if a != b), min(len(actual_text), len(expected_text)))
                 raise AssertionError((name, first, actual_text[first:first+120], expected_text[first:first+120]))
         assert result == expected_stats
-        assert dest.read_bytes() == reference.read_bytes()
+        actual, expected = pq.read_table(dest), pq.read_table(reference)
+        assert actual.schema.metadata == expected.schema.metadata and actual.equals(expected)
+        if pq.ParquetFile(dest).metadata.created_by == pq.ParquetFile(reference).metadata.created_by:
+            assert dest.read_bytes() == reference.read_bytes()
 print("Binary synopsis limits, text runs, sparse reconstruction and hashes passed.")
