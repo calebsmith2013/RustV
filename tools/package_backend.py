@@ -71,7 +71,8 @@ for lesson in json.loads(files["docs/tutorials/lessons.json"].read_text()):
         if not directory.is_relative_to(root / "docs/tutorials") or not item.is_relative_to(directory):
             raise ValueError(f"unexpected lesson asset {item}")
         files[item.relative_to(root).as_posix()] = item
-for name in ("rustv1", "rustv-import", "sdk.version", "cargo_build.py", "librustv_std.rlib",
+for name in ("rustv1", "rustv-import", "sdk.version", "cargo_build.py", "native_pack.py", "native_pack.rv",
+             "librustv_std.rlib",
              "librustv_modules.rlib", "librustv_parquet.rlib", "librustv_audio.rlib", "librustv_lantern.rlib",
              "librustv_visual_check.rmeta", "librustv_visual_check.rlib"):
     files[name] = build / name

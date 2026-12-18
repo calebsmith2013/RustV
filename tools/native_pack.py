@@ -1,0 +1,434 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Prepare and consume precompiled external libraries for a staged native project.
+
+Only use trusted workspaces and packs. A pack can contain native code and
+host proc macros. Preparing one runs external build scripts. Building with
+one runs the project's own scripts and uses Cargo for local packages only.
+"""
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path, PureWindowsPath
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+HERE = Path(__file__).resolve().parent
+WRAPPER = HERE / "native_pack.rv"
+EXE = ".exe" if os.name == "nt" else ""
+DEPENDENCIES = ("dependencies", "build-dependencies", "dev-dependencies")
+FORMAT = 1
+
+
+def relative(name):
+    path = Path(name)
+    if (not path.parts or ".." in path.parts or path.as_posix() != name or
+            path.anchor or PureWindowsPath(name).anchor or "\\" in name or ":" in name):
+        raise ValueError(f"invalid pack path: {name}")
+    return path
+
+
+@contextmanager
+def exclusive(output):
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with (output.parent / ("." + output.name + ".lock")).open("a+b") as guard:
+        if os.name == "nt":
+            import msvcrt
+            guard.seek(0)
+            msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def files(root, excluded=()):
+    if root.is_symlink():
+        raise ValueError(f"unexpected link: {root}")
+    for base, dirs, names in os.walk(root):
+        for path in (*dirs, *names):
+            if (Path(base) / path).is_symlink():
+                raise ValueError(f"unexpected link in {root}: {path}")
+        if Path(base) == root:
+            dirs[:] = [d for d in dirs if d not in excluded]
+        for name in names:
+            path = Path(base) / name
+            if not path.is_file():
+                raise ValueError(f"expected regular file: {path}")
+            yield path.relative_to(root)
+
+
+def inventory(root):
+    return {p.as_posix(): digest(root / p) for p in sorted(files(root))}
+
+
+def put(root, name, data):
+    dest = root / name
+    if dest.is_file() and dest.read_bytes() == data:
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+
+
+def toolchain(options):
+    env = os.environ.copy()
+    for key in list(env):
+        if key.startswith("RUSTV_PACK_") or key in (
+            "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_TARGET_DIR", "CARGO_BUILD_TARGET",
+            "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_BUILD_DIR",
+        ):
+            del env[key]
+    if options.bundled:
+        folder = options.kit / "toolchain/rust/bin"
+        for name in ("rustc", "cargo"):
+            if not (folder / (name + EXE)).is_file():
+                raise ValueError(f"missing bundled {name} in {folder}")
+        env["PATH"] = str(folder) + os.pathsep + env["PATH"]
+        env["RUSTC"] = str(folder / ("rustc" + EXE))
+    env["CARGO_NET_OFFLINE"] = "true"
+    return env
+
+
+def identity(env):
+    flags = {k: v for k, v in env.items() if k in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS")
+             or k.startswith("CARGO_PROFILE_") or k.endswith("_RUSTFLAGS")}
+    return {
+        "rustc": subprocess.check_output([env.get("RUSTC", "rustc"), "-vV"], text=True, env=env),
+        "cargo": subprocess.check_output(["cargo", "--version"], text=True, env=env).strip(),
+        "flags": hashlib.sha256(json.dumps(flags, sort_keys=True).encode()).hexdigest(),
+        "adapter": digest(WRAPPER),
+    }
+
+
+def adapter(kit, work, env):
+    exe = work / ("native-pack" + EXE)
+    with (work / "native_pack.rs").open("wb") as out:
+        subprocess.run([kit / ("rustv1" + EXE), "project", "lower", WRAPPER],
+                       env=env, stdout=out, check=True)
+    subprocess.run([env.get("RUSTC", "rustc"), "--edition=2021", work / "native_pack.rs", "-o", exe],
+                   env=env, check=True)
+    return str(exe)
+
+
+def command(options):
+    args = ["cargo", "build", "--frozen"]
+    for name in options.package:
+        args.extend(["--package", name])
+    if options.target:
+        args.extend(["--target", options.target])
+    if options.features:
+        args.extend(["--features", options.features])
+    if options.release:
+        args.append("--release")
+    if options.jobs:
+        args.extend(["--jobs", str(options.jobs)])
+    return args
+
+
+def source_id(source, members):
+    names = {"Cargo.toml", "Cargo.lock", *members}
+    return {"inputs": {p: digest(source / relative(p)) for p in sorted(names)},
+            "vendor": inventory(source / "vendor")}
+
+
+def placeholders(source, stub, env):
+    """Copy manifests and inert targets. Never compile a project source into a pack."""
+    data = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--frozen", "--no-deps", "--format-version=1"], cwd=source, env=env))
+    if Path(data["workspace_root"]).resolve() != source:
+        raise ValueError("expected the staged Cargo workspace root")
+    packages = {}
+    for pkg in data["packages"]:
+        name = Path(pkg["manifest_path"]).resolve().relative_to(source).as_posix()
+        packages[name] = {"name": pkg["name"], "features": pkg["features"]}
+        for target in pkg["targets"]:
+            relative = Path(target["src_path"]).resolve().relative_to(source)
+            contents = b"fn main() {}\n" if set(target["kind"]) & {"bin", "custom-build"} else b"\n"
+            put(stub, relative, contents)
+    inputs = source_id(source, packages)
+    for path in inputs["inputs"]:
+        put(stub, path, (source / path).read_bytes())
+    if inputs["vendor"]:
+        shutil.copytree(source / "vendor", stub / "vendor")
+    return packages, inputs
+
+
+def toml_key(key):
+    return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else json.dumps(key, ensure_ascii=False)
+
+
+def inline(value):
+    # cargo metadata supplies the resolved member list. Keep source values
+    # such as workspace inheritance, package metadata and target declarations.
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{toml_key(k)} = {inline(v)}" for k, v in value.items()) + " }"
+    if isinstance(value, list):
+        return "[" + ", ".join(map(inline, value)) + "]"
+    return json.dumps(value, ensure_ascii=False, allow_nan=False)
+
+
+def local_manifest(path, members, member):
+    """Retain edges between workspace members and their Cargo feature graph."""
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    local = {m["name"] for m in members.values()}
+    data.pop("patch", None)
+    data.pop("replace", None)
+    tables = [data, *data.get("target", {}).values()]
+    if "workspace" in data:
+        tables.append(data["workspace"])
+    external = set()
+    for table in tables:
+        for group in DEPENDENCIES:
+            for name, dependency in list(table.get(group, {}).items()):
+                actual = dependency.get("package", name) if isinstance(dependency, dict) else name
+                if actual not in local:
+                    external.add(name)
+                    del table[group][name]
+    features = data.get("features", {})
+    if member:
+        # Cargo synthesizes a named feature for an optional dependency
+        # unless a dep: reference hides it. Keep that local cfg visible.
+        features = member["features"].copy()
+        data["features"] = features
+    for name, values in features.items():
+        features[name] = [v for v in values if v.removeprefix("dep:").split("/")[0].rstrip("?")
+                          not in external or (v in features and "/" not in v)]
+    for profile in data.get("profile", {}).values():
+        for name in list(profile.get("package", {})):
+            if name != "*" and name.split("@")[0] not in local:
+                del profile["package"][name]
+    lines = [f"{toml_key(k)} = {inline(v)}" for k, v in data.items() if not isinstance(v, dict)]
+    for name, table in data.items():
+        if isinstance(table, dict):
+            lines.append("[" + toml_key(name) + "]")
+            lines.extend(f"{toml_key(k)} = {inline(v)}" for k, v in table.items())
+    return ("\n".join(lines) + "\n").encode()
+
+
+def libraries(events, stubs, artifacts, destination, members, target):
+    """Take only external outputs named by this Cargo build, never a whole cache."""
+    local = set()
+    externs = {}
+    dirs = set()
+    for message in events:
+        if message["reason"] != "compiler-artifact":
+            continue
+        manifest = Path(message["manifest_path"]).resolve()
+        member = manifest.is_relative_to(stubs) and manifest.relative_to(stubs).as_posix() in members
+        for path in map(Path, message["filenames"]):
+            path = path.resolve()
+            if member:
+                local.add(path)
+                continue
+            if path.suffix not in (".rlib", ".so", ".dll", ".dylib"):
+                continue
+            source = path.relative_to(artifacts)
+            folder = "target" if target and source.parts[0] == target else "host"
+            relative = Path(folder, path.name)
+            dest = destination / relative
+            if dest.exists() and digest(dest) != digest(path):
+                raise ValueError(f"conflicting external libraries: {relative}")
+            dest.parent.mkdir(exist_ok=True)
+            shutil.copyfile(path, dest)
+            dirs.add(folder)
+            externs[path] = relative.as_posix()
+    return local, externs, dirs
+
+
+def bind_records(records, objects, pack, libraries):
+    local, externs, folders = libraries
+    native = {}
+    units = {}
+    for name in sorted(files(records)):
+        raw = (records / name).read_bytes().decode().split("\0")
+        result = [raw[0]]
+        for folder in sorted(folders):
+            result.extend(["-L", f"dependency={folder}"])
+        for flag, value in zip(raw[1::2], raw[2::2], strict=True):
+            key, sep, location = value.partition("=")
+            if not sep:
+                raise ValueError(f"unsupported {flag} {value}")
+            path = Path(location).resolve()
+            if flag == "--extern":
+                if path in local or path.with_suffix(".rmeta") in local:
+                    continue
+                if path.suffix == ".rmeta":
+                    path = path.with_suffix(".rlib")
+                if path not in externs:
+                    raise ValueError(f"unresolved external crate {key} in {name}")
+                result.extend(["--extern", key + "=" + externs[path]])
+            elif key == "native":
+                if path not in native:
+                    path.relative_to(objects)
+                    directory = f"native/{len(native)}"
+                    native[path] = directory
+                    for item in sorted(path.iterdir()):
+                        if item.suffix in (".a", ".lib", ".dylib", ".so", ".dll"):
+                            if item.is_symlink() or not item.is_file():
+                                raise ValueError(f"invalid native input {item}")
+                            dest = pack / "lib" / directory / item.name
+                            dest.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copyfile(item, dest)
+                result.extend(["-L", "native=" + native[path]])
+            elif key != "dependency":
+                raise ValueError(f"unsupported search directory {key} for {name}")
+        units[name.as_posix()] = result
+    if not units:
+        raise ValueError("Cargo emitted no workspace units")
+    return units
+
+
+def recipe(options, env):
+    return {"format": FORMAT, "toolchain": identity(env), "packages": options.package,
+            "target": options.target, "release": options.release, "features": options.features}
+
+
+def prepare(options, env):
+    output = options.pack
+    if output.exists():
+        raise ValueError(f"choose a new pack directory: {output}")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".prepare-", dir=output.parent) as temp:
+        work = Path(temp).resolve()
+        stubs = work / "stubs"
+        objects = work / "objects"
+        pack = work / "pack"
+        (pack / "lib").mkdir(parents=True)
+        members, inputs = placeholders(options.source, stubs, env)
+        data = recipe(options, env)
+        env.update(RUSTC_WORKSPACE_WRAPPER=adapter(options.kit, work, env),
+                   RUSTV_PACK_WORK=str(stubs), RUSTV_PACK_UNITS=str(work / "records"),
+                   RUSTV_PACK_CAPTURE="1", CARGO_TARGET_DIR=str(objects))
+        args = command(options) + ["--message-format=json-render-diagnostics"]
+        with tempfile.TemporaryFile(mode="w+b") as events:
+            subprocess.run(args, cwd=stubs, env=env, check=True, stdout=events)
+            events.seek(0)
+            built = libraries(map(json.loads, events), stubs, objects, pack / "lib", members, options.target)
+        units = bind_records(work / "records", objects, pack, built)
+        data.update(members=members, source=inputs, units=units, files=inventory(pack / "lib"))
+        if source_id(options.source, members) != inputs:
+            raise ValueError("project dependencies changed during preparation")
+        (pack / "pack.json").write_text(json.dumps(data, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        pack.rename(output)
+        print(f"Prepared {len(data['files'])} libraries for {len(units)} units in {output}")
+
+
+def refresh(source, work, members):
+    """Keep asset paths and stable mtimes, including files used by sibling packages."""
+    work.mkdir(exist_ok=True)
+    old = set(files(work))
+    manifests = {"Cargo.toml", *members}
+    for name in files(source, ("target", ".git", ".rustv", "vendor", ".cargo")):
+        if name == Path("Cargo.lock"):
+            continue
+        original = source / name
+        if name.as_posix() in manifests:
+            data = local_manifest(original, members, members.get(name.as_posix()))
+        else:
+            data = original.read_bytes()
+        put(work, name, data)
+        if os.name != "nt":
+            (work / name).chmod(original.stat().st_mode & 0o777)
+        old.discard(name)
+    for name in old - {Path("Cargo.lock")}:
+        (work / name).unlink()
+
+
+def build(options, env):
+    pack = options.pack
+    plan = pack / "pack.json"
+    data = json.loads(plan.read_bytes())
+    for k, v in recipe(options, env).items():
+        if data.get(k) != v:
+            raise ValueError(f"native pack mismatch: {k}")
+    members = data["members"]
+    if data["source"] != source_id(options.source, members):
+        raise ValueError("project manifests, lockfile or vendor sources changed")
+    if data["files"] != inventory(pack / "lib"):
+        raise ValueError("native pack library inventory mismatch")
+    output = options.target_dir
+    output.mkdir(parents=True, exist_ok=True)
+    cache = output / ".native-pack"
+    stamp = cache / "identity"
+    pack_id = digest(plan)
+    if not stamp.exists():
+        if any(output.iterdir()):
+            raise ValueError("choose an empty target directory for the first packed build")
+        cache.mkdir()
+        stamp.write_text(pack_id, encoding="ascii")
+    elif stamp.read_text(encoding="ascii") != pack_id:
+        raise ValueError("use a separate target directory for a different pack")
+    work = cache / "workspace"
+    refresh(options.source, work, members)
+    for name, values in data["units"].items():
+        put(cache / "units", relative(name), "\0".join(values).encode())
+    wrapper = cache / ("native-pack" + EXE)
+    if not wrapper.exists():
+        adapter(options.kit, cache, env)
+    env.update(RUSTC_WRAPPER=str(wrapper), RUSTV_PACK_WORK=str(work), CARGO_HOME=str(cache / "home"),
+               RUSTV_PACK_UNITS=str(cache / "units"), RUSTV_PACK_LIBS=str(pack / "lib"),
+               CARGO_TARGET_DIR=str(output))
+    if not (work / "Cargo.lock").exists():
+        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=work, env=env, check=True)
+    resolved = tomllib.loads((work / "Cargo.lock").read_text(encoding="utf-8"))
+    names = {pkg["name"] for pkg in members.values()}
+    if any("source" in p or p["name"] not in names for p in resolved["package"]):
+        raise ValueError("packed build must contain only local workspace packages")
+    subprocess.run(command(options), cwd=work, env=env, check=True)
+
+
+def parse():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("prepare", "build"))
+    parser.add_argument("source", type=Path, help="staged native project with Cargo.lock")
+    parser.add_argument("--pack", type=Path, required=True)
+    parser.add_argument("--kit", type=Path, default=HERE, help="directory containing rustv1 and rustv-import")
+    parser.add_argument("--bundled", action="store_true", help="use the kit's embedded Cargo and Rust compiler")
+    parser.add_argument("--target-dir", type=Path, help="dedicated directory for local outputs")
+    parser.add_argument("--target", help="one installed backend target triple")
+    parser.add_argument("--package", action="append", default=[])
+    parser.add_argument("--features")
+    parser.add_argument("--release", action="store_true")
+    parser.add_argument("--jobs", type=int)
+    args = parser.parse_args()
+    if (args.action == "build") != bool(args.target_dir):
+        parser.error("provide --target-dir only for build")
+    if args.jobs is not None and args.jobs < 1:
+        parser.error("jobs must be positive")
+    if args.target and not re.fullmatch(r"[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)+", args.target):
+        parser.error("expected a target triple")
+    paths = []
+    for key in ("source", "kit", "pack", "target_dir"):
+        value = getattr(args, key)
+        if value is None:
+            continue
+        path = value.resolve()
+        if key != "kit":
+            if any(path.is_relative_to(p) or p.is_relative_to(path) for p in paths):
+                parser.error("use separate project, pack and output directories")
+            paths.append(path)
+        setattr(args, key, path)
+    return args
+
+
+if __name__ == "__main__":
+    options = parse()
+    try:
+        env = toolchain(options)
+        with exclusive(options.target_dir or options.pack):
+            if options.action == "prepare":
+                prepare(options, env)
+            else:
+                build(options, env)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"native pack: {exc}")

@@ -99,6 +99,56 @@ works for target dependencies and workspace dependency tables. Source
 manifests stay unchanged. Cargo runs from the original project so relative
 paths in its `.cargo/config.toml` still refer to local files.
 
+## Reuse compiled dependencies
+
+The optional `native_pack.py` tool separates external dependency compilation
+from editing the native project. It requires Python 3.11 or later. Use a
+trusted SDK, project and pack. Build scripts and procedural macros run on
+the host. A checksum detects changed files but does not establish the
+identity of the publisher.
+
+Use a single staged Cargo workspace with a lockfile. Start with an empty
+`[workspace]` table in the project's `RustV.toml` for stable paths. Fetch
+locked sources on the preparation machine if needed. The tool itself runs
+Cargo offline. Keep the pack and build directories outside the staged tree.
+
+```sh
+kit=/absolute/path/to/sdk
+staged=$("$kit/rustv1" project stage port)
+python3 "$kit/native_pack.py" prepare "$staged" --pack ./libs --package example
+python3 "$kit/native_pack.py" build "$staged" --pack ./libs --package example --target-dir ./local
+```
+
+Pass `--bundled` to both steps to select a kit's embedded Rust compiler
+and Cargo. Otherwise both come from the environment. Add `--target TRIPLE`
+for one installed backend target. Supply its normal linker, SDK and native
+tools. Repeat `--package` for multiple packages. Use the same package order,
+`--features`, `--target` and `--release` selections in both commands.
+`--jobs` can change independently.
+
+Preparation substitutes inert targets for the application's sources and
+build scripts. It collects the external libraries Cargo selected, including
+transitive dependencies, host macros and native archives. The pack contains
+compiled code, a binding table and input hashes. Keep any redistribution
+of compiled dependencies consistent with your project's licensing and
+privacy requirements. Debug builds may embed local paths.
+
+Move the complete pack to another directory or a machine with the same
+host, compiler, Cargo, target and build settings. After editing source,
+stage it again and repeat only the build step. It keeps its own Cargo
+home, manifest copies and output cache. The example produces
+`local/debug/example` on a Unix host. An explicit target adds its triple
+before the profile. A changed lockfile, manifest, vendor tree, compiler,
+profile or feature selection requires a fresh pack and output directory.
+
+This workflow covers normal application builds. Use regular project
+commands to run tests. Keep local external path dependencies under a
+workspace-level `vendor` directory, outside the workspace membership.
+All member projects must live inside the staged root. The pack handles
+Rust library dependencies and native search paths inside Cargo's output
+tree. Projects that need other native search paths, dependency source
+trees or custom build-script metadata should use the normal Cargo build.
+
 ## Show editor locations
 
 Use Cargo's short format for one-based file, line and column locations.

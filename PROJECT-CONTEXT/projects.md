@@ -138,6 +138,31 @@ compare every project with its offline ZIP. Test collisions and a missing
 or mismatched manual there. See [editor context](editor.md#function-exercises)
 for the browser checks.
 
+## Native dependency packs
+
+`tools/native_pack.py` prepares external libraries for a staged workspace.
+It uses Cargo's target descriptions to create inert local packages. The
+real workspace sources and build scripts stay out of the dependency build.
+The [native adapter](../tools/native_pack.rv) records only dependency and
+search path arguments plus local feature selections. Cargo's JSON artifacts
+identify transitive libraries. Use these records across Cargo versions
+with different layouts. Never copy an entire cache or retain raw compiler
+commands, environment dumps or application source in a pack.
+
+At build time a separate manifest tree retains local dependencies, assets,
+build scripts and features. A private Cargo home and a local-only lockfile
+keep external resolution out of this step. The adapter checks each unit
+and binds packaged libraries. Keep the hash checks before the build.
+The [commands and limits](../docs/native-projects.md#reuse-compiled-dependencies)
+apply to a single staged root and one backend target at a time.
+
+Run `python3 tests/native_pack.py build` with the compiler and importer.
+An optional second argument selects a cross target. Set
+`RUSTV_TEST_BUNDLED=1` for a kit containing both Rust and Cargo. The fixture
+relocates a pack, exercises an external proc macro and a build dependency,
+edits an ordinary RustV function and rejects stale inputs. Keep the two
+helper files together in portable and full native SDKs.
+
 ## Browser files
 
 The playground keeps `main.rv` in the editor draft and passes other sources as UTF-8 `.rv` attachments. The frontend accepts an array of filename and source pairs through `compile_project`. Tokens carry a file index for local imports, diagnostics and embeds. Keep the single-file protocol compatible. Project ZIPs add a derived `RustV.toml` with explicit helper names, so nested sources work after extraction.

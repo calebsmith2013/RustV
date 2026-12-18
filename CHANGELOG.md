@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Native dependency packs](docs/native-projects.md#reuse-compiled-dependencies) let a staged project use precompiled libraries, build dependencies and host proc macros with an empty Cargo home. Prepare a pack once per compiler, target, profile and feature selection. A packed build checks its inputs before compiling workspace members.
+
 - [API guide checks](docs/README.md#maintain-the-guides) can compare generated modules, host callbacks, C headers and slice bindings across all three compiler stages. Use `python3 tests/docs_api.py --from-source --stages` to include full type checks for SDK and Rust imports.
 
 - Cross-target checks now compare fixed-width arithmetic, hashed collection order, bit sets, rings, binary reads and error propagation with an independent model. A streaming decoder feeds fixed-size records through a generic trait into a hash map and checks captured values on both exit paths. A failing program also checks deferred cleanup and how each target reports the error.

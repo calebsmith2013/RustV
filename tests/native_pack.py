@@ -1,0 +1,183 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Build an edited native project with a moved pack and a fresh Cargo home."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+KIT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "build"
+TARGET = sys.argv[2] if len(sys.argv) > 2 else None
+SUFFIX = ".exe" if os.name == "nt" else ""
+
+
+def write(path, text):
+    path.parent.mkdir(exist_ok=True, parents=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def package(folder, name, extra, code):
+    write(folder / "Cargo.toml", f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n{extra}')
+    write(folder / "src/lib.rs", code)
+
+
+with tempfile.TemporaryDirectory(prefix="RustV native packs ") as folder:
+    box = Path(folder).resolve()
+    root = box / "examples"
+    user = root / "modules/tool"
+    history = box / "history"
+    env = dict(os.environ, CARGO_HOME=str(box / "cargo"), CARGO_NET_OFFLINE="true",
+               RUSTV_BUILD_HISTORY=str(history), PYTHONDONTWRITEBYTECODE="1")
+    write(root / "RustV.toml", "[workspace]\n")
+    write(root / "Cargo.toml", """[workspace]
+members = ["modules/*"]
+exclude = ["vendor", "vendor/count", "vendor/add", "vendor/declare"]
+resolver = "2"
+[workspace.dependencies]
+measure = { path = "vendor/count", package = "count" }
+""")
+    package(root / "vendor/add", "add", "", "pub fn plus(a: u64) -> u64 { a + 1 }\n")
+    package(root / "vendor/count", "count", '[dependencies]\nadd = { path = "../add" }\n',
+            "pub fn number() -> u64 { add::plus(5) }\n")
+    write(root / "vendor/count/build.rs", """fn main() {
+    use std::io::Write;
+    let native = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(native.join("libmarker.a"), b"!<arch>\\n").unwrap();
+    std::fs::write(native.join("ignored-private-data.txt"), b"fixture").unwrap();
+    println!("cargo:rustc-link-search=native={}", native.display());
+    let mut f = std::fs::OpenOptions::new().create(true).append(true)
+        .open(std::env::var("RUSTV_BUILD_HISTORY").unwrap()).unwrap();
+    f.write_all(b"dependency\\n").unwrap();
+}
+""")
+    package(root / "vendor/declare", "declare", "[lib]\nproc-macro = true\n", """
+extern crate proc_macro;
+#[proc_macro]
+pub fn number(_: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    "3u64".parse().unwrap()
+}
+""")
+    package(root / "modules/scalar", "scalar", '[dependencies]\nmeasure.workspace = true\n',
+            "pub fn scale() -> u64 { measure::number() }\n")
+    package(user, "sample-tool", """[dependencies]
+scalar = { path = "../scalar" }
+declare = { path = "../../vendor/declare", optional = true }
+[build-dependencies]
+measure.workspace = true
+[features]
+extra = ["dep:declare"]
+""", """
+#[cfg(feature="extra")]
+pub fn value() -> u64 { scalar::scale() + declare::number!() }
+#[cfg(not(feature="extra"))]
+pub fn value() -> u64 { 0 }
+""")
+    write(user / "build.rs", """fn main() {
+    assert_eq!(measure::number(), 6);
+    println!("cargo:rustc-env=LABEL={}", include_str!("../scalar/title.txt"));
+}
+""")
+    write(root / "modules/scalar/title.txt", "answer")
+    main = user / "src/main.rv"
+    write(main, """use rust native;
+mod math;
+fn main() {
+    println!("{} {}", env!("LABEL"), math::rustv::rv_next(sample_tool::value()));
+}
+""")
+    policy = user / "src/math.rv"
+    write(policy, "fn next(int n) -> int { return n + 1; }\n")
+    # Cargo uses the staged .rs entry point to discover the binary.
+    subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, env=env, check=True)
+
+    def stage():
+        cli = KIT / ("rustv1" + SUFFIX)
+        return Path(subprocess.check_output([cli, "project", "stage", root], env=env, text=True).strip())
+
+    source = stage()
+    home = box / "clean home"
+    output = box / "separate target"
+    archive = box / "temporary pack"
+    flags = ["--package", "sample-tool", "--features", "extra"]
+    if env.get("RUSTV_TEST_BUNDLED"):
+        flags.append("--bundled")
+    if TARGET:
+        flags += ["--target", TARGET]
+
+    def invoke(action, expected=None):
+        script = KIT / "native_pack.py"
+        if not script.is_file():
+            script = ROOT / "tools/native_pack.py"
+        command = [sys.executable, script, action, source, "--kit", KIT, "--pack", archive, *flags]
+        if action == "build":
+            command += ["--target-dir", output]
+        result = subprocess.run(command, cwd=box, env=env, capture_output=True, text=True, timeout=180)
+        if expected is None:
+            assert result.returncode == 0, (result.stdout, result.stderr)
+        else:
+            assert result.returncode and expected in result.stderr, result.stderr
+
+    invoke("prepare")
+    count = history.read_bytes()
+    assert count and count.splitlines() == [b"dependency"] * len(count.splitlines())
+    assert str(box) not in (archive / "pack.json").read_text(encoding="utf-8")
+    assert not list(archive.rglob("*.rs"))
+    assert not list(archive.rglob("*sample_tool*"))
+    assert list(archive.rglob("libmarker.a"))
+    assert not list(archive.rglob("ignored-private-data.txt"))
+    plan = json.loads((archive / "pack.json").read_bytes())
+    assert not any("scalar" in p for p in plan["files"])
+    archive = archive.rename(box / "moved library pack")
+    env["CARGO_HOME"] = str(home)
+    invoke("build")
+    suffix = (".exe" if "windows" in TARGET else "") if TARGET else SUFFIX
+    binary = output / (TARGET or "") / "debug" / ("sample-tool" + suffix)
+    assert binary.is_file()
+    if TARGET is None:
+        assert subprocess.check_output([binary], text=True).strip() == "answer 10"
+    else:
+        with binary.open("rb") as f:
+            header = f.read(4)
+        if "windows" in TARGET:
+            assert header.startswith(b"MZ")
+        if "linux" in TARGET:
+            assert header == b"\x7fELF"
+    before = binary.stat().st_mtime_ns
+    invoke("build")
+    assert binary.stat().st_mtime_ns == before
+    write(policy, "fn next(int n) -> int { return n + 2; }\n")
+    assert stage() == source
+    invoke("build")
+    if TARGET is None:
+        assert subprocess.check_output([binary], text=True).strip() == "answer 11"
+    assert history.read_bytes() == count
+    assert not (home / "registry").exists()
+    assert not (output / ".native-pack/home/registry").exists()
+    flags[3] = "missing"
+    invoke("build", "mismatch: features")
+    flags[3] = "extra"
+    level = env.get("CARGO_PROFILE_DEV_OPT_LEVEL")
+    env["CARGO_PROFILE_DEV_OPT_LEVEL"] = "0" if level == "1" else "1"
+    invoke("build", "mismatch: toolchain")
+    if level is None:
+        del env["CARGO_PROFILE_DEV_OPT_LEVEL"]
+    else:
+        env["CARGO_PROFILE_DEV_OPT_LEVEL"] = level
+    lock = source / "Cargo.lock"
+    original = lock.read_bytes()
+    lock.write_bytes(original + b"\n")
+    invoke("build", "lockfile or vendor")
+    lock.write_bytes(original)
+    vendor = source / "vendor/count/src/lib.rs"
+    original = vendor.read_bytes()
+    vendor.write_bytes(original + b"\n")
+    invoke("build", "lockfile or vendor")
+    vendor.write_bytes(original)
+    lib = next(archive.rglob("*.rlib"))
+    lib.write_bytes(b"broken")
+    invoke("build", "inventory mismatch")
+    assert history.read_bytes() == count
+
+print("Native pack relocation, proc macros, transitive dependencies, build scripts, edits and stale inputs passed")

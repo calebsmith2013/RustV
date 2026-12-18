@@ -1,0 +1,80 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Cargo owns first-party features and build scripts. Save only the compiler
+// inputs that select dependencies. A consumer never replays arbitrary flags.
+use std::{env, fs, io, path::{Path, PathBuf}, process::{Command, ExitCode}};
+
+fn field(&[text] args, &str name) -> io::Result<text> {
+    let value = args.windows(2).find(|p| p[0] == name)
+        .map(|p| p[1].clone()).ok_or_else(|| io::Error::other(format!("missing {name}")))?;
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+        return err(io::Error::other(format!("invalid {name}")));
+    }
+    ok(value)
+}
+
+fn directory(&str key) -> io::Result<PathBuf> {
+    env::var_os(key).map(PathBuf::from).ok_or_else(|| io::Error::other(format!("missing {key}")))
+}
+
+fn bind(&mut Command compiler, &[text] args) -> io::Result<()> {
+    let workspace = directory("RUSTV_PACK_WORK")?.canonicalize()?;
+    let package = directory("CARGO_MANIFEST_DIR")?.canonicalize()?;
+    let relative = package.strip_prefix(&workspace)
+        .map_err(|_| io::Error::other("package outside the packed workspace"))?;
+    let name = field(args, "--crate-name")?;
+    let kind = field(args, "--crate-type")?;
+    let directory = directory("RUSTV_PACK_UNITS")?.join(relative);
+    let record = directory.join(format!("{name}.{kind}"));
+    let mut features: list<text> = args.windows(2)
+        .filter(|p| p[0] == "--cfg" && p[1].starts_with("feature="))
+        .map(|p| p[1].clone()).collect();
+    features.sort();
+    let selection = features.join(",");
+    if env::var_os("RUSTV_PACK_CAPTURE").is_some() {
+        let mut values = vec![selection];
+        for pair in args.windows(2) {
+            if pair[0] == "--extern" || pair[0] == "-L" {
+                values.extend_from_slice(pair);
+            }
+        }
+        fs::create_dir_all(directory)?;
+        return fs::write(record, values.join("\0"));
+    }
+
+    let libs = env::var_os("RUSTV_PACK_LIBS").map(PathBuf::from)
+        .ok_or_else(|| io::Error::other("missing pack directory"))?;
+    let saved = fs::read_to_string(&record)
+        .map_err(|e| io::Error::other(format!("unprepared unit {} ({e})", record.display())))?;
+    let mut values = saved.split('\0');
+    if values.next() != some(selection.as_str()) {
+        return err(io::Error::other(format!("different feature selection for {name}")));
+    }
+    while let some(flag) = values.next() {
+        let (key, file) = values.next().and_then(|s| s.split_once('='))
+            .ok_or_else(|| io::Error::other("incomplete native binding"))?;
+        let path = Path::new(file);
+        if !matches!(flag, "--extern" | "-L") || file.is_empty()
+            || !path.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+            return err(io::Error::other("invalid native binding"));
+        }
+        compiler.arg(flag).arg(format!("{key}={}", libs.join(path).display()));
+    }
+    ok(())
+}
+
+fn main() -> io::Result<ExitCode> {
+    let mut raw = env::args_os().skip(1);
+    let mut compiler = Command::new(raw.next().ok_or_else(|| io::Error::other("missing rustc"))?);
+    let args: list<text> = raw.map(|s| s.into_string()
+        .map_err(|_| io::Error::other("native packs require UTF-8 paths")))
+        .collect::<io::Result<_>>()?;
+    compiler.args(&args);
+    let output = args.iter().any(|s| s == "--emit" || s.starts_with("--emit="));
+    let query = args.iter().any(|s| matches!(s.as_str(), "-vV" | "-V" | "--version" | "--print")
+        || s.starts_with("--print="));
+    if output || !query {
+        bind(&mut compiler, &args)?;
+    }
+    ok(ExitCode::from(compiler.status()?.code().unwrap_or(1) as u8))
+}
