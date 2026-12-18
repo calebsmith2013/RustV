@@ -2,6 +2,8 @@
 //! Work on a fresh staging tree. Native compilation is always explicit:
 // importing and checking syntax do not execute package code.
 use crate::project_syntax as syntax;
+#[path = "project_cache.rs"]
+mod cache;
 #[path = "project_diagnostics.rs"]
 mod diagnostics;
 #[path = "project_workers.rs"]
@@ -210,7 +212,7 @@ enum Conversion<'a> {
     Import,
     Emit,
     // The previous tree, if any, supplies unchanged generated files.
-    Stage(Option<&'a Path>),
+    Stage(Option<&'a Path>, Option<&'a cache::Index>),
 }
 
 fn convert(
@@ -220,10 +222,10 @@ fn convert(
     modules_only: bool,
 ) -> Result<(), String> {
     let importing = matches!(mode, Conversion::Import);
-    let for_cargo = matches!(mode, Conversion::Stage(_));
-    let previous = match mode {
-        Conversion::Stage(previous) => previous,
-        _ => None,
+    let for_cargo = matches!(mode, Conversion::Stage(..));
+    let (previous, index) = match mode {
+        Conversion::Stage(previous, index) => (previous, index),
+        _ => (None, None),
     };
     let mut paths = Vec::new();
     files(root, Path::new(""), &mut paths)?;
@@ -249,11 +251,14 @@ fn convert(
         }
         modules.push(path);
     }
-    let converted = workers::translate(modules.len(), |index| {
-        let input = root.join(modules[index]);
+    let converted = workers::translate(modules.len(), |i| {
+        let input = root.join(modules[i]);
         let source = read(&input)?;
         let result = if importing {
             syntax::import(&source)
+        } else if let Some(index) = index.filter(|_| source.starts_with(syntax::HEADER)) {
+            let old = previous.map(|root| root.join(modules[i].with_extension(format)));
+            index.lower(&source, old.as_deref())
         } else {
             lower(&input, &source, for_cargo)
         };
@@ -387,7 +392,7 @@ fn cargo(action: &str, project: &Path, args: &[OsString]) -> Result<(), String> 
         stage.root.clone()
     } else {
         let work = env::temp_dir().join(format!("rustv-cargo-{}", std::process::id()));
-        convert(&project, Some(&work), Conversion::Stage(None), false)?;
+        convert(&project, Some(&work), Conversion::Stage(None, None), false)?;
         work
     };
     let mut cargo = Command::new("cargo");

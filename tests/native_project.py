@@ -164,6 +164,10 @@ def conversion_workers(root, project):
     assert snapshot(first) == snapshot(second)
     staged = Path(os.fsdecode(project("stage", port, jobs=4)).strip())
     previous = snapshot(staged)
+    reuse_translations(port, staged, project)
+    assert previous == snapshot(staged)
+    index = staged.parent / ".rustv-native-v1"
+    known = index.read_bytes()
     for i in (33, 7, 25):
         (port / f"src/item_{i}.rv").write_bytes(b"use rust native;\nfn broken(\n")
     serial = project("stage", port, jobs=1, fail=True)
@@ -171,10 +175,56 @@ def conversion_workers(root, project):
     assert serial == parallel, (serial, parallel)
     assert parallel.index(b"item_25.rv") < parallel.index(b"item_33.rv") < parallel.index(b"item_7.rv")
     assert previous == snapshot(staged)
+    assert index.read_bytes() == known
     failed = root / "incomplete"
     project("emit", port, "-o", failed, jobs=4, fail=True)
     assert not failed.exists()
     assert b"RUSTV_PROJECT_JOBS" in project("verify", port, jobs=0, fail=True)
+
+
+def reuse_translations(port, staged, project):
+    def stage():
+        return project("stage", port, jobs=4, stderr=True)
+
+    def overwrite(path, data):
+        old = path.stat()
+        assert old.st_size == len(data)
+        path.write_bytes(data)
+        os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+
+    # Only the native translations qualify. The 12 synchronous modules
+    # still use the separate compiler on every refresh.
+    index = staged.parent / ".rustv-native-v1"
+    table = index.read_bytes()
+    assert b"reused 36 native translations" in stage()
+    assert index.read_bytes() == table
+    original = port / "src/item_11.rv"
+    target = staged / "src/item_11.rs"
+    source, output = original.read_bytes(), target.read_bytes()
+    edited = output.replace(b"item_11", b"other11")
+    assert edited != output
+    overwrite(original, source.replace(b"item_11", b"other11"))
+    assert b"reused 35 native translations" in stage()
+    assert target.read_bytes() == edited
+    overwrite(target, output)
+    assert b"reused 35 native translations" in stage()
+    assert target.read_bytes() == edited
+    target.unlink()
+    assert b"reused 35 native translations" in stage()
+    assert target.read_bytes() == edited
+    overwrite(original, source)
+    assert b"reused 35 native translations" in stage()
+    assert target.read_bytes() == output
+    assert index.read_bytes() == table
+    # Simulate a different importer, a partial write, and a workspace
+    # created by a version without the table.
+    for bad in (bytes([table[0] ^ 1]) + table[1:], table[:-1], None):
+        if bad is None:
+            index.unlink()
+        else:
+            index.write_bytes(bad)
+        assert b"reused" not in stage()
+        assert index.read_bytes() == table and target.read_bytes() == output
 
 
 def diagnostics(root, project):

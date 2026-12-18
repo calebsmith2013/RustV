@@ -101,6 +101,14 @@ If Cargo created a lockfile in the generated tree, the driver keeps it while
 the generated manifest stays unchanged. Copy that lockfile to the source
 project to pin those versions permanently.
 
+On repeat builds the driver can reuse a previous native translation.
+It checks a SHA-256 digest covering the entire RustV source and its
+generated Rust file. A change to either file or the importer triggers
+translation again. The compiler reports how many native modules it
+reused. Ordinary RustV modules still run through the synchronous compiler.
+Keep this generated workspace private to the project. Deleting the
+generated tree also discards the translation cache.
+
 For a dependency still written in Rust, leave its path out of the sibling
 and mount lists. A relative dependency outside the staged packages in a
 top-level `Cargo.toml` is resolved against its original directory. This also
