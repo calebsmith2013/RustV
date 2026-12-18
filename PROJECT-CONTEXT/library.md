@@ -8,6 +8,12 @@
 - After changing an export run `python3 tools/standard_signatures.py --write`. Commit `bootstrap/standard.api`, `bootstrap/records.api`, `bootstrap/library_types.api` and `bootstrap/lsp/catalog.api` with the source. All four use `tools/docs_api.py`. The compiler and editor share generic signatures and field layouts. The editor table adds parameter names and full signatures for native ABI calls. Public SDK package signatures live alongside the standard signatures under `sdk/`. `check-bootstrap` runs `python3 tools/standard_signatures.py` to check all four tables and `python3 tests/lsp.py --catalog` to verify completions.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/docs_api.cjs` and `python3 tests/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Identifier and QR dependencies
+
+The native identifier module uses `cuid` 2 to remove the older dependency on `base36` and the unmaintained [`failure` crate](https://rustsec.org/advisories/RUSTSEC-2020-0036.html). The generator returns a string directly. Keep the `result<text>` signature of `ids.cuid1` in [the adapter](../stdlib/modules/ids.rs) and test saved identifiers as well as new values with `build/rustv1 run tests/identifiers.rv`.
+
+The native and browser QR readers share [the decoder](../stdlib/modules/qr.rs). Update `rqrr` in both `stdlib/modules/Cargo.toml` and `playground/Cargo.toml` so their lockfiles both use [a corrected version of `lru`](https://rustsec.org/advisories/RUSTSEC-2026-0002.html). Follow the [mirror update procedure](../stdlib/vendor/README.md#updating-the-mirror), then run `make compiler docs`, `build/rustv1 run tests/qr.rv` and `python3 tests/docs.py`.
+
 ## Integer arithmetic
 
 The `integer` bound and its host traits in `bootstrap/scalar.rs` cover all eight integer types. Shifts reduce the count modulo `T::WIDTH`. Preserve unsigned bit patterns at the source width for base formatting and use signed mathematical values for checked conversions. `stdlib/modules/math.rs` delegates overflow decisions to the matching integer primitive. Keep integer operations above the hosted floating-point boundary for `no_std` slices. Both embedded emitters map the trait import into the generated module. Register generic host functions with `native_parameters` in `tools/standard_signatures.py` so both the solver and editor know their bounds.

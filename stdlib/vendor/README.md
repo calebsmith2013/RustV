@@ -2,7 +2,7 @@
 
 Each `.crate` is an unmodified, gzip-compressed source tarball with the files that the upstream author distributed. Use `tar -tzf` to list its contents. The mirror covers the standard library, Rust importer, portable driver, browser playground and SDK compatibility tests. Their Cargo lockfiles select the complete set of registry packages, including transitive dependencies and platform-specific releases. `graphics.lock` lists the public registry inputs of the engine. Keep separate archives for distinct versions of the same crate.
 
-`make compiler` and `make sdk-linux` use the local mirror and Cargo's locked, offline mode. They need a compatible Rust toolchain and native development files. They work with an empty Cargo home. An engine-enabled build also needs the authorized LanternEngine checkout. A project with `use rust` imports supplies its own manifest and manages its own dependencies.
+`make compiler` and `make sdk-linux` use the local mirror and Cargo's locked, offline mode. They need a compatible Rust toolchain and native development files. They work with an empty Cargo home. An engine-enabled build also needs a [LanternEngine](https://github.com/ktheindifferent/LanternEngine) checkout containing the pinned revision. A project with `use rust` imports supplies its own manifest and manages its own dependencies.
 
 ## How the builder uses a release
 
@@ -31,6 +31,6 @@ make compiler
 
 Only `--refresh` asks Cargo to fetch sources. The script copies releases whose digests match the locks. It reports any obsolete archives for manual review. Move superseded unpacked versions out of `build/registry`. Commit the lockfile and archive changes together.
 
-When changing the pinned engine revision, use an authorized checkout at that commit and run `python3 tools/vendor_sdk.py --graphics-lock "$LANTERN_ENGINE_DIR/Cargo.lock" --refresh`. Only the names, versions, sources and checksums of public releases enter `graphics.lock`. The engine builder verifies them against the exported revision.
+When changing the pinned engine revision, use a checkout at that commit and run `python3 tools/vendor_sdk.py --graphics-lock "$LANTERN_ENGINE_DIR/Cargo.lock" --refresh`. Only the names, versions, sources and checksums of public releases enter `graphics.lock`. The engine builder verifies them against the exported revision.
 
-To test an entire committed tree on Debian with Bubblewrap, choose a new output directory and run `python3 tools/check_offline_build.py build/offline-check`. The script exports the Git tree and builds the compiler and Linux package without the network or host Cargo cache. It retains the resulting package in `build/offline-check/build/`. Add `--docs` to build the website after `make docs-toolchain`. Add `--lantern-dir "$LANTERN_ENGINE_DIR"` to exercise the private graphics package. Keep the resulting tree private.
+To test an entire committed tree on Debian with Bubblewrap, choose a new output directory and run `python3 tools/check_offline_build.py build/offline-check`. The script exports the Git tree and builds the compiler and Linux package without the network or host Cargo cache. It retains the resulting package in `build/offline-check/build/`. Add `--docs` to build the website after `make docs-toolchain`. Add `--lantern-dir "$LANTERN_ENGINE_DIR"` to build the Lantern SDK with the pinned engine.

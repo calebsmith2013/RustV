@@ -95,8 +95,14 @@ fn other_ids() -> result<unit> {
     if text.byte_len(ids.nanoid(21)?) != 21 || text.byte_len(ids.nanoid_with(7, "01")?) != 7 {
         return err("NanoID size");
     }
-    if !ids.is_cuid1(ids.cuid1()?) || !ids.is_cuid2(ids.cuid2()) ||
-        ids.is_cuid1("雪1234567890123456789012") { return err("CUID"); }
+    // CUID1 still returns a result, while CUID2 returns the generated text.
+    let first = ids.cuid1()?;
+    let second = ids.cuid2();
+    if !ids.is_cuid1(first) || !ids.is_cuid2(second) { return err("generated CUID"); }
+    // Keep checking old data independently of the current generators.
+    if !ids.is_cuid1("c123456789012345678901234") ||
+        !ids.is_cuid2("a12345678901234567890123") ||
+        ids.is_cuid1("雪1234567890123456789012") { return err("stored CUID"); }
     return ok(());
 }
 

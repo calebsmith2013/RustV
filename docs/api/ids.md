@@ -155,7 +155,7 @@ fn main() -> result<unit> {
 
 ### `ids.cuid1`
 
-Generate a first-generation CUID string for compatibility with existing data. Generator failures propagate through the result.
+Generate a first-generation CUID string for compatibility with existing data. Use `ids.cuid1()?` to unwrap the `result<text>`.
 
 ### `ids.cuid2`
 

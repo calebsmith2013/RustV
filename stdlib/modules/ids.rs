@@ -121,7 +121,8 @@ pub async fn rv_nanoid_with(length: u64, alphabet: String) -> Result<String, Str
 }
 
 pub async fn rv_cuid1() -> Result<String, String> {
-    cuid::cuid1().map_err(|e| e.to_string())
+    // cuid 2 returns a string directly. Keep the RustV result<text> API.
+    Ok(cuid::cuid1())
 }
 
 pub async fn rv_cuid2() -> String {
