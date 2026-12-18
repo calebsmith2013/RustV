@@ -7,7 +7,7 @@ Rust backend. Application builds never create a Cargo project.
 
 ## Use a release kit
 
-The RustV 0.0.8 downloads for Linux, macOS and Windows each come in x86-64
+The RustV 0.0.9 downloads for Linux, macOS and Windows each come in x86-64
 and ARM64 editions. Choose the host that runs `rustv`. Each archive has
 the matching Rust compiler and Cargo, [SQLite](sqlite.md), [host metrics](host-metrics.md),
 [loopback HTTP](local-http.md) and a copy of the offline playground.
@@ -80,11 +80,11 @@ rustv docs --print color
 
 Use `rustv update --check` to compare versions without installing anything. It queries the latest stable RustV release on GitHub over HTTPS using curl. Run `rustv update` to install a newer release. A newer development version stays in place. The installer built into the current compiler checks the host archive against the selected release's `SHA256SUMS` and verifies the extracted tools before switching to the new kit. The old version remains on disk.
 
-For an offline upgrade from 0.0.4 or 0.0.7, put the 0.0.8 portable archive for your host and `SHA256SUMS` in a trusted directory. Open a terminal there and select the new version explicitly. Without `--version`, offline selection defaults to the running compiler's version.
+For an offline upgrade from 0.0.4 or 0.0.7, put the 0.0.9 portable archive for your host and `SHA256SUMS` in a trusted directory. Open a terminal there and select the new version explicitly. Without `--version`, offline selection defaults to the running compiler's version.
 
 ```sh
-rustv update --check --version 0.0.8 --from .
-rustv update --version 0.0.8 --from .
+rustv update --check --version 0.0.9 --from .
+rustv update --version 0.0.9 --from .
 ```
 
 The first command compares versions. The second verifies and installs the archive. To include native Lantern and compiled WebAssembly, place the matching `rustv-…-lantern.tar.gz` in the same directory and append `--lantern` to the second command. Open a new terminal, check `rustv --version` and run `rustv doctor`. With the optional engine, run `rustv sdk verify lantern` too.
