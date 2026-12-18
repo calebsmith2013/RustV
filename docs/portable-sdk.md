@@ -739,6 +739,13 @@ The compiler also [lists imports by target](cli.md#list-available-imports) with 
 These include `cli`, `csv`, `fs`, `grid`, `hash`, `math`, `music`, `seq`,
 `text`, `time` and `url`. Existing platform limits on individual operations
 still apply. Compressed JSON snapshots require the full profile.
+
+For a read-only loopback server, import [`sdk local_http`](local-http.md).
+The portable kits include this package. The broader `std http` client
+and server API requires the full SDK. Run `rustv check examples/server.rv`
+from a checkout to verify the installed package. `check --fast` alone
+checks the source and cannot confirm that a module is installed.
+
 RustV 0.0.7 kits include [`std crypto`](api/crypto.md) and can read
 existing [`encoding.open_aes256_gcm`](api/encoding.md#open-an-authenticated-message)
 messages. Use a full build for this operation on 0.0.2.

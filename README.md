@@ -216,7 +216,7 @@ Cargo. [SDK-only builds](docs/toolchain.md#requiring-precompiled-dependencies)
 
 ## Try another example
 
-From the checkout, run the examples directly after `make compiler`. With an installed SDK, replace `build/rustv1` with `rustv` for standard library examples. Pass program arguments after `--`.
+From the checkout, run the examples directly after `make compiler`. With the portable SDK installed, replace `build/rustv1` with `rustv` for the standalone `.rv` files. The external URL crate example needs the development compiler and Cargo. Pass program arguments after `--`.
 
 | Source | What it demonstrates | Run from the repository root |
 | --- | --- | --- |
@@ -232,7 +232,7 @@ From the checkout, run the examples directly after `make compiler`. With an inst
 
 Compare the [sensor output](docs/language.md#fixed-size-arrays) with your results. The [command-line recipes](docs/ports.md) show how to combine programs in a pipeline.
 
-To try the [HTTP server](examples/server.rv), run `build/rustv1 run examples/server.rv`. It prints a loopback URL with an available port. In another terminal, run `curl` followed by that URL. Expect `Hello from RustV!` and the server to exit after one connection. See [Serve a local route](docs/api/http.md#serve-a-local-route) for a longer-running server.
+To try the [HTTP server](examples/server.rv), run `rustv run examples/server.rv` with the portable SDK or `build/rustv1 run examples/server.rv` after `make compiler`. It prints a loopback URL with an available port. In another terminal, run `curl` followed by that URL. Expect `Hello from RustV!` and the server to exit after one request. See [loopback HTTP](docs/local-http.md) for the portable package and [Serve a local route](docs/api/http.md#serve-a-local-route) for the full SDK.
 
 ## Language and core library
 

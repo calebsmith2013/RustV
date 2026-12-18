@@ -86,7 +86,7 @@ This release includes the 0.0.5 and 0.0.6 development snapshots documented below
 
 ### Fixed
 
-- The [HTTP example](examples/server.rv) uses `std http` with the current compiler. Use the printed loopback URL in place of the prototype's fixed port 8080. The server exits after one connection. The [byte viewer](examples/byte_view.rv) now rejects lengths outside 1–256 with status 2 before opening a file or consuming input.
+- The [HTTP example](examples/server.rv) uses `sdk local_http`, included in the portable kits. Use the printed loopback URL in place of the prototype's fixed port 8080. The server exits after one GET or HEAD request. The [byte viewer](examples/byte_view.rv) now rejects lengths outside 1–256 with status 2 before opening a file or consuming input.
 
 - Linux SDK builds use a stable source path for the generated Lantern interface. Rebuilding the interface in a new temporary directory preserves its library and metadata checksums in `sdk.version`.
 

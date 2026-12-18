@@ -1,5 +1,7 @@
 # HTTP clients and local servers
 
+`use std http;` requires the full native SDK or a development build. The one-line installer provides [`sdk local_http`](local_http.md) for local GET and HEAD requests. Check the modules in your installation with `rustv --modules`.
+
 Choose a request by the response you need. `http.get_text` returns the decoded body, while `http.get` exposes the status, headers and size limit. To handle incoming requests, skip to [Serve a local route](#serve-a-local-route).
 
 To try the first three client examples, make a scratch directory with text files named `hello`, `index` and `job`, a small `logo.png` and a file `v1/items` containing `{"items":[1]}`. Run `python3 -m http.server 8080 --bind 127.0.0.1` in that directory. Run each program in a second terminal and stop the server with Ctrl+C when finished. This simple server returns the body without pagination headers.
@@ -245,9 +247,9 @@ Discard unread data, interrupt pending reads and release the active slot. Closin
 
 ## Serve a local route
 
-For a short example, run `rustv run examples/server.rv` from a checkout with the SDK installed. Use `curl` with the printed URL to receive `Hello from RustV!`. The [source](../../examples/server.rv) binds to an available loopback port and handles one connection.
+With the portable SDK, run `rustv run examples/server.rv` from a checkout. Use `curl` with the printed URL to receive `Hello from RustV!`. The [source](../../examples/server.rv) uses [`local_http`](local_http.md#answer-one-request) to handle one request on an available loopback port.
 
-This example accepts a single connection on the loopback interface. Run it, then open the printed URL in a second terminal with `curl`. Change the connection limit from one to zero to keep accepting requests.
+The following full SDK example uses `std http` for redirects, POST bodies and custom headers. Run it, then open the printed URL in a second terminal with `curl`. Change the connection limit from one to zero to keep accepting requests.
 
 ```rustv
 use std http;
