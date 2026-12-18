@@ -260,6 +260,20 @@ and provide a transitive search directory. On macOS use the system
 `cp -cR` to clone dependency files where supported. Never hard-link
 a pack to producer outputs.
 
+With `--library-group`, changing a dependent library can preserve the
+archives below it. In a format 3 export `workspace_libraries.groups`
+maps each additional input key to the retained package names and their
+compiler argument lists. Start every group from the original external
+units. Otherwise a newly editable local crate could bind an obsolete
+copy of itself. Check closure with `edges` before running Cargo. All
+groups share the archive inventory. The selected key also participates
+in the target directory identity so switching graphs cannot reuse old
+Cargo fingerprints. Existing exports with no groups retain their
+original identity. The library fixture changes an intermediate package,
+checks the result on the host and rejects changes to a retained input.
+Set `RUSTV_TEST_SDK_ROOT` to a compatible platform root when cross-testing
+that fixture with a kit that supports `--sdk-root`.
+
 Keeping a separate format 2 pack for library edits duplicates the external
 archives on the build machine. Store its exact manifest in
 `dependencies.json` with the digest in the format 3 manifest.

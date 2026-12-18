@@ -43,12 +43,23 @@ def validate(options, data, inventory, relative):
         info = data["workspace_libraries"]
         if not isinstance(info, dict) or not isinstance(info.get("inputs"), dict):
             raise ValueError("invalid workspace library inventory")
-        if not options.library_key or options.library_key != info["key"]:
-            raise ValueError("workspace library input mismatch: --library-key")
-        selected = packages(data, info["inputs"], relative)
+        expected = info["inputs"]
+        if options.library_key != info["key"]:
+            groups = info.get("groups", {})
+            if not isinstance(groups, dict) or options.library_key not in groups:
+                raise ValueError("workspace library input mismatch: --library-key")
+            group = groups[options.library_key]
+            names = group.get("packages") if isinstance(group, dict) else None
+            if (not isinstance(names, list) or not all(isinstance(n, str) for n in names)
+                    or names != sorted(set(names)) or not set(names) < expected.keys()
+                    or not isinstance(group.get("units"), dict) or group["units"].keys() != data["units"].keys()):
+                raise ValueError("invalid workspace library group")
+            expected = {name: expected[name] for name in names}
+            data["units"] = group["units"]
+        selected = packages(data, expected, relative)
         if not options.package or set(options.package) & selected.keys():
             raise ValueError("build application packages outside the precompiled set")
-        if inputs(options.source, selected, inventory) != info["inputs"]:
+        if inputs(options.source, selected, inventory) != expected:
             raise ValueError("workspace library sources changed: use the original pack or export again")
         return selected.keys(), None
     if options.export_pack.exists() or options.export_pack.is_symlink():
@@ -153,9 +164,45 @@ def copy_libraries(source, destination):
                         ignore=lambda folder, _: {"workspace"} if Path(folder) == source else set())
 
 
+def library_groups(options, selected):
+    """Each alternate key must name a proper subset of the exported libraries."""
+    groups = {}
+    for value in options.library_group:
+        key, _, members = value.partition("=")
+        if not re.fullmatch("[a-f0-9]{64}", key) or key == options.library_key or key in groups:
+            raise ValueError("expected a distinct SHA-256 key for --library-group")
+        names = members.split(",")
+        if not members or len(set(names)) != len(names) or not set(names) < selected.keys():
+            raise ValueError("--library-group requires a proper subset of --precompile packages")
+        groups[key] = sorted(names)
+    return groups
+
+
+def bindings(units, required, test_only, artifacts, relative):
+    """Start at the external graph so newly editable packages recover their local edges."""
+    result = deepcopy(units)
+    for path, record in result.items():
+        unit = relative(path)
+        if unit.stem.startswith("build_script_"):
+            continue
+        # A consumer of an unfrozen intermediate still needs the
+        # transitive search path. Bind only direct dependencies by name.
+        record.extend(["-L", "dependency=workspace"])
+        direct = set(required.get(unit.parent, ()))
+        if unit.suffix == ".test":
+            direct.update(test_only.get(unit.parent, ()))
+        for dep in sorted(direct):
+            crate, file = artifacts[dep]
+            record.extend(["--extern", f"{crate}=workspace/{file.name}"])
+    return result
+
+
 def export(options, data, args, work, env, inventory, relative, before, loads):
     selected = packages(data, options.precompile, relative)
     required, test_only = edges(options.source, data, selected, relative, loads)
+    groups = library_groups(options, selected)
+    # Check every dependency closure before invoking any build scripts.
+    plans = {key: edges(options.source, data, names, relative, loads) for key, names in groups.items()}
     if options.export_pack.exists() or options.export_pack.is_symlink():
         raise ValueError("choose a new directory for --export-pack")
     with tempfile.TemporaryFile() as stream:
@@ -184,25 +231,18 @@ def export(options, data, args, work, env, inventory, relative, before, loads):
             if (folder / src.name).exists():
                 raise ValueError("ambiguous workspace library filename")
             shutil.copyfile(src, folder / src.name)
-        for path, record in result["units"].items():
-            unit = relative(path)
-            if unit.stem.startswith("build_script_"):
-                continue
-            # A consumer of an unfrozen intermediate still needs the
-            # transitive search path. Bind only direct dependencies by name.
-            record.extend(["-L", "dependency=workspace"])
-            direct = set(required.get(unit.parent, ()))
-            if unit.suffix == ".test":
-                direct.update(test_only.get(unit.parent, ()))
-            for dep in sorted(direct):
-                crate, file = artifacts[dep]
-                record.extend(["--extern", f"{crate}=workspace/{file.name}"])
+        result["units"] = bindings(data["units"], required, test_only, artifacts, relative)
         if inputs(options.source, selected, inventory) != before:
             raise ValueError("workspace library sources changed during export")
         result["files"].update({"workspace/" + k: v for k, v in inventory(folder).items()})
         result["workspace_libraries"] = {
             "inputs": before, "key": options.library_key, "dependencies": hashlib.sha256(manifest).hexdigest(),
         }
+        if groups:
+            result["workspace_libraries"]["groups"] = {
+                key: {"packages": names, "units": bindings(data["units"], *plans[key], artifacts, relative)}
+                for key, names in groups.items()
+            }
         result["format"] = 3
         (pack / "pack.json").write_text(json.dumps(result, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         pack.rename(output)

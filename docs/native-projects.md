@@ -251,6 +251,31 @@ edit the application without rebuilding these libraries. RustV checks the
 key, the contents of each staged library package, and the original pack
 inputs and archive hashes.
 
+If you edit `util` frequently, you can give `leaf` its own key within
+the same export. Include the selected package names when computing each
+key, even if both selections have identical external inputs. Use the
+extra key on the consuming build to compile `util` from the current
+sources with the prebuilt `leaf`.
+
+```sh
+rustv1 project build port --pack ./libs --package example --target-dir ./producer \
+    --export-pack ./grouped --precompile util --precompile leaf \
+    --library-key "$INPUT_DIGEST" --library-group "$LEAF_DIGEST=leaf"
+rustv1 project build port --pack ./grouped --package example \
+    --target-dir ./editing-util --library-key "$LEAF_DIGEST"
+```
+
+Each `--library-group` takes a distinct lowercase SHA-256 key followed
+by `=` and comma-separated package names. A group must contain a
+nonempty proper subset of the exported libraries and every local
+dependency of the libraries it keeps. You can repeat the option. The
+export stores one set of archives. Each selection has its own bindings
+and needs a separate target directory. Source checks apply to the
+retained packages. The archive checks still cover the entire pack.
+This also works with native unit test packs when the kit supports them.
+To add groups to a previous export, use the refresh command below with
+the group options and a fresh destination.
+
 Only the exported pack is needed on the build machine. After a library
 edit, request the original dependency graph in a separate output directory.
 The local build scripts run again and the external archives stay prebuilt.

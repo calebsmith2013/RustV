@@ -13,6 +13,8 @@ SUFFIX = ".exe" if os.name == "nt" else ""
 COMPILER = KIT / ("rustv1" + SUFFIX)
 TARGET = sys.argv[2] if len(sys.argv) > 2 else None
 KEY = ["--library-key", "a" * 64]
+LEAF = ["--library-key", "c" * 64]
+GROUP = ["--library-group", LEAF[1] + "=leaf"]
 
 
 def write(path, text):
@@ -81,6 +83,8 @@ leaf = { path = "../../libs/leaf" }
             cmd.extend(["--target-dir", output])
         if TARGET:
             cmd.extend(["--target", TARGET])
+            if env.get("RUSTV_TEST_SDK_ROOT"):
+                cmd.extend(["--sdk-root", env["RUSTV_TEST_SDK_ROOT"]])
         if env.get("RUSTV_TEST_BUNDLED"):
             cmd.append("--bundled")
         result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=180)
@@ -98,7 +102,7 @@ leaf = { path = "../../libs/leaf" }
         shared = base / "test export"
         out = base / "test build"
         flags = ["--test-bin", "example"]
-        save = [*KEY, "--export-pack", shared, "--precompile", "leaf", "--precompile", "util"]
+        save = [*KEY, "--export-pack", shared, "--precompile", "leaf", "--precompile", "util", *GROUP]
         run("prepare", tests, *flags)
         run("build", tests, *flags, *save, output=base / "test producer")
         shutil.rmtree(tests)
@@ -115,7 +119,12 @@ leaf = { path = "../../libs/leaf" }
             log = run("test", shared, *flags, *KEY, "--filter", "packed_unit", output=out)
             assert "1 passed" in log and "Compiling " not in log
         del env["RUSTV_FAIL_IF_BUILD_SCRIPT"]
+        group_out = base / "partial test build"
+        log = run("build", shared, *flags, *LEAF, output=group_out)
+        assert "Compiling util " in log and not any(f"Compiling {n} " in log for n in ("leaf", "add"))
         if not TARGET:
+            log = run("test", shared, *flags, *LEAF, "--filter", "packed_unit", output=group_out)
+            assert "1 passed" in log and "Compiling " not in log
             log = run("test", shared, *flags, "--rebuild-libraries", "--filter", "packed_unit",
                       output=base / "rebuilt unit")
             assert "1 passed" in log and "Compiling util " in log and "Compiling add " not in log
@@ -134,12 +143,24 @@ leaf = { path = "../../libs/leaf" }
     run("build", pack, *flags, output=producer, error="also precompile")
     assert not export.exists()
     flags += ["--precompile", "leaf"]
-    run("build", pack, *flags, output=producer)
+    run("build", pack, *GROUP, output=producer, error="--library-group requires")
+    for key in ("bad", KEY[1]):
+        run("build", pack, *flags, "--library-group", key + "=leaf", output=producer, error="distinct SHA-256")
+    run("build", pack, *flags, *GROUP, *GROUP, output=producer, error="distinct SHA-256")
+    for names in ("", "unknown", "leaf,util", "leaf,leaf"):
+        run("build", pack, *flags, "--library-group", LEAF[1] + "=" + names, output=producer, error="proper subset")
+    run("build", pack, *flags, "--library-group", LEAF[1] + "=util", output=producer, error="also precompile")
+    assert not export.exists()
+    run("build", pack, *flags, *GROUP, output=producer)
     assert (pack / "pack.json").read_bytes() == original
     run("build", pack, *flags, output=producer, error="choose a new directory")
     info = json.loads((export / "pack.json").read_bytes())
     assert (export / "dependencies.json").read_bytes() == original
     assert info["format"] == 3 and len(info["workspace_libraries"]["inputs"]) == 2
+    leaf = info["workspace_libraries"]["groups"][LEAF[1]]
+    assert leaf["packages"] == ["leaf"]
+    assert any(s.startswith("leaf=workspace/") for s in leaf["units"]["libs/util/util.lib"])
+    assert all(not s.startswith("util=workspace/") for unit in leaf["units"].values() for s in unit)
     assert str(base) not in str(info)
     assert len(list((export / "lib/workspace").glob("*.rlib"))) == 2
     assert not list((pack / "lib").rglob("libutil*.rlib"))
@@ -192,7 +213,24 @@ leaf = { path = "../../libs/leaf" }
     assert not alternate.exists()
     run("build", export, source_mode, output=destination, error="separate target directory")
     del env["RUSTV_FAIL_IF_BUILD_SCRIPT"]
+    # The intermediate library changed, but its dependency can stay frozen.
+    partial = base / "partial"
+    run("build", export, *LEAF, output=destination, error="separate target directory")
+    log = run("build", export, *LEAF, output=partial)
+    assert all(f"Compiling {name} " in log for name in ("util", "helper", "example"))
+    assert all(f"Compiling {name} " not in log for name in ("leaf", "add"))
+    assert not (partial / ".native-pack/home/registry").exists()
+    if not TARGET:
+        assert subprocess.check_output([partial / binary.relative_to(destination)], text=True).strip() == "10"
+    assert "Compiling " not in run("build", export, *LEAF, output=partial)
+    base_source = project / "libs/leaf/src/lib.rv"
+    saved_leaf = base_source.read_bytes()
+    base_source.write_bytes(saved_leaf + b"\n// new input\n")
+    run("build", export, *LEAF, output=partial, error="library sources changed")
+    base_source.write_bytes(saved_leaf)
+    print("Verified partial workspace rebuild, group cache isolation and retained source checks")
     copied.write_bytes(saved + b"modified dependency")
+    run("build", export, *LEAF, output=partial, error="library inventory mismatch")
     run("build", export, source_mode, output=alternate, error="library inventory mismatch")
     copied.write_bytes(saved)
     log = run("build", export, source_mode, output=alternate)

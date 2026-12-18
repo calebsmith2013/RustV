@@ -611,6 +611,8 @@ def build(options, env):
     pack_id = digest(plan)
     if root:
         pack_id += "\n" + hashlib.sha256(os.fsencode(root)).hexdigest()
+    if options.library_key and not options.export_pack and options.library_key != data["workspace_libraries"]["key"]:
+        pack_id += "\ngroup=" + options.library_key
     if cache.is_symlink():
         raise ValueError("unexpected link in the native pack cache")
     snapshot = cache / "verified.json"
@@ -671,6 +673,8 @@ def parse():
                         help="after building, write a new pack including the selected local libraries")
     parser.add_argument("--precompile", action="append", default=[], metavar="PACKAGE",
                         help="include this workspace library in --export-pack (repeat for local dependencies)")
+    parser.add_argument("--library-group", action="append", default=[], metavar="SHA256=PACKAGE,...",
+                        help="export an alternate selection of workspace libraries with its own input key")
     parser.add_argument("--library-key", metavar="SHA256",
                         help="identify additional inputs to exported workspace libraries")
     parser.add_argument("--rebuild-libraries", action="store_true",
@@ -685,6 +689,8 @@ def parse():
     args = parser.parse_args()
     if bool(args.precompile) != bool(args.export_pack) or (args.export_pack and not args.library_key):
         parser.error("supply --export-pack, --precompile and --library-key together")
+    if args.library_group and not args.export_pack:
+        parser.error("--library-group requires --export-pack")
     if args.export_pack and args.action != "build":
         parser.error("--export-pack requires build")
     if args.rebuild_libraries and (args.action == "prepare" or (args.library_key and not args.export_pack)):

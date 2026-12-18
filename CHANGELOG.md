@@ -7,6 +7,9 @@
   Kits with native unit test packs can also reuse these libraries for
   filtered tests, including a library declared only for development.
   The exporter uses the same TOML reader as the pack command.
+  Use `--library-group SHA256=PACKAGE,...` to keep a stable subset of
+  libraries precompiled while editing a library that depends on them.
+  Groups share the archives and use separate build directories.
 
 ### Changed
 
