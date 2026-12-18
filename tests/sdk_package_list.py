@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Validate SDK package selection and a synthetic release manifest, without publishing."""
 
+import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -21,6 +23,58 @@ from sdk_packages import GUIDES, PORTABLE, RELEASE, WORKSPACE, declarations
 
 
 class PackageList(unittest.TestCase):
+    def test_lesson_runtime_uses_only_its_declared_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory).resolve()
+            sdk = work / "SDK with spaces"
+            sources = sdk / "docs/tutorials"
+            fixture = Path("tests/fixtures/greeting.txt")
+            original = sources / fixture
+            original.parent.mkdir(parents=True)
+            original.write_bytes(b"hello")
+            (sources / "sample.rv").touch()
+            (sources / "lessons.json").write_text(json.dumps([
+                dict(id="test-a-sign", path="docs/tutorials/sample.rv", assets=[str(fixture)], output="HELLO\n"),
+                dict(id="names", path="docs/tutorials/sample.rv", output="ready\n"),
+            ]))
+            runs = []
+
+            def run(command, *, cwd, **kwargs):
+                if command[0] == sdk / "rustv1":
+                    return subprocess.CompletedProcess(command, 0)
+                project = Path(cwd)
+                self.assertFalse(project.is_relative_to(sdk))
+                self.assertFalse((project / "sample.rv").exists())
+                current = project / fixture
+                if not runs:
+                    self.assertEqual(current.read_bytes(), b"hello")
+                    current.write_bytes(b"edited")
+                    result = b"HELLO\n"
+                else:
+                    self.assertFalse(current.exists())
+                    result = b"ready\n"
+                runs.append(project)
+                return subprocess.CompletedProcess(command, 0, result, b"")
+
+            with patch.object(check_staged_sdk.subprocess, "run", run):
+                check_staged_sdk.check_lessons(sdk, work, all_lessons=False)
+            self.assertEqual(len(runs), 2)
+            self.assertTrue(all(not project.exists() for project in runs))
+            self.assertEqual(original.read_bytes(), b"hello")
+
+    def test_lesson_assets_require_project_relative_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory).resolve()
+            sources = work / "docs/tutorials"
+            sources.mkdir(parents=True)
+            source = sources / "sample.rv"
+            source.touch()
+            for name in (str(source), "../tutorials/sample.rv"):
+                lesson = dict(id="names", path="docs/tutorials/sample.rv", assets=[name])
+                (sources / "lessons.json").write_text(json.dumps([lesson]))
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unexpected lesson asset"):
+                    check_staged_sdk.check_lessons(work, work, all_lessons=True)
+
     def test_archive_check_location(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

@@ -29,6 +29,31 @@ def runtime_inputs():
     assert set(actual.split()) == expected, (actual, expected)
 
 
+def visual_interface(root):
+    # The two outputs are hashed into sdk.version. A fresh temporary source
+    # directory on each invocation must leave those hashes unchanged.
+    build = root / "build"
+    build.mkdir()
+    (root / "tools").mkdir()
+    shutil.copyfile(ROOT / "Makefile", root / "Makefile")
+    (root / "tools/lantern_interface.py").write_text(
+        """print('include!("lantern_api.rs"); pub const SOURCE: &str = file!();')\n""")
+    (build / "lantern_api.rs").write_text("pub const API: &str = file!();\n")
+    outputs = [build / f"librustv_visual_check.{ext}" for ext in ("rmeta", "rlib")]
+
+    def compile_pair():
+        subprocess.run(["make", "-s", "-o", "build/lantern_api.rs", "-o", "build/librustv_lantern.rlib",
+                        "build/librustv_visual_check.rlib"], cwd=root, env=ENV, check=True, timeout=30)
+        assert not list(build.glob(".rustv-interface.*"))
+        return [path.read_bytes() for path in outputs]
+
+    first = compile_pair()
+    for path in outputs:
+        path.unlink()
+    assert compile_pair() == first
+    assert all(b".rustv-interface." not in blob for blob in first)
+
+
 def exercise(root):
     for folder in ("build", "core", "tools"):
         (root / folder).mkdir()
@@ -107,6 +132,8 @@ for name in ("libcore.rlib", "sdk-deps.list"):
 
 
 runtime_inputs()
+with tempfile.TemporaryDirectory(prefix="RustV visual interface ") as work:
+    visual_interface(Path(work))
 with tempfile.TemporaryDirectory(prefix="RustV generated sources ") as work:
     exercise(Path(work))
 print("Generated sources retain timestamps and recover from failures, concurrent edits and missing outputs")

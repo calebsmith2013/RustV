@@ -3296,6 +3296,18 @@ impl Parser {
     }
 
     #[cfg(rv_scanner)]
+    fn parameter_references(&mut self, end: usize) -> Result<()> {
+        // The scanner gives us the position just after the parameter name.
+        // Only a leading mut modifies the binding. A mut inside a callback
+        // or generic type must go through ordinary type resolution.
+        if self.at(",") { self.discard()?; }
+        if self.at("mut") { self.discard()?; }
+        self.reference_types(self.words.pos..end - 1)?;
+        self.words.pos = end;
+        Ok(())
+    }
+
+    #[cfg(rv_scanner)]
     fn signature(&mut self, values: &mut Parameters, borrowed: bool) -> Result<String> {
         let start = self.words.pos;
         let share = !values.exported && !borrowed;
@@ -3306,9 +3318,7 @@ impl Parser {
             let layout = &cached.value;
             let next = start + (cached.next - cached.start);
             for (i, (offset, binding, receiver)) in layout.parameters.iter().enumerate() {
-                let end = start + offset;
-                self.reference_types(self.words.pos..end - 1)?;
-                self.words.pos = end;
+                self.parameter_references(start + offset)?;
                 let name = &layout.text.names[i];
                 self.check_binding(name)?;
                 let expected = values.interface.inputs.get(i).copied().unwrap_or(0);
@@ -3332,8 +3342,7 @@ impl Parser {
         let cache = share && result.is_ok() && self.words.all.get(next).is_some_and(|s| s == "{");
         let mut parameters = Vec::new();
         for param in params {
-            self.reference_types(self.words.pos..param.p_next as usize - 1)?;
-            self.words.pos = param.p_next as usize;
+            self.parameter_references(param.p_next as usize)?;
             let binding = if param.p_callback {
                 Binding::Callback { arity: param.p_arity as usize, writable: param.p_writable }
             } else if param.p_writable {
