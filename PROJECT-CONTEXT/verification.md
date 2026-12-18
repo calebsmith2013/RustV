@@ -103,7 +103,7 @@ usable with a single compiler argument on Windows, Linux and macOS.
 
 If a hosted Apple Silicon job ends before obtaining a runner, check the job annotations. For a separate development run on macOS 26, use `targets=aarch64-apple-darwin`, `language_only=true` and `macos_26=true`. The default and release runs keep macOS 15. Check the selected target's installation and test output because jobs for unselected targets skip their build steps.
 
-The 0.0.7 release suite includes 72 native and compiled WebAssembly programs in `tests/language_programs.py`. The [sensor program](../examples/sensor_peaks.rv) also runs as a synchronous module in `python3 tests/arrays.py`, which checks the guide output and the diagnostic for a short batch. `make check-examples` and `make check-standard` cover the README samples and byte viewer boundaries.
+The 0.0.8 release suite includes 72 native and compiled WebAssembly programs in `tests/language_programs.py`. The [sensor program](../examples/sensor_peaks.rv) also runs as a synchronous module in `python3 tests/arrays.py`, which checks the guide output and the diagnostic for a short batch. `make check-examples` and `make check-standard` cover the README samples and byte viewer boundaries.
 
 For the [server example](../examples/server.rv), use `python3 tests/local_http.py build/rustv0 build/rustv1 build/rustv2` and repeat with the installed portable driver. `tests/portable_release.py` checks GET, HEAD, a missing route and shutdown on both drivers in every kit. It also links every top-level `examples/*.rv` with `--sdk-only`. The fast checker knows signatures for `std http` even in a portable kit without that module. `tests/http_server.py` covers the separate full SDK API.
 

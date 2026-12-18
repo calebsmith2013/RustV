@@ -13,7 +13,7 @@ function challengePanel(checks) {
         '<details><summary>Show a hint</summary><p>' + html(checks.hint) + '</p></details>' +
         '<ol>' + rows.join("") + '</ol>' +
         '<p class="check-note">Each run checks the return values. Choose Trace to follow one call. ' +
-        'To try the same cases locally, extract the project and run <code>rustv test</code> with RustV 0.0.7.</p></section>';
+        'To try the same cases locally, extract the project and run <code>rustv test</code> with RustV 0.0.8.</p></section>';
 }
 
 function challengeControls(lesson, execute, read) {

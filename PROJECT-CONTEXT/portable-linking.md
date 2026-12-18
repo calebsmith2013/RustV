@@ -82,7 +82,7 @@ the destination platform before shipping.
 
 ## Data libraries in portable releases
 
-The 0.0.7 release workflow in `.github/workflows/portable-sdk.yml`
+The 0.0.8 release workflow in `.github/workflows/portable-sdk.yml`
 passes `--data-libs` alongside `--release-packages`. A host needs
 features such as timestamp serialization and a precompiled tracing
 library even when its RustV portion imports only ordinary packages.
