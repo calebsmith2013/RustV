@@ -288,6 +288,26 @@ This also works with native unit test packs when the kit supports them.
 To add groups to a previous export, use the refresh command below with
 the group options and a fresh destination.
 
+When only `util` changed, you can also refresh the export without
+recompiling `leaf`. Supply the original group key and package list
+alongside the new key for the complete set. Use a fresh destination.
+
+```sh
+rustv1 project build port --pack ./grouped --package example \
+    --target-dir ./refresh-util --export-pack ./refreshed --libraries-only \
+    --precompile util --precompile leaf --library-key "$CURRENT_INPUT_DIGEST" \
+    --library-group "$LEAF_DIGEST=leaf" --reuse-library-group "$LEAF_DIGEST"
+rustv1 project build port --pack ./refreshed --package example \
+    --target-dir ./consumer --library-key "$CURRENT_INPUT_DIGEST"
+```
+
+`--reuse-library-group` takes one existing group. Its sources, key,
+package names and recorded bindings must match. Newly exported packs
+record the exact archive for each package. An earlier pack can supply
+an archive through an unambiguous direct binding. If that information
+is missing or a retained input has changed, refresh from the original
+dependency graph with `--rebuild-libraries`.
+
 Only the exported pack is needed on the build machine. After a library
 edit, request the original dependency graph in a separate output directory.
 The local build scripts run again and the external archives stay prebuilt.

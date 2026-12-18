@@ -15,6 +15,7 @@ TARGET = sys.argv[2] if len(sys.argv) > 2 else None
 KEY = ["--library-key", "a" * 64]
 LEAF = ["--library-key", "c" * 64]
 GROUP = ["--library-group", LEAF[1] + "=leaf"]
+RETAIN = ["--reuse-library-group", LEAF[1]]
 
 
 def write(path, text):
@@ -179,6 +180,7 @@ leaf = { path = "../../libs/leaf" }
     run("build", pack, *flags, output=producer, error="choose a new directory")
     info = json.loads((export / "pack.json").read_bytes())
     assert (export / "dependencies.json").read_bytes() == original
+    assert set(info["workspace_libraries"]["archives"]) == {"util", "leaf"}
     assert info["format"] == 3 and len(info["workspace_libraries"]["inputs"]) == 2
     leaf = info["workspace_libraries"]["groups"][LEAF[1]]
     assert leaf["packages"] == ["leaf"]
@@ -225,6 +227,24 @@ leaf = { path = "../../libs/leaf" }
     os.utime(library, ns=(old.st_atime_ns, old.st_mtime_ns))
     run("build", export, *KEY, output=destination, error="library sources changed")
 
+    # Refresh one library in a clean directory. The group is identified by
+    # both its caller-supplied key and its complete, current source snapshot.
+    fresh = base / "refreshed group"
+    refresh = base / "refresh producer"
+    save = ["--export-pack", fresh, *KEY, "--precompile", "util", "--precompile", "leaf"]
+    run("build", export, *save, *GROUP, *RETAIN, output=refresh, error="requires --libraries-only")
+    save.append("--libraries-only")
+    run("build", export, *save, *RETAIN, output=refresh, error="matching --library-group")
+    run("build", export, *save, *RETAIN, *GROUP, source_mode, output=refresh, error="without --rebuild")
+    run("build", export, *save, "--reuse-library-group", "bad", output=refresh, error="SHA-256")
+    run("build", export, *save, "--library-group", "b" * 64 + "=leaf", "--reuse-library-group", "b" * 64,
+        output=refresh, error="input mismatch")
+    run("build", export, *save, "--library-group", LEAF[1] + "=util", *RETAIN,
+        output=refresh, error="group packages changed")
+    assert not refresh.exists() and not fresh.exists()
+    save.extend([*RETAIN, *GROUP])
+    run("build", export, *save, output=destination, error="separate target directory")
+
     # A single installed export must be sufficient for editing its own
     # libraries, even after removing the original pack and producer.
     alternate = base / "from source"
@@ -250,12 +270,60 @@ leaf = { path = "../../libs/leaf" }
     saved_leaf = base_source.read_bytes()
     base_source.write_bytes(saved_leaf + b"\n// new input\n")
     run("build", export, *LEAF, output=partial, error="library sources changed")
+    run("build", export, *save, output=refresh, error="retained workspace library sources changed")
     base_source.write_bytes(saved_leaf)
     print("Verified partial workspace rebuild, group cache isolation and retained source checks")
     copied.write_bytes(saved + b"modified dependency")
     run("build", export, *LEAF, output=partial, error="library inventory mismatch")
     run("build", export, source_mode, output=alternate, error="library inventory mismatch")
     copied.write_bytes(saved)
+    # Reject stale, unsafe or unbound archives before invoking the producer.
+    record = export / "pack.json"
+    original_record = record.read_bytes()
+    active = info["workspace_libraries"]
+    retained = export / "lib/workspace" / active["archives"]["leaf"]
+    contents = retained.read_bytes()
+    retained.write_bytes(contents + b"wrong bytes")
+    run("build", export, *save, output=refresh, error="library inventory mismatch")
+    retained.write_bytes(contents)
+    assert not fresh.exists()
+    for filename, reason in [("../wrong.rlib", "invalid pack path"), ("missing.rlib", "missing retained"),
+                             (active["archives"]["util"], "bindings changed")]:
+        invalid = json.loads(original_record)
+        invalid["workspace_libraries"]["archives"]["leaf"] = filename
+        record.write_text(json.dumps(invalid), encoding="utf-8")
+        run("build", export, *save, output=base / reason, error=reason)
+        assert not fresh.exists()
+    record.write_bytes(original_record)
+
+    env["RUSTV_SKIP_APP_SCRIPT"] = "yes"
+    log = run("build", export, *save, output=refresh)
+    assert "Reused workspace libraries: leaf" in log and "Compiling util " in log
+    assert all(f"Compiling {name} " not in log for name in ("leaf", "add", "example", "helper"))
+    assert not (refresh / ".native-pack/home/registry").exists()
+    assert not (fresh / retained.relative_to(export)).samefile(retained)
+    assert (fresh / retained.relative_to(export)).read_bytes() == contents
+    assert (fresh / "dependencies.json").read_bytes() == original
+    assert json.loads((fresh / "pack.json").read_bytes())["workspace_libraries"]["groups"] == active["groups"]
+    assert record.read_bytes() == original_record
+    # Exercise the direct-binding fallback for an older group with no index.
+    previous = json.loads(original_record)
+    del previous["workspace_libraries"]["archives"]
+    record.write_text(json.dumps(previous), encoding="utf-8")
+    another = base / "legacy fresh"
+    log = run("build", export, "--export-pack", another, *save[2:], output=base / "legacy refresh")
+    assert "Reused workspace libraries: leaf" in log and "Compiling leaf " not in log
+    assert (another / retained.relative_to(export)).read_bytes() == contents
+    record.write_bytes(original_record)
+    del env["RUSTV_SKIP_APP_SCRIPT"]
+    check = base / "independent consumer"
+    log = run("build", fresh, *KEY, output=check)
+    assert "Compiling example " in log
+    assert all(f"Compiling {name} " not in log for name in ("leaf", "util", "add"))
+    if not TARGET:
+        assert subprocess.check_output([check / binary.relative_to(destination)], text=True).strip() == "10"
+    print("Verified independent library group refresh, archive verification and consumer output")
+
     log = run("build", export, source_mode, output=alternate)
     assert "Compiling add " not in log
     assert all("Compiling " + name + " " in log for name in ("leaf", "util", "helper", "example"))

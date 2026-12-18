@@ -38,24 +38,30 @@ def packages(data, names, relative):
     return {name: paths[name] for name in names}
 
 
+def select(data, key):
+    """Select the exact recorded unit bindings for the requested input key."""
+    info = data["workspace_libraries"]
+    if not isinstance(info, dict) or not isinstance(info.get("inputs"), dict):
+        raise ValueError("invalid workspace library inventory")
+    expected = info["inputs"]
+    if key != info["key"]:
+        groups = info.get("groups", {})
+        if not isinstance(groups, dict) or key not in groups:
+            raise ValueError("workspace library input mismatch: --library-key")
+        group = groups[key]
+        names = group.get("packages") if isinstance(group, dict) else None
+        if (not isinstance(names, list) or not all(isinstance(n, str) for n in names)
+                or names != sorted(set(names)) or not set(names) < expected.keys()
+                or not isinstance(group.get("units"), dict) or group["units"].keys() != data["units"].keys()):
+            raise ValueError("invalid workspace library group")
+        expected = {name: expected[name] for name in names}
+        data["units"] = group["units"]
+    return expected
+
+
 def validate(options, data, inventory, relative):
     if not options.export_pack:
-        info = data["workspace_libraries"]
-        if not isinstance(info, dict) or not isinstance(info.get("inputs"), dict):
-            raise ValueError("invalid workspace library inventory")
-        expected = info["inputs"]
-        if options.library_key != info["key"]:
-            groups = info.get("groups", {})
-            if not isinstance(groups, dict) or options.library_key not in groups:
-                raise ValueError("workspace library input mismatch: --library-key")
-            group = groups[options.library_key]
-            names = group.get("packages") if isinstance(group, dict) else None
-            if (not isinstance(names, list) or not all(isinstance(n, str) for n in names)
-                    or names != sorted(set(names)) or not set(names) < expected.keys()
-                    or not isinstance(group.get("units"), dict) or group["units"].keys() != data["units"].keys()):
-                raise ValueError("invalid workspace library group")
-            expected = {name: expected[name] for name in names}
-            data["units"] = group["units"]
+        expected = select(data, options.library_key)
         selected = packages(data, expected, relative)
         if not options.package or set(options.package) & selected.keys():
             raise ValueError("build application packages outside the precompiled set")
@@ -69,7 +75,19 @@ def validate(options, data, inventory, relative):
     selected = packages(data, options.precompile, relative)
     # Take this snapshot before the regular workspace refresh. A source
     # changed between refresh and compilation must not label an older rlib.
-    return (), inputs(options.source, selected, inventory)
+    before = inputs(options.source, selected, inventory)
+    key = options.reuse_library_group
+    if not key:
+        return (), before
+    groups = library_groups(options, selected)
+    if key not in groups:
+        raise ValueError("--reuse-library-group requires a matching --library-group")
+    expected = select(data, key)
+    if key == data["workspace_libraries"]["key"] or sorted(expected) != groups[key]:
+        raise ValueError("workspace library group packages changed")
+    if any(before[name] != value for name, value in expected.items()):
+        raise ValueError("retained workspace library sources changed")
+    return expected.keys(), before
 
 
 def edges(source, data, selected, relative, loads):
@@ -111,7 +129,7 @@ def edges(source, data, selected, relative, loads):
     return result, test_only
 
 
-def producer(options, command, env):
+def producer(options, command, env, precompiled):
     """Keep the consumer recipe intact when producing only library archives."""
     if not options.libraries_only:
         return command(options, env)
@@ -119,7 +137,7 @@ def producer(options, command, env):
     # Change only this Cargo invocation. The selected libraries are featureless
     # and edges() checks that their local dependency graph is closed.
     request = copy(options)
-    request.package = options.precompile
+    request.package = [name for name in options.precompile if name not in precompiled]
     request.features = None
     request.test_bin = request.filter = None
     request.test_lib = False
@@ -215,6 +233,48 @@ def bindings(units, required, test_only, artifacts, relative):
     return result
 
 
+def retained(options, data, selected, names, plan, relative, loads):
+    """Recover the external graph and exact archives of one validated group."""
+    info = data["workspace_libraries"]
+    path = options.pack / "dependencies.json"
+    if not path.is_file() or path.is_symlink():
+        raise ValueError("missing original dependency manifest")
+    raw = path.read_bytes()
+    if info.get("dependencies") != hashlib.sha256(raw).hexdigest():
+        raise ValueError("mismatched original dependency manifest")
+    base = json.loads(raw)
+    if (base.get("format") != 2 or "workspace_libraries" in base or
+            any(data.get(k) != v for k, v in base.items() if k not in ("format", "units", "files")) or
+            base["files"] != {k: v for k, v in data["files"].items() if not k.startswith("workspace/")}):
+        raise ValueError("workspace library pack differs from original dependencies")
+
+    archives = info.get("archives")
+    result = {}
+    for name in names:
+        manifest = options.source / selected[name] / "Cargo.toml"
+        member = loads(manifest.read_text(encoding="utf-8"))
+        crate = member.get("lib", {}).get("name", name.replace("-", "_"))
+        if archives is None:
+            # Older exports have no per-package archive index. Accept only
+            # an unambiguous direct binding already recorded in this group.
+            prefix = crate + "=workspace/"
+            matches = {arg[len(prefix):] for unit in data["units"].values()
+                       for arg in unit if isinstance(arg, str) and arg.startswith(prefix)}
+            filename = matches.pop() if len(matches) == 1 else None
+        else:
+            filename = archives.get(name) if isinstance(archives, dict) else None
+        if (not isinstance(filename, str) or relative(filename).name != filename
+                or not filename.endswith(".rlib") or "workspace/" + filename not in data["files"]):
+            raise ValueError(f"missing retained archive for {name}: rebuild the workspace libraries")
+        result[name] = (crate, options.pack / "lib/workspace" / filename)
+
+    # Recompute the old bindings from the dependency-only plan. Never
+    # append another layer of --extern entries to a precompiled graph.
+    if bindings(base["units"], *plan, result, relative) != data["units"]:
+        raise ValueError("retained workspace library bindings changed")
+    return base, result
+
+
 def export(options, data, args, work, env, inventory, relative, before, loads):
     selected = packages(data, options.precompile, relative)
     required, test_only = edges(options.source, data, selected, relative, loads)
@@ -223,18 +283,26 @@ def export(options, data, args, work, env, inventory, relative, before, loads):
     plans = {key: edges(options.source, data, names, relative, loads) for key, names in groups.items()}
     if options.export_pack.exists() or options.export_pack.is_symlink():
         raise ValueError("choose a new directory for --export-pack")
+    reused = {}
+    previous = data["files"]
+    combined = options.rebuild_libraries or options.reuse_library_group
+    original = options.pack / ("dependencies.json" if combined else "pack.json")
+    if options.reuse_library_group:
+        key = options.reuse_library_group
+        data, reused = retained(options, data, selected, groups[key], plans[key], relative, loads)
+    fresh = {name: path for name, path in selected.items() if name not in reused}
     with tempfile.TemporaryFile() as stream:
         subprocess.run([*args, "--message-format=json-render-diagnostics"],
                        cwd=work, env=env, stdout=stream, check=True)
         stream.seek(0)
-        artifacts = outputs(stream, work, options.target_dir, selected)
+        artifacts = outputs(stream, work, options.target_dir, fresh)
+        artifacts.update(reused)
 
     output = options.export_pack
     with tempfile.TemporaryDirectory(prefix=".local-libs-", dir=output.parent) as temp:
         pack = Path(temp) / "pack"
         pack.mkdir()
         libs = pack / "lib"
-        original = options.pack / ("dependencies.json" if options.rebuild_libraries else "pack.json")
         manifest = original.read_bytes()
         if json.loads(manifest) != data:
             raise ValueError("dependency manifest changed during export")
@@ -252,9 +320,15 @@ def export(options, data, args, work, env, inventory, relative, before, loads):
         result["units"] = bindings(data["units"], required, test_only, artifacts, relative)
         if inputs(options.source, selected, inventory) != before:
             raise ValueError("workspace library sources changed during export")
-        result["files"].update({"workspace/" + k: v for k, v in inventory(folder, options.jobs).items()})
+        local = {"workspace/" + k: v for k, v in inventory(folder, options.jobs).items()}
+        for _, archive in reused.values():
+            name = "workspace/" + archive.name
+            if local[name] != previous[name]:
+                raise ValueError("retained workspace library changed during export")
+        result["files"].update(local)
         result["workspace_libraries"] = {
             "inputs": before, "key": options.library_key, "dependencies": hashlib.sha256(manifest).hexdigest(),
+            "archives": {name: path.name for name, (_, path) in artifacts.items()},
         }
         if groups:
             result["workspace_libraries"]["groups"] = {
@@ -264,4 +338,6 @@ def export(options, data, args, work, env, inventory, relative, before, loads):
         result["format"] = 3
         (pack / "pack.json").write_text(json.dumps(result, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         pack.rename(output)
+    if reused:
+        print("Reused workspace libraries:", ", ".join(sorted(reused)))
     print(f"Exported {len(artifacts)} workspace libraries in {output}")

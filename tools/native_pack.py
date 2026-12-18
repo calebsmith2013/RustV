@@ -501,7 +501,8 @@ def bind_records(records, objects, pack, libraries, root):
 
 
 def recipe(options, env):
-    version = 3 if options.library_key and not options.export_pack else FORMAT
+    consuming = options.library_key and (not options.export_pack or options.reuse_library_group)
+    version = 3 if consuming else FORMAT
     return {"format": version, "toolchain": identity(env), "packages": options.package,
             "target": options.target, "release": options.release, "features": options.features}
 
@@ -634,8 +635,9 @@ def build(options, env):
     pack_id = digest(plan)
     if root:
         pack_id += "\n" + hashlib.sha256(os.fsencode(root)).hexdigest()
-    if options.library_key and not options.export_pack and options.library_key != data["workspace_libraries"]["key"]:
-        pack_id += "\ngroup=" + options.library_key
+    binding = options.reuse_library_group if options.export_pack else options.library_key
+    if binding and binding != data["workspace_libraries"]["key"]:
+        pack_id += "\ngroup=" + binding
     if cache.is_symlink():
         raise ValueError("unexpected link in the native pack cache")
     snapshot = cache / "verified.json"
@@ -679,7 +681,7 @@ def build(options, env):
     if any("source" in p or p["name"] not in names for p in resolved["package"]):
         raise ValueError("packed build must contain only local workspace packages")
     if options.export_pack:
-        args = native_libraries.producer(options, command, env)
+        args = native_libraries.producer(options, command, env, precompiled)
         with exclusive(options.export_pack):
             native_libraries.export(options, data, args, work, env, inventory, relative,
                                     export_inputs, tomllib.loads)
@@ -701,6 +703,8 @@ def parse():
                         help="include this workspace library in --export-pack (repeat for local dependencies)")
     parser.add_argument("--library-group", action="append", default=[], metavar="SHA256=PACKAGE,...",
                         help="export an alternate selection of workspace libraries with its own input key")
+    parser.add_argument("--reuse-library-group", metavar="SHA256",
+                        help="refresh a library-only export keeping this previously exported group")
     parser.add_argument("--library-key", metavar="SHA256",
                         help="identify additional inputs to exported workspace libraries")
     parser.add_argument("--rebuild-libraries", action="store_true",
@@ -715,6 +719,11 @@ def parse():
     args = parser.parse_args()
     if bool(args.precompile) != bool(args.export_pack) or (args.export_pack and not args.library_key):
         parser.error("supply --export-pack, --precompile and --library-key together")
+    if args.reuse_library_group is not None:
+        if args.rebuild_libraries or not args.libraries_only:
+            parser.error("--reuse-library-group requires --libraries-only without --rebuild-libraries")
+        if not re.fullmatch("[a-f0-9]{64}", args.reuse_library_group):
+            parser.error("--reuse-library-group requires a SHA-256 digest in lowercase hex")
     if args.library_group and not args.export_pack:
         parser.error("--library-group requires --export-pack")
     if args.libraries_only and not args.export_pack:
