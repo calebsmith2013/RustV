@@ -1,6 +1,6 @@
 # RustV changelog
 
-## Unreleased — after 0.0.8
+## Unreleased — after 0.0.9
 
 ### Added
 - A packed project build can [export selected workspace libraries](docs/native-projects.md#precompile-workspace-libraries) alongside its external dependencies. Supply a matching input key to reuse them in another checkout, or use `--rebuild-libraries` to compile edited local libraries from the same pack. On macOS, exports use copy-on-write clones where available.
@@ -22,6 +22,22 @@
 ### Changed
 
 ### Fixed
+
+## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-18
+
+### Security
+
+- The Unix installer ignores curl's user configuration and inherited tar options when downloading and extracting release files, preserving its HTTPS and TLS checks and preventing extraction options from changing the install.
+- Updated the XML parser, Arrow and Parquet libraries, Zstandard bindings, and Gitbox compatibility dependencies to versions addressing published RustSec advisories. The bundled Lantern engine also uses a patched JSON dependency. PNG and EXR updates remove the unmaintained Adler crate. Update your SDK and rebuild affected programs; Parquet files now identify the newer writer version.
+- The full Linux SDK refreshes and upgrades its Debian runtime when built, instead of reusing cached packages with available security updates.
+
+### Changed
+
+- Portable SDK builds use Rust and Cargo 1.100.1.
+
+### Fixed
+
+- Optimized portable macOS builds can find the bundled LLVM library when stripping debug information.
 
 ## [0.0.8](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.8) — 2026-12-18
 

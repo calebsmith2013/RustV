@@ -2,9 +2,14 @@
 
 RustV is an experimental async-first programming language with a first-party core library. The compiler builds native executables from one or more `.rv` files. Every function can suspend. A plain call waits for its result, and `spawn` starts a child task that the enclosing function joins on normal return.
 
-[RustV 0.0.8](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.8) is available for Linux, macOS and Windows on x86-64 and ARM64. [Install the SDK](#install-rustv-with-one-command), [try the playground](https://ktheindifferent.github.io/RustV/) or [read the changelog](CHANGELOG.md). RustV’s compiler and original SDK code are [GPL-3.0-only](LICENSE). Bundled third-party components retain their own licenses.
+[RustV 0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) is available for Linux, macOS and Windows on x86-64 and ARM64. [Install the SDK](#install-rustv-with-one-command), [try the playground](https://ktheindifferent.github.io/RustV/) or [read the changelog](CHANGELOG.md). RustV’s compiler and original SDK code are [GPL-3.0-only](LICENSE). Bundled third-party components retain their own licenses.
 
-## New in 0.0.8
+## New in 0.0.9
+
+- Update the SDK and rebuild your applications to pick up dependency security fixes and the hardened Unix installer.
+- Portable SDK builds use Rust and Cargo 1.100.1.
+
+## Highlights from 0.0.8
 
 - Update the SDK and rebuild your applications to pick up [security fixes](CHANGELOG.md#security) in identifier generation and QR decoding.
 - [Convert native projects](docs/native-projects.md#import-and-verify) with up to four workers by default. [Reuse compiled dependencies](docs/native-projects.md#reuse-compiled-dependencies) across clean builds with `rustv1 project prepare` and `rustv1 project build --pack`.
@@ -48,13 +53,13 @@ If `rustc` or `cargo` is missing or fails its version check, the installer also 
 **Linux, macOS or WSL** — run in a terminal.
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/ktheindifferent/RustV/v0.0.8/install.sh | sh
+curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/ktheindifferent/RustV/v0.0.9/install.sh | sh
 ```
 
 **Windows** — run in PowerShell.
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/ktheindifferent/RustV/v0.0.8/install.ps1')))
+& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/ktheindifferent/RustV/v0.0.9/install.ps1')))
 ```
 
 Open a new terminal and check `rustv --version`, `rustc --version` and `cargo --version`. Run `rustv docs` to open the offline manual.
@@ -88,12 +93,12 @@ Open a new terminal and check `rustc --version` and `cargo --version`.
 
 ## Install RustV offline
 
-Save the [0.0.8 portable SDK for your platform](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.8), [SHA256SUMS](https://github.com/ktheindifferent/RustV/releases/download/v0.0.8/SHA256SUMS) and the matching installer below in one folder. Keep the archive compressed and run the command from that folder.
+Save the [0.0.9 portable SDK for your platform](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9), [SHA256SUMS](https://github.com/ktheindifferent/RustV/releases/download/v0.0.9/SHA256SUMS) and the matching installer below in one folder. Keep the archive compressed and run the command from that folder.
 
 | System | Installer | Command |
 | --- | --- | --- |
-| Linux, macOS or WSL | [install.sh](https://github.com/ktheindifferent/RustV/releases/download/v0.0.8/install.sh) | `sh install.sh --from .` |
-| Windows PowerShell | [install.ps1](https://github.com/ktheindifferent/RustV/releases/download/v0.0.8/install.ps1) | `.\install.ps1 -From .` |
+| Linux, macOS or WSL | [install.sh](https://github.com/ktheindifferent/RustV/releases/download/v0.0.9/install.sh) | `sh install.sh --from .` |
+| Windows PowerShell | [install.ps1](https://github.com/ktheindifferent/RustV/releases/download/v0.0.9/install.ps1) | `.\install.ps1 -From .` |
 
 For the [optional Lantern component](docs/portable-sdk.md#add-lantern-to-a-release-kit), place the matching `rustv-…-lantern.tar.gz` in the same folder and add `--lantern` on Unix or `-Lantern` on Windows.
 
@@ -107,7 +112,7 @@ Start with [your first program](docs/getting-started.md) and the [design princip
 
 Browse the [API guides by task](docs/api.md) and look up [types and fields](docs/api-types.md). In the built manual, choose **API index** and search for `archive.create` to [write a compressed archive](docs/api/archive.md), or search for `type:archive.Writer` to find every call that uses the writer.
 
-[Work through a station report](docs/collections.md) to try ordered sets, nested patterns, record updates and the [`seq` module](docs/standard.md#working-with-sequences). Run the examples with the 0.0.8 compiler or its matching playground.
+[Work through a station report](docs/collections.md) to try ordered sets, nested patterns, record updates and the [`seq` module](docs/standard.md#working-with-sequences). Run the examples with the 0.0.9 compiler or its matching playground.
 
 For an offline copy, extract `build/rustv-docs.zip`. Open `index.html` to
 run examples, or `read/index.html` to [browse and print the manual](docs/README.md#read-and-print-offline)
@@ -142,20 +147,20 @@ to [export a game from the terminal](docs/lantern-web.md#export-from-the-termina
 
 ## Choose a download
 
-Get the archives and `SHA256SUMS` from [RustV 0.0.8](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.8). Choose the SDK for the machine that will run the compiler. Extract it into a directory of its own.
+Get the archives and `SHA256SUMS` from [RustV 0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9). Choose the SDK for the machine that will run the compiler. Extract it into a directory of its own.
 
 - **Browser** — open `index.html` from `rustv-docs.zip` to edit and run examples offline.
 - **Windows, macOS and Linux** — a [portable SDK](docs/portable-sdk.md) includes the compiler, Rust backend, Cargo, Lantern core and [precompiled data libraries](docs/portable-sdk.md#precompile-data-libraries) for Rust hosts. Use the platform's C linker.
 - **Linux x86-64** — the core, playground and full SDKs include their own linker. The playground edition also bundles the offline manual. The full edition adds desktop and document tools.
-- **Linux x86-64 with LanternEngine** — [the Lantern SDK](https://github.com/ktheindifferent/RustV/releases/download/v0.0.8/rustv-linux-lantern-web-sdk.tar.gz) includes a linker, live browser previews, native windows and compiled WebAssembly export. [Try Pearlight on all three](docs/lantern.md#use-the-linux-lantern-sdk).
+- **Linux x86-64 with LanternEngine** — [the Lantern SDK](https://github.com/ktheindifferent/RustV/releases/download/v0.0.9/rustv-linux-lantern-web-sdk.tar.gz) includes a linker, live browser previews, native windows and compiled WebAssembly export. [Try Pearlight on all three](docs/lantern.md#use-the-linux-lantern-sdk).
 
 ## Install the Linux SDK
 
-Download `rustv-linux-full-sdk.tar.gz` and `SHA256SUMS` from **Releases** under `v0.0.8`. The full x86-64 Linux SDK includes the RustV compiler, backend, linker, runtime and the native tools for desktop, document and repository operations. Application builds can run with an empty `PATH`.
+Download `rustv-linux-full-sdk.tar.gz` and `SHA256SUMS` from **Releases** under `v0.0.9`. The full x86-64 Linux SDK includes the RustV compiler, backend, linker, runtime and the native tools for desktop, document and repository operations. Application builds can run with an empty `PATH`.
 
 ```sh
 sha256sum --ignore-missing --check SHA256SUMS
-export RUSTV_SDK="$HOME/.local/share/rustv/0.0.8"
+export RUSTV_SDK="$HOME/.local/share/rustv/0.0.9"
 mkdir -p "$RUSTV_SDK"
 tar -xzf rustv-linux-full-sdk.tar.gz -C "$RUSTV_SDK"
 "$RUSTV_SDK/rustv1" --version
@@ -170,7 +175,7 @@ To build the full SDK from this working tree, run `make sdk-linux-full` and extr
 
 ## Visual Studio Code and language servers
 
-1. In VS Code 1.89 or newer, choose **Extensions → Install from VSIX** and select [RustV Language Tools 0.5.0](https://github.com/ktheindifferent/RustV/releases/download/v0.0.8/rustv-0.5.0.vsix). The [extension](.vscode/extensions/rustv) also runs from this checkout.
+1. In VS Code 1.89 or newer, choose **Extensions → Install from VSIX** and select [RustV Language Tools 0.5.0](https://github.com/ktheindifferent/RustV/releases/download/v0.0.9/rustv-0.5.0.vsix). The [extension](.vscode/extensions/rustv) also runs from this checkout.
 2. Install the portable SDK and restart VS Code so it can find `rustv` on PATH. For a source checkout, run `make compiler` and set `rustv.server.path` to the absolute path of `build/rustv1`. Syntax highlighting works without a compiler.
 3. In a trusted workspace open [examples/modules/main.rv](examples/modules/main.rv), hover over `day.score`, press F12 to visit its declaration, or try **Format Document**. The editor checks unsaved changes. Use Quick Fix to accept a suggested name or import.
 
