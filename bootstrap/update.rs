@@ -17,7 +17,7 @@ const USAGE: &str = "usage: rustv update [--check] [--version X.Y.Z] [--from DIR
 
 fn version(raw: &str) -> Result<([u32; 3], bool)> {
     let number = raw.strip_suffix("-dev").unwrap_or(raw);
-    let bad = "expected a RustV version such as 0.0.7";
+    let bad = "expected a RustV version such as 0.0.8";
     let mut parts = number.split('.');
     let mut value = [0; 3];
     for n in &mut value {

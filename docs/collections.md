@@ -6,7 +6,7 @@ with different capitalization. We want one count per station and a list
 of stations without a usable reading.
 
 Follow the three programs in order or [run the finished report](index.html#play/station-report).
-These examples use the RustV 0.0.7 compiler and its matching standard library.
+These examples use the RustV 0.0.8 compiler and its matching standard library.
 
 ## Track each station once
 
@@ -121,7 +121,7 @@ reading with `some(70)`. The entry for hill moves to the first line,
 and there are no missing stations left to print.
 
 To run the [same source](../examples/station_report.rv) in a checkout,
-build the RustV 0.0.7 compiler and compile the example.
+build the RustV 0.0.8 compiler and compile the example.
 
 ```sh
 make compiler

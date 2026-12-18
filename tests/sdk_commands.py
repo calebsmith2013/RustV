@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory(prefix="RustV SDK ") as tmp:
     assert version in run("update", "--version", "0.0.2", "--check")
     for bad in ["1.0", "../x", "0.0.2/other", "0.0.-1", "01.0.3"]:
         run("update", "--version", bad, "--check", fail="expected a RustV version")
-    run("update", "--check", "--version", "0.0.7-dev", fail="needs --from")
+    run("update", "--check", "--version", "0.0.8-dev", fail="needs --from")
     run("update", "--from", work, "--prefix", dest, fail="missing SHA256SUMS")
     assert not dest.exists()
     if release:

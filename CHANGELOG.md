@@ -1,6 +1,20 @@
 # RustV changelog
 
-## Unreleased — 0.0.8-dev
+## Unreleased — after 0.0.8
+
+### Added
+
+- Use `--sdk-root` and `--target` with native dependency packs to select a compatible [target export](docs/portable-sdk.md#export-prebuilt-targets). The receiving kit needs only its host toolchain. The new `build --subset` option lets you compile selected applications using a larger pack. Headless selections can omit unused graphical SDKs.
+
+- Windows GNU targets built with `--prebuilt-runtime --embed-cargo` now include a resource compiler. A [native project](docs/native-projects.md) using an exported target can embed icons, versions and manifests without a separate MinGW installation. Set `RC` for resource scripts that require a system SDK or other compiler options.
+
+### Changed
+
+### Fixed
+
+- The prebuilt Windows GNU linker now resolves `nanosleep64` from libraries compiled with newer MinGW headers. Rebuild and re-export older Windows targets to pick up the fix.
+
+## [0.0.8](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.8) — 2026-12-18
 
 ### Security
 
@@ -9,9 +23,7 @@
 
 ### Added
 
-- Windows GNU targets built with `--prebuilt-runtime --embed-cargo` now include a resource compiler. A [native project](docs/native-projects.md) using an exported target can embed icons, versions and manifests without a separate MinGW installation. Set `RC` for resource scripts that require a system SDK or other compiler options.
-
-- Run [`rustv1 project prepare` and `project build --pack`](docs/native-projects.md#reuse-compiled-dependencies) to reuse precompiled libraries, build dependencies and host proc macros with an empty Cargo home. Use a separate preparation cache to share dependencies across multiple packs. Local build scripts retain direct dependency settings, Windows import libraries, archives, headers and JSON file lists when the pack moves. Native system search paths can move with the target's pkg-config sysroot. Repeat builds can reuse verified files on filesystems with precise POSIX change times. The `--bundled` option selects Cargo and Rust by absolute path on all hosts and finds LLVM for debug symbol stripping on macOS. Pass `--sdk-root` and `--target` to use a matching [target export](docs/portable-sdk.md#export-prebuilt-targets) with the embedded compiler, Cargo and linker even when the receiving kit lacks that target. Use `build --subset` to compile selected applications with the suite's libraries. Headless selections can omit unused graphical SDKs.
+- Run [`rustv1 project prepare` and `project build --pack`](docs/native-projects.md#reuse-compiled-dependencies) to reuse precompiled libraries, build dependencies and host proc macros with an empty Cargo home. Use a separate preparation cache to share dependencies across multiple packs. Local build scripts retain direct dependency settings, Windows import libraries, archives, headers and JSON file lists when the pack moves. Native system search paths can move with the target's pkg-config sysroot. Repeat builds can reuse verified files on filesystems with precise POSIX change times. The `--bundled` option selects Cargo and Rust by absolute path on all hosts and finds LLVM for debug symbol stripping on macOS.
 
 ### Changed
 
@@ -20,8 +32,6 @@
 - [Native project conversion](docs/native-projects.md#import-and-verify) can translate independent modules concurrently, with up to four workers by default. Set `RUSTV_PROJECT_JOBS=1` for serial conversion. Imports reuse parsed syntax for unchanged text during the round-trip check. Failed modules retain path-ordered diagnostics.
 
 ### Fixed
-
-- The prebuilt Windows GNU linker now resolves `nanosleep64` from libraries compiled with newer MinGW headers. Rebuild and re-export older Windows targets to pick up the fix.
 
 - Reading a byte from a list of text values now compiles on Rust 1.94, including when building the RustV scanner from source. The generated read still borrows the selected string.
 

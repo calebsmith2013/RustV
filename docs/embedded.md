@@ -136,7 +136,7 @@ functions that have no callers. The generated wrappers are private to the
 crate. For C or C++ entry points see [native libraries](native.md).
 
 Regenerate asynchronous modules when upgrading the SDK and import
-`rustv_std::prelude::*` where you include the module. In 0.0.7, an
+`rustv_std::prelude::*` where you include the module. In 0.0.8, an
 owned RustV function of type `fn(int) -> int` has the Rust type
 `RvFunction<(u64,), u64>`. Call it with `value.rv_call((3,)).await`.
 The input tuple is `()` for zero arguments and `(a, b)` for two.

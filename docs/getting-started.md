@@ -22,7 +22,7 @@ The browser checks your code with RustV’s compiler front end and runs a [subse
 
 ## Use an installed SDK
 
-These examples use RustV 0.0.7. The [portable SDK](portable-sdk.md#use-a-release-kit) supports Windows, macOS and Linux on x86-64 and ARM64. After installation, open a new terminal in the directory containing the downloaded `main.rv`.
+These examples use RustV 0.0.8. The [portable SDK](portable-sdk.md#use-a-release-kit) supports Windows, macOS and Linux on x86-64 and ARM64. After installation, open a new terminal in the directory containing the downloaded `main.rv`.
 
 ```sh
 rustv --version
@@ -30,7 +30,7 @@ rustv check --fast main.rv
 rustv run main.rv
 ```
 
-Expect `rustv 0.0.7` and the greeting. The [fast check](toolchain.md#check-rustv-without-a-rust-compiler) checks the source without building an executable. If the check passes but the program fails to build, use `rustv doctor` to test the SDK and linker. See [Manage the SDK](portable-sdk.md#manage-the-sdk) for updates.
+Expect `rustv 0.0.8` and the greeting. The [fast check](toolchain.md#check-rustv-without-a-rust-compiler) checks the source without building an executable. If the check passes but the program fails to build, use `rustv doctor` to test the SDK and linker. See [Manage the SDK](portable-sdk.md#manage-the-sdk) for updates.
 
 If you extracted the kit yourself, use `./rustv1` in a terminal or `.\rustv1.exe` in PowerShell from the kit directory. The included greeting there is named `hello.rv`.
 
@@ -39,7 +39,7 @@ If you extracted the kit yourself, use `./rustv1` in a terminal or `.\rustv1.exe
 On x86-64 GNU/Linux, extract an SDK archive into a directory where it can stay. Set `RUSTV_SDK` to its absolute path. The compiler, backend, linker and standard libraries are packaged together.
 
 ```sh
-export RUSTV_SDK="$HOME/.local/share/rustv/0.0.7"
+export RUSTV_SDK="$HOME/.local/share/rustv/0.0.8"
 mkdir -p "$RUSTV_SDK"
 tar -xzf rustv-linux-sdk.tar.gz -C "$RUSTV_SDK"
 "$RUSTV_SDK/rustv1" --version

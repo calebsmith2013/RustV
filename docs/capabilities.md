@@ -2,7 +2,7 @@
 
 RustV is strongest when you want to write an application in one language, use a broad SDK and let ordinary calls wait for asynchronous work. A command-line program can parse arguments, stream a CSV file, process rows concurrently and publish the result. A Lantern application can use the same data types for simulation, input, sound and rendering.
 
-This page describes RustV 0.0.7. Check `rustv --version` and the [changelog](https://github.com/ktheindifferent/RustV/blob/v0.0.7/CHANGELOG.md) when comparing versions. Source compatibility can change before 1.0.
+This page describes RustV 0.0.8. Check `rustv --version` and the [changelog](https://github.com/ktheindifferent/RustV/blob/v0.0.8/CHANGELOG.md) when comparing versions. Source compatibility can change before 1.0.
 
 ## Choose a target
 

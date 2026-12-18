@@ -54,7 +54,7 @@ Text output gives the path, line, column, name and type. JSON output has `format
 
 ## RustV projects
 
-In 0.0.7, `rustv new garden` creates `RustV.toml` and `main.rv`. Choose `rustv new --lib music` for a library with `lib.rv` or `rustv new --lantern --template garden song` for a game. The commands below use the SDK on PATH. From a checkout, build with `make compiler` and add its `build` directory to PATH.
+In 0.0.8, `rustv new garden` creates `RustV.toml` and `main.rv`. Choose `rustv new --lib music` for a library with `lib.rv` or `rustv new --lantern --template garden song` for a game. The commands below use the SDK on PATH. From a checkout, build with `make compiler` and add its `build` directory to PATH.
 
 ```sh
 rustv new concert
@@ -494,7 +494,7 @@ contains the package.
 [SQLite snapshots](sqlite.md) provide parameterized, read-only queries on
 existing local databases through `use sdk sqlite;`. The SDK builds the
 SQLite engine and Rust adapter together.
-In RustV 0.0.7, [SQLite transactions](api/sqlite_store.md) add
+In RustV 0.0.8, [SQLite transactions](api/sqlite_store.md) add
 creation and checked write batches with `use sdk sqlite_store;`.
 
 For a local web viewer, import [loopback HTTP](local-http.md) with `use sdk local_http;`. Choose the package when preparing a [portable SDK](portable-sdk.md). The compiler passes its rlib directly to the matched backend. The Rust type and calling conventions above apply, including `await_rust` for a package function returning a future. A project can combine SDK packages with `use rust` dependencies. A package name must have one resolution method throughout a build. The compiler reports a missing installed package before invoking the backend.
@@ -809,7 +809,7 @@ Use `rustv1 build -O main.rv -o app` or `build --optimize` to optimize
 the application. The option belongs immediately after `build`. The backend
 keeps integer overflow checks enabled in both modes. Optimization takes
 longer to compile and helps with compute-heavy loops such as formatting
-binary data. In 0.0.7, optimized SDK applications also drop debug sections
+binary data. In 0.0.8, optimized SDK applications also drop debug sections
 and retain function symbols for backtraces. Use the default build for
 debugging. The precompiled SDK stays unchanged. A packaged compiler
 tracks the selected mode in the executable's build receipt.
@@ -840,7 +840,7 @@ Download all numbered third-party source parts from the same release. From the d
 
 ```sh
 mkdir upstream-sources
-cat rustv-0.0.7-third-party-sources.tar.part-* | tar -x -C upstream-sources
+cat rustv-0.0.8-third-party-sources.tar.part-* | tar -x -C upstream-sources
 ```
 
 To regenerate the source mirror, use the packaged SDK or its archive. The inventory reads installed Debian source metadata and resolves historical versions through the Debian snapshot archive. The mirror verifies every file against the manifest before writing the numbered assets.
