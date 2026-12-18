@@ -1,6 +1,6 @@
 # RustV changelog
 
-## 0.0.9-dev — Unreleased
+## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-18
 
 ### Security
 

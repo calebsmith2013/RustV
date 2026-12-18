@@ -1,10 +1,10 @@
 # Development status
 
-RustV [0.0.8](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.8) is the stable release for Linux, macOS and Windows on x86-64 and ARM64. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
+RustV [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) is the release for Linux, macOS and Windows on x86-64 and ARM64. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
 
-## 0.0.9 development
+## 0.0.9 release
 
-The Unix installer and documented download command put `curl -q` first to ignore user curl configuration that could weaken transport verification. The installer also removes `TAR_OPTIONS` in its extraction subprocess. `python3 tests/installer_download.py` checks both without network access. The stable installers remain pinned to 0.0.8 until publication.
+The Unix installer and documented download command put `curl -q` first to ignore user curl configuration that could weaken transport verification. The installer also removes `TAR_OPTIONS` in its extraction subprocess. `python3 tests/installer_download.py` checks both without network access.
 
 RustSec checks cover `stdlib/Cargo.lock`, the importer, portable driver, playground, web and Gitbox compatibility lockfiles, plus `stdlib/vendor/graphics.lock`. The XML, Arrow, Parquet, Zstandard and Gitbox locks were updated for the 2026 advisories; `build_lantern.update_pinned_lock` applies the matching `serde_json` fix and replaces yanked dependencies in the pinned engine export. PNG and EXR updates remove the unmaintained Adler crate. Recheck with `cargo audit --file LOCKFILE`. Remaining unmaintained crate warnings do not have upstream fixes.
 
