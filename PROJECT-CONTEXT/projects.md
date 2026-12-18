@@ -172,6 +172,15 @@ lock through the helper's exit. Keep the caller's working directory
 for relative options. Arguments after the Cargo separator still pass
 to Cargo. A missing helper must stop the command without a Cargo build.
 
+On Python 3.9 and 3.10 the helper passes one UTF-8 manifest or lockfile
+on stdin to the kit's [TOML reader](../tools/rust-import/src/pack_toml.rs)
+using `rustv-import --pack-toml`. It reuses the importer's TOML parser and
+the bootstrap JSON string encoder. Reject TOML values the packed
+manifest writer cannot round-trip. Python 3.11+ uses `tomllib`. Neither
+path installs Python packages. Run `python3 tests/native_pack_python.py build`
+to compare typed values, hashing and record validation, then run
+`python3 tests/native_pack.py build` with each interpreter on PATH.
+
 `tools/native_pack.py` prepares external libraries for a staged workspace.
 It uses Cargo's target descriptions to create inert local packages. The
 real workspace sources and build scripts stay out of the dependency build.

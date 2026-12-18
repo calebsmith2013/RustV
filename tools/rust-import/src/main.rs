@@ -29,6 +29,7 @@ mod iteration;
 mod maps;
 mod manifest;
 mod numeric;
+mod pack_toml;
 mod paths;
 mod project;
 mod project_headers;
@@ -751,6 +752,12 @@ fn translate(source: &str, selected: &BTreeSet<String>) -> Result<String> {
 }
 
 fn run() -> std::result::Result<(), String> {
+    if env::args_os().nth(1).is_some_and(|arg| arg == "--pack-toml") {
+        if env::args_os().len() != 2 {
+            return Err("--pack-toml reads one manifest from stdin".into());
+        }
+        return pack_toml::run();
+    }
     if env::args_os().nth(1).is_some_and(|arg| arg == "--hash-files") {
         return manifest::hash_files();
     }

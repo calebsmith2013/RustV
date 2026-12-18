@@ -17,13 +17,40 @@ import stat
 import subprocess
 import sys
 import tempfile
-import tomllib
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.9 and 3.10
+    tomllib = None
 
 HERE = Path(__file__).resolve().parent
 WRAPPER = HERE / "native_pack.rv"
 EXE = ".exe" if os.name == "nt" else ""
 DEPENDENCIES = ("dependencies", "build-dependencies", "dev-dependencies")
 FORMAT = 2
+
+
+class ImporterToml:
+    """Use the SDK's TOML parser when Python does not supply one."""
+
+    def __init__(self, kit):
+        self.importer = kit / ("rustv-import" + EXE)
+
+    def loads(self, text):
+        result = subprocess.run([self.importer, "--pack-toml"], input=text.encode("utf-8"),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if result.returncode:
+            detail = result.stderr.decode("utf-8", errors="replace").strip()
+            raise ValueError(f"cannot read TOML with {self.importer}: {detail}. "
+                             "Use a matching SDK or Python 3.11+.")
+        return json.loads(result.stdout)
+
+
+def pairs(fields):
+    """A truncated flag or metadata record must never be silently accepted."""
+    if len(fields) % 2:
+        raise ValueError("incomplete native pack record")
+    return zip(fields[::2], fields[1::2])
 
 
 def relative(name):
@@ -50,7 +77,12 @@ def exclusive(output):
 
 def digest(path):
     with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(f, "sha256").hexdigest()
+        h = hashlib.sha256()
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+        return h.hexdigest()
 
 
 def files(root, excluded=(), base=""):
@@ -342,7 +374,7 @@ def script_inputs(records, destination, roots, native):
     for name, _ in files(records):
         data = (records / name).read_bytes().decode().split("\0")
         values = {}
-        for key, value in zip(data[::2], data[1::2], strict=True):
+        for key, value in pairs(data):
             prefix = max((p for p in roots if key.startswith(p)), key=len, default=None)
             if not prefix or key in values:
                 raise ValueError(f"unexpected dependency metadata: {key}")
@@ -436,7 +468,7 @@ def bind_records(records, objects, pack, libraries, root):
         result = [raw[0]]
         for folder in sorted(folders):
             result.extend(["-L", f"dependency={folder}"])
-        for flag, value in zip(raw[1::2], raw[2::2], strict=True):
+        for flag, value in pairs(raw[1:]):
             key, sep, location = value.partition("=")
             if not sep:
                 raise ValueError(f"unsupported {flag} {value}")
@@ -673,7 +705,11 @@ def parse():
 
 
 if __name__ == "__main__":
+    if sys.version_info < (3, 9):
+        sys.exit("native pack: Python 3.9 or later is required")
     options = parse()
+    if tomllib is None:
+        tomllib = ImporterToml(options.kit)
     try:
         env = toolchain(options)
         if options.action == "prepare":

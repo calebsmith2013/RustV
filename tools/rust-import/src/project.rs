@@ -357,7 +357,7 @@ fn packed(action: &str, project: &Path, options: &[OsString]) -> Result<(), Stri
         .arg(&stage.root)
         .args(options)
         .status()
-        .map_err(|e| format!("native packs require Python 3.11 or later: {e}"))?;
+        .map_err(|e| format!("native packs require Python 3.9 or later: {e}"))?;
     if !status.success() {
         return Err(format!("native pack {action} failed ({status})"));
     }

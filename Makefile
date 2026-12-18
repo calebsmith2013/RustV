@@ -54,7 +54,7 @@ RUST_HOST := $(shell rustc -vV | sed -n 's/^host: //p')
 VENDOR_INPUTS := tools/vendor_sdk.py stdlib/Cargo.lock tools/rust-import/Cargo.lock playground/Cargo.lock \
                  tools/portable-driver/Cargo.lock ports/gitbox/compat/Cargo.lock stdlib/vendor/graphics.lock stdlib/vendor/crates.txt \
                  $(wildcard stdlib/vendor/receipts.sha256 stdlib/vendor/*.crate)
-IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.toml tools/rust-import/Cargo.lock
+IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.toml tools/rust-import/Cargo.lock bootstrap/json.rs
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
@@ -725,6 +725,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	printf '"Cello, live",https://example.org/music/cello.wav\n' | cmp - build/music_catalog.actual
 
 check-interop: compiler
+	python3 tests/native_pack_python.py build
 	python3 tests/native_project.py build/rustv1
 	python3 tests/native_pack.py build
 	python3 tests/sdk_only.py build/rustv0 build/rustv1

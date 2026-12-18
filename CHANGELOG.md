@@ -7,6 +7,7 @@
 ### Changed
 
 ### Fixed
+- [Native dependency packs](docs/native-projects.md#reuse-compiled-dependencies) now work with Python 3.9 and 3.10 using the SDK’s existing TOML parser. Update `rustv-import` and `native_pack.py` together. Python 3.11 and later still use `tomllib`.
 
 ## [0.0.8](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.8) — 2026-12-18
 

@@ -112,8 +112,12 @@ paths in its `.cargo/config.toml` still refer to local files.
 
 The optional `--pack` workflow separates external dependency compilation
 from editing a native project. Both project commands use the installed
-`native_pack.py` and `native_pack.rv` helpers. Use Python 3.11 or later and a
-trusted SDK, project and pack. Build scripts and procedural macros run on
+`native_pack.py` and `native_pack.rv` helpers. Use Python 3.9 or later.
+Python 3.9 and 3.10 use the SDK’s `rustv-import` to read TOML. Update
+that executable with the helper. Python 3.11 and later use the built-in
+`tomllib` module. No Python packages are required for this workflow.
+
+Use a trusted SDK, project and pack. Build scripts and procedural macros run on
 the host. A checksum detects changed files but does not establish the
 identity of the publisher.
 
@@ -133,8 +137,8 @@ A missing helper or incompatible pack stops the command. Plain
 `project build port -- CARGO_ARGS` retains the usual Cargo behavior.
 
 For build drivers that already stage the sources, use the same options
-on the helper directly. For example, in a kit with Python 3.11 available,
-these commands produce and consume a separate pack.
+on the helper directly. These commands produce and consume a separate
+pack.
 
 ```sh
 kit=/absolute/path/to/sdk
