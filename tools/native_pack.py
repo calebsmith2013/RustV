@@ -535,6 +535,25 @@ def windows_resources(pack, env):
         env["PATH"] = os.pathsep.join(filter(None, (env.get("PATH"), str(runtime))))
 
 
+def target_inputs(options, sysroot):
+    """Identify the same platform before and after targets --export."""
+    if sysroot.name == "target-std":
+        return sysroot.parent, [digest(sysroot.parent / "sdk.version"), inventory(sysroot)]
+    # The driver accepts an installed target only from the running kit.
+    # Mirror target_export.rs without copying the platform and without
+    # hashing the host compiler or unrelated target standard libraries.
+    if not sysroot.samefile(options.kit / "toolchain/rust"):
+        raise ValueError("unexpected standard library root for the installed target")
+    pack = options.sdk_root
+    if not (pack / "sdk.version").is_file():
+        pack = pack / options.target
+    lines = (pack / "sdk.version").read_text(encoding="utf-8").splitlines()
+    exported = "".join(("target-std\n" if line == "portable" else "") + line + "\n" for line in lines)
+    prefix = f"lib/rustlib/{options.target}/lib/"
+    libraries = {prefix + name: value for name, value in inventory(sysroot / prefix).items()}
+    return pack, [hashlib.sha256(exported.encode()).hexdigest(), libraries]
+
+
 def project_target(options, env):
     """Add the portable driver's platform options after recording user flags."""
     if not options.sdk_root:
@@ -557,12 +576,11 @@ def project_target(options, env):
         original = "\x1f".join(next((env[key] for key in keys if key in env), "").split())
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(filter(None, [original, *flags]))
     # A warm Cargo build would otherwise skip a library replaced in place.
-    sysroot = Path(flags[1])
+    pack, info = target_inputs(options, Path(flags[1]))
     if options.target == "x86_64-pc-windows-gnu":
-        windows_resources(sysroot.parent, env)
-    info = [digest(sysroot.parent / "sdk.version"), inventory(sysroot)]
+        windows_resources(pack, env)
     stamp = hashlib.sha256(json.dumps(info, sort_keys=True).encode()).hexdigest()
-    return sysroot.parent / "runtime", stamp
+    return pack / "runtime", stamp
 
 
 def recipe(options, env):
@@ -773,7 +791,7 @@ def parse():
     parser.add_argument("--kit", type=Path, default=HERE, help="directory containing rustv1 and rustv-import")
     parser.add_argument("--bundled", action="store_true", help="use the kit's embedded Cargo and Rust compiler")
     parser.add_argument("--sdk-root", type=Path,
-                        help="use the bundled toolchain with a target from rustv targets --export")
+                        help="use the bundled toolchain with an installed prebuilt target or targets --export")
     parser.add_argument("--target-dir", type=Path, help="build output directory or optional separate prepare cache")
     parser.add_argument("--target", help="one installed or exported backend target triple")
     parser.add_argument("--package", action="append", default=[])

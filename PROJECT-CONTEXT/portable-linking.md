@@ -144,11 +144,22 @@ options as NUL-separated fields. Forward these through Cargo's encoded
 target flags only when an explicit target is selected. Applying the target
 sysroot to host tools breaks build scripts and procedural macros.
 
+The first implementation required an export even when the same kit
+already had the target standard library and runtime. For a prebuilt
+pack without `target-std`, `bootstrap/targets.rs` now checks that the
+pack directory matches the selected target in the running driver's
+installation. Validate the bundled standard library before returning
+its root. A pack from a different kit still requires a proper export.
+Only the selected target's library directory enters the installed
+fingerprint. See `tools/native_pack.py` and `bootstrap/target_export.rs`.
+
 Run `python3 tests/native_pack_export.py KIT x86_64-unknown-linux-gnu` on
 a different host with a prebuilt kit that embeds Cargo. Pass additional
 foreign target names to exercise the other backends. The test removes
 the selected standard libraries from a separate copy and checks a host
 build script, flag precedence, relocation, warm reuse and stale inputs.
+It also prepares against the original kit and checks both directions of
+reuse between the installed and exported layouts.
 
 ### Adding packages after export
 

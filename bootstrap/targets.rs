@@ -546,8 +546,29 @@ pub(super) fn project_target(root: &Path, name: &std::ffi::OsStr) -> Result<()> 
         .pop()
         .ok_or("missing project target")?;
     let manifest = read(&pack.lib.join("sdk.version"))?;
-    let sysroot = target_sysroot(&pack.lib, &manifest)
-        .ok_or("native project builds need a target created with targets --export")?;
+    let sysroot = if let Some(root) = target_sysroot(&pack.lib, &manifest) {
+        root
+    } else {
+        // Only our own installation can use the bundled standard library
+        // without an export. A separate kit must supply its target-std.
+        let driver = super::driver_path()?;
+        let kit = driver.parent().ok_or("missing compiler directory")?;
+        let targets = kit.join("targets");
+        let local = if targets.is_dir() {
+            targets.join(name)
+        } else {
+            kit.to_owned()
+        };
+        if !local.is_dir()
+            || local.canonicalize().map_err(|e| e.to_string())?
+                != pack.lib.canonicalize().map_err(|e| e.to_string())?
+        {
+            return Err("use targets --export for a native target from another kit".into());
+        }
+        let root = kit.join("toolchain/rust");
+        target_export::libraries(&root, name)?;
+        root
+    };
     if !manifest.lines().any(|line| line == "prebuilt-runtime")
         || manifest.lines().any(|line| line == "host-toolchain")
     {

@@ -172,11 +172,24 @@ Only the selected applications and their local dependencies need their
 system library directories. Use a separate `--target-dir` if you omit a
 platform sysroot used by the full build.
 
-With a development kit that embeds Cargo, use
-[`targets --export`](portable-sdk.md#export-prebuilt-targets) for a backend
-target missing from the build host. The producer needs a kit prepared with
-`--prebuilt-runtime`. The receiving kit must match its host, Rust compiler
-and RustV version. For example, run the following from a parent directory
+With a kit prepared using `--prebuilt-runtime --embed-cargo`, select a
+prebuilt platform directly. In a multi-target kit pass the kit's own
+`targets` directory. In a single-target kit where `sdk.version` is beside
+the driver, pass the kit directory itself. Keep the project, libraries
+and output outside that directory.
+
+```sh
+target=x86_64-unknown-linux-gnu
+kit/rustv1 project prepare example --package example --pack ./libraries \
+    --target "$target" --sdk-root kit/targets
+kit/rustv1 project build example --package example --pack ./libraries \
+    --target "$target" --sdk-root kit/targets --target-dir ./cross-output
+```
+
+For a target missing from the receiving kit, use
+[`targets --export`](portable-sdk.md#export-prebuilt-targets) on a producer
+with a prebuilt runtime. The receiving kit must match its host, Rust
+compiler and RustV version. This alternative starts in a parent directory
 containing the project and the two kits.
 
 ```sh
@@ -191,18 +204,19 @@ kit/rustv1 project build example --package example --pack ./libraries \
 `--sdk-root` implies `--bundled` and requires an explicit target. Keep the
 platform export and project libraries in separate directories. Both can
 move between preparation and the first build. Subsequent builds at a new
-platform path need a fresh output directory. Libraries prepared with an
-export require the same target inputs at build time. Libraries prepared
-against an installed target can also use the matching export.
+platform path need a fresh output directory. A pack prepared with
+`--sdk-root` requires the same platform inputs at build time. The original
+kit and its export can use each other's packs. A library pack prepared
+with an ordinary installed Cargo target can also use a matching export.
 
 The host still builds and runs the project's build scripts and procedural
-macros. The target uses the exported standard library and runtime with the
+macros. The target uses the selected standard library and runtime with the
 kit's LLD unless you set `CARGO_TARGET_<TRIPLE>_LINKER`. A project with C
 sources can still need a C toolchain during preparation. Supply any other
 platform headers and libraries required by your project, including the
 Apple SDK for Apple targets.
 
-Windows GNU exports prepared with `--prebuilt-runtime --embed-cargo` also
+Windows GNU targets prepared with `--prebuilt-runtime --embed-cargo` also
 carry a small host resource compiler. Native pack commands set
 `RC_x86_64_pc_windows_gnu` for Cargo build scripts such as `embed-resource`.
 The adapter accepts the input, output, include directories, defines and

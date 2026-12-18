@@ -120,12 +120,13 @@ def exercise(kit, root, targets):
         pack = root / (target + " libraries")
         out = root / (target + " output")
 
-        def run(action, *args, error=None, without_target=False):
-            command = [cli, "project", action, "example", "--package", "client", "--pack", pack.name]
+        def run(action, *args, error=None, without_target=False, driver=cli, libraries=None, output=out):
+            command = [driver, "project", action, "example", "--package", "client",
+                       "--pack", (libraries or pack).name]
             if not without_target:
                 command += ["--target", target]
             if action == "build":
-                command += ["--target-dir", out.name]
+                command += ["--target-dir", output.name]
             result = subprocess.run([*command, *args], cwd=root, env=env, capture_output=True,
                                     timeout=240, text=True)
             if error:
@@ -153,6 +154,32 @@ def exercise(kit, root, targets):
         assert "Compiling " not in run("build", *options)
         assert binary.stat().st_mtime_ns == stamp
         assert not (out / ".native-pack/home/registry").exists()
+
+        # The producing kit can use its own prebuilt target before exporting.
+        # The thin kit must not guess the sysroot for a different installation.
+        installed = kit / "targets" if (kit / "targets").is_dir() else kit
+        local = ["--sdk-root", installed]
+        if (tools / "lib/rustlib" / target / "lib").is_dir():
+            run("build", *local, error="targets --export")
+            original = kit / cli.name
+            second = root / (target + " installed libraries")
+            scratch = root / (target + " installed output")
+            run("prepare", *local, driver=original, libraries=second)
+            actual = json.loads((second / "pack.json").read_bytes())
+            assert actual["toolchain"]["target_sdk"] == json.loads(meta)["toolchain"]["target_sdk"]
+            # Use the pack prepared from the export with the installed target.
+            log = run("build", *local, driver=original, output=scratch)
+            assert "Compiling measure" not in log and "Compiling client" in log
+            direct = scratch / binary.relative_to(out)
+            check_target(direct, target)
+            if target == "x86_64-pc-windows-gnu":
+                assert b"RustV resource fixture" in direct.read_bytes()
+            assert "Compiling " not in run("build", *local, driver=original, output=scratch)
+            assert not (scratch / ".native-pack/home/registry").exists()
+            # Also use the installed-target pack after moving to the thin kit.
+            log = run("build", *options, libraries=second, output=root / (target + " consumer"))
+            assert "Compiling measure" not in log and "Compiling client" in log
+            print(target, "used installed and detached targets interchangeably", flush=True)
 
         # Check a changed standard library inventory even on a warm build.
         extra = export / target / "target-std/changed"

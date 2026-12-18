@@ -271,11 +271,15 @@ for child processes when the library exists. The bundled test clears
 inherited loader paths, requests stripping and checks stderr as well as
 the exit status.
 
-`--sdk-root` on a native pack command selects one exported platform.
+`--sdk-root` on a native pack command selects one prebuilt platform
+from the driver's installation or a compatible export.
 `tools/native_pack.py` captures the caller's compiler flags for the pack
 recipe before appending target options. The original recipe stays valid
-for installed targets. An export used during preparation also binds the
-pack to the manifest and standard library digests. Avoid capturing the
+for ordinary Cargo targets. A prebuilt target used during preparation
+binds the pack to its manifest and standard library digests. For an
+installed platform, `target_inputs` constructs the exported file names
+and manifest in memory. This lets a kit reuse a dependency pack prepared
+with the same target in either layout. Avoid capturing the
 runtime's `-L native` directory as a project dependency. The driver
 supplies that path again after relocation. Output caches include the
 selected platform path to avoid keeping old link inputs. See
