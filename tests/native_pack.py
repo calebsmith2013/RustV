@@ -351,6 +351,80 @@ fn main() {
     assert history.read_bytes() == count
     assert not (home / "registry").exists()
     assert not (output / ".native-pack/home/registry").exists()
+    # A local version bump still fails an ordinary build. Preparing with
+    # the exact previous versions creates a distinct, ordinary external pack.
+    saved = archive, output, flags
+    tool = user / "Cargo.toml"
+    scalar = root / "modules/scalar/Cargo.toml"
+    lock = root / "Cargo.lock"
+    originals = {f: f.read_bytes() for f in (tool, scalar, lock, main)}
+    for file, name, version in [(tool, "sample-tool", "0.2.0+offline.7"), (scalar, "scalar", "0.1.1")]:
+        file.write_bytes(file.read_bytes().replace(b'version = "0.1.0"', f'version = "{version}"'.encode()))
+        old = f'name = "{name}"\nversion = "0.1.0"'
+        content = lock.read_bytes()
+        line_end = b"\r\n" if b"\r\n" in content else b"\n"
+        record = old.encode().replace(b"\n", line_end)
+        assert content.count(record) == 1
+        lock.write_bytes(content.replace(record, record.replace(b"0.1.0", version.encode())))
+    write(main, 'use rust native;\nfn main() { println!("{}", env!("CARGO_PKG_VERSION")); }\n')
+    assert stage() == source
+    invoke("build", "lockfile or vendor")
+    archive, output = box / "updated pack", box / "updated application"
+    flags = ["--reuse-pack", saved[0].name, "--previous-version", "sample-tool=0.1.0"]
+    invoke("prepare", "changes beyond")
+    flags += ["--previous-version", "scalar=0.1.0"]
+    invoke("prepare", "requires prepare", cache)
+    flags.extend(["--previous-version", "scalar=0.1.0"])
+    invoke("prepare", "one previous version")
+    del flags[-2:]
+    flags[-1] = "scalar=0.0.9"
+    invoke("prepare", "changes beyond")
+    flags[-1] = "scalar=0.1.0"
+    broken = source / "Cargo.lock"
+    data = broken.read_bytes()
+    broken.write_bytes(data.replace(b'0.2.0+offline.7', b'0.1.0'))
+    invoke("prepare", "matching local package")
+    broken.write_bytes(data)
+    broken = source / "modules/tool/Cargo.toml"
+    data = broken.read_bytes()
+    assert b'optional = true' in data
+    broken.write_bytes(data.replace(b'optional = true', b'optional = false'))
+    invoke("prepare", "changes beyond")
+    broken.write_bytes(data)
+    for extra in (source / "modules/scalar/Cargo.toml", source / "Cargo.lock", source / "vendor/count/src/lib.rs"):
+        data = extra.read_bytes()
+        extra.write_bytes(data + b"\n")
+        invoke("prepare", "changes beyond")
+        extra.write_bytes(data)
+    damaged = next(saved[0].rglob("*.rlib"))
+    data = damaged.read_bytes()
+    replace_bytes(damaged, data[:8], b"badbytes")
+    invoke("prepare", "inventory mismatch")
+    damaged.write_bytes(data)
+    assert not archive.exists()
+    invoke("prepare", project=project)
+    invoke("prepare", "choose a new pack directory")
+    assert not list(archive.rglob("*.rs"))
+    assert not (archive / "lib" / damaged.relative_to(saved[0] / "lib")).samefile(damaged)
+    refreshed = json.loads((archive / "pack.json").read_bytes())
+    assert refreshed.pop("source") != plan["source"]
+    assert refreshed == {k: v for k, v in plan.items() if k != "source"}
+    assert json.loads((saved[0] / "pack.json").read_bytes()) == plan
+    flags = saved[2]
+    invoke("build")
+    updated = output / binary.relative_to(saved[1])
+    if TARGET is None:
+        assert subprocess.check_output([updated], text=True).strip() == "0.2.0+offline.7"
+    else:
+        check_target(updated, TARGET)
+    assert not (output / ".native-pack/home/registry").exists()
+    assert history.read_bytes() == count
+    archive, output, flags = saved
+    for f, data in originals.items():
+        f.write_bytes(data)
+    assert stage() == source
+    invoke("build")
+    print("Reused the original dependencies across local package version changes")
     flags[3] = "missing"
     invoke("build", "mismatch: features", project=project)
     flags[3] = "extra"

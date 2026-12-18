@@ -517,11 +517,108 @@ def object_directory(options, work, data, inputs, root):
     return output
 
 
+def previous_inputs(source, data, versions):
+    """Prove that replacing only local package versions recreates every original hash."""
+    literal = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
+    members = data["members"]
+    paths = {meta["name"]: relative(p) for p, meta in members.items()}
+    if len(paths) != len(members):
+        raise ValueError("ambiguous workspace package names")
+    current = source_id(source, members)
+    expected = dict(current["inputs"])
+    lock = (source / "Cargo.lock").read_bytes()
+    if hashlib.sha256(lock).hexdigest() != expected["Cargo.lock"]:
+        raise ValueError("lockfile changed during preparation")
+    prior = tomllib.loads(lock.decode("utf-8"))
+    seen = set()
+    for item in versions:
+        name, _, old = item.partition("=")
+        if name in seen or name not in paths or not literal.fullmatch(old):
+            raise ValueError(f"expected one previous version per changed workspace package: {item}")
+        seen.add(name)
+        path = paths[name]
+        raw = (source / path).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != expected[path.as_posix()]:
+            raise ValueError(f"manifest changed during preparation: {path}")
+        manifest = tomllib.loads(raw.decode("utf-8"))
+        package = manifest["package"]
+        version = package["version"]
+        if (package["name"] != name or not isinstance(version, str)
+                or not literal.fullmatch(version) or version == old):
+            raise ValueError(f"expected a changed literal package version for {name}")
+        # Compare parsed values as well as bytes. Never accept a replacement
+        # that only changed an example in a comment, string or dependency.
+        pattern = rb'''(?m)^([ \t]*version[ \t]*=[ \t]*["'])''' + re.escape(version.encode()) + rb'''(["'])'''
+        before, count = re.subn(pattern, rb"\g<1>" + old.encode() + rb"\g<2>", raw)
+        package["version"] = old
+        if count != 1 or tomllib.loads(before.decode("utf-8")) != manifest:
+            raise ValueError(f"expected one literal package version line in {path}")
+        expected[path.as_posix()] = hashlib.sha256(before).hexdigest()
+
+        entries = [pkg for pkg in prior["package"] if pkg["name"] == name]
+        if len(entries) != 1 or "source" in entries[0] or entries[0]["version"] != version:
+            raise ValueError(f"expected one matching local package in Cargo.lock for {name}")
+        entries[0]["version"] = old
+        record = rb'(?m)^(\[\[package\]\]\r?\nname = "' + re.escape(name.encode()) + rb'"\r?\nversion = ")'
+        lock, count = re.subn(record + re.escape(version.encode()) + b'"', rb"\g<1>" + old.encode() + b'"', lock)
+        if count != 1:
+            raise ValueError(f"expected one Cargo-generated version line for {name}")
+    expected["Cargo.lock"] = hashlib.sha256(lock).hexdigest()
+    if (tomllib.loads(lock.decode("utf-8")) != prior or
+            {"inputs": expected, "vendor": current["vendor"]} != data["source"]):
+        raise ValueError("changes beyond the specified workspace versions require a new preparation")
+    return current
+
+
+def reuse_pack(options):
+    """Create a fresh external pack without running Cargo or copying local libraries."""
+    previous = options.reuse_pack
+    plan = previous / "pack.json"
+    if plan.is_symlink() or not plan.is_file():
+        raise ValueError("expected a regular pack.json in --reuse-pack")
+    data = json.loads(plan.read_bytes())
+    library_export = data.get("format") == 3
+    if library_export:
+        # An optional workspace export carries its original external recipe.
+        try:
+            import native_libraries
+        except ModuleNotFoundError as exc:
+            raise ValueError("workspace library packs need the workspace export helper") from exc
+        plan = native_libraries.dependencies(previous, digest)
+        data = json.loads(plan.read_bytes())
+    if data.get("format") != FORMAT or "workspace_libraries" in data:
+        raise ValueError("expected an external dependency pack")
+    updated = previous_inputs(options.source, data, options.previous_version)
+    libraries = previous / "lib"
+    names = {name for name, _ in files(libraries) if not (library_export and name.startswith("workspace/"))}
+    if names != data["files"].keys():
+        raise ValueError("native pack library inventory mismatch")
+    with tempfile.TemporaryDirectory(prefix=".reuse-", dir=options.pack.parent) as temp:
+        pack = Path(temp) / "pack"
+        pack.mkdir()
+        if library_export:
+            native_libraries.copy_libraries(libraries, pack / "lib")
+        elif sys.platform == "darwin" and Path("/bin/cp").is_file():
+            subprocess.run(["/bin/cp", "-cR", libraries, pack / "lib"], check=True)
+        else:
+            shutil.copytree(libraries, pack / "lib", symlinks=True)
+        verify_libraries(pack / "lib", data["files"], {})
+        if (source_id(options.source, data["members"]) != updated or
+                json.loads(plan.read_bytes()) != data):
+            raise ValueError("pack or project changed during preparation")
+        data["source"] = updated
+        (pack / "pack.json").write_text(json.dumps(data, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        pack.rename(options.pack)
+    print(f"Reused {len(names)} external libraries in {options.pack}")
+
+
 def prepare(options, env):
     output = options.pack
     if output.exists():
         raise ValueError(f"choose a new pack directory: {output}")
     output.parent.mkdir(parents=True, exist_ok=True)
+    if options.reuse_pack:
+        return reuse_pack(options)
     with (tempfile.TemporaryDirectory(prefix=".prepare-", dir=output.parent) as temp,
           preparation_sources(options.target_dir, Path(temp).resolve()) as stubs):
         work = Path(temp).resolve()
@@ -649,6 +746,10 @@ def parse():
     parser.add_argument("--target", help="one installed backend target triple")
     parser.add_argument("--package", action="append", default=[])
     parser.add_argument("--features")
+    parser.add_argument("--reuse-pack", type=Path, metavar="DIR",
+                        help="prepare from an existing pack after local version edits only")
+    parser.add_argument("--previous-version", action="append", default=[], metavar="NAME=VERSION",
+                        help="previous version of a changed workspace member (repeatable)")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--jobs", type=int)
     args = parser.parse_args()
@@ -658,6 +759,18 @@ def parse():
         parser.error("jobs must be positive")
     if args.target and not re.fullmatch(r"[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)+", args.target):
         parser.error("expected a target triple")
+    if bool(args.reuse_pack) != bool(args.previous_version):
+        parser.error("supply --reuse-pack and --previous-version together")
+    if args.reuse_pack:
+        if (args.action != "prepare" or args.target_dir or args.package or args.target or
+                args.release or args.features is not None or args.jobs or args.bundled):
+            parser.error("--reuse-pack requires prepare and inherits the original pack configuration")
+        if args.reuse_pack.is_symlink() or args.pack.is_symlink():
+            parser.error("use regular pack directories for --reuse-pack")
+        args.reuse_pack = args.reuse_pack.resolve()
+        for path in (args.source.resolve(), args.pack.resolve()):
+            if args.reuse_pack.is_relative_to(path) or path.is_relative_to(args.reuse_pack):
+                parser.error("keep --reuse-pack separate from the project and new pack")
     paths = []
     for key in ("source", "kit", "pack", "target_dir"):
         value = getattr(args, key)

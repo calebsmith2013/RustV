@@ -214,6 +214,17 @@ on its filename or in a parent directory. Check both the stable and
 embedded toolchains. Keep the metadata test's unrelated member,
 ambient value and out-of-tree rejection cases.
 
+After local version edits, [prepare with the old pack](../docs/native-projects.md#reuse-a-pack-after-version-changes).
+The regular build keeps its exact input checks. `previous_inputs` in
+[the adapter](../tools/native_pack.py) substitutes the supplied old
+versions in memory. Require one changed direct member version and one
+matching local lock entry per name, and check the parsed documents as
+well as the original SHA-256 values. An unrelated input change prevents
+reuse. Keep workspace archives out of the new external pack. The
+[pack fixture](../tests/native_pack.py) exercises two simultaneous bumps,
+a damaged input and a rebuild without a registry or another external
+build script invocation.
+
 An external native search path requires an explicitly selected
 `PKG_CONFIG_SYSROOT_DIR`. Prefer the target-specific setting. Keep
 only paths relative to that root in the binding table. Check containment

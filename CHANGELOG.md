@@ -4,6 +4,8 @@
 
 ### Added
 
+- After [local package version changes](docs/native-projects.md#reuse-a-pack-after-version-changes), `project prepare --reuse-pack` can copy verified external libraries to a fresh pack without running Cargo. The original pack stays intact.
+
 ### Changed
 
 ### Fixed

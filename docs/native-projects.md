@@ -180,6 +180,37 @@ library. An explicit target adds its triple before the profile.
 A changed lockfile, manifest, vendor tree, compiler,
 profile or feature selection requires a fresh pack and output directory.
 
+### Reuse a pack after version changes
+
+If only the version of a workspace member and its matching lockfile
+entry changed, prepare a new pack from the old one. Update the project
+files first. Supply the **previous** version of each changed member.
+
+```sh
+rustv1 project prepare port --pack next-libs --reuse-pack libs \
+  --previous-version example=1.0.0
+rustv1 project build port --package example --pack next-libs --target-dir next-output
+```
+
+Repeat `--previous-version NAME=VERSION` for multiple members. The
+refresh inherits the old package selection, features, profile, target
+and compiler requirements. Use the original build options when consuming
+the new pack. Neither Cargo nor project build scripts run during the
+copy. The next build compiles local code with the new versions. A pack
+with precompiled workspace libraries needs its original external recipe
+and the workspace export helper. Refreshing it copies external inputs
+only. Export the local libraries again after the build.
+
+Use literal versions on separate lines in the member manifests and the
+matching Cargo-generated lockfile. The helper reverses these substitutions
+in memory and requires the original hashes of every manifest, the lockfile
+and the vendor tree. It verifies the copied libraries before publishing
+the directory. Keep the old pack available. An existing output, different
+dependency graph, ambiguous package, inherited version or additional
+manifest edit requires a different destination or normal preparation.
+
+### Dependency pack contents and limits
+
 This workflow covers normal application builds. Use regular project
 commands to run tests. Keep local external path dependencies under a
 workspace-level `vendor` directory, outside the workspace membership.
