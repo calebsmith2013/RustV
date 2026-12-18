@@ -1,5 +1,17 @@
 # RustV changelog
 
+## Unreleased — after 0.0.7
+
+### Added
+
+### Changed
+
+- [Native project conversion](docs/native-projects.md#import-and-verify) can translate independent modules concurrently, with up to four workers by default. Set `RUSTV_PROJECT_JOBS=1` for serial conversion. Imports reuse parsed syntax for unchanged text during the round-trip check. Failed modules retain path-ordered diagnostics.
+
+### Fixed
+
+- Short Cargo diagnostics now point to the original RustV lines when the temporary project directory is reached through a symlink, including the macOS system temporary folder.
+
 ## [0.0.7](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.7) — 2026-12-18
 
 This release includes the 0.0.5 and 0.0.6 development snapshots documented below. When upgrading from 0.0.4, review the language changes in all three sections and install a matching Lantern component if you use native windows or compiled WebAssembly.

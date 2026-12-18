@@ -413,14 +413,22 @@ pub fn syntax_error(error: syn::Error) -> String {
     format!("{}:{}: {error}", pos.line, pos.column + 1)
 }
 
-fn body(source: &str, direction: Direction, map: Option<&mut EditMap>) -> Result<String, String> {
+fn parse(source: &str) -> Result<syn::File, String> {
+    syn::parse_str(source).map_err(syntax_error)
+}
+
+fn body(
+    source: &str,
+    file: &syn::File,
+    direction: Direction,
+    map: Option<&mut EditMap>,
+) -> Result<String, String> {
     let mut visitor = Rewrite {
         source,
         direction,
         edits: Changes::default(),
     };
-    let file = syn::parse_str::<syn::File>(source).map_err(syntax_error)?;
-    visitor.visit_file(&file);
+    visitor.visit_file(file);
     visitor.edits.apply_mapped(source, map)
 }
 
@@ -439,18 +447,45 @@ pub fn lower(source: &str) -> Result<String, String> {
     lower_mapped(source, None)
 }
 
-pub fn lower_mapped(source: &str, mut map: Option<&mut NativeMap>) -> Result<String, String> {
+pub fn lower_mapped(source: &str, map: Option<&mut NativeMap>) -> Result<String, String> {
+    lower_checked(source, map, None)
+}
+
+// A successful import must lower to the exact original bytes. The body
+// and its tree are valid only within this single module on this thread.
+struct RoundTrip<'a> {
+    original: &'a str,
+    body: &'a str,
+    tree: syn::File,
+}
+
+fn lower_checked(
+    source: &str,
+    mut map: Option<&mut NativeMap>,
+    prior: Option<RoundTrip<'_>>,
+) -> Result<String, String> {
     let text = source
         .strip_prefix(HEADER)
         .ok_or("expected 'use rust native;'")?;
     let (prefix, code) = parts(text);
     let declarations = project_headers::lower(code, map.as_deref_mut().map(|m| &mut m.headers))?;
+    let original = prior.as_ref().map(|p| p.original);
+    let file = match prior {
+        Some(p) if p.body == declarations => p.tree,
+        _ => parse(&declarations)?,
+    };
     let text = body(
         &declarations,
+        &file,
         Lower,
         map.as_deref_mut().map(|m| &mut m.expressions),
     )?;
-    syn::parse_str::<syn::File>(&text).map_err(syntax_error)?;
+    drop(file);
+    // Both the original and the declarations have already parsed. Always
+    // validate new output, including unexpected changes on a round trip.
+    if text != declarations && Some(text.as_str()) != original {
+        parse(&text)?;
+    }
     if let Some(map) = map {
         map.prefix = prefix.len();
     }
@@ -459,10 +494,20 @@ pub fn lower_mapped(source: &str, mut map: Option<&mut NativeMap>) -> Result<Str
 
 pub fn import(source: &str) -> Result<String, String> {
     let (prefix, code) = parts(source);
-    let text = body(code, Import, None)?;
-    let native = project_headers::import(&text)?;
+    let mut tree = parse(code)?;
+    let text = body(code, &tree, Import, None)?;
+    if text != code {
+        drop(tree);
+        tree = parse(&text)?;
+    }
+    let native = project_headers::import(&text, &tree)?;
     let output = format!("{HEADER}{prefix}{native}");
-    let rebuilt = lower(&output)?;
+    let prior = RoundTrip {
+        original: code,
+        body: &text,
+        tree,
+    };
+    let rebuilt = lower_checked(&output, None, Some(prior))?;
     if rebuilt != source {
         let offset = rebuilt
             .bytes()
@@ -484,6 +529,38 @@ pub fn import(source: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_checks_unchanged_and_rewritten_syntax() {
+        for input in [
+            "\u{feff}#!/usr/bin/env example\n// λ\nfn first(n: u32) -> u32 { n }\n",
+            "fn count(text: &[u8]) -> usize { text.len() }\n",
+            "fn f(x: u64) -> Option<u64> { Some(x) }\n",
+            "// An empty module.\r\n",
+        ] {
+            let imported = import(input).unwrap();
+            assert_eq!(lower(&imported).unwrap(), input);
+            let mut map = NativeMap::default();
+            assert_eq!(lower_mapped(&imported, Some(&mut map)).unwrap(), input);
+        }
+    }
+
+    #[test]
+    fn differing_declarations_cannot_reuse_spans() {
+        let earlier = "fn original() {}";
+        for current in [
+            "fn changed(text s) -> usize { len(s) }",
+            "fn changed() { let result = ; }",
+        ] {
+            let native = format!("{HEADER}{current}");
+            let prior = RoundTrip {
+                original: earlier,
+                body: earlier,
+                tree: parse(earlier).unwrap(),
+            };
+            assert_eq!(lower_checked(&native, None, Some(prior)), lower(&native));
+        }
+    }
 
     #[test]
     fn nested_calls_and_byte_spans() {

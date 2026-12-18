@@ -10,9 +10,13 @@ import tempfile
 
 
 def main(compiler):
-    def project(*args, fail=False, raw=False, stderr=False):
+    def project(*args, fail=False, raw=False, stderr=False, jobs=None, temp=None):
         env = os.environ.copy()
         env["RUSTV_RAW_ERRORS"] = "1" if raw else "0"
+        if jobs is not None:
+            env["RUSTV_PROJECT_JOBS"] = str(jobs)
+        if temp is not None:
+            env["TMPDIR"] = str(temp)
         if args[0] == "test":
             env["CARGO_TARGET_DIR"] = str(root / "unrelated cache")
         run = subprocess.run([compiler, "project", *args], env=env, capture_output=True)
@@ -21,6 +25,7 @@ def main(compiler):
 
     with tempfile.TemporaryDirectory(prefix="rustv mixed ") as tree:
         root = Path(tree)
+        conversion_workers(root, project)
         workspace(root, project)
         diagnostics(root, project)
         original = root / "original"
@@ -128,6 +133,50 @@ fn isolated_target() {
     print("native and synchronous RustV project tests passed")
 
 
+def conversion_workers(root, project):
+    def snapshot(folder):
+        return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+    original = root / "worker sources"
+    (original / "src").mkdir(parents=True)
+    (original / "Cargo.toml").write_text("[workspace]\n")
+    (original / "asset.bin").write_bytes(bytes(range(255, -1, -1)))
+    for i in range(36):
+        body = f"// λ {i}\r\nfn item_{i}(v: Vec<u64>) -> usize {{ v.len() }}\r\n"
+        (original / f"src/item_{i}.rs").write_bytes(body.encode())
+    single = root / "one worker"
+    port = root / "many workers"
+    project("import", original, "-o", single, jobs=1)
+    project("import", original, "-o", port, jobs=6)
+    assert snapshot(single) == snapshot(port)
+    roundtrip = root / "roundtrip"
+    project("emit", port, "-o", roundtrip, jobs=5)
+    assert snapshot(original) == snapshot(roundtrip)
+
+    # Ordinary modules invoke separate emit-sync processes. Simultaneous
+    # translations must never share a scratch directory or an output file.
+    for i in range(12):
+        (port / f"src/value_{i}.rv").write_text(f"fn score_{i}() -> int {{ return {i}; }}\n")
+    project("verify", port, jobs=4)
+    first, second = root / "sequential", root / "concurrent"
+    project("emit", port, "-o", first, jobs=1)
+    project("emit", port, "-o", second, jobs=4)
+    assert snapshot(first) == snapshot(second)
+    staged = Path(os.fsdecode(project("stage", port, jobs=4)).strip())
+    previous = snapshot(staged)
+    for i in (33, 7, 25):
+        (port / f"src/item_{i}.rv").write_bytes(b"use rust native;\nfn broken(\n")
+    serial = project("stage", port, jobs=1, fail=True)
+    parallel = project("stage", port, jobs=6, fail=True)
+    assert serial == parallel, (serial, parallel)
+    assert parallel.index(b"item_25.rv") < parallel.index(b"item_33.rv") < parallel.index(b"item_7.rv")
+    assert previous == snapshot(staged)
+    failed = root / "incomplete"
+    project("emit", port, "-o", failed, jobs=4, fail=True)
+    assert not failed.exists()
+    assert b"RUSTV_PROJECT_JOBS" in project("verify", port, jobs=0, fail=True)
+
+
 def diagnostics(root, project):
     port = root / "source locations"
     (port / "src").mkdir(parents=True)
@@ -162,7 +211,12 @@ def diagnostics(root, project):
     assert b"rules.rs:" in human and b"lib.rs:3:" in human, human
     # Check a reordered parameter in a temporary workspace as well.
     (port / "RustV.toml").unlink()
-    output = project(*command, "--message-format=short", fail=True)
+    temp = None
+    if os.name == "posix":
+        temp = root / "temporary alias"
+        (root / "scratch").mkdir()
+        temp.symlink_to(root / "scratch", target_is_directory=True)
+    output = project(*command, "--message-format=short", fail=True, temp=temp)
     assert b"lib.rv:4:" in output and b"rules.rv:4:16: error[E0308]" in output, output
     rules.write_text("fn plus(int n) -> int { return n + 1; }")
     source.write_text('use rust native;\nmod rules;\npub fn demo(text e, int i) -> int { 5 }')

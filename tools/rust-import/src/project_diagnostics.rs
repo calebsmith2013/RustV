@@ -171,10 +171,13 @@ pub(super) fn run(
     if !short || std::env::var_os("RUSTV_RAW_ERRORS").is_some_and(|n| n == "1") {
         return command.status();
     }
+    // Module::load compares canonical paths. A temporary tree can be
+    // reached through an alias, such as /var -> /private/var on macOS.
+    let work = work.canonicalize()?;
     let mut child = command.stderr(Stdio::piped()).spawn()?;
     let mut reporter = Reporter {
         project,
-        work,
+        work: &work,
         modules: HashMap::new(),
     };
     let mut stream = BufReader::new(child.stderr.take().expect("piped Cargo stderr"));

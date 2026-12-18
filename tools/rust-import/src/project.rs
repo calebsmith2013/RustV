@@ -4,6 +4,8 @@
 use crate::project_syntax as syntax;
 #[path = "project_diagnostics.rs"]
 mod diagnostics;
+#[path = "project_workers.rs"]
+mod workers;
 #[path = "project_workspace.rs"]
 mod workspace;
 use std::{
@@ -128,7 +130,10 @@ fn synchronous(
             .map_err(|e| e.to_string())?
             .with_file_name(format!("rustv1{}", env::consts::EXE_SUFFIX)),
     };
-    let scratch = env::temp_dir().join(format!("rustv-module-{}", std::process::id()));
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT_MODULE: AtomicUsize = AtomicUsize::new(0);
+    let id = NEXT_MODULE.fetch_add(1, Ordering::Relaxed);
+    let scratch = env::temp_dir().join(format!("rustv-module-{}-{id}", std::process::id()));
     private_dir(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
     let output = scratch.join("module.rs");
     let mut command = Command::new(&compiler);
@@ -218,6 +223,7 @@ fn convert(
     let mut failures = Vec::new();
     let extension = if importing { "rs" } else { "rv" };
     let format = if importing { "rv" } else { "rs" };
+    let mut modules = Vec::new();
     for path in &paths {
         if !path.extension().is_some_and(|s| s == extension) {
             continue;
@@ -230,19 +236,26 @@ fn convert(
                 other.display()
             ));
         }
-        let input = root.join(path);
+        modules.push(path);
+    }
+    let converted = workers::translate(modules.len(), |index| {
+        let input = root.join(modules[index]);
         let source = read(&input)?;
         let result = if importing {
             syntax::import(&source)
         } else {
-            if !source.starts_with(syntax::HEADER) {
-                portable += 1;
-            }
             lower(&input, &source, for_cargo)
         };
+        let synchronous = !importing && !source.starts_with(syntax::HEADER);
+        // Verification does not need to retain the generated source text.
+        Ok::<_, String>((synchronous, result.map(|code| destination.map(|_| code))))
+    })?;
+    for (path, conversion) in modules.into_iter().zip(converted) {
+        let (synchronous, result) = conversion?;
+        portable += usize::from(synchronous);
         match result {
             Ok(code) => {
-                if destination.is_some() {
+                if let Some(code) = code {
                     pending.push((path, code));
                 }
                 translated += 1;

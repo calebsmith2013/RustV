@@ -109,6 +109,31 @@ alias handling and failures before publication.
 
 ### Mixed Cargo diagnostics
 
+Native project import, emission, verification and staging use
+[`project_workers.rs`](../tools/rust-import/src/project_workers.rs).
+The driver discovers paths and rejects collisions before workers read
+and convert files. Each worker owns its syntax trees and each synchronous
+translation uses a separate temporary directory. Results are joined in
+source order before any files are written. The default limit is four
+workers. `RUSTV_PROJECT_JOBS` selects 1–32 independently of Cargo.
+The serial and parallel comparisons in `tests/native_project.py` cover
+mixed-module output bytes, error order and preservation of earlier stages.
+
+[`project_syntax.rs`](../tools/rust-import/src/project_syntax.rs) checks
+an import by lowering the generated module and comparing every byte with
+the input. Retain the parsed body on the same worker while restoring
+declarations. Reuse its spans only for exactly equal text. Reparse changed
+text before visiting it and validate any output distinct from both parsed
+inputs. Ordinary lowering has no previous source to trust. The importer
+unit tests cover both paths, including changes in byte offsets and syntax
+errors after a different declaration. Run `cargo test --locked
+--manifest-path tools/rust-import/Cargo.toml`.
+
+Before matching a canonical generated file to its workspace, canonicalize
+the temporary root too. Otherwise short diagnostics on macOS can point at
+the generated Rust files when the system temporary path starts at `/var`.
+The POSIX temporary workspace case uses a directory alias explicitly.
+
 The importer sends `emit-sync --for-cargo` only when staging ordinary RustV files for Cargo and rebuilding their source maps. Cargo checks all staged modules together so a type error in one file cannot mask errors in native siblings. Syntax and declaration failures still block staging. Record right operands in `bootstrap/parser.rs` even when skipping the binary operator loop. `tests/synchronous.py` checks the exact byte spans and verifies that maps leave generated modules unchanged. `project lower`, `verify`, `emit` and direct `emit-sync` keep the RustV inference checks. Run `python3 tests/native_project.py build/rustv1` for temporary and reusable workspaces, short diagnostics at original UTF-8 columns and raw Cargo output.
 
 ### Benchmark measurements
