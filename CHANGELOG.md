@@ -10,6 +10,7 @@
 - [Native project conversion](docs/native-projects.md#import-and-verify) can translate independent modules concurrently, with up to four workers by default. Set `RUSTV_PROJECT_JOBS=1` for serial conversion. Imports reuse parsed syntax for unchanged text during the round-trip check. Failed modules retain path-ordered diagnostics.
 
 ### Fixed
+- Reading a byte from a list of text values now compiles on Rust 1.94, including when building the RustV scanner from source. The generated read still borrows the selected string.
 
 - Short Cargo diagnostics now point to the original RustV lines when the temporary project directory is reached through a symlink, including the macOS system temporary folder.
 

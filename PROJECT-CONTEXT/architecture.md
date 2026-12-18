@@ -334,6 +334,8 @@ integer boundary, independent results and computed argument order.
 
 ## Direct reads and small calls
 
+When lowering `text_byte_at(words[i], position)`, use `Reads::text_piece` to pass the borrowed element through `String::as_str`. Rust 1.94 infers the unsized element type `str` if the generic list read feeds the `&str` argument directly. The scanner uses this pattern during `make build/rustv1`. Check the generated borrow and snapshot fallback with `python3 tests/indexed_reads.py`.
+
 For `rows[i].label.title`, `Parser::subscript` can project through a checked `RvList::element_ref` and copy just the selected field. `Reads::reference` can use that field or a list element directly in a read-only library operation. Keep the type checks and index checks. A method can consume the whole record. A computed index, key, piece or separator can mutate the input. Preserve the snapshot in those cases. Run `python3 tests/indexed_reads.py` and `python3 tests/buffer_reads.py`.
 
 `Reads::value_read` in `bootstrap/reads.rs` lowers simple reads to `RvRead` in the shared runtime. Restrict this to bindings, fields and proven list reads with simple offsets. A computed key must see the receiver's previous snapshot. `Reads::text_join` can join a simple list through its slice or borrow up to 64 strings in a literal list. Keep longer lists on the heap. Any computed piece or separator still uses the ordinary call, preserving side effects and value order. Only elide clones on a local with a known copyable scalar type. The synchronous prelude lives in its own module so an application can shadow its helpers. Keep the API extractor focused on top-level core functions. Run `python3 tests/borrowed_reads.py`, `python3 tests/value_calls.py` and `python3 tests/synchronous.py`.
