@@ -193,6 +193,16 @@ Recreate the inert sources in the same locked directory on each run.
 A vendor script can cache its own absolute source path. A random
 directory on the second run left Cargo pointing at the first one.
 
+The [compact pack](../docs/native-projects.md#smaller-development-binaries)
+records `toolchain.compact` only when enabled. Keep the ordinary pack
+identity byte-compatible. Cargo applies the dev wildcard to non-workspace
+dependencies in preparation. Packed builds strip symbols and can
+optimize explicit workspace exports without changing the edited package
+profile. The separate `--strip-symbols` flag changes only the final build.
+Run `python3 tests/native_compact.py build` to exercise both profiles
+using one preparation cache, check build-script optimization levels,
+reject mismatches and rebuild after a source edit without a registry.
+
 For import libraries shipped by Windows dependencies, intersect the
 script's Cargo `linked_paths` with that same package's manifest tree
 and the paths passed to a workspace unit. Limit source inputs from

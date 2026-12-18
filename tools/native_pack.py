@@ -112,6 +112,8 @@ def toolchain(options):
             "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_BUILD_DIR",
         ):
             del env[key]
+    if options.compact:
+        env["RUSTV_PACK_COMPACT"] = "1"
     if options.bundled:
         folder = options.kit / "toolchain/rust/bin"
         for name in ("rustc", "cargo"):
@@ -141,6 +143,7 @@ def identity(env):
     return {
         "rustc": subprocess.check_output([env.get("RUSTC", "rustc"), "-vV"], text=True, env=env),
         "cargo": subprocess.check_output([cargo(env), "--version"], text=True, env=env).strip(),
+        **({"compact": True} if "RUSTV_PACK_COMPACT" in env else {}),
         "flags": hashlib.sha256(json.dumps(flags, sort_keys=True).encode()).hexdigest(),
         "adapter": digest(WRAPPER),
     }
@@ -164,6 +167,14 @@ def command(options, env):
         args.extend(["--target", options.target])
     if options.features:
         args.extend(["--features", options.features])
+    # Only the preparation step sees external crates. In kits with workspace
+    # export, optimize just the libraries explicitly selected for the pack.
+    if options.compact:
+        names = ["*"] if options.action == "prepare" else getattr(options, "precompile", ())
+        for name in names:
+            args.extend(["--config", f'profile.dev.package.{toml_key(name)}.opt-level="s"'])
+    if options.action == "build" and (options.strip_symbols or options.compact):
+        args.extend(["--config", 'profile.dev.strip="symbols"'])
     if options.release:
         args.append("--release")
     if options.jobs:
@@ -650,6 +661,11 @@ def parse():
     parser.add_argument("--package", action="append", default=[])
     parser.add_argument("--features")
     parser.add_argument("--release", action="store_true")
+    size = parser.add_mutually_exclusive_group()
+    size.add_argument("--compact", action="store_true",
+                      help="optimize reusable dependencies for size and strip dev builds")
+    size.add_argument("--strip-symbols", action="store_true",
+                      help="strip a dev build with an ordinary pack")
     parser.add_argument("--jobs", type=int)
     args = parser.parse_args()
     if args.action == "build" and not args.target_dir:
@@ -669,6 +685,12 @@ def parse():
                 parser.error("use separate project, pack and output directories")
             paths.append(path)
         setattr(args, key, path)
+    if args.compact or args.strip_symbols:
+        if (args.release or getattr(args, "test_lib", False) or getattr(args, "test_bin", None)
+                or getattr(args, "reuse_pack", None)):
+            parser.error("size options require ordinary development preparation or builds")
+        if args.strip_symbols and args.action != "build":
+            parser.error("--strip-symbols requires build")
     return args
 
 

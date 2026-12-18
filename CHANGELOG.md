@@ -4,6 +4,10 @@
 
 ### Added
 
+- [Compact native packs](docs/native-projects.md#smaller-development-binaries)
+  optimize dependencies during preparation. Use `--strip-symbols` with
+  existing development packs to remove symbols from linked executables.
+
 ### Changed
 
 ### Fixed

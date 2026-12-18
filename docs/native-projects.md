@@ -197,6 +197,35 @@ an output directory under `$RUSTV_PACK_LIBS/native/` next to its executable.
 Look up the expected filename and target architecture each time.
 The numbered subdirectories can change between packs.
 
+### Smaller development binaries
+
+To remove symbols from an executable built with an existing development
+pack, pass `--strip-symbols` to `project build`. This can reduce file size
+at the cost of less information in stack traces. Omit the flag on the
+next build to restore the project's normal development settings.
+
+For frequent builds, you can optimize the reusable dependencies for size
+once. Prepare a separate pack and repeat `--compact` when using it.
+
+```sh
+rustv1 project prepare port --package example --pack ./small-libs --compact
+rustv1 project build port --package example --pack ./small-libs --compact --target-dir ./small-out
+```
+
+Preparation sets Cargo's [development profile override](https://doc.rust-lang.org/cargo/reference/profiles.html#overrides)
+for non-workspace dependencies to `opt-level = "s"`. It may take longer.
+An explicit per-package override still takes precedence. The build
+strips symbols and keeps the application's own optimization settings.
+Kits with workspace library export also optimize the packages selected
+for export. Size savings depend on the linker and how much generic code
+is compiled in the application. Measure the resulting file on each target.
+
+Choose one of these options for development builds. Neither applies to
+release or unit test profiles. Use ordinary packs without either option
+when debugging with symbols.
+
+### Platform library inputs
+
 For platform libraries outside the build tree, set the target's absolute
 pkg-config sysroot for both commands. For example, export
 `PKG_CONFIG_SYSROOT_DIR_x86_64_unknown_linux_gnu=/opt/linux-sdk`.
