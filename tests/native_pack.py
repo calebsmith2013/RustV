@@ -69,6 +69,12 @@ resolver = "2"
 measure = { path = "vendor/count", package = "count" }
 """)
     package(root / "vendor/add", "add", 'links = "provider"\n', "pub fn plus(a: u64) -> u64 { a + 1 }\n")
+    # Some targets ship import archives under the dependency's own source.
+    for name in ("imports/libplatform.a", "imports/platform.lib", "ignored/unused.a"):
+        path = root / "vendor/add" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"!<arch>\n")
+    write(root / "vendor/add/imports/notes.txt", "unrelated source")
     write(root / "vendor/add/build.rs", """fn main() {
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     std::fs::create_dir_all(out.join("include/api")).unwrap();
@@ -79,6 +85,11 @@ measure = { path = "vendor/count", package = "count" }
         std::fs::write(out.join("include/ignored.txt"), b"scratch").unwrap();
     }
     println!("cargo:rustc-link-search=native={}", out.display());
+    let package = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    println!("cargo:rustc-link-search=native={}", package.join("imports").display());
+    if let Some(path) = std::env::var_os("RUSTV_TEST_FOREIGN_DIR") {
+        println!("cargo:rustc-link-search=native={}", std::path::Path::new(&path).display());
+    }
     println!("cargo:libdir={}", out.display());
 }
 """)
@@ -148,6 +159,10 @@ pub fn value() -> u64 { 0 }
 """)
     write(user / "build.rs", """fn main() {
     assert_eq!(measure::number(), 6);
+    let libraries = std::path::PathBuf::from(std::env::var_os("RUSTV_PACK_LIBS").unwrap());
+    assert!(libraries.is_absolute());
+    assert!(std::fs::read_dir(libraries.join("native")).unwrap()
+        .any(|entry| entry.unwrap().path().join("platform.lib").is_file()));
     let dir = std::path::PathBuf::from(std::env::var_os("DEP_COUNT_DATA_LIBDIR").unwrap());
     assert_eq!(std::env::var_os("DEP_COUNT_DATA_INCLUDE").unwrap(), dir.join("include"));
     assert_eq!(std::env::var_os("DEP_COUNT_DATA_ARCHIVE").unwrap(), dir.join("libexample.a"));
@@ -221,6 +236,10 @@ fn main() {
 
     external = box / "outside.txt"
     write(external, "unrelated file")
+    env["RUSTV_TEST_FOREIGN_DIR"] = str(box)
+    invoke("prepare", "PKG_CONFIG_SYSROOT_DIR")
+    del env["RUSTV_TEST_FOREIGN_DIR"]
+    assert not archive.exists()
     env["RUSTV_TEST_OUTSIDE"] = str(external)
     invoke("prepare", "unsupported build metadata file")
     del env["RUSTV_TEST_OUTSIDE"]
@@ -241,11 +260,20 @@ fn main() {
     invoke("prepare", cache=cache)
     count = history.read_bytes()
     first = archive.rename(box / "initial pack")
+    # Never adopt or clear an existing directory, even if a previous
+    # preparation left a valid cache marker behind.
+    stale = cache / ".native-inputs/keep"
+    write(stale, "untouched")
+    invoke("prepare", ".native-inputs", cache)
+    assert stale.read_text() == "untouched"
+    stale.unlink()
+    stale.parent.rmdir()
     # The released 0.0.7 compiler also supports the separate Python helper.
     # Exercise the integrated commands when testing a new SDK build.
     project = (KIT / "native_pack.py").is_file() and not env.get("RUSTV_TEST_HELPER_ONLY")
     invoke("prepare", cache=cache, project=project)
     assert history.read_bytes() == count
+    assert not (cache / ".native-inputs").exists()
     assert (first / "pack.json").read_bytes() == (archive / "pack.json").read_bytes()
     # A different package choice still reuses common dependencies. It cannot
     # bring in stale macros or scripts just because the cache contains them.
@@ -262,6 +290,10 @@ fn main() {
     assert not list(archive.rglob("*.rs"))
     assert not list(archive.rglob("*sample_tool*"))
     assert list(archive.rglob("libmarker.a"))
+    assert list(archive.rglob("libplatform.a"))
+    assert list(archive.rglob("platform.lib"))
+    assert not list(archive.rglob("unused.a"))
+    assert not list(archive.rglob("notes.txt"))
     assert not list(archive.rglob("ignored-private-data.txt"))
     assert not list(archive.rglob("ignored-system.a"))
     assert not list(archive.rglob("unselected.o"))
