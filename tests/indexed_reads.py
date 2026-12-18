@@ -24,7 +24,7 @@ with TemporaryDirectory(prefix="RustV indexed reads ") as folder:
     inspect = code.split("fn rv_inspect(", 1)[1].split("\n}", 1)[0]
     assert ".element(" not in inspect and "Clone::clone" not in inspect, inspect
     assert "RvList::element_ref(&p_rows,p_i).p_label.p_id" in inspect
-    assert "RvRead::rv_text_byte_at(RvList::element_ref(&p_words,p_i)" in inspect
+    assert "RvRead::rv_text_byte_at(String::as_str(RvList::element_ref(&p_words,p_i))," in inspect
     assert "Clone::clone(&RvList::element_ref(&p_values,p_i).p_payload)" in code
     assert "RvList::element_ref(&p_table,0u64).0" in code
     assert "match String::as_str(RvList::element_ref(&p_words,p_i))" in code
