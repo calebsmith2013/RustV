@@ -147,7 +147,7 @@ impl Declarations {
                 self.typing.type_use(i + 2, Some(name), &words[i + 2], tail, arity(tail), &self.parameters);
                 continue;
             }
-            if !super::modules::ident(name) || matches!(name, "_" | "mut" | "fn")
+            if !super::modules::ident(name) || matches!(name, "_" | "fn")
                 || i > 0 && words[i - 1] == "."
                 || words.get(i + 1).is_some_and(|next| next == ".")
                 || SIMPLE_TYPES.contains(&name) || self.parameters.contains(name)

@@ -248,13 +248,15 @@ build/lantern_api.rs: $(LANTERN_API) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-module $(LANTERN_API))
 
 # Public types for checks and a fail-on-use interface for isolated tests.
-build/librustv_visual_check.rmeta build/librustv_visual_check.rlib &: tools/lantern_interface.py $(wildcard native/*.rs) build/lantern_api.rs build/librustv_lantern.rlib
+# Keep the private generation directory out of the SDK's library checksums.
+build/librustv_visual_check.rmeta build/librustv_visual_check.rlib &: tools/lantern_interface.py $(wildcard native/*.rs) build/lantern_api.rs build/librustv_lantern.rlib Makefile
 	@set -eu; \
 	work=$$(mktemp -d "$(@D)/.rustv-interface.XXXXXXXX"); \
 	trap 'rm -rf "$$work"' EXIT; \
 	python3 tools/lantern_interface.py > "$$work/interface.rs"; \
 	cp build/lantern_api.rs "$$work/"; \
 	rustc --edition=2021 --crate-type=lib --crate-name rustv_visual_check --emit=metadata,link $(STD_FLAGS) \
+	    --remap-path-prefix "$$work=build/rustv-interface" \
 	    --extern rustv_modules=build/librustv_modules.rlib --extern rustv_lantern=build/librustv_lantern.rlib \
 	    "$$work/interface.rs" --out-dir "$$work"; \
 	mv -f "$$work/librustv_visual_check.rmeta" "$(@D)/"; \
@@ -532,6 +534,8 @@ check: check-system
 endif
 
 check-examples: compiler
+	build/rustv1 run examples/sensor_peaks.rv > build/sensor-peaks.actual
+	printf 'freezer -14 above limit\nhumidity 45 within limit\n' | cmp - build/sensor-peaks.actual
 	build/rustv1 build examples/station_report.rv -o build/station-report
 	build/station-report > build/station-report.actual
 	printf 'lake 1\npine 2\nhill missing\n' | cmp - build/station-report.actual
@@ -545,6 +549,8 @@ check-examples: compiler
 	printf 'apple,1\npear,2\n' | cmp - build/word-count.actual
 	build/word_count "роза　pear  роза" > build/word-count.actual
 	printf 'pear,1\nроза,2\n' | cmp - build/word-count.actual
+	build/word_count "ro,jo　Apple ro,jo" > build/word-count.actual
+	printf 'Apple,1\n"ro,jo",2\n' | cmp - build/word-count.actual
 	build/rustv1 build examples/tasks.rv -o build/tasks
 	build/tasks
 
@@ -704,6 +710,12 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 build examples/byte_view.rv -o build/byte-view
 	printf 'xRV\377' | NO_COLOR=1 build/byte-view -s1 -c3 > build/byte-view.actual
 	printf '00000001 52 56 FF\n' | cmp - build/byte-view.actual
+	printf 'xRV\377' | NO_COLOR=1 build/byte-view --offset 1 --length 256 > build/byte-view.actual
+	printf '00000001 52 56 FF\n' | cmp - build/byte-view.actual
+	@for option in --length=0 --bytes=257; do \
+	    NO_COLOR=1 build/byte-view "$$option" build/missing-input 2> build/byte-view.err && exit 1; \
+	    test $$? -eq 2 && grep -Fq '1..=256' build/byte-view.err || exit 1; \
+	done
 	build/rustv1 build examples/replace.rv -o build/replace
 	printf 'draft draft\ndraft' | build/replace > build/replace.actual
 	printf 'ready draft\nready' | cmp - build/replace.actual

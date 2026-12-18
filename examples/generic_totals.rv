@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
 struct Pair<T: add + show>(T first, T second);
 
+// The same + expression adds scores and joins the two parts of a name.
 fn caption<T: add + show>(text name, Pair<T> pair) -> text {
     let combined = pair.first + pair.second;
     return f"{name}: {combined}";
