@@ -2,6 +2,14 @@
 
 RustV [0.0.8](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.8) is the stable release for Linux, macOS and Windows on x86-64 and ARM64. The [changelog](../CHANGELOG.md) records user-facing changes. Use the source and tests for exact behavior. The [contributor instructions](../AGENTS.md) cover context updates and commits.
 
+## 0.0.9 development
+
+The Unix installer and documented download command put `curl -q` first to ignore user curl configuration that could weaken transport verification. The installer also removes `TAR_OPTIONS` in its extraction subprocess. `python3 tests/installer_download.py` checks both without network access. The stable installers remain pinned to 0.0.8 until publication.
+
+RustSec checks cover `stdlib/Cargo.lock`, the importer, portable driver, playground, web and Gitbox compatibility lockfiles, plus `stdlib/vendor/graphics.lock`. The XML, Arrow, Parquet, Zstandard and Gitbox locks were updated for the 2026 advisories; `build_lantern.update_pinned_lock` applies the matching `serde_json` fix and replaces yanked dependencies in the pinned engine export. PNG and EXR updates remove the unmaintained Adler crate. Recheck with `cargo audit --file LOCKFILE`. Remaining unmaintained crate warnings do not have upstream fixes.
+
+Gitbox's Parquet writer records its library version, so `tests/gitbox_dataset.py` and `tests/gitbox_binary.py` compare decoded data and metadata across different writer versions, retaining byte comparisons when the recorded writer matches. Supply `GITBOX_REFERENCE_DATASET` to compare against an upstream dataset exporter.
+
 ## 0.0.8 release
 
 This patch release combines the four native tooling changes from [#41](https://github.com/ktheindifferent/RustV/pull/41), [#42](https://github.com/ktheindifferent/RustV/pull/42), [#43](https://github.com/ktheindifferent/RustV/pull/43) and [#44](https://github.com/ktheindifferent/RustV/pull/44) with the [identifier and QR dependency updates](library.md#identifier-and-qr-dependencies). See [native projects](projects.md) for pack preparation and worker limits. Run `python3 tests/runtime_inputs.py` and `python3 tests/zig_archives.py x86_64-unknown-linux-gnu` with Zig installed to exercise the archive adapters.

@@ -1,5 +1,16 @@
 # RustV changelog
 
+## 0.0.9-dev — Unreleased
+
+### Security
+
+- The Unix installer ignores curl's user configuration and inherited tar options when downloading and extracting release files, preserving its HTTPS and TLS checks and preventing extraction options from changing the install.
+- Updated the XML parser, Arrow and Parquet libraries, Zstandard bindings, and Gitbox compatibility dependencies to versions addressing published RustSec advisories. The bundled Lantern engine also uses a patched JSON dependency. PNG and EXR updates remove the unmaintained Adler crate. Update your SDK and rebuild affected programs; Parquet files now identify the newer writer version.
+
+### Changed
+
+- Portable SDK builds use Rust and Cargo 1.100.1.
+
 ## [0.0.8](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.8) — 2026-12-18
 
 ### Security

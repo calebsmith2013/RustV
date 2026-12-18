@@ -48,7 +48,7 @@ If `rustc` or `cargo` is missing or fails its version check, the installer also 
 **Linux, macOS or WSL** — run in a terminal.
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/ktheindifferent/RustV/v0.0.8/install.sh | sh
+curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/ktheindifferent/RustV/v0.0.8/install.sh | sh
 ```
 
 **Windows** — run in PowerShell.
