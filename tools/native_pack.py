@@ -258,11 +258,16 @@ def libraries(events, stubs, artifacts, destination, members, target, roots):
     dirs = set()
     scripts = {}
     sources = {}
+    search_paths = {}
     for message in events:
         if message["reason"] == "build-script-executed":
             folder = Path(message["out_dir"]).resolve()
             folder.relative_to(artifacts)
             scripts.setdefault(message["package_id"], set()).add(folder)
+            for value in message.get("linked_paths", ()):
+                kind, _, directory = value.partition("=")
+                if kind == "native" and Path(directory).is_absolute():
+                    search_paths.setdefault(message["package_id"], set()).add(Path(directory).resolve())
         if message["reason"] != "compiler-artifact":
             continue
         manifest = Path(message["manifest_path"]).resolve()
@@ -286,12 +291,17 @@ def libraries(events, stubs, artifacts, destination, members, target, roots):
             shutil.copyfile(path, dest)
             dirs.add(folder)
             externs[path] = relative.as_posix()
+    archives = set()
     for package_id, manifest in sources.items():
+        # Windows target crates can ship import archives in their own
+        # packages. A script may nominate only its own source directories.
+        archives.update(path for path in search_paths.get(package_id, ())
+                        if path.is_relative_to(manifest.parent) and path.is_dir())
         package = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]
         if package.get("links"):
             prefix = "DEP_" + package["links"].upper().replace("-", "_") + "_"
             roots[prefix] = {manifest.parent, *scripts.get(package_id, ())}
-    return local, externs, dirs
+    return local, externs, dirs, archives
 
 
 def script_inputs(records, destination, roots, native):
@@ -418,7 +428,7 @@ def check_system(units, target, env):
 
 
 def bind_records(records, objects, pack, libraries, root):
-    local, externs, folders = libraries
+    local, externs, folders, archives = libraries
     native = {}
     units = {}
     for name, _ in sorted(files(records)):
@@ -440,17 +450,19 @@ def bind_records(records, objects, pack, libraries, root):
                     raise ValueError(f"unresolved external crate {key} in {name}")
                 result.extend(["--extern", key + "=" + externs[path]])
             elif key == "native":
-                if not path.is_relative_to(objects):
+                if not path.is_relative_to(objects) and path not in archives:
                     if not root or not path.is_relative_to(root) or not path.is_dir():
-                        raise ValueError("external native path must be inside the target PKG_CONFIG_SYSROOT_DIR")
+                        raise ValueError("native search path must belong to its dependency, "
+                                         "build output or target PKG_CONFIG_SYSROOT_DIR")
                     subdir = relative(path.relative_to(root).as_posix())
                     result.extend(["-L", "sysroot=" + subdir.as_posix()])
                     continue
                 if path not in native:
                     directory = f"native/{len(native)}"
                     native[path] = directory
+                    suffixes = (".a", ".lib") if path in archives else (".a", ".lib", ".dylib", ".so", ".dll")
                     for item in sorted(path.iterdir()):
-                        if item.suffix in (".a", ".lib", ".dylib", ".so", ".dll"):
+                        if item.suffix.lower() in suffixes:
                             if item.is_symlink() or not item.is_file():
                                 raise ValueError(f"invalid native input {item}")
                             dest = pack / "lib" / directory / item.name
@@ -470,17 +482,33 @@ def recipe(options, env):
             "target": options.target, "release": options.release, "features": options.features}
 
 
-def object_directory(options, work, data, inputs, root):
-    """Optionally keep Cargo's dependency outputs separate from published packs."""
-    cache = options.target_dir
+@contextmanager
+def preparation_sources(cache, work):
+    """Keep absolute paths emitted by cached vendored build scripts valid."""
     if cache is None:
-        return work / "objects"
+        yield work / "stubs"
+        return
     cache.mkdir(parents=True, exist_ok=True)
     marker = cache / ".native-prepare"
     if not any(cache.iterdir()):
         marker.write_bytes(b"1\n")
     if marker.is_symlink() or not marker.is_file() or marker.read_bytes() != b"1\n":
         raise ValueError("choose an empty directory for the preparation cache")
+    # The preparation lock serializes access. Start with empty sources
+    # every time and only remove a directory created by this invocation.
+    stubs = cache / ".native-inputs"
+    stubs.mkdir()
+    try:
+        yield stubs
+    finally:
+        shutil.rmtree(stubs)
+
+
+def object_directory(options, work, data, inputs, root):
+    """Optionally keep Cargo's dependency outputs separate from published packs."""
+    cache = options.target_dir
+    if cache is None:
+        return work / "objects"
     compiler = {k: v for k, v in data["toolchain"].items() if k != "adapter"}
     config = [str(options.source), str(root), options.target, inputs["vendor"], compiler]
     output = cache / hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:24]
@@ -494,9 +522,9 @@ def prepare(options, env):
     if output.exists():
         raise ValueError(f"choose a new pack directory: {output}")
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".prepare-", dir=output.parent) as temp:
+    with (tempfile.TemporaryDirectory(prefix=".prepare-", dir=output.parent) as temp,
+          preparation_sources(options.target_dir, Path(temp).resolve()) as stubs):
         work = Path(temp).resolve()
-        stubs = work / "stubs"
         pack = work / "pack"
         (pack / "lib").mkdir(parents=True)
         members, inputs = placeholders(options.source, stubs, env)
