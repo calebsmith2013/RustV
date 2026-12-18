@@ -654,13 +654,13 @@ def build(options, env):
     names = {pkg["name"] for pkg in members.values()}
     if any("source" in p or p["name"] not in names for p in resolved["package"]):
         raise ValueError("packed build must contain only local workspace packages")
-    args = command(options, env)
     if options.export_pack:
+        args = native_libraries.producer(options, command, env)
         with exclusive(options.export_pack):
             native_libraries.export(options, data, args, work, env, inventory, relative,
                                     export_inputs, tomllib.loads)
     else:
-        subprocess.run(args, cwd=work, env=env, check=True)
+        subprocess.run(command(options, env), cwd=work, env=env, check=True)
 
 
 def parse():
@@ -671,6 +671,8 @@ def parse():
     parser.add_argument("--kit", type=Path, default=HERE, help="directory containing rustv1 and rustv-import")
     parser.add_argument("--export-pack", type=Path,
                         help="after building, write a new pack including the selected local libraries")
+    parser.add_argument("--libraries-only", action="store_true",
+                        help="export only the selected library targets without linking the application")
     parser.add_argument("--precompile", action="append", default=[], metavar="PACKAGE",
                         help="include this workspace library in --export-pack (repeat for local dependencies)")
     parser.add_argument("--library-group", action="append", default=[], metavar="SHA256=PACKAGE,...",
@@ -691,6 +693,8 @@ def parse():
         parser.error("supply --export-pack, --precompile and --library-key together")
     if args.library_group and not args.export_pack:
         parser.error("--library-group requires --export-pack")
+    if args.libraries_only and not args.export_pack:
+        parser.error("--libraries-only requires --export-pack")
     if args.export_pack and args.action != "build":
         parser.error("--export-pack requires build")
     if args.rebuild_libraries and (args.action == "prepare" or (args.library_key and not args.export_pack)):

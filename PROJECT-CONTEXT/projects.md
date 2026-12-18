@@ -260,6 +260,21 @@ and provide a transitive search directory. On macOS use the system
 `cp -cR` to clone dependency files where supported. Never hard-link
 a pack to producer outputs.
 
+Use `--libraries-only` with `--export-pack` to skip application linking.
+Keep recipe validation, the closed dependency check and archive
+verification identical to an ordinary export. The exporter selects
+featureless library packages only in the final Cargo command. The
+application feature flags still identify the pack. The
+[fixture](../tests/native_libraries.py) fails the application build
+script if it runs in this mode, then links the consumer independently.
+Check the emitted files without assuming a `debug/deps` directory.
+On Intel macOS, Cargo 1.94 used that layout and 1.99 nightly placed
+the primary archives directly in `debug` without that directory.
+The fixture also passed for a bundled test pack and in cross builds
+for Windows GNU x86-64, Linux GNU x86-64 and ARM64, and ARM64 macOS.
+Run `python3 tests/native_libraries.py KIT [TRIPLE]` with
+`RUSTV_TEST_BUNDLED=1` for a kit with an embedded toolchain.
+
 With `--library-group`, changing a dependent library can preserve the
 archives below it. In a format 3 export `workspace_libraries.groups`
 maps each additional input key to the retained package names and their

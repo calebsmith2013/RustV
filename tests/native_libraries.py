@@ -67,6 +67,10 @@ fn main() { println!("{}", policy::rustv::rv_next(helper::read())); }
 leaf = { path = "../../libs/leaf" }
 """, main=True)
     write(app / "src/lib.rs", "pub fn value() -> u64 { helper::read() }\n")
+    write(app / "build.rs", """fn main() {
+    assert!(std::env::var_os("RUSTV_SKIP_APP_SCRIPT").is_none());
+}
+""")
     subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, env=env, check=True)
     project = base / "project"
     subprocess.run([COMPILER, "project", "import", root, "-o", project], env=env, check=True)
@@ -94,6 +98,21 @@ leaf = { path = "../../libs/leaf" }
             assert result.returncode == 0, result.stderr
         return result.stderr + result.stdout
 
+    def libraries_only(archive, output, *flags):
+        env["RUSTV_SKIP_APP_SCRIPT"] = "yes"
+        try:
+            log = run("build", archive, *flags, "--libraries-only", output=output)
+        finally:
+            del env["RUSTV_SKIP_APP_SCRIPT"]
+        assert all(f"Compiling {name} " in log for name in ("leaf", "util")), log
+        assert all(f"Compiling {name} " not in log for name in ("example", "helper", "add")), log
+        assert not (output / ".native-pack/home/registry").exists()
+        profile = output / (TARGET or "") / "debug"
+        files = [p for p in profile.rglob("*") if p.is_file()]
+        assert any(p.name.startswith("libutil") and p.suffix == ".rlib" for p in files), files
+        for path in files:
+            assert not path.name.startswith(("example", "libexample", "libhelper")), path
+
     # A kit with the unit test adapter can consume the same export for
     # compile-only and filtered runs. The development edge belongs only to
     # the harness, even when the package also builds a normal library.
@@ -104,7 +123,7 @@ leaf = { path = "../../libs/leaf" }
         flags = ["--test-bin", "example"]
         save = [*KEY, "--export-pack", shared, "--precompile", "leaf", "--precompile", "util", *GROUP]
         run("prepare", tests, *flags)
-        run("build", tests, *flags, *save, output=base / "test producer")
+        libraries_only(tests, base / "test producer", *flags, *save)
         shutil.rmtree(tests)
         bindings = json.loads((shared / "pack.json").read_bytes())["units"]
         for kind in ("test", "lib"):
@@ -134,6 +153,7 @@ leaf = { path = "../../libs/leaf" }
     original = (pack / "pack.json").read_bytes()
     source_mode = "--rebuild-libraries"
     run("build", pack, source_mode, output=producer, error="original dependency manifest")
+    run("build", pack, "--libraries-only", output=producer, error="--libraries-only requires")
     flags = [*KEY, "--export-pack", export, "--precompile", "util"]
     run("build", pack, *flags, "--precompile", "example", output=producer, error="outside the precompiled set")
     run("build", pack, *flags, "--precompile", "util", output=producer, error="distinct workspace")
@@ -151,7 +171,8 @@ leaf = { path = "../../libs/leaf" }
         run("build", pack, *flags, "--library-group", LEAF[1] + "=" + names, output=producer, error="proper subset")
     run("build", pack, *flags, "--library-group", LEAF[1] + "=util", output=producer, error="also precompile")
     assert not export.exists()
-    run("build", pack, *flags, *GROUP, output=producer)
+    libraries_only(pack, producer, *flags, *GROUP)
+    print("Verified library-only export without compiling the application or running its build script")
     assert (pack / "pack.json").read_bytes() == original
     run("build", pack, *flags, output=producer, error="choose a new directory")
     info = json.loads((export / "pack.json").read_bytes())

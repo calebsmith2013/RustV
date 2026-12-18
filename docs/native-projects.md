@@ -251,6 +251,15 @@ edit the application without rebuilding these libraries. RustV checks the
 key, the contents of each staged library package, and the original pack
 inputs and archive hashes.
 
+If the producer only needs to refresh the pack, add `--libraries-only`
+to the first command. Cargo builds the requested library targets and
+their build scripts. It skips the application, its build script and
+its test harness. Keep the original application selection, features and
+target so RustV can validate the dependency recipe. Only the producer
+invocation selects the libraries as Cargo's primary packages. Use the
+ordinary export if a library changes its behavior when built as a
+primary package. Build the consumer separately to verify the final link.
+
 If you edit `util` frequently, you can give `leaf` its own key within
 the same export. Include the selected package names when computing each
 key, even if both selections have identical external inputs. Use the

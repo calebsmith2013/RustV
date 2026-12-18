@@ -10,6 +10,8 @@
   Use `--library-group SHA256=PACKAGE,...` to keep a stable subset of
   libraries precompiled while editing a library that depends on them.
   Groups share the archives and use separate build directories.
+  Add `--libraries-only` to an export to build the selected libraries
+  without compiling the application or running its build script.
 
 ### Changed
 

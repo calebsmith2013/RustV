@@ -5,7 +5,7 @@ The original pack remains immutable. Only ordinary, featureless libraries
 with unconditional, unrenamed local edges can leave the Cargo graph. The
 caller owns the key for inputs outside their package directories.
 """
-from copy import deepcopy
+from copy import copy, deepcopy
 import hashlib
 import json
 from pathlib import Path
@@ -109,6 +109,24 @@ def edges(source, data, selected, relative, loads):
     if not result and not test_only:
         raise ValueError("no application depends on the precompiled libraries")
     return result, test_only
+
+
+def producer(options, command, env):
+    """Keep the consumer recipe intact when producing only library archives."""
+    if not options.libraries_only:
+        return command(options, env)
+    # Validate the application and its features against the original pack.
+    # Change only this Cargo invocation. The selected libraries are featureless
+    # and edges() checks that their local dependency graph is closed.
+    request = copy(options)
+    request.package = options.precompile
+    request.features = None
+    request.test_bin = request.filter = None
+    request.test_lib = False
+    args = [*command(request, env), "--lib"]
+    if not options.release and (getattr(options, "test_lib", False) or getattr(options, "test_bin", None)):
+        args.extend(["--profile", "test"])
+    return args
 
 
 def outputs(stream, work, objects, selected):
