@@ -427,7 +427,7 @@ def check_system(units, target, env):
     return root
 
 
-def bind_records(records, objects, pack, libraries, root):
+def bind_records(records, objects, pack, libraries, root, runtime=None):
     local, externs, folders, archives = libraries
     native = {}
     units = {}
@@ -450,6 +450,10 @@ def bind_records(records, objects, pack, libraries, root):
                     raise ValueError(f"unresolved external crate {key} in {name}")
                 result.extend(["--extern", key + "=" + externs[path]])
             elif key == "native":
+                # The driver supplies this directory again from the selected
+                # export. Never copy its runtime into the application pack.
+                if path == runtime:
+                    continue
                 if not path.is_relative_to(objects) and path not in archives:
                     if not root or not path.is_relative_to(root) or not path.is_dir():
                         raise ValueError("native search path must belong to its dependency, "
@@ -475,6 +479,34 @@ def bind_records(records, objects, pack, libraries, root):
     if not units:
         raise ValueError("Cargo emitted no workspace units")
     return units, native
+
+
+def project_target(options, env):
+    """Add the portable driver's platform options after recording user flags."""
+    if not options.sdk_root:
+        return None, None
+    driver = options.kit / ("rustv1" + EXE)
+    data = subprocess.check_output([driver, "project", "--pack-target", options.sdk_root,
+                                    options.target], env=env)
+    fields = data.decode("utf-8").split("\0")
+    if len(fields) < 4 or fields[1] != "--sysroot" or fields[-1] or not Path(fields[2]).is_absolute():
+        raise ValueError("expected target options from the portable driver")
+    lld, *flags = fields[:-1]
+    if lld:
+        env["RUSTV_NATIVE_LLD"] = lld
+    prefix = "CARGO_TARGET_" + options.target.replace("-", "_").upper()
+    # Cargo passes these arguments only to target units with explicit --target.
+    # Keep the caller's flag precedence, including already encoded paths.
+    original = env.get("CARGO_ENCODED_RUSTFLAGS")
+    if original is None:
+        keys = ("RUSTFLAGS", prefix + "_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS")
+        original = "\x1f".join(next((env[key] for key in keys if key in env), "").split())
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(filter(None, [original, *flags]))
+    # A warm Cargo build would otherwise skip a library replaced in place.
+    sysroot = Path(flags[1])
+    info = [digest(sysroot.parent / "sdk.version"), inventory(sysroot)]
+    stamp = hashlib.sha256(json.dumps(info, sort_keys=True).encode()).hexdigest()
+    return sysroot.parent / "runtime", stamp
 
 
 def recipe(options, env):
@@ -529,6 +561,9 @@ def prepare(options, env):
         (pack / "lib").mkdir(parents=True)
         members, inputs = placeholders(options.source, stubs, env)
         data = recipe(options, env)
+        runtime, sdk = project_target(options, env)
+        if sdk:
+            data["toolchain"]["target_sdk"] = sdk
         root = system_root(env, options.target)
         objects = object_directory(options, work, data, inputs, root)
         env.update(RUSTC_WORKSPACE_WRAPPER=adapter(options.kit, work, env),
@@ -541,7 +576,7 @@ def prepare(options, env):
             subprocess.run(args, cwd=stubs, env=env, check=True, stdout=events)
             events.seek(0)
             built = libraries(map(json.loads, events), stubs, objects, pack / "lib", members, options.target, roots)
-        units, native = bind_records(work / "records", objects, pack, built, root)
+        units, native = bind_records(work / "records", objects, pack, built, root, runtime)
         data["scripts"] = script_inputs(work / "scripts", pack / "lib", roots, native)
         data.update(members=members, source=inputs, units=units, files=inventory(pack / "lib"))
         if source_id(options.source, members) != inputs:
@@ -583,7 +618,13 @@ def build(options, env):
     pack = options.pack
     plan = pack / "pack.json"
     data = json.loads(plan.read_bytes())
-    for k, v in recipe(options, env).items():
+    expected = recipe(options, env)
+    runtime, sdk = project_target(options, env)
+    if "target_sdk" in data["toolchain"]:
+        if data["toolchain"]["target_sdk"] != sdk:
+            raise ValueError("this native pack requires a matching --sdk-root")
+        expected["toolchain"]["target_sdk"] = sdk
+    for k, v in expected.items():
         if data.get(k) != v:
             raise ValueError(f"native pack mismatch: {k}")
     members = data["members"]
@@ -595,6 +636,8 @@ def build(options, env):
     cache = output / ".native-pack"
     stamp = cache / "identity"
     pack_id = digest(plan)
+    if sdk:
+        pack_id += "\n" + sdk + "\n" + hashlib.sha256(os.fsencode(runtime)).hexdigest()
     if root:
         pack_id += "\n" + hashlib.sha256(os.fsencode(root)).hexdigest()
     if cache.is_symlink():
@@ -645,8 +688,10 @@ def parse():
     parser.add_argument("--pack", type=Path, required=True)
     parser.add_argument("--kit", type=Path, default=HERE, help="directory containing rustv1 and rustv-import")
     parser.add_argument("--bundled", action="store_true", help="use the kit's embedded Cargo and Rust compiler")
+    parser.add_argument("--sdk-root", type=Path,
+                        help="use the bundled toolchain with a target from rustv targets --export")
     parser.add_argument("--target-dir", type=Path, help="build output directory or optional separate prepare cache")
-    parser.add_argument("--target", help="one installed backend target triple")
+    parser.add_argument("--target", help="one installed or exported backend target triple")
     parser.add_argument("--package", action="append", default=[])
     parser.add_argument("--features")
     parser.add_argument("--release", action="store_true")
@@ -656,17 +701,21 @@ def parse():
         parser.error("provide --target-dir for build")
     if args.jobs is not None and args.jobs < 1:
         parser.error("jobs must be positive")
+    if args.sdk_root:
+        if not args.target:
+            parser.error("--sdk-root requires an explicit --target")
+        args.bundled = True
     if args.target and not re.fullmatch(r"[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)+", args.target):
         parser.error("expected a target triple")
     paths = []
-    for key in ("source", "kit", "pack", "target_dir"):
+    for key in ("source", "kit", "pack", "target_dir", "sdk_root"):
         value = getattr(args, key)
         if value is None:
             continue
         path = value.resolve()
         if key != "kit":
             if any(path.is_relative_to(p) or p.is_relative_to(path) for p in paths):
-                parser.error("use separate project, pack and output directories")
+                parser.error("use separate project, pack and output directories and a separate SDK root")
             paths.append(path)
         setattr(args, key, path)
     return args

@@ -530,6 +530,61 @@ fn field<'a>(manifest: &'a str, key: &str) -> Result<&'a str> {
     Ok(value)
 }
 
+/// Private, NUL-separated interface for tools/native_pack.py. Use the same
+/// pack validation and linker configuration as a standalone portable build.
+/// The host's Cargo, build scripts and procedural macros keep their sysroot.
+pub(super) fn project_target(root: &Path, name: &std::ffi::OsStr) -> Result<()> {
+    use std::io::Write;
+    let name = name.to_str().ok_or("invalid target name")?;
+    let options = Options {
+        root: Some(root.to_owned()),
+        requested: vec![name.to_owned()],
+        ..Default::default()
+    };
+    let pack = options
+        .packs(root, false)?
+        .pop()
+        .ok_or("missing project target")?;
+    let manifest = read(&pack.lib.join("sdk.version"))?;
+    let sysroot = target_sysroot(&pack.lib, &manifest)
+        .ok_or("native project builds need a target created with targets --export")?;
+    if !manifest.lines().any(|line| line == "prebuilt-runtime")
+        || manifest.lines().any(|line| line == "host-toolchain")
+    {
+        return Err("the exported project target needs a prebuilt runtime".into());
+    }
+    super::platform_runtime::verify(&pack.lib, &pack.target, &manifest)?;
+    let mut backend = Command::new("rustc");
+    backend.arg("--sysroot").arg(sysroot);
+    let triple = name.replace('-', "_").to_ascii_uppercase();
+    if env::var_os(format!("CARGO_TARGET_{triple}_LINKER")).is_none() {
+        super::platform_runtime::configure(&mut backend, &pack.lib, name)?;
+    }
+    let lld = backend
+        .get_envs()
+        .find_map(|(key, value)| {
+            if key == "RUSTV_NATIVE_LLD" {
+                value
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default();
+    let mut bytes = Vec::new();
+    for item in std::iter::once(lld).chain(backend.get_args()) {
+        let arg = item.to_str().ok_or("project target paths must be UTF-8")?;
+        if arg.contains('\x1f') {
+            return Err("project target path contains a Cargo argument separator".into());
+        }
+        bytes.extend_from_slice(arg.as_bytes());
+        bytes.push(0);
+    }
+    std::io::stdout()
+        .lock()
+        .write_all(&bytes)
+        .map_err(|e| e.to_string())
+}
+
 /// Diagnostic checks describe the kit next to the driver, even when a
 /// particular project selects additional targets with RUSTV_TARGET_DIR.
 pub(super) fn installed(kit: &Path) -> Result<Vec<(String, PathBuf)>> {

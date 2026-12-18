@@ -258,6 +258,17 @@ for child processes when the library exists. The bundled test clears
 inherited loader paths, requests stripping and checks stderr as well as
 the exit status.
 
+`--sdk-root` on a native pack command selects one exported platform.
+`tools/native_pack.py` captures the caller's compiler flags for the pack
+recipe before appending target options. The original recipe stays valid
+for installed targets. An export used during preparation also binds the
+pack to the manifest and standard library digests. Avoid capturing the
+runtime's `-L native` directory as a project dependency. The driver
+supplies that path again after relocation. Output caches include the
+selected platform path to avoid keeping old link inputs. See
+[exported targets](portable-linking.md#exported-targets) for the driver
+boundary and regression test.
+
 ## Browser files
 
 The playground keeps `main.rv` in the editor draft and passes other sources as UTF-8 `.rv` attachments. The frontend accepts an array of filename and source pairs through `compile_project`. Tokens carry a file index for local imports, diagnostics and embeds. Keep the single-file protocol compatible. Project ZIPs add a derived `RustV.toml` with explicit helper names, so nested sources work after extraction.

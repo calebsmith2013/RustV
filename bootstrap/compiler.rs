@@ -1018,6 +1018,10 @@ fn compile_command(
     }
     #[cfg(not(target_arch = "wasm32"))]
     if args.first().is_some_and(|arg| arg == "project") {
+        #[cfg(portable_sdk)]
+        if args.len() == 4 && args[1] == "--pack-target" {
+            return targets::project_target(Path::new(&args[2]), &args[3]);
+        }
         let driver = driver_path()?;
         let importer = driver.with_file_name(format!("rustv-import{}", env::consts::EXE_SUFFIX));
         let status = Command::new(&importer)

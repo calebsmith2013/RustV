@@ -121,6 +121,19 @@ opening unrelated packs. `tests/portable_release.py` checks the setup hint
 on ordinary host kits. Also run `tests/prebuilt_runtime.py` and
 `tests/portable_programs.py` on the original prebuilt kit.
 
+The native pack helper uses the portable driver's private
+`project --pack-target ROOT TRIPLE` interface. It checks the selected pack
+and prebuilt runtime before emitting the Windows LLD setting and compiler
+options as NUL-separated fields. Forward these through Cargo's encoded
+target flags only when an explicit target is selected. Applying the target
+sysroot to host tools breaks build scripts and procedural macros.
+
+Run `python3 tests/native_pack_export.py KIT x86_64-unknown-linux-gnu` on
+a different host with a prebuilt kit that embeds Cargo. Pass additional
+foreign target names to exercise the other backends. The test removes
+the selected standard libraries from a separate copy and checks a host
+build script, flag precedence, relocation, warm reuse and stale inputs.
+
 ### Adding packages after export
 
 `tools/extend_portable_sdk.py` uses the pack's sysroot for `target-std`

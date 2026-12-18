@@ -152,6 +152,36 @@ tools. Repeat `--package` for multiple packages. Use the same package order,
 `--features`, `--target` and `--release` selections in both commands.
 `--jobs` can change independently.
 
+With a development kit that embeds Cargo, use
+[`targets --export`](portable-sdk.md#export-prebuilt-targets) for a backend
+target missing from the build host. The producer needs a kit prepared with
+`--prebuilt-runtime`. The receiving kit must match its host, Rust compiler
+and RustV version. For example, run the following from a parent directory
+containing the project and the two kits.
+
+```sh
+target=x86_64-unknown-linux-gnu
+producer/rustv1 targets --export ./platforms --target "$target"
+kit/rustv1 project prepare example --package example --pack ./libraries \
+    --target "$target" --sdk-root ./platforms
+kit/rustv1 project build example --package example --pack ./libraries \
+    --target "$target" --sdk-root ./platforms --target-dir ./output
+```
+
+`--sdk-root` implies `--bundled` and requires an explicit target. Keep the
+platform export and project libraries in separate directories. Both can
+move between preparation and the first build. Subsequent builds at a new
+platform path need a fresh output directory. Libraries prepared with an
+export require the same target inputs at build time. Libraries prepared
+against an installed target can also use the matching export.
+
+The host still builds and runs the project's build scripts and procedural
+macros. The target uses the exported standard library and runtime with the
+kit's LLD unless you set `CARGO_TARGET_<TRIPLE>_LINKER`. A project with C
+sources can still need a C toolchain during preparation. Supply any other
+platform headers and libraries required by your project, including the
+Apple SDK for Apple targets.
+
 To prepare several packs from the same staged workspace, pass an
 optional `--target-dir ./prepare-cache` to each `prepare` command.
 Start with an empty directory. Keep it separate from the application

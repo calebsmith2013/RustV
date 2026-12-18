@@ -599,7 +599,12 @@ rustv build --sdk-only --sdk-root build/extra-packs --all-targets \
     --out-dir build/out examples/word_count.rv -o words
 ```
 
-This example produces `build/out/aarch64-unknown-linux-gnu/words` and
+The development compiler also accepts this export with
+[`rustv1 project prepare` and `project build --pack`](native-projects.md#reuse-compiled-dependencies).
+For these commands, use a kit with embedded Cargo and specify one target
+per command. The project dependency pack stays separate from the export.
+
+The standalone example produces `build/out/aarch64-unknown-linux-gnu/words` and
 `build/out/x86_64-pc-windows-gnu/words.exe`. On the respective systems,
 run the program with the argument `"light rustv light"` to see `light,2`
 and `rustv,1`.

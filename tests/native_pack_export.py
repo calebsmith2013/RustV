@@ -1,0 +1,156 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Prepare and use a native project pack with a detached cross target."""
+from pathlib import Path
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from portable_sdk import SUFFIX, cache_environment, check_target
+
+
+def project(root):
+    def write(name, source):
+        p = root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(source, encoding="utf-8")
+
+    write("Cargo.toml", '[workspace]\nmembers=["client"]\nexclude=["vendor/measure"]\nresolver="2"\n')
+    write("Cargo.lock", """version = 4
+[[package]]
+name = "client"
+version = "0.1.0"
+dependencies = ["measure"]
+
+[[package]]
+name = "measure"
+version = "0.1.0"
+""")
+    package = '[package]\nname="{}"\nversion="0.1.0"\nedition="2021"\n'
+    write("vendor/measure/Cargo.toml", package.format("measure"))
+    write("vendor/measure/src/lib.rs", "pub fn number() -> u32 { 42 }\n")
+    write("client/Cargo.toml", package.format("client") +
+          '[dependencies]\nmeasure={path="../vendor/measure"}\n')
+    write("client/build.rv", """use rust native;
+fn main() {
+    let target = std::env::var("TARGET").unwrap();
+    assert_ne!(target, std::env::var("HOST").unwrap());
+    println!("cargo:rustc-env=CLIENT_TARGET={target}");
+}
+""")
+    write("client/src/main.rv", """use rust native;
+#[cfg(not(project_flag))]
+compile_error!("lost caller flags");
+fn main() {
+    println!("{} {}", env!("CLIENT_TARGET"), measure::number());
+}
+""")
+
+
+def exercise(kit, root, targets):
+    tools = kit / "toolchain/rust"
+    host = subprocess.check_output([tools / ("bin/rustc" + SUFFIX), "-vV"], text=True)
+    host = next(line.split()[1] for line in host.splitlines() if line.startswith("host: "))
+    env = cache_environment(*targets)
+    for key in ("RUSTC", "RUSTFLAGS", "RUSTUP_TOOLCHAIN", "ZIG", "RUSTV_NATIVE_LLD",
+                "CARGO_BUILD_RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"):
+        env.pop(key, None)
+    env.update(CARGO_HOME=str(root / "private home"), CARGO_NET_OFFLINE="true")
+    if any(t.endswith("-apple-darwin") for t in targets) and not env.get("SDKROOT"):
+        env["SDKROOT"] = subprocess.check_output(["xcrun", "--show-sdk-path"], text=True).strip()
+
+    # Keep the build host's Rust and linker. Never modify the original kit.
+    thin = root / "host kit"
+
+    def skip(directory, _):
+        return targets if Path(directory) == tools / "lib/rustlib" else []
+
+    shutil.copytree(tools, thin / "toolchain/rust", ignore=skip)
+    for file in ("rustv1" + SUFFIX, "rustv-import" + SUFFIX, "native_pack.py", "native_pack.rv"):
+        shutil.copy2(kit / file, thin)
+    cli = thin / ("rustv1" + SUFFIX)
+    project(root / "example")
+    base_env = env
+    for index, target in enumerate(targets):
+        env = base_env.copy()
+        name = "CARGO_TARGET_" + target.replace("-", "_").upper() + "_RUSTFLAGS"
+        keys = ["CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS", name, "CARGO_BUILD_RUSTFLAGS"]
+        for slot, key in enumerate(keys):
+            if slot < index % len(keys):
+                env.pop(key, None)
+            elif slot == index % len(keys):
+                env[key] = "--cfg\x1fproject_flag" if slot == 0 else "--cfg project_flag"
+            else:
+                env[key] = "--cfg wrong_priority"
+        assert host != target and not (thin / "toolchain/rust/lib/rustlib" / target).exists()
+        if target.endswith("-apple-darwin") and not host.endswith("-apple-darwin"):
+            raise ValueError("the test needs an Apple SDK for this target")
+        export = root / (target + " export")
+        subprocess.run([kit / cli.name, "targets", "--export", export, "--target", target],
+                       cwd=root, env=env, check=True)
+        pack = root / (target + " libraries")
+        out = root / (target + " output")
+
+        def run(action, *args, error=None, without_target=False):
+            command = [cli, "project", action, "example", "--package", "client", "--pack", pack.name]
+            if not without_target:
+                command += ["--target", target]
+            if action == "build":
+                command += ["--target-dir", out.name]
+            result = subprocess.run([*command, *args], cwd=root, env=env, capture_output=True,
+                                    timeout=240, text=True)
+            if error:
+                assert result.returncode and error in result.stderr, result.stderr
+            else:
+                assert not result.returncode, result.stderr
+            return result.stderr
+
+        options = ["--sdk-root", export.name]
+        run("prepare", *options, without_target=True, error="requires an explicit --target")
+        run("prepare", *options)
+        meta = (pack / "pack.json").read_text(encoding="utf-8")
+        assert export.name not in meta and json.loads(meta)["toolchain"]["target_sdk"]
+        export = export.rename(root / (target + " moved platform"))
+        pack = pack.rename(root / (target + " moved libraries"))
+        options = ["--sdk-root", export.name]
+        run("build", "--bundled", error="requires a matching --sdk-root")
+        log = run("build", *options)
+        assert "Compiling measure" not in log and "Compiling client" in log
+        binary = out / target / "debug" / ("client.exe" if "windows" in target else "client")
+        check_target(binary, target)
+        stamp = binary.stat().st_mtime_ns
+        assert "Compiling " not in run("build", *options)
+        assert binary.stat().st_mtime_ns == stamp
+        assert not (out / ".native-pack/home/registry").exists()
+
+        # Check a changed standard library inventory even on a warm build.
+        extra = export / target / "target-std/changed"
+        extra.write_bytes(b"new input")
+        run("build", *options, error="requires a matching --sdk-root")
+        extra.unlink()
+        version = export / target / "VERSION"
+        saved = version.read_bytes()
+        version.write_bytes(b"0.0.0\n")
+        run("build", *options, error="incompatible host or compiler version")
+        version.write_bytes(saved)
+        if not target.endswith("-apple-darwin"):
+            manifest = (export / target / "sdk.version").read_text(encoding="utf-8")
+            name = next(line.split("  runtime/")[1] for line in manifest.splitlines()
+                        if "  runtime/" in line and "windows-lld" not in line)
+            runtime = export / target / "runtime" / name
+            runtime.chmod(runtime.stat().st_mode | 0o200)
+            with runtime.open("ab") as f:
+                f.write(b"changed runtime")
+            run("build", *options, error="runtime digest mismatch")
+        assert binary.stat().st_mtime_ns == stamp
+        print(target, "built with relocated libraries and a detached target", flush=True)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 3:
+        sys.exit("usage: native_pack_export.py PREBUILT_KIT FOREIGN_TARGET ...")
+    sdk = Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory(prefix="native exports ") as folder:
+        exercise(sdk, Path(folder).resolve(), sys.argv[2:])
