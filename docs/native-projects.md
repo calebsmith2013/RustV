@@ -126,6 +126,15 @@ tools. Repeat `--package` for multiple packages. Use the same package order,
 `--features`, `--target` and `--release` selections in both commands.
 `--jobs` can change independently.
 
+To prepare several packs from the same staged workspace, pass an
+optional `--target-dir ./prepare-cache` to each `prepare` command.
+Start with an empty directory. Keep it separate from the application
+output directory and from the packs. Cargo can then reuse unchanged
+dependencies when selecting another package. The preparation cache
+is local to the build machine. Keep the native toolchain and its inputs
+stable and use a fresh cache after changing platform libraries.
+Omit this flag on `prepare` to discard intermediate files automatically.
+
 Preparation substitutes inert targets for the application's sources and
 build scripts. It collects the external libraries Cargo selected, including
 transitive dependencies, host macros and native archives. The pack contains
@@ -163,8 +172,11 @@ If an external package declares Cargo `links`, each local build script
 receives its own dependency metadata through `DEP_*` variables. The pack
 can carry simple values, individual files and JSON arrays of absolute
 file paths. File inputs must be inside the declaring package's source
-or build output directory. A pack can therefore include files supplied
-by third-party packages. Review them before sharing a pack.
+or output directory, or in a native provider's selected Cargo output.
+An external package can forward a native library directory and an
+`include` or `headers` tree containing header files. RustV copies the
+selected libraries and declared headers without copying intermediate
+objects. Review third-party files before sharing a pack.
 Use the normal Cargo build for other native search paths, directory
 trees, compound paths or metadata that needs the original source tree.
 

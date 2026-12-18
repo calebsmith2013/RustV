@@ -6,7 +6,7 @@ host proc macros. Preparing one runs external build scripts. Building with
 one runs the project's own scripts and uses Cargo for local packages only.
 """
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -282,15 +282,35 @@ def libraries(events, stubs, artifacts, destination, members, target, roots):
     return local, externs, dirs
 
 
-def script_inputs(records, destination, roots):
+def script_inputs(records, destination, roots, native):
     """Save direct links metadata, including files and JSON arrays of file paths."""
     inputs = {}
     copied = {}
+
+    def headers(path, allowed):
+        if (path.name not in ("include", "headers") or path.is_symlink() or
+                not any(path.resolve().is_relative_to(d) for d in allowed)):
+            raise ValueError(f"unsupported build metadata directory: {path.name}")
+        if path not in copied:
+            base = native.get(path.parent, f"metadata/{len(copied)}")
+            name = f"{base}/{path.name}"
+            for sub, _ in files(path):
+                if Path(sub).suffix.lower() not in (".h", ".hpp", ".hh", ".hxx", ".inc", ".in"):
+                    raise ValueError(f"unsupported include tree entry: {sub}")
+                put(destination, relative(f"{name}/{sub}"), (path / sub).read_bytes())
+            if not (destination / name).is_dir():
+                raise ValueError("empty include directory")
+            copied[path] = name
+        return copied[path]
 
     def copy_file(path, allowed):
         if (not path.is_absolute() or path.is_symlink() or
                 not any(path.resolve().is_relative_to(d) for d in allowed) or not path.is_file()):
             raise ValueError(f"unsupported build metadata file: {path.name}")
+        if path.parent in native:
+            ref = Path(native[path.parent], path.name)
+            if (destination / ref).is_file():
+                return ref.as_posix()
         if path not in copied:
             name = f"metadata/{len(copied)}/{path.name}"
             put(destination, relative(name), path.read_bytes())
@@ -304,9 +324,17 @@ def script_inputs(records, destination, roots):
             prefix = max((p for p in roots if key.startswith(p)), key=len, default=None)
             if not prefix or key in values:
                 raise ValueError(f"unexpected dependency metadata: {key}")
-            allowed = roots[prefix]
+            # A links crate can forward its native provider's archive and
+            # include path. Only accept directories already selected by Cargo.
+            allowed = roots[prefix] | native.keys()
             if Path(value).is_absolute():
                 path = Path(value)
+                if path.is_dir():
+                    if path in native and (destination / native[path]).is_dir():
+                        values[key] = {"file": native[path]}
+                    else:
+                        values[key] = {"file": headers(path, allowed)}
+                    continue
                 # A build script can publish a JSON index of generated files.
                 # Store its members separately so the list can move with the pack.
                 ref = copy_file(path, allowed)
@@ -337,7 +365,7 @@ def restore_scripts(records, cache, libraries):
                 ref = relative(item["index"])
                 entries = json.loads((libraries / ref).read_bytes())
                 paths = [str(libraries / relative(p)) for p in entries]
-                put(cache, ref, json.dumps(paths).encode())
+                put(cache, ref, json.dumps(paths, ensure_ascii=False).encode())
                 value = str(cache / ref)
             elif "file" in item:
                 value = str(libraries / relative(item["file"]))
@@ -422,12 +450,31 @@ def bind_records(records, objects, pack, libraries, root):
         units[name] = result
     if not units:
         raise ValueError("Cargo emitted no workspace units")
-    return units
+    return units, native
 
 
 def recipe(options, env):
     return {"format": FORMAT, "toolchain": identity(env), "packages": options.package,
             "target": options.target, "release": options.release, "features": options.features}
+
+
+def object_directory(options, work, data, inputs, root):
+    """Optionally keep Cargo's dependency outputs separate from published packs."""
+    cache = options.target_dir
+    if cache is None:
+        return work / "objects"
+    cache.mkdir(parents=True, exist_ok=True)
+    marker = cache / ".native-prepare"
+    if not any(cache.iterdir()):
+        marker.write_bytes(b"1\n")
+    if marker.is_symlink() or not marker.is_file() or marker.read_bytes() != b"1\n":
+        raise ValueError("choose an empty directory for the preparation cache")
+    compiler = {k: v for k, v in data["toolchain"].items() if k != "adapter"}
+    config = [str(options.source), str(root), options.target, inputs["vendor"], compiler]
+    output = cache / hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:24]
+    if output.is_symlink():
+        raise ValueError("unexpected link in the preparation cache")
+    return output
 
 
 def prepare(options, env):
@@ -438,11 +485,12 @@ def prepare(options, env):
     with tempfile.TemporaryDirectory(prefix=".prepare-", dir=output.parent) as temp:
         work = Path(temp).resolve()
         stubs = work / "stubs"
-        objects = work / "objects"
         pack = work / "pack"
         (pack / "lib").mkdir(parents=True)
         members, inputs = placeholders(options.source, stubs, env)
         data = recipe(options, env)
+        root = system_root(env, options.target)
+        objects = object_directory(options, work, data, inputs, root)
         env.update(RUSTC_WORKSPACE_WRAPPER=adapter(options.kit, work, env),
                    RUSTV_PACK_WORK=str(stubs), RUSTV_PACK_UNITS=str(work / "records"),
                    RUSTV_PACK_META=str(work / "scripts"),
@@ -453,8 +501,8 @@ def prepare(options, env):
             subprocess.run(args, cwd=stubs, env=env, check=True, stdout=events)
             events.seek(0)
             built = libraries(map(json.loads, events), stubs, objects, pack / "lib", members, options.target, roots)
-        units = bind_records(work / "records", objects, pack, built, system_root(env, options.target))
-        data["scripts"] = script_inputs(work / "scripts", pack / "lib", roots)
+        units, native = bind_records(work / "records", objects, pack, built, root)
+        data["scripts"] = script_inputs(work / "scripts", pack / "lib", roots, native)
         data.update(members=members, source=inputs, units=units, files=inventory(pack / "lib"))
         if source_id(options.source, members) != inputs:
             raise ValueError("project dependencies changed during preparation")
@@ -557,15 +605,15 @@ def parse():
     parser.add_argument("--pack", type=Path, required=True)
     parser.add_argument("--kit", type=Path, default=HERE, help="directory containing rustv1 and rustv-import")
     parser.add_argument("--bundled", action="store_true", help="use the kit's embedded Cargo and Rust compiler")
-    parser.add_argument("--target-dir", type=Path, help="dedicated directory for local outputs")
+    parser.add_argument("--target-dir", type=Path, help="build output directory or optional separate prepare cache")
     parser.add_argument("--target", help="one installed backend target triple")
     parser.add_argument("--package", action="append", default=[])
     parser.add_argument("--features")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--jobs", type=int)
     args = parser.parse_args()
-    if (args.action == "build") != bool(args.target_dir):
-        parser.error("provide --target-dir only for build")
+    if args.action == "build" and not args.target_dir:
+        parser.error("provide --target-dir for build")
     if args.jobs is not None and args.jobs < 1:
         parser.error("jobs must be positive")
     if args.target and not re.fullmatch(r"[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)+", args.target):
@@ -588,10 +636,12 @@ if __name__ == "__main__":
     options = parse()
     try:
         env = toolchain(options)
-        with exclusive(options.target_dir or options.pack):
-            if options.action == "prepare":
+        if options.action == "prepare":
+            guard = exclusive(options.target_dir) if options.target_dir else nullcontext()
+            with exclusive(options.pack), guard:
                 prepare(options, env)
-            else:
+        else:
+            with exclusive(options.target_dir):
                 build(options, env)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
         sys.exit(f"native pack: {exc}")

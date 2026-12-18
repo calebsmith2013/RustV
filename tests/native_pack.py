@@ -52,12 +52,29 @@ resolver = "2"
 [workspace.dependencies]
 measure = { path = "vendor/count", package = "count" }
 """)
-    package(root / "vendor/add", "add", "", "pub fn plus(a: u64) -> u64 { a + 1 }\n")
+    package(root / "vendor/add", "add", 'links = "provider"\n', "pub fn plus(a: u64) -> u64 { a + 1 }\n")
+    write(root / "vendor/add/build.rs", """fn main() {
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::create_dir_all(out.join("include/api")).unwrap();
+    std::fs::write(out.join("include/api/example.h"), b"/* sample */").unwrap();
+    std::fs::write(out.join("libexample.a"), b"!<arch>\\n").unwrap();
+    std::fs::write(out.join("unselected.o"), b"scratch").unwrap();
+    if std::env::var_os("RUSTV_TEST_UNEXPECTED_HEADER").is_some() {
+        std::fs::write(out.join("include/ignored.txt"), b"scratch").unwrap();
+    }
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:libdir={}", out.display());
+}
+""")
     package(root / "vendor/count", "count", 'links = "count-data"\n[dependencies]\nadd = { path = "../add" }\n',
             "pub fn number() -> u64 { add::plus(5) }\n")
     write(root / "vendor/count/build.rs", """fn main() {
     use std::io::Write;
     let native = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let lib = std::path::PathBuf::from(std::env::var_os("DEP_PROVIDER_LIBDIR").unwrap());
+    println!("cargo:include={}", lib.join("include").display());
+    println!("cargo:libdir={}", lib.display());
+    println!("cargo:archive={}", lib.join("libexample.a").display());
     std::fs::write(native.join("libmarker.a"), b"!<arch>\\n").unwrap();
     std::fs::write(native.join("ignored-private-data.txt"), b"fixture").unwrap();
     std::fs::write(native.join("settings.txt"), b"native data").unwrap();
@@ -115,6 +132,12 @@ pub fn value() -> u64 { 0 }
 """)
     write(user / "build.rs", """fn main() {
     assert_eq!(measure::number(), 6);
+    let dir = std::path::PathBuf::from(std::env::var_os("DEP_COUNT_DATA_LIBDIR").unwrap());
+    assert_eq!(std::env::var_os("DEP_COUNT_DATA_INCLUDE").unwrap(), dir.join("include"));
+    assert_eq!(std::env::var_os("DEP_COUNT_DATA_ARCHIVE").unwrap(), dir.join("libexample.a"));
+    assert!(dir.join("libexample.a").is_file());
+    assert_eq!(std::fs::read(dir.join("include/api/example.h")).unwrap(), b"/* sample */");
+    assert!(!dir.join("unselected.o").exists());
     assert_eq!(std::env::var("DEP_COUNT_DATA_FORMAT").unwrap(), "example");
     let settings = std::env::var_os("DEP_COUNT_DATA_SETTINGS").unwrap();
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), "native data");
@@ -151,13 +174,15 @@ fn main() {
     if TARGET:
         flags += ["--target", TARGET]
 
-    def invoke(action, expected=None):
+    def invoke(action, expected=None, cache=None):
         script = KIT / "native_pack.py"
         if not script.is_file():
             script = ROOT / "tools/native_pack.py"
         command = [sys.executable, script, action, source, "--kit", KIT, "--pack", archive, *flags]
         if action == "build":
             command += ["--target-dir", output]
+        elif cache:
+            command += ["--target-dir", cache]
         result = subprocess.run(command, cwd=box, env=env, capture_output=True, text=True, timeout=180)
         if expected is None:
             assert result.returncode == 0, (result.stdout, result.stderr)
@@ -170,12 +195,35 @@ fn main() {
     invoke("prepare", "unsupported build metadata file")
     del env["RUSTV_TEST_OUTSIDE"]
     assert not archive.exists()
+    env["RUSTV_TEST_UNEXPECTED_HEADER"] = "1"
+    invoke("prepare", "unsupported include tree entry")
+    del env["RUSTV_TEST_UNEXPECTED_HEADER"]
+    assert not archive.exists()
     sdk = box / "target libraries"
     write(sdk / "usr/lib/ignored-system.a", "must remain in the platform SDK")
     root_key = "PKG_CONFIG_SYSROOT_DIR" + ("_" + TARGET.replace("-", "_") if TARGET else "")
     env[root_key] = str(sdk)
-    invoke("prepare")
+    busy = box / "busy"
+    write(busy / "keep", "untouched")
+    invoke("prepare", "empty directory for the preparation cache", busy)
+    assert (busy / "keep").read_text() == "untouched"
+    cache = box / "preparation cache"
+    invoke("prepare", cache=cache)
     count = history.read_bytes()
+    first = archive.rename(box / "initial pack")
+    invoke("prepare", cache=cache)
+    assert history.read_bytes() == count
+    assert (first / "pack.json").read_bytes() == (archive / "pack.json").read_bytes()
+    # A different package choice still reuses common dependencies. It cannot
+    # bring in stale macros or scripts just because the cache contains them.
+    full, selected = archive, flags
+    archive = box / "scalar only"
+    flags = ["--package", "scalar", *selected[4:]]
+    invoke("prepare", cache=cache)
+    subset = json.loads((archive / "pack.json").read_bytes())
+    assert not subset["scripts"] and not any("declare" in f for f in subset["files"])
+    assert history.read_bytes() == count
+    archive, flags = full, selected
     assert count and count.splitlines() == [b"dependency"] * len(count.splitlines())
     assert str(box) not in (archive / "pack.json").read_text(encoding="utf-8")
     assert not list(archive.rglob("*.rs"))
@@ -183,6 +231,8 @@ fn main() {
     assert list(archive.rglob("libmarker.a"))
     assert not list(archive.rglob("ignored-private-data.txt"))
     assert not list(archive.rglob("ignored-system.a"))
+    assert not list(archive.rglob("unselected.o"))
+    assert list(archive.rglob("example.h"))
     plan = json.loads((archive / "pack.json").read_bytes())
     assert list(plan["scripts"]) == ["modules/tool/env"]
     assert "ambient-value" not in str(plan)
@@ -200,6 +250,7 @@ fn main() {
     # rustc must be able to locate an archive the pack never included.
     invoke("build", "rustv_test_platform")
     (sdk / "usr/lib/librustv_test_platform.a").write_bytes(b"!<arch>\n")
+    (sdk / "usr/lib/rustv_test_platform.lib").write_bytes(b"!<arch>\n")
     invoke("build")
     suffix = (".exe" if "windows" in TARGET else "") if TARGET else SUFFIX
     binary = output / (TARGET or "") / "debug" / ("sample-tool" + suffix)

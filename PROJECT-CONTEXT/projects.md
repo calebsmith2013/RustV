@@ -147,13 +147,24 @@ The [native adapter](../tools/native_pack.rv) records dependency and
 search path arguments, local feature selections and direct build script
 metadata. Cargo's JSON artifacts identify transitive libraries. Use these
 records across Cargo versions with different layouts. Never copy an
-entire cache or retain raw compiler
-commands, environment dumps or application source in a pack.
+entire cache or retain raw compiler commands, environment dumps or
+application source in a pack.
+
+The optional preparation `--target-dir` owns a separate cache. Reject a
+nonempty directory without its marker. Separate source roots, compilers,
+targets, platform roots and vendor inputs. Only the external objects
+need to persist. The fresh workspace wrapper records the current units
+every time. Test a second pack and a smaller package selection. Neither
+should rerun the fixture's external build script. The smaller pack must
+omit unrelated macros and metadata even when they remain in the cache.
 
 Format 2 adds scoped Cargo `links` metadata. Prepare with a clean
 `DEP_*` environment. Inert build scripts record Cargo's direct inputs
-by member. Restrict file reads to the corresponding external crate
-and its generated outputs. JSON path lists refer to packed inputs.
+by member. Restrict file reads to the corresponding external crate,
+its generated outputs and native search paths under Cargo's output
+directory. A wrapper library may forward a provider's archive, library
+directory and headers. Reuse its archive in place and reject non-header
+files in a declared include tree. JSON path lists refer to packed inputs.
 On the consumer, an adapter launches the original local script with
 that member's relocated values. Cargo can put the build script hash
 on its filename or in a parent directory. Check both the stable and
