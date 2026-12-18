@@ -21,6 +21,10 @@ if revision == sdk.DEFAULT_REVISION:
     assert licensed and (sdk.SOURCE / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
     assert (sdk.SOURCE / "LICENSE").read_bytes() == subprocess.check_output(
         ["git", "-C", repo, "show", f"{revision}:LICENSE"])
+    lock = subprocess.check_output(["git", "-C", repo, "show", f"{revision}:Cargo.lock"])
+    assert (sdk.SOURCE / "Cargo.lock").read_bytes() == sdk.update_pinned_lock(lock)
+    with checks.assertRaisesRegex(RuntimeError, "unrecognized pinned"):
+        sdk.update_pinned_lock(lock + lock)
 assert ("compiled with the rustv feature" in notice) == sdk.rustv_engine()
 # A desktop-only build may precede make docs. Once it exists, the same
 # manual must be available to the two local compilers without an override.

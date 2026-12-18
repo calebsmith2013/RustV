@@ -12,7 +12,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$Version = '0.0.8'
+$Version = '0.0.9'
 if ($Release) {
     if ($Release -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(-dev)?\z') { throw 'Invalid release version.' }
     $Version = $Release
