@@ -84,8 +84,6 @@
 
 ### Fixed
 
-- Reading a byte from a list of text values now compiles on Rust 1.94, including when building the RustV scanner from source. The generated read still borrows the selected string.
-
 - `numeric.quadratic` keeps finite roots when an intermediate ratio would overflow. Near a repeated root it distinguishes real and complex pairs even when the products in the discriminant round to the same value.
 
 - The [language guide](docs/language.md) uses a valid function name in the `where` example and type-first parameters in the associated type example. `make check-language` now checks complete guide programs across all stages and compares native output with the guide.
@@ -103,6 +101,8 @@
 - The checker rejects method calls on unrelated receivers even when a trait or another record has a matching name. Calls inside an inferred closure use the receiver's visibility, argument types and result type.
 
 - Calling a trait method on a generic record field reached through `?` now preserves the inferred receiver type even when a concrete implementation overrides the default.
+
+- Reading a byte from a list of text values now compiles on Rust 1.94, including when building the RustV scanner from source. The generated read still borrows the selected string.
 
 - Malformed array lengths produce matching diagnostic spans in all compiler stages. The differential test suite now mutates declaration headers, trait arguments, bounds and array lengths. `make check-bootstrap` also checks distinct accepted cases with the native backend to catch errors shared by all three stages.
 
