@@ -15,6 +15,7 @@ Both source and portable drivers advertise the flags in `--help`
 using the same usage line. A host can check for both flags before
 switching away from independent output.
 
+The `check-bootstrap` target runs both synchronous module suites.
 Run `make build/rustv2 && python3 tests/shared_sync.py` for collection
 interchange, local callbacks, missing owner imports, source locations
 and identical output across the three stages. Also run
