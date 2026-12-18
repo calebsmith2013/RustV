@@ -1,0 +1,159 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Cargo owns first-party features and build scripts. Save only the compiler
+// inputs that select dependencies. A consumer never replays arbitrary flags.
+use std::{env, fs, io, path::{Path, PathBuf}, process::{Command, ExitCode}};
+
+fn field(&[text] args, &str name) -> io::Result<text> {
+    let value = args.windows(2).find(|p| p[0] == name)
+        .map(|p| p[1].clone()).ok_or_else(|| io::Error::other(format!("missing {name}")))?;
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+        return err(io::Error::other(format!("invalid {name}")));
+    }
+    ok(value)
+}
+
+fn directory(&str key) -> io::Result<PathBuf> {
+    env::var_os(key).map(PathBuf::from).ok_or_else(|| io::Error::other(format!("missing {key}")))
+}
+
+fn member() -> io::Result<PathBuf> {
+    let workspace = directory("RUSTV_PACK_WORK")?.canonicalize()?;
+    let package = directory("CARGO_MANIFEST_DIR")?.canonicalize()?;
+    package.strip_prefix(&workspace).map(Path::to_path_buf)
+        .map_err(|_| io::Error::other("package outside the packed workspace"))
+}
+
+fn bind(&mut Command compiler, &[text] args) -> io::Result<()> {
+    let relative = member()?;
+    let name = field(args, "--crate-name")?;
+    let kind = field(args, "--crate-type")?;
+    let units = directory("RUSTV_PACK_UNITS")?.join(relative);
+    let record = units.join(format!("{name}.{kind}"));
+    let mut features: list<text> = args.windows(2)
+        .filter(|p| p[0] == "--cfg" && p[1].starts_with("feature="))
+        .map(|p| p[1].clone()).collect();
+    features.sort();
+    let selection = features.join(",");
+    if env::var_os("RUSTV_PACK_CAPTURE").is_some() {
+        let mut values = vec![selection];
+        for pair in args.windows(2) {
+            if pair[0] == "--extern" || pair[0] == "-L" {
+                values.extend_from_slice(pair);
+            }
+        }
+        fs::create_dir_all(units)?;
+        return fs::write(record, values.join("\0"));
+    }
+
+    let libs = env::var_os("RUSTV_PACK_LIBS").map(PathBuf::from)
+        .ok_or_else(|| io::Error::other("missing pack directory"))?;
+    let saved = fs::read_to_string(&record)
+        .map_err(|e| io::Error::other(format!("unprepared unit {} ({e})", record.display())))?;
+    let mut values = saved.split('\0');
+    if values.next() != some(selection.as_str()) {
+        return err(io::Error::other(format!("different feature selection for {name}")));
+    }
+    while let some(flag) = values.next() {
+        let (key, file) = values.next().and_then(|s| s.split_once('='))
+            .ok_or_else(|| io::Error::other("incomplete native binding"))?;
+        let path = Path::new(file);
+        if !matches!(flag, "--extern" | "-L") || file.is_empty()
+            || !path.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+            return err(io::Error::other("invalid native binding"));
+        }
+        if flag == "-L" && key == "sysroot" {
+            let folder = directory("RUSTV_PACK_SYSROOT")?.join(path);
+            compiler.arg("-L").arg(format!("native={}", folder.display()));
+        } else {
+            compiler.arg(flag).arg(format!("{key}={}", libs.join(path).display()));
+        }
+    }
+    ok(())
+}
+
+fn script_data() -> io::Result<PathBuf> {
+    ok(directory("RUSTV_PACK_META")?.join(member()?).join("env"))
+}
+
+fn local_script(&Path program) -> PathBuf {
+    program.with_file_name(format!("rustv-local-build{}", env::consts::EXE_SUFFIX))
+}
+
+// Cargo supplies metadata from each direct links dependency to that
+// package's build script alone. Never put those values in a global env.
+fn run_script() -> io::Result<ExitCode> {
+    let file = script_data()?;
+    if env::var_os("RUSTV_PACK_CAPTURE").is_some() {
+        let mut inputs = vec![];
+        for (key, value) in env::vars_os() {
+            if let some(name) = key.to_str().filter(|s| s.starts_with("DEP_")) {
+                inputs.push(name.to_owned());
+                inputs.push(value.into_string().map_err(|_| io::Error::other("non-UTF-8 metadata"))?);
+            }
+        }
+        if !inputs.is_empty() {
+            fs::create_dir_all(file.parent().unwrap())?;
+            fs::write(file, inputs.join("\0"))?;
+        }
+        return ok(ExitCode::SUCCESS);
+    }
+    let mut script = Command::new(local_script(&env::current_exe()?));
+    let saved = fs::read_to_string(file)?;
+    let mut pairs = saved.split('\0');
+    while let some(key) = pairs.next() {
+        if !key.starts_with("DEP_") || key.contains('=') {
+            return err(io::Error::other("invalid dependency metadata"));
+        }
+        script.env(key, pairs.next().ok_or_else(|| io::Error::other("missing metadata value"))?);
+    }
+    ok(ExitCode::from(script.status()?.code().unwrap_or(1) as u8))
+}
+
+// Keep rustc's original source path, arguments, dep-info and build script.
+// Only wrap the host executable, before Cargo links it as build-script-*.
+fn wrap_script(&[text] args) -> io::Result<()> {
+    let Some(out) = args.windows(2).find(|p| p[0] == "--out-dir") else { return ok(()) };
+    let folder = Path::new(&out[1]);
+    let name = field(args, "--crate-name")?;
+    if !name.starts_with("build_script_") || field(args, "--crate-type")? != "bin"
+        || env::var_os("CARGO_BIN_NAME").is_some() {
+        return ok(());
+    }
+    let capture = env::var_os("RUSTV_PACK_CAPTURE").is_some();
+    if !capture && !script_data()?.is_file() {
+        return ok(());
+    }
+    // Cargo can place the hash on the filename or in its parent path.
+    let hash = args.iter().find_map(|s| s.strip_prefix("extra-filename=")).unwrap_or("");
+    if !hash.is_empty() && !(hash.starts_with('-') && hash[1..].bytes().all(|b| b.is_ascii_hexdigit())) {
+        return err(io::Error::other("unsupported Cargo build script filename"));
+    }
+    let exe = folder.join(format!("{name}{hash}{}", env::consts::EXE_SUFFIX));
+    fs::rename(&exe, local_script(&exe))?;
+    fs::copy(env::current_exe()?, exe)?;
+    ok(())
+}
+
+fn main() -> io::Result<ExitCode> {
+    if env::args_os().len() == 1 && env::var_os("OUT_DIR").is_some() {
+        return run_script();
+    }
+    let mut raw = env::args_os().skip(1);
+    let mut compiler = Command::new(raw.next().ok_or_else(|| io::Error::other("missing rustc"))?);
+    let args: list<text> = raw.map(|s| s.into_string()
+        .map_err(|_| io::Error::other("native packs require UTF-8 paths")))
+        .collect::<io::Result<_>>()?;
+    compiler.args(&args);
+    let output = args.iter().any(|s| s == "--emit" || s.starts_with("--emit="));
+    let query = args.iter().any(|s| matches!(s.as_str(), "-vV" | "-V" | "--version" | "--print")
+        || s.starts_with("--print="));
+    if output || !query {
+        bind(&mut compiler, &args)?;
+    }
+    let status = compiler.status()?;
+    if status.success() && output && !query {
+        wrap_script(&args)?;
+    }
+    ok(ExitCode::from(status.code().unwrap_or(1) as u8))
+}

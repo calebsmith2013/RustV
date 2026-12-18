@@ -75,8 +75,9 @@ build/rustv-import: $(IMPORT_INPUTS) build/toolchain.id build/vendor.toml
 
 .PHONY: bootstrap compiler sdk bench check-bootstrap FORCE
 .DEFAULT_GOAL := bootstrap
-bootstrap: build/rustv0 build/rustv-import build/sdk.version build/cargo_build.py
-compiler: build/rustv build/rustv-import build/sdk.version build/cargo_build.py
+SDK_HELPERS := build/cargo_build.py build/native_pack.py build/native_pack.rv
+bootstrap: build/rustv0 build/rustv-import build/sdk.version $(SDK_HELPERS)
+compiler: build/rustv build/rustv-import build/sdk.version $(SDK_HELPERS)
 
 build/rustv: build/rustv1
 	ln -sfn rustv1 "$@"
@@ -196,7 +197,7 @@ build/lantern.rs: $(wildcard core/lantern*.rv) core/texture_pixel.rv build/rustv
 build/librustv_lantern.rlib: build/lantern.rs build/librustv_std.rlib build/librustv_modules.rlib
 	$(call compile_staged,rustc --edition=2021 -A unused -A nonstandard_style --crate-type=rlib --crate-name rustv_lantern $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib $<)
 
-build/cargo_build.py: tools/cargo_build.py
+$(SDK_HELPERS): build/%: tools/%
 	mkdir -p build
 	cp $< $@
 
@@ -207,7 +208,7 @@ build/sdk.version: Makefile $(SDK_PACKAGES) $(HOST_MANIFEST) $(addprefix build/,
 	chmod 644 "$$version"; mv -f "$$version" "$@"
 
 sdk: compiler build/sdk-deps.list
-	tar -C build -czf build/rustv-sdk.tar.gz rustv rustv1 rustv-import sdk.version cargo_build.py $(SDK_LIBS) -T build/sdk-deps.list -C .. VERSION LICENSE README.md $(SDK_GUIDES) $(GITBOX_PORT_FILES)
+	tar -C build -czf build/rustv-sdk.tar.gz rustv rustv1 rustv-import sdk.version $(notdir $(SDK_HELPERS)) $(SDK_LIBS) -T build/sdk-deps.list -C .. VERSION LICENSE README.md $(SDK_GUIDES) $(GITBOX_PORT_FILES)
 
 bench: compiler
 	python3 tools/bench.py
@@ -725,6 +726,7 @@ check-standard: compiler build/rustv0 build/rustv2
 
 check-interop: compiler
 	python3 tests/native_project.py build/rustv1
+	python3 tests/native_pack.py build
 	python3 tests/sdk_only.py build/rustv0 build/rustv1
 	python3 tests/rust_import.py build/rustv-import build/rustv1
 	python3 tests/rust_import_numeric.py build/rustv-import build/rustv1
@@ -825,7 +827,7 @@ build/librustv_sdk.so: stdlib/sdk.rs $(addprefix build/,$(SDK_LIBS)) build/sdk-d
 
 sdk-linux: build/rustv-linux-sdk.tar.gz
 
-LINUX_SDK_INPUTS := VERSION LICENSE README.md $(SDK_GUIDES) $(GITBOX_PORT_FILES) $(wildcard stdlib/packages/*/*/tests.rs) tools/package_backend.py tools/lantern_package.py tools/release_sources.py tools/check_staged_sdk.py build/rustv-import build/sdk.version build/cargo_build.py build/sdk-deps.list build/rustv-linux-driver build/rustv-linker build/librustv_sdk.so
+LINUX_SDK_INPUTS := VERSION LICENSE README.md $(SDK_GUIDES) $(GITBOX_PORT_FILES) $(wildcard stdlib/packages/*/*/tests.rs) tools/package_backend.py tools/lantern_package.py tools/release_sources.py tools/check_staged_sdk.py build/rustv-import build/sdk.version $(SDK_HELPERS) build/sdk-deps.list build/rustv-linux-driver build/rustv-linker build/librustv_sdk.so
 build/rustv-linux-sdk.tar.gz: $(LINUX_SDK_INPUTS)
 	python3 tools/package_backend.py
 

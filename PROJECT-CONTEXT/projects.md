@@ -163,6 +163,90 @@ compare every project with its offline ZIP. Test collisions and a missing
 or mismatched manual there. See [editor context](editor.md#function-exercises)
 for the browser checks.
 
+## Native dependency packs
+
+In [the project driver](../tools/rust-import/src/project.rs), route
+`prepare` and `build` with an explicit `--pack` through the installed
+`native_pack.py` and `native_pack.rv` helpers. Hold the workspace
+lock through the helper's exit. Keep the caller's working directory
+for relative options. Arguments after the Cargo separator still pass
+to Cargo. A missing helper must stop the command without a Cargo build.
+
+`tools/native_pack.py` prepares external libraries for a staged workspace.
+It uses Cargo's target descriptions to create inert local packages. The
+real workspace sources and build scripts stay out of the dependency build.
+The [native adapter](../tools/native_pack.rv) records dependency and
+search path arguments, local feature selections and direct build script
+metadata. Cargo's JSON artifacts identify transitive libraries. Use these
+records across Cargo versions with different layouts. Never copy an
+entire cache or retain raw compiler commands, environment dumps or
+application source in a pack.
+
+The optional preparation `--target-dir` owns a separate cache. Reject a
+nonempty directory without its marker. Separate source roots, compilers,
+targets, platform roots and vendor inputs. Only the external objects
+need to persist. The fresh workspace wrapper records the current units
+every time. Test a second pack and a smaller package selection. Neither
+should rerun the fixture's external build script. The smaller pack must
+omit unrelated macros and metadata even when they remain in the cache.
+
+Format 2 adds scoped Cargo `links` metadata. Prepare with a clean
+`DEP_*` environment. Inert build scripts record Cargo's direct inputs
+by member. Restrict file reads to the corresponding external crate,
+its generated outputs and native search paths under Cargo's output
+directory. A wrapper library may forward a provider's archive, library
+directory and headers. Reuse its archive in place and reject non-header
+files in a declared include tree. JSON path lists refer to packed inputs.
+On the consumer, an adapter launches the original local script with
+that member's relocated values. Cargo can put the build script hash
+on its filename or in a parent directory. Check both the stable and
+embedded toolchains. Keep the metadata test's unrelated member,
+ambient value and out-of-tree rejection cases.
+
+An external native search path requires an explicitly selected
+`PKG_CONFIG_SYSROOT_DIR`. Prefer the target-specific setting. Keep
+only paths relative to that root in the binding table. Check containment
+and directory existence before every build. Pin the root in the private
+output cache to avoid reusing links after a sysroot change. The fixture
+moves the root, rejects missing directories and requires a static library
+added only to the consumer's relocated SDK.
+
+At build time a separate manifest tree retains local dependencies, assets,
+build scripts and features. A private Cargo home and a local-only lockfile
+keep external resolution out of this step. The adapter checks each unit
+and binds packaged libraries. A full first check pairs the hashes with
+file identities in the private output cache. Count a library or a source
+copy as unchanged only when all relevant POSIX identities, sizes, modes
+and precise change and modification times match. Always recheck the
+lockfile, manifest hashes, vendor inputs and directory contents. Rehash
+on Windows and when a change time is ambiguous. The cache test exercises
+same-size edits with the original mtime and replacement by a symlink.
+The [commands and limits](../docs/native-projects.md#reuse-compiled-dependencies)
+apply to a single staged root and one backend target at a time.
+
+Run `python3 tests/native_pack.py build` with the compiler and importer.
+An optional second argument selects a cross target. Set
+`RUSTV_TEST_BUNDLED=1` for a kit containing both Rust and Cargo. The fixture
+relocates a pack, exercises an external proc macro and a build dependency,
+edits an ordinary RustV function and rejects stale inputs. Keep the two
+helper files together in portable and full native SDKs. A kit with the
+helpers exercises both project commands as well as the staged workflow.
+Set `RUSTV_TEST_HELPER_ONLY=1` when testing the two helper files copied
+to an older kit without the new project commands.
+
+Use the absolute SDK paths for every bundled Cargo and rustc invocation.
+Windows does not use a child's PATH for Python subprocess selection.
+The fixture checks both executable paths during metadata discovery,
+toolchain probes, lockfile generation and compilation.
+
+On macOS, the nested host `rust-objcopy` in the 0.0.7 SDK looked for
+`libLLVM.dylib` next to the target libraries. It aborted when stripping
+debug information, but rustc returned success with a warning. The
+`--bundled` environment prepends the host compiler's own `lib` directory
+for child processes when the library exists. The bundled test clears
+inherited loader paths, requests stripping and checks stderr as well as
+the exit status.
+
 ## Browser files
 
 The playground keeps `main.rv` in the editor draft and passes other sources as UTF-8 `.rv` attachments. The frontend accepts an array of filename and source pairs through `compile_project`. Tokens carry a file index for local imports, diagnostics and embeds. Keep the single-file protocol compatible. Project ZIPs add a derived `RustV.toml` with explicit helper names, so nested sources work after extraction.

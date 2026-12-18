@@ -20,6 +20,8 @@ const HELP: &str = "rustv1 project import SOURCE -o NEW_DIRECTORY
 rustv1 project emit PROJECT -o NEW_DIRECTORY [--modules-only]
 rustv1 project verify PROJECT
 rustv1 project stage PROJECT
+rustv1 project prepare PROJECT --pack DIR [PACK_OPTIONS]
+rustv1 project build PROJECT --pack DIR --target-dir OUTPUT [PACK_OPTIONS]
 rustv1 project build|check|test|run PROJECT [-- CARGO_ARGS...]
 rustv1 project translate FILE.rs
 rustv1 project lower FILE.rv";
@@ -64,6 +66,15 @@ pub fn run(args: Vec<OsString>) -> Result<(), String> {
             let staged = workspace::Stage::prepare(&project)?;
             println!("{}", staged.root.display());
             Ok(())
+        }
+        "prepare" | "build"
+            if args.len() > 2
+                && args[2] != "--"
+                && args[2..]
+                    .iter()
+                    .any(|arg| arg == "--pack" || arg.to_string_lossy().starts_with("--pack=")) =>
+        {
+            packed(action, root, &args[2..])
         }
         "build" | "test" | "run" | "check" if args.len() == 2 || args[2] == "--" => {
             cargo(action, root, args.get(3..).unwrap_or_default())
@@ -321,6 +332,35 @@ fn convert(
         root.display(),
         translated - portable
     );
+    Ok(())
+}
+
+fn packed(action: &str, project: &Path, options: &[OsString]) -> Result<(), String> {
+    let helper = env::current_exe()
+        .map_err(|e| format!("cannot locate the native SDK: {e}"))?
+        .with_file_name("native_pack.py");
+    if !helper.is_file() || !helper.with_extension("rv").is_file() {
+        return Err(
+            "native packs require native_pack.py and native_pack.rv beside rustv-import".into(),
+        );
+    }
+    let project = project
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", project.display()))?;
+    // Keep the stage guard alive until the pack tool has finished reading
+    // the workspace. Resolve the caller's relative options from the same cwd.
+    let stage = workspace::Stage::prepare(&project)?;
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let status = Command::new(python)
+        .arg(helper)
+        .arg(action)
+        .arg(&stage.root)
+        .args(options)
+        .status()
+        .map_err(|e| format!("native packs require Python 3.11 or later: {e}"))?;
+    if !status.success() {
+        return Err(format!("native pack {action} failed ({status})"));
+    }
     Ok(())
 }
 

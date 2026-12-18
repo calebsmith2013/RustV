@@ -4,6 +4,8 @@
 
 ### Added
 
+- Run [`rustv1 project prepare` and `project build --pack`](docs/native-projects.md#reuse-compiled-dependencies) to reuse precompiled libraries, build dependencies and host proc macros with an empty Cargo home. Use a separate preparation cache to share dependencies across multiple packs. Local build scripts retain direct dependency settings, archives, headers and JSON file lists when the pack moves. Native system search paths can move with the target's pkg-config sysroot. Repeat builds can reuse verified files on filesystems with precise POSIX change times. The `--bundled` option selects Cargo and Rust by absolute path on all hosts and finds LLVM for debug symbol stripping on macOS.
+
 ### Changed
 - The [Zig setup adapters](docs/portable-sdk.md) now select a matching archive indexer for target C libraries. This prevents the host's `ranlib` from rewriting a Linux archive in Apple format during cross-compilation. Packs that link with Zig retain the compiler, archiver and indexer adapters when moved.
 
