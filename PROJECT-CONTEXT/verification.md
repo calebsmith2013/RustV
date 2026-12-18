@@ -29,6 +29,8 @@ To verify linking too, build `make compiler-lantern` with a matching engine chec
 
 Linux archives ship package sources with their unit tests. Keep the package file patterns in `tools/package_backend.py` and `LINUX_SDK_INPUTS` aligned when adding modules. `tools/check_staged_sdk.py` checks the extracted archive for nested metrics tests.
 
+Run `python3 tools/check_staged_sdk.py build/rustv-linux-lantern-web-sdk.tar.gz --all-lessons` to exercise every bundled program. The checker copies the assets declared in `docs/tutorials/lessons.json` into an isolated working directory per program. The native `test.fixture` reads relative to that directory. Keep `test-a-sign` in the default smoke test and run `python3 tests/sdk_package_list.py` for file isolation and path checks.
+
 Run `make compiler-lantern-web docs` before `python3 tests/web_target.py build/lantern-local --browser --compare-playground` to check exports, native preview frames, audio samples and offline players. The local SDK links `site` to `../site` so the browser export uses the checkout manual even when it was built later. `tests/lantern_build.py` checks the link. Distributable SDKs package the actual files. A new visual project has both `main.rv` and `RustV.toml`. Compare their bytes before and after export. During replay the compiled player sets an exit status only on its last frame. Check `game.number` on earlier frames.
 
 For a long manual comparison during SDK development, set `RUSTV_DOCS_SDK` to a complete, matched native SDK directory and `RUSTV_LANTERN_SDK` to its engine-enabled counterpart. `python3 tests/docs.py` uses those drivers while comparing each example. Replacing libraries in the active build directory during a comparison can mix versions.
@@ -48,6 +50,8 @@ In `tests/docs_api.py`, select the SDK from the example's resolved `uses`. The `
 `make check` covers bootstrap, language, standard library, examples, ports and interop. Some full Linux integration tests need the packaged engines. Set `RUSTV_SDK` to an extracted full SDK or provide the Docker build prerequisites described in the README.
 
 For portable releases, build the manual once after changing `VERSION`. Use that archive for Pages and the kits tested on all six native runners. Keep source paths sorted in `tools/docs_api.py` so filesystem order cannot change the record index in `compiled/manual.js`. When comparing independent builds, different zlib versions can produce different PNG bytes for identical pixels. Compare decoded RGBA with `tests/lantern_pixels.py`.
+
+The interpreter implements 14 `option` and 15 `result` calls in `playground/standard.js`. The native and synchronous libraries also include operations from `core/option.rv` and `core/result.rv`. Keep the interpreter lists in `tests/docs.py` aligned with the runtime. Run `node tests/docs_api.cjs` to check the complete operation set against runnable guide examples and `python3 tests/validation.py` for the extended operations.
 
 The packager checks `compiled/playground.json` against the kit so a stale development manual cannot break offline exports. Run `python3 tests/sdk_package_list.py` for the packaging checks. `tests/installers.py` exercises the scripts against a local distribution. Test installed commands from a fresh directory and include paths containing spaces. Check live download links separately after publication.
 
@@ -73,6 +77,8 @@ All three stages agreed on 51 complete language guide programs. All 39 documente
 
 All nine Linux targets in `make check` passed in groups at [`2fa9d8b`](https://github.com/ktheindifferent/RustV/commit/2fa9d8b). The 191 Python test invocations matched the list from `make -n check`. All three compiler checksums stayed unchanged. For the Gitbox tests, `make -o build/rustv-linux-full-sdk.tar.gz check-gitbox check-gitbox-mcp` reused only the document engines from an existing Linux archive.
 
+Keep `tests/type_arguments.rv` usable by `node tests/type_arguments.cjs`. The interpreter supports explicit generic calls such as `combine::<int, int>(4, 6)`. Storing `combine::<int, int>` in a local requires the compiled targets. Exercise that case in `tests/function_values.rv` with `python3 tests/function_values.py` and `python3 tests/language_programs.py --web build/lantern-local/rustv1`.
+
 ## Check changes against a tagged release
 
 Run `make build/rustv2` and `python3 tools/check_compatibility.py --reference /path/to/0.0.4/rustv1 --lint` from a checkout with the `v0.0.4` tag. Use `--revision` to compare a different local revision with its matching compiler. The [source comparison](../docs/toolchain.md#check-source-compatibility) records the resolved commit, accepted inputs, skips, lint rejections and differences in `build/source-compatibility.json`. `python3 tests/source_compatibility.py` checks that mismatched versions, emission failures, changed output and changed diagnostics are caught. A change in reference acceptance counts warrants investigation.
@@ -96,6 +102,10 @@ working directory with the installed command. Keep those checks
 usable with a single compiler argument on Windows, Linux and macOS.
 
 If a hosted Apple Silicon job ends before obtaining a runner, check the job annotations. For a separate development run on macOS 26, use `targets=aarch64-apple-darwin`, `language_only=true` and `macos_26=true`. The default and release runs keep macOS 15. Check the selected target's installation and test output because jobs for unselected targets skip their build steps.
+
+The 0.0.7 release suite includes 72 native and compiled WebAssembly programs in `tests/language_programs.py`. The [sensor program](../examples/sensor_peaks.rv) also runs as a synchronous module in `python3 tests/arrays.py`, which checks the guide output and the diagnostic for a short batch. `make check-examples` and `make check-standard` cover the README samples and byte viewer boundaries.
+
+For the [server example](../examples/server.rv), use `python3 tests/local_http.py build/rustv0 build/rustv1 build/rustv2` and repeat with the installed portable driver. `tests/portable_release.py` checks GET, HEAD, a missing route and shutdown on both drivers in every kit. It also links every top-level `examples/*.rv` with `--sdk-only`. The fast checker knows signatures for `std http` even in a portable kit without that module. `tests/http_server.py` covers the separate full SDK API.
 
 The [six-host run at `0cef5dd`](https://github.com/ktheindifferent/RustV/actions/runs/49796226891) passed on 2026-12-16 on x86-64 and ARM64 Linux, Windows and macOS. It used `targets=all`, `language_only=true` and `macos_26=true` for [Apple Silicon](https://github.com/ktheindifferent/RustV/actions/runs/49796226891/job/153416291322). Each installed SDK passed the offline upgrade from 0.0.4, checksum rejection, reinstall and editor checks. All 71 language and library fixtures matched their expected output on both native and compiled WebAssembly targets. Each host also passed the [Lantern component](../tests/lantern_component.py) replay and 2,048-pixel comparison.
 
@@ -144,6 +154,8 @@ test also compares 2,048 pixels and checks an existing recording.
 `emit_source` stages generated library files and skips replacement when their bytes match. A `.checked` file records the last successful comparison, so an unchanged compiler output can retain its older timestamp. The grouped SDK rule dates all installed artifacts from the start of the successful build because Cargo can supply an earlier timestamp for a cached library. Keep `RUNTIME_SOURCES` in sync with the files included from `stdlib/lib.rs`. Run `python3 tests/generated_sources.py` to compare the include list, force a failure and check the next build after a concurrent edit. For a full check, rebuild after a frontend-only change and compare modification times of `build/vendor.toml`, `build/sdk-deps.list` and the SDK libraries.
 
 ## Repeated optimized builds
+
+The generated Lantern check library uses a temporary directory so parallel or failed builds cannot replace the published interface prematurely. The Make rule remaps that source path before invoking Rust's code generator. Without remapping, two builds of identical inputs differed in `librustv_visual_check.rmeta`, `librustv_visual_check.rlib` and their entries in `sdk.version`. Run `python3 tests/generated_sources.py` to rebuild the pair with a fresh directory and compare both outputs byte for byte.
 
 `python3 tests/reproducible.py build/rustv1` compares optimized SDK applications from independent source roots using the same compiler and libraries. The fixture includes a local dependency and a text asset. `bootstrap/compiler.rs` retains function names and requests a reproducible timestamp on MSVC. Compare binaries within the same target and SDK installation. A packaged Linux SDK can have installation-specific loader paths.
 

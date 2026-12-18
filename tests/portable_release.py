@@ -14,6 +14,20 @@ ROOT = Path(__file__).resolve().parents[1]
 SUFFIX = ".exe" if os.name == "nt" else ""
 
 
+def standalone_examples(driver, work):
+    # Fast checks know signatures even for modules absent from a portable
+    # kit. Link the single-file examples with the installed libraries.
+    sources = sorted((ROOT / "examples").glob("*.rv"))
+    assert sources
+    app = work / ("example" + SUFFIX)
+    for source in sources:
+        subprocess.run([driver, "build", "--sdk-only", source, "-o", app],
+                       cwd=work, check=True, timeout=180)
+        assert app.is_file(), source
+        app.unlink()
+    print(f"{driver.name} linked {len(sources)} standalone examples with the portable SDK", flush=True)
+
+
 def cached_link(driver, target, work):
     # A platform pack linked by a foreign driver cannot test the native
     # driver's permission field. Read and restore an entry on each host.
@@ -60,6 +74,7 @@ def qualify(kit, target):
     # Exercise the installed importer and a multi-file application in a path with spaces.
     with tempfile.TemporaryDirectory(prefix="RustV portable ") as tmp:
         work = Path(tmp)
+        standalone_examples(drivers[1], work)
         (work / "main.rv").write_text('fn main() { print(int_text(increment(41))); }\n', encoding="utf-8")
         (work / "other.rs").write_text('fn increment(n: u64) -> u64 { n + 1 }\n',
                                        encoding="utf-8")

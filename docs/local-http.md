@@ -6,9 +6,9 @@ only for content that clients on that computer may read. It has no user
 authentication, remote bind mode or TLS. The package does not serve files
 or interpret a URL as a filesystem path.
 
-The full development SDK includes `local_http`. Select `--package local_http`
-when preparing a [portable SDK](portable-sdk.md). Application builds link precompiled Hyper and Tokio. See
-[the executable fixture](../tests/local_http.rv) for a complete example.
+All six [portable release kits](portable-sdk.md) and the development SDK include `local_http`. When building a custom kit, select `--package local_http` or `--release-packages`. Application builds link precompiled Hyper and Tokio.
+
+From a source checkout with RustV installed, run `rustv run examples/server.rv`. Copy the printed URL to a second terminal and pass it to `curl`. The [server](../examples/server.rv) answers one GET or HEAD request and exits. The [test fixture](../tests/local_http.rv) shows how to answer several requests with the same listener.
 
 ```rustv
 use sdk local_http;

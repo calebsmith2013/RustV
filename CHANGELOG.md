@@ -1,10 +1,20 @@
 # RustV changelog
 
-## Unreleased — 0.0.7-dev
+## Unreleased — after 0.0.7
 
 ### Added
 
 - [Native dependency packs](docs/native-projects.md#reuse-compiled-dependencies) let a staged project use precompiled libraries, build dependencies and host proc macros with an empty Cargo home. Prepare a pack once per compiler, target, profile and feature selection. Local build scripts retain direct dependency settings, files and JSON file lists when the pack moves. Native system search paths can move with the target's pkg-config sysroot. Repeat builds can reuse verified files on filesystems with precise POSIX change times.
+
+### Changed
+
+### Fixed
+
+## [0.0.7](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.7) — 2026-12-18
+
+This release includes the 0.0.5 and 0.0.6 development snapshots documented below. When upgrading from 0.0.4, review the language changes in all three sections and install a matching Lantern component if you use native windows or compiled WebAssembly.
+
+### Added
 
 - [API guide checks](docs/README.md#maintain-the-guides) can compare generated modules, host callbacks, C headers and slice bindings across all three compiler stages. Use `python3 tests/docs_api.py --from-source --stages` to include full type checks for SDK and Rust imports.
 
@@ -38,7 +48,7 @@
 
 - Generic functions, methods, records, enums and implementations accept trailing `where` clauses. Bounds combine with inline declarations and participate in editor method lookup.
 
-- Fixed-size `array<T, N>` values support constant lengths, repeated and explicit literals, iteration, checked indexed writes and nested arrays. Use `array_len`, `array_get` and `array_to_list` for inspection, optional reads and growable copies. Explicit calls and function values accept a constant length or `_` as their second argument, as in `array_len::<u8, 4>`.
+- Fixed-size `array<T, N>` values support constant lengths, repeated and explicit literals, iteration, checked indexed writes and nested arrays. Use `array_len`, `array_get` and `array_to_list` for inspection, optional reads and growable copies. Explicit calls and function values accept a constant length or `_` as their second argument, as in `array_len::<u8, 4>`. The [sensor example](examples/sensor_peaks.rv) compares signed and unsigned readings with one generic method.
 
 - [Fixed-width integers](docs/language.md#fixed-width-integers) include `u8`, `u16`, `u32`, `i8`, `i16` and `i32`. Use suffixes such as `255u8` or `-2i16` in constants, ranges and patterns. Shifts and bit formatting use the operand width. Checked conversions such as [`to_u8`](docs/api/core.md#convert-fixed-width-integers) return an option. Generic integer math and C exports support each width.
 
@@ -50,7 +60,7 @@
 
 - A trait with a direct or inherited `send` bound guarantees that its native methods can move between threads while suspended. This allows stored closures to call them through a generic receiver. If an implementation holds a non-sendable generic argument across a call, add `send` to that argument's type bound or finish using it before the call.
 
-- The source preview and capabilities guide link to the new language and library features. The [Linux benchmarks](PROJECT-CONTEXT/development.md#measurements-against-006) measured 31.43% less combined frontend time and 50.03% fewer compiler allocations across four workloads against the untagged 0.0.6 snapshot. Editor diagnostics arrived within 41 ms for all 468 measured edits.
+- The release overview and capabilities guide link to the new language and library features. The [Linux benchmarks](PROJECT-CONTEXT/development.md#measurements-against-006) measured 31.43% less combined frontend time and 50.03% fewer compiler allocations across four workloads against the untagged 0.0.6 snapshot. Editor diagnostics arrived within 41 ms for all 468 measured edits.
 
 - Portable SDK installation tests now run the native cross-target model and cleanup error check from outside the source tree. [All six hosts](https://github.com/ktheindifferent/RustV/actions/runs/49796226891) passed the offline upgrade from 0.0.4 and matched the expected output of 71 programs on native and compiled WebAssembly targets.
 
@@ -82,9 +92,19 @@
 
 - [Incremental checks](docs/toolchain.md#watch-for-changes) in the editor and `rustv watch check --fast` follow direct and indirect references to top-level functions, constant values and type aliases, including fixed array lengths imported across files. Unrelated bodies can stay cached after a rename or a change to a parameter, result, visibility or default argument. The checker indexes identifiers once per file revision and ignores matches in comments and literal text. The editor checks an isolated edit after 8 ms, coalesces bursts and counts time already spent waiting on a previous check.
 
-- The compiler and project tool now identify the development series as 0.0.7-dev. It includes the changes from the untagged 0.0.6 snapshot.
+- The compiler, project tool and one-line installers now use 0.0.7. The [offline installation instructions](README.md#install-rustv-offline) link to the matching SDKs and checksums.
 
 ### Fixed
+
+- The [HTTP example](examples/server.rv) uses `sdk local_http`, included in the portable kits. Use the printed loopback URL in place of the prototype's fixed port 8080. The server exits after one GET or HEAD request. The [byte viewer](examples/byte_view.rv) now rejects lengths outside 1–256 with status 2 before opening a file or consuming input.
+
+- Linux SDK builds use a stable source path for the generated Lantern interface. Rebuilding the interface in a new temporary directory preserves its library and metadata checksums in `sdk.version`.
+
+- `rustv check --fast` now reports `mut` in a type position, including nested callback types and explicit type arguments. A leading `mut` still marks a writable parameter or callback.
+
+- The [Linux SDK checker](docs/README.md#run-lessons-from-an-installation) stages each program’s declared assets in a fresh project directory. The station-sign example can read its greeting fixture during `--all-lessons` and the default package check.
+
+- The offline manual tests check exactly which `option` and `result` calls the interpreter can run and exercise explicit generic calls there. The [stored function](docs/language.md#function-values) check runs on native, synchronous and compiled WebAssembly targets, which support saving a generic function for later use.
 
 - `numeric.quadratic` keeps finite roots when an intermediate ratio would overflow. Near a repeated root it distinguishes real and complex pairs even when the products in the discriminant round to the same value.
 
@@ -112,7 +132,7 @@
 
 ## 0.0.6-dev — development snapshot (unreleased)
 
-This series adds standalone source checks, inherited trait methods and 214 calls to the [API catalog](bootstrap/lsp/catalog.api) since the 0.0.5 development snapshot. See [development status](PROJECT-CONTEXT/development.md) for measurements and SDK checks. The stable installers still provide 0.0.4.
+This series adds standalone source checks, inherited trait methods and 214 calls to the [API catalog](bootstrap/lsp/catalog.api) since the 0.0.5 development snapshot. See [development status](PROJECT-CONTEXT/development.md) for measurements and SDK checks. This snapshot shipped as part of 0.0.7.
 
 ### Added
 
