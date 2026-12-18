@@ -3,6 +3,7 @@
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,8 +28,13 @@ def check(target):
         sdk.BUILD = work
         sdk.install_zig_wrappers(pack, target, env, native)
         suffix = "_" + target.replace("-", "_")
-        cc, ar, ranlib = [env[name + suffix] for name in ("CC", "AR", "RANLIB")]
-        assert [p.name for p in pack.iterdir()] == [Path(cc).name]
+        generated = [Path(env[name + suffix]) for name in ("CC", "AR", "RANLIB")]
+        assert all(p.is_file() for p in generated)
+        # A kit must remain usable after its setup tree is gone.
+        moved = pack.rename(work / "moved kit")
+        shutil.rmtree(work / "portable-generated")
+        cc, ar, ranlib = [moved / p.name for p in generated]
+        assert {p.name for p in moved.iterdir()} == {p.name for p in generated}
 
         def run(*args):
             return subprocess.check_output(args, cwd=work, env=env)

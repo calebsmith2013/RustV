@@ -13,7 +13,11 @@ On macOS a host indexer can add a BSD symbol table to a GNU archive,
 which rustc then rejects while bundling native objects. Run
 `python3 tests/zig_archives.py x86_64-unknown-linux-gnu` with Zig 0.14.1
 and the Rust target installed. This builds two C objects, indexes them
-and asks rustc to bundle them into an rlib. It runs no target code.
+and asks rustc to bundle them into an rlib. Move the kit and remove
+the temporary adapter directory first. Non-prebuilt Zig packs need all
+three native executables for C inputs after relocation. Runtime-only
+packs still discard the setup tools. Check both layouts with
+`tests/runtime_inputs.py`. These checks run no target code.
 
 ## Graphics selection
 

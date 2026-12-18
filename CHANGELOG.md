@@ -84,7 +84,7 @@
 
 ### Fixed
 
-- The [Zig setup adapters](docs/portable-sdk.md) now select a matching archive indexer for target C libraries. This prevents the host's `ranlib` from rewriting a Linux archive in Apple format during cross-compilation.
+- The [Zig setup adapters](docs/portable-sdk.md) now select a matching archive indexer for target C libraries. This prevents the host's `ranlib` from rewriting a Linux archive in Apple format during cross-compilation. Packs that link with Zig retain the compiler, archiver and indexer adapters when moved.
 
 - `numeric.quadratic` keeps finite roots when an intermediate ratio would overflow. Near a repeated root it distinguishes real and complex pairs even when the products in the discriminant round to the same value.
 

@@ -181,9 +181,12 @@ def install_zig_wrappers(sdk, target, env, native, *, prebuilt=False):
     for tool in ("cc", "ar", "ranlib"):
         wrapper = generated / (f"{target}-{tool}" + SUFFIX)
         shutil.copy2(native, wrapper)
-        if tool == "cc":
+        if tool == "cc" or not prebuilt:
+            # Keep a moved Zig kit usable for native projects with C inputs.
+            # Prebuilt runtime packs remove the temporary linker after setup.
             shutil.copy2(wrapper, sdk)
-            # Only the linker ships in the kit. Cargo also links target
+        if tool == "cc":
+            # Cargo also links target
             # cdylibs (for example zune-jpeg) while preparing the rlibs.
             # Never send host build scripts or proc macros to a foreign linker.
             if target != env["RUSTV_PORTABLE_HOST"]:

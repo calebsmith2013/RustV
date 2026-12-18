@@ -92,6 +92,10 @@ class RuntimeInputs(unittest.TestCase):
             builder.install_zig_wrappers(self.obj, target, env, driver, prebuilt=True)
             self.assertEqual(Path(env[key]).stem, "rust-lld")
             self.assertTrue(Path(env[key]).is_file())
+            for tool in ("AR", "RANLIB"):
+                path = Path(env[tool + "_aarch64_unknown_linux_gnu"])
+                self.assertTrue(path.is_file())
+                self.assertFalse((self.obj / path.name).exists())
             self.assertNotEqual(env[key], env["CC_aarch64_unknown_linux_gnu"])
             self.assertEqual(Path(env["RUSTV_SETUP_LIBS"]), self.obj / "runtime")
             self.assertEqual(Path(env["RUSTV_SETUP_LLD"]),
