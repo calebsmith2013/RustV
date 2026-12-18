@@ -233,6 +233,26 @@ def bindings(units, required, test_only, artifacts, relative):
     return result
 
 
+def crate_name(source, package, directory, loads):
+    member = loads((source / directory / "Cargo.toml").read_text(encoding="utf-8"))
+    return member.get("lib", {}).get("name", package.replace("-", "_"))
+
+
+def legacy_archives(source, data, relative, loads):
+    """An earlier library-only export may have no direct edge to a leaf."""
+    packages_by_name = packages(data, data["workspace_libraries"]["inputs"], relative)
+    canonical = {}
+    for name, directory in packages_by_name.items():
+        crate = crate_name(source, name, directory, loads)
+        canonical[name] = f"lib{crate}.rlib"
+    # Accept Cargo's primary output names only when they explain the
+    # entire verified inventory, with exactly one archive per package.
+    files = {f for f in data["files"] if f.startswith("workspace/")}
+    if len(files) == len(canonical) and files == {"workspace/" + f for f in canonical.values()}:
+        return canonical
+    return {}
+
+
 def retained(options, data, selected, names, plan, relative, loads):
     """Recover the external graph and exact archives of one validated group."""
     info = data["workspace_libraries"]
@@ -249,18 +269,19 @@ def retained(options, data, selected, names, plan, relative, loads):
         raise ValueError("workspace library pack differs from original dependencies")
 
     archives = info.get("archives")
+    legacy = legacy_archives(options.source, data, relative, loads) if archives is None else {}
     result = {}
     for name in names:
-        manifest = options.source / selected[name] / "Cargo.toml"
-        member = loads(manifest.read_text(encoding="utf-8"))
-        crate = member.get("lib", {}).get("name", name.replace("-", "_"))
+        crate = crate_name(options.source, name, selected[name], loads)
         if archives is None:
-            # Older exports have no per-package archive index. Accept only
-            # an unambiguous direct binding already recorded in this group.
+            # A recorded binding also identifies an archive with a hash
+            # suffix. Do not guess the hash of a transitive dependency.
             prefix = crate + "=workspace/"
             matches = {arg[len(prefix):] for unit in data["units"].values()
                        for arg in unit if isinstance(arg, str) and arg.startswith(prefix)}
-            filename = matches.pop() if len(matches) == 1 else None
+            if len(matches) > 1:
+                raise ValueError(f"ambiguous retained archive for {name}")
+            filename = next(iter(matches), legacy.get(name))
         else:
             filename = archives.get(name) if isinstance(archives, dict) else None
         if (not isinstance(filename, str) or relative(filename).name != filename

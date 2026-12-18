@@ -324,6 +324,50 @@ leaf = { path = "../../libs/leaf" }
         assert subprocess.check_output([check / binary.relative_to(destination)], text=True).strip() == "10"
     print("Verified independent library group refresh, archive verification and consumer output")
 
+    # A group can retain leaf and util while rebuilding helper. Only util
+    # has a direct consumer outside the group in the application graph.
+    upper = base / "previous three"
+    key = "e" * 64
+    save_three = [*KEY, "--libraries-only", "--precompile", "leaf", "--precompile", "util",
+                  "--precompile", "helper", "--library-group", key + "=util,leaf"]
+    run("build", export, source_mode, *save_three, "--export-pack", upper, output=base / "three producer")
+    previous = json.loads((upper / "pack.json").read_bytes())
+    group = previous["workspace_libraries"]["groups"][key]
+    assert all(not arg.startswith("leaf=workspace/") for args in group["units"].values() for arg in args)
+    for legacy in (False, True):
+        if legacy:
+            filenames = previous["workspace_libraries"].pop("archives")
+            assert filenames == {name: f"lib{name}.rlib" for name in ("leaf", "util", "helper")}
+            (upper / "pack.json").write_text(json.dumps(previous), encoding="utf-8")
+        replacement = base / f"three refreshed {legacy}"
+        if legacy:
+            # An unindexed, noncanonical transitive filename must never
+            # be inferred from the crate name or an archive glob.
+            old = upper / "lib/workspace/libleaf.rlib"
+            moved = old.rename(old.with_name("libleaf-abc123.rlib"))
+            changed = json.loads((upper / "pack.json").read_bytes())
+            files = changed["files"]
+            files["workspace/" + moved.name] = files.pop("workspace/" + old.name)
+            (upper / "pack.json").write_text(json.dumps(changed), encoding="utf-8")
+            run("build", upper, *save_three, "--reuse-library-group", key, "--export-pack", replacement,
+                output=base / "unbound leaf", error="missing retained archive for leaf")
+            assert not replacement.exists()
+            moved.rename(old)
+            (upper / "pack.json").write_text(json.dumps(previous), encoding="utf-8")
+        env["RUSTV_FAIL_IF_BUILD_SCRIPT"] = "yes"
+        log = run("build", upper, *save_three, "--reuse-library-group", key, "--export-pack", replacement,
+                  output=base / f"reuse two {legacy}")
+        assert "Reused workspace libraries: leaf, util" in log and "Compiling helper " in log
+        assert all(f"Compiling {n} " not in log for n in ("example", "add", "util", "leaf"))
+        target = base / f"three consumer {legacy}"
+        log = run("build", replacement, *KEY, output=target)
+        assert "Compiling example " in log
+        assert all(f"Compiling {n} " not in log for n in ("helper", "add", "util", "leaf"))
+        if not TARGET:
+            assert subprocess.check_output([target / binary.relative_to(destination)], text=True).strip() == "10"
+        del env["RUSTV_FAIL_IF_BUILD_SCRIPT"]
+    print("Verified transitive dependency retention in both indexed and earlier library-only exports")
+
     log = run("build", export, source_mode, output=alternate)
     assert "Compiling add " not in log
     assert all("Compiling " + name + " " in log for name in ("leaf", "util", "helper", "example"))

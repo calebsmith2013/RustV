@@ -302,8 +302,10 @@ producer and checks package names and current inputs. Preserve its
 consumer cache identity. The Cargo request selects only the remaining
 libraries. `retained` checks the original dependency recipe, reconstructs
 the bindings and uses the Cargo filenames in `workspace_libraries.archives`.
-Older packs can reuse direct, unambiguous bindings. Never scan the
-directory for a likely filename. Rebuild every exported set of bindings
+Older packs can reuse direct, unambiguous bindings. For a transitive
+dependency with no direct binding, the entire workspace inventory must
+match the primary `lib<crate>.rlib` names from the original manifests,
+including custom library names. Never scan for a likely filename. Rebuild every exported set of bindings
 from the original external units and verify the copied archives before
 publishing. `tests/native_libraries.py` exercises a clean producer, an
 independent consumer, an older pack, modified sources and damaged files.

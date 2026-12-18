@@ -304,8 +304,10 @@ rustv1 project build port --pack ./refreshed --package example \
 `--reuse-library-group` takes one existing group. Its sources, key,
 package names and recorded bindings must match. Newly exported packs
 record the exact archive for each package. An earlier pack can supply
-an archive through an unambiguous direct binding. If that information
-is missing or a retained input has changed, refresh from the original
+an archive through an unambiguous direct binding. Indirect libraries can
+also be reused when every package has exactly one standard Cargo output
+such as `libleaf.rlib` in the verified export. If that information is
+missing or a retained input has changed, refresh from the original
 dependency graph with `--rebuild-libraries`.
 
 Only the exported pack is needed on the build machine. After a library
