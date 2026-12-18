@@ -12,6 +12,10 @@
 
 - Portable SDK builds use Rust and Cargo 1.100.1.
 
+### Fixed
+
+- Optimized portable macOS builds can find the bundled LLVM library when stripping debug information.
+
 ## [0.0.8](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.8) — 2026-12-18
 
 ### Security
