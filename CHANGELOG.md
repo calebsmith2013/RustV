@@ -6,6 +6,8 @@
 
 ### Changed
 
+- With [`--cache-dir`](docs/portable-sdk.md#reuse-unchanged-target-links), builds leave matching executables in place so repeated builds keep their modification times. The bundled Windows GNU linker now omits wall-clock timestamps, including when relinking Rust hosts.
+
 ### Fixed
 
 ## [0.0.8](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.8) — 2026-12-18

@@ -11,6 +11,53 @@ use std::path::{Path, PathBuf};
 
 type Hash = [u8; 32];
 
+// Compare the actual post-link files. Size and modification time alone
+// cannot distinguish an edited executable from the cached one.
+fn identical(staged: &Path, dest: &Path) -> io::Result<bool> {
+    let old = dest.symlink_metadata()?;
+    let new = staged.symlink_metadata()?;
+    if !old.is_file()
+        || !new.is_file()
+        || old.len() != new.len()
+        || old.permissions() != new.permissions()
+    {
+        return Ok(false);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if old.nlink() != 1 || old.uid() != new.uid() || old.gid() != new.gid() {
+            return Ok(false);
+        }
+    }
+    let mut expected = File::open(staged)?;
+    let mut current = File::open(dest)?;
+    let mut left = vec![0; 64 * 1024];
+    let mut right = vec![0; left.len()];
+    loop {
+        let n = expected.read(&mut left)?;
+        if n == 0 {
+            return Ok(current.read(&mut right[..1])? == 0);
+        }
+        current.read_exact(&mut right[..n])?;
+        if left[..n] != right[..n] {
+            return Ok(false);
+        }
+    }
+}
+
+/// Called only after every output is staged. The stage owns any skipped
+/// file and cleans it up. A failed comparison uses the usual atomic rename.
+pub fn publish(staged: &Path, dest: &Path, cached: bool) -> io::Result<()> {
+    if cached
+        && env::var_os("RUSTV_FORCE_REBUILD").is_none()
+        && identical(staged, dest).unwrap_or(false)
+    {
+        return Ok(());
+    }
+    fs::rename(staged, dest)
+}
+
 fn field(hash: &mut Sha256, bytes: &[u8]) {
     hash.update((bytes.len() as u64).to_le_bytes());
     hash.update(bytes);

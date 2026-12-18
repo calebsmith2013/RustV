@@ -67,6 +67,30 @@ def exercise(sdk, stage, work, primary, other, native):
     assert original == snapshot()
     check_result("one\n")
 
+    # An already correct executable should survive a cache hit. Make the
+    # timestamp difference observable even on coarse filesystems.
+    current = exe(primary)
+    os.utime(current, (1_600_000_000, 1_600_000_000))
+    before = current.stat()
+    build(targets)
+    assert current.stat().st_mtime_ns == before.st_mtime_ns, "rewrote identical output"
+    assert current.stat().st_ino == before.st_ino
+    damaged = bytearray(current.read_bytes())
+    damaged[-1] ^= 1
+    current.write_bytes(damaged)
+    os.utime(current, ns=(before.st_mtime_ns, before.st_mtime_ns))
+    build(targets)
+    assert original == snapshot(), "accepted changed output with the same size and mtime"
+    if os.name == "posix":
+        current.chmod(0o600)
+        build(targets)
+        assert current.stat().st_mode & 0o777 == before.st_mode & 0o777
+        alias = work / "other name"
+        os.link(current, alias)
+        build(targets)
+        assert not alias.samefile(current), "retained a writable alias"
+        alias.unlink()
+
     # The ordinary cache still tracks the full source bytes.
     label.write_text('// one\nfn label() -> text { return "one"; }\n', encoding="utf-8")
     build(set())
@@ -139,7 +163,10 @@ def exercise(sdk, stage, work, primary, other, native):
             changed.unlink()
             build(targets - {target})
             build(targets)
+    os.utime(current, (1_600_000_000, 1_600_000_000))
+    forced = current.stat().st_mtime_ns
     build(set(), RUSTV_FORCE_REBUILD="1")
+    assert current.stat().st_mtime_ns != forced, "force rebuild kept old output"
     build(set(), RUSTV_INCREMENTAL_DIR=str(work / "incremental"))
     build(set(), LD_LIBRARY_PATH=str(work / "other-libs"))
     build(targets)

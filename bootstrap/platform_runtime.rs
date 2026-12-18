@@ -105,6 +105,9 @@ pub fn configure(backend: &mut Command, pack: &Path, target: &str) -> Result<boo
             executable = runtime.join(format!("windows-lld{}", env::consts::EXE_SUFFIX));
             require(&executable)?;
             backend.env("RUSTV_NATIVE_LLD", linker);
+            // LLD otherwise embeds the current time on every relink, even
+            // when a Rust host's checked sources and object files match.
+            backend.args(["-C", "link-arg=--no-insert-timestamp"]);
         }
         "x86_64-apple-darwin" | "aarch64-apple-darwin" => {}
         _ => return Err(format!("unsupported prebuilt target {target}")),

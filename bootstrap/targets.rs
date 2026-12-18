@@ -504,7 +504,7 @@ impl Options {
         // Link every file before replacing any previous executable. Each
         // rename stays on its own filesystem. Publication is per file.
         for job in &jobs {
-            fs::rename(&job.staged, &job.output)
+            super::portable_reuse::publish(&job.staged, &job.output, self.cache.is_some())
                 .map_err(|e| format!("{}: {e}", job.output.display()))?;
             if self.dir.is_some() && self.destinations.is_none() {
                 println!("{} {}", job.pack.target, job.output.display());

@@ -3,6 +3,7 @@
 
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -135,6 +136,34 @@ fn main() {
     assert not list((work / "cache").rglob("*.rs"))
     for target in targets:
         verify(target, b"42")
+
+    windows = "x86_64-pc-windows-gnu"
+    if windows in targets:
+        sdk = root / windows if root != kit else kit
+        if ("prebuilt-runtime" in (sdk / "sdk.version").read_text(encoding="utf-8").splitlines()
+                and "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER" not in os.environ):
+            # Rust hosts must still recompile includes and relink. Wall clock
+            # timestamps in the linker would make an identical build differ.
+            for name in ("plain-app.exe", "mixed.exe"):
+                pe = (out / windows / name).read_bytes()
+                header, = struct.unpack_from("<I", pe, 60)
+                assert pe[header + 8:header + 12] == bytes(4), "non-reproducible PE timestamp"
+
+    # Repeat the same manifest. Check the final destination after all targets
+    # succeed, including the outer staging directory used by --programs.
+    if "RUSTV_FORCE_REBUILD" not in os.environ:
+        hashes = snapshot(out)
+        stamps = {}
+        for relative in hashes:
+            path = out / relative
+            os.utime(path, (1_600_000_000, 1_600_000_000))
+            stamps[relative] = path.stat().st_mtime_ns
+        run(driver, work, *args, "--all-targets", "--jobs", "2", "--sdk-root", root)
+        repeated = snapshot(out)
+        assert repeated.keys() == hashes.keys()
+        for relative, digest in hashes.items():
+            if repeated[relative] == digest:
+                assert (out / relative).stat().st_mtime_ns == stamps[relative], f"rewrote {relative}"
 
     chosen = ["--target", primary]
     explicit = work / "explicit cache"
