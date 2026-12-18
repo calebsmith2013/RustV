@@ -123,14 +123,30 @@ def outputs(stream, work, objects, selected):
     return result
 
 
+def dependencies(pack, digest):
+    """Recover the original local graph without loading its precompiled edges."""
+    full = json.loads((pack / "pack.json").read_bytes())
+    plan = pack / "dependencies.json"
+    info = full.get("workspace_libraries") if isinstance(full, dict) else None
+    if (not isinstance(info, dict) or full.get("format") != 3 or
+            not plan.is_file() or plan.is_symlink() or info.get("dependencies") != digest(plan)):
+        raise ValueError("missing or mismatched original dependency manifest")
+    return plan
+
+
 def copy_libraries(source, destination):
     # The dependency tree can dwarf the added libraries. On macOS the
     # system copy tool clones files on APFS and falls back to a normal copy
     # across filesystems. Hard links would share future in-place edits.
+    # The workspace directory belongs only to the previous export.
     if sys.platform == "darwin" and Path("/bin/cp").is_file():
-        subprocess.run(["/bin/cp", "-cR", source, destination], check=True)
+        items = [path for path in source.iterdir() if path.name != "workspace"]
+        destination.mkdir()
+        if items:
+            subprocess.run(["/bin/cp", "-cR", *items, destination], check=True)
     else:
-        shutil.copytree(source, destination)
+        shutil.copytree(source, destination,
+                        ignore=lambda folder, _: {"workspace"} if Path(folder) == source else set())
 
 
 def export(options, data, args, work, env, inventory, relative, before):
@@ -149,6 +165,11 @@ def export(options, data, args, work, env, inventory, relative, before):
         pack = Path(temp) / "pack"
         pack.mkdir()
         libs = pack / "lib"
+        original = options.pack / ("dependencies.json" if options.rebuild_libraries else "pack.json")
+        manifest = original.read_bytes()
+        if json.loads(manifest) != data:
+            raise ValueError("dependency manifest changed during export")
+        (pack / "dependencies.json").write_bytes(manifest)
         copy_libraries(options.pack / "lib", libs)
         result = deepcopy(data)
         if inventory(libs) != data["files"]:
@@ -172,7 +193,9 @@ def export(options, data, args, work, env, inventory, relative, before):
         if inputs(options.source, selected, inventory) != before:
             raise ValueError("workspace library sources changed during export")
         result["files"].update({"workspace/" + k: v for k, v in inventory(folder).items()})
-        result["workspace_libraries"] = {"inputs": before, "key": options.library_key}
+        result["workspace_libraries"] = {
+            "inputs": before, "key": options.library_key, "dependencies": hashlib.sha256(manifest).hexdigest(),
+        }
         result["format"] = 3
         (pack / "pack.json").write_text(json.dumps(result, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         pack.rename(output)

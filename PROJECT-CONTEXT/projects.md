@@ -256,8 +256,17 @@ format 2 pack and its adapter remain unchanged. On consumption remove the
 precompiled edges from the local manifests, bind direct libraries by name
 and provide a transitive search directory. On macOS use the system
 `cp -cR` to clone dependency files where supported. Never hard-link
-a pack to producer outputs. The fixture changes an original library in
-place and checks the copy before removing the producer. See the
+a pack to producer outputs.
+
+Keeping a separate format 2 pack for library edits duplicates the external
+archives on the build machine. Store its exact manifest in
+`dependencies.json` with the digest in the format 3 manifest.
+`--rebuild-libraries` uses that recipe and its own output identity.
+It verifies the original external inventory, excluding the top-level
+`lib/workspace` directory from verification, binding and re-export.
+The fixture removes the original pack, tests a changed library, rejects
+a damaged recipe and dependency, rebuilds the local graph and exports it
+again. See the
 [command limits](../docs/native-projects.md#precompile-workspace-libraries)
 and `python3 tests/native_libraries.py build`.
 

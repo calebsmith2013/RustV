@@ -249,8 +249,30 @@ deleting the original leaves the export intact. The second command uses
 the exported libraries directly. Their build scripts do not run. You can
 edit the application without rebuilding these libraries. RustV checks the
 key, the contents of each staged library package, and the original pack
-inputs and archive hashes. After a library edit, use the original dependency
-pack or export an updated pack to a new directory.
+inputs and archive hashes.
+
+Only the exported pack is needed on the build machine. After a library
+edit, request the original dependency graph in a separate output directory.
+The local build scripts run again and the external archives stay prebuilt.
+
+```sh
+rustv1 project build port --pack ./with-libraries --package example \
+    --target-dir ./from-source --rebuild-libraries
+```
+
+To refresh the export, repeat the command with a new destination and a
+key computed from the current inputs. This can reuse the local outputs
+just built in `./from-source`.
+
+```sh
+rustv1 project build port --pack ./with-libraries --package example \
+    --target-dir ./from-source --rebuild-libraries --export-pack ./updated \
+    --precompile util --precompile leaf --library-key "$CURRENT_INPUT_DIGEST"
+```
+
+RustV checks the saved `dependencies.json` against its digest in
+`pack.json` before a source rebuild. Older exports without that
+manifest need the original dependency pack for a source rebuild.
 
 Use ordinary, featureless `lib` or `rlib` packages in separate directories.
 Include all their local dependencies. Edges to these libraries must be

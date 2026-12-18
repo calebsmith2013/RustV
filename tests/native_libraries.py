@@ -86,6 +86,8 @@ util = { path = "libs/util" }
 
     run("prepare", pack)
     original = (pack / "pack.json").read_bytes()
+    source_mode = "--rebuild-libraries"
+    run("build", pack, source_mode, output=producer, error="original dependency manifest")
     flags = [*KEY, "--export-pack", export, "--precompile", "util"]
     run("build", pack, *flags, "--precompile", "example", output=producer, error="outside the precompiled set")
     run("build", pack, *flags, "--precompile", "util", output=producer, error="distinct workspace")
@@ -99,6 +101,7 @@ util = { path = "libs/util" }
     assert (pack / "pack.json").read_bytes() == original
     run("build", pack, *flags, output=producer, error="choose a new directory")
     info = json.loads((export / "pack.json").read_bytes())
+    assert (export / "dependencies.json").read_bytes() == original
     assert info["format"] == 3 and len(info["workspace_libraries"]["inputs"]) == 2
     assert str(base) not in str(info)
     assert len(list((export / "lib/workspace").glob("*.rlib"))) == 2
@@ -112,6 +115,7 @@ util = { path = "libs/util" }
     shutil.rmtree(producer)
     shutil.rmtree(pack)
     export = export.rename(base / "moved")
+    copied = export / external.relative_to(pack)
     env["RUSTV_FAIL_IF_BUILD_SCRIPT"] = "yes"
     run("build", export, output=destination, error="--library-key")
     run("build", export, "--library-key", "b" * 64, output=destination, error="input mismatch")
@@ -139,6 +143,43 @@ util = { path = "libs/util" }
     library.write_bytes(source.replace(b"+ 1", b"+ 2"))
     os.utime(library, ns=(old.st_atime_ns, old.st_mtime_ns))
     run("build", export, *KEY, output=destination, error="library sources changed")
+
+    # A single installed export must be sufficient for editing its own
+    # libraries, even after removing the original pack and producer.
+    alternate = base / "from source"
+    run("build", export, source_mode, *KEY, output=alternate, error="only for a new export")
+    recipe = export / "dependencies.json"
+    recipe.write_bytes(original + b" ")
+    run("build", export, source_mode, output=alternate, error="original dependency manifest")
+    recipe.write_bytes(original)
+    assert not alternate.exists()
+    run("build", export, source_mode, output=destination, error="separate target directory")
+    del env["RUSTV_FAIL_IF_BUILD_SCRIPT"]
+    copied.write_bytes(saved + b"modified dependency")
+    run("build", export, source_mode, output=alternate, error="library inventory mismatch")
+    copied.write_bytes(saved)
+    log = run("build", export, source_mode, output=alternate)
+    assert "Compiling add " not in log
+    assert all("Compiling " + name + " " in log for name in ("leaf", "util", "helper", "example"))
+    assert not (alternate / ".native-pack/home/registry").exists()
+    if not TARGET:
+        assert subprocess.check_output([alternate / binary.relative_to(destination)], text=True).strip() == "10"
+    assert "Compiling " not in run("build", export, source_mode, output=alternate)
+
+    # Refresh from the new local outputs and consume the result independently.
+    updated = base / "new export"
+    log = run("build", export, source_mode, "--export-pack", updated, *KEY,
+              "--precompile", "util", "--precompile", "leaf", output=alternate)
+    assert "Compiling " not in log
+    assert (updated / "dependencies.json").read_bytes() == original
+    assert len(list((updated / "lib/workspace").glob("*.rlib"))) == 2
+    env["RUSTV_FAIL_IF_BUILD_SCRIPT"] = "yes"
+    consumer = base / "new target"
+    log = run("build", updated, *KEY, output=consumer)
+    assert all("Compiling " + name + " " not in log for name in ("leaf", "add", "util"))
+    if not TARGET:
+        assert subprocess.check_output([consumer / binary.relative_to(destination)], text=True).strip() == "10"
+
     library.write_bytes(source)
     archive = next((export / "lib/workspace").glob("*.rlib"))
     old = archive.stat()
@@ -146,4 +187,4 @@ util = { path = "libs/util" }
     archive.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
     os.utime(archive, ns=(old.st_atime_ns, old.st_mtime_ns))
     run("build", export, *KEY, output=destination, error="library inventory mismatch")
-    print("Verified workspace library closure, relocation, edits, input keys and damaged archives")
+    print("Verified workspace library closure, relocation, edits, input keys, damage and source rebuilds")

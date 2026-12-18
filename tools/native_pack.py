@@ -84,8 +84,8 @@ def signature(info):
     return [info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
-def verify_libraries(root, expected, previous):
-    current = {name: signature(info) for name, info in files(root)}
+def verify_libraries(root, expected, previous, excluded=()):
+    current = {name: signature(info) for name, info in files(root, excluded)}
     if current.keys() != expected.keys():
         raise ValueError("native pack library inventory mismatch")
     for name, key in current.items():
@@ -583,6 +583,13 @@ def refresh(source, work, members, previous, precompiled=()):
 def build(options, env):
     pack = options.pack
     plan = pack / "pack.json"
+    if options.library_key or options.rebuild_libraries:
+        try:
+            import native_libraries
+        except ModuleNotFoundError as exc:
+            raise ValueError("workspace libraries require native_libraries.py beside native_pack.py") from exc
+        if options.rebuild_libraries:
+            plan = native_libraries.dependencies(pack, digest)
     data = json.loads(plan.read_bytes())
     for k, v in recipe(options, env).items():
         if data.get(k) != v:
@@ -593,10 +600,6 @@ def build(options, env):
     precompiled = ()
     export_inputs = None
     if options.library_key:
-        try:
-            import native_libraries
-        except ModuleNotFoundError as exc:
-            raise ValueError("workspace libraries require native_libraries.py beside native_pack.py") from exc
         precompiled, export_inputs = native_libraries.validate(options, data, inventory, relative)
     if data["source"] != source_id(options.source, members):
         raise ValueError("project manifests, lockfile or vendor sources changed")
@@ -617,7 +620,10 @@ def build(options, env):
             raise ValueError("use a separate target directory for a different pack or system root")
         if snapshot.is_file():
             previous = json.loads(snapshot.read_bytes())
-    checked = verify_libraries(pack / "lib", data["files"], previous.get("libraries", {}))
+    # The original recipe has no search path or direct bindings into
+    # lib/workspace. Source builds should never need the old local rlibs.
+    excluded = ("workspace",) if options.rebuild_libraries else ()
+    checked = verify_libraries(pack / "lib", data["files"], previous.get("libraries", {}), excluded)
     if not stamp.exists():
         if any(output.iterdir()):
             raise ValueError("choose an empty target directory for the first packed build")
@@ -666,6 +672,8 @@ def parse():
                         help="include this workspace library in --export-pack (repeat for local dependencies)")
     parser.add_argument("--library-key", metavar="SHA256",
                         help="identify additional inputs to exported workspace libraries")
+    parser.add_argument("--rebuild-libraries", action="store_true",
+                        help="use only the external dependencies in a workspace library pack")
     parser.add_argument("--bundled", action="store_true", help="use the kit's embedded Cargo and Rust compiler")
     parser.add_argument("--target-dir", type=Path, help="build output directory or optional separate prepare cache")
     parser.add_argument("--target", help="one installed backend target triple")
@@ -676,6 +684,8 @@ def parse():
     args = parser.parse_args()
     if bool(args.precompile) != bool(args.export_pack) or (args.export_pack and not args.library_key):
         parser.error("supply --export-pack, --precompile and --library-key together")
+    if args.rebuild_libraries and (args.action != "build" or (args.library_key and not args.export_pack)):
+        parser.error("--rebuild-libraries requires build and accepts --library-key only for a new export")
     if args.library_key is not None and (args.action != "build" or
                                          not re.fullmatch("[a-f0-9]{64}", args.library_key)):
         parser.error("--library-key requires build and a SHA-256 digest in lowercase hex")
