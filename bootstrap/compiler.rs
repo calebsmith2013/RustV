@@ -319,6 +319,7 @@ struct Libraries {
     compiled_web: bool,
     synchronous: bool,
     inline: bool,
+    sync_runtime: synchronous::Runtime,
     abi: Option<abi::Interface>,
     sdk_only: bool,
     packages: std::collections::BTreeSet<String>,
@@ -1185,6 +1186,7 @@ fn compile_command(
     }
     let mut for_cargo = false;
     let (mut source_map, mut inline, mut slices) = (false, false, false);
+    let (mut export_runtime, mut use_root_runtime) = (false, false);
     if args.first().is_some_and(|arg| arg == "emit-sync") {
         while let Some(flag) = args.get(1) {
             let selected = match flag.to_str().unwrap_or_default() {
@@ -1192,6 +1194,8 @@ fn compile_command(
                 "--for-cargo" => &mut for_cargo,
                 "--inline" => &mut inline,
                 "--slices" => &mut slices,
+                "--export-runtime" => &mut export_runtime,
+                "--use-root-runtime" => &mut use_root_runtime,
                 _ => break,
             };
             if *selected { return Err(format!("duplicate emit-sync option {}", flag.to_string_lossy())); }
@@ -1199,6 +1203,12 @@ fn compile_command(
             args.remove(1);
         }
         if inline && slices { return Err("--inline and --slices cannot be combined".into()); }
+        if (export_runtime || use_root_runtime) && (inline || slices) {
+            return Err("sharing a runtime requires a wrapped emit-sync module, without --inline or --slices".into());
+        }
+        if export_runtime && use_root_runtime {
+            return Err("choose either --export-runtime or --use-root-runtime".into());
+        }
     }
     let native = slices || args.first().is_some_and(|arg| arg == "build-lib" || arg == "emit-header");
     if args.len() < 4
@@ -1207,7 +1217,7 @@ fn compile_command(
         || !(native || application || args[0] == "emit-sync" || args[0] == "emit-module")
     {
         return Err(
-            "usage: rustv1 build [--sdk-only] [-O|--optimize] [--lantern-host HOST.rs [--test]] SOURCE.rv|SOURCE.rs [SOURCE ...] -o OUTPUT | check [--lib] PROJECT | run [-O] SOURCE... [-- ARG...] | preview [--frame N] SOURCE... -o IMAGE.png | new --lantern DIRECTORY | emit-module SOURCE.rv [SOURCE ...] -o OUTPUT | emit-sync [--inline|--slices]|emit-header|build-lib SOURCE.rv [SOURCE ...] -o OUTPUT"
+            "usage: rustv1 build [--sdk-only] [-O|--optimize] [--lantern-host HOST.rs [--test]] SOURCE.rv|SOURCE.rs [SOURCE ...] -o OUTPUT | check [--lib] PROJECT | run [-O] SOURCE... [-- ARG...] | preview [--frame N] SOURCE... -o IMAGE.png | new --lantern DIRECTORY | emit-module SOURCE.rv [SOURCE ...] -o OUTPUT | emit-sync [--inline|--slices|--export-runtime|--use-root-runtime]|emit-header|build-lib SOURCE.rv [SOURCE ...] -o OUTPUT"
                 .into(),
         );
     }
@@ -1224,6 +1234,13 @@ fn compile_command(
         sdk_only,
         synchronous,
         inline,
+        sync_runtime: if export_runtime {
+            synchronous::Runtime::Export
+        } else if use_root_runtime {
+            synchronous::Runtime::Root
+        } else {
+            synchronous::Runtime::Local
+        },
         for_cargo,
         abi: native.then(|| abi::Interface::new(slices)),
         host_declarations: !native && (host.is_some() || args[0] == "emit-module" || args[0] == "emit-sync"),

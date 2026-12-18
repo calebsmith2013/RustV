@@ -25,6 +25,7 @@ pub(super) fn help() {
     println!("rustv web [--console] PROJECT -o APP.wasm");
     println!("Use --console for text programs. The offline manual supplies --playground. Compiled web needs the Lantern component.");
     println!("{}", super::rust_host::USAGE);
+    println!("{}", super::synchronous::USAGE);
     println!("{}", programs::USAGE);
     println!("{}", target_export::USAGE);
     println!("Use --out-dir with multiple targets. List standard modules with rustv1 --modules [--sync | --web | --json].");

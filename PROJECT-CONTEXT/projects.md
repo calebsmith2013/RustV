@@ -2,6 +2,24 @@
 
 See [RustV projects](../docs/toolchain.md#rustv-projects) for user-facing syntax.
 
+## Shared synchronous runtime
+
+[Embedding multiple modules](../docs/embedded.md#share-a-runtime-across-modules)
+uses the wrapped `emit-sync` path in [synchronous.rs](../bootstrap/synchronous.rs).
+One owner exposes the generated prelude and imported libraries inside
+the crate. Import the prelude directly in each consumer so the owner's
+own functions and records cannot change name resolution. Sort the
+requested module names to stabilize output and rebuild the host
+binding locally. Leave the normal and inline prelude bytes unchanged.
+Both source and portable drivers advertise the flags in `--help`
+using the same usage line. A host can check for both flags before
+switching away from independent output.
+
+Run `make build/rustv2 && python3 tests/shared_sync.py` for collection
+interchange, local callbacks, missing owner imports, source locations
+and identical output across the three stages. Also run
+`python3 tests/synchronous.py` for the self-contained modules.
+
 ## Portable Rust hosts
 
 The [portable host path](../bootstrap/rust_host.rs) starts from an explicit

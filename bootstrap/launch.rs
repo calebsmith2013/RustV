@@ -96,7 +96,7 @@ Compile
   rustv1 build [-O] --lantern-host HOST.rs [--test] SOURCE... -o PROGRAM
   rustv1 build-lib SOURCE... -o LIBRARY.a
   rustv1 emit-header SOURCE... -o HEADER.h
-  rustv1 emit-sync [--source-map] [--inline|--slices] SOURCE... -o MODULE.rs
+  {}
   rustv1 emit-module SOURCE.rv -o MODULE.rs
 
 Port a Cargo project (local Rust toolchain)
@@ -109,7 +109,8 @@ Port a Cargo project (local Rust toolchain)
 Inspect the SDK
   rustv1 --modules [--sync | --web | --json]
   rustv1 --version | --lantern | --sdl",
-        include_str!("../VERSION").trim()
+        include_str!("../VERSION").trim(),
+        super::synchronous::USAGE,
     );
 }
 

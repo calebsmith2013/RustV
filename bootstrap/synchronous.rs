@@ -5,9 +5,20 @@ use super::{compile_sources, Libraries, Result};
 use std::collections::{HashMap, HashSet};
 use std::{fs, path::Path, process::Command};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) const USAGE: &str = "rustv1 emit-sync [--source-map] [--inline|--slices|--export-runtime|--use-root-runtime] SOURCE... -o MODULE.rs";
+
+#[derive(Default, PartialEq)]
+pub(super) enum Runtime {
+    #[default]
+    Local,
+    Export,
+    Root,
+}
+
 // Specialize only the compiler's own value helpers. Application expressions
 // and calls use the normal parser, which emits direct calls in this mode.
-fn support() -> String {
+fn support(export: bool) -> String {
     let sort = include_str!("sorting.rs")
         .replace("impl AsyncFn(", "impl Fn(")
         .replace(".await", "");
@@ -20,7 +31,11 @@ fn support() -> String {
         "rustv_value_types!(list, map);\n",
         // Match the native prelude. Import helpers by glob so a user
         // function or record can take precedence in the enclosing module.
-        "mod __rustv_prelude {\nuse super::Arc;\n",
+        if export {
+            "#[doc(hidden)]\npub(crate) mod __rustv_prelude {\nuse super::Arc;\n"
+        } else {
+            "mod __rustv_prelude {\nuse super::Arc;\n"
+        },
         "pub use super::{RvBox, RvList, RvMap, RvSet};\n",
         "use std::convert::{TryFrom as _, TryInto as _};\n",
         include_str!("scalar.rs"),
@@ -173,8 +188,38 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
     if libraries.has_host_functions {
         code.push_str("use super::host;\n");
     }
-    code.push_str(&support());
-    code.push_str("\nmod rustv_modules {\n");
+    if libraries.sync_runtime == Runtime::Root {
+        // Import the runtime itself. A glob of crate::rustv would also
+        // introduce the owner's program functions and record types.
+        if libraries.lantern || libraries.standard.contains("engine") || libraries.standard.contains("native") {
+            return Err("--use-root-runtime does not support Lantern or native ABI imports".into());
+        }
+        code.push_str("use std::convert::{TryFrom as _, TryInto as _};\n");
+        code.push_str("pub use crate::rustv::__rustv_prelude::*;\n");
+        code.push_str("mod rustv_modules {\n");
+        // The host binding belongs to this module. All library imports
+        // must exist in the root even when used only in a signature.
+        let mut imports: Vec<_> = libraries.standard.iter().collect();
+        imports.sort_unstable();
+        for name in imports {
+            if name == "host" {
+                code.push_str("pub(super) use super::super::host;\n");
+            } else {
+                code.push_str(&format!("pub(super) use crate::rustv::rustv_modules::{name};\n"));
+            }
+        }
+        code.push_str("}\n");
+        code.push_str(items);
+        code.push_str("\n}\n");
+        return Ok(code);
+    }
+    let export = libraries.sync_runtime == Runtime::Export;
+    code.push_str(&support(export));
+    if export {
+        code.push_str("\n#[doc(hidden)]\npub(crate) mod rustv_modules {\n");
+    } else {
+        code.push_str("\nmod rustv_modules {\n");
+    }
     // No C layout is involved here. Keep the slice implementation and
     // lifetimes identical to the exported --slices adapters.
     if libraries.standard.contains("native") {

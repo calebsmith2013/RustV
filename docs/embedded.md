@@ -83,6 +83,60 @@ origin. This option accepts one input and works with `--slices` or `--inline`. T
 generated module is identical with or without the map. See
 [project diagnostics](native-projects.md#show-editor-locations) for Cargo.
 
+## Share a runtime across modules
+
+By default each `emit-sync` output includes its own collection types,
+value operations and imported libraries. A Rust host with several modules
+can compile these helpers once. Use the same compiler for all the files.
+
+Save the following root module as `names.rv`.
+
+```rustv
+use std text;
+fn names(text first) -> list<text> { return [text.trim(first), "Guest"]; }
+```
+
+Save the second module as `labels.rv`.
+
+```rustv
+use std text;
+fn first_label(list<text> names) -> text {
+    return text.ascii_lower(names[0]);
+}
+```
+
+Generate both files in the directory containing `main.rs`.
+
+```sh
+rustv1 emit-sync --export-runtime names.rv -o names.rs
+rustv1 emit-sync --use-root-runtime labels.rv -o labels.rs
+```
+
+Include the owner at the crate root so its module is `crate::rustv`.
+Include each consumer inside its own Rust module. For example, use
+the following as `main.rs` and compile with `rustc --edition=2021 main.rs`.
+
+```rust
+include!("names.rs");
+mod labels { include!("labels.rs"); }
+
+fn main() {
+    let names = rustv::rv_names(" Blue ".into());
+    assert_eq!(labels::rustv::rv_first_label(names), "blue");
+}
+```
+
+The root must import all standard modules used by the consumers.
+Rust checks these bindings when compiling the host. Host functions
+still resolve in the consumer's own parent module. The root's program
+functions and records stay separate. You can pass collections directly
+when their element types agree. Independently declared records remain
+distinct even if the fields have identical names.
+
+Sharing works with `--source-map`. Neither flag can be combined with
+`--inline` or `--slices`. Consumers with Lantern or native ABI imports
+need the default self-contained output.
+
 ## Names at the boundary
 
 RustV source uses its regular names. In Rust, import only the callbacks and types you need. These names describe the current generated source interface. Rebuild the host with its matching compiler when upgrading.

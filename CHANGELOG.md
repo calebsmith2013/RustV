@@ -4,6 +4,8 @@
 
 ### Added
 
+- Multiple synchronous modules in the same Rust crate can [share one runtime](docs/embedded.md#share-a-runtime-across-modules) with `--export-runtime` and `--use-root-runtime`. Lists, maps and sets then pass between modules directly.
+
 ### Changed
 
 ### Fixed
