@@ -226,6 +226,15 @@ not contain the Windows SDK headers. Set `RC` or a target-specific
 `RC_<triple>` to select a different compiler. Older exports keep using
 the host tools until regenerated.
 
+The same setup supplies the x86-64 Windows GNU import tool for
+[`raw-dylib`](https://doc.rust-lang.org/reference/items/external-blocks.html#the-link-attribute).
+When using `--sdk-root`, the adapter passes definitions to the
+receiving kit's LLD with paths intact. This works for dependencies
+and local packages even when the pack directory contains spaces.
+Set [`-C dlltool=PATH`](https://doc.rust-lang.org/rustc/codegen-options/index.html#dlltool)
+in your target Rust flags to keep using a specific tool. Selecting
+a custom final linker alone leaves this import step in place.
+
 To prepare several packs from the same staged workspace, pass an
 optional `--target-dir ./prepare-cache` to each `prepare` command.
 Start with an empty directory. Keep it separate from the application

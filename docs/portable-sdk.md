@@ -557,6 +557,9 @@ Add `--embed-cargo` during setup for a Windows GNU target with the
 [native project's resource compiler](native-projects.md#reuse-compiled-dependencies).
 The builder uses Zig 0.14.1's resinator and Aro sources. Application
 builds can compile project resources without an installed Zig or MinGW.
+Native packs using that target also create Windows GNU import libraries
+for Rust `raw-dylib` declarations with the kit's own LLD.
+
 macOS uses the Mach-O linker directly. This option
 supports exactly the five triples above. Use a configured toolchain for
 other targets. An explicit `CARGO_TARGET_..._LINKER` bypasses the prebuilt

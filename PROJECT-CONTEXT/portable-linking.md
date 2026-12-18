@@ -79,6 +79,19 @@ before distribution. The Apple SDK stays external.
   checks a header, a macro, the linked payload and rejection of a changed
   resource compiler. Run `rustc --edition=2021 --test bootstrap/windows_windres.rs -o build/resource-tests`
   and `build/resource-tests` for the argument translations.
+- In one Windows GNU project preparation the system GNU dlltool split
+  the assembler's path at a space. The embedded Cargo runtime now
+  includes [a host adapter](../bootstrap/windows_dlltool.rs) for the
+  small set of dlltool options rustc emits for x86-64. It writes a
+  separate definition containing the DLL name and passes both paths
+  directly to LLD's library driver. The temporary definition is removed
+  after linking. In `tools/native_pack.py`, `windows_imports` selects
+  this adapter only when the verified inventory records it and no
+  explicit DLL tool was selected. The final linker override is independent.
+  Run `rustc --edition=2021 --test bootstrap/windows_dlltool.rs -o build/dll-tests`,
+  `build/dll-tests` and `python3 tests/runtime_inputs.py`. The Windows
+  export test checks imports from an external library and the project
+  binary and rejects changes to either host tool on warm builds.
 - `bootstrap/portable_reuse.rs` includes runtime files and LLD in the
   link input stamps. `rustv doctor` checks recorded runtime digests,
   links every installed pack and only runs an exact host target.

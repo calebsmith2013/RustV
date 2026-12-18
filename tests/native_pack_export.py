@@ -35,6 +35,11 @@ version = "0.1.0"
     // spelling even though x86-64 already uses 64-bit time_t.
     #[cfg(all(target_os = "windows", target_env = "gnu", target_arch = "x86_64"))]
     {
+        #[link(name = "version", kind = "raw-dylib")]
+        extern "system" {
+            fn GetFileVersionInfoSizeW(path: *const u16, handle: *mut u32) -> u32;
+        }
+        let _ = std::hint::black_box(GetFileVersionInfoSizeW as *const ());
         extern "C" {
             fn nanosleep64(request: *const core::ffi::c_void, remain: *mut core::ffi::c_void) -> i32;
         }
@@ -70,6 +75,14 @@ fn main() {
 #[cfg(not(project_flag))]
 compile_error!("lost caller flags");
 fn main() {
+    #[cfg(all(target_os = "windows", target_env = "gnu", target_arch = "x86_64"))]
+    {
+        #[link(name = "winmm", kind = "raw-dylib")]
+        extern "system" {
+            fn timeGetTime() -> u32;
+        }
+        let _ = std::hint::black_box(timeGetTime as *const ());
+    }
     println!("{} {}", env!("CLIENT_TARGET"), measure::number());
 }
 """)
@@ -149,7 +162,11 @@ def exercise(kit, root, targets):
         binary = out / target / "debug" / ("client.exe" if "windows" in target else "client")
         check_target(binary, target)
         if target == "x86_64-pc-windows-gnu":
-            assert b"RustV resource fixture" in binary.read_bytes()
+            image = binary.read_bytes()
+            assert b"RustV resource fixture" in image
+            assert b"GetFileVersionInfoSizeW\0" in image and b"timeGetTime\0" in image
+            assert b"version.dll\0" in image.lower() and b"winmm.dll\0" in image.lower()
+            assert not list(out.rglob("*.rustv-*.def"))
         stamp = binary.stat().st_mtime_ns
         assert "Compiling " not in run("build", *options)
         assert binary.stat().st_mtime_ns == stamp
@@ -193,14 +210,18 @@ def exercise(kit, root, targets):
         version.write_bytes(saved)
         if not target.endswith("-apple-darwin"):
             manifest = (export / target / "sdk.version").read_text(encoding="utf-8")
-            name = ("resinator" + SUFFIX if "windows" in target else
-                    next(line.split("  runtime/")[1] for line in manifest.splitlines()
-                         if "  runtime/" in line))
-            runtime = export / target / "runtime" / name
-            runtime.chmod(runtime.stat().st_mode | 0o200)
-            with runtime.open("ab") as f:
-                f.write(b"changed runtime")
-            run("build", *options, error="runtime digest mismatch")
+            names = (["resinator" + SUFFIX, "dlltool" + SUFFIX] if "windows" in target else
+                     [next(line.split("  runtime/")[1] for line in manifest.splitlines()
+                           if "  runtime/" in line)])
+            for name in names:
+                runtime = export / target / "runtime" / name
+                original_size = runtime.stat().st_size
+                runtime.chmod(runtime.stat().st_mode | 0o200)
+                with runtime.open("ab") as f:
+                    f.write(b"changed runtime")
+                run("build", *options, error="runtime digest mismatch")
+                with runtime.open("r+b") as f:
+                    f.truncate(original_size)
         assert binary.stat().st_mtime_ns == stamp
         print(target, "built with relocated libraries and a detached target", flush=True)
 

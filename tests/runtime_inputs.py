@@ -13,6 +13,29 @@ import native_pack
 
 
 class RuntimeInputs(unittest.TestCase):
+    def test_import_libraries_use_verified_adapter_and_receiving_linker(self):
+        manifest = self.cache / "sdk.version"
+        manifest.write_text("prebuilt-runtime\n", encoding="utf-8")
+        env = {}
+
+        def select(flags):
+            return native_pack.windows_imports(self.cache, self.cache, env, flags)
+
+        self.assertEqual(select(""), [])
+        host = "x86_64-unknown-linux-gnu"
+        name = "dlltool" + runtime.SUFFIX
+        manifest.write_text(f"host: {host}\n{'a' * 64}  runtime/{name}\n", encoding="utf-8")
+        for flags in ("-Cdlltool=custom", "-C\x1fdlltool=my tool"):
+            self.assertEqual(select(flags), [])
+            self.assertEqual(env, {})
+        with self.assertRaisesRegex(ValueError, "missing SDK linker"):
+            select("")
+        linker = self.cache / "toolchain/rust/lib/rustlib" / host / "bin" / ("rust-lld" + runtime.SUFFIX)
+        linker.parent.mkdir(parents=True)
+        linker.touch()
+        self.assertEqual(select("-Cdebuginfo=0"), ["-C", "dlltool=" + str(self.cache / "runtime" / name)])
+        self.assertEqual(env["RUSTV_PACK_DLL_LLD"], str(linker))
+
     def test_windows_resource_selection(self):
         manifest = self.cache / "sdk.version"
         environment = {"PATH": "user tools"}

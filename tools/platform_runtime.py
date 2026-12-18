@@ -78,8 +78,8 @@ def install_notices(sdk, targets):
     (notices / "zig-version.txt").write_text(details["version"] + "\n", encoding="utf-8")
 
 
-def install_windows_resources(dest, work, source, env):
-    """Build just the host resource compiler, without embedding a Zig SDK."""
+def install_windows_tools(dest, work, source, env):
+    """Build host tools for resources and raw-dylib imports without embedding a Zig SDK."""
     zig = env.get("ZIG", "zig")
     details = json.loads(subprocess.check_output([zig, "env"], env=env))
     compiler = Path(details["lib_dir"]).resolve() / "compiler"
@@ -92,9 +92,10 @@ def install_windows_resources(dest, work, source, env):
                     f"-Mroot={root}", f"-Maro={aro}", f"-femit-bin={tool}"], env=env, check=True)
     # Zig also emits a temporary .o beside the executable. Leave it in work.
     shutil.copy2(tool, dest / tool.name)
-    subprocess.run(["rustc", "--edition=2021", "-O", "-Cstrip=symbols",
-                    source / "bootstrap/windows_windres.rs", "-o", dest / ("windres" + SUFFIX)],
-                   check=True)
+    for name in ("windres", "dlltool"):
+        subprocess.run(["rustc", "--edition=2021", "-O", "-Cstrip=symbols",
+                        source / f"bootstrap/windows_{name}.rs", "-o", dest / (name + SUFFIX)],
+                       check=True)
 
 
 def install(pack, target, work, build, source, *, cargo=False):
@@ -129,4 +130,4 @@ def install(pack, target, work, build, source, *, cargo=False):
         subprocess.run(["rustc", "--edition=2021", source / "bootstrap/windows_lld.rs",
                         "-o", dest / ("windows-lld" + SUFFIX)], check=True)
         if cargo:
-            install_windows_resources(dest, work, source, env)
+            install_windows_tools(dest, work, source, env)

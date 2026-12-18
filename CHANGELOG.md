@@ -10,6 +10,11 @@
 
 - Prebuilt Windows GNU targets now include a fallback for `nanosleep64` in libraries compiled with newer MinGW headers. Rebuild and re-export older Windows targets to use it.
 
+- Native Windows GNU packs can generate import libraries for `raw-dylib`
+  links with the embedded linker, including in paths containing spaces.
+  Rebuild the platform with `--prebuilt-runtime --embed-cargo` to include
+  the import adapter.
+
 ### Changed
 
 ### Fixed

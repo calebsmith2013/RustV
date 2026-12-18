@@ -535,6 +535,29 @@ def windows_resources(pack, env):
         env["PATH"] = os.pathsep.join(filter(None, (env.get("PATH"), str(runtime))))
 
 
+def windows_imports(pack, kit, env, original):
+    """Use LLD for rustc raw-dylib inputs, including with a custom final linker."""
+    if any(arg.startswith(("-Cdlltool=", "dlltool=")) for arg in original.split("\x1f")):
+        return []
+    lines = (pack / "sdk.version").read_text(encoding="utf-8").splitlines()
+    name = "dlltool" + EXE
+    if not any(line.partition("  runtime/")[2] == name for line in lines):
+        return []
+    # The verified platform can be a detached export. Its compiler and
+    # linker always belong to the receiving kit, even on a different path.
+    host = next((line[6:] for line in lines if line.startswith("host: ")), "")
+    if not re.fullmatch(r"[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)+", host):
+        raise ValueError("missing compiler host in Windows GNU platform")
+    linker = kit / "toolchain/rust/lib/rustlib" / host / "bin" / ("rust-lld" + EXE)
+    if not linker.is_file():
+        raise ValueError(f"missing SDK linker for Windows import libraries: {linker}")
+    tool = pack / "runtime" / name
+    if "\x1f" in str(tool):
+        raise ValueError("Windows import tool path contains a Cargo argument separator")
+    env["RUSTV_PACK_DLL_LLD"] = str(linker)
+    return ["-C", "dlltool=" + str(tool)]
+
+
 def target_inputs(options, sysroot):
     """Identify the same platform before and after targets --export."""
     if sysroot.name == "target-std":
@@ -574,11 +597,12 @@ def project_target(options, env):
     if original is None:
         keys = ("RUSTFLAGS", prefix + "_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS")
         original = "\x1f".join(next((env[key] for key in keys if key in env), "").split())
-    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(filter(None, [original, *flags]))
     # A warm Cargo build would otherwise skip a library replaced in place.
     pack, info = target_inputs(options, Path(flags[1]))
     if options.target == "x86_64-pc-windows-gnu":
         windows_resources(pack, env)
+        flags.extend(windows_imports(pack, options.kit, env, original))
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(filter(None, [original, *flags]))
     stamp = hashlib.sha256(json.dumps(info, sort_keys=True).encode()).hexdigest()
     return pack / "runtime", stamp
 
