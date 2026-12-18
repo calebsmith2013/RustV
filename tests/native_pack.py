@@ -14,6 +14,22 @@ KIT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "build"
 TARGET = sys.argv[2] if len(sys.argv) > 2 else None
 SUFFIX = ".exe" if os.name == "nt" else ""
 
+# On Windows, a modified child PATH cannot select the executable for Popen.
+# Inspect actual invocations on every host, including the compiler probes.
+CHECK_BUNDLED = """
+from pathlib import Path
+import runpy, sys
+sys.argv.pop(0)
+tools = Path(sys.argv[sys.argv.index("--kit") + 1]) / "toolchain/rust/bin"
+def check(event, args):
+    if event == "subprocess.Popen":
+        exe = Path(args[0])
+        if exe.stem in ("cargo", "rustc"):
+            assert exe == tools / exe.name, f"not the SDK executable: {exe}"
+sys.addaudithook(check)
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
 
 def write(path, text):
     path.parent.mkdir(exist_ok=True, parents=True)
@@ -184,6 +200,8 @@ fn main() {
         if not script.is_file():
             script = ROOT / "tools/native_pack.py"
         command = [sys.executable, script, action, source, "--kit", KIT, "--pack", archive, *flags]
+        if "--bundled" in flags:
+            command[1:1] = ["-c", CHECK_BUNDLED]
         if action == "build":
             command += ["--target-dir", output]
         elif cache:

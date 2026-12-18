@@ -117,7 +117,9 @@ def toolchain(options):
         for name in ("rustc", "cargo"):
             if not (folder / (name + EXE)).is_file():
                 raise ValueError(f"missing bundled {name} in {folder}")
-        env["PATH"] = str(folder) + os.pathsep + env["PATH"]
+        # PATH alone cannot choose Popen's executable on a Windows host.
+        env["PATH"] = os.pathsep.join(filter(None, (str(folder), env.get("PATH"))))
+        env["RUSTV_PACK_CARGO"] = str(folder / ("cargo" + EXE))
         env["RUSTC"] = str(folder / ("rustc" + EXE))
         # rust-objcopy and rust-lld run below lib/rustlib/<host>/bin.
         # macOS resolves their @rpath relative to that nested directory.
@@ -129,12 +131,16 @@ def toolchain(options):
     return env
 
 
+def cargo(env):
+    return env.get("RUSTV_PACK_CARGO", "cargo")
+
+
 def identity(env):
     flags = {k: v for k, v in env.items() if k in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS")
              or k.startswith("CARGO_PROFILE_") or k.endswith("_RUSTFLAGS")}
     return {
         "rustc": subprocess.check_output([env.get("RUSTC", "rustc"), "-vV"], text=True, env=env),
-        "cargo": subprocess.check_output(["cargo", "--version"], text=True, env=env).strip(),
+        "cargo": subprocess.check_output([cargo(env), "--version"], text=True, env=env).strip(),
         "flags": hashlib.sha256(json.dumps(flags, sort_keys=True).encode()).hexdigest(),
         "adapter": digest(WRAPPER),
     }
@@ -150,8 +156,8 @@ def adapter(kit, work, env):
     return str(exe)
 
 
-def command(options):
-    args = ["cargo", "build", "--frozen"]
+def command(options, env):
+    args = [cargo(env), "build", "--frozen"]
     for name in options.package:
         args.extend(["--package", name])
     if options.target:
@@ -174,7 +180,7 @@ def source_id(source, members):
 def placeholders(source, stub, env):
     """Copy manifests and inert targets. Never compile a project source into a pack."""
     data = json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--frozen", "--no-deps", "--format-version=1"], cwd=source, env=env))
+        [cargo(env), "metadata", "--frozen", "--no-deps", "--format-version=1"], cwd=source, env=env))
     if Path(data["workspace_root"]).resolve() != source:
         raise ValueError("expected the staged Cargo workspace root")
     packages = {}
@@ -501,7 +507,7 @@ def prepare(options, env):
                    RUSTV_PACK_WORK=str(stubs), RUSTV_PACK_UNITS=str(work / "records"),
                    RUSTV_PACK_META=str(work / "scripts"),
                    RUSTV_PACK_CAPTURE="1", CARGO_TARGET_DIR=str(objects))
-        args = command(options) + ["--message-format=json-render-diagnostics"]
+        args = command(options, env) + ["--message-format=json-render-diagnostics"]
         roots = {}
         with tempfile.TemporaryFile(mode="w+b") as events:
             subprocess.run(args, cwd=stubs, env=env, check=True, stdout=events)
@@ -596,12 +602,12 @@ def build(options, env):
                RUSTV_PACK_UNITS=str(cache / "units"), RUSTV_PACK_LIBS=str(pack / "lib"),
                CARGO_TARGET_DIR=str(output))
     if not (work / "Cargo.lock").exists():
-        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=work, env=env, check=True)
+        subprocess.run([cargo(env), "generate-lockfile", "--offline"], cwd=work, env=env, check=True)
     resolved = tomllib.loads((work / "Cargo.lock").read_text(encoding="utf-8"))
     names = {pkg["name"] for pkg in members.values()}
     if any("source" in p or p["name"] not in names for p in resolved["package"]):
         raise ValueError("packed build must contain only local workspace packages")
-    subprocess.run(command(options), cwd=work, env=env, check=True)
+    subprocess.run(command(options, env), cwd=work, env=env, check=True)
 
 
 def parse():

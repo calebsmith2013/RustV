@@ -199,6 +199,11 @@ relocates a pack, exercises an external proc macro and a build dependency,
 edits an ordinary RustV function and rejects stale inputs. Keep the two
 helper files together in portable and full native SDKs.
 
+Use the absolute SDK paths for every bundled Cargo and rustc invocation.
+Windows does not use a child's PATH for Python subprocess selection.
+The fixture checks both executable paths during metadata discovery,
+toolchain probes, lockfile generation and compilation.
+
 On macOS, the nested host `rust-objcopy` in the 0.0.7 SDK looked for
 `libLLVM.dylib` next to the target libraries. It aborted when stripping
 debug information, but rustc returned success with a warning. The
