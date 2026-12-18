@@ -57,8 +57,14 @@ util = { path = "libs/util" }
 """)
     package(root / "apps/helper", "helper", "pub fn read() -> u64 { util::count() }\n",
             "util.workspace = true")
-    package(app, "example", 'mod policy; fn main() { println!("{}", policy::rustv::rv_next(helper::read())); }\n',
-            'helper = { path = "../helper" }', main=True)
+    package(app, "example", """mod policy;
+fn main() { println!("{}", policy::rustv::rv_next(helper::read())); }
+#[test] fn packed_unit() { assert_eq!(policy::rustv::rv_next(helper::read()), leaf::count() + 2); }
+""", """helper = { path = "../helper" }
+[dev-dependencies]
+leaf = { path = "../../libs/leaf" }
+""", main=True)
+    write(app / "src/lib.rs", "pub fn value() -> u64 { helper::read() }\n")
     subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, env=env, check=True)
     project = base / "project"
     subprocess.run([COMPILER, "project", "import", root, "-o", project], env=env, check=True)
@@ -82,7 +88,38 @@ util = { path = "libs/util" }
             assert result.returncode and error in result.stderr, result.stderr
         else:
             assert result.returncode == 0, result.stderr
-        return result.stderr
+        return result.stderr + result.stdout
+
+    # A kit with the unit test adapter can consume the same export for
+    # compile-only and filtered runs. The development edge belongs only to
+    # the harness, even when the package also builds a normal library.
+    if (KIT / "native_test.rv").is_file():
+        tests = base / "test dependencies"
+        shared = base / "test export"
+        out = base / "test build"
+        flags = ["--test-bin", "example"]
+        save = [*KEY, "--export-pack", shared, "--precompile", "leaf", "--precompile", "util"]
+        run("prepare", tests, *flags)
+        run("build", tests, *flags, *save, output=base / "test producer")
+        shutil.rmtree(tests)
+        bindings = json.loads((shared / "pack.json").read_bytes())["units"]
+        for kind in ("test", "lib"):
+            unit = bindings["apps/main/example." + kind]
+            assert any(value.startswith("leaf=workspace/") for value in unit) == (kind == "test")
+        env["RUSTV_FAIL_IF_BUILD_SCRIPT"] = "yes"
+        log = run("build", shared, *flags, *KEY, output=out)
+        assert "Compiling example " in log and "Compiling helper " in log
+        assert not any(f"Compiling {name} " in log for name in ("leaf", "add", "util"))
+        if not TARGET:
+            run("test", shared, *flags, *save, output=out, error="--export-pack requires build")
+            log = run("test", shared, *flags, *KEY, "--filter", "packed_unit", output=out)
+            assert "1 passed" in log and "Compiling " not in log
+        del env["RUSTV_FAIL_IF_BUILD_SCRIPT"]
+        if not TARGET:
+            log = run("test", shared, *flags, "--rebuild-libraries", "--filter", "packed_unit",
+                      output=base / "rebuilt unit")
+            assert "1 passed" in log and "Compiling util " in log and "Compiling add " not in log
+        print("Verified unit test library selection and development bindings")
 
     run("prepare", pack)
     original = (pack / "pack.json").read_bytes()

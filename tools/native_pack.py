@@ -684,11 +684,13 @@ def parse():
     args = parser.parse_args()
     if bool(args.precompile) != bool(args.export_pack) or (args.export_pack and not args.library_key):
         parser.error("supply --export-pack, --precompile and --library-key together")
-    if args.rebuild_libraries and (args.action != "build" or (args.library_key and not args.export_pack)):
-        parser.error("--rebuild-libraries requires build and accepts --library-key only for a new export")
-    if args.library_key is not None and (args.action != "build" or
+    if args.export_pack and args.action != "build":
+        parser.error("--export-pack requires build")
+    if args.rebuild_libraries and (args.action == "prepare" or (args.library_key and not args.export_pack)):
+        parser.error("--rebuild-libraries consumes a pack and accepts --library-key only for a new export")
+    if args.library_key is not None and (args.action == "prepare" or
                                          not re.fullmatch("[a-f0-9]{64}", args.library_key)):
-        parser.error("--library-key requires build and a SHA-256 digest in lowercase hex")
+        parser.error("--library-key requires a pack consumer and a SHA-256 digest in lowercase hex")
     if args.export_pack:
         args.export_pack = args.export_pack.resolve()
     if args.action == "build" and not args.target_dir:

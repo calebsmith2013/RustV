@@ -270,6 +270,14 @@ again. See the
 [command limits](../docs/native-projects.md#precompile-workspace-libraries)
 and `python3 tests/native_libraries.py build`.
 
+With the native unit test adapter installed, the same fixture exports a
+test pack and checks the development-only edge to a local library.
+In `tools/native_libraries.py` keep those edges separate until adding
+bindings to the selected `.test` unit. A filtered test can consume a
+matching library key or rebuild local dependencies from the saved
+recipe. Exporting stays on the compile-only path so a test runner
+cannot be mistaken for Cargo's artifact stream.
+
 Use the absolute SDK paths for every bundled Cargo and rustc invocation.
 Windows does not use a child's PATH for Python subprocess selection.
 The fixture checks both executable paths during metadata discovery,

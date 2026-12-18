@@ -274,9 +274,18 @@ RustV checks the saved `dependencies.json` against its digest in
 `pack.json` before a source rebuild. Older exports without that
 manifest need the original dependency pack for a source rebuild.
 
+When your kit also includes native unit test packs, export libraries
+from a test pack with `build --test-bin NAME` or `build --test-lib`.
+Select the same package and test target on the consuming `build` or
+`test` command. Both commands accept a matching `--library-key` to
+use the saved libraries or `--rebuild-libraries` to compile local edits.
+Only `build` can export libraries. A test pack can bind an unconditional
+development dependency directly to the harness. Other targets in the
+same package keep their normal dependencies.
+
 Use ordinary, featureless `lib` or `rlib` packages in separate directories.
 Include all their local dependencies. Edges to these libraries must be
-unconditional, unrenamed, nonoptional runtime dependencies. Build
+unconditional, unrenamed and nonoptional. Build
 dependencies, packages declaring `links`, and procedural macros belong
 in the ordinary build. Keep the same target, compiler, features and
 profile on both machines. Exported archives can contain project code

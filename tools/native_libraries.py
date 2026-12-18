@@ -68,12 +68,16 @@ def edges(source, data, selected, relative):
     workspace = tomllib.loads((source / "Cargo.toml").read_text(encoding="utf-8"))
     inherited = workspace.get("workspace", {}).get("dependencies", {})
     result = {}
+    test_only = {}
     for owner, path in members.items():
         member = tomllib.loads((source / path).read_text(encoding="utf-8"))
         if owner in selected and member["package"].get("links"):
             raise ValueError("precompiled workspace libraries cannot provide build metadata")
         for table in (member, *member.get("target", {}).values()):
-            for group in ("dependencies", "build-dependencies"):
+            for group in ("dependencies", "build-dependencies", "dev-dependencies"):
+                dev = group == "dev-dependencies"
+                if dev and (not data["toolchain"].get("test") or owner not in data["packages"]):
+                    continue
                 for alias, spec in table.get(group, {}).items():
                     declared = spec
                     if isinstance(spec, dict) and spec.get("workspace"):
@@ -85,15 +89,16 @@ def edges(source, data, selected, relative):
                         raise ValueError(f"also precompile the local dependency {dep} of {owner}")
                     if dep not in selected:
                         continue
-                    if (group != "dependencies" or table is not member or dep != alias or
+                    if (group == "build-dependencies" or table is not member or dep != alias or
                             any(isinstance(record, dict) and record.get("optional")
                                 for record in (declared, spec))):
                         raise ValueError(f"unsupported workspace library dependency {owner} -> {dep}")
                     if owner not in selected:
-                        result.setdefault(path.parent, set()).add(dep)
-    if not result:
+                        bindings = test_only if dev else result
+                        bindings.setdefault(path.parent, set()).add(dep)
+    if not result and not test_only:
         raise ValueError("no application depends on the precompiled libraries")
-    return result
+    return result, test_only
 
 
 def outputs(stream, work, objects, selected):
@@ -151,7 +156,7 @@ def copy_libraries(source, destination):
 
 def export(options, data, args, work, env, inventory, relative, before):
     selected = packages(data, options.precompile, relative)
-    required = edges(options.source, data, selected, relative)
+    required, test_only = edges(options.source, data, selected, relative)
     if options.export_pack.exists() or options.export_pack.is_symlink():
         raise ValueError("choose a new directory for --export-pack")
     with tempfile.TemporaryFile() as stream:
@@ -187,7 +192,10 @@ def export(options, data, args, work, env, inventory, relative, before):
             # A consumer of an unfrozen intermediate still needs the
             # transitive search path. Bind only direct dependencies by name.
             record.extend(["-L", "dependency=workspace"])
-            for dep in sorted(required.get(unit.parent, ())):
+            direct = set(required.get(unit.parent, ()))
+            if unit.suffix == ".test":
+                direct.update(test_only.get(unit.parent, ()))
+            for dep in sorted(direct):
                 crate, file = artifacts[dep]
                 record.extend(["--extern", f"{crate}=workspace/{file.name}"])
         if inputs(options.source, selected, inventory) != before:
