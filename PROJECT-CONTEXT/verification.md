@@ -1,6 +1,6 @@
 # Build and verification
 
-Run commands from the repository root. See [toolchain prerequisites](../docs/toolchain.md) and the [Makefile](../Makefile). The current native SDK workflow uses the pinned nightly toolchain in [portable-sdk.yml](../.github/workflows/portable-sdk.yml).
+Run commands from the repository root. See [toolchain prerequisites](../docs/toolchain.md) and the [Makefile](../Makefile). The current native SDK workflow pins Rust and Cargo 1.100.1 in [portable-sdk.yml](../.github/workflows/portable-sdk.yml).
 
 | Area | Start with |
 | --- | --- |

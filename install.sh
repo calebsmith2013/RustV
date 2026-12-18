@@ -31,7 +31,7 @@ add_profile_line() {
 }
 
 install_rustv() {
-    version=0.0.8
+    version=0.0.9
     release=
     prefix="$HOME/.local"
     source_dir=
@@ -100,7 +100,7 @@ install_rustv() {
             if [ -n "$source_dir" ]; then
                 cp "$source_dir/$file" "$work/$file"
             else
-                curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 \
+                curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 \
                     "$base/$file" -o "$work/$file"
             fi
         done
@@ -113,7 +113,7 @@ install_rustv() {
         fi
         [ "${actual%% *}" = "$expected" ] || fail "Checksum mismatch for $asset."
         mkdir "$work/kit"
-        tar -xzf "$work/$asset" -C "$work/kit"
+        (unset TAR_OPTIONS; tar -xzf "$work/$asset" -C "$work/kit")
         if ! check_rustv_kit "$work/kit"; then
             fail 'The extracted SDK is incomplete or has the wrong version.'
         fi
