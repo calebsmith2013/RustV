@@ -101,22 +101,37 @@ paths in its `.cargo/config.toml` still refer to local files.
 
 ## Reuse compiled dependencies
 
-The optional `native_pack.py` tool separates external dependency compilation
-from editing the native project. It requires Python 3.11 or later. Use a
+The optional `--pack` workflow separates external dependency compilation
+from editing a native project. Both project commands use the installed
+`native_pack.py` and `native_pack.rv` helpers. Use Python 3.11 or later and a
 trusted SDK, project and pack. Build scripts and procedural macros run on
 the host. A checksum detects changed files but does not establish the
 identity of the publisher.
 
-Use a single staged Cargo workspace with a lockfile. Start with an empty
-`[workspace]` table in the project's `RustV.toml` for stable paths. Fetch
-locked sources on the preparation machine if needed. The tool itself runs
-Cargo offline. Keep the pack and build directories outside the staged tree.
+Use one Cargo workspace with a lockfile. Fetch locked sources on the
+preparation machine if needed. The commands run Cargo offline. Keep the
+library and output directories outside the project. These paths are
+relative to the directory where you run the commands.
+
+```sh
+rustv1 project prepare port --pack ./libs --package example
+rustv1 project build port --pack ./libs --package example --target-dir ./local
+```
+
+Both commands stage the current project and hold its workspace lock for
+the operation. After editing a source file, repeat just the build command.
+A missing helper or incompatible pack stops the command. Plain
+`project build port -- CARGO_ARGS` retains the usual Cargo behavior.
+
+For build drivers that already stage the sources, use the same options
+on the helper directly. For example, in a kit with Python 3.11 available,
+these commands produce and consume a separate pack.
 
 ```sh
 kit=/absolute/path/to/sdk
 staged=$("$kit/rustv1" project stage port)
-python3 "$kit/native_pack.py" prepare "$staged" --pack ./libs --package example
-python3 "$kit/native_pack.py" build "$staged" --pack ./libs --package example --target-dir ./local
+python3 "$kit/native_pack.py" prepare "$staged" --pack ./other-libs --package example
+python3 "$kit/native_pack.py" build "$staged" --pack ./other-libs --package example --target-dir ./other-output
 ```
 
 Pass `--bundled` to both steps to select a kit's embedded Rust compiler
@@ -145,8 +160,8 @@ of compiled dependencies consistent with your project's licensing and
 privacy requirements. Debug builds may embed local paths.
 
 Move the complete pack to another directory or a machine with the same
-host, compiler, Cargo, target and build settings. After editing source,
-stage it again and repeat only the build step. It keeps its own Cargo
+host, compiler, Cargo, target and build settings. If calling the helper
+directly, refresh the stage after editing. The build keeps its own Cargo
 home, manifest copies and output cache. The example produces
 `local/debug/example` on a Unix host. Keep this local cache private to
 one trusted project. On POSIX systems with precise change times, the

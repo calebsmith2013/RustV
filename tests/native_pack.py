@@ -195,12 +195,17 @@ fn main() {
     if TARGET:
         flags += ["--target", TARGET]
 
-    def invoke(action, expected=None, cache=None):
+    def invoke(action, expected=None, cache=None, project=False):
         script = KIT / "native_pack.py"
         if not script.is_file():
             script = ROOT / "tools/native_pack.py"
-        command = [sys.executable, script, action, source, "--kit", KIT, "--pack", archive, *flags]
-        if "--bundled" in flags:
+        if project:
+            # Relative options must resolve in the caller's working directory.
+            command = [KIT / ("rustv1" + SUFFIX), "project", action, root.name,
+                       "--pack", archive.name, *flags]
+        else:
+            command = [sys.executable, script, action, source, "--kit", KIT, "--pack", archive, *flags]
+        if not project and "--bundled" in flags:
             command[1:1] = ["-c", CHECK_BUNDLED]
         if action == "build":
             command += ["--target-dir", output]
@@ -236,7 +241,10 @@ fn main() {
     invoke("prepare", cache=cache)
     count = history.read_bytes()
     first = archive.rename(box / "initial pack")
-    invoke("prepare", cache=cache)
+    # The released 0.0.7 compiler also supports the separate Python helper.
+    # Exercise the integrated commands when testing a new SDK build.
+    project = (KIT / "native_pack.py").is_file() and not env.get("RUSTV_TEST_HELPER_ONLY")
+    invoke("prepare", cache=cache, project=project)
     assert history.read_bytes() == count
     assert (first / "pack.json").read_bytes() == (archive / "pack.json").read_bytes()
     # A different package choice still reuses common dependencies. It cannot
@@ -303,15 +311,16 @@ fn main() {
     assert replica.read_bytes() == b"result"
     replace_bytes(source / asset, b"result", b"answer")
     write(policy, "fn next(int n) -> int { return n + 2; }\n")
-    assert stage() == source
-    invoke("build")
+    if not project:
+        assert stage() == source
+    invoke("build", project=project)
     if TARGET is None:
         assert subprocess.check_output([binary], text=True).strip() == "answer 11"
     assert history.read_bytes() == count
     assert not (home / "registry").exists()
     assert not (output / ".native-pack/home/registry").exists()
     flags[3] = "missing"
-    invoke("build", "mismatch: features")
+    invoke("build", "mismatch: features", project=project)
     flags[3] = "extra"
     level = env.get("CARGO_PROFILE_DEV_OPT_LEVEL")
     env["CARGO_PROFILE_DEV_OPT_LEVEL"] = "0" if level == "1" else "1"

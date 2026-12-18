@@ -140,6 +140,13 @@ for the browser checks.
 
 ## Native dependency packs
 
+In [the project driver](../tools/rust-import/src/project.rs), route
+`prepare` and `build` with an explicit `--pack` through the installed
+`native_pack.py` and `native_pack.rv` helpers. Hold the workspace
+lock through the helper's exit. Keep the caller's working directory
+for relative options. Arguments after the Cargo separator still pass
+to Cargo. A missing helper must stop the command without a Cargo build.
+
 `tools/native_pack.py` prepares external libraries for a staged workspace.
 It uses Cargo's target descriptions to create inert local packages. The
 real workspace sources and build scripts stay out of the dependency build.
@@ -197,7 +204,10 @@ An optional second argument selects a cross target. Set
 `RUSTV_TEST_BUNDLED=1` for a kit containing both Rust and Cargo. The fixture
 relocates a pack, exercises an external proc macro and a build dependency,
 edits an ordinary RustV function and rejects stale inputs. Keep the two
-helper files together in portable and full native SDKs.
+helper files together in portable and full native SDKs. A kit with the
+helpers exercises both project commands as well as the staged workflow.
+Set `RUSTV_TEST_HELPER_ONLY=1` when testing the two helper files copied
+to an older kit without the new project commands.
 
 Use the absolute SDK paths for every bundled Cargo and rustc invocation.
 Windows does not use a child's PATH for Python subprocess selection.
