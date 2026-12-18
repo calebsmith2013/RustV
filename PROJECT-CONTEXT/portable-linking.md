@@ -7,6 +7,14 @@ host builds separate from the foreign shared libraries some crates also
 produce. See `install_zig_wrappers` in `tools/build_portable_sdk.py` and
 the export-definition handling in `bootstrap/zig.rs`.
 
+Some C dependencies create archives with `AR` and run `RANLIB`
+separately. Use the Zig adapter for both, scoped to the target.
+On macOS a host indexer can add a BSD symbol table to a GNU archive,
+which rustc then rejects while bundling native objects. Run
+`python3 tests/zig_archives.py x86_64-unknown-linux-gnu` with Zig 0.14.1
+and the Rust target installed. This builds two C objects, indexes them
+and asks rustc to bundle them into an rlib. It runs no target code.
+
 ## Graphics selection
 
 Use [`--headless`](../docs/portable-sdk.md#skip-graphics-for-command-line-programs)

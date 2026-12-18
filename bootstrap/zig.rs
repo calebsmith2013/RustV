@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Installed as <rust-target>-cc or <rust-target>-ar. rustc and cc-rs
+//! Installed as <rust-target>-cc, -ar or -ranlib. rustc and cc-rs
 //! need an executable path, including on hosts without a Unix shell.
 #![forbid(unsafe_code)]
 
@@ -63,13 +63,15 @@ fn run() -> Result<ExitCode, String> {
         .file_stem()
         .and_then(|s| s.to_str())
         .and_then(|s| s.rsplit_once('-'))
-        .ok_or("expected a TARGET-cc or TARGET-ar tool name")?;
+        .ok_or("expected a TARGET-cc, TARGET-ar or TARGET-ranlib tool name")?;
     let zig_target = triple(target).ok_or_else(|| format!("unsupported Zig target {target}"))?;
     let mut command = Command::new(env::var_os("ZIG").unwrap_or_else(|| "zig".into()));
     let args = env::args_os().skip(1);
     match tool {
-        "ar" => {
-            command.arg("ar").args(args);
+        "ar" | "ranlib" => {
+            // Both tools infer the archive format from the object files.
+            // A host ranlib can rewrite a foreign index in its own format.
+            command.arg(tool).args(args);
         }
         "cc" => {
             command.args(["cc", "-target", zig_target]);

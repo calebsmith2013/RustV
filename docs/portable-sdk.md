@@ -458,6 +458,14 @@ executable on all hosts. Every foreign link requires compatible system
 libraries and a supported linker. No emulator, container, shell script
 or foreign RustV driver runs during application compilation.
 
+During Zig setup the builder selects target-specific `CC`, `AR` and
+`RANLIB` executables together. This keeps the archive index in the
+target's format, including when a Mac prepares Linux libraries. The
+archiver and indexer are needed only for setup. If you use the adapters
+in another Cargo build, set the three variables with the same underscored
+target suffix and use the corresponding executables in
+`build/portable-generated/TRIPLE`.
+
 - `build --target TRIPLE` selects one pack. Repeat the flag to select
   several or use `--all-targets` for all installed packs. A multi-target
   kit defaults to its host pack, which must be installed to build without
