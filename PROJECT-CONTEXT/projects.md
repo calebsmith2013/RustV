@@ -119,6 +119,16 @@ workers. `RUSTV_PROJECT_JOBS` selects 1–32 independently of Cargo.
 The serial and parallel comparisons in `tests/native_project.py` cover
 mixed-module output bytes, error order and preservation of earlier stages.
 
+[`project_syntax.rs`](../tools/rust-import/src/project_syntax.rs) checks
+an import by lowering the generated module and comparing every byte with
+the input. Retain the parsed body on the same worker while restoring
+declarations. Reuse its spans only for exactly equal text. Reparse changed
+text before visiting it and validate any output distinct from both parsed
+inputs. Ordinary lowering has no previous source to trust. The importer
+unit tests cover both paths, including changes in byte offsets and syntax
+errors after a different declaration. Run `cargo test --locked
+--manifest-path tools/rust-import/Cargo.toml`.
+
 Before matching a canonical generated file to its workspace, canonicalize
 the temporary root too. Otherwise short diagnostics on macOS can point at
 the generated Rust files when the system temporary path starts at `/var`.

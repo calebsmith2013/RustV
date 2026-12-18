@@ -6,7 +6,7 @@
 
 ### Changed
 
-- [Native project conversion](docs/native-projects.md#import-and-verify) can translate independent modules concurrently, with up to four workers by default. Set `RUSTV_PROJECT_JOBS=1` for serial conversion. Failed modules retain path-ordered diagnostics.
+- [Native project conversion](docs/native-projects.md#import-and-verify) can translate independent modules concurrently, with up to four workers by default. Set `RUSTV_PROJECT_JOBS=1` for serial conversion. Imports reuse parsed syntax for unchanged text during the round-trip check. Failed modules retain path-ordered diagnostics.
 
 ### Fixed
 

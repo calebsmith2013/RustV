@@ -60,13 +60,12 @@ impl<'ast> Visit<'ast> for Declarations<'_> {
     fn visit_attribute(&mut self, _: &'ast Attribute) {}
 }
 
-pub fn import(source: &str) -> Result<String, String> {
-    let file = syn::parse_str::<syn::File>(source).map_err(syntax_error)?;
+pub fn import(source: &str, file: &syn::File) -> Result<String, String> {
     let mut visitor = Declarations {
         source,
         edits: Changes::default(),
     };
-    visitor.visit_file(&file);
+    visitor.visit_file(file);
     visitor.edits.apply(source)
 }
 

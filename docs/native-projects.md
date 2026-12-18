@@ -27,7 +27,8 @@ rustv1 project test port -- --offline --locked
 Import translates UTF-8 `.rs` files to editable `.rv` sources. It parses the
 syntax before changing a type, parameter, pattern or call. Each imported
 module must lower back to its input bytes, including comments and line
-endings. A syntax error or ambiguous rewrite stops the import.
+endings. An import reuses the syntax tree when a conversion step restores
+the same text. A syntax error or ambiguous rewrite stops the import.
 
 Multi-file conversions use up to four workers by default, limited by
 available CPUs and the number of modules. Set `RUSTV_PROJECT_JOBS` to an
