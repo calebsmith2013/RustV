@@ -18,7 +18,7 @@ build = root / "build"
 with tempfile.TemporaryDirectory(dir=build) as temp:
     work = Path(temp)
     image_tar = work / "engine.tar"
-    subprocess.run(["docker", "buildx", "build", "--platform", "linux/amd64",
+    subprocess.run(["docker", "buildx", "build", "--pull", "--no-cache", "--platform", "linux/amd64",
                     "--output", f"type=tar,dest={image_tar}", root / "tools/document-engines"], check=True)
     target = work / "sdk.tar.gz"
     with tarfile.open(target, "w:gz", compresslevel=2) as out:

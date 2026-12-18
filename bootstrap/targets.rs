@@ -87,6 +87,16 @@ pub fn backend(pack: Option<&Path>) -> Result<Command> {
         return Err(format!("missing embedded compiler {}", bin.display()));
     }
     let mut command = Command::new(bin);
+    #[cfg(target_os = "macos")]
+    {
+        let mut paths = vec![rust.join("lib")];
+        if let Some(prior) = env::var_os("DYLD_LIBRARY_PATH") {
+            paths.extend(env::split_paths(&prior));
+        }
+        let paths = env::join_paths(paths)
+            .map_err(|e| format!("cannot configure the embedded Rust library path: {e}"))?;
+        command.env("DYLD_LIBRARY_PATH", paths);
+    }
     command.arg("--sysroot").arg(local.unwrap_or(rust));
     let zig = tools
         .join("zig")

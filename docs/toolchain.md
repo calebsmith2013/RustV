@@ -840,7 +840,7 @@ Download all numbered third-party source parts from the same release. From the d
 
 ```sh
 mkdir upstream-sources
-cat rustv-0.0.8-third-party-sources.tar.part-* | tar -x -C upstream-sources
+cat rustv-0.0.9-third-party-sources.tar.part-* | tar -x -C upstream-sources
 ```
 
 To regenerate the source mirror, use the packaged SDK or its archive. The inventory reads installed Debian source metadata and resolves historical versions through the Debian snapshot archive. The mirror verifies every file against the manifest before writing the numbered assets.
