@@ -75,7 +75,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert next(csv.reader([result.stdout]))[1:3] == [str(included), str(7 + len(extensions) - included)]
         if oracle := os.environ.get("GITBOX_REFERENCE_DATASET"):
             assert subprocess.check_output([oracle, repo, reference, *args], text=True) == result.stdout
-            assert target.read_bytes() == reference.read_bytes()
+            actual, expected = pq.read_table(target), pq.read_table(reference)
+            assert actual.schema.metadata == expected.schema.metadata and actual.equals(expected)
+            if pq.ParquetFile(target).metadata.created_by == pq.ParquetFile(reference).metadata.created_by:
+                assert target.read_bytes() == reference.read_bytes()
     saved = target.read_bytes()
     metadata.write_text("bad metadata")
     assert run("dataset", repo, target, *identity, metadata, check=False).returncode

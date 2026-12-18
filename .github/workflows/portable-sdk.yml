@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      RUSTUP_TOOLCHAIN: nightly-2026-07-31
+      RUSTUP_TOOLCHAIN: 1.100.1
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -39,7 +39,7 @@ jobs:
           node-version: '22'
       - name: Build and check the offline site
         run: |
-          rustup toolchain install nightly-2026-07-31 --profile minimal --target wasm32-unknown-unknown --no-self-update
+          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown --no-self-update
           python -m pip install markdown-it-py==3.0.0 mdurl==0.1.2
           make -j3 docs build/rustv-import
           python tests/docs_read.py
@@ -94,7 +94,7 @@ jobs:
           - runner: windows-11-arm
             target: aarch64-pc-windows-msvc
     env:
-      RUSTUP_TOOLCHAIN: nightly-2026-07-31-${{ matrix.target }}
+      RUSTUP_TOOLCHAIN: 1.100.1-${{ matrix.target }}
       PYTHONUTF8: '1'
       SELECTED: ${{ inputs.targets == 'all' || contains(format(' {0} ', inputs.targets), format(' {0} ', matrix.target)) }}
     steps:
@@ -134,13 +134,15 @@ jobs:
       - name: Install the matching compiler
         if: env.SELECTED == 'true'
         run: |
-          rustup toolchain install nightly-2026-07-31-${{ matrix.target }} --profile minimal --target wasm32-unknown-unknown --no-self-update
+          rustup toolchain install 1.100.1-${{ matrix.target }} --profile minimal --target wasm32-unknown-unknown --no-self-update
           rustc -vV
       - name: Check platform runtime and package selection
         if: env.SELECTED == 'true'
         run: |
           python tests/runtime_inputs.py
           python tests/sdk_package_list.py
+          python tests/installer_download.py
+          python tests/lantern_lock.py build/engine
           python tests/release_archives.py
       - name: Build from the locked source mirror
         if: env.SELECTED == 'true'

@@ -27,8 +27,11 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     source = root / "source"
     remote = root / "remote.git"
-    def git(path, *args):
-        return subprocess.check_output(["git", "-C", path, *args], text=True, stderr=subprocess.PIPE).strip()
+    def git(path, *args, bare=False):
+        return subprocess.check_output(
+            ["git", "--git-dir" if bare else "-C", path, *args],
+            text=True, stderr=subprocess.PIPE,
+        ).strip()
     source.mkdir()
     git(source, "init", "-q", "-b", "main")
     git(source, "config", "user.email", "test@example.test")
@@ -201,10 +204,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert stable_index_stderr(upstream.stderr.encode()) == stable_index_stderr(candidate.stderr.encode()), (upstream, candidate)
             return rows
         compared_events(["fetching","up_to_date","backing_up","backed_up"],*backup_flags)
-        assert git(backup,"rev-parse","refs/heads/main")==git(source,"rev-parse","HEAD")
-        git(backup,"update-ref","refs/heads/obsolete",git(backup,"rev-parse","refs/heads/main"))
+        assert git(backup,"rev-parse","refs/heads/main",bare=True)==git(source,"rev-parse","HEAD")
+        git(backup,"update-ref","refs/heads/obsolete",git(backup,"rev-parse","refs/heads/main",bare=True),bare=True)
         sync(*backup_flags)
-        assert "refs/heads/obsolete" not in git(backup,"show-ref")
+        assert "refs/heads/obsolete" not in git(backup,"show-ref",bare=True)
         parquet=target/".gitbox/parquet/team/demo.parquet"
         manifest=parquet.with_name(".demo.parquet.manifest.json")
         receipt=json.loads(manifest.read_text())
