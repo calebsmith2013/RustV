@@ -502,7 +502,7 @@ makes both `engine.Camera` and `lantern.Vec3` available. Rust and host bindings 
 
 ## Local modules
 
-In 0.0.4, put `module deliveries;` at the start of a file to give
+In 0.0.7, put `module deliveries;` at the start of a file to give
 its functions, constants and types their own names. Here is a two-file
 example. In the [playground](playground.md#work-with-multiple-files),
 choose **Files**, create `day.rv` and put the following code there.
@@ -1801,9 +1801,24 @@ Use `array[1, 2, 3]` to infer the length or `array<int, 0>[]` for an explicit em
 
 Direct indexing checks bounds. The compiler diagnoses out-of-range literal and named constant indices when it knows the length. Other out-of-range indices stop execution. Use [`array_get`](api/core.md#keep-a-fixed-number-of-samples) for a recoverable read, and `array_to_list` for slicing or resizing. Large inline arrays can exhaust the stack. Choose a list for large buffers.
 
+The [sensor example](../examples/sensor_peaks.rv) uses `array<T, 3>` so that the `peak` method can start with the first reading. Starting at zero would report a temperature the freezer sensor never recorded. The method needs `T: ord` to compare readings. Only the report function adds `show` to print the highest value.
+
+From the repository root with the 0.0.7 SDK installed, run the example natively.
+
+```sh
+rustv run examples/sensor_peaks.rv
+```
+
+```text
+freezer -14 above limit
+humidity 45 within limit
+```
+
+The `i16` freezer reading exceeds −16. The `u8` humidity reading equals the limit, so the strict `>` comparison keeps it within range. Remove `-19i16` and its preceding comma to see `expected array length 3, found 2` from `rustv check --fast examples/sensor_peaks.rv`.
+
 ## Typed lists
 
-Both native compiler stages accept `list<T>` in function signatures and record
+Use `list<T>` in function signatures and record
 fields. Construct lists with `[a, b]` or `list<T>[a, b]`. Use `list<Token>()`
 or `list<Token>[]` for an explicitly typed empty list. Use `items[i]`, `list_len(items)`, and
 `for item in items { ... }` to read them. Indexing requires an unsigned

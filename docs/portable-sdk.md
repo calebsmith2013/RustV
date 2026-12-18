@@ -7,7 +7,7 @@ Rust backend. Application builds never create a Cargo project.
 
 ## Use a release kit
 
-The RustV 0.0.4 downloads for Linux, macOS and Windows each come in x86-64
+The RustV 0.0.7 downloads for Linux, macOS and Windows each come in x86-64
 and ARM64 editions. Choose the host that runs `rustv`. Each archive has
 the matching Rust compiler and Cargo, [SQLite](sqlite.md), [host metrics](host-metrics.md),
 [loopback HTTP](local-http.md) and a copy of the offline playground.
@@ -33,7 +33,7 @@ optional component below to generate compiled WebAssembly.
 ## Add Lantern to a release kit
 
 The base kit can run `rustv play` and export a self-contained HTML game
-with `rustv package`. RustV 0.0.4 kits with a matching
+with `rustv package`. RustV 0.0.7 kits with a matching
 component can also open a native window, render a PNG preview and
 compile the game to WebAssembly. Check the kit first.
 
@@ -80,7 +80,16 @@ rustv docs --print color
 
 Use `rustv update --check` to compare versions without installing anything. It queries the latest stable RustV release on GitHub over HTTPS using curl. Run `rustv update` to install a newer release. A newer development version stays in place. The installer built into the current compiler checks the host archive against the selected release's `SHA256SUMS` and verifies the extracted tools before switching to the new kit. The old version remains on disk.
 
-Use `--version 0.0.2` to request that specific release, including a deliberate downgrade. Use `--from DIRECTORY` to install offline from a trusted directory with the platform archive and checksum list. Offline selection defaults to the running compiler's version. Supply `--version` for a different kit. Choose `--prefix DIRECTORY` for a separate installation, and `--no-path` to leave shell profiles and the Windows user PATH unchanged. On Windows, open a new terminal after an update.
+For an offline upgrade from 0.0.4, put the 0.0.7 portable archive for your host and `SHA256SUMS` in a trusted directory. Open a terminal there and select the new version explicitly. Without `--version`, offline selection defaults to the running compiler's version.
+
+```sh
+rustv update --check --version 0.0.7 --from .
+rustv update --version 0.0.7 --from .
+```
+
+The first command compares versions. The second verifies and installs the archive. To include native Lantern and compiled WebAssembly, place the matching `rustv-…-lantern.tar.gz` in the same directory and append `--lantern` to the second command. Open a new terminal, check `rustv --version` and run `rustv doctor`. With the optional engine, run `rustv sdk verify lantern` too.
+
+An explicit `--version` can also select an older release. Choose `--prefix DIRECTORY` for a separate installation and `--no-path` to leave shell profiles and the Windows user PATH unchanged.
 
 ## Compile a Rust host
 
@@ -286,7 +295,7 @@ archives.
 
 ### Precompile data libraries
 
-All six 0.0.4 release kits include precompiled data libraries. Older
+All six 0.0.7 release kits include precompiled data libraries. Older
 0.0.3 kits require a rebuild to add them. Check for a `data-libs` line
 in the target's `sdk.version`.
 For a custom kit, add `--data-libs` while preparing it. The builder
@@ -337,16 +346,18 @@ python3 tools/build_portable_sdk.py --package sqlite --package host_metrics --pa
 ```
 
 Add `--package sqlite_store` for [checked SQLite transactions](api/sqlite_store.md).
-The 0.0.4 portable kits include this binding. The 0.0.2 archives
+The 0.0.7 portable kits include this binding. The 0.0.2 archives
 include only the read package.
 
 Add `--package zip_writer` for [in-memory ZIP files](api/zip_writer.md).
-RustV 0.0.4 portable kits include it. This supplies the
+RustV 0.0.7 portable kits include it. This supplies the
 precompiled Rust `zip` crate with the flate2 DEFLATE backend for Rust
 hosts. Run `python3 tests/zip_writer.py KIT` to link both compiler stages
 and check a native archive with an independent reader.
 
 ## Extend an installed SDK offline
+
+The 0.0.7 portable releases already include the twelve packages selected by `--release-packages`. These include gzip, SQLite reads and transactions, ZIP writing, local HTTP and all the metrics bindings below. Use this section for a custom kit that omits a package or an older compatible kit. Adding an installed binding a second time fails.
 
 Some packages use only libraries already compiled into the portable
 SDK. For example, [gzip](api/gzip.md) reuses the same flate2 library as
@@ -371,7 +382,7 @@ python3 tools/extend_portable_sdk.py --sdk build/host --package sqlite_store --p
 Use a normal SDK build if your kit lacks the reader's compiled dependencies.
 
 To add [Linux clock status](api/clock_metrics.md) and [resource pressure](api/pressure_metrics.md)
-to a 0.0.2 or current kit with a single precompiled libc and the matching
+to a 0.0.2 or custom kit with a single precompiled libc and the matching
 `rustv_std` in each pack, select either binding or both. Choose only
 packages the kit lacks. Extending the kit keeps its linker requirements.
 On 0.0.2, keep the host C linker on PATH when building the programs.
@@ -552,7 +563,7 @@ component notices before redistributing an SDK. See
 [the compiler tests](../tests/prebuilt_runtime.py) for a clean environment
 check using both stages with an empty PATH.
 
-On the development branch, `rustv doctor --quick` checks each installed
+In RustV 0.0.7, `rustv doctor --quick` checks each installed
 target pack and the recorded runtime digests. For Lantern core, it also
 checks the files needed to check a game and run its tests. If either file
 is missing, reinstall the matching SDK. Headless packs omit both files.
@@ -563,10 +574,10 @@ The unqualified multi-target build still selects the host by default.
 
 ## Export prebuilt targets
 
-In 0.0.4, use `rustv targets --export` to share targets between
+In 0.0.7, use `rustv targets --export` to share targets between
 compatible installations. To produce packs, start with the
 [`--prebuilt-runtime` kit](#prepare-native-linker-inputs-once) above.
-An installed 0.0.4 SDK can receive them. Choose a new directory
+An installed 0.0.7 SDK can receive them. Choose a new directory
 outside the producer's kit with an existing parent. Repeat `--target` to
 check and export only those targets, or omit it to check and export
 every installed pack.
@@ -736,16 +747,23 @@ The tests execute only binaries matching the host triple.
 ## Module coverage
 
 Run `rustv1 --modules` to list the standard modules shared by the installed packs.
-The development compiler also [lists imports by target](cli.md#list-available-imports) with `rustv1 --modules --json`.
+The compiler also [lists imports by target](cli.md#list-available-imports) with `rustv1 --modules --json`.
 These include `cli`, `csv`, `fs`, `grid`, `hash`, `math`, `music`, `seq`,
 `text`, `time` and `url`. Existing platform limits on individual operations
 still apply. Compressed JSON snapshots require the full profile.
-RustV 0.0.4 kits include [`std crypto`](api/crypto.md) and can read
+
+For a read-only loopback server, import [`sdk local_http`](local-http.md).
+The portable kits include this package. The broader `std http` client
+and server API requires the full SDK. Run `rustv check examples/server.rv`
+from a checkout to verify the installed package. `check --fast` alone
+checks the source and cannot confirm that a module is installed.
+
+RustV 0.0.7 kits include [`std crypto`](api/crypto.md) and can read
 existing [`encoding.open_aes256_gcm`](api/encoding.md#open-an-authenticated-message)
 messages. Use a full build for this operation on 0.0.2.
 
 Kits prepared without `--headless` include `qr`, `raster`, `sdl`, Lantern
-core and the public types for checking games. In RustV 0.0.4,
+core and the public types for checking games. In RustV 0.0.7,
 [run game logic tests](lantern-web.md#check-the-harvest-in-pearlight)
 with `rustv test`. You can test movement and scoring without a display.
 Native engine calls need the [Lantern component](#add-lantern-to-a-release-kit) or the combined Linux Lantern SDK.

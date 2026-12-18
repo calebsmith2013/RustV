@@ -1,12 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-only
 use std text;
 
-// Count whitespace-separated words. Keep spelling and case intact.
+// Split at Unicode whitespace. Keep case and punctuation in each key.
 fn counts(text input) -> map<text, int> {
     let mut words = map<text, int>();
     for word in text.iter_words(input) {
         match map_get(words, word) {
-            some(n) { put(words, word, n + 1); }
-            none() { put(words, word, 1); }
+            some(n) {
+                put(words, word, n + 1);
+            }
+            none() {
+                put(words, word, 1);
+            }
         }
     }
     return words;
@@ -19,9 +24,13 @@ fn main() -> int {
         return 2;
     }
     match path_text(arguments[0]) {
-        err(message) { stderr(message); return 1; }
+        err(message) {
+            stderr(message);
+            return 1;
+        }
         ok(input) {
             let words = counts(input);
+            // A map visits keys in sorted order. csv_row quotes commas in a word.
             for word, count in words {
                 print(csv_row([word, int_text(count)]));
             }

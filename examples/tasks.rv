@@ -1,4 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
 fn report(text message) {
+    // Suspend this task for 30 ms while the parent can keep running.
     sleep(30);
     print(message);
 }
@@ -6,4 +8,5 @@ fn report(text message) {
 fn main() {
     spawn report("child finished");
     print("parent running");
+    // A normal return waits for the child, even without an explicit join.
 }

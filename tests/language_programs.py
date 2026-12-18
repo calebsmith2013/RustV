@@ -86,13 +86,15 @@ FIXTURES = {
 
 
 def compare(backend, run):
-    for name, expected in FIXTURES.items():
-        actual = run(ROOT / "tests" / f"{name}.rv")
+    programs = {ROOT / "tests" / f"{name}.rv": output for name, output in FIXTURES.items()}
+    programs[ROOT / "examples/sensor_peaks.rv"] = "freezer -14 above limit\nhumidity 45 within limit\n"
+    for source, expected in programs.items():
+        actual = run(source)
         wanted = expected.encode("utf-8")
         if actual != wanted:
             pos = next((i for i, (a, b) in enumerate(zip(actual, wanted)) if a != b), min(len(actual), len(wanted)))
-            raise AssertionError((backend, name, pos, actual[pos:pos + 120], wanted[pos:pos + 120]))
-    print(f"{backend} matched all {len(FIXTURES)} language and library fixtures", flush=True)
+            raise AssertionError((backend, source, pos, actual[pos:pos + 120], wanted[pos:pos + 120]))
+    print(f"{backend} matched all {len(programs)} language and library fixtures", flush=True)
 
 
 def compiled_web(driver, work, env=None):

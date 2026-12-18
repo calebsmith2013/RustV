@@ -1,3 +1,22 @@
-fn main() {
-    serve(8080, "Hello from RustV!");
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk local_http;
+use std io;
+
+fn main() -> result<unit> {
+    // The portable SDK's listener binds to loopback. Port zero picks a free port.
+    let site = await_rust(local_http.listen(0))?;
+    let greeting = local_http.page(200, "text", "Hello from RustV!\n")?;
+    let missing = local_http.page(404, "text", "No such route\n")?;
+    io.write_line(f"http://127.0.0.1:{site.port}/")?;
+
+    // A zero timeout waits for one GET or HEAD. Drain the reply before exiting.
+    if let some(request) = await_rust(local_http.next(site, 0))? {
+        let page = if request.path == "/" {
+            greeting
+        } else {
+            missing
+        };
+        local_http.reply(request, page)?;
+    }
+    return await_rust(local_http.shutdown(site));
 }

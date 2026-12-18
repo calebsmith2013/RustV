@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each sensor sends exactly three readings. A short batch is a type error.
+struct Batch<T>(text sensor, array<T, 3> readings) where T: ord;
+
+impl<T> Batch<T> where T: ord {
+    fn peak(self) -> T {
+        // Start with a real reading so an all-negative batch stays negative.
+        let mut highest = self.readings[0];
+        for i in 1..array_len(self.readings) {
+            if self.readings[i] > highest {
+                highest = self.readings[i];
+            }
+        }
+        highest
+    }
+}
+
+fn report<T>(Batch<T> batch, T limit) where T: ord + show {
+    let peak = batch.peak();
+    let status = if peak > limit {
+        "above limit"
+    } else {
+        "within limit"
+    };
+    print(f"{batch.sensor} {peak} {status}");
+}
+
+fn main() {
+    report(Batch("freezer", array[-21i16, -14i16, -19i16]), -16i16);
+    report(Batch("humidity", array[41u8, 43u8, 45u8]), 45u8);
+}

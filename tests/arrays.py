@@ -7,7 +7,9 @@ from tempfile import TemporaryDirectory
 
 from module_examples import ROOT, STAGES, program, run as execute
 
+SENSOR = ROOT / "examples/sensor_peaks.rv"
 BAD = [
+    (SENSOR.read_text(encoding="utf-8").replace(", -19i16", ""), "expected array length 3, found 2"),
     ('fn a() { let v: array<int, 2> = array[1]; }', 'expected array length 2, found 1'),
     ('fn a() { let v: array<int, 2> = array["a", "b"]; }', 'expected `int`, found `text`'),
     ('fn a() { let v = array<int, 2>[1]; }', 'expected 2 array elements'),
@@ -42,6 +44,11 @@ BAD = [
 with TemporaryDirectory(prefix="RustV array sizes ") as tmp:
     work = Path(tmp)
     program(work, ROOT / "tests/arrays.rv", "once\n22 255 xy\n")
+    # Exercise the published example with negative readings and an exact tie.
+    output = "freezer -14 above limit\nhumidity 45 within limit\n"
+    program(work, SENSOR, output, fallible=False)
+    guide = (ROOT / "docs/language.md").read_text(encoding="utf-8")
+    assert f"rustv run examples/sensor_peaks.rv\n```\n\n```text\n{output}```" in guide
     file = work / "array.rv"
     file.write_text((ROOT / "tests/arrays.rv").read_text())
     for stage in STAGES:
