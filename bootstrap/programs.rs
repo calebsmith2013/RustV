@@ -160,7 +160,7 @@ impl Options {
                 Default::default()
             };
             for program in &programs {
-                for name in program.config.crates() {
+                for name in program.config.crates().values() {
                     if !matches!(crates.get(name), Some(Some(_))) {
                         return Err(format!(
                             "{} on {}: missing or ambiguous SDK crate {name}",

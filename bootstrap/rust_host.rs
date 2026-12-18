@@ -7,24 +7,25 @@ use super::{
 };
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
     process::Command,
 };
 
-pub(super) const USAGE: &str = "rustv1 build --rust-host HOST.rs [--sdk-crate NAME ...] [--test] [--deny-warnings] [TARGET OPTIONS] [MODULE.rv ...] -o OUTPUT | rustv1 sdk-crates [--sdk-root DIR]";
+pub(super) const USAGE: &str = "rustv1 build --rust-host HOST.rs [--sdk-crate NAME[@VERSION|#HASH] ...] [--test] [--deny-warnings] [TARGET OPTIONS] [MODULE.rv ...] -o OUTPUT | rustv1 sdk-crates [--versions | --variants] [--sdk-root DIR]";
 
 #[derive(Clone, Default)]
 pub(super) struct Config {
-    crates: BTreeSet<String>,
+    // One --extern binding per Rust crate name, even with a qualified selector.
+    crates: BTreeMap<String, String>,
     pub tests: bool,
     pub strict: bool,
 }
 
 impl Config {
-    pub fn crates(&self) -> &BTreeSet<String> {
+    pub fn crates(&self) -> &BTreeMap<String, String> {
         &self.crates
     }
 
@@ -32,16 +33,24 @@ impl Config {
         !self.crates.is_empty() || self.tests || self.strict
     }
 
-    pub fn add(&mut self, name: OsString) -> Result<()> {
-        let name = name
+    pub fn add(&mut self, selector: OsString) -> Result<()> {
+        let selector = selector
             .into_string()
             .map_err(|_| "expected an SDK crate name")?;
-        if !valid_name(&name) {
-            return Err(format!("invalid SDK crate name {name:?}"));
+        let (name, valid) = if let Some((name, hash)) = selector.split_once('#') {
+            (name, valid_hash(hash))
+        } else if let Some((name, version)) = selector.split_once('@') {
+            (name, valid_version(version))
+        } else {
+            (selector.as_str(), true)
+        };
+        if !valid || !valid_name(name) {
+            return Err(format!("invalid SDK crate name {selector:?}"));
         }
-        if !self.crates.insert(name.clone()) {
+        if self.crates.contains_key(name) {
             return Err(format!("duplicate SDK crate {name}"));
         }
+        self.crates.insert(name.to_owned(), selector);
         Ok(())
     }
 }
@@ -95,15 +104,18 @@ impl targets::Options {
         rustc.arg("-L").arg(search);
         if !config.crates.is_empty() {
             let index = catalog(&deps)?;
-            for name in &config.crates {
-                let path = match index.get(name) {
+            for (name, selector) in &config.crates {
+                let path = match index.get(selector) {
                     Some(Some(path)) => path,
                     Some(None) => {
-                        return Err(format!("ambiguous SDK crate {name} in {}", deps.display()))
+                        return Err(format!(
+                            "ambiguous SDK crate {selector} in {}. See sdk-crates --variants",
+                            deps.display()
+                        ))
                     }
                     None => {
                         return Err(format!(
-                            "no precompiled SDK crate {name} in {}",
+                            "no precompiled SDK crate {selector} in {}",
                             deps.display()
                         ))
                     }
@@ -148,30 +160,88 @@ fn valid_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+fn valid_hash(hash: &str) -> bool {
+    !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+// These are exact Cargo version strings, never ranges or partial matches.
+fn valid_version(version: &str) -> bool {
+    let valid_suffix = |s: &str| {
+        s.split('.').all(|part| {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+    };
+    let mut core = version;
+    for separator in ['+', '-'] {
+        if let Some((value, suffix)) = core.split_once(separator) {
+            if !valid_suffix(suffix) {
+                return false;
+            }
+            core = value;
+        }
+    }
+    core.split('.').count() == 3
+        && core.split('.').all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn versions(directory: &Path) -> Result<BTreeMap<String, String>> {
+    let path = directory.join("rustv-crates.tsv");
+    let data = match fs::read_to_string(&path) {
+        Ok(data) => data,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let mut versions = BTreeMap::new();
+    for (i, line) in data.lines().enumerate() {
+        let (file, version) = line.split_once('\t').unwrap_or_default();
+        if !file.starts_with("lib")
+            || !file.ends_with(".rlib")
+            || file.contains(['/', '\\'])
+            || !valid_version(version)
+            || versions.insert(file.to_owned(), version.to_owned()).is_some()
+        {
+            return Err(format!(
+                "{}:{}: invalid SDK crate version record",
+                path.display(),
+                i + 1
+            ));
+        }
+    }
+    Ok(versions)
+}
+
 // Cargo can build different feature sets for one crate. Keep an explicit
 // ambiguity marker so neither the inventory nor linking chooses by order.
 pub(super) fn catalog(directory: &Path) -> Result<BTreeMap<String, Option<PathBuf>>> {
+    let versions = versions(directory)?;
     let mut entries = BTreeMap::new();
     for entry in fs::read_dir(directory).map_err(|e| format!("{}: {e}", directory.display()))? {
         let file = entry.map_err(|e| e.to_string())?.path();
-        let Some((name, hash)) = file
-            .file_name()
-            .and_then(|s| s.to_str())
-            .and_then(|s| s.strip_prefix("lib"))
+        let Some(filename) = file.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some((name, hash)) = filename
+            .strip_prefix("lib")
             .and_then(|s| s.strip_suffix(".rlib"))
             .and_then(|s| s.rsplit_once('-'))
         else {
             continue;
         };
-        if valid_name(name)
-            && !hash.is_empty()
-            && hash.bytes().all(|b| b.is_ascii_hexdigit())
-            && file.is_file()
-        {
-            entries
-                .entry(name.to_owned())
-                .and_modify(|e| *e = None)
-                .or_insert(Some(file));
+        if valid_name(name) && valid_hash(hash) && file.is_file() {
+            // Match full filenames in this pack only. Never turn a user
+            // supplied selector into a path or guess a version from a hash.
+            entries.insert(format!("{name}#{hash}"), Some(file.clone()));
+            let mut record = |key| {
+                entries
+                    .entry(key)
+                    .and_modify(|e| *e = None)
+                    .or_insert_with(|| Some(file.clone()));
+            };
+            record(name.to_owned());
+            // Metadata can label an existing artifact, never add a path.
+            if let Some(version) = versions.get(filename) {
+                record(format!("{name}@{version}"));
+            }
         }
     }
     Ok(entries)

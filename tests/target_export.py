@@ -81,6 +81,10 @@ def exercise(sdk, work):
         lib = pack / "target-std/lib/rustlib" / target / "lib"
         std, = lib.glob("libstd-*.rlib")
         assert "target-std" in (pack / "sdk.version").read_text(encoding="utf-8").splitlines()
+        for flag in ("--versions", "--variants"):
+            inventory = run(source, "sdk-crates", flag).stdout.splitlines()
+            detached = run(driver, "sdk-crates", "--sdk-root", output, flag).stdout.splitlines()
+            assert detached == [line for line in inventory if line.startswith(target + " ")]
 
         def build(hit):
             args = ["build", "--programs", "apps.toml", "--all-targets", "--sdk-root",

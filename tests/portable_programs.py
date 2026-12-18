@@ -137,12 +137,22 @@ fn main() {
         verify(target, b"42")
 
     chosen = ["--target", primary]
+    variants = run(driver, work, "sdk-crates", "--variants")
+    selected, = [line.split()[1] for line in variants if line.startswith(f"{primary} serde_json#")]
+    file.write_text(MANIFEST.replace("serde_json", selected), encoding="utf-8")
     explicit = work / "explicit cache"
     run(driver, work, *args[:-2], *chosen, "--incremental-dir", explicit)
     assert (explicit / "plain-app" / primary / "rustv-app").is_dir()
     assert (explicit / "mixed" / primary / "rust-host").is_dir()
     assert not list(explicit.rglob("*.rs"))
     verify(primary, b"42")
+    versions = run(driver, work, "sdk-crates", "--versions")
+    choices = [line.split()[1] for line in versions if line.startswith(f"{primary} serde_json@")]
+    if choices:
+        version, = choices
+        file.write_text(MANIFEST.replace("serde_json", version), encoding="utf-8")
+    else:
+        file.write_text(MANIFEST, encoding="utf-8")
     shared.write_text("fn total() -> int { return 43; }\n", encoding="utf-8")
     run(driver, work, *args, *chosen, "--jobs", "2", "--sdk-only",
         RUSTV_INCREMENTAL_DIR=str(work / "incremental"))
@@ -150,6 +160,7 @@ fn main() {
     for target in targets:
         verify(target, b"43" if target == primary else b"42")
 
+    file.write_text(MANIFEST, encoding="utf-8")
     # Partial builds still validate the manifest, but they should not require
     # libraries or compile sources used only by other programs.
     before = snapshot(out)
@@ -214,6 +225,8 @@ fn main() {
         (MANIFEST.replace('"show.rs"', '"../show.rs"'), "relative .rs"),
         (MANIFEST.replace('"show.rv"', '"shared value.rv"'), "duplicate source"),
         (MANIFEST.replace("serde_json", "missing_library"), "missing or ambiguous SDK crate"),
+        (MANIFEST.replace("serde_json", selected + "0"), "missing or ambiguous SDK crate"),
+        (MANIFEST.replace('"serde_json"', f'"{selected}", "serde_json"'), "duplicate SDK crate"),
         (MANIFEST.replace('"serde_json"', '"serde_json", "serde_json"'), "duplicate SDK crate"),
         (MANIFEST.replace('"serde_json"', '"--not-an-option"'), "invalid SDK crate"),
         (MANIFEST.replace('rust-host = "show.rs"', ""), "require rust-host"),

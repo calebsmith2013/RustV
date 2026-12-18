@@ -100,6 +100,27 @@ depend on the kit. Use the exact name shown, including underscores.
 Select a different pack directory with `--sdk-root DIR`, as for
 `rustv1 targets`.
 
+When several archives have the same name, use either of these listings.
+
+- `rustv1 sdk-crates --versions` lists unambiguous `NAME@VERSION`
+  selectors. For example, if the selected targets all list
+  `serde_json@1.0.157`, use `--sdk-crate serde_json@1.0.157` or
+  `sdk-crates = ["serde_json@1.0.157"]` in a program manifest. Versions
+  match exactly. Each target can use a different archive hash. A pack
+  built before the version index was added has no entries in this view.
+- `rustv1 sdk-crates --variants` lists every `NAME#HASH` selector,
+  including different builds of the same version. Copy the entire
+  selector, including the hash after the crate name. This form also
+  works with older compatible packs. The hash is the filename suffix
+  assigned by Cargo and can change when the target, compiler or build
+  settings change. It does not identify a semantic version.
+
+Choose one selector per crate name. In Rust source the import is still
+`serde_json`. A selector must resolve to exactly one file for every
+requested target. When a single hash is absent on another target, use
+an available version selector or build those targets separately. The
+driver never fetches a missing dependency.
+
 Save the following function in `counter.rv`.
 
 ```rustv
@@ -138,9 +159,9 @@ edition 2024, the crate name `rustv_host` and `cfg(rustv_host)`.
 Use trusted Rust sources and SDKs. Native Rust and proc macros keep their
 usual compiler privileges.
 
-- Repeat `--sdk-crate NAME` before the RustV file list for each direct
-  dependency. The driver requires one prebuilt rlib for that name per
-  selected target. Missing or ambiguous crates stop the build.
+- Repeat `--sdk-crate` before the RustV file list for each direct
+  dependency. Use a bare name for an unambiguous crate, or qualify it
+  with an exact version or archive suffix as described above.
 - Add `--test` to build a Rust test executable. Run it only on its matching
   platform. Use `--deny-warnings` for strict checks or `-O` for optimization.
 - Host builds always use the SDK. They do not evaluate Cargo manifests,

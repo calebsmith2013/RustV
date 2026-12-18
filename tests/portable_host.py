@@ -26,6 +26,13 @@ def exercise(sdk, driver, work):
     for target in targets:
         for name in ("serde", "serde_json"):
             assert f"{target} {name}" in inventory
+    variants = run(driver, work, "sdk-crates", "--variants")
+    assert variants == sorted(set(variants)), variants
+    for target in targets:
+        for name in ("serde", "serde_json"):
+            assert sum(line.startswith(f"{target} {name}#") for line in variants) == 1
+    versions = run(driver, work, "sdk-crates", "--versions")
+    assert versions == sorted(set(versions)), versions
     first = targets[0]
     pack = sdk / "targets" / first if (sdk / "targets").is_dir() else sdk
     manifest = (pack / "sdk.version").read_text(encoding="utf-8")
@@ -60,7 +67,16 @@ fn mixed() { assert_eq!(report().value, 42); }
                       '    return n;\n}\n', encoding="utf-8")
     mixed = ["build", "--rust-host", source, "--sdk-only", "--sdk-crate", "serde",
              "--sdk-crate", "serde_json", "--deny-warnings"]
-    run(driver, work, *mixed, "--all-targets", "--jobs", "2", "--out-dir", out,
+    # A new kit can resolve the same version with different target hashes.
+    # Older packs without version records still support unqualified linkage.
+    cross = mixed.copy()
+    choices = {line.split()[1] for line in versions if line.startswith(f"{first} serde_json@")}
+    for target in targets:
+        choices &= {line.split()[1] for line in versions if line.startswith(f"{target} serde_json@")}
+    if choices:
+        selected, = choices
+        cross[cross.index("serde_json")] = selected
+    run(driver, work, *cross, "--all-targets", "--jobs", "2", "--out-dir", out,
         module, helper, "-o", "report")
     for target in targets:
         program = out / target / ("report.exe" if "-windows-" in target else "report")
@@ -73,7 +89,10 @@ fn mixed() { assert_eq!(report().value, 42); }
     # Relative mod and asset paths stay relative to the crate root.
     output = work / ("program" + suffix)
     chosen = ["--target", primary]
-    run(driver, work, *mixed, *chosen, "--test", helper, module, "-o", output)
+    # Select a real artifact, with the bare crate name still available to Rust.
+    selected, = [line.split()[1] for line in variants if line.startswith(f"{primary} serde_json#")]
+    exact = [selected if arg == "serde_json" else arg for arg in mixed]
+    run(driver, work, *exact, *chosen, "--test", helper, module, "-o", output)
     check_target(output, primary)
     if primary == host:
         subprocess.run([output], check=True, timeout=20)
@@ -141,7 +160,13 @@ fn mixed() { assert_eq!(report().value, 42); }
         (["--rust-host", module], "ending in .rs"),
         (["--rust-host", plain, "--sdk-crate", "unknown_package"], "no precompiled SDK crate"),
         (["--rust-host", plain, "--sdk-crate", "serde", "--sdk-crate", "serde"], "duplicate SDK crate"),
+        (["--rust-host", plain, "--sdk-crate", "serde_json", "--sdk-crate", selected], "duplicate SDK crate"),
+        (["--rust-host", plain, "--sdk-crate", selected, "--sdk-crate", "serde_json#ff"], "duplicate SDK crate"),
         (["--rust-host", plain, "--sdk-crate", "serde=foo"], "invalid SDK crate"),
+        *[(["--rust-host", plain, "--sdk-crate", item], "invalid SDK crate")
+          for item in ("#bad", "serde#", "serde##ff", "serde#ff#ff", "serde#zz", "serde#../ff",
+                       "serde@", "serde@2", "serde@1.0", "serde@1.*.0", "serde@1.0.0#ff",
+                       "serde@1.0.0+", "serde@1.0.0+build+bad", "serde@1.0.0-/bad")],
         (["--rust-host", plain, "--sdk-crate", "../lib"], "invalid SDK crate"),
         (["--rust-host", plain, other], "synchronous .rv"),
         (["--sdk-crate", "serde"], "expected --rust-host"),
@@ -173,6 +198,31 @@ fn mixed() { assert_eq!(report().value, 42); }
     for name in ("libone-11.rlib", "libtwo-invalid.rlib", "libnot-a-crate-444.rlib", "libinfo-abcd.rmeta"):
         (deps / name).touch()
     assert run(driver, work, "sdk-crates", "--sdk-root", fixture) == [f"{first} one"]
+    assert run(driver, work, "sdk-crates", "--sdk-root", fixture, "--variants") == [
+        f"{first} demo#aabb", f"{first} demo#ccdd", f"{first} one#11"]
+    assert not run(driver, work, "sdk-crates", "--versions", "--sdk-root", fixture)
+    index = deps / "rustv-crates.tsv"
+    lines = ("libdemo-aabb.rlib\t1.0.0\nlibdemo-ccdd.rlib\t2.0.0-beta.1+dev\n"
+             "libone-11.rlib\t0.1.0\nlibmissing-00.rlib\t2.0.0\n")
+    index.write_text(lines, encoding="utf-8")
+    listed = ["sdk-crates", "--versions", "--sdk-root", fixture]
+    assert run(driver, work, *listed) == [
+        f"{first} demo@1.0.0", f"{first} demo@2.0.0-beta.1+dev", f"{first} one@0.1.0"]
+    # A version can still carry multiple feature or profile variants.
+    index.write_text(lines.replace("2.0.0-beta.1+dev", "1.0.0"), encoding="utf-8")
+    assert run(driver, work, *listed) == [f"{first} one@0.1.0"]
+    run(driver, work, "build", "--sdk-root", fixture, "--target", first, "--rust-host", plain,
+        "--sdk-crate", "demo@1.0.0", "-o", output, fail="ambiguous SDK crate demo@1.0.0")
+    for bad in ("libone-11.rlib\t1.0.0", "liba-1.rlib\twrong", "lib../x.rlib\t1.0.0"):
+        index.write_text(lines + bad, encoding="utf-8")
+        run(driver, work, *listed, fail="invalid SDK crate version record")
+    index.unlink()
+    run(driver, work, "sdk-crates", "--variants", "--versions", fail="sdk-crates")
+    run(driver, work, "sdk-crates", "--variants", "--variants", fail="sdk-crates")
+    run(driver, work, "targets", "--variants", fail="targets")
+    for item in ("demo#aa", "demo#ccdd0", "one#aabb", "one@0.1.0"):
+        run(driver, work, "build", "--sdk-root", fixture, "--target", first, "--rust-host", plain,
+            "--sdk-crate", item, "-o", output, fail=f"no precompiled SDK crate {item}")
     run(driver, work, "build", "--sdk-root", fixture, "--target", first, "--rust-host", plain,
         "--sdk-crate", "demo", "-o", output, fail="ambiguous SDK crate")
     if len(targets) > 1:

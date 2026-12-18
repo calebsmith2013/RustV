@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import tomllib
 
 import lantern_interface
 import platform_runtime
@@ -97,6 +98,7 @@ def install_libraries(sdk, target, env, packages, *, data_libs=False, headless=F
     directory = BUILD / "portable-target"
     deps = sdk / "stdlib-deps"
     deps.mkdir()
+    versions = {}
     if packages:
         (sdk / "packages").mkdir()
     selected = [arg for name in sorted(packages) for arg in ("-p", name)]
@@ -128,11 +130,20 @@ def install_libraries(sdk, target, env, packages, *, data_libs=False, headless=F
                     dest = sdk / "packages" / f"lib{name}.rlib"
                 else:
                     dest = deps / file.name
+                    # Cargo's package ID is opaque. Use the declared version
+                    # of this exact artifact, without storing source paths.
+                    with Path(event["manifest_path"]).open("rb") as manifest:
+                        version = tomllib.load(manifest)["package"].get("version")
+                    if isinstance(version, str):
+                        versions[file.name] = version
             elif "proc-macro" in event["target"]["kind"] and file.suffix in {".dll", ".so", ".dylib"}:
                 dest = deps / file.name
             else:
                 continue
             shutil.copy2(file, dest)
+    with (deps / "rustv-crates.tsv").open("w", encoding="utf-8", newline="\n") as index:
+        for file, version in sorted(versions.items()):
+            print(file, version, sep="\t", file=index)
     for name in LIBRARIES:
         if not (sdk / f"lib{name}.rlib").is_file():
             raise RuntimeError(f"missing {name} for {target}")

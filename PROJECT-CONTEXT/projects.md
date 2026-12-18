@@ -21,7 +21,7 @@ snapshot isolation at all three compiler stages.
 
 The driver reuses target selection, backend flags, link staging and alias
 checks. It rejects the source cache for arbitrary native inputs.
-For `RUSTV_INCREMENTAL_DIR`, `Config::link` in `bootstrap/rust_host.rs`
+For `RUSTV_INCREMENTAL_DIR`, `Options::link_rust_host` in `bootstrap/rust_host.rs`
 gives rustc a separate directory by target, absolute source path and test
 mode. It limits the incremental build to eight codegen units per target.
 A different `RUSTV_MODULE` on every edit invalidates compiler work.
@@ -33,7 +33,24 @@ directory. The driver still runs rustc so it sees live host modules,
 embedded files and environment values. See `tests/portable_host.py` for
 these inputs, busy paths, link failures and target isolation.
 
-`sdk-crates` lists only unambiguous rlib names. An early pipe close
+[Rust host selection](../docs/portable-sdk.md#compile-a-rust-host) uses
+the same catalog for `--sdk-crate` and `sdk-crates` in program manifests.
+`tools/build_portable_sdk.py` records each target rlib's basename and
+explicit package version in `stdlib-deps/rustv-crates.tsv`. The driver
+matches records against files it already found. A missing index leaves
+bare names and exact Cargo suffixes usable. No paths, package IDs or
+guessed versions are needed.
+
+`sdk-crates` lists only unambiguous rlib names by default. Use
+`--versions` for exact `name@version` entries that resolve uniquely,
+or `--variants` for target-specific `name#hash` entries. Repeat builds
+of one version can have different features, so never choose by directory
+order. The linker still binds a single bare Rust name. The detached
+pack check in `tests/target_export.py` compares both inventories.
+Run `python3 tests/portable_programs.py PATH_TO_KIT` for manifest
+selection and failure handling.
+
+An early pipe close
 ends the listing successfully. Other write errors still fail. Crate names do not
 guarantee available versions or features. Run
 `python3 tests/portable_host.py PATH_TO_KIT` on the two installed stages.

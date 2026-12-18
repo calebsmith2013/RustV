@@ -4,6 +4,8 @@
 
 ### Added
 
+- Rust hosts and program manifests can [select a precompiled crate](docs/portable-sdk.md#compile-a-rust-host) by exact version or Cargo archive suffix. Use `sdk-crates --versions` to find a selector shared by several targets, or `sdk-crates --variants` for a specific build.
+
 ### Changed
 
 ### Fixed

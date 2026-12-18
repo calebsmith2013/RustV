@@ -136,6 +136,7 @@ pub struct Options {
     pub(super) host_config: super::rust_host::Config,
     cache: Option<PathBuf>,
     root: Option<PathBuf>,
+    crate_qualifier: Option<char>,
     requested: Vec<String>,
     all: bool,
     dir: Option<PathBuf>,
@@ -154,7 +155,8 @@ impl Options {
             incremental: env::var_os("RUSTV_INCREMENTAL_DIR").filter(|s| !s.is_empty()).map(PathBuf::from),
             ..Options::default()
         };
-        let list = args.first().is_some_and(|s| s == "targets" || s == "sdk-crates");
+        let crates = args.first().is_some_and(|s| s == "sdk-crates");
+        let list = crates || args.first().is_some_and(|s| s == "targets");
         let export = args.first().is_some_and(|s| s == "targets") && args.iter().any(|s| s == "--export");
         let usage = if export { target_export::USAGE } else { USAGE };
         if !list && args.first().is_none_or(|s| s != "build") {
@@ -185,6 +187,13 @@ impl Options {
                     options.requested.push(target);
                 }
                 _ if export => return Err(target_export::USAGE.into()),
+                Some("--variants") if crates && options.crate_qualifier.is_none() => {
+                    options.crate_qualifier = Some('#');
+                }
+                Some("--versions") if crates && options.crate_qualifier.is_none() => {
+                    options.crate_qualifier = Some('@');
+                }
+                _ if crates => return Err(super::rust_host::USAGE.into()),
                 _ if list => return Err(USAGE.into()),
                 Some("--programs") if options.programs.is_none() => {
                     options.programs = Some(value()?.into());
@@ -350,7 +359,8 @@ impl Options {
         for pack in self.packs(exe.parent().ok_or("missing compiler directory")?, true)? {
             let index = super::rust_host::catalog(&pack.lib.join("stdlib-deps"))?;
             for (name, path) in index {
-                if path.is_some() {
+                let qualifier = name.chars().find(|&c| matches!(c, '#' | '@'));
+                if path.is_some() && qualifier == self.crate_qualifier {
                     if let Err(error) = writeln!(out, "{} {name}", pack.target) {
                         if error.kind() == io::ErrorKind::BrokenPipe {
                             return Ok(());
