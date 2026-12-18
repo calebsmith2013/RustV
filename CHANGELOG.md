@@ -8,11 +8,11 @@
 
 - Windows GNU targets built with `--prebuilt-runtime --embed-cargo` now include a resource compiler. A [native project](docs/native-projects.md) using an exported target can embed icons, versions and manifests without a separate MinGW installation. Set `RC` for resource scripts that require a system SDK or other compiler options.
 
+- Prebuilt Windows GNU targets now include a fallback for `nanosleep64` in libraries compiled with newer MinGW headers. Rebuild and re-export older Windows targets to use it.
+
 ### Changed
 
 ### Fixed
-
-- The prebuilt Windows GNU linker now resolves `nanosleep64` from libraries compiled with newer MinGW headers. Rebuild and re-export older Windows targets to pick up the fix.
 
 ## [0.0.8](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.8) — 2026-12-18
 
