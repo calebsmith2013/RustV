@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 
+from portable_sdk import check_target
+
 ROOT = Path(__file__).resolve().parents[1]
 KIT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "build"
 TARGET = sys.argv[2] if len(sys.argv) > 2 else None
@@ -37,6 +39,7 @@ with tempfile.TemporaryDirectory(prefix="RustV native packs ") as folder:
     user = root / "modules/tool"
     history = box / "history"
     env = dict(os.environ, CARGO_HOME=str(box / "cargo"), CARGO_NET_OFFLINE="true",
+               DEP_COUNT_DATA_PRIVATE="ambient-value",
                RUSTV_BUILD_HISTORY=str(history), PYTHONDONTWRITEBYTECODE="1")
     write(root / "RustV.toml", "[workspace]\n")
     write(root / "Cargo.toml", """[workspace]
@@ -47,13 +50,22 @@ resolver = "2"
 measure = { path = "vendor/count", package = "count" }
 """)
     package(root / "vendor/add", "add", "", "pub fn plus(a: u64) -> u64 { a + 1 }\n")
-    package(root / "vendor/count", "count", '[dependencies]\nadd = { path = "../add" }\n',
+    package(root / "vendor/count", "count", 'links = "count-data"\n[dependencies]\nadd = { path = "../add" }\n',
             "pub fn number() -> u64 { add::plus(5) }\n")
     write(root / "vendor/count/build.rs", """fn main() {
     use std::io::Write;
     let native = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     std::fs::write(native.join("libmarker.a"), b"!<arch>\\n").unwrap();
     std::fs::write(native.join("ignored-private-data.txt"), b"fixture").unwrap();
+    std::fs::write(native.join("settings.txt"), b"native data").unwrap();
+    let index = format!("[{:?}]", native.join("settings.txt"));
+    std::fs::write(native.join("index.json"), index).unwrap();
+    println!("cargo:format=example");
+    println!("cargo:settings={}", native.join("settings.txt").display());
+    println!("cargo:index={}", native.join("index.json").display());
+    if let Some(path) = std::env::var_os("RUSTV_TEST_OUTSIDE") {
+        println!("cargo:outside={}", std::path::Path::new(&path).display());
+    }
     println!("cargo:rustc-link-search=native={}", native.display());
     let mut f = std::fs::OpenOptions::new().create(true).append(true)
         .open(std::env::var("RUSTV_BUILD_HISTORY").unwrap()).unwrap();
@@ -67,10 +79,18 @@ pub fn number(_: proc_macro::TokenStream) -> proc_macro::TokenStream {
     "3u64".parse().unwrap()
 }
 """)
+    package(root / "modules/local", "local", "", "")
+    write(root / "modules/local/build.rs", """fn main() {
+    assert!(std::env::var_os("DEP_COUNT_DATA_FORMAT").is_none());
+    assert!(std::env::var_os("DEP_COUNT_DATA_SETTINGS").is_none());
+}
+""")
     package(root / "modules/scalar", "scalar", '[dependencies]\nmeasure.workspace = true\n',
             "pub fn scale() -> u64 { measure::number() }\n")
     package(user, "sample-tool", """[dependencies]
+measure.workspace = true
 scalar = { path = "../scalar" }
+local = { path = "../local" }
 declare = { path = "../../vendor/declare", optional = true }
 [build-dependencies]
 measure.workspace = true
@@ -84,6 +104,12 @@ pub fn value() -> u64 { 0 }
 """)
     write(user / "build.rs", """fn main() {
     assert_eq!(measure::number(), 6);
+    assert_eq!(std::env::var("DEP_COUNT_DATA_FORMAT").unwrap(), "example");
+    let settings = std::env::var_os("DEP_COUNT_DATA_SETTINGS").unwrap();
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), "native data");
+    let index = std::env::var_os("DEP_COUNT_DATA_INDEX").unwrap();
+    assert_eq!(std::fs::read_to_string(index).unwrap(), format!("[{:?}]", settings));
+    assert!(std::env::var_os("DEP_COUNT_DATA_PRIVATE").is_none());
     println!("cargo:rustc-env=LABEL={}", include_str!("../scalar/title.txt"));
 }
 """)
@@ -127,6 +153,12 @@ fn main() {
         else:
             assert result.returncode and expected in result.stderr, result.stderr
 
+    external = box / "outside.txt"
+    write(external, "unrelated file")
+    env["RUSTV_TEST_OUTSIDE"] = str(external)
+    invoke("prepare", "unsupported build metadata file")
+    del env["RUSTV_TEST_OUTSIDE"]
+    assert not archive.exists()
     invoke("prepare")
     count = history.read_bytes()
     assert count and count.splitlines() == [b"dependency"] * len(count.splitlines())
@@ -136,6 +168,10 @@ fn main() {
     assert list(archive.rglob("libmarker.a"))
     assert not list(archive.rglob("ignored-private-data.txt"))
     plan = json.loads((archive / "pack.json").read_bytes())
+    assert list(plan["scripts"]) == ["modules/tool/env"]
+    assert "ambient-value" not in str(plan)
+    assert [f.read_bytes() for f in archive.rglob("settings.txt")] == [b"native data"]
+    assert str(box) not in next(archive.rglob("index.json")).read_text(encoding="utf-8")
     assert not any("scalar" in p for p in plan["files"])
     archive = archive.rename(box / "moved library pack")
     env["CARGO_HOME"] = str(home)
@@ -146,12 +182,7 @@ fn main() {
     if TARGET is None:
         assert subprocess.check_output([binary], text=True).strip() == "answer 10"
     else:
-        with binary.open("rb") as f:
-            header = f.read(4)
-        if "windows" in TARGET:
-            assert header.startswith(b"MZ")
-        if "linux" in TARGET:
-            assert header == b"\x7fELF"
+        check_target(binary, TARGET)
     before = binary.stat().st_mtime_ns
     invoke("build")
     assert binary.stat().st_mtime_ns == before
@@ -205,4 +236,4 @@ fn main() {
         invoke("build", "expected regular file")
     assert history.read_bytes() == count
 
-print("Native pack relocation, proc macros, transitive dependencies, build scripts, edits and stale inputs passed")
+print("Native pack relocation, proc macros, transitive dependencies, build metadata, edits and stale inputs passed")

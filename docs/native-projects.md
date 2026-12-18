@@ -141,8 +141,8 @@ home, manifest copies and output cache. The example produces
 one trusted project. On POSIX systems with precise change times, the
 adapter can reuse verification of unchanged files. It rechecks directory
 entries on every build. A fresh output directory always verifies every
-library. An explicit target adds its triple
-before the profile. A changed lockfile, manifest, vendor tree, compiler,
+library. An explicit target adds its triple before the profile.
+A changed lockfile, manifest, vendor tree, compiler,
 profile or feature selection requires a fresh pack and output directory.
 
 This workflow covers normal application builds. Use regular project
@@ -150,8 +150,16 @@ commands to run tests. Keep local external path dependencies under a
 workspace-level `vendor` directory, outside the workspace membership.
 All member projects must live inside the staged root. The pack handles
 Rust library dependencies and native search paths inside Cargo's output
-tree. Projects that need other native search paths, dependency source
-trees or custom build-script metadata should use the normal Cargo build.
+tree.
+
+If an external package declares Cargo `links`, each local build script
+receives its own dependency metadata through `DEP_*` variables. The pack
+can carry simple values, individual files and JSON arrays of absolute
+file paths. File inputs must be inside the declaring package's source
+or build output directory. A pack can therefore include files supplied
+by third-party packages. Review them before sharing a pack.
+Use the normal Cargo build for other native search paths, directory
+trees, compound paths or metadata that needs the original source tree.
 
 ## Show editor locations
 

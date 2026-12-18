@@ -143,11 +143,22 @@ for the browser checks.
 `tools/native_pack.py` prepares external libraries for a staged workspace.
 It uses Cargo's target descriptions to create inert local packages. The
 real workspace sources and build scripts stay out of the dependency build.
-The [native adapter](../tools/native_pack.rv) records only dependency and
-search path arguments plus local feature selections. Cargo's JSON artifacts
-identify transitive libraries. Use these records across Cargo versions
-with different layouts. Never copy an entire cache or retain raw compiler
+The [native adapter](../tools/native_pack.rv) records dependency and
+search path arguments, local feature selections and direct build script
+metadata. Cargo's JSON artifacts identify transitive libraries. Use these
+records across Cargo versions with different layouts. Never copy an
+entire cache or retain raw compiler
 commands, environment dumps or application source in a pack.
+
+Format 2 adds scoped Cargo `links` metadata. Prepare with a clean
+`DEP_*` environment. Inert build scripts record Cargo's direct inputs
+by member. Restrict file reads to the corresponding external crate
+and its generated outputs. JSON path lists refer to packed inputs.
+On the consumer, an adapter launches the original local script with
+that member's relocated values. Cargo can put the build script hash
+on its filename or in a parent directory. Check both the stable and
+embedded toolchains. Keep the metadata test's unrelated member,
+ambient value and out-of-tree rejection cases.
 
 At build time a separate manifest tree retains local dependencies, assets,
 build scripts and features. A private Cargo home and a local-only lockfile

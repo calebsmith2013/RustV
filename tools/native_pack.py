@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 WRAPPER = HERE / "native_pack.rv"
 EXE = ".exe" if os.name == "nt" else ""
 DEPENDENCIES = ("dependencies", "build-dependencies", "dev-dependencies")
-FORMAT = 1
+FORMAT = 2
 
 
 def relative(name):
@@ -107,7 +107,7 @@ def put(root, name, data):
 def toolchain(options):
     env = os.environ.copy()
     for key in list(env):
-        if key.startswith("RUSTV_PACK_") or key in (
+        if key.startswith(("RUSTV_PACK_", "DEP_")) or key in (
             "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_TARGET_DIR", "CARGO_BUILD_TARGET",
             "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_BUILD_DIR",
         ):
@@ -239,16 +239,24 @@ def local_manifest(path, members, member):
     return ("\n".join(lines) + "\n").encode()
 
 
-def libraries(events, stubs, artifacts, destination, members, target):
+def libraries(events, stubs, artifacts, destination, members, target, roots):
     """Take only external outputs named by this Cargo build, never a whole cache."""
     local = set()
     externs = {}
     dirs = set()
+    scripts = {}
+    sources = {}
     for message in events:
+        if message["reason"] == "build-script-executed":
+            folder = Path(message["out_dir"]).resolve()
+            folder.relative_to(artifacts)
+            scripts.setdefault(message["package_id"], set()).add(folder)
         if message["reason"] != "compiler-artifact":
             continue
         manifest = Path(message["manifest_path"]).resolve()
         member = manifest.is_relative_to(stubs) and manifest.relative_to(stubs).as_posix() in members
+        if not member and "custom-build" in message["target"]["kind"]:
+            sources[message["package_id"]] = manifest
         for path in map(Path, message["filenames"]):
             path = path.resolve()
             if member:
@@ -266,7 +274,77 @@ def libraries(events, stubs, artifacts, destination, members, target):
             shutil.copyfile(path, dest)
             dirs.add(folder)
             externs[path] = relative.as_posix()
+    for package_id, manifest in sources.items():
+        package = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]
+        if package.get("links"):
+            prefix = "DEP_" + package["links"].upper().replace("-", "_") + "_"
+            roots[prefix] = {manifest.parent, *scripts.get(package_id, ())}
     return local, externs, dirs
+
+
+def script_inputs(records, destination, roots):
+    """Save direct links metadata, including files and JSON arrays of file paths."""
+    inputs = {}
+    copied = {}
+
+    def copy_file(path, allowed):
+        if (not path.is_absolute() or path.is_symlink() or
+                not any(path.resolve().is_relative_to(d) for d in allowed) or not path.is_file()):
+            raise ValueError(f"unsupported build metadata file: {path.name}")
+        if path not in copied:
+            name = f"metadata/{len(copied)}/{path.name}"
+            put(destination, relative(name), path.read_bytes())
+            copied[path] = name
+        return copied[path]
+
+    for name, _ in files(records):
+        data = (records / name).read_bytes().decode().split("\0")
+        values = {}
+        for key, value in zip(data[::2], data[1::2], strict=True):
+            prefix = max((p for p in roots if key.startswith(p)), key=len, default=None)
+            if not prefix or key in values:
+                raise ValueError(f"unexpected dependency metadata: {key}")
+            allowed = roots[prefix]
+            if Path(value).is_absolute():
+                path = Path(value)
+                # A build script can publish a JSON index of generated files.
+                # Store its members separately so the list can move with the pack.
+                ref = copy_file(path, allowed)
+                try:
+                    index = json.loads((destination / ref).read_bytes())
+                except (ValueError, UnicodeError):
+                    index = None
+                if isinstance(index, list) and index and all(
+                        isinstance(p, str) and Path(p).is_absolute() for p in index):
+                    entries = [copy_file(Path(p), allowed) for p in index]
+                    (destination / ref).write_bytes(json.dumps(entries).encode())
+                    values[key] = {"index": ref}
+                else:
+                    values[key] = {"file": ref}
+            elif "/" in value or "\\" in value or "\n" in value:
+                raise ValueError(f"unsupported build metadata value for {key}")
+            else:
+                values[key] = {"value": value}
+        inputs[name] = values
+    return inputs
+
+
+def restore_scripts(records, cache, libraries):
+    for name, values in records.items():
+        data = []
+        for key, item in sorted(values.items()):
+            if "index" in item:
+                ref = relative(item["index"])
+                entries = json.loads((libraries / ref).read_bytes())
+                paths = [str(libraries / relative(p)) for p in entries]
+                put(cache, ref, json.dumps(paths).encode())
+                value = str(cache / ref)
+            elif "file" in item:
+                value = str(libraries / relative(item["file"]))
+            else:
+                value = item["value"]
+            data.extend([key, value])
+        put(cache / "scripts", relative(name), "\0".join(data).encode())
 
 
 def bind_records(records, objects, pack, libraries):
@@ -332,13 +410,16 @@ def prepare(options, env):
         data = recipe(options, env)
         env.update(RUSTC_WORKSPACE_WRAPPER=adapter(options.kit, work, env),
                    RUSTV_PACK_WORK=str(stubs), RUSTV_PACK_UNITS=str(work / "records"),
+                   RUSTV_PACK_META=str(work / "scripts"),
                    RUSTV_PACK_CAPTURE="1", CARGO_TARGET_DIR=str(objects))
         args = command(options) + ["--message-format=json-render-diagnostics"]
+        roots = {}
         with tempfile.TemporaryFile(mode="w+b") as events:
             subprocess.run(args, cwd=stubs, env=env, check=True, stdout=events)
             events.seek(0)
-            built = libraries(map(json.loads, events), stubs, objects, pack / "lib", members, options.target)
+            built = libraries(map(json.loads, events), stubs, objects, pack / "lib", members, options.target, roots)
         units = bind_records(work / "records", objects, pack, built)
+        data["scripts"] = script_inputs(work / "scripts", pack / "lib", roots)
         data.update(members=members, source=inputs, units=units, files=inventory(pack / "lib"))
         if source_id(options.source, members) != inputs:
             raise ValueError("project dependencies changed during preparation")
@@ -414,10 +495,12 @@ def build(options, env):
         os.replace(f.name, snapshot)
     for name, values in data["units"].items():
         put(cache / "units", relative(name), "\0".join(values).encode())
+    restore_scripts(data["scripts"], cache, pack / "lib")
     wrapper = cache / ("native-pack" + EXE)
     if not wrapper.exists():
         adapter(options.kit, cache, env)
     env.update(RUSTC_WRAPPER=str(wrapper), RUSTV_PACK_WORK=str(work), CARGO_HOME=str(cache / "home"),
+               RUSTV_PACK_META=str(cache / "scripts"),
                RUSTV_PACK_UNITS=str(cache / "units"), RUSTV_PACK_LIBS=str(pack / "lib"),
                CARGO_TARGET_DIR=str(output))
     if not (work / "Cargo.lock").exists():
