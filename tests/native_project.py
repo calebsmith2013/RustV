@@ -153,6 +153,28 @@ def conversion_workers(root, project):
     project("emit", port, "-o", roundtrip, jobs=5)
     assert snapshot(original) == snapshot(roundtrip)
 
+    # Keep the actual checked lowering for tools that immediately assemble
+    # a mixed backend. It is an output snapshot, never a source of truth.
+    checked = root / "with checked output"
+    project("import", original, "-o", checked, "--keep-lowered", jobs=4)
+    native = {n: v for n, v in snapshot(checked).items() if ".rustv" not in n.parts}
+    assert native == snapshot(single) and not (single / ".rustv").exists()
+    lowered = checked / ".rustv/lowered"
+    assert snapshot(lowered) == {p: v for p, v in snapshot(original).items() if p.suffix == ".rs"}
+    (lowered / "src/item_1.rs").write_bytes(b"stale")
+    emitted = root / "after snapshot edit"
+    project("emit", checked, "-o", emitted)
+    assert snapshot(emitted) == snapshot(original)
+    project("import", original, "-o", checked, "--keep-lowered", fail=True)
+    invalid = original / "src/invalid.rs"
+    invalid.write_text("fn unfinished(")
+    failed = root / "failed import"
+    project("import", original, "-o", failed, "--keep-lowered", fail=True)
+    assert not failed.exists()
+    invalid.unlink()
+    project("emit", checked, "-o", failed, "--keep-lowered", fail=True)
+    assert not failed.exists()
+
     # Ordinary modules invoke separate emit-sync processes. Simultaneous
     # translations must never share a scratch directory or an output file.
     for i in range(12):

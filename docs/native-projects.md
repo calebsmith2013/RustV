@@ -30,6 +30,19 @@ module must lower back to its input bytes, including comments and line
 endings. An import reuses the syntax tree when a conversion step restores
 the same text. A syntax error or ambiguous rewrite stops the import.
 
+If your build tool immediately needs both representations, run
+`rustv1 project import original -o port --keep-lowered`. The editable
+files are unchanged. For each imported module, the importer also writes
+the result of its round-trip check to `port/.rustv/lowered`, preserving
+the relative path and `.rs` extension. This costs extra memory during
+conversion and disk space for a second copy of the module text. The
+snapshot excludes assets and manifests. It is safe to remove after use.
+
+Use these outputs only with the matching import. Check the importer
+identity, original content and corresponding `.rv` file before reusing
+a result. Always lower overrides and edited modules separately. The SDK
+ignores this snapshot on later imports, verification, staging and emission.
+
 Multi-file conversions use up to four workers by default, limited by
 available CPUs and the number of modules. Set `RUSTV_PROJECT_JOBS` to an
 integer from 1 to 32 to choose the worker limit. Use 1 for serial

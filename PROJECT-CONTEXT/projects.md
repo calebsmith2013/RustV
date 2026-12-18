@@ -141,6 +141,14 @@ unit tests cover both paths, including changes in byte offsets and syntax
 errors after a different declaration. Run `cargo test --locked
 --manifest-path tools/rust-import/Cargo.toml`.
 
+`project import SOURCE -o PORT --keep-lowered` retains the checked
+`rebuilt` string returned by `project_syntax::import_pair`. After the
+whole batch succeeds, `project.rs` writes only those modules under
+`PORT/.rustv/lowered`. Do not consult the snapshot on subsequent builds
+or use it as a stage index. `tests/native_project.py` compares the two
+representations, checks that editing a snapshot cannot change emission
+and verifies that a syntax error leaves no output directory.
+
 Before matching a canonical generated file to its workspace, canonicalize
 the temporary root too. Otherwise short diagnostics on macOS can point at
 the generated Rust files when the system temporary path starts at `/var`.

@@ -493,6 +493,11 @@ fn lower_checked(
 }
 
 pub fn import(source: &str) -> Result<String, String> {
+    import_pair(source).map(|(native, _)| native)
+}
+
+/// Return the actual output of the round-trip check alongside the translation.
+pub fn import_pair(source: &str) -> Result<(String, String), String> {
     let (prefix, code) = parts(source);
     let mut tree = parse(code)?;
     let text = body(code, &tree, Import, None)?;
@@ -523,7 +528,7 @@ pub fn import(source: &str) -> Result<String, String> {
             "line {line}: native import changed source on round trip"
         ));
     }
-    Ok(output)
+    Ok((output, rebuilt))
 }
 
 #[cfg(test)]

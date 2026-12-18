@@ -18,7 +18,7 @@ use std::{
     process::Command,
 };
 
-const HELP: &str = "rustv1 project import SOURCE -o NEW_DIRECTORY
+const HELP: &str = "rustv1 project import SOURCE -o NEW_DIRECTORY [--keep-lowered]
 rustv1 project emit PROJECT -o NEW_DIRECTORY [--modules-only]
 rustv1 project verify PROJECT
 rustv1 project stage PROJECT
@@ -57,6 +57,12 @@ pub fn run(args: Vec<OsString>) -> Result<(), String> {
             };
             convert(root, Some(Path::new(&args[3])), mode, false)
         }
+        "import" if args.len() == 5 && args[2] == "-o" && args[4] == "--keep-lowered" => convert(
+            root,
+            Some(Path::new(&args[3])),
+            Conversion::KeepLowered,
+            false,
+        ),
         "emit" if args.len() == 5 && args[2] == "-o" && args[4] == "--modules-only" => {
             convert(root, Some(Path::new(&args[3])), Conversion::Emit, true)
         }
@@ -210,6 +216,7 @@ fn files(root: &Path, sub: &Path, output: &mut Vec<PathBuf>) -> Result<(), Strin
 
 enum Conversion<'a> {
     Import,
+    KeepLowered,
     Emit,
     // The previous tree, if any, supplies unchanged generated files.
     Stage(Option<&'a Path>, Option<&'a cache::Index>),
@@ -221,7 +228,8 @@ fn convert(
     mode: Conversion<'_>,
     modules_only: bool,
 ) -> Result<(), String> {
-    let importing = matches!(mode, Conversion::Import);
+    let keep_lowered = matches!(mode, Conversion::KeepLowered);
+    let importing = keep_lowered || matches!(mode, Conversion::Import);
     let for_cargo = matches!(mode, Conversion::Stage(..));
     let (previous, index) = match mode {
         Conversion::Stage(previous, index) => (previous, index),
@@ -254,8 +262,12 @@ fn convert(
     let converted = workers::translate(modules.len(), |i| {
         let input = root.join(modules[i]);
         let source = read(&input)?;
+        let mut checked = None;
         let result = if importing {
-            syntax::import(&source)
+            syntax::import_pair(&source).map(|(native, rebuilt)| {
+                checked = keep_lowered.then_some(rebuilt);
+                native
+            })
         } else if let Some(index) = index.filter(|_| source.starts_with(syntax::HEADER)) {
             let old = previous.map(|root| root.join(modules[i].with_extension(format)));
             index.lower(&source, old.as_deref())
@@ -264,7 +276,10 @@ fn convert(
         };
         let synchronous = !importing && !source.starts_with(syntax::HEADER);
         // Verification does not need to retain the generated source text.
-        Ok::<_, String>((synchronous, result.map(|code| destination.map(|_| code))))
+        Ok::<_, String>((
+            synchronous,
+            result.map(|code| destination.map(|_| (code, checked))),
+        ))
     })?;
     for (path, conversion) in modules.into_iter().zip(converted) {
         let (synchronous, result) = conversion?;
@@ -272,7 +287,7 @@ fn convert(
         match result {
             Ok(code) => {
                 if let Some(code) = code {
-                    pending.push((path, code));
+                    pending.push(code);
                 }
                 translated += 1;
             }
@@ -307,7 +322,15 @@ fn convert(
             };
             if path.extension().is_some_and(|s| s == extension) {
                 out.set_extension(format);
-                let (_, code) = sources.next().unwrap();
+                let (code, checked) = sources.next().unwrap();
+                if let Some(bytes) = checked {
+                    // Keep only module outputs. Normal discovery ignores .rustv
+                    // so subsequent edits always use the editable sources.
+                    let snapshot = dir.join(".rustv/lowered").join(path);
+                    fs::create_dir_all(snapshot.parent().unwrap()).map_err(|e| e.to_string())?;
+                    std::io::Write::write_all(&mut file(&snapshot)?, bytes.as_bytes())
+                        .map_err(|e| e.to_string())?;
+                }
                 if let Some(old) = previous {
                     let old = old.join(path.with_extension(format));
                     if workspace::same_source(&old, code.as_bytes(), &out) {
