@@ -341,6 +341,7 @@ def main():
         install_importer(sdk, host)
         for name in ("native_pack.py", "native_pack.rv"):
             shutil.copy2(ROOT / "tools" / name, sdk / name)
+        shutil.copy2(ROOT / "tools/native_test.rv", sdk / "native_test.rv")
         shutil.copy2(ROOT / "LICENSE", sdk)
         if many:
             shutil.copy2(ROOT / "VERSION", sdk)

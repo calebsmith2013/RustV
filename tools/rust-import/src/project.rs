@@ -22,6 +22,7 @@ rustv1 project verify PROJECT
 rustv1 project stage PROJECT
 rustv1 project prepare PROJECT --pack DIR [PACK_OPTIONS]
 rustv1 project build PROJECT --pack DIR --target-dir OUTPUT [PACK_OPTIONS]
+rustv1 project test PROJECT --pack DIR --target-dir OUTPUT --package NAME (--test-lib | --test-bin BIN) [--filter TEXT]
 rustv1 project build|check|test|run PROJECT [-- CARGO_ARGS...]
 rustv1 project translate FILE.rs
 rustv1 project lower FILE.rv";
@@ -67,7 +68,7 @@ pub fn run(args: Vec<OsString>) -> Result<(), String> {
             println!("{}", staged.root.display());
             Ok(())
         }
-        "prepare" | "build"
+        "prepare" | "build" | "test"
             if args.len() > 2
                 && args[2] != "--"
                 && args[2..]

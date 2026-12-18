@@ -163,6 +163,26 @@ compare every project with its offline ZIP. Test collisions and a missing
 or mismatched manual there. See [editor context](editor.md#function-exercises)
 for the browser checks.
 
+## Unit test dependencies
+
+Follow the [test pack commands](../docs/native-projects.md#reuse-unit-test-dependencies).
+`test` with an explicit `--pack` also uses the installed pack helper.
+The selector identifies one binary or the package library. Cargo invokes
+the compiler with `--test` and can omit the crate type. The
+[test adapter](../tools/native_test.rv) records these units with the
+internal type `test` and passes the original arguments to the compiler.
+It delegates all other calls, including local build script execution, to
+the application adapter. This keeps an application pack's compiler
+identity unchanged. Only a test pack records the extra adapter digest
+and the selected test target.
+
+Run `python3 tests/native_test.py build` on a built SDK. With an
+installed target triple as a second argument the fixture inspects both
+executables and checks the foreign execution guard. The host test
+changes a RustV function after moving the pack and removing the
+original dependency. It checks that the selected test sees the edit,
+the build step runs no tests and the consumer uses no Cargo registry.
+
 ## Native dependency packs
 
 In [the project driver](../tools/rust-import/src/project.rs), route

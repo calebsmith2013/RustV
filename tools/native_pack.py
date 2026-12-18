@@ -21,6 +21,7 @@ import tomllib
 
 HERE = Path(__file__).resolve().parent
 WRAPPER = HERE / "native_pack.rv"
+TEST_WRAPPER = HERE / "native_test.rv"
 EXE = ".exe" if os.name == "nt" else ""
 DEPENDENCIES = ("dependencies", "build-dependencies", "dev-dependencies")
 FORMAT = 2
@@ -128,6 +129,8 @@ def toolchain(options):
             prior = env.get("DYLD_LIBRARY_PATH")
             env["DYLD_LIBRARY_PATH"] = str(libs) + (os.pathsep + prior if prior else "")
     env["CARGO_NET_OFFLINE"] = "true"
+    if options.test_lib or options.test_bin:
+        env["RUSTV_PACK_TEST"] = "lib" if options.test_lib else "bin:" + options.test_bin
     return env
 
 
@@ -138,26 +141,37 @@ def cargo(env):
 def identity(env):
     flags = {k: v for k, v in env.items() if k in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS")
              or k.startswith("CARGO_PROFILE_") or k.endswith("_RUSTFLAGS")}
-    return {
+    info = {
         "rustc": subprocess.check_output([env.get("RUSTC", "rustc"), "-vV"], text=True, env=env),
         "cargo": subprocess.check_output([cargo(env), "--version"], text=True, env=env).strip(),
         "flags": hashlib.sha256(json.dumps(flags, sort_keys=True).encode()).hexdigest(),
         "adapter": digest(WRAPPER),
     }
+    if "RUSTV_PACK_TEST" in env:
+        info.update(test=env["RUSTV_PACK_TEST"], test_adapter=digest(TEST_WRAPPER))
+    return info
 
 
 def adapter(kit, work, env):
     exe = work / ("native-pack" + EXE)
-    with (work / "native_pack.rs").open("wb") as out:
-        subprocess.run([kit / ("rustv1" + EXE), "project", "lower", WRAPPER],
-                       env=env, stdout=out, check=True)
-    subprocess.run([env.get("RUSTC", "rustc"), "--edition=2021", work / "native_pack.rs", "-o", exe],
+    sources = [WRAPPER, TEST_WRAPPER] if "RUSTV_PACK_TEST" in env else [WRAPPER]
+    for source in sources:
+        entry = work / source.with_suffix(".rs").name
+        with entry.open("wb") as out:
+            subprocess.run([kit / ("rustv1" + EXE), "project", "lower", source],
+                           env=env, stdout=out, check=True)
+    subprocess.run([env.get("RUSTC", "rustc"), "--edition=2021", entry, "-o", exe],
                    env=env, check=True)
     return str(exe)
 
 
 def command(options, env):
-    args = [cargo(env), "build", "--frozen"]
+    testing = options.test_lib or options.test_bin
+    args = [cargo(env), "test" if testing else "build", "--frozen"]
+    if testing:
+        args.extend(["--lib"] if options.test_lib else ["--bin", options.test_bin])
+        if options.action != "test":
+            args.append("--no-run")
     for name in options.package:
         args.extend(["--package", name])
     if options.target:
@@ -168,6 +182,8 @@ def command(options, env):
         args.append("--release")
     if options.jobs:
         args.extend(["--jobs", str(options.jobs)])
+    if options.filter:
+        args.extend(["--", options.filter])
     return args
 
 
@@ -640,7 +656,11 @@ def build(options, env):
 
 def parse():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "build"))
+    parser.add_argument("action", choices=("prepare", "build", "test"))
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--test-bin", metavar="NAME", help="pack unit tests for a binary target")
+    selection.add_argument("--test-lib", action="store_true", help="pack unit tests for a library target")
+    parser.add_argument("--filter", help="run matching test names only (test action)")
     parser.add_argument("source", type=Path, help="staged native project with Cargo.lock")
     parser.add_argument("--pack", type=Path, required=True)
     parser.add_argument("--kit", type=Path, default=HERE, help="directory containing rustv1 and rustv-import")
@@ -654,6 +674,15 @@ def parse():
     args = parser.parse_args()
     if args.action == "build" and not args.target_dir:
         parser.error("provide --target-dir for build")
+    testing = args.test_lib or args.test_bin is not None
+    if args.test_bin is not None and not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", args.test_bin):
+        parser.error("expected a binary name for --test-bin")
+    if testing and len(args.package) != 1:
+        parser.error("select one --package for a test pack")
+    if args.action == "test" and (not testing or not args.target_dir):
+        parser.error("test requires --target-dir and --test-lib or --test-bin")
+    if args.filter is not None and (args.action != "test" or not args.filter.strip() or args.filter.startswith("-")):
+        parser.error("--filter requires test and a nonempty test name")
     if args.jobs is not None and args.jobs < 1:
         parser.error("jobs must be positive")
     if args.target and not re.fullmatch(r"[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)+", args.target):
@@ -676,6 +705,9 @@ if __name__ == "__main__":
     options = parse()
     try:
         env = toolchain(options)
+        if options.action == "test" and options.target:
+            if f"host: {options.target}" not in identity(env)["rustc"].splitlines():
+                raise ValueError("use build to compile tests for another platform")
         if options.action == "prepare":
             guard = exclusive(options.target_dir) if options.target_dir else nullcontext()
             with exclusive(options.pack), guard:

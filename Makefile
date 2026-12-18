@@ -79,6 +79,9 @@ SDK_HELPERS := build/cargo_build.py build/native_pack.py build/native_pack.rv
 bootstrap: build/rustv0 build/rustv-import build/sdk.version $(SDK_HELPERS)
 compiler: build/rustv build/rustv-import build/sdk.version $(SDK_HELPERS)
 
+SDK_HELPERS += build/native_test.rv
+bootstrap compiler: build/native_test.rv
+
 build/rustv: build/rustv1
 	ln -sfn rustv1 "$@"
 
@@ -726,6 +729,7 @@ check-standard: compiler build/rustv0 build/rustv2
 
 check-interop: compiler
 	python3 tests/native_project.py build/rustv1
+	python3 tests/native_test.py build
 	python3 tests/native_pack.py build
 	python3 tests/sdk_only.py build/rustv0 build/rustv1
 	python3 tests/rust_import.py build/rustv-import build/rustv1

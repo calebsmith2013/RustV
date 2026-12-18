@@ -250,6 +250,7 @@ def bundle(args, stage):
         copy(ROOT / "tools/cargo_build.py", stage / "cargo_build.py")
         for name in ("native_pack.py", "native_pack.rv"):
             copy(ROOT / "tools" / name, stage / name)
+        copy(ROOT / "tools/native_test.rv", stage / "native_test.rv")
         for lock in ("stdlib/Cargo.lock", "tools/rust-import/Cargo.lock"):
             copy(ROOT / lock, stage / "sources/locks" / lock)
         shutil.copytree(ROOT / "docs", stage / "docs")

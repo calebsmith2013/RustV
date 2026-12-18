@@ -108,6 +108,32 @@ works for target dependencies and workspace dependency tables. Source
 manifests stay unchanged. Cargo runs from the original project so relative
 paths in its `.cargo/config.toml` still refer to local files.
 
+## Reuse unit test dependencies
+
+Choose one package and one unit test target. For a binary, use the
+name from the Cargo manifest, which may differ from the package name.
+For a library, replace `--test-bin example` with `--test-lib` on each
+command. Keep a separate pack and output directory for each selection.
+
+```sh
+rustv1 project prepare port --pack ./unit-libs --package example --test-bin example
+rustv1 project build port --pack ./unit-libs --package example --test-bin example --target-dir ./unit-out
+rustv1 project test port --pack ./unit-libs --package example --test-bin example --target-dir ./unit-out --filter parser
+```
+
+`prepare` includes the target's development dependencies. `build`
+compiles the actual harness without executing it. Use the same
+`--target` for both steps to produce a foreign executable. `test`
+executes the selected unit tests on the compiler host only. Omit
+`--filter` to run that entire harness. A filter is a test name
+substring, never a test runner switch. Changing it can reuse the same
+output directory. Integration tests, documentation tests and custom
+harnesses are outside this selection.
+
+The [pack requirements below](#reuse-compiled-dependencies) also apply
+to tests. Application and test packs have separate identities, even
+when a package's binary and library share the same name.
+
 ## Reuse compiled dependencies
 
 The optional `--pack` workflow separates external dependency compilation

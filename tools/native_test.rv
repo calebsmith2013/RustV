@@ -1,0 +1,28 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Cargo invokes rustc --test without a --crate-type for the selected
+// harness. Use a separate binding record for the harness and leave the
+// compiler arguments intact. Non-test units use the application adapter.
+mod units {
+    include!("native_pack.rs");
+
+    pub(super) fn run() -> io::Result<ExitCode> {
+        if !env::args_os().skip(2).any(|arg| arg == "--test") {
+            return main();
+        }
+        let mut raw = env::args_os().skip(1);
+        let mut compiler = Command::new(raw.next().ok_or_else(|| io::Error::other("missing rustc"))?);
+        let mut record = vec!["--crate-type".to_owned(), "test".to_owned()];
+        for arg in raw {
+            compiler.arg(&arg);
+            record.push(arg.into_string().map_err(|_| io::Error::other("native tests require UTF-8 paths"))?);
+        }
+        bind(&mut compiler, &record)?;
+        let status = compiler.status()?;
+        ok(ExitCode::from(status.code().unwrap_or(1) as u8))
+    }
+}
+
+fn main() -> std::io::Result<std::process::ExitCode> {
+    units::run()
+}
