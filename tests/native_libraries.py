@@ -103,6 +103,12 @@ util = { path = "libs/util" }
     assert str(base) not in str(info)
     assert len(list((export / "lib/workspace").glob("*.rlib"))) == 2
     assert not list((pack / "lib").rglob("libutil*.rlib"))
+    external = next((pack / "lib").rglob("libadd*.rlib"))
+    copied = export / external.relative_to(pack)
+    assert not external.samefile(copied)
+    saved = copied.read_bytes()
+    external.write_bytes(b"old producer being replaced")
+    assert copied.read_bytes() == saved
     shutil.rmtree(producer)
     shutil.rmtree(pack)
     export = export.rename(base / "moved")

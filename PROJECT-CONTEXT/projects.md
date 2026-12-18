@@ -254,7 +254,10 @@ the selected package trees before and after compilation and on use.
 Callers identify external build inputs with `--library-key`. The original
 format 2 pack and its adapter remain unchanged. On consumption remove the
 precompiled edges from the local manifests, bind direct libraries by name
-and provide a transitive search directory. See the
+and provide a transitive search directory. On macOS use the system
+`cp -cR` to clone dependency files where supported. Never hard-link
+a pack to producer outputs. The fixture changes an original library in
+place and checks the copy before removing the producer. See the
 [command limits](../docs/native-projects.md#precompile-workspace-libraries)
 and `python3 tests/native_libraries.py build`.
 

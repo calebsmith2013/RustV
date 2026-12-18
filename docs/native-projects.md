@@ -243,7 +243,9 @@ ordinary dependency build.
 
 The first command runs local build scripts and compiles the application
 normally. It copies the dependency pack and the requested library archives
-into a new directory. Allow space for both packs. The second command uses
+into a new directory. Allow space for both packs. On macOS, export uses
+copy-on-write clones for the dependency tree where available. Editing or
+deleting the original leaves the export intact. The second command uses
 the exported libraries directly. Their build scripts do not run. You can
 edit the application without rebuilding these libraries. RustV checks the
 key, the contents of each staged library package, and the original pack

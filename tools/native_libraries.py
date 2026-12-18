@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 
@@ -122,6 +123,16 @@ def outputs(stream, work, objects, selected):
     return result
 
 
+def copy_libraries(source, destination):
+    # The dependency tree can dwarf the added libraries. On macOS the
+    # system copy tool clones files on APFS and falls back to a normal copy
+    # across filesystems. Hard links would share future in-place edits.
+    if sys.platform == "darwin" and Path("/bin/cp").is_file():
+        subprocess.run(["/bin/cp", "-cR", source, destination], check=True)
+    else:
+        shutil.copytree(source, destination)
+
+
 def export(options, data, args, work, env, inventory, relative, before):
     selected = packages(data, options.precompile, relative)
     required = edges(options.source, data, selected, relative)
@@ -136,8 +147,9 @@ def export(options, data, args, work, env, inventory, relative, before):
     output = options.export_pack
     with tempfile.TemporaryDirectory(prefix=".local-libs-", dir=output.parent) as temp:
         pack = Path(temp) / "pack"
+        pack.mkdir()
         libs = pack / "lib"
-        shutil.copytree(options.pack / "lib", libs)
+        copy_libraries(options.pack / "lib", libs)
         result = deepcopy(data)
         if inventory(libs) != data["files"]:
             raise ValueError("dependency pack changed during export")
