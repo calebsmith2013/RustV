@@ -5,6 +5,7 @@
 ### Added
 
 ### Changed
+- The [Zig setup adapters](docs/portable-sdk.md) now select a matching archive indexer for target C libraries. This prevents the host's `ranlib` from rewriting a Linux archive in Apple format during cross-compilation. Packs that link with Zig retain the compiler, archiver and indexer adapters when moved.
 
 - [Native project conversion](docs/native-projects.md#import-and-verify) can translate independent modules concurrently, with up to four workers by default. Set `RUSTV_PROJECT_JOBS=1` for serial conversion. Imports reuse parsed syntax for unchanged text during the round-trip check. Failed modules retain path-ordered diagnostics.
 

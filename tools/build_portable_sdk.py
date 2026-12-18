@@ -174,15 +174,19 @@ ZIG_TARGETS = {
 
 
 def install_zig_wrappers(sdk, target, env, native, *, prebuilt=False):
-    # cc-rs tracks CC and AR. Stable paths avoid rebuilding every C dependency.
+    # Keep CC, AR and RANLIB together. Some builds index the archive in a
+    # separate step. A host ranlib can damage an otherwise valid target archive.
     generated = BUILD / "portable-generated" / target
     generated.mkdir(parents=True, exist_ok=True)
-    for tool in ("cc", "ar"):
+    for tool in ("cc", "ar", "ranlib"):
         wrapper = generated / (f"{target}-{tool}" + SUFFIX)
         shutil.copy2(native, wrapper)
-        if tool == "cc":
+        if tool == "cc" or not prebuilt:
+            # Keep a moved Zig kit usable for native projects with C inputs.
+            # Prebuilt runtime packs remove the temporary linker after setup.
             shutil.copy2(wrapper, sdk)
-            # CC and AR cover C build scripts. Cargo also links target
+        if tool == "cc":
+            # Cargo also links target
             # cdylibs (for example zune-jpeg) while preparing the rlibs.
             # Never send host build scripts or proc macros to a foreign linker.
             if target != env["RUSTV_PORTABLE_HOST"]:
