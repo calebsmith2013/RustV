@@ -199,6 +199,14 @@ relocates a pack, exercises an external proc macro and a build dependency,
 edits an ordinary RustV function and rejects stale inputs. Keep the two
 helper files together in portable and full native SDKs.
 
+On macOS, the nested host `rust-objcopy` in the 0.0.7 SDK looked for
+`libLLVM.dylib` next to the target libraries. It aborted when stripping
+debug information, but rustc returned success with a warning. The
+`--bundled` environment prepends the host compiler's own `lib` directory
+for child processes when the library exists. The bundled test clears
+inherited loader paths, requests stripping and checks stderr as well as
+the exit status.
+
 ## Browser files
 
 The playground keeps `main.rv` in the editor draft and passes other sources as UTF-8 `.rv` attachments. The frontend accepts an array of filename and source pairs through `compile_project`. Tokens carry a file index for local imports, diagnostics and embeds. Keep the single-file protocol compatible. Project ZIPs add a derived `RustV.toml` with explicit helper names, so nested sources work after extraction.

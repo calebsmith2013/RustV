@@ -4,7 +4,7 @@
 
 ### Added
 
-- [Native dependency packs](docs/native-projects.md#reuse-compiled-dependencies) let a staged project use precompiled libraries, build dependencies and host proc macros with an empty Cargo home. Use a separate preparation cache to share dependencies across multiple packs. Local build scripts retain direct dependency settings, archives, headers and JSON file lists when the pack moves. Native system search paths can move with the target's pkg-config sysroot. Repeat builds can reuse verified files on filesystems with precise POSIX change times.
+- [Native dependency packs](docs/native-projects.md#reuse-compiled-dependencies) let a staged project use precompiled libraries, build dependencies and host proc macros with an empty Cargo home. Use a separate preparation cache to share dependencies across multiple packs. Local build scripts retain direct dependency settings, archives, headers and JSON file lists when the pack moves. Native system search paths can move with the target's pkg-config sysroot. Repeat builds can reuse verified files on filesystems with precise POSIX change times. On macOS, `--bundled` resolves LLVM from the kit so debug symbol stripping works after relocation.
 
 ### Changed
 

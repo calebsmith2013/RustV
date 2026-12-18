@@ -171,6 +171,11 @@ fn main() {
     flags = ["--package", "sample-tool", "--features", "extra"]
     if env.get("RUSTV_TEST_BUNDLED"):
         flags.append("--bundled")
+        if sys.platform == "darwin":
+            # rustc warns but exits successfully if its child cannot load LLVM.
+            env.pop("DYLD_LIBRARY_PATH", None)
+            env.pop("DYLD_FALLBACK_LIBRARY_PATH", None)
+            env["CARGO_PROFILE_DEV_STRIP"] = "debuginfo"
     if TARGET:
         flags += ["--target", TARGET]
 
@@ -184,6 +189,8 @@ fn main() {
         elif cache:
             command += ["--target-dir", cache]
         result = subprocess.run(command, cwd=box, env=env, capture_output=True, text=True, timeout=180)
+        if env.get("RUSTV_TEST_BUNDLED") and sys.platform == "darwin":
+            assert "rust-objcopy` failed" not in result.stderr, result.stderr
         if expected is None:
             assert result.returncode == 0, (result.stdout, result.stderr)
         else:

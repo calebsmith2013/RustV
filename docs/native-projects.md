@@ -120,7 +120,9 @@ python3 "$kit/native_pack.py" build "$staged" --pack ./libs --package example --
 ```
 
 Pass `--bundled` to both steps to select a kit's embedded Rust compiler
-and Cargo. Otherwise both come from the environment. Add `--target TRIPLE`
+and Cargo. On macOS, the helper also locates the kit's LLVM library for
+the compiler's linker and symbol tools. The setting is local to the build.
+Without `--bundled` both tools come from the environment. Add `--target TRIPLE`
 for one installed backend target. Supply its normal linker, SDK and native
 tools. Repeat `--package` for multiple packages. Use the same package order,
 `--features`, `--target` and `--release` selections in both commands.

@@ -119,6 +119,12 @@ def toolchain(options):
                 raise ValueError(f"missing bundled {name} in {folder}")
         env["PATH"] = str(folder) + os.pathsep + env["PATH"]
         env["RUSTC"] = str(folder / ("rustc" + EXE))
+        # rust-objcopy and rust-lld run below lib/rustlib/<host>/bin.
+        # macOS resolves their @rpath relative to that nested directory.
+        libs = folder.parent / "lib"
+        if sys.platform == "darwin" and (libs / "libLLVM.dylib").is_file():
+            prior = env.get("DYLD_LIBRARY_PATH")
+            env["DYLD_LIBRARY_PATH"] = str(libs) + (os.pathsep + prior if prior else "")
     env["CARGO_NET_OFFLINE"] = "true"
     return env
 
