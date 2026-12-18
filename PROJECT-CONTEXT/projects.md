@@ -272,7 +272,9 @@ inherited loader paths, requests stripping and checks stderr as well as
 the exit status.
 
 `--sdk-root` on a native pack command selects one prebuilt platform
-from the driver's installation or a compatible export.
+from the driver's installation or a compatible export. Without this
+option, `--bundled --target` can [discover an installed cross runtime](portable-linking.md).
+Both selections identify the same target cache.
 `tools/native_pack.py` captures the caller's compiler flags for the pack
 recipe before appending target options. The original recipe stays valid
 for ordinary Cargo targets. A prebuilt target used during preparation

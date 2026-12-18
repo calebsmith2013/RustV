@@ -166,6 +166,16 @@ its root. A pack from a different kit still requires a proper export.
 Only the selected target's library directory enters the installed
 fingerprint. See `tools/native_pack.py` and `bootstrap/target_export.rs`.
 
+When a user selected a bundled Linux target on macOS, Cargo passed
+GNU flags to the host linker unless the caller repeated the kit path.
+`installed_platform` in `tools/native_pack.py` now discovers a foreign
+prebuilt runtime in the running kit for `--bundled --target`. An
+explicit `--sdk-root` wins. Use the same directory overlap, compiler,
+standard library and runtime checks in both paths. Keep host targets,
+kits marked `host-toolchain` and ordinary backend installations on
+the normal Cargo path. The target linker override still applies.
+This selection does not supply a C compiler for dependency build scripts.
+
 Run `python3 tests/native_pack_export.py KIT x86_64-unknown-linux-gnu` on
 a different host with a prebuilt kit that embeds Cargo. Pass additional
 foreign target names to exercise the other backends. The test removes

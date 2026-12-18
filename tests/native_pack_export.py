@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import sys
@@ -86,6 +87,28 @@ fn main() {
     println!("{} {}", env!("CLIENT_TARGET"), measure::number());
 }
 """)
+
+
+def discovery(kit, temp):
+    find = runpy.run_path(str(kit / "native_pack.py"))["installed_platform"]
+    host, other = "x86_64-apple-darwin", "x86_64-unknown-linux-gnu"
+    manifest = temp / "sdk.version"
+    assert find(temp, other) is None
+    flags = f"host: {host}\ntarget: {other}\nprebuilt-runtime\nportable\n"
+    manifest.write_text(flags, encoding="utf-8")
+    assert find(temp, other) == temp
+    assert find(temp, host) is None
+    assert find(temp, "aarch64-unknown-linux-gnu") is None
+    multi = temp / "targets" / other
+    multi.mkdir(parents=True)
+    assert find(temp, other) is None
+    manifest = multi / "sdk.version"
+    manifest.write_text(flags, encoding="utf-8")
+    assert find(temp, other) == multi
+    for changed in (flags + "host-toolchain\n", flags.replace("prebuilt-runtime", "external"),
+                    flags.replace(host, other)):
+        manifest.write_text(changed, encoding="utf-8")
+        assert find(temp, other) is None
 
 
 def exercise(kit, root, targets):
@@ -181,17 +204,25 @@ def exercise(kit, root, targets):
             original = kit / cli.name
             second = root / (target + " installed libraries")
             scratch = root / (target + " installed output")
-            run("prepare", *local, driver=original, libraries=second)
+            # Select this kit's own runtime just by choosing its embedded
+            # toolchain and a foreign target. Never infer another kit's root.
+            run("prepare", "--bundled", driver=original, libraries=second)
             actual = json.loads((second / "pack.json").read_bytes())
             assert actual["toolchain"]["target_sdk"] == json.loads(meta)["toolchain"]["target_sdk"]
             # Use the pack prepared from the export with the installed target.
-            log = run("build", *local, driver=original, output=scratch)
+            log = run("build", "--bundled", driver=original, output=scratch)
             assert "Compiling measure" not in log and "Compiling client" in log
             direct = scratch / binary.relative_to(out)
             check_target(direct, target)
             if target == "x86_64-pc-windows-gnu":
                 assert b"RustV resource fixture" in direct.read_bytes()
+            stamp_before = direct.stat().st_mtime_ns
             assert "Compiling " not in run("build", *local, driver=original, output=scratch)
+            assert "Compiling " not in run("build", "--bundled", driver=original, output=scratch)
+            assert direct.stat().st_mtime_ns == stamp_before
+            own = root / (target + " installed reuse")
+            run("build", "--bundled", driver=original, libraries=second, output=own)
+            check_target(own / binary.relative_to(out), target)
             assert not (scratch / ".native-pack/home/registry").exists()
             # Also use the installed-target pack after moving to the thin kit.
             log = run("build", *options, libraries=second, output=root / (target + " consumer"))
@@ -231,4 +262,8 @@ if __name__ == "__main__":
         sys.exit("usage: native_pack_export.py PREBUILT_KIT FOREIGN_TARGET ...")
     sdk = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="native exports ") as folder:
-        exercise(sdk, Path(folder).resolve(), sys.argv[2:])
+        test = Path(folder).resolve()
+        scratch = test / "discovery"
+        scratch.mkdir()
+        discovery(sdk, scratch)
+        exercise(sdk, test, sys.argv[2:])

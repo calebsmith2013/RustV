@@ -577,6 +577,23 @@ def target_inputs(options, sysroot):
     return pack, [hashlib.sha256(exported.encode()).hexdigest(), libraries]
 
 
+def installed_platform(kit, target):
+    """Discover a bundled foreign runtime. Leave host and plain Cargo targets alone."""
+    targets = kit / "targets"
+    directory = targets / target if targets.is_dir() else kit
+    manifest = directory / "sdk.version"
+    if not manifest.is_file():
+        return None
+    flags = manifest.read_text(encoding="utf-8").splitlines()
+    if directory == kit and "target: " + target not in flags:
+        return None
+    if "host: " + target in flags or "prebuilt-runtime" not in flags or "host-toolchain" in flags:
+        return None
+    # Only discover the path here. The portable compiler checks the
+    # platform, toolchain, installed standard library and runtime hashes.
+    return directory
+
+
 def project_target(options, env):
     """Add the portable driver's platform options after recording user flags."""
     if not options.sdk_root:
@@ -815,7 +832,7 @@ def parse():
     parser.add_argument("--kit", type=Path, default=HERE, help="directory containing rustv1 and rustv-import")
     parser.add_argument("--bundled", action="store_true", help="use the kit's embedded Cargo and Rust compiler")
     parser.add_argument("--sdk-root", type=Path,
-                        help="use the bundled toolchain with an installed prebuilt target or targets --export")
+                        help="choose a prebuilt platform explicitly (--bundled auto-selects an installed cross runtime)")
     parser.add_argument("--target-dir", type=Path, help="build output directory or optional separate prepare cache")
     parser.add_argument("--target", help="one installed or exported backend target triple")
     parser.add_argument("--package", action="append", default=[])
@@ -840,6 +857,13 @@ def parse():
     paths = []
     for key in ("source", "kit", "pack", "target_dir", "sdk_root"):
         value = getattr(args, key)
+        if key == "sdk_root" and value is None and args.bundled and args.target:
+            # The kit and target have already been checked. Subject inferred
+            # platforms to the same directory checks as explicit ones.
+            try:
+                value = installed_platform(args.kit, args.target)
+            except (OSError, UnicodeError) as exc:
+                parser.error(f"cannot inspect the installed target: {exc}")
         if value is None:
             continue
         path = value.resolve()

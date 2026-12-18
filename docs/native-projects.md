@@ -147,8 +147,10 @@ Pass `--bundled` to both steps to select a kit's embedded Rust compiler
 and Cargo. On macOS, the helper also locates the kit's LLVM library for
 the compiler's linker and symbol tools. The setting is local to the build.
 Without `--bundled` both tools come from the environment. Add `--target TRIPLE`
-for one installed backend target. Supply its normal linker, SDK and native
-tools. Repeat `--package` for multiple packages. Use the same package order,
+for one installed backend target. With `--bundled`, the helper looks for
+a matching prebuilt cross runtime in the running kit. In its absence,
+supply the target's normal linker, SDK and native tools.
+Repeat `--package` for multiple packages. Use the same package order,
 `--features`, `--target` and `--release` selections in both commands.
 `--jobs` can change independently.
 
@@ -172,19 +174,24 @@ Only the selected applications and their local dependencies need their
 system library directories. Use a separate `--target-dir` if you omit a
 platform sysroot used by the full build.
 
-With a kit prepared using `--prebuilt-runtime --embed-cargo`, select a
-prebuilt platform directly. In a multi-target kit pass the kit's own
-`targets` directory. In a single-target kit where `sdk.version` is beside
-the driver, pass the kit directory itself. Keep the project, libraries
-and output outside that directory.
+With a kit prepared using `--prebuilt-runtime --embed-cargo`, select an
+installed foreign platform using `--bundled` and its target triple.
+Start a fresh output directory when switching from a system linker
+to a prebuilt runtime. The following example runs on another host
+such as macOS.
 
 ```sh
 target=x86_64-unknown-linux-gnu
 kit/rustv1 project prepare example --package example --pack ./libraries \
-    --target "$target" --sdk-root kit/targets
+    --target "$target" --bundled
 kit/rustv1 project build example --package example --pack ./libraries \
-    --target "$target" --sdk-root kit/targets --target-dir ./cross-output
+    --target "$target" --bundled --target-dir ./cross-output
 ```
+
+You can also choose `--sdk-root kit/targets` in a multi-target kit or
+`--sdk-root kit` when `sdk.version` is beside the driver. An explicit
+root takes precedence. Keep the project, libraries and output outside
+that directory. A host build keeps its ordinary linker.
 
 For a target missing from the receiving kit, use
 [`targets --export`](portable-sdk.md#export-prebuilt-targets) on a producer

@@ -15,6 +15,11 @@
   Rebuild the platform with `--prebuilt-runtime --embed-cargo` to include
   the import adapter.
 
+- Native pack commands now pick the kit’s matching prebuilt cross runtime
+  for `--bundled --target TRIPLE`. A Linux cross-build on macOS used to
+  pass GNU linker options to Apple's linker without an explicit `--sdk-root`.
+  Use a fresh output directory when switching from a system linker.
+
 ### Changed
 
 ### Fixed
