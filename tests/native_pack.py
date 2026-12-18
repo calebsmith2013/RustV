@@ -18,6 +18,14 @@ def write(path, text):
     path.write_text(text, encoding="utf-8")
 
 
+def replace_bytes(path, old, new):
+    before = path.stat()
+    data = path.read_bytes()
+    assert old in data and len(old) == len(new)
+    path.write_bytes(data.replace(old, new, 1))
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+
 def package(folder, name, extra, code):
     write(folder / "Cargo.toml", f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n{extra}')
     write(folder / "src/lib.rs", code)
@@ -147,6 +155,16 @@ fn main() {
     before = binary.stat().st_mtime_ns
     invoke("build")
     assert binary.stat().st_mtime_ns == before
+    # A same-size edit to either side of the cached copy needs attention.
+    asset = Path("modules/scalar/title.txt")
+    replica = output / ".native-pack/workspace" / asset
+    replace_bytes(replica, b"answer", b"broken")
+    invoke("build")
+    assert replica.read_bytes() == b"answer"
+    replace_bytes(source / asset, b"answer", b"result")
+    invoke("build")
+    assert replica.read_bytes() == b"result"
+    replace_bytes(source / asset, b"result", b"answer")
     write(policy, "fn next(int n) -> int { return n + 2; }\n")
     assert stage() == source
     invoke("build")
@@ -176,8 +194,15 @@ fn main() {
     invoke("build", "lockfile or vendor")
     vendor.write_bytes(original)
     lib = next(archive.rglob("*.rlib"))
-    lib.write_bytes(b"broken")
+    original = lib.read_bytes()
+    replace_bytes(lib, original[:8], b"corrupt!")
     invoke("build", "inventory mismatch")
+    lib.write_bytes(original)
+    if os.name == "posix":
+        moved = archive / "moved"
+        lib.rename(moved)
+        lib.symlink_to(moved)
+        invoke("build", "expected regular file")
     assert history.read_bytes() == count
 
 print("Native pack relocation, proc macros, transitive dependencies, build scripts, edits and stale inputs passed")

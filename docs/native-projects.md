@@ -137,7 +137,11 @@ Move the complete pack to another directory or a machine with the same
 host, compiler, Cargo, target and build settings. After editing source,
 stage it again and repeat only the build step. It keeps its own Cargo
 home, manifest copies and output cache. The example produces
-`local/debug/example` on a Unix host. An explicit target adds its triple
+`local/debug/example` on a Unix host. Keep this local cache private to
+one trusted project. On POSIX systems with precise change times, the
+adapter can reuse verification of unchanged files. It rechecks directory
+entries on every build. A fresh output directory always verifies every
+library. An explicit target adds its triple
 before the profile. A changed lockfile, manifest, vendor tree, compiler,
 profile or feature selection requires a fresh pack and output directory.
 

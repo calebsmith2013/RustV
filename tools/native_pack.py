@@ -13,6 +13,7 @@ import os
 from pathlib import Path, PureWindowsPath
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -52,24 +53,47 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def files(root, excluded=()):
+def files(root, excluded=(), base=""):
     if root.is_symlink():
         raise ValueError(f"unexpected link: {root}")
-    for base, dirs, names in os.walk(root):
-        for path in (*dirs, *names):
-            if (Path(base) / path).is_symlink():
-                raise ValueError(f"unexpected link in {root}: {path}")
-        if Path(base) == root:
-            dirs[:] = [d for d in dirs if d not in excluded]
-        for name in names:
-            path = Path(base) / name
-            if not path.is_file():
-                raise ValueError(f"expected regular file: {path}")
-            yield path.relative_to(root)
+    if not root.exists():
+        return
+    with os.scandir(root) as items:
+        for item in items:
+            info = item.stat(follow_symlinks=False)
+            name = base + item.name
+            if stat.S_ISDIR(info.st_mode):
+                if name not in excluded:
+                    yield from files(Path(item.path), base=name + "/")
+            elif stat.S_ISREG(info.st_mode):
+                yield name, info
+            else:
+                raise ValueError(f"expected regular file: {item.path}")
 
 
 def inventory(root):
-    return {p.as_posix(): digest(root / p) for p in sorted(files(root))}
+    return {p: digest(root / p) for p, _ in files(root)}
+
+
+def signature(info):
+    # A restored mtime cannot conceal a rewrite on filesystems that expose
+    # high-resolution POSIX change times. Always read ambiguous entries.
+    if (not info or os.name != "posix" or not info.st_ino or
+            info.st_ctime_ns % 1_000_000 == 0):
+        return None
+    return [info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
+def verify_libraries(root, expected, previous):
+    current = {name: signature(info) for name, info in files(root)}
+    if current.keys() != expected.keys():
+        raise ValueError("native pack library inventory mismatch")
+    for name, key in current.items():
+        if key and key == previous.get(name):
+            continue
+        if digest(root / name) != expected[name]:
+            raise ValueError(f"native pack library inventory mismatch: {name}")
+    return current
 
 
 def put(root, name, data):
@@ -249,7 +273,7 @@ def bind_records(records, objects, pack, libraries):
     local, externs, folders = libraries
     native = {}
     units = {}
-    for name in sorted(files(records)):
+    for name, _ in sorted(files(records)):
         raw = (records / name).read_bytes().decode().split("\0")
         result = [raw[0]]
         for folder in sorted(folders):
@@ -282,7 +306,7 @@ def bind_records(records, objects, pack, libraries):
                 result.extend(["-L", "native=" + native[path]])
             elif key != "dependency":
                 raise ValueError(f"unsupported search directory {key} for {name}")
-        units[name.as_posix()] = result
+        units[name] = result
     if not units:
         raise ValueError("Cargo emitted no workspace units")
     return units
@@ -323,25 +347,32 @@ def prepare(options, env):
         print(f"Prepared {len(data['files'])} libraries for {len(units)} units in {output}")
 
 
-def refresh(source, work, members):
+def refresh(source, work, members, previous):
     """Keep asset paths and stable mtimes, including files used by sibling packages."""
     work.mkdir(exist_ok=True)
-    old = set(files(work))
+    old = dict(files(work))
+    current = {}
     manifests = {"Cargo.toml", *members}
-    for name in files(source, ("target", ".git", ".rustv", "vendor", ".cargo")):
-        if name == Path("Cargo.lock"):
+    for name, info in files(source, ("target", ".git", ".rustv", "vendor", ".cargo")):
+        if name == "Cargo.lock":
+            continue
+        src = signature(info)
+        dest = signature(old.pop(name, None))
+        if src and dest and name not in manifests and previous.get(name) == [src, dest]:
+            current[name] = [src, dest]
             continue
         original = source / name
-        if name.as_posix() in manifests:
-            data = local_manifest(original, members, members.get(name.as_posix()))
+        if name in manifests:
+            data = local_manifest(original, members, members.get(name))
         else:
             data = original.read_bytes()
         put(work, name, data)
-        if os.name != "nt":
-            (work / name).chmod(original.stat().st_mode & 0o777)
-        old.discard(name)
-    for name in old - {Path("Cargo.lock")}:
+        if os.name != "nt" and (work / name).stat().st_mode != info.st_mode:
+            (work / name).chmod(info.st_mode & 0o777)
+        current[name] = [src, signature((work / name).stat())]
+    for name in old.keys() - {"Cargo.lock"}:
         (work / name).unlink()
+    return current
 
 
 def build(options, env):
@@ -354,22 +385,33 @@ def build(options, env):
     members = data["members"]
     if data["source"] != source_id(options.source, members):
         raise ValueError("project manifests, lockfile or vendor sources changed")
-    if data["files"] != inventory(pack / "lib"):
-        raise ValueError("native pack library inventory mismatch")
     output = options.target_dir
     output.mkdir(parents=True, exist_ok=True)
     cache = output / ".native-pack"
     stamp = cache / "identity"
     pack_id = digest(plan)
+    if cache.is_symlink():
+        raise ValueError("unexpected link in the native pack cache")
+    snapshot = cache / "verified.json"
+    previous = {}
+    if stamp.exists():
+        if stamp.read_text(encoding="ascii") != pack_id:
+            raise ValueError("use a separate target directory for a different pack")
+        if snapshot.is_file():
+            previous = json.loads(snapshot.read_bytes())
+    checked = verify_libraries(pack / "lib", data["files"], previous.get("libraries", {}))
     if not stamp.exists():
         if any(output.iterdir()):
             raise ValueError("choose an empty target directory for the first packed build")
         cache.mkdir()
         stamp.write_text(pack_id, encoding="ascii")
-    elif stamp.read_text(encoding="ascii") != pack_id:
-        raise ValueError("use a separate target directory for a different pack")
     work = cache / "workspace"
-    refresh(options.source, work, members)
+    sources = refresh(options.source, work, members, previous.get("sources", {}))
+    verified = {"libraries": checked, "sources": sources}
+    if verified != previous:
+        with tempfile.NamedTemporaryFile(dir=cache, delete=False) as f:
+            f.write(json.dumps(verified).encode())
+        os.replace(f.name, snapshot)
     for name, values in data["units"].items():
         put(cache / "units", relative(name), "\0".join(values).encode())
     wrapper = cache / ("native-pack" + EXE)

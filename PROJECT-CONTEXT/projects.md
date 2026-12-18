@@ -152,7 +152,13 @@ commands, environment dumps or application source in a pack.
 At build time a separate manifest tree retains local dependencies, assets,
 build scripts and features. A private Cargo home and a local-only lockfile
 keep external resolution out of this step. The adapter checks each unit
-and binds packaged libraries. Keep the hash checks before the build.
+and binds packaged libraries. A full first check pairs the hashes with
+file identities in the private output cache. Count a library or a source
+copy as unchanged only when all relevant POSIX identities, sizes, modes
+and precise change and modification times match. Always recheck the
+lockfile, manifest hashes, vendor inputs and directory contents. Rehash
+on Windows and when a change time is ambiguous. The cache test exercises
+same-size edits with the original mtime and replacement by a symlink.
 The [commands and limits](../docs/native-projects.md#reuse-compiled-dependencies)
 apply to a single staged root and one backend target at a time.
 
