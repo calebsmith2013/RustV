@@ -176,6 +176,14 @@ the application adapter. This keeps an application pack's compiler
 identity unchanged. Only a test pack records the extra adapter digest
 and the selected test target.
 
+With `--test-from-build`, [the pack helper](../tools/native_pack.py)
+validates a regular build recipe, then derives one test binding in
+the output cache from its binary or library binding. The package
+must have no development dependencies in its manifest, including
+target tables. The cache identity includes the original unit path,
+kind and test adapter digest. Running a test leaves the prepared
+pack and ordinary build output intact.
+
 Run `python3 tests/native_test.py build` on a built SDK. With an
 installed target triple as a second argument the fixture inspects both
 executables and checks the foreign execution guard. The host test

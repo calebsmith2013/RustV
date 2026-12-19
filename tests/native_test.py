@@ -150,7 +150,57 @@ fn main() {}
     for folder in (output, lib_output):
         assert not (folder / ".native-pack/home/registry").exists()
     assert not (Path(env["CARGO_HOME"]) / "registry").exists()
-    print("Verified isolated unit test packs for", TARGET or "the host")
+    # A normal build omits development dependencies. Deriving a harness
+    # from it must fail even when that declaration is target-specific.
+    reuse = "--test-from-build"
+    run("prepare", base / "bad", *lib, reuse, error="--test-from-build requires")
+    run("build", pack, reuse, output=output, error="--test-from-build requires")
+    run("build", pack, *binary, reuse, output=output, error="mismatch: toolchain")
+    manifest = project / "dual/Cargo.toml"
+    contents = manifest.read_text(encoding="utf-8")
+    for i, group in enumerate(("dev-dependencies", "target.'cfg(unix)'.dev-dependencies")):
+        write(manifest, contents.replace("[dev-dependencies]", f"[{group}]"))
+        regular = base / f"without dev {i}"
+        run("prepare", regular)
+        run("build", regular, *binary, reuse, output=base / "no output", error="dedicated test pack")
+        assert not (base / "no output/.native-pack").exists()
+
+    # The regular dependencies now cover both targets. Use distinct
+    # artifacts despite the shared name and leave the moved pack untouched.
+    write(manifest, contents.replace("[dev-dependencies]", "[dependencies]"))
+    del env["DO_NOT_BUILD_CHECK_VALUE"]
+    regular = base / "for reuse"
+    log = run("prepare", regular)
+    assert "Compiling check-value " in log
+    regular = regular.rename(base / "moved build")
+    env["DO_NOT_BUILD_CHECK_VALUE"] = "1"
+    plan = (regular / "pack.json").read_bytes()
+    records = json.loads(plan)["units"]
+    assert "dual/dual.test" not in records
+    run("build", regular, *lib, output=base / "missing option", error="mismatch: toolchain")
+    run("build", regular, "--test-bin", "other", reuse, output=base / "unknown",
+        error="expected a regular build binding")
+    for kind, flags, name in [("lib", lib, "library_only"), ("bin", binary, "binary_only")]:
+        target = base / f"derived {kind}"
+        log = run("build", regular, *flags, reuse, output=target)
+        assert "Compiling check-value " not in log
+        executable = harness(target)
+        stamp = executable.stat().st_mtime_ns
+        cache = target / ".native-pack"
+        unit = (cache / "units/dual/dual.test").read_bytes().decode().split("\0")
+        assert unit == records[f"dual/dual.{kind}"]
+        assert "Compiling " not in run("build", regular, *flags, reuse, output=target)
+        if not TARGET:
+            log = run("test", regular, *flags, reuse, "--filter", name, output=target)
+            assert f"{name} ... ok" in log and "Compiling " not in log
+        assert executable.stat().st_mtime_ns == stamp
+        assert not (cache / "home/registry").exists()
+        run("build", regular, output=target, error="separate target directory")
+        other = lib if kind == "bin" else binary
+        run("build", regular, *other, reuse, output=target, error="separate target directory")
+    assert (regular / "pack.json").read_bytes() == plan
+    assert not (Path(env["CARGO_HOME"]) / "registry").exists()
+    print("Verified dedicated and reused unit test packs for", TARGET or "the host")
 
 
 if __name__ == "__main__":

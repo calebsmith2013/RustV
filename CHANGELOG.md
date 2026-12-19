@@ -8,6 +8,8 @@
 - Native project packs can include the development dependencies for
   one binary or library unit-test target. Prepare once, compile the
   harness with `build` or run matching host tests with `test`.
+  Packages without development dependencies can reuse an existing
+  application pack with `--test-from-build` and a new output directory.
 
 ### Fixed
 

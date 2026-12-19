@@ -113,7 +113,8 @@ paths in its `.cargo/config.toml` still refer to local files.
 Choose one package and one unit test target. For a binary, use the
 name from the Cargo manifest, which may differ from the package name.
 For a library, replace `--test-bin example` with `--test-lib` on each
-command. Keep a separate pack and output directory for each selection.
+command. Keep a separate output directory for each selection. When
+the package has development dependencies, prepare a separate test pack.
 
 ```sh
 rustv1 project prepare port --pack ./unit-libs --package example --test-bin example
@@ -129,6 +130,22 @@ executes the selected unit tests on the compiler host only. Omit
 substring, never a test runner switch. Changing it can reuse the same
 output directory. Integration tests, documentation tests and custom
 harnesses are outside this selection.
+
+If the selected package declares no development dependencies, you
+can run tests against its regular build pack. For example, with a pack
+already prepared for `example`, use a new output directory and add
+`--test-from-build` to each test command.
+
+```sh
+rustv1 project build port --pack ./app-libs --package example --test-lib --test-from-build --target-dir ./library-tests
+rustv1 project test port --pack ./app-libs --package example --test-lib --test-from-build --target-dir ./library-tests --filter parser
+```
+
+This mode reuses the exact libraries, profile and features of the
+prepared build. It requires a binding for the requested library or
+binary and leaves the pack unchanged. Use a dedicated test pack for
+any `dev-dependencies` declaration, including target-specific ones,
+or to resolve dependencies specifically for a test profile.
 
 The [pack requirements below](#reuse-compiled-dependencies) also apply
 to tests. Application and test packs have separate identities, even
