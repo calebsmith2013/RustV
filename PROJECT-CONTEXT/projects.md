@@ -313,6 +313,10 @@ independent consumer, an older pack, modified sources and damaged files.
 Keeping a separate format 2 pack for library edits duplicates the external
 archives on the build machine. Store its exact manifest in
 `dependencies.json` with the digest in the format 3 manifest.
+When the target helper verifies a previous platform manifest, copy the
+verified bytes from `pack_target_manifest` to `target-sdk.version` during
+export. The stamp still describes the original dependencies after an
+update. The cross-target library fixture checks both generations.
 `--rebuild-libraries` uses that recipe and its own output identity.
 It verifies the original external inventory, excluding the top-level
 `lib/workspace` directory from verification, binding and re-export.

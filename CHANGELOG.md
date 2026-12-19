@@ -17,6 +17,8 @@
   original dependencies and all selected workspace libraries. Older
   library-only exports can also retain indirect dependencies when their
   verified archive names match all declared library targets.
+  Exports preserve the verified target manifest when the platform
+  helper provides one, including on a library-only refresh.
   With `--jobs N`, preparing, exporting and using packs can now hash
   large sets of libraries with up to four readers. Each file keeps its
   own SHA-256 checksum.

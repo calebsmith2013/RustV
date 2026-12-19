@@ -328,6 +328,11 @@ def export(options, data, args, work, env, inventory, relative, before, loads):
         if json.loads(manifest) != data:
             raise ValueError("dependency manifest changed during export")
         (pack / "dependencies.json").write_bytes(manifest)
+        # The target helper supplies the original, verified platform
+        # manifest even when the active kit has newer RustV packages.
+        target_manifest = getattr(options, "pack_target_manifest", None)
+        if target_manifest and "target_sdk" in data["toolchain"]:
+            (pack / "target-sdk.version").write_bytes(target_manifest)
         copy_libraries(options.pack / "lib", libs)
         result = deepcopy(data)
         if inventory(libs, options.jobs) != data["files"]:

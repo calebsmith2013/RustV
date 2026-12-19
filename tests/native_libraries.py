@@ -180,6 +180,11 @@ leaf = { path = "../../libs/leaf" }
     run("build", pack, *flags, output=producer, error="choose a new directory")
     info = json.loads((export / "pack.json").read_bytes())
     assert (export / "dependencies.json").read_bytes() == original
+    target_manifest = pack / "target-sdk.version"
+    if target_manifest.is_file():
+        assert (export / target_manifest.name).read_bytes() == target_manifest.read_bytes()
+    else:
+        assert not (export / target_manifest.name).exists()
     assert set(info["workspace_libraries"]["archives"]) == {"util", "leaf"}
     assert info["format"] == 3 and len(info["workspace_libraries"]["inputs"]) == 2
     leaf = info["workspace_libraries"]["groups"][LEAF[1]]
@@ -382,6 +387,8 @@ leaf = { path = "../../libs/leaf" }
               "--precompile", "util", "--precompile", "leaf", output=alternate)
     assert "Compiling " not in log
     assert (updated / "dependencies.json").read_bytes() == original
+    if target_manifest.is_file():
+        assert (updated / target_manifest.name).read_bytes() == target_manifest.read_bytes()
     assert len(list((updated / "lib/workspace").glob("*.rlib"))) == 2
     env["RUSTV_FAIL_IF_BUILD_SCRIPT"] = "yes"
     consumer = base / "new target"

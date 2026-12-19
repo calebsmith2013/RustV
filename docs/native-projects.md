@@ -332,6 +332,8 @@ rustv1 project build port --pack ./with-libraries --package example \
 RustV checks the saved `dependencies.json` against its digest in
 `pack.json` before a source rebuild. Older exports without that
 manifest need the original dependency pack for a source rebuild.
+Kits that supply a verified `target-sdk.version` also carry it forward
+when exporting workspace libraries. Keep it alongside `pack.json`.
 
 When your kit also includes native unit test packs, export libraries
 from a test pack with `build --test-bin NAME` or `build --test-lib`.
