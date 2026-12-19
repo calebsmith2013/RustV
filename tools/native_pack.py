@@ -900,8 +900,8 @@ def parse():
         parser.error("provide --target-dir for build")
     if args.jobs is not None and args.jobs < 1:
         parser.error("jobs must be positive")
-    if args.subset and (args.action != "build" or not args.package):
-        parser.error("--subset requires build with an explicit --package")
+    if args.subset and (args.action == "prepare" or not args.package):
+        parser.error("--subset requires a pack consumer with an explicit --package")
     if args.sdk_root:
         if not args.target:
             parser.error("--sdk-root requires an explicit --target")

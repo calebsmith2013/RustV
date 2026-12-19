@@ -51,6 +51,7 @@ surface = { package = "graphics", path = "graphics" }
 #[cfg(not(feature = "view"))]
 compile_error!("missing feature");
 fn main() { println!("{}", shared::size()); }
+#[test] fn reader_uses_units() { assert_eq!(shared::size(), 42); }
 """)
     package("other", "")
     write("other/src/main.rv", "use rust native;\nfn main() {}\n")
@@ -79,6 +80,9 @@ def exercise(kit, root):
 
     def run(action, packages, features="", subset=True, error=None):
         args = [cli, "project", action, "project", "--pack", "libraries"]
+        if action == "test":
+            args.extend(["--target-dir", root / "tests", "--test-bin", "reader",
+                         "--test-from-build", "--filter", "reader_uses_units"])
         if action == "build":
             args.extend(["--target-dir", out])
         if bundled:
@@ -94,13 +98,15 @@ def exercise(kit, root):
             assert result.returncode and error in result.stderr, result.stderr
         else:
             assert not result.returncode, result.stderr
-            if action == "build":
+            if action != "prepare":
                 assert "Compiling units " not in result.stderr, result.stderr
+            if action == "test":
+                assert "reader_uses_units ... ok" in result.stdout, result.stdout
         return result.stderr
 
     both = ["reader", "chart"]
     features = "reader/view,chart/view"
-    run("prepare", both, features, error="--subset requires build")
+    run("prepare", both, features, error="--subset requires a pack consumer")
     run("prepare", both, features, subset=False)
     run("build", ["reader"], "reader/view", subset=False, error="mismatch: packages")
     run("build", [], error="explicit --package")
@@ -115,6 +121,11 @@ def exercise(kit, root):
     run("build", ["chart"], "chart/view", error="requires PKG_CONFIG_SYSROOT_DIR")
     out = root / "headless"
     run("build", ["reader"], "reader/view")
+    if "--test-from-build" in (kit / "native_pack.py").read_text(encoding="utf-8"):
+        run("test", ["reader"], error="mismatch: features")
+        run("test", ["reader"], "reader/view")
+        assert "Compiling " not in run("test", ["reader"], "reader/view")
+        assert not (root / "tests/.native-pack/home/registry").exists()
     env["PKG_CONFIG_SYSROOT_DIR"] = str(sdk)
     out = root / "build"
     log = run("build", ["reader"], "reader/view")

@@ -193,7 +193,11 @@ dependencies. A headless selection can omit a graphical SDK when none of
 its reachable units use that SDK. Keep output directories separate when
 changing system roots. Run `python3 tests/native_pack_subset.py KIT`
 with and without `RUSTV_TEST_BUNDLED=1` to check the feature guards,
-system paths and repeat compilation.
+system paths and repeat compilation. When a kit offers
+`--test-from-build`, the same fixture verifies a filtered host test
+from the larger pack without the unselected graphical dependencies.
+Only consumers can request a subset. Preparation always records the
+full selection.
 
 The optional preparation `--target-dir` owns a separate cache. Reject a
 nonempty directory without its marker. Separate source roots, compilers,

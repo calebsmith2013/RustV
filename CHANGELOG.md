@@ -4,7 +4,7 @@
 
 ### Added
 
-- Use `--sdk-root` and `--target` with native dependency packs to select an [installed prebuilt target](docs/native-projects.md#reuse-compiled-dependencies) or a matching [target export](docs/portable-sdk.md#export-prebuilt-targets). When using an export the receiving kit needs only its host toolchain. The new `build --subset` option lets you compile selected applications using a larger pack. Headless selections can omit unused graphical SDKs.
+- Use `--sdk-root` and `--target` with native dependency packs to select an [installed prebuilt target](docs/native-projects.md#reuse-compiled-dependencies) or a matching [target export](docs/portable-sdk.md#export-prebuilt-targets). When using an export the receiving kit needs only its host toolchain. The new `build --subset` option lets you compile selected applications using a larger pack. Headless selections can omit unused graphical SDKs. On kits with unit test support, a test consumer can select the same subset.
 
 - Keep native dependency packs across RustV library-only updates.
   A saved target manifest lets the driver check that native compiler,
