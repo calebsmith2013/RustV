@@ -15,6 +15,7 @@ COMPILER_SOURCES += core/lantern_clock.rv core/lantern_rhythm.rv
 COMPILER_SOURCES += core/lantern_scene.rv core/lantern_motion.rv core/lantern_animation.rv
 COMPILER_SOURCES += core/lantern_burst.rv core/lantern_sparks.rv
 COMPILER_SOURCES += core/lantern_terrain.rv core/editing.rv stdlib/modules/editing_types.rs
+COMPILER_SOURCES += core/unicode.rv
 COMPILER_SOURCES += core/graph.rv stdlib/modules/graph_types.rs
 COMPILER_SOURCES += core/algorithms.rv core/parallel.rv core/streams.rv
 COMPILER_SOURCES += core/binary.rv stdlib/modules/binary_types.rs
@@ -681,6 +682,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/sdk_cli.py
 	python3 tests/module_targets.py
 	python3 tests/synchronous_ip.py
+	python3 tests/synchronous_utf16.py
 	python3 tests/checksums.py
 	python3 tests/http_server.py
 	python3 tests/http_client.py

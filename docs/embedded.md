@@ -418,6 +418,7 @@ Synchronous code supports value operations, records, enums, lists, sets, maps, s
 | Task | Available imports |
 | --- | --- |
 | Parse a numeric IPv4 or IPv6 address | [url.ip and url.Ip](api/url.md#read-a-numeric-address) |
+| Convert UTF-16 code units, lengths and offsets | [unicode conversions](api/unicode.md#convert-utf-16-positions) |
 | Work with text and bytes | [binary](api/binary.md), [bytes](api/bytes.md), [editing](api/editing.md), [text](api/text.md) |
 | Organize values and iterate | [algorithms](api/algorithms.md), [collections](api/collections.md), [graph](api/graph.md), [grid](api/grid.md), [history](api/history.md), [iter](api/iter.md), [ranges](api/ranges.md), [seq](api/seq.md) |
 | Handle optional values and errors | [error](api/error.md), [option](api/option.md), [result](api/result.md) |

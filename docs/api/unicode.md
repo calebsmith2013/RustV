@@ -185,6 +185,11 @@ Start a new line before the next cluster would exceed the width. Keep spaces and
 
 ## Convert UTF-16 positions
 
+[Embedded modules](../embedded.md) can use `utf16`, `from_utf16`,
+`utf16_len`, `utf16_offset` and `utf16_index`. The generated host
+module includes these conversions without external Unicode libraries.
+Other Unicode operations require the native or web runtime.
+
 A position in a UTF-16 document counts code units. RustV text ranges count UTF-8 bytes. The sprout below occupies two UTF-16 units and four UTF-8 bytes. Both conversion functions include the boundary after the final character.
 
 ```rustv

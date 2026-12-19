@@ -349,9 +349,11 @@ impl Libraries {
             && self.playground.is_none() && self.abi.is_none()
             && !self.host_declarations && !self.has_host_functions
             && self.packages.is_empty() && self.cargo_imports.is_empty()
-            // Only the IP subset of url is embedded. Keep the native
-            // executor selection for programs using the full URL module.
-            && self.standard.iter().all(|name| name != "url" && synchronous::supports(name))
+            // A normal program may need the rest of a partially embedded
+            // module. Keep the native executor available for those imports.
+            && self.standard.iter().all(|name| {
+                !matches!(name.as_str(), "url" | "unicode") && synchronous::supports(name)
+            })
     }
 
     fn uses_standard_library(&self, wanted: StandardLibrary) -> bool {

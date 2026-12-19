@@ -637,9 +637,18 @@ impl Parser {
         let imports = self.standard.iter().chain(&self.external).chain(self.aliases.keys());
         super::spelling::unknown(kind, name, imports.map(String::as_str))
     }
+
     fn restricted_item(&self, module: &str, item: &str) -> Option<String> {
-        if self.synchronous && module == "url" && !matches!(item, "ip" | "Ip") {
-            return Some(format!("url.{item} is unavailable in synchronous modules\n  = only url.ip and url.Ip can be embedded"));
+        if self.synchronous {
+            match module {
+                "url" if !matches!(item, "ip" | "Ip") => {
+                    return Some(format!("url.{item} is unavailable in synchronous modules\n  = only url.ip and url.Ip can be embedded"));
+                }
+                "unicode" if !matches!(item, "utf16" | "from_utf16" | "utf16_len" | "utf16_offset" | "utf16_index") => {
+                    return Some(format!("unicode.{item} is unavailable in synchronous modules\n  = only UTF-16 conversions can be embedded"));
+                }
+                _ => {}
+            }
         }
         if (self.synchronous || self.compiled_web) && module == "stats" && operations::native_statistics(item) {
             return Some(format!("stats.{item} requires the native table runtime"));
@@ -711,7 +720,7 @@ impl Parser {
 
     fn reference_types(&mut self, range: std::ops::Range<usize>) -> Result<()> {
         if ((self.synchronous || self.compiled_web) && self.standard.contains("stats"))
-            || (self.synchronous && self.standard.contains("url"))
+            || (self.synchronous && (self.standard.contains("url") || self.standard.contains("unicode")))
         {
             for (i, path) in self.words.all[range.clone()].windows(3).enumerate() {
                 if path[1] != "." { continue; }

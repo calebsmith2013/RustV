@@ -129,6 +129,7 @@ embedded_modules! {
     "result" => include_str!("../stdlib/modules/result_values.rs"),
     "stats" => include_str!("../stdlib/modules/stats_series.rs"),
     "tween" => "",
+    "unicode" => "",
 }
 
 // A RustV library can import other libraries. Follow their declarations
