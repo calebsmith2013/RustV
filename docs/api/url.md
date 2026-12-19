@@ -67,6 +67,8 @@ Resolve a target and require the result to stay within the HTTP or HTTPS base or
 
 An address literal has a canonical spelling and a sequence of bytes. This example compresses an IPv6 address and prints an IPv4 address in network byte order. It performs no network requests.
 
+[Embedded modules](../embedded.md#scope) can use `url.ip` and `url.Ip` directly. To use the example in a synchronous module, omit the encoding import and print `v4.text` instead of calling `encoding.hex`.
+
 ```rustv playground
 use std url;
 use std encoding;

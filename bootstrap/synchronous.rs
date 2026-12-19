@@ -100,7 +100,7 @@ fn synchronous_values(source: &str) -> String {
 macro_rules! embedded_modules {
     ($($name:literal => $types:expr),* $(,)?) => {
         pub(super) fn supports(name: &str) -> bool {
-            matches!(name, "bytes" | "error" | "math" | "random" | "seq" | "text" $(| $name)*)
+            matches!(name, "bytes" | "error" | "math" | "random" | "seq" | "text" | "url" $(| $name)*)
         }
 
         const EMBEDDED: &[(&str, &str, &str)] = &[
@@ -218,6 +218,9 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         ("error", include_str!("../stdlib/modules/error.rs")),
         ("random", include_str!("../stdlib/modules/seeded.rs")),
         ("seq", include_str!("../stdlib/modules/seq.rs")),
+        // Only address literals use the standard library alone. Embed
+        // the SDK's parser, with the same octets and canonical spelling.
+        ("url", include_str!("../stdlib/modules/ip.rs")),
     ] {
         if !imports.contains(name) { continue; }
         code.push_str(&format!("pub mod {name} {{\n"));

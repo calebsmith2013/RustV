@@ -417,10 +417,13 @@ Synchronous code supports value operations, records, enums, lists, sets, maps, s
 
 | Task | Available imports |
 | --- | --- |
+| Parse a numeric IPv4 or IPv6 address | [url.ip and url.Ip](api/url.md#read-a-numeric-address) |
 | Work with text and bytes | [binary](api/binary.md), [bytes](api/bytes.md), [editing](api/editing.md), [text](api/text.md) |
 | Organize values and iterate | [algorithms](api/algorithms.md), [collections](api/collections.md), [graph](api/graph.md), [grid](api/grid.md), [history](api/history.md), [iter](api/iter.md), [ranges](api/ranges.md), [seq](api/seq.md) |
 | Handle optional values and errors | [error](api/error.md), [option](api/option.md), [result](api/result.md) |
 | Compute and analyze | [geo](api/geo.md), [math](api/math.md), [matrix](api/matrix.md), [numeric](api/numeric.md), [seeded random draws and noise](api/random.md#replay-any-turn), [numerical statistics](api/stats.md#measure-variation-in-a-moving-window) |
 | Generate sound and motion | [music](api/music.md), [pcm](api/pcm.md), [resample](api/resample.md), [tween](api/tween.md) and the portable Lantern vector library |
+
+With `use std url;`, an embedded module can call `url.ip` to read a bare address without DNS or a third-party URL library. It returns an optional `url.Ip` with canonical text, version and octets. The other URL operations and `url.Value` require a runtime with full URL support.
 
 The regular native runtime provides timers, `spawn`, `await_rust`, the asynchronous window loop, statistics on CSV byte tables and other standard modules. See the [language guide](language.md) for the default task model and the [toolchain guide](toolchain.md) for importing supported Rust source.

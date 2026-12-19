@@ -4,6 +4,8 @@
 
 ### Added
 
+- Synchronous modules can [parse numeric IPv4 and IPv6 addresses](docs/api/url.md#read-a-numeric-address) with `url.ip`. The generated code uses Rust's standard library and preserves the SDK's canonical spelling and network byte order.
+
 ### Changed
 
 ### Fixed
