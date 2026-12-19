@@ -13,7 +13,12 @@ requested module names to stabilize output and rebuild the host
 binding locally. Leave the normal and inline prelude bytes unchanged.
 Both source and portable drivers advertise the flags in `--help`
 using the same usage line. A host can check for both flags before
-switching away from independent output.
+switching away from independent output. A module outside the crate root
+can own the same prelude. Pass `--use-runtime crate::group::rustv`
+to consumers and use the validated path for both the prelude and
+library bindings. Keep the local host path unchanged. The nested
+fixture checks source locations after the path length changes, rejects
+invalid path components and compares the root shorthand byte for byte.
 
 The `check-bootstrap` target runs both synchronous module suites.
 Run `make build/rustv2 && python3 tests/shared_sync.py` for collection

@@ -1186,16 +1186,30 @@ fn compile_command(
     }
     let mut for_cargo = false;
     let (mut source_map, mut inline, mut slices) = (false, false, false);
-    let (mut export_runtime, mut use_root_runtime) = (false, false);
+    let mut export_runtime = false;
+    let mut runtime_owner = None;
     if args.first().is_some_and(|arg| arg == "emit-sync") {
         while let Some(flag) = args.get(1) {
+            if flag == "--use-root-runtime" || flag == "--use-runtime" {
+                if runtime_owner.is_some() {
+                    return Err("duplicate emit-sync runtime import".into());
+                }
+                let (owner, count) = if flag == "--use-root-runtime" {
+                    ("crate::rustv".into(), 1)
+                } else {
+                    let path = args.get(2).and_then(|arg| arg.to_str()).unwrap_or_default();
+                    (synchronous::runtime_path(path)?, 2)
+                };
+                runtime_owner = Some(owner);
+                args.drain(1..=count);
+                continue;
+            }
             let selected = match flag.to_str().unwrap_or_default() {
                 "--source-map" => &mut source_map,
                 "--for-cargo" => &mut for_cargo,
                 "--inline" => &mut inline,
                 "--slices" => &mut slices,
                 "--export-runtime" => &mut export_runtime,
-                "--use-root-runtime" => &mut use_root_runtime,
                 _ => break,
             };
             if *selected { return Err(format!("duplicate emit-sync option {}", flag.to_string_lossy())); }
@@ -1203,11 +1217,11 @@ fn compile_command(
             args.remove(1);
         }
         if inline && slices { return Err("--inline and --slices cannot be combined".into()); }
-        if (export_runtime || use_root_runtime) && (inline || slices) {
+        if (export_runtime || runtime_owner.is_some()) && (inline || slices) {
             return Err("sharing a runtime requires a wrapped emit-sync module, without --inline or --slices".into());
         }
-        if export_runtime && use_root_runtime {
-            return Err("choose either --export-runtime or --use-root-runtime".into());
+        if export_runtime && runtime_owner.is_some() {
+            return Err("choose either --export-runtime or a runtime import".into());
         }
     }
     let native = slices || args.first().is_some_and(|arg| arg == "build-lib" || arg == "emit-header");
@@ -1217,7 +1231,7 @@ fn compile_command(
         || !(native || application || args[0] == "emit-sync" || args[0] == "emit-module")
     {
         return Err(
-            "usage: rustv1 build [--sdk-only] [-O|--optimize] [--lantern-host HOST.rs [--test]] SOURCE.rv|SOURCE.rs [SOURCE ...] -o OUTPUT | check [--lib] PROJECT | run [-O] SOURCE... [-- ARG...] | preview [--frame N] SOURCE... -o IMAGE.png | new --lantern DIRECTORY | emit-module SOURCE.rv [SOURCE ...] -o OUTPUT | emit-sync [--inline|--slices|--export-runtime|--use-root-runtime]|emit-header|build-lib SOURCE.rv [SOURCE ...] -o OUTPUT"
+            "usage: rustv1 build [--sdk-only] [-O|--optimize] [--lantern-host HOST.rs [--test]] SOURCE.rv|SOURCE.rs [SOURCE ...] -o OUTPUT | check [--lib] PROJECT | run [-O] SOURCE... [-- ARG...] | preview [--frame N] SOURCE... -o IMAGE.png | new --lantern DIRECTORY | emit-module SOURCE.rv [SOURCE ...] -o OUTPUT | emit-sync [--inline|--slices|--export-runtime|--use-root-runtime|--use-runtime PATH]|emit-header|build-lib SOURCE.rv [SOURCE ...] -o OUTPUT"
                 .into(),
         );
     }
@@ -1236,8 +1250,8 @@ fn compile_command(
         inline,
         sync_runtime: if export_runtime {
             synchronous::Runtime::Export
-        } else if use_root_runtime {
-            synchronous::Runtime::Root
+        } else if let Some(owner) = runtime_owner {
+            synchronous::Runtime::Import(owner)
         } else {
             synchronous::Runtime::Local
         },

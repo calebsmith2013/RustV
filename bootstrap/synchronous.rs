@@ -6,14 +6,28 @@ use std::collections::{HashMap, HashSet};
 use std::{fs, path::Path, process::Command};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) const USAGE: &str = "rustv1 emit-sync [--source-map] [--inline|--slices|--export-runtime|--use-root-runtime] SOURCE... -o MODULE.rs";
+pub(super) const USAGE: &str = "rustv1 emit-sync [--source-map] [--inline|--slices|--export-runtime|--use-root-runtime|--use-runtime PATH] SOURCE... -o MODULE.rs";
 
 #[derive(Default, PartialEq)]
 pub(super) enum Runtime {
     #[default]
     Local,
     Export,
-    Root,
+    Import(String),
+}
+
+// This path is inserted into two Rust use statements. Accept only
+// crate-relative identifiers. The host compiler resolves the modules.
+pub(super) fn runtime_path(path: &str) -> Result<String> {
+    fn identifier(part: &str) -> bool {
+        !matches!(part, "_" | "crate" | "self" | "super" | "Self")
+            && part.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic())
+            && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    }
+    if path.strip_prefix("crate::").is_some_and(|rest| rest.split("::").all(identifier)) {
+        return Ok(path.to_owned());
+    }
+    Err("--use-runtime requires a crate path such as crate::model::rustv".into())
 }
 
 // Specialize only the compiler's own value helpers. Application expressions
@@ -188,24 +202,24 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
     if libraries.has_host_functions {
         code.push_str("use super::host;\n");
     }
-    if libraries.sync_runtime == Runtime::Root {
-        // Import the runtime itself. A glob of crate::rustv would also
+    if let Runtime::Import(owner) = &libraries.sync_runtime {
+        // Import the runtime itself. A glob of the owner would also
         // introduce the owner's program functions and record types.
         if libraries.lantern || libraries.standard.contains("engine") || libraries.standard.contains("native") {
-            return Err("--use-root-runtime does not support Lantern or native ABI imports".into());
+            return Err("a shared consumer does not support Lantern or native ABI imports".into());
         }
         code.push_str("use std::convert::{TryFrom as _, TryInto as _};\n");
-        code.push_str("pub use crate::rustv::__rustv_prelude::*;\n");
+        code.push_str(&format!("pub use {owner}::__rustv_prelude::*;\n"));
         code.push_str("mod rustv_modules {\n");
         // The host binding belongs to this module. All library imports
-        // must exist in the root even when used only in a signature.
+        // must exist in the owner even when used only in a signature.
         let mut imports: Vec<_> = libraries.standard.iter().collect();
         imports.sort_unstable();
         for name in imports {
             if name == "host" {
                 code.push_str("pub(super) use super::super::host;\n");
             } else {
-                code.push_str(&format!("pub(super) use crate::rustv::rustv_modules::{name};\n"));
+                code.push_str(&format!("pub(super) use {owner}::rustv_modules::{name};\n"));
             }
         }
         code.push_str("}\n");

@@ -126,15 +126,30 @@ fn main() {
 }
 ```
 
-The root must import all standard modules used by the consumers.
+The owner can also live inside a module. For a host that includes
+`names.rs` under `mod inventory`, select the path to the generated
+`rustv` module when emitting each consumer.
+
+```sh
+rustv1 emit-sync --export-runtime names.rv -o names.rs
+rustv1 emit-sync --use-runtime crate::inventory::rustv labels.rv -o labels.rs
+```
+
+Use ASCII module identifiers separated by `::` after `crate::`.
+Make the owner visible to each consumer. Rust checks name resolution
+and visibility when it compiles the host. The shorter
+`--use-root-runtime` means `--use-runtime crate::rustv`. Supply only
+one import option on each command.
+
+The owner must import all standard modules used by the consumers.
 Rust checks these bindings when compiling the host. Host functions
-still resolve in the consumer's own parent module. The root's program
+still resolve in the consumer's own parent module. The owner's program
 functions and records stay separate. You can pass collections directly
 when their element types agree. Independently declared records remain
 distinct even if the fields have identical names.
 
-Sharing works with `--source-map`. Neither flag can be combined with
-`--inline` or `--slices`. Consumers with Lantern or native ABI imports
+Sharing works with `--source-map`. The runtime options cannot be
+combined with `--inline` or `--slices`. Consumers with Lantern or native ABI imports
 need the default self-contained output.
 
 ## Names at the boundary

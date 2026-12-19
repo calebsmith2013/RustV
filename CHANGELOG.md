@@ -4,7 +4,7 @@
 
 ### Added
 
-- Multiple synchronous modules in the same Rust crate can [share one runtime](docs/embedded.md#share-a-runtime-across-modules) with `--export-runtime` and `--use-root-runtime`. Lists, maps and sets then pass between modules directly. `make check-bootstrap` verifies this across all three stages.
+- Multiple synchronous modules in the same Rust crate can [share one runtime](docs/embedded.md#share-a-runtime-across-modules) with `--export-runtime` and `--use-root-runtime`. Use `--use-runtime crate::group::rustv` to share an owner inside a module. Lists, maps and sets then pass between modules directly. `make check-bootstrap` verifies this across all three stages.
 
 ### Changed
 
