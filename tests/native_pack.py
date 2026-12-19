@@ -209,6 +209,8 @@ fn main() {
             env["CARGO_PROFILE_DEV_STRIP"] = "debuginfo"
     if TARGET:
         flags += ["--target", TARGET]
+        if env.get("RUSTV_TEST_SDK_ROOT"):
+            flags += ["--sdk-root", env["RUSTV_TEST_SDK_ROOT"]]
 
     def invoke(action, expected=None, cache=None, project=False):
         script = KIT / "native_pack.py"
@@ -402,10 +404,46 @@ fn main() {
     invoke("prepare", "inventory mismatch")
     damaged.write_bytes(data)
     assert not archive.exists()
+    # Refreshing versions needs no mounted target. Even on a host-only
+    # SDK, exercise a saved target manifest and reject a non-file.
+    proof = saved[0] / "target-sdk.version"
+    if TARGET and env.get("RUSTV_TEST_SDK_ROOT"):
+        assert "target_sdk" in plan["toolchain"] and proof.is_file()
+    if "target_sdk" not in plan["toolchain"]:
+        current = saved[0] / "pack.json"
+        original = current.read_bytes()
+        mocked = json.loads(original)
+        mocked["toolchain"]["target_sdk"] = "a" * 64
+        current.write_text(json.dumps(mocked), encoding="utf-8")
+        archive = box / "legacy exact target"
+        invoke("prepare")
+        assert not (archive / proof.name).exists()
+        archive = box / "updated pack"
+        proof.mkdir()
+        invoke("prepare", "expected a regular target-sdk.version")
+        assert not archive.exists()
+        proof.rmdir()
+        if os.name != "nt":
+            proof.symlink_to(current)
+            invoke("prepare", "expected a regular target-sdk.version")
+            assert not archive.exists()
+            proof.unlink()
+        proof.write_bytes(b"prebuilt-runtime\r\n")
+        archive = box / "saved target version"
+        invoke("prepare")
+        copy = archive / proof.name
+        assert copy.read_bytes() == proof.read_bytes() and not copy.samefile(proof)
+        current.write_bytes(original)
+        proof.unlink()
+        archive = box / "updated pack"
     invoke("prepare", project=project)
     invoke("prepare", "choose a new pack directory")
     assert not list(archive.rglob("*.rs"))
     assert not (archive / "lib" / damaged.relative_to(saved[0] / "lib")).samefile(damaged)
+    if proof.exists():
+        assert (archive / proof.name).read_bytes() == proof.read_bytes()
+    else:
+        assert not (archive / proof.name).exists()
     refreshed = json.loads((archive / "pack.json").read_bytes())
     assert refreshed.pop("source") != plan["source"]
     assert refreshed == {k: v for k, v in plan.items() if k != "source"}

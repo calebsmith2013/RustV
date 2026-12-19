@@ -225,6 +225,16 @@ reuse. Keep workspace archives out of the new external pack. The
 a damaged input and a rebuild without a registry or another external
 build script invocation.
 
+A pack with `toolchain.target_sdk` may include `target-sdk.version`.
+Carry this regular file unchanged during a version refresh, including
+from a combined export. Keep legacy exact-target packs without it valid.
+Only a later build can check the saved manifest against the active target
+libraries. Run `python3 tests/native_pack.py build` to verify preservation,
+rejection of invalid files and operation without a mounted target.
+With a kit that supports `--sdk-root`, set `RUSTV_TEST_SDK_ROOT` to
+the installed targets directory, set `RUSTV_TEST_BUNDLED=1` and pass a
+foreign target after the kit path. This exercises real target manifests.
+
 An external native search path requires an explicitly selected
 `PKG_CONFIG_SYSROOT_DIR`. Prefer the target-specific setting. Keep
 only paths relative to that root in the binding table. Check containment

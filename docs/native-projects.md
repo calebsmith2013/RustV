@@ -201,6 +201,12 @@ with precompiled workspace libraries needs its original external recipe
 and the workspace export helper. Refreshing it copies external inputs
 only. Export the local libraries again after the build.
 
+If the old pack has a saved `target-sdk.version` for a pinned target,
+the new one carries it forward byte for byte. This allows a later build
+to check the original platform even after a compatible library update.
+Keep the original compiler and platform requirements in mind. Copying a
+pack does not establish compatibility with a different toolchain.
+
 Use literal versions on separate lines in the member manifests and the
 matching Cargo-generated lockfile. The helper reverses these substitutions
 in memory and requires the original hashes of every manifest, the lockfile

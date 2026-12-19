@@ -570,6 +570,18 @@ def previous_inputs(source, data, versions):
     return current
 
 
+def prior_platform_manifest(pack, data):
+    """Keep the original target stamp and its optional supporting file together."""
+    if "target_sdk" not in data["toolchain"]:
+        return None
+    path = pack / "target-sdk.version"
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError("expected a regular target-sdk.version in --reuse-pack")
+    # Older packs can require an exact platform without carrying the file.
+    # Validation against the actual target libraries happens at build time.
+    return path.read_bytes() if path.is_file() else None
+
+
 def reuse_pack(options):
     """Create a fresh external pack without running Cargo or copying local libraries."""
     previous = options.reuse_pack
@@ -589,6 +601,7 @@ def reuse_pack(options):
     if data.get("format") != FORMAT or "workspace_libraries" in data:
         raise ValueError("expected an external dependency pack")
     updated = previous_inputs(options.source, data, options.previous_version)
+    platform = prior_platform_manifest(previous, data)
     libraries = previous / "lib"
     names = {name for name, _ in files(libraries) if not (library_export and name.startswith("workspace/"))}
     if names != data["files"].keys():
@@ -604,8 +617,11 @@ def reuse_pack(options):
             shutil.copytree(libraries, pack / "lib", symlinks=True)
         verify_libraries(pack / "lib", data["files"], {})
         if (source_id(options.source, data["members"]) != updated or
-                json.loads(plan.read_bytes()) != data):
+                json.loads(plan.read_bytes()) != data or
+                prior_platform_manifest(previous, data) != platform):
             raise ValueError("pack or project changed during preparation")
+        if platform is not None:
+            (pack / "target-sdk.version").write_bytes(platform)
         data["source"] = updated
         (pack / "pack.json").write_text(json.dumps(data, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         pack.rename(options.pack)
