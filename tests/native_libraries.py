@@ -194,6 +194,16 @@ leaf = { path = "../../libs/leaf" }
     assert str(base) not in str(info)
     assert len(list((export / "lib/workspace").glob("*.rlib"))) == 2
     assert not list((pack / "lib").rglob("libutil*.rlib"))
+    # Cargo outputs may be rewritten in place after exporting. Neither a
+    # workspace archive nor an external dependency can be a hard link.
+    for name in info["workspace_libraries"]["archives"].values():
+        archive = export / "lib/workspace" / name
+        original_file = next(producer.rglob(name))
+        assert not original_file.samefile(archive)
+        expected = archive.read_bytes()
+        assert original_file.read_bytes() == expected
+        original_file.write_bytes(b"new producer output")
+        assert archive.read_bytes() == expected
     external = next((pack / "lib").rglob("libadd*.rlib"))
     copied = export / external.relative_to(pack)
     assert not external.samefile(copied)
@@ -307,7 +317,11 @@ leaf = { path = "../../libs/leaf" }
     assert all(f"Compiling {name} " not in log for name in ("leaf", "add", "example", "helper"))
     assert not (refresh / ".native-pack/home/registry").exists()
     assert not (fresh / retained.relative_to(export)).samefile(retained)
-    assert (fresh / retained.relative_to(export)).read_bytes() == contents
+    refreshed_leaf = fresh / retained.relative_to(export)
+    assert refreshed_leaf.read_bytes() == contents
+    retained.write_bytes(b"replacing the previous export")
+    assert refreshed_leaf.read_bytes() == contents
+    retained.write_bytes(contents)
     assert (fresh / "dependencies.json").read_bytes() == original
     assert json.loads((fresh / "pack.json").read_bytes())["workspace_libraries"]["groups"] == active["groups"]
     assert record.read_bytes() == original_record

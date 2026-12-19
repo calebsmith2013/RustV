@@ -263,9 +263,17 @@ the selected package trees before and after compilation and on use.
 Callers identify external build inputs with `--library-key`. The original
 format 2 pack and its adapter remain unchanged. On consumption remove the
 precompiled edges from the local manifests, bind direct libraries by name
-and provide a transitive search directory. On macOS use the system
-`cp -cR` to clone dependency files where supported. Never hard-link
-a pack to producer outputs.
+and provide a transitive search directory.
+
+For dependencies and fresh or retained workspace archives, use
+`/bin/cp -cR` on macOS or `/bin/cp -R --reflink=auto` on Linux if the
+installed command advertises reflink support. These modes allow a
+regular copy when the filesystem cannot share blocks. Use Python's
+copy functions without a compatible tool. Never hard-link a pack to
+producer outputs. The [copy checks](../tests/native_library_copies.py)
+cover tool selection, the fallback, duplicate names and independent
+writes. The [application fixture](../tests/native_libraries.py) also
+edits Cargo outputs and an earlier export after a new pack is created.
 
 Use `--libraries-only` with `--export-pack` to skip application linking.
 Keep recipe validation, the closed dependency check and archive

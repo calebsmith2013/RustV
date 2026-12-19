@@ -185,19 +185,55 @@ def dependencies(pack, digest):
     return plan
 
 
-def copy_libraries(source, destination):
-    # The dependency tree can dwarf the added libraries. On macOS the
-    # system copy tool clones files on APFS and falls back to a normal copy
-    # across filesystems. Hard links would share future in-place edits.
-    # The workspace directory belongs only to the previous export.
-    if sys.platform == "darwin" and Path("/bin/cp").is_file():
-        items = [path for path in source.iterdir() if path.name != "workspace"]
-        destination.mkdir()
-        if items:
-            subprocess.run(["/bin/cp", "-cR", *items, destination], check=True)
+def clone_command():
+    """Use a system copy that can share blocks without sharing writes."""
+    cp = "/bin/cp"
+    if not shutil.which(cp):
+        return None
+    if sys.platform == "darwin":
+        return [cp, "-cR"]
+    if sys.platform == "linux":
+        # Minimal hosts may have BusyBox instead of GNU cp. Probe before
+        # writing anything. Filesystems without reflinks still get a copy.
+        try:
+            help_text = subprocess.run([cp, "--help"], capture_output=True)
+        except OSError:
+            return None
+        if help_text.returncode == 0 and b"--reflink" in help_text.stdout:
+            return [cp, "-R", "--reflink=auto"]
+    return None
+
+
+def copy_entries(entries, destination):
+    """Copy independent archives and dependency directories into a new folder."""
+    paths = [entry.absolute() for entry in entries]
+    if any(path.is_symlink() for path in paths):
+        raise ValueError("unexpected symbolic link in library export")
+    names = {path.name for path in paths}
+    if len(names) != len(paths):
+        raise ValueError("ambiguous workspace library filename")
+    destination.mkdir()
+    if not paths:
+        return
+    command = clone_command()
+    if command:
+        subprocess.run([*command, *paths, destination.absolute()], check=True)
     else:
-        shutil.copytree(source, destination,
-                        ignore=lambda folder, _: {"workspace"} if Path(folder) == source else set())
+        for path in paths:
+            target = destination / path.name
+            if path.is_dir():
+                shutil.copytree(path, target, symlinks=True)
+            else:
+                shutil.copyfile(path, target)
+    # A destination can fold case even if the producer did not.
+    if {path.name for path in destination.iterdir()} != names:
+        raise ValueError("ambiguous workspace library filename")
+
+
+def copy_libraries(source, destination):
+    # A previous export owns its workspace directory. Reused archives are
+    # selected and verified individually when building the next export.
+    copy_entries((path for path in source.iterdir() if path.name != "workspace"), destination)
 
 
 def library_groups(options, selected):
@@ -338,11 +374,7 @@ def export(options, data, args, work, env, inventory, relative, before, loads):
         if inventory(libs, options.jobs) != data["files"]:
             raise ValueError("dependency pack changed during export")
         folder = libs / "workspace"
-        folder.mkdir()
-        for _, src in artifacts.values():
-            if (folder / src.name).exists():
-                raise ValueError("ambiguous workspace library filename")
-            shutil.copyfile(src, folder / src.name)
+        copy_entries((src for _, src in artifacts.values()), folder)
         result["units"] = bindings(data["units"], required, test_only, artifacts, relative)
         if inputs(options.source, selected, inventory) != before:
             raise ValueError("workspace library sources changed during export")
