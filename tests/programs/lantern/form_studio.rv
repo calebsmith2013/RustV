@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the exact files installed by rustv new --form. All writes
+// use fresh directories, independent of the invoking project's files.
+use std forms;
+use std fs;
+use std history;
+use std test;
+use std ui;
+
+fn studio_seed() -> result<Editor> {
+    let dates = [forms.date("first","Start","2030-02-01"),forms.date("last","Finish","2030-02-03")];
+    let rule = forms.Rule("first",forms.Relation::Before,"last","Choose a later date.");
+    let plan = forms.design("Trip","Continue",dates,[rule])?;
+    open_layout(forms.encode_design(plan)?)
+}
+
+fn studio_type(mut Editor s, text key, text value) -> result<Editor> {
+    s.inspector = ui.view_focus(s.inspector,some(key))?;
+    s.inspector = ui.view_step(s.inspector,ui.key(ui.Key::All))?;
+    s.inspector = ui.view_step(s.inspector,ui.typing(value))?;
+    ok(s)
+}
+
+fn test_studio_palette() -> result<unit> {
+    let mut s = studio_seed()?;
+    let start = s.book.current;
+    for i,(kind,_) in palette() {
+        let last = s.book.current;
+        s = command(s,"add."+kind)?;
+        let page = s.book.current;
+        let items = fields_of(page.plan);
+        test.equal(list_len(items),i+3);
+        test.equal(page.field,i+2);
+        test.equal(items[i+2].name,kind+"1");
+        test.equal(apply_sheet(s)?.book.current,page);
+        test.equal(command(s,"undo")?.book.current,last);
+        test.equal(command(command(s,"undo")?,"redo")?.book.current,page);
+        test.equal(forms.decode_design(forms.encode_design(page.plan)?)?,page.plan);
+    }
+    test.equal(s.saved,start.plan);
+    test.equal(s.top,1);
+    let selected = s.book.current.field;
+    s = command(s,"up")?;
+    test.equal(s.book.current.field,selected-1);
+    s = command(s,"down")?;
+    test.equal(s.book.current.field,selected);
+    s = command(s,"remove")?;
+    test.equal(list_len(fields_of(s.book.current.plan)),8);
+    test.equal(s.top,0);
+    test.expect(is_err(command(studio_seed()?,"remove")),"a rule still needs the selected date");
+    ok(())
+}
+
+fn test_studio_properties() -> result<unit> {
+    let base = studio_seed()?;
+    let same = studio_type(base,"key","last")?;
+    test.expect(pending(same),"editor has an unapplied key");
+    test.expect(is_err(command(same,"preview")) && is_err(command(same,"undo")),"retain pending changes");
+    test.expect(is_err(choose_row(same,1)) && is_err(apply_sheet(same)),"preserve the invalid draft");
+    test.equal(same.book.current,base.book.current);
+    let fixed = apply_sheet(studio_type(same,"key","arrival")?)?;
+    test.equal(forms.rules(fixed.book.current.plan)[0].first,"arrival");
+    test.equal(forms.rules(fixed.saved)[0].first,"first");
+    let edited = apply_sheet(studio_type(command(fixed,"form")?,"title","Museum days")?)?;
+    test.equal(forms.headings(edited.book.current.plan),("Museum days","Continue"));
+    let choices = command(edited,"add.choice")?;
+    let malformed = studio_type(choices,"options","x,Only one")?;
+    test.expect(is_err(apply_sheet(malformed)),"missing default key");
+    let changed = apply_sheet(studio_type(choices,"options","a,\"Two, parts\"\nb,Other")?)?;
+    let item = fields_of(changed.book.current.plan)[2];
+    test.equal(item.choices,[("a","Two, parts"),("b","Other")]);
+    test.equal(apply_sheet(changed)?.book.current,changed.book.current);
+    test.expect(!pending(changed),"fresh inspector");
+    ok(())
+}
+
+fn test_studio_rules() -> result<unit> {
+    let base = studio_seed()?;
+    let rule = command(base,"rule")?;
+    let empty = command(rule,"remove")?;
+    test.equal(list_len(forms.rules(empty.book.current.plan)),0);
+    let again = apply_sheet(studio_type(empty,"error","Keep them apart.")?)?;
+    let rules = forms.rules(again.book.current.plan);
+    test.equal(rules,[forms.Rule("first",forms.Relation::Different,"last","Keep them apart.")]);
+    let preview = command(again,"preview")?;
+    let some(view) = preview.preview else { return err("missing preview"); };
+    let at = ui.view_focus(view,some("last"))?;
+    let all = ui.view_step(at,ui.key(ui.Key::All))?;
+    let same = ui.view_step(all,ui.typing("2030-02-01"))?;
+    let rejected = ui.view_panel(ui.view_step(same,ui.pointer(315,620,true,false,true))?);
+    test.equal(ui.action(rejected),none());
+    test.equal(forms.message(ui.model(rejected),"last"),some("Keep them apart."));
+    test.equal(command(preview,"close")?.book.current,again.book.current);
+    let extra = apply_sheet(command(again,"new")?)?;
+    test.equal(list_len(forms.rules(extra.book.current.plan)),2);
+    let old = command(extra,"prev")?;
+    test.equal(old.book.current.rule,0);
+    test.equal(command(old,"next")?.book.current.rule,1);
+    ok(())
+}
+
+fn test_studio_drag() -> result<unit> {
+    let mut s = studio_seed()?;
+    test.equal(row_at(s,320,184),some(0));
+    test.equal(row_at(s,320,236),some(1));
+    test.equal(row_at(s,320,285),none());
+    test.equal(button_at(s,30,152),"add.input");
+    s.armed = "row";
+    let canceled = release(s,"remove",none())?;
+    test.equal(canceled.book.current,s.book.current);
+    test.expect(!history.can_undo(canceled.book),"cancellation does not create an undo step");
+    let mut moved = release(s,"",some(1))?;
+    test.equal(fields_of(moved.book.current.plan)[1].name,"first");
+    test.equal(command(moved,"undo")?.book.current,s.book.current);
+    moved.armed = "add.input";
+    let inserted = release(moved,"",some(0))?;
+    test.equal(fields_of(inserted.book.current.plan)[0].name,"input1");
+    let mut empty = open_layout(forms.encode_design(forms.design("New","Send",[],[])?)?)?;
+    test.equal(empty.sheet,Sheet::Form);
+    empty = command(empty,"add.toggle")?;
+    let two = command(empty,"add.toggle")?;
+    let fewer = command(command(two,"rule")?,"undo")?;
+    test.equal(fewer.sheet,Sheet::Field);
+    test.equal(fields_of(fewer.book.current.plan)[0].name,"toggle1");
+    test.equal(command(fewer,"undo")?.sheet,Sheet::Form);
+    ok(())
+}
+
+fn test_studio_save() -> result<unit> {
+    let root = fs.temporary()?;
+    let shape = fs.join(root.path,"layout.form");
+    let source = fs.join(root.path,"events.rv");
+    let original = studio_seed()?;
+    test.expect(fs.create_text(shape,original.original)?,"create fixture");
+    test.expect(fs.create_text(source,"// keep this callback\n")?,"create callback");
+    let second = open_project(root.path)?;
+    let first = command(original,"add.slider")?;
+    test.expect(is_err(save_layout(studio_type(first,"key","pending")?,root.path)),"unapplied draft");
+    let saved = save_layout(first,root.path)?;
+    test.equal(open_project(root.path)?.saved,first.book.current.plan);
+    test.equal(save_layout(saved,root.path)?.original,saved.original);
+    test.expect(is_err(save_layout(command(second,"add.input")?,root.path)),"second editor saw an old file");
+    test.equal(fs.read_text_bounded(shape,1048576)?,saved.original);
+    let renamed = apply_sheet(studio_type(open_project(root.path)?,"key","arrival")?)?;
+    let reordered = relocate(renamed,2,0)?;
+    let next = save_layout(reordered,root.path)?;
+    test.equal(fields_of(open_project(root.path)?.saved)[0].name,"slider1");
+    test.equal(fs.read_text_bounded(source,256)?,"// keep this callback\n");
+    fs.remove_file(shape)?;
+    test.expect(is_err(save_layout(next,root.path)),"never recreate a missing document");
+    test.expect(!fs.entry_exists(shape)?,"still absent");
+    ok(())
+}

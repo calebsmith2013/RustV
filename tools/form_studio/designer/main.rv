@@ -1,0 +1,28 @@
+// Start in the project directory with rustv run designer.
+use lantern as art;
+
+fn frame(art.Frame p, art.Input e, mut Editor old) -> result<option<Editor>> {
+    let escape = art.pressed(e,"Escape");
+    if escape && old.preview == none() && old.armed == "" {
+        if old.quitting || (!pending(old) && old.saved == old.book.current.plan) { return ok(none()); }
+        old.quitting = true;
+        old = note(old,"Unsaved changes. Press Escape again to discard or click to continue.",true);
+        paint(p,old,e)?;
+        return ok(some(old));
+    }
+    if e.clicked || e.left_pressed || e.text != "" { old.quitting = false; }
+    let next = if escape && old.armed != "" { note(old,"Drag canceled.",false) }
+        else if escape { recover(old,command(old,"close")) }
+        else { recover(old,interact(old,e)) };
+    paint(p,next,e)?;
+    ok(some(next))
+}
+
+fn main() -> result<unit> {
+    let s = open_project(path("."))?;
+    let mut w = art.window("Form Studio",1100,720);
+    w.text_input = true;
+    w.scale = 1;
+    w.fps = 40;
+    art.run(w,s,frame)
+}

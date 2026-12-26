@@ -159,7 +159,7 @@ a library call for its targets, even when the manual is unavailable.
 
 ## RustV projects
 
-In 0.0.8, `rustv new garden` creates `RustV.toml` and `main.rv`. Choose `rustv new --lib music` for a library with `lib.rv` or `rustv new --lantern --template garden song` for a game. The commands below use the SDK on PATH. From a checkout, build with `make compiler` and add its `build` directory to PATH.
+`rustv new garden` creates `RustV.toml` and `main.rv`. Choose `rustv new --lib music` for a library with `lib.rv` or `rustv new --lantern --template garden song` for a game. The commands below use the SDK on PATH. From a checkout, build with `make compiler` and add its `build` directory to PATH.
 
 ```sh
 rustv new concert
@@ -694,6 +694,75 @@ To make a game in VS Code, open a trusted workspace folder and choose **RustV: N
 Other editors can run `rustv new --lantern --list --json`. Each entry in the returned array contains a template `name`, a `title`, a `description`, a `demo` flag and a `tests` array of sample filenames. Pass the name to `--template` with `--with-tests`. Include `--with-demo` when the flag is true to copy the recording.
 
 To run saved code, open a source file in a trusted project and choose **Run RustV Project** in the VS Code editor toolbar. **Run Project Tests** starts `rustv test` from the file's directory. **Play Lantern** and [**Play Lantern with Tests**](lantern-web.md#test-movement-while-the-game-runs) start a live preview. The task terminal prints the address. Disable `rustv.preview.openBrowser` to open the URL yourself or choose a fixed port with `rustv.preview.port`. Press Ctrl+C in the terminal to stop the preview.
+
+## Build a form visually
+
+In a 0.1.0 development SDK, start with the desktop app. The editor and
+the desktop window need [Lantern](lantern.md#build-the-development-sdk).
+
+```sh
+rustv new --form workshop
+cd workshop
+rustv run designer
+```
+
+Drag **Checkbox** onto **Workshop** to insert a field just above it.
+Set the label to `I need step-free access` and the field key to
+`accessible`. Choose **Apply**. The new checkbox is now the second field.
+
+![Form Studio showing the new checkbox between the name and workshop fields, with its label and key open for editing](assets/form-studio.png)
+
+Click a palette item to append it. Drag a row or use **Move up** and
+**Move down** to change the order. To rename a label, select its row,
+edit **Label** and choose **Apply**.
+
+Open **Rules** to see the date check. Add a rule with **New rule**,
+choose both field keys, a comparison and a message and press **Apply**.
+Ordered comparisons take two dates or two numbers. The editor follows a
+renamed field in existing rules and asks you to remove a dependent rule
+before removing the field. To change dropdown options, enter one CSV
+row per option. The first column holds the submitted key, the second
+holds the label. For example, `print,"Ink, type and paper"` is one option.
+
+**Preview** opens a temporary draft. Enter a name, set the last date to
+the first date and press **Check details**. The error appears on the last
+date. Preview runs validation without calling your application. Return
+to the editor with **Back to design**. **Undo** and **Redo** cover the last
+32 applied changes. Use **Reset** for unapplied properties.
+
+Choose **Save** or press Ctrl+S before closing. Run `rustv run` from the
+same directory to start the app. Open `rustv run designer` again to keep
+editing. Only `layout.form` changes on save. If another window saved a
+new version first, the editor leaves that file intact. Reopen it before
+continuing. Closing the window discards unsaved edits.
+
+### Use the same form on the web
+
+Create a local server in a second directory. Run these commands from
+the parent directory of `workshop`.
+
+```sh
+rustv new --form --web registration
+cp workshop/layout.form registration/layout.form
+cd registration
+rustv run
+```
+
+Open the exact address printed by the program. It listens on a random
+loopback port and accepts submissions from that origin. The server
+renders [HTML controls](api/html.md) and rechecks every submission.
+A failed rule returns HTTP 422 with the draft values and field messages.
+Stop the local server with Ctrl+C. Rebuild or restart either app after
+changing an embedded layout.
+
+Both starters call `on_submit` in `events.rv` after validation.
+The sample counts the submitted pairs without recording them. Read a
+particular value with `forms.value(submitted,"workshop")?`. Use
+`forms.checked` for a checkbox because unchecked boxes are absent from
+the submitted pairs. Keep these keys in sync with custom code if you
+rename a field. The [file format](api/forms.md#design-a-reusable-form)
+stores labels, defaults and rules. Keep credentials out of defaults and
+source files. Use [project settings](api/dotenv.md) for private values.
 
 ## Application builds
 

@@ -1,0 +1,160 @@
+// The document is ordinary data. The designer never compiles a value
+// entered here or writes to the application's event handlers.
+use std encoding;
+use std forms;
+use std fs;
+use std history;
+use std layout;
+use std ui;
+
+copy enum Sheet { Field, Form, Rule }
+eq struct Page(forms.Design plan, int field, int rule);
+struct Editor(history.Timeline<Page> book, forms.Design saved, text original,
+    Sheet sheet, ui.View inspector, option<ui.View> preview, int top,
+    text message, bool warning, text armed, option<int> target, bool quitting);
+
+// Keep the selected row in the eight visible slots after a structural edit.
+fn reveal(int top, int selected, int size) -> int {
+    if size <= 8 { return 0; }
+    if selected < top { return selected; }
+    if selected >= top + 8 { return selected - 7; }
+    if top + 8 > size { return size - 8; }
+    top
+}
+
+fn fields_of(forms.Design plan) -> list<forms.Field> {
+    forms.fields(forms.instantiate(plan))
+}
+
+// Empty forms use the form settings sheet until the first field is added.
+// A rule index equal to the number of rules means "new rule".
+fn inspect(mut Editor s, Sheet sheet) -> result<Editor> {
+    let mut page = s.book.current;
+    let n = list_len(fields_of(page.plan));
+    let total = list_len(forms.rules(page.plan));
+    if page.field >= n { page.field = if n == 0 { 0 } else { n - 1 }; }
+    if page.rule > total { page.rule = total; }
+    s.sheet = if n == 0 { Sheet::Form }
+        else if sheet == Sheet::Rule && n < 2 { Sheet::Field } else { sheet };
+    s.inspector = properties(page,s.sheet)?;
+    s.book.current = page;
+    s.top = reveal(s.top,page.field,n);
+    s.message = "";
+    s.warning = false;
+    s.preview = none();
+    s.target = none();
+    s.armed = "";
+    s.quitting = false;
+    ok(s)
+}
+
+fn open_layout(text raw) -> result<Editor> {
+    let plan = forms.decode_design(raw)?;
+    let page = Page(plan,0,0);
+    let tab = if list_len(fields_of(plan)) == 0 { Sheet::Form } else { Sheet::Field };
+    let view = properties(page,tab)?;
+    ok(Editor(history.start(page,32),plan,raw,tab,view,none(),0,
+        "Select a field to edit it. Drag a row to reorder.",false,"",none(),false))
+}
+
+fn open_project(path root) -> result<Editor> {
+    open_layout(encoding.text(fs.read_regular_bounded(fs.join(root,"layout.form"),1048576)?)?)
+}
+
+fn pending(Editor s) -> bool { forms.dirty(ui.model(ui.view_panel(s.inspector))) }
+
+fn note(mut Editor s, text message, bool warning) -> Editor {
+    s.message = message;
+    s.warning = warning;
+    s.armed = "";
+    s.target = none();
+    s
+}
+
+// Coordinate designer windows and check the file again inside the atomic
+// update. A deleted file or a different draft stays untouched.
+fn save_layout(mut Editor s, path root) -> result<Editor> {
+    if pending(s) { return err("Apply or reset the properties before saving."); }
+    let encoded = forms.encode_design(s.book.current.plan)?;
+    let base = s.original;
+    let guard = fs.lock_dir(root)?;
+    let _ = fs.update_text(fs.join(root,"layout.form"),1048576,|old| -> result<text> {
+        if old != some(base) { return err("The file changed on disk. Reopen the project before saving."); }
+        ok(encoded)
+    })?;
+    s.saved = s.book.current.plan;
+    s.original = encoded;
+    ok(note(s,"Saved layout.form. Restart the app to load your changes.",false))
+}
+
+fn commit_page(mut Editor s, Page page, Sheet sheet) -> result<Editor> {
+    // Make sure the edited document is still representable before it
+    // enters history. Never trim a large form to fit the file.
+    let _ = forms.encode_design(page.plan)?;
+    s.book = history.record_if_changed(s.book,page);
+    inspect(s,sheet)
+}
+
+fn palette() -> list<(text,text)> {
+    [("input","Text"),("memo","Paragraph"),("integer","Number"),("slider","Slider"),
+        ("choice","Dropdown"),("date","Date"),("toggle","Checkbox")]
+}
+
+// Choose a new key without reusing an existing control's identity.
+fn new_field(forms.Design plan, text kind) -> result<forms.Field> {
+    let form = forms.instantiate(plan);
+    let mut n = 1;
+    while forms.field(form,kind+int_text(n)) != none() { n += 1; }
+    let name = kind+int_text(n);
+    if kind == "input" { return ok(forms.input(name,"Short answer","",120)); }
+    if kind == "memo" { return ok(forms.memo(name,"Notes","",2048)); }
+    if kind == "integer" { return ok(forms.integer(name,"Quantity",1,0,100)); }
+    if kind == "slider" { return ok(forms.slider(name,"Rating",5,0,10,1)); }
+    if kind == "date" { return ok(forms.date(name,"Date","")); }
+    if kind == "toggle" { return ok(forms.toggle(name,"Check to agree",false)); }
+    if kind == "choice" {
+        return ok(forms.choice(name,"Choose one","a",[("a","First option"),("b","Second option")]));
+    }
+    err("Unknown field kind.")
+}
+
+fn add_field(Editor s, text kind, int at) -> result<Editor> {
+    let page = s.book.current;
+    let next = forms.insert_field(page.plan,at,new_field(page.plan,kind)?)?;
+    commit_page(s,Page(next,at,page.rule),Sheet::Field)
+}
+
+fn relocate(Editor s, int from, int to) -> result<Editor> {
+    let page = s.book.current;
+    let fields = fields_of(page.plan);
+    if from >= list_len(fields) || to >= list_len(fields) { return err("Select a row in the form."); }
+    let updated = forms.move_field(page.plan,fields[from].name,to)?;
+    commit_page(s,Page(updated,to,page.rule),Sheet::Field)
+}
+
+// Preserve rule order. Earlier failures have priority on a shared target.
+fn update_rules(Page page, option<forms.Rule> replacement) -> result<Page> {
+    let old = forms.rules(page.plan);
+    let mut out = list<forms.Rule>();
+    for i, rule in old {
+        if i == page.rule {
+            if let some(item) = replacement { push(out,item); }
+        } else { push(out,rule); }
+    }
+    if page.rule == list_len(old) {
+        let some(item) = replacement else { return err("Select an existing rule to remove."); };
+        push(out,item);
+    }
+    ok(Page(forms.with_rules(page.plan,out)?,page.field,page.rule))
+}
+
+fn remove_selection(Editor s) -> result<Editor> {
+    let page = s.book.current;
+    if s.sheet == Sheet::Rule {
+        return commit_page(s,update_rules(page,none())?,Sheet::Rule);
+    }
+    let items = fields_of(page.plan);
+    if s.sheet != Sheet::Field || page.field >= list_len(items) { return err("Select a field or rule to remove."); }
+    let updated = forms.remove_field(page.plan,items[page.field].name)?;
+    commit_page(s,Page(updated,page.field,page.rule),Sheet::Field)
+}

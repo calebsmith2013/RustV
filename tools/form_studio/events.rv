@@ -1,0 +1,10 @@
+// Your application logic lives here. The designer updates only layout.form.
+use std forms;
+
+// Both app templates call this after field and relation checks succeed.
+// Read values by stable field key. Keep personal data out of logs.
+fn on_submit(forms.Form submitted) -> result<text> {
+    let values = forms.pairs(submitted)?;
+    let count = list_len(values);
+    ok(f"Checked {count} values. No data saved.")
+}

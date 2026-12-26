@@ -1,0 +1,190 @@
+// The renderer and pointer handling share these bounds. A click on a
+// palette item appends it. Dragging it onto a row inserts at that index.
+use lantern as art;
+use std forms;
+use std history;
+use std layout;
+use std math;
+use std text;
+use std ui;
+
+struct Tool(text key, text caption, layout.Rect box, bool active);
+
+fn tool(text key, text label, int x, int y, int width, bool enabled) -> Tool {
+    Tool(key,label,layout.Rect(x,y,width,38),enabled)
+}
+
+fn toolbar(Editor s) -> list<Tool> {
+    if s.preview != none() { return [tool("close","Back to design",882,16,192,true)]; }
+    let page = s.book.current;
+    let n = list_len(fields_of(page.plan));
+    let count = list_len(forms.rules(page.plan));
+    let field = s.sheet == Sheet::Field;
+    let rule = s.sheet == Sheet::Rule;
+    let mut items = [
+        tool("undo","Undo",580,16,92,history.can_undo(s.book)),
+        tool("redo","Redo",682,16,92,history.can_redo(s.book)),
+        tool("preview","Preview",790,16,142,true),tool("save","Save",944,16,130,true),
+        tool("form","Form",742,90,92,true),tool("field","Field",842,90,100,n > 0),
+        tool("rule","Rules",950,90,124,n > 1),
+        tool("earlier","<",584,104,46,s.top > 0),tool("later",">",636,104,46,s.top + 8 < n)];
+    for i,(kind,caption) in palette() {
+        push(items,tool("add."+kind,"+  "+caption,20,140+i*54,164,n < 4096));
+    }
+    if rule {
+        push(items,tool("prev","Previous",246,604,108,page.rule > 0));
+        push(items,tool("next","Next",362,604,80,page.rule < count));
+        push(items,tool("new","New rule",450,604,100,page.rule < count));
+    } else {
+        push(items,tool("up","Move up",246,604,114,field && page.field > 0));
+        push(items,tool("down","Move down",370,604,130,field && page.field + 1 < n));
+    }
+    push(items,tool("remove","Remove",562,604,120,field || (rule && page.rule < count)));
+    items
+}
+
+fn row_at(Editor s, int x, int y) -> option<int> {
+    if x < 246 || x >= 682 || y < 156 || y >= 588 { return none(); }
+    let at = s.top + (y - 156) / 54;
+    if at >= list_len(fields_of(s.book.current.plan)) { return none(); }
+    some(at)
+}
+
+fn button_at(Editor s, int x, int y) -> text {
+    for item in toolbar(s) {
+        if item.active && layout.contains(item.box,x,y) { return item.key; }
+    }
+    ""
+}
+
+fn choose_row(mut Editor s, int index) -> result<Editor> {
+    if pending(s) { return err("Apply or reset the properties before changing fields."); }
+    let mut page = s.book.current;
+    page.field = index;
+    s.book.current = page;
+    inspect(s,Sheet::Field)
+}
+
+fn scroll_rows(mut Editor s, bool back) -> Editor {
+    let size = list_len(fields_of(s.book.current.plan));
+    if back && s.top > 0 { s.top -= 1; }
+    if !back && s.top + 8 < size { s.top += 1; }
+    s
+}
+
+fn command(mut Editor s, text key) -> result<Editor> {
+    if key == "close" { return inspect(s,s.sheet); }
+    if key == "earlier" || key == "later" { return ok(scroll_rows(s,key == "earlier")); }
+    if key == "apply" { return apply_sheet(s); }
+    if pending(s) { return err("Apply the properties or press Reset before changing the design."); }
+    let mut page = s.book.current;
+    if key == "save" { return save_layout(s,path(".")); }
+    if key == "undo" || key == "redo" {
+        s.book = if key == "undo" { history.undo(s.book) } else { history.redo(s.book) };
+        return inspect(s,s.sheet);
+    }
+    if key == "preview" {
+        s.preview = some(ui.form_view(page.plan,layout.Rect(300,156,500,486))?);
+        return ok(note(s,"Try the fields and validation. Preview never calls on_submit.",false));
+    }
+    if key == "field" { return inspect(s,Sheet::Field); }
+    if key == "form" { return inspect(s,Sheet::Form); }
+    if key == "rule" { return inspect(s,Sheet::Rule); }
+    if key == "remove" { return remove_selection(s); }
+    if key == "up" && page.field > 0 { return relocate(s,page.field,page.field-1); }
+    if key == "down" { return relocate(s,page.field,page.field+1); }
+    if key == "prev" || key == "next" || key == "new" {
+        if key == "prev" && page.rule > 0 { page.rule -= 1; }
+        if key == "next" { page.rule += 1; }
+        if key == "new" { page.rule = list_len(forms.rules(page.plan)); }
+        s.book.current = page;
+        return inspect(s,Sheet::Rule);
+    }
+    if text.starts_with(key,"add.") {
+        return add_field(s,text.drop_chars(key,4),list_len(fields_of(page.plan)));
+    }
+    ok(s)
+}
+
+// Canceled drags and errors retain the previous valid page and editable
+// properties. In particular, releasing outside the list never deletes a row.
+fn release(mut Editor s, text hit, option<int> row) -> result<Editor> {
+    let key = s.armed;
+    s.armed = "";
+    s.target = none();
+    if let some(at) = row {
+        if key == "row" { return relocate(s,s.book.current.field,at); }
+        if text.starts_with(key,"add.") {
+            if pending(s) { return err("Apply or reset the properties before inserting a field."); }
+            return add_field(s,text.drop_chars(key,4),at);
+        }
+    }
+    if key != "" && key == hit { return command(s,key); }
+    ok(s)
+}
+
+fn recover(Editor last, result<Editor> change) -> Editor {
+    match change {
+        ok(next) { return next; }
+        err(reason) { return note(last,reason,true); }
+    }
+}
+
+// Run validation in a fresh draft. The project callback is deliberately
+// outside this directory and can only be invoked by the finished app.
+fn preview_event(mut Editor s, ui.View view, art.Input e) -> result<Editor> {
+    let after = art.view_input(view,e)?;
+    let panel = ui.view_panel(after);
+    if ui.model(panel) != ui.model(ui.view_panel(view)) || ui.action(panel) == some("@reset") {
+        s = note(s,"Preview changes are temporary.",false);
+    }
+    if ui.action(panel) == some("@submit") {
+        s = note(s,"All checks passed. Preview did not submit any data.",false);
+    }
+    s.preview = some(after);
+    ok(s)
+}
+
+fn interact(mut Editor s, art.Input e) -> result<Editor> {
+    let px = if e.clicked { e.click_x } else { e.mouse_x };
+    let py = if e.clicked { e.click_y } else { e.mouse_y };
+    let x = math.saturating_int(px);
+    let y = math.saturating_int(py);
+    let hit = button_at(s,x,y);
+    if e.focus_lost {
+        s.armed = "";
+        s.target = none();
+    } else {
+        let ctrl = art.down(e,"LeftCtrl") || art.down(e,"RightCtrl");
+        if ctrl && s.preview == none() {
+            if art.pressed(e,"S") { return command(s,"save"); }
+            if art.pressed(e,"Z") { return command(s,"undo"); }
+            if art.pressed(e,"Y") { return command(s,"redo"); }
+        }
+        if e.left_pressed || (e.clicked && s.armed == "") {
+            if hit != "" { s.armed = hit; }
+            else if s.preview == none() {
+                if let some(at) = row_at(s,x,y) {
+                    s = choose_row(s,at)?;
+                    s.armed = "row";
+                }
+            }
+        }
+        if s.preview == none() && e.wheel != 0.0 && x >= 210 && x < 716 {
+            s = scroll_rows(s,e.wheel > 0.0);
+        }
+        if s.armed != "" {
+            let row = row_at(s,x,y);
+            if e.left_released || e.clicked { return release(s,hit,row); }
+            if !e.left { s.armed = ""; s.target = none(); }
+            else if s.armed == "row" || text.starts_with(s.armed,"add.") { s.target = row; }
+            return ok(s);
+        }
+    }
+    if let some(view) = s.preview { return preview_event(s,view,e); }
+    s.inspector = art.view_input(s.inspector,e)?;
+    let action = ui.action(ui.view_panel(s.inspector));
+    if action == some("@submit") { return ok(recover(s,apply_sheet(s))); }
+    if action == some("@reset") { return ok(note(s,"Properties reset.",false)); }
+    ok(s)
+}

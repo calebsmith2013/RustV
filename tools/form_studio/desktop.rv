@@ -1,0 +1,48 @@
+// Run with rustv run from the project folder. Edit the layout with rustv run designer.
+use lantern as art;
+use std forms;
+use std layout;
+use std text;
+use std ui;
+
+struct Session(text title, ui.View body, text status);
+
+// Keep the title and status separate from the scrolling fields.
+fn open_form() -> result<Session> {
+    let plan = forms.decode_design(embed_text("layout.form"))?;
+    let (title,_) = forms.headings(plan);
+    let view = ui.form_view(plan,layout.Rect(36,94,488,492))?;
+    ok(Session(title,view,""))
+}
+
+// A failed submission has no action. Highlight its field in the view
+// and leave the failed draft in place for the visitor to correct.
+fn frame(art.Frame page, art.Input event, mut Session s) -> result<option<Session>> {
+    if art.pressed(event,"Escape") { return ok(none()); }
+    let old = ui.model(ui.view_panel(s.body));
+    s.body = art.view_input(s.body,event)?;
+    let panel = ui.view_panel(s.body);
+    let data = ui.model(panel);
+    if old != data || ui.action(panel) == some("@reset") { s.status = ""; }
+    if ui.action(panel) == some("@submit") { s.status = on_submit(data)?; }
+    art.clear(page,0xf5f7fa);
+    art.rect(page,0.0,0.0,560,70,0x162d48)?;
+    art.rounded_rect(page,36.0,23.0,20,24,4,0x82dec7)?;
+    art.rect(page,41.0,30.0,10,2,0x162d48)?;
+    art.rect(page,41.0,36.0,7,2,0x162d48)?;
+    art.label(page,72.0,20.0,text.take_chars(s.title,21),0xffffff,art.typeface("comfortable",2))?;
+    let style = art.PanelStyle(0xffffff,0x142b44,0x40566b,0xb4c2cf,0xe3eef1,
+        0x086960,0xffffff,0xa12827,0xbbeee1);
+    art.draw_view(page,s.body,style)?;
+    art.label(page,36.0,603.0,text.take_chars(s.status,48),0x086960,art.typeface("comfortable",1))?;
+    ok(some(s))
+}
+
+fn main() -> result<unit> {
+    let s = open_form()?;
+    let mut w = art.window(s.title,560,642);
+    w.text_input = true;
+    w.scale = 1;
+    w.fps = 40;
+    art.run(w,s,frame)
+}

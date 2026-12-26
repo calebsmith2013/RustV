@@ -1167,6 +1167,7 @@ Projects
   rustv env [--project DIRECTORY] [--list | --check | --example | --set NAME | --unset NAME | --line]
   rustv mcp [--stdio] [--project DIRECTORY | --no-project]
   rustv new [--lib] DIRECTORY
+  rustv new --form [--web] DIRECTORY
   rustv new --exercise --list
   rustv new --exercise NAME DIRECTORY
   rustv sources [PROJECT]

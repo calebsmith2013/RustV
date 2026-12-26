@@ -310,6 +310,8 @@ Return true only for a successful completed review and the same form snapshot, i
 
 ## Design a reusable form
 
+[Form Studio](../toolchain.md#build-a-form-visually) uses this model to save a layout independently of the code that handles a successful submission.
+
 Save the form definition separately from the values a visitor types. Start each
 request with the same design. A change to a label or the field order does not
 require editing the request handler.

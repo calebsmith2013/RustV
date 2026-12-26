@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Check the generated application's real request parser, handler, callback
+// and byte serialization without relying on an external web server.
+use std bytes as buf;
+use std encoding;
+use std forms;
+use std fs;
+use std http_stream as wire;
+use std test;
+
+const HOST = "127.0.0.1:18271";
+const ORIGIN = "Origin: http://127.0.0.1:18271\r\n";
+const MEDIA = "Content-Type: application/x-www-form-urlencoded\r\n";
+const BOOKING = "name=Alex&workshop=print&from=2032-06-21&until=2032-06-22&kit=1";
+
+fn exchange(text host, text method, text route, text extra, text body) -> result<wire.Response> {
+    let plan = forms.decode_design(fs.read_text_bounded(path("tools/form_studio/layout.form"),1048576)?)?;
+    let bytes = encoding.bytes(body);
+    let head = f"{method} {route} HTTP/1.1\r\nHost: {host}\r\n"+extra+
+        f"Content-Length: {buf.len(bytes)}\r\n\r\n";
+    let req = wire.parse(buf.concat(encoding.bytes(head),bytes),1048576)?;
+    let content = answer(req,HOST,plan,stylesheet())?;
+    let mut frame = wire.begin(content,method == "HEAD",1700000000)?;
+    let mut parts = [frame.data];
+    while let some(next) = wire.next(frame)? {
+        frame = next;
+        push(parts,frame.data);
+    }
+    wire.response(buf.join(parts,b""),method,1048576)
+}
+
+fn test_studio_page() -> result<unit> {
+    let opened = exchange(HOST,"GET","/","","")?;
+    test.equal(opened.head.status,200);
+    let page = encoding.text(opened.body)?;
+    test.expect(text_contains(page,"Workshop signup") && text_contains(page,"Block printing"),"render the saved form");
+    test.equal(wire.response_header(opened.head,"cache-control"),some("no-store"));
+    let policy = option_unwrap_or(wire.response_header(opened.head,"content-security-policy"),"");
+    test.expect(text_contains(policy,"form-action 'self'") && text_contains(policy,"default-src 'none'"),"local form");
+    test.equal(exchange(HOST,"GET","/app.css","","")?.body,stylesheet());
+    test.equal(exchange(HOST,"HEAD","/","","")?.body,b"");
+    test.equal(exchange(HOST,"GET","/missing","","")?.head.status,404);
+    test.equal(exchange(HOST,"GET","/?name=alex","","")?.head.status,400);
+    test.equal(exchange("other","GET","/","","")?.head.status,400);
+    let denied = exchange(HOST,"PUT","/","","")?;
+    test.equal(denied.head.status,405);
+    test.equal(wire.response_header(denied.head,"allow"),some("GET, HEAD, POST"));
+    ok(())
+}
+
+fn test_studio_post() -> result<unit> {
+    let headers = ORIGIN+MEDIA;
+    let response = exchange(HOST,"POST","/",headers,BOOKING)?;
+    test.equal(response.head.status,200);
+    test.expect(text_contains(encoding.text(response.body)?,"Checked 5 values. No data saved."),"successful submission");
+    let early = "name=Alex+%26+Sam+%3Cb%3E&workshop=clay&from=2032-06-21&until=2032-06-20";
+    let invalid = exchange(HOST,"POST","/",headers,early)?;
+    let markup = encoding.text(invalid.body)?;
+    test.equal(invalid.head.status,422);
+    test.expect(text_contains(markup,"Alex &amp; Sam &lt;b&gt;"),"preserve escaped input");
+    test.expect(text_contains(markup,"Choose a day after the first day."),"rule message");
+    test.expect(text_contains(markup,"aria-invalid=\"true\""),"mark invalid field");
+    test.expect(!text_contains(markup,"No data saved."),"a rejected submission never calls the handler");
+    test.equal(exchange(HOST,"POST","/",headers,"")?.head.status,422);
+    for fields in [MEDIA,"Origin: http://localhost\r\n"+MEDIA,ORIGIN+ORIGIN+MEDIA] {
+        test.equal(exchange(HOST,"POST","/",fields,BOOKING)?.head.status,403);
+    }
+    for fields in [ORIGIN,headers+MEDIA,headers+"Content-Encoding: identity\r\n",ORIGIN+"Content-Type: text/plain\r\n"] {
+        test.equal(exchange(HOST,"POST","/",fields,BOOKING)?.head.status,400);
+    }
+    for extra in ["&name=Bob","&anything=yes","&%="] {
+        test.equal(exchange(HOST,"POST","/",headers,BOOKING+extra)?.head.status,400);
+    }
+    ok(())
+}

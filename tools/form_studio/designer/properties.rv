@@ -1,0 +1,142 @@
+// The inspector uses the same layout engine as the finished application.
+use std csv;
+use std forms;
+use std layout;
+use std ui;
+
+fn kind_label(forms.Kind kind) -> text {
+    if kind == forms.Kind::Input { return "Text"; }
+    if kind == forms.Kind::Memo { return "Paragraph"; }
+    if kind == forms.Kind::Integer { return "Number"; }
+    if kind == forms.Kind::Slider { return "Slider"; }
+    if kind == forms.Kind::Toggle { return "Checkbox"; }
+    if kind == forms.Kind::Choice { return "Dropdown"; }
+    "Date"
+}
+
+fn number_field(forms.Kind kind) -> bool {
+    kind == forms.Kind::Integer || kind == forms.Kind::Slider
+}
+
+fn line(text key, text label, text value) -> forms.Field {
+    forms.input(key,label,value,262144)
+}
+
+// CSV quoting preserves commas, quotation marks and surrounding spaces.
+fn field_controls(forms.Field item) -> list<forms.Field> {
+    let mut items = [forms.required(line("label","Label",item.label)),
+        forms.required(line("key","Field key",item.name))];
+    if !number_field(item.kind) { push(items,forms.toggle("required","Required",item.required)); }
+    if item.kind == forms.Kind::Memo {
+        push(items,forms.memo("value","Default value",item.initial,262144));
+    } else if item.kind == forms.Kind::Toggle {
+        push(items,forms.toggle("value","Initially checked",item.initial == "1"));
+    } else if item.kind == forms.Kind::Choice {
+        let mut rows = list<text>();
+        for (key,label) in item.choices { push(rows,csv.row([key,label])); }
+        push(items,forms.required(forms.memo("options","Options (key,caption)",text_join(rows,"\n"),262144)));
+        push(items,line("value","Default key",item.initial));
+    } else if item.kind == forms.Kind::Date {
+        push(items,forms.date("value","Default date",item.initial));
+    } else { push(items,line("value","Default value",item.initial)); }
+    if number_field(item.kind) {
+        push(items,forms.required(line("minimum","Minimum",int_text(item.minimum))));
+        push(items,forms.required(line("maximum","Maximum",int_text(item.maximum))));
+        push(items,forms.required(line("step","Step",int_text(item.step))));
+    } else if item.kind == forms.Kind::Input || item.kind == forms.Kind::Memo {
+        push(items,forms.required(line("maximum","Character limit",int_text(item.maximum))));
+    }
+    push(items,line("help","Hint",item.hint));
+    items
+}
+
+fn relation_key(forms.Relation op) -> text {
+    if op == forms.Relation::Equal { return "equal"; }
+    if op == forms.Relation::Different { return "different"; }
+    if op == forms.Relation::Before { return "before"; }
+    "at-most"
+}
+
+fn rule_controls(Page page) -> result<list<forms.Field>> {
+    let items = fields_of(page.plan);
+    if list_len(items) < 2 { return err("Add at least two fields before creating a rule."); }
+    let mut keys = list<(text,text)>();
+    for item in items { push(keys,(item.name,item.name)); }
+    let rules = forms.rules(page.plan);
+    let rule = if page.rule < list_len(rules) { rules[page.rule] } else {
+        forms.Rule(items[0].name,forms.Relation::Different,items[1].name,"Enter a different value.")
+    };
+    let ops = [("equal","Equals"),("different","Differs from"),
+        ("before","Is less than"),("at-most","Is at most")];
+    ok([forms.required(forms.choice("a","First field",rule.first,keys)),
+        forms.required(forms.choice("op","Relationship",relation_key(rule.relation),ops)),
+        forms.required(forms.choice("b","Second field",rule.second,keys)),
+        forms.required(forms.memo("error","Message on second field",rule.message,4096))])
+}
+
+fn properties(Page page, Sheet sheet) -> result<ui.View> {
+    let (title,caption) = forms.headings(page.plan);
+    let controls = if sheet == Sheet::Form {
+        [forms.required(line("title","Form title",title)),forms.required(line("button","Submit button",caption))]
+    } else if sheet == Sheet::Rule { rule_controls(page)? } else {
+        let fields = fields_of(page.plan);
+        if page.field >= list_len(fields) { return err("Select a field."); }
+        field_controls(fields[page.field])
+    };
+    let plan = forms.design("Inspector","Apply",controls,[])?;
+    // Six standard controls fit without scrolling. Longer sheets keep the action row fixed.
+    ui.form_view(plan,layout.Rect(742,160,332,500))
+}
+
+fn read_rule(forms.Form data) -> result<forms.Rule> {
+    let key = forms.value(data,"op")?;
+    let op = if key == "equal" { forms.Relation::Equal }
+        else if key == "different" { forms.Relation::Different }
+        else if key == "before" { forms.Relation::Before }
+        else { forms.Relation::AtMost };
+    ok(forms.Rule(forms.value(data,"a")?,op,forms.value(data,"b")?,forms.value(data,"error")?))
+}
+
+fn read_field(mut forms.Field item, forms.Form data) -> result<forms.Field> {
+    item.label = forms.value(data,"label")?;
+    item.name = forms.value(data,"key")?;
+    item.initial = forms.value(data,"value")?;
+    item.hint = forms.value(data,"help")?;
+    if number_field(item.kind) {
+        item.minimum = parse_int(forms.value(data,"minimum")?)?;
+        item.maximum = parse_int(forms.value(data,"maximum")?)?;
+        item.step = parse_int(forms.value(data,"step")?)?;
+    } else {
+        item.required = forms.checked(data,"required")?;
+        if item.kind == forms.Kind::Input || item.kind == forms.Kind::Memo {
+            item.maximum = parse_int(forms.value(data,"maximum")?)?;
+        }
+        if item.kind == forms.Kind::Choice {
+            let mut choices = list<(text,text)>();
+            for row in csv.parse(forms.value(data,"options")?)? {
+                if list_len(row) != 2 { return err("Use two CSV columns per option, key and caption."); }
+                push(choices,(row[0],row[1]));
+            }
+            item.choices = choices;
+        }
+    }
+    ok(item)
+}
+
+// Rebuild through std forms before replacing the active page. Rejected
+// properties stay editable and leave the last good document in history.
+fn apply_sheet(Editor s) -> result<Editor> {
+    let page = s.book.current;
+    let data = ui.model(ui.view_panel(s.inspector));
+    if s.sheet == Sheet::Rule {
+        return commit_page(s,update_rules(page,some(read_rule(data)?))?,s.sheet);
+    }
+    let items = fields_of(page.plan);
+    let next = if s.sheet == Sheet::Form {
+        forms.design(forms.value(data,"title")?,forms.value(data,"button")?,items,forms.rules(page.plan))?
+    } else {
+        let item = items[page.field];
+        forms.replace_field(page.plan,item.name,read_field(item,data)?)?
+    };
+    commit_page(s,Page(next,page.field,page.rule),s.sheet)
+}

@@ -53,6 +53,8 @@ Run `build/rustv1 run examples/web/horizon_press.rv` for a print designer. Its f
 
 ## Try a typed booking form
 
+To start with a visual editor and generate a project, [design a signup form](toolchain.md#build-a-form-visually). The booking example below shows how to connect a form to named service endpoints.
+
 [Room Desk](../examples/web/room_desk.rv) connects a browser and a typed
 RustV client to one local handler. Try it in a checkout with the full SDK.
 

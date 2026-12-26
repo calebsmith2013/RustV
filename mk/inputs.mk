@@ -124,6 +124,7 @@ COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs bootstrap/const
     bootstrap/record_rules.rs
 COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error_host.rs core/runtime/error_context.rv core/error/error.rv \
     core/option/option.rv core/result/result.rv
+COMPILER_SOURCES += tools/form_studio/layout.form $(wildcard tools/form_studio/*.rv tools/form_studio/designer/*.rv)
 COMPILER_SOURCES += bootstrap/starters.rs bootstrap/exercises.rs $(wildcard examples/lantern/*.rv \
     examples/lantern/*.json)
 COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tutorials/ferry/* docs/tutorials/post/*)

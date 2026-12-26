@@ -12,8 +12,15 @@ compiler-lantern: compiler build/sound.rs build/light_pass.rs build/lantern_api.
     stdlib/sdl.lock
 	python3 tools/build_lantern.py "$(LANTERN_SOURCE)" $(LANTERN_BINDING_TESTS)
 
+# Exercise the installed applications and their independent editor.
+.PHONY: check-form-studio
+check-form-studio: compiler-lantern
+	build/lantern-local/rustv1 test tools/form_studio/designer/*.rv tests/programs/lantern/form_studio.rv
+	build/rustv1 test tools/form_studio/web.rv tools/form_studio/events.rv tests/programs/lantern/form_studio_web.rv
+	build/rustv1 run tests/programs/lantern/form_studio_cli.rv -- build/lantern-local/rustv1
+
 check-lantern: LANTERN_BINDING_TESTS := --test
-check-lantern: compiler-lantern
+check-lantern: compiler-lantern check-form-studio
 	python3 tests/sdk/lantern_build.py "$(LANTERN_SOURCE)"
 	python3 tests/sdk/sdl_sources.py
 	python3 tests/sdk/launch.py build/lantern-local

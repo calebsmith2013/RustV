@@ -30,7 +30,7 @@ Start with the [UI model](docs/api/ui.md), [form validation](docs/api/forms.md),
 | Platform accessibility bridges | Send `ui.access_changes` to a native bridge and complete a booking by keyboard and screen reader, including a modal dialog. |
 | Theme and scale preferences | Change contrast, text size, motion and display scale at runtime. Keep buttons reachable at twice the font size and preserve the active field. |
 | Window and document management | Open two documents, drag files between windows and cancel a close with unsaved changes. Restore each window's view independently. |
-| Point-and-click form designer | Drag fields onto a layout, attach a rule and generate a RustV application. Reopen the design, move one field and preserve the user's event handlers. |
+| Multi-page forms | In [Form Studio](docs/toolchain.md#build-a-form-visually), split a signup into two pages. Keep earlier answers, show the page with the first error and submit the same values in both apps. |
 | Localized form resources | Switch language, number formatting, plural rules and reading direction while the draft contains an invalid number. Preserve the user's input. |
 
 ## HTTP and web applications

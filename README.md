@@ -15,6 +15,7 @@ Build a native app, run a web service or draw a game in the browser with RustV. 
 | Project | Start here | Explore the library |
 | --- | --- | --- |
 | A game with sprites and sound | [Play Reef Roll](docs/lantern.md#play-reef-roll), then [record a replay](docs/lantern.md#record-and-replay-a-game) | [Lantern](docs/api/lantern.md), [physics](docs/api/physics.md), [pathfinding](docs/api/navigation.md), [audio](docs/api/audio.md) |
+| A form for desktop or web | [Design a signup app and try its validation](docs/toolchain.md#build-a-form-visually) | [Reusable designs](docs/api/forms.md#design-a-reusable-form), [scrollable forms](docs/api/ui.md#open-a-saved-form), [HTML controls](docs/api/html.md) |
 | A point-and-click desktop app | [Edit a map in Tern Atlas](docs/lantern.md#edit-a-chart-in-tern-atlas) or [edit readings in Signal Desk](examples/lantern/signal_desk.rv) | [UI](docs/api/ui.md), [forms](docs/api/forms.md), [data grids](docs/api/datagrid.md) |
 | A dashboard or HTTP service | [Upload a CSV, plot a chart and stream new readings](docs/web-forms.md) | [HTTP](docs/api/http.md), [web apps](docs/api/webapp.md), [HTML](docs/api/html.md), [JSON](docs/api/json.md) |
 | A database-backed application | [Choose a connection and bind a query](docs/databases.md) | [SQLite](docs/api/sqlite.md), [PostgreSQL](docs/api/postgres.md), [MySQL](docs/api/mysql.md), [SQL Server adapters](docs/api/mssql.md) |

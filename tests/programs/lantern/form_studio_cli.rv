@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Check the installed templates in fresh projects, including rollback on
+// a late collision. Use only the requested compiler and private test paths.
+use std forms;
+use std fs;
+use std process;
+
+fn run(path driver, list<text> argv) -> result<text> {
+    let response = process.capture_command(driver,argv)?;
+    if !response.success { return err(response.stderr); }
+    ok(response.stdout)
+}
+
+fn same_file(path root, text name, text source) -> result<unit> {
+    let actual = fs.read_regular_bounded(fs.join(root,name),1048576)?;
+    let expected = fs.read_regular_bounded(fs.join(path("tools/form_studio"),source),1048576)?;
+    if actual != expected { return err(f"starter asset differs for {name}"); }
+    ok(())
+}
+
+fn check_project(path driver, path root, bool web) -> result<unit> {
+    let where = fs.display(root);
+    let options = if web { ["new","--form","--web",where] } else { ["new","--form",where] };
+    let instructions = run(driver,options)?;
+    if !text_contains(instructions,"rustv run designer") { return err("missing designer instructions"); }
+    same_file(root,"main.rv",if web { "web.rv" } else { "desktop.rv" })?;
+    for name in ["layout.form","events.rv","designer/model.rv","designer/properties.rv",
+        "designer/controls.rv","designer/paint.rv","designer/main.rv"] {
+        same_file(root,name,name)?;
+    }
+    let ignore = fs.read_text_bounded(fs.join(root,".gitignore"),4096)?;
+    if !text_contains(ignore,"/.env\n") || !text_contains(ignore,"!/.env.example\n") {
+        return err("missing dotenv rules");
+    }
+    let files = run(driver,["sources",where])?;
+    let editor = fs.join(root,"designer");
+    let design = run(driver,["sources",fs.display(editor)])?;
+    if !text_contains(files,"events.rv") || text_contains(files,"paint.rv") ||
+        !text_contains(design,"controls.rv") || text_contains(design,"events.rv") {
+        return err("unexpected starter source selection");
+    }
+    let _ = run(driver,["check",where])?;
+    if web { return ok(()); }
+    let _ = run(driver,["check",fs.display(editor)])?;
+    let layout = fs.join(root,"layout.form");
+    let before = forms.decode_design(fs.read_text_bounded(layout,1048576)?)?;
+    let next = forms.move_field(before,"kit",0)?;
+    let contents = forms.encode_design(next)?;
+    let _ = fs.update_text(layout,1048576,|_| ok(contents))?;
+    let _ = run(driver,["check",where])?;
+    if process.capture_command(driver,options)?.success { return err("overwrote the edited app"); }
+    if fs.read_text_bounded(layout,1048576)? != contents { return err("lost edits"); }
+    same_file(root,"events.rv","events.rv")
+}
+
+fn main() -> result<unit> {
+    let argv = args();
+    if list_len(argv) != 1 { return err("pass the Lantern compiler path"); }
+    let driver = fs.canonical(argv[0])?;
+    let temp = fs.temporary()?;
+    check_project(driver,fs.join(temp.path,"Desktop form"),false)?;
+    check_project(driver,fs.join(temp.path,"Web form"),true)?;
+    let busy = fs.join(temp.path,"Existing app");
+    fs.create_dirs(busy)?;
+    let entry = fs.join(busy,"main.rv");
+    if !fs.create_text(entry,"original")? { return err("fixture collision"); }
+    if process.capture_command(driver,["new","--form",fs.display(busy)])?.success ||
+        fs.read_text_bounded(entry,128)? != "original" || list_len(fs.entries(busy)?) != 1 {
+        return err("incomplete template rollback");
+    }
+    for invalid in [["new","--form"],["new","--form","--web"],["new","--form","--bad",fs.display(busy)]] {
+        if process.capture_command(driver,invalid)?.success { return err("unexpected template flag"); }
+    }
+    print("Form Studio desktop, web, source selection, edit and rollback checks passed.");
+    ok(())
+}

@@ -1,0 +1,95 @@
+// Run with rustv run, then open the printed loopback address.
+// Edit the shared layout with rustv run designer and restart the app.
+use std encoding;
+use std forms;
+use std html as h;
+use std http;
+use std http_stream as wire;
+use std io;
+use std net;
+use std task;
+use std webapp;
+
+// Render text and inputs through std html, including values from a failed POST.
+fn page(forms.Design plan, forms.Form data, int status, text message) -> result<wire.Content> {
+    let (title,caption) = forms.headings(plan);
+    let notice = h.element("p",[("role","status")],[h.plain(message)])?;
+    let sheet = h.element("main",[],[h.block("h1",title)?,notice,
+        h.form(data,"signup","/",caption)?])?;
+    let html = h.page("en",title,[sheet],some("/app.css"))?;
+    let reply = wire.reply(status,"text/html; charset=utf-8",encoding.bytes(h.render(html)))?;
+    let guarded = wire.with_header(reply,"Content-Security-Policy",
+        "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")?;
+    wire.fixed(wire.with_header(guarded,"Cache-Control","no-store")?)
+}
+
+// Keep the structure of the form independent from its presentation.
+fn stylesheet() -> bytes {
+    encoding.bytes(text_join([
+        "*{box-sizing:border-box}body{margin:0;background:#f0f4f8;color:#162d48;font:17px/1.5 system-ui,sans-serif}",
+        "main{width:min(96%,36rem);margin:clamp(1rem,4vw,4rem) auto;padding:clamp(1rem,4vw,2.5rem);",
+        "background:white;border-radius:18px;border-top:6px solid #117568;overflow-wrap:anywhere}",
+        "h1{font-size:clamp(1.6rem,5vw,2.3rem);margin:0;letter-spacing:-.04em}",
+        "p{color:#415c72}form{display:grid;gap:1.1rem}form>div{min-width:0}",
+        "input,select,textarea,button{font:inherit;color:inherit;background:white;border:1px solid #93a7b8;",
+        "border-radius:8px;padding:.6rem .7rem;min-height:44px;width:100%;max-width:100%;margin:.3rem 0 0}",
+        "input[type=checkbox]{width:1.3rem;height:1.3rem;min-height:0;margin:0 0 0 .8rem;",
+        "vertical-align:middle;accent-color:#086960;cursor:pointer}",
+        ".field:has(input[type=checkbox]){display:grid;grid-template-columns:minmax(0,1fr) auto;",
+        "align-items:center;padding:.4rem .8rem;background:#f0f7f6;border-radius:8px}",
+        ".field:has(input[type=checkbox]) label{padding-block:.4rem;cursor:pointer}",
+        ".field small{display:block;margin-top:.25rem;grid-column:1/-1}",
+        "input[type=range]{padding:0}label{font-weight:600}button{background:#086960;color:white;",
+        "border:0;font-weight:650;cursor:pointer;padding:.8rem}button:hover{background:#074f4a}",
+        "[aria-invalid=true]{border:2px solid #a12827}[role=alert],.error{color:#a12827}",
+        ":focus-visible{outline:3px solid #3270c2;outline-offset:3px}"
+    ],"\n"))
+}
+
+// Require a single URL-encoded form. Unknown and duplicate keys are errors.
+fn submission(wire.Request request, forms.Design plan) -> result<forms.Form> {
+    let media = wire.headers(request,"content-type");
+    if list_len(media) != 1 || list_len(wire.headers(request,"content-encoding")) != 0 ||
+        webapp.content_type(media[0])? != "application/x-www-form-urlencoded" {
+        return err("expected one URL-encoded form");
+    }
+    forms.bind_design(plan,webapp.query(encoding.text(request.body)?)?)
+}
+
+// Keep the example on one loopback origin. Successful requests reach
+// the application callback only after every declared rule has passed.
+fn answer(wire.Request req, text host, forms.Design plan, bytes css) -> result<wire.Content> {
+    if wire.headers(req,"host") != [host] || req.query != "" {
+        return wire.fixed(wire.reply(400,"text/plain",b"Use the printed address.")?);
+    }
+    let read = req.method == "GET" || req.method == "HEAD";
+    if read && req.path == "/app.css" { return wire.fixed(wire.reply(200,"text/css; charset=utf-8",css)?); }
+    if req.path != "/" { return wire.fixed(wire.reply(404,"text/plain",b"Not found")?); }
+    if read { return page(plan,forms.instantiate(plan),200,""); }
+    if req.method != "POST" {
+        return wire.fixed(wire.with_header(wire.reply(405,"text/plain",b"")?,"Allow","GET, HEAD, POST")?);
+    }
+    if wire.headers(req,"origin") != ["http://"+host] {
+        return wire.fixed(wire.reply(403,"text/plain",b"Use the local form.")?);
+    }
+    let ok(form) = submission(req,plan) else {
+        return page(plan,forms.instantiate(plan),400,"Check the submitted fields.");
+    };
+    if !forms.valid(form) { return page(plan,form,422,"Check the highlighted fields."); }
+    let message = on_submit(form)?;
+    page(plan,forms.instantiate(plan),200,message)
+}
+
+fn main() -> result<unit> {
+    let plan = forms.decode_design(embed_text("layout.form"))?;
+    let css = stylesheet();
+    let server = net.tcp_listen("127.0.0.1:0")?;
+    let host = server.address;
+    let app = wire.Handler(|req| answer(req,host,plan,css));
+    io.write_line("http://" + host + "/")?;
+    let limits = wire.Limits(4,1048576,5000,10000,30000);
+    let served = http.serve_content(server,0,limits,task.cancellation(),app);
+    net.listener_close(server);
+    let _ = served?;
+    ok(())
+}

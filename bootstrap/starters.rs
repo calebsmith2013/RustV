@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! A compiler can create a complete Lantern project offline, even without
+//! A compiler can create form and Lantern projects offline, even without
 //! the manual or example sources installed beside it.
 use super::super::{json, spelling};
 use super::Result;
@@ -224,6 +224,26 @@ impl Starter {
         files.push(("main.rv", self.source));
         create(root, files)
     }
+}
+
+/// Keep the editor in its own source directory. Both applications use the
+/// same form definition and event callback, and publish main.rv last.
+pub(super) fn create_form(root: &Path, web: bool) -> Result<()> {
+    let entry: &[u8] = if web {
+        include_bytes!("../tools/form_studio/web.rv")
+    } else {
+        include_bytes!("../tools/form_studio/desktop.rv")
+    };
+    create(root, vec![
+        ("layout.form", include_bytes!("../tools/form_studio/layout.form")),
+        ("events.rv", include_bytes!("../tools/form_studio/events.rv")),
+        ("designer/model.rv", include_bytes!("../tools/form_studio/designer/model.rv")),
+        ("designer/properties.rv", include_bytes!("../tools/form_studio/designer/properties.rv")),
+        ("designer/controls.rv", include_bytes!("../tools/form_studio/designer/controls.rv")),
+        ("designer/paint.rv", include_bytes!("../tools/form_studio/designer/paint.rv")),
+        ("designer/main.rv", include_bytes!("../tools/form_studio/designer/main.rv")),
+        ("main.rv", entry),
+    ])
 }
 
 pub(super) fn create(root: &Path, files: Vec<(&'static str, &[u8])>) -> Result<()> {

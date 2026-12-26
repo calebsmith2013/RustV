@@ -148,6 +148,25 @@ Inspect the SDK
 }
 
 pub(super) fn new(args: &[OsString]) -> Result<()> {
+    if args.first().is_some_and(|arg| arg == "--form") {
+        let (path, web) = match &args[1..] {
+            [dir] => (dir, false),
+            [flag, dir] if flag == "--web" => (dir, true),
+            _ => return Err("usage: rustv new --form [--web] DIRECTORY".into()),
+        };
+        if path.is_empty() || path.as_encoded_bytes().starts_with(b"-") {
+            return Err("expected a project directory".into());
+        }
+        let dir = Path::new(path);
+        starters::create_form(dir, web)?;
+        println!("In {dir:?}, edit with rustv run designer and start the app with rustv run.");
+        if web {
+            println!("Open the local address printed by the server. The visual editor needs Lantern.");
+        } else {
+            println!("The desktop app and visual editor use the Lantern SDK.");
+        }
+        return Ok(());
+    }
     if args.first().is_some_and(|arg| arg == "--exercise") {
         return exercises::create(&args[1..]);
     }
@@ -155,7 +174,7 @@ pub(super) fn new(args: &[OsString]) -> Result<()> {
         let (path, lib) = match args {
             [dir] => (dir, false),
             [flag, dir] if flag == "--lib" => (dir, true),
-            _ => return Err("usage: rustv new [--lib | --lantern | --exercise NAME] DIRECTORY".into()),
+            _ => return Err("usage: rustv new [--lib | --lantern | --form [--web] | --exercise NAME] DIRECTORY".into()),
         };
         if path.is_empty() || path.as_encoded_bytes().starts_with(b"-") {
             return Err("expected a project directory".into());

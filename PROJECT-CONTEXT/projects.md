@@ -2,6 +2,25 @@
 
 See [RustV projects](../docs/toolchain.md#rustv-projects) for user-facing syntax.
 
+## Form Studio projects
+
+`rustv new --form [--web] DIRECTORY` goes through
+[the project launcher](../bootstrap/launch.rs) and the existing
+create-new and rollback logic in [starters.rs](../bootstrap/starters.rs).
+The registry embeds [the application templates](../tools/form_studio/README.md)
+in the compiler. Keep `mk/inputs.mk` in sync with those assets. The
+designer has its own entry point and reads and replaces `layout.form`
+in the working directory. The app embeds it at compile time. Keeping
+`events.rv` outside the designer makes preview independent of application
+side effects. Cooperating saves lock the directory and check the original
+contents with `fs.update_text`. External editors can still race a file
+check.
+
+Run `make check-form-studio` for both generated projects, the UI model,
+stale saves and the actual HTTP handler. The launcher test uses a
+temporary directory with spaces and checks rollback on an existing
+`main.rv`. See [the form tutorial](../docs/toolchain.md#build-a-form-visually).
+
 ## Project settings and assistant tools
 
 [`bootstrap/project_tools.rs`](../bootstrap/project_tools.rs) resolves a project once and stages only embedded [RustV tools](../tools/project/README.md). Keep the launcher independent of package code. The Unix launcher owns the terminal restoration guard. The line editor also works without raw mode. [`core/dotenv/dotenv.rv`](../core/dotenv/dotenv.rv) is the common document parser. The editor stages a private replacement against the observed file stamp and checks Git before publishing. Cooperating writers lock the directory. External writers can still race a filesystem check.

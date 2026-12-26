@@ -1,0 +1,138 @@
+// Keep the palette, rows and inspector separate so the same pointer
+// position always has one destination. The preview uses real UI controls.
+use lantern as art;
+use std forms;
+use std layout;
+use std math;
+use std text;
+use std ui;
+
+const NAVY = 0x162d48;
+const TEAL = 0x086960;
+const SLATE = 0x465f78;
+const FROST = 0xf0f4f8;
+const SEA = 0x82dec7;
+const DANGER = 0xa12827;
+
+fn label(art.Frame p, int x, int y, text value, int ink) -> result<unit> {
+    art.label(p,math.from_int(x),math.from_int(y),value,ink,art.typeface("comfortable",1))
+}
+
+fn plate(art.Frame p, int x, int y, int w, int h, int r, int color) -> result<unit> {
+    art.rounded_rect(p,math.from_int(x),math.from_int(y),w,h,r,color)
+}
+
+fn short_label(text value, int width) -> text {
+    let prefix = text.take_chars(value,width+1);
+    if text.char_count(prefix) <= width { return prefix; }
+    text.take_chars(prefix,width-3)+"..."
+}
+
+fn paint_button(art.Frame p, Editor s, Tool item, bool hover) -> result<unit> {
+    let box = item.box;
+    let key = item.key;
+    let primary = key == "save" || key == "close";
+    let tab = (key == "rule" && s.sheet == Sheet::Rule) ||
+        (key == "form" && s.sheet == Sheet::Form) || (key == "field" && s.sheet == Sheet::Field);
+    let dark = box.y < 70 && !primary;
+    let armed = item.active && s.armed == key;
+    let color = if armed { TEAL } else if primary { if hover { 0xb0f2df } else { SEA } }
+        else if dark { if hover && item.active { 0x405e80 } else { 0x294563 } }
+        else if tab { TEAL } else if !item.active { 0xf5f7f9 }
+        else if hover { 0xd9f2eb } else if key == "remove" { 0xffedec } else { 0xe8eff5 };
+    let ink = if !item.active { if dark { 0xa3b7ce } else { 0x728297 } }
+        else if armed || dark || tab { 0xffffff } else if key == "remove" { DANGER } else { NAVY };
+    plate(p,box.x,box.y,box.width,box.height,7,color)?;
+    let size = art.measure_label(item.caption,art.typeface("comfortable",1))?;
+    let inset = if text.starts_with(key,"add.") { 14 }
+        else { math.saturating_int((math.from_int(box.width)-size.x)*0.5) };
+    label(p,box.x+inset,box.y+11,item.caption,ink)
+}
+
+fn heading(art.Frame p, Editor s) -> result<unit> {
+    art.rect(p,0.0,0.0,1100,70,NAVY)?;
+    plate(p,22,18,28,34,5,SEA)?;
+    for i in 0..3 { art.rect(p,28.0,26.0+math.from_int(i*7),16-i*2,2,NAVY)?; }
+    let title = if s.preview == none() { "Form Studio" } else { "Preview" };
+    art.label(p,68.0,20.0,title,0xffffff,art.typeface("comfortable",2))?;
+    let changed = s.saved != s.book.current.plan;
+    let status = if s.preview != none() { "Local preview" } else if pending(s) { "Unapplied properties" }
+        else if changed { "Unsaved changes" } else { "layout.form" };
+    let color = if changed || pending(s) { 0xffd38f } else { SEA };
+    plate(p,342,31,8,8,4,color)?;
+    label(p,362,27,status,color)
+}
+
+fn rows(art.Frame p, Editor s, int x, int y) -> result<unit> {
+    let page = s.book.current;
+    let (title,_) = forms.headings(page.plan);
+    let fields = fields_of(page.plan);
+    let count = list_len(fields);
+    let rules = list_len(forms.rules(page.plan));
+    let hover = row_at(s,x,y);
+    plate(p,224,90,480,572,14,0xffffff)?;
+    label(p,246,107,short_label(title,31),NAVY)?;
+    let last = if count > s.top + 8 { s.top+8 } else { count };
+    let range = if count == 0 { "No fields" } else { f"{s.top+1}-{last} of {count}" };
+    let detail = if rules == 1 { "1 rule" } else { f"{rules} rules" };
+    label(p,246,130,f"{range}  /  {detail}",SLATE)?;
+    if count == 0 { label(p,246,196,"Add a control from the left.",TEAL)?; }
+    for i in s.top..last {
+        let field = fields[i];
+        let top = 158+(i-s.top)*54;
+        let chosen = page.field == i && s.sheet == Sheet::Field;
+        let background = if chosen { 0xdbf5ed } else if hover == some(i) { 0xe6eef6 } else { 0xf4f7fa };
+        plate(p,246,top,436,48,7,background)?;
+        if chosen { plate(p,246,top+6,4,36,2,TEAL)?; }
+        for dy in 0..3 { art.rect(p,260.0,math.from_int(top+17+dy*6),12,2,0x7c91a6)?; }
+        let mark = if field.required { " *" } else { "" };
+        label(p,288,top+6,short_label(field.label,23)+mark,NAVY)?;
+        label(p,288,top+26,short_label(field.name,25),SLATE)?;
+        let kind = kind_label(field.kind);
+        label(p,566,top+16,kind,if chosen { TEAL } else { SLATE })?;
+        if s.target == some(i) {
+            let after = s.armed == "row" && i > page.field;
+            art.rect(p,246.0,math.from_int(if after { top+49 } else { top-2 }),436,3,TEAL)?;
+        }
+    }
+    ok(())
+}
+
+fn sidebar(art.Frame p, Editor s) -> result<unit> {
+    art.rect(p,0.0,70.0,204,604,0xffffff)?;
+    label(p,20,100,"ADD A FIELD",TEAL)?;
+    label(p,20,534,"Click to append",SLATE)?;
+    label(p,20,560,"or drag onto",SLATE)?;
+    label(p,20,582,"a field.",SLATE)?;
+    label(p,20,626,"* Required",SLATE)?;
+    art.rect(p,724.0,70.0,376,604,0xffffff)?;
+    let page = s.book.current;
+    let count = list_len(forms.rules(page.plan));
+    let title = if s.sheet == Sheet::Rule {
+        if page.rule == count { "New rule" } else { f"Rule {page.rule+1} of {count}" }
+    } else if s.sheet == Sheet::Form { "Form settings" }
+        else { f"Field {page.field+1}" };
+    label(p,742,136,title,SLATE)
+}
+
+fn paint(art.Frame p, Editor s, art.Input e) -> result<unit> {
+    let x = math.saturating_int(e.mouse_x);
+    let y = math.saturating_int(e.mouse_y);
+    art.clear(p,FROST);
+    heading(p,s)?;
+    let style = art.PanelStyle(0xffffff,NAVY,SLATE,0xb4c2cf,0xe3eef1,TEAL,0xffffff,DANGER,0xbbeee1);
+    if let some(view) = s.preview {
+        let (title,_) = forms.headings(s.book.current.plan);
+        plate(p,276,90,548,572,14,0xffffff)?;
+        art.label(p,300.0,108.0,short_label(title,23),NAVY,art.typeface("comfortable",2))?;
+        art.draw_view(p,view,style)?;
+    } else {
+        sidebar(p,s)?;
+        rows(p,s,x,y)?;
+        art.draw_view(p,s.inspector,style)?;
+    }
+    for item in toolbar(s) { paint_button(p,s,item,layout.contains(item.box,x,y))?; }
+    art.rect(p,0.0,674.0,1100,46,if s.warning { 0xffedec } else { 0xe1eaf1 })?;
+    let message = if s.message != "" { s.message } else { "Drag to reorder. Ctrl+S saves the layout." };
+    label(p,20,689,short_label(message,102),if s.warning { DANGER } else { NAVY })
+}

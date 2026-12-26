@@ -1,0 +1,10 @@
+form	1	5	1	"Workshop signup"	"Check details"
+field	input	"name"	"Your name"	""	1	0	64	1	""	0
+field	choice	"workshop"	"Workshop"	"print"	1	0	0	1	""	3
+choice	"print"	"Block printing"
+choice	"clay"	"Hand building"
+choice	"paper"	"Paper making"
+field	date	"from"	"First day"	"2032-06-21"	1	0	10	1	""	0
+field	date	"until"	"Last day"	"2032-06-22"	1	0	10	1	""	0
+field	toggle	"kit"	"Include a materials kit"	"0"	0	0	1	1	""	0
+rule	before	"from"	"until"	"Choose a day after the first day."
