@@ -2562,6 +2562,14 @@ to check the five LFS entry points alongside their RustV plans. In
 both checkout and SDK root. Its `.git` file stops valid plans in
 `stdlib/modules/lfs.rs` before any engine lookup or network access.
 
+The runner merges the test program's stdout and stderr. In
+`stdlib/prelude/contract_probes.rs` keep each measured entry and SDK
+location on a fresh line. Only the first visit per phase is reported.
+A prompt without a newline used to hide that visit. In measured runs
+`read_results` skips empty probe separators before keeping the last
+4 KiB of a diagnostic. Run `python3 tests/contract_runner.py` for the
+merged output, repeated calls, child process and diagnostic checks.
+
 For measured SDK entries, run `make check-contracts CONTRACT_FLAGS=--measure-stdlib`.
 `tools/contract_coverage.py` maps Make's native module prerequisites to
 RustV functions and instruments copies of the generated code. Check the

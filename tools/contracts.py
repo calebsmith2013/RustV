@@ -894,6 +894,10 @@ def read_results(log, measurement=None, traces=None, expected=None, interrupted=
     sdk_hits, sdk_trials = set(), set()
     for raw in log:
         line = raw.decode("utf-8", "replace").rstrip("\r\n")
+        # Each probe starts on a fresh line. Empty separators must not
+        # evict a failure from the bounded diagnostic buffer.
+        if measurement is not None and not line:
+            continue
         if line.startswith("RustV line coverage"):
             if isinstance(traces, CoverageTrace):
                 traces.locations(log)

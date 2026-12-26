@@ -680,11 +680,20 @@ fn main() {
         eprint!("diagnostic");
         return;
     }
+    use std::io::Write;
+    use std::sync::atomic::AtomicU8;
+    static LOCATION: AtomicU8 = AtomicU8::new(0);
     rv_setup();
+    print!("prefix");
+    std::io::stdout().flush().unwrap();
     rv_first();
     eprintln!("RustV trial 42");
     prelude::mark("RustV trial 42");
+    print!("雪");
+    std::io::stdout().flush().unwrap();
     for _ in 0..1000 { rv_first(); }
+    eprint!("prompt");
+    prelude::contract_probes::site(&LOCATION, "core/demo.rv:2");
     prelude::mark("RustV trials done");
     eprintln!("RustV trials done");
     rv_first();
@@ -698,6 +707,21 @@ fn main() {
     env = dict(os.environ, RUSTV_TEST_CASE="test_a")
     log = subprocess.run([binary], env=env, capture_output=True, check=True, timeout=30).stderr
     assert log.count(b"RustV measured demo.first") == 2, log
+    # Use the same merged stream as invoke(). Unfinished writes must
+    # neither hide a first hit nor turn a diagnostic into a hit.
+    merged = subprocess.run([binary], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            check=True, timeout=30).stdout
+    assert merged.splitlines().count(b"RustV measured demo.first") == 2, merged
+    assert b"RustV SDK site 2 core/demo.rv:2" in merged.splitlines(), merged
+    timed, _ = contracts.read_results(BytesIO(merged), contract_coverage.Measurement(None))
+    assert timed["test_a"]["trial_hits"] == ["demo.first"]
+    assert timed["test_a"]["first_inputs"] == ["42"]
+    # A large group of first hits must leave the failure message intact.
+    output = b"request stopped\n" + b"\nRustV measured demo.first\n" * 4096
+    output += b"note RustV measured demo.other\nFAILED  test_late\n"
+    late, _ = contracts.read_results(BytesIO(output), contract_coverage.Measurement(None))
+    assert late["test_late"]["hits"] == ["demo.first"]
+    assert late["test_late"]["detail"] == "request stopped\nnote RustV measured demo.other\nFAILED  test_late"
     child = subprocess.run([binary, ""], env=env, capture_output=True, check=True, timeout=30)
     assert (child.stdout, child.stderr) == (b"data", b"diagnostic"), child
     # A program outside the test harness can still report with arguments.

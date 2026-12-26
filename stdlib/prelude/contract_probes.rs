@@ -39,14 +39,17 @@ fn first_hit(seen: &AtomicU8) -> Option<u8> {
     (seen.fetch_max(phase, Ordering::Relaxed) < phase && reporting()).then_some(phase)
 }
 
+// The runner merges stdout and stderr. Start every record on a fresh
+// line even after a prompt or a write without a trailing newline. A
+// hidden first hit cannot be recovered from later calls in this phase.
 pub fn site(seen: &AtomicU8, label: &str) {
     if let Some(phase) = first_hit(seen) {
-        eprintln!("RustV SDK site {phase} {label}");
+        eprintln!("\nRustV SDK site {phase} {label}");
     }
 }
 
 pub fn body(seen: &AtomicU8, label: &str) {
     if first_hit(seen).is_some() {
-        eprintln!("{label}");
+        eprintln!("\n{label}");
     }
 }

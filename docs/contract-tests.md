@@ -2589,6 +2589,13 @@ checks keep arbitrary arguments, including zero bytes, inside the test.
 Replay `63` for invalid UTF-8, `127` for child failure, `65535` for a
 65,537-byte line followed by another record and `65536` for an empty pipe.
 
+For a prompt that ends without a newline, run
+`python3 tools/contracts.py stdlib.io --stage 2 --seed 1393137 --from-draw 0 --cases 96 --sdk-coverage --timeout 2400`.
+Open `test_io_prompt_eof` in Test Lab. Its first input,
+`16676212159154118799`, writes a UTF-8 prompt before calling
+`io.write_line`. The measured call and source locations should still
+appear in the trial results.
+
 Run `python3 tools/contracts.py stdlib.process --stage 1 --seed 828383 --sdk-coverage --replay 1`
 to check the captured output with probes enabled. The parent reports
 coverage. Child copies with arguments return their own output, including
