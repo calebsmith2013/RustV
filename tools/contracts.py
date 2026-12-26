@@ -108,6 +108,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.time_zones": ("time",),
     "stdlib.ui_input": ("ui",),
     "stdlib.forms_review": ("forms",),
+    "stdlib.forms_design": ("forms",),
     "stdlib.datagrid_edits": ("datagrid",),
     "stdlib.webapp_service": ("webapp",),
     "stdlib.ui_canvas": ("ui",),

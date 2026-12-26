@@ -494,3 +494,34 @@ fn view_step_inset(mut View v, mut Event input, int inset) -> result<View> {
 fn view_step(View v, Event input) -> result<View> {
     view_step_inset(v, input, 0)
 }
+
+// Lay out a design in one scrollable column with a fixed action row.
+// The reserved names contain @, which cannot occur in a form field key.
+// The submit action is emitted only when local and cross-field checks pass.
+fn form_view(forms.Design plan, layout.Rect bounds) -> result<View> {
+    if !layout.valid(bounds) || bounds.width < 240 || bounds.height < 168 ||
+        bounds.width > 8192 || bounds.height > 8192 ||
+        bounds.x + bounds.width > 16384 || bounds.y + bounds.height > 16384 {
+        return err("expected form bounds between 240 by 168 and 8192 by 8192 inside 16384 by 16384");
+    }
+    let (_,caption) = forms.headings(plan);
+    let data = forms.instantiate(plan);
+    let body = bounds.height - 52;
+    let mut controls = list<Control>();
+    let mut keys = list<text>();
+    let mut top = 0;
+    for item in forms.fields(data) {
+        let height = if item.kind == forms.Kind::Memo { 112 } else { 68 };
+        push(controls,control(item.name,layout.Rect(0,top,bounds.width - 12,height)));
+        push(keys,item.name);
+        top += height + 8;
+    }
+    let extent = if top > body { top - 8 } else { body };
+    let width = bounds.width - 12;
+    let fields = Pane("@fields","",layout.Rect(bounds.x,bounds.y,bounds.width,body),
+        layout.Size(width,extent),keys);
+    let y = bounds.y + body + 12;
+    push(controls,submit("@submit",caption,layout.Rect(bounds.x,y,bounds.width - 100,40)));
+    push(controls,reset("@reset","Reset",layout.Rect(bounds.x + bounds.width - 88,y,88,40)));
+    view(design_panel(plan,controls)?,[fields])
+}

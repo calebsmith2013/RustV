@@ -171,6 +171,22 @@ messages. HTML checks local validity before choosing an input type so a
 bad draft survives a browser round trip while a valid date still gets
 a picker. Run `python3 tools/contracts.py stdlib.html stdlib.forms_review`.
 
+### Portable form designs
+
+`core/forms/forms_design.rv` keeps one validated, untouched `Form` and the
+ordered list of rules. Imported designs pass the same checks as new ones.
+Use `source.quote` and `source.unquote` for the string columns. The synchronous
+compiler embeds `source` and `forms` but cannot import the whole JSON module.
+The header includes both counts so a truncated design cannot silently lose
+a validation rule. The format excludes interactive drafts.
+
+`ui.design_panel` installs the rules in the panel itself. Both Enter and
+pointer release use `_activate` in `core/ui/ui.rv`. A model replacement
+checks that the rule endpoints are still valid. `ui.form_view` in
+`core/ui/ui_view.rv` reserves `@fields` for the scrolling pane and
+`@submit` and `@reset` for fixed actions. The field name grammar excludes
+`@`. Run `python3 tools/contracts.py --stage 2 stdlib.forms_design stdlib.ui_input`.
+
 ## Image editors and split panes
 
 `core/ui/ui_canvas.rv` maps half-open edges up and pointer positions down. The 2²⁰ bounds keep products during anchored zoom in range. A divider keeps its last requested fraction through temporary layout constraints. Run `python3 tools/contracts.py --stage 2 --cases 256 stdlib.ui_canvas` to check inverse mappings, edge coordinates and capture rollback.

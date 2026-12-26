@@ -902,34 +902,45 @@ forms	Rule	forms.Rule	text	forms.Relation	text	text
 forms	apply_rules	result<forms.Form>	forms.Form	list<forms.Rule>
 forms	approved	bool	forms.Review	forms.Form
 forms	bind	result<forms.Form>	forms.Form	list<(text, text)>
+forms	bind_design	result<forms.Form>	forms.Design	list<(text, text)>
 forms	changes	list<text>	forms.Form
 forms	checked	result<bool>	forms.Form	text
 forms	choice	forms.Field	text	text	text	list<(text, text)>
 forms	commit	result<forms.Form>	forms.Form
 forms	create	result<forms.Form>	list<forms.Field>
 forms	date	forms.Field	text	text	text
+forms	decode_design	result<forms.Design>	text
+forms	design	result<forms.Design>	text	text	list<forms.Field>	list<forms.Rule>
 forms	dirty	bool	forms.Form
 forms	edit	result<forms.Form>	forms.Form	text	text
 forms	enable	result<forms.Form>	forms.Form	text	bool
 forms	enabled	bool	forms.Form	text
+forms	encode_design	result<text>	forms.Design
 forms	field	option<forms.Field>	forms.Form	text
 forms	fields	list<forms.Field>	forms.Form
+forms	headings	(text, text)	forms.Design
 forms	hint	forms.Field	forms.Field	text
 forms	input	forms.Field	text	text	text	int
+forms	insert_field	result<forms.Design>	forms.Design	int	forms.Field
+forms	instantiate	forms.Form	forms.Design
 forms	integer	forms.Field	text	text	int	int	int
 forms	issues	list<forms.Issue>	forms.Form
 forms	local_issue	result<option<text>>	forms.Form	text
 forms	memo	forms.Field	text	text	text	int
 forms	message	option<text>	forms.Form	text
+forms	move_field	result<forms.Design>	forms.Design	text	int
 forms	number	result<int>	forms.Form	text
 forms	pairs	result<list<(text, text)>>	forms.Form
 forms	recheck	result<forms.Review>	forms.Review	forms.Form
 forms	reject	result<forms.Form>	forms.Form	text	text
+forms	remove_field	result<forms.Design>	forms.Design	text
+forms	replace_field	result<forms.Design>	forms.Design	text	forms.Field
 forms	required	forms.Field	forms.Field
 forms	reset	forms.Form	forms.Form
 forms	resolve	result<forms.Review>	forms.Review	int	list<forms.Issue>
 forms	review	forms.Review	forms.Form
 forms	reviewed	forms.Form	forms.Review
+forms	rules	list<forms.Rule>	forms.Design
 forms	slider	forms.Field	text	text	int	int	int	int
 forms	submit	forms.Form	forms.Form
 forms	ticket	option<int>	forms.Review
@@ -937,6 +948,7 @@ forms	toggle	forms.Field	text	text	bool
 forms	touch	result<forms.Form>	forms.Form	text
 forms	valid	bool	forms.Form
 forms	value	result<text>	forms.Form	text
+forms	with_rules	result<forms.Design>	forms.Design	list<forms.Rule>
 fs	append_os	path	path	path
 fs	application_dir	result<path>
 fs	build_dir	result<unit>	path	fn(path) -> result<unit>
@@ -3252,6 +3264,7 @@ ui	composition_line	editing.Line	ui.Composition
 ui	composition_span	(int, int)	ui.Composition
 ui	control	ui.Control	text	layout.Rect
 ui	controls	list<ui.Control>	ui.Panel
+ui	design_panel	result<ui.Panel>	forms.Design	list<ui.Control>
 ui	desktop	result<ui.Desktop>	ui.View	layout.Rect	int
 ui	desktop_page	ui.Desktop	ui.Desktop	bool	bool
 ui	desktop_resize	result<ui.Desktop>	ui.Desktop	layout.Rect	int
@@ -3266,6 +3279,7 @@ ui	fit_canvas	result<ui.Canvas>	layout.Rect	layout.Size
 ui	focus	result<ui.Panel>	ui.Panel	option<text>
 ui	focus_issue	result<ui.Panel>	ui.Panel
 ui	focused	option<text>	ui.Panel
+ui	form_view	result<ui.View>	forms.Design	layout.Rect
 ui	front	ui.Layer	ui.Desktop
 ui	hit	option<text>	ui.Panel	int	int
 ui	hovered	option<text>	ui.Panel

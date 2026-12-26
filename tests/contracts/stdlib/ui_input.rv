@@ -220,3 +220,55 @@ fn test_ui_enabled_controls() -> result<unit> {
         ok(())
     })
 }
+
+// Exercise a rule on a field outside the initial viewport. Replacing the
+// control layout must preserve validation even when the action name changes.
+fn test_ui_design_submit() -> result<unit> {
+    trials(|n| {
+        let key = "key" + int_text(n);
+        let target = "confirm";
+        let plan = forms.design("Entry","Continue",[
+            forms.required(forms.input(key,"Code","A",12)),
+            forms.memo("notes","Notes","",256),
+            forms.input(target,"Repeat code","B",12)
+        ],[forms.Rule(key,forms.Relation::Equal,target,"The codes must match")])?;
+        let frame = layout.Rect(5,7,240 + n%512,168);
+        let start = u.form_view(plan,frame)?;
+        let click = u.pointer(13,146,true,false,true);
+        test.equal(u.view_hit(start,13,146),some("@submit"));
+        let blocked = u.view_step(start,click)?;
+        let panel = u.view_panel(blocked);
+        test.equal(u.action(panel),none());
+        test.equal(u.focused(panel),some(target));
+        test.equal(forms.message(u.model(panel),target),some("The codes must match"));
+        let some(region) = u.viewport(blocked,"@fields") else { return err("missing form"); };
+        test.expect(region.window.y > 0,"bring the invalid field into view");
+        let replace = u.view_step(blocked,u.key(u.Key::All))?;
+        let typed = u.view_step(replace,u.typing("A"))?;
+        let accepted = u.view_step(typed,u.key(u.Key::Enter))?;
+        test.equal(u.action(u.view_panel(accepted)),some("@submit"));
+        test.equal(forms.value(u.model(u.view_panel(accepted)),target)?,"A");
+        let reset = u.view_step(accepted,u.pointer(frame.x+frame.width-5,146,true,false,true))?;
+        test.equal(u.action(u.view_panel(reset)),some("@reset"));
+        test.equal(forms.value(u.model(u.view_panel(reset)),target)?,"B");
+        test.equal(u.action(u.view_panel(u.view_step(reset,click)?)),none());
+        let data = forms.instantiate(plan);
+        let mut items = u.fields(data,[layout.Rect(0,0,280,68),layout.Rect(0,72,280,112),
+            layout.Rect(0,190,280,68)])?;
+        push(items,u.submit("custom","Check",layout.Rect(0,264,280,36)));
+        let p = u.design_panel(plan,items)?;
+        let updated = u.replace(p,data,items)?;
+        let denied = u.step(updated,u.pointer(15,281,true,false,true))?;
+        test.equal(u.action(denied),none());
+        test.equal(u.focused(denied),some(target));
+        test.expect(is_err(u.replace(p,forms.create([])?,[])),"keep rule endpoints");
+        test.expect(is_err(u.form_view(plan,layout.Rect(~0,0,240,168))),"bounds wrap");
+        test.expect(is_err(u.form_view(plan,layout.Rect(0,0,239,168))),"narrow view");
+        test.expect(is_err(u.form_view(plan,layout.Rect(0,0,240,167))),"short view");
+        test.expect(is_err(u.form_view(plan,layout.Rect(0,0,8193,168))),"wide view");
+        test.expect(is_err(u.form_view(plan,layout.Rect(0,0,240,8193))),"tall view");
+        test.expect(is_err(u.form_view(plan,layout.Rect(16145,0,240,168))),"right edge");
+        test.expect(is_err(u.form_view(plan,layout.Rect(0,16217,240,168))),"bottom edge");
+        ok(())
+    })
+}

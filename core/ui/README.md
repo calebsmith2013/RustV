@@ -6,6 +6,7 @@ Build a point-and-click panel. Import with `use std ui;`.
 
 | Task | Start with |
 | --- | --- |
+| Open a saved form | `ui.form_view`, `ui.design_panel` |
 | Validate before saving | `ui.control`, `ui.submit`, `ui.panel` |
 | Capture the pointer | `ui.fields`, `ui.button`, `ui.pointer` |
 | Disable a control during a save | `ui.enabled`, `ui.enable`, `ui.view_enable` |

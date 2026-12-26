@@ -130,6 +130,7 @@ record	file_metadata.Entry	text kind	int size	option<text> modified_at	option<in
 record	firmware.Memory
 record	firmware.Region	int address	bytes data
 record	firmware.Uf2	firmware.Memory image	option<int> family
+record	forms.Design
 record	forms.Field	text name	text label	forms.Kind kind	text initial	bool required	int minimum	int maximum	int step	list<(text, text)> choices	text hint
 record	forms.Form
 record	forms.Issue	text name	text message

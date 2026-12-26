@@ -6,6 +6,8 @@ Validate and submit a form. Import with `use std forms;`.
 
 | Task | Start with |
 | --- | --- |
+| Design a reusable form | `forms.design`, `forms.insert_field`, `forms.move_field`, `forms.with_rules` |
+| Save and reopen a design | `forms.encode_design`, `forms.decode_design`, `forms.instantiate` |
 | Describe a booking | `forms.create`, `forms.input`, `forms.memo` |
 | Guide the next edit | `forms.issues`, `forms.local_issue`, `forms.message`, `forms.touch` |
 | Read a complete submission | `forms.enable`, `forms.enabled`, `forms.bind` |
@@ -14,16 +16,16 @@ Validate and submit a form. Import with `use std forms;`.
 
 ## Source files
 
-[`forms.rv`](forms.rv) [`forms_review.rv`](forms_review.rv)
+[`forms.rv`](forms.rv) [`forms_review.rv`](forms_review.rv) [`forms_design.rv`](forms_design.rv)
 
 The [SDK adapter](../../stdlib/modules/forms.rs) links the implementation to the native runtime.
 
 ## Tests
 
-[`stdlib.forms`](../../tests/contracts/stdlib/forms.rv) · [`stdlib.forms_review`](../../tests/contracts/stdlib/forms_review.rv)
+[`stdlib.forms`](../../tests/contracts/stdlib/forms.rv) · [`stdlib.forms_review`](../../tests/contracts/stdlib/forms_review.rv) · [`stdlib.forms_design`](../../tests/contracts/stdlib/forms_design.rv)
 
 Run from the repository root after building stage 2.
 
 ```sh
-python3 tools/contracts.py stdlib.forms stdlib.forms_review --stage 2
+python3 tools/contracts.py stdlib.forms stdlib.forms_review stdlib.forms_design --stage 2
 ```

@@ -20,7 +20,8 @@ eq struct Event(bool pointer, bool inside, int x, int y, bool pressed, bool down
     bool released, option<int> caret, Key key, bool shift, bool word, text committed);
 eq struct Panel(private forms.Form data, private list<Control> items,
     private map<text, int> index, private set<text> inactive, private text focus, private text hover,
-    private text capture, private int anchor, private int caret, private text action);
+    private text capture, private int anchor, private int caret, private text action,
+    private list<forms.Rule> rules);
 eq struct Line(text value, int start, int left, int right, option<int> caret);
 
 // Place a named form field in a rectangle. The field supplies the type, label, hint and
@@ -86,7 +87,15 @@ fn panel(forms.Form data, list<Control> items) -> result<Panel> {
             return err(f"missing control for {f.name}");
         }
     }
-    ok(Panel(data, items, index, set<text>(), "", "", "", 0, 0, ""))
+    ok(Panel(data, items, index, set<text>(), "", "", "", 0, 0, "", []))
+}
+
+// Start a form at its saved defaults and check its relations on every
+// submit. Supply custom controls to choose layout and button names.
+fn design_panel(forms.Design plan, list<Control> items) -> result<Panel> {
+    let mut p = panel(forms.instantiate(plan),items)?;
+    p.rules = forms.rules(plan);
+    ok(p)
 }
 
 // Return the panel's current form for inspecting draft values and validation issues.
@@ -232,6 +241,12 @@ fn focus(mut Panel p, option<text> target) -> result<Panel> {
 // Validate a replacement form and control list.
 fn replace(Panel previous, forms.Form data, list<Control> items) -> result<Panel> {
     let mut p = panel(data, items)?;
+    // A replacement cannot silently drop a validation rule. A renamed
+    // or removed endpoint needs a new design panel.
+    if list_len(previous.rules) != 0 {
+        forms.apply_rules(data,previous.rules)?;
+        p.rules = previous.rules;
+    }
     // Keep button availability by name. The replacement form owns fields.
     for name in previous.inactive {
         if let some(item) = _item(p, name) {
@@ -424,6 +439,7 @@ fn _activate(mut Panel p, Control item, bool backwards) -> result<Panel> {
     } else {
         if item.role == Role::Submit {
             p.data = forms.submit(p.data);
+            if list_len(p.rules) != 0 { p.data = forms.apply_rules(p.data,p.rules)?; }
             if let some(issue) = list_first(forms.issues(p.data)) {
                 return _focus(p, issue.name);
             }

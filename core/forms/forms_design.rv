@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the reusable definition separate from the state of any live editor.
+// A design holds a pristine form. Typing, focus and errors stay in its copies.
+use std source as literal;
+use std text;
+
+eq struct Design(private text title, private text caption, private Form blank, private list<Rule> rules);
+
+// Check headings, field defaults and rule destinations. A required control
+// may start out empty and a rule may still need input to become true.
+fn design(text title, text caption, list<Field> controls, list<Rule> rules) -> result<Design> {
+    if !_review_message(title) || !_review_message(caption) {
+        return err("expected a single line for the form title and submit label");
+    }
+    let blank = create(controls)?;
+    apply_rules(blank,rules)?;
+    ok(Design(title,caption,blank,rules))
+}
+
+// Read the title and the default submit button caption, in that order.
+fn headings(Design plan) -> (text,text) { (plan.title,plan.caption) }
+
+// Open a fresh draft. Edits to it leave the stored defaults unchanged.
+fn instantiate(Design plan) -> Form { plan.blank }
+
+// Return the cross-field rules in application order.
+fn rules(Design plan) -> list<Rule> { plan.rules }
+
+// Bind a complete submission to a fresh copy before checking relations.
+// Ordinary input errors remain visible on the returned form.
+fn bind_design(Design plan, list<(text,text)> values) -> result<Form> {
+    apply_rules(bind(plan.blank,values)?,plan.rules)
+}
+
+// Replace all cross-field rules together after checking them against the schema.
+fn with_rules(mut Design plan, list<Rule> rules) -> result<Design> {
+    apply_rules(plan.blank,rules)?;
+    plan.rules = rules;
+    ok(plan)
+}
+
+// Splice by final index. Callers check the position and the optional
+// omitted field before building the next sequence.
+fn _splice(list<Field> source, option<int> omit, int at, Field item) -> list<Field> {
+    let mut out = list<Field>();
+    for i, control in source {
+        if omit == some(i) { continue; }
+        if list_len(out) == at { push(out,item); }
+        push(out,control);
+    }
+    if list_len(out) == at { push(out,item); }
+    out
+}
+
+// Insert before the zero-based position, or append at the field count.
+fn insert_field(mut Design plan, int at, Field item) -> result<Design> {
+    let source = plan.blank.fields;
+    if at > list_len(source) { return err("invalid insertion position"); }
+    plan.blank = create(_splice(source,none(),at,item))?;
+    ok(plan)
+}
+
+// Move a field to a zero-based final position and preserve rule order.
+fn move_field(mut Design plan, text name, int at) -> result<Design> {
+    let old = _index(plan.blank,name)?;
+    let source = plan.blank.fields;
+    if at >= list_len(source) { return err("invalid destination position"); }
+    if at != old {
+        plan.blank = create(_splice(source,some(old),at,source[old]))?;
+    }
+    ok(plan)
+}
+
+// Preserve position on replacement and retarget both ends of every rule
+// on rename. Reject duplicate keys or an incompatible change of kind.
+fn replace_field(Design plan, text name, Field item) -> result<Design> {
+    let at = _index(plan.blank,name)?;
+    let mut source = plan.blank.fields;
+    source[at] = item;
+    let mut rules = list<Rule>();
+    for rule in plan.rules {
+        let first = if rule.first == name { item.name } else { rule.first };
+        let second = if rule.second == name { item.name } else { rule.second };
+        push(rules,Rule(first,rule.relation,second,rule.message));
+    }
+    design(plan.title,plan.caption,source,rules)
+}
+
+// Remove a field only after its dependent rules have been removed.
+fn remove_field(mut Design plan, text name) -> result<Design> {
+    let at = _index(plan.blank,name)?;
+    for rule in plan.rules {
+        if rule.first == name || rule.second == name {
+            return err(f"remove rules referring to {name} first");
+        }
+    }
+    let mut keep = list<Field>();
+    for i, control in plan.blank.fields {
+        if i != at { push(keep,control); }
+    }
+    plan.blank = create(keep)?;
+    ok(plan)
+}
+
+// Choose stable tokens for all seven field kinds.
+fn _kind_token(Kind kind) -> text {
+    match kind {
+        Kind::Input { "input" }
+        Kind::Memo { "memo" }
+        Kind::Integer { "integer" }
+        Kind::Slider { "slider" }
+        Kind::Choice { "choice" }
+        Kind::Toggle { "toggle" }
+        Kind::Date { "date" }
+    }
+}
+
+// Keep equal and ordered comparisons distinct in saved documents.
+fn _relation_token(Relation relation) -> text {
+    match relation {
+        Relation::Equal { "equal" }
+        Relation::Different { "different" }
+        Relation::Before { "before" }
+        Relation::AtMost { "at_most" }
+    }
+}
+
+// Limit rows and columns before allocating a list for the split. A large
+// run of empty columns should not consume a string object for each one.
+fn _shape_limit(text raw) -> result<unit> {
+    if text.byte_len(raw) > 1048576 { return err("form design exceeds 1 MiB"); }
+    let mut lines = 0;
+    let mut tabs = 0;
+    // The size cap bounds this scan even if every scalar is ASCII.
+    for c in text.codepoints(raw) {
+        if c == 10 {
+            lines += 1;
+            tabs = 0;
+            if lines > 65536 { return err("too many form design rows"); }
+        } else if c == 9 {
+            tabs += 1;
+            if tabs > 10 { return err("too many form design columns"); }
+        }
+    }
+    ok(())
+}
+
+// Store ordered tab-separated rows with RustV string literals for every
+// free-text value. The header counts guard against truncation. Neither
+// reading nor writing a definition compiles the contents as program code.
+fn encode_design(Design plan) -> result<text> {
+    let fields = plan.blank.fields;
+    let mut rows = [text_join(["form","1",int_text(list_len(fields)),int_text(list_len(plan.rules)),
+        literal.quote(plan.title),literal.quote(plan.caption)],"\t")];
+    let mut size = text.byte_len(rows[0]) + 1;
+    for item in fields {
+        if text.byte_len(item.label) > 1048576 || text.byte_len(item.hint) > 1048576 ||
+            text.byte_len(item.initial) > 1048576 { return err("form design exceeds 1 MiB"); }
+        let row = text_join(["field",_kind_token(item.kind),literal.quote(item.name),
+            literal.quote(item.label),literal.quote(item.initial),if item.required { "1" } else { "0" },
+            int_text(item.minimum),int_text(item.maximum),int_text(item.step),
+            literal.quote(item.hint),int_text(list_len(item.choices))],"\t");
+        size += text.byte_len(row) + 1;
+        if size > 1048576 { return err("form design exceeds 1 MiB"); }
+        push(rows,row);
+        for (key,label) in item.choices {
+            if text.byte_len(key) > 1048576 || text.byte_len(label) > 1048576 {
+                return err("form design exceeds 1 MiB");
+            }
+            let pick = text_join(["choice",literal.quote(key),literal.quote(label)],"\t");
+            size += text.byte_len(pick) + 1;
+            if size > 1048576 { return err("form design exceeds 1 MiB"); }
+            push(rows,pick);
+        }
+    }
+    for rule in plan.rules {
+        let row = text_join(["rule",_relation_token(rule.relation),literal.quote(rule.first),
+            literal.quote(rule.second),literal.quote(rule.message)],"\t");
+        size += text.byte_len(row) + 1;
+        if size > 1048576 { return err("form design exceeds 1 MiB"); }
+        push(rows,row);
+    }
+    if list_len(rows) > 65536 { return err("too many form design rows"); }
+    ok(text_join(rows,"\n") + "\n")
+}
+
+// Reject unfamiliar controls before constructing a form.
+fn _read_kind(text name) -> result<Kind> {
+    if name == "input" { return ok(Kind::Input); }
+    if name == "memo" { return ok(Kind::Memo); }
+    if name == "integer" { return ok(Kind::Integer); }
+    if name == "slider" { return ok(Kind::Slider); }
+    if name == "choice" { return ok(Kind::Choice); }
+    if name == "toggle" { return ok(Kind::Toggle); }
+    if name == "date" { return ok(Kind::Date); }
+    err("unknown form field kind")
+}
+
+// Never discard an unrecognized condition during import.
+fn _read_relation(text name) -> result<Relation> {
+    if name == "equal" { return ok(Relation::Equal); }
+    if name == "different" { return ok(Relation::Different); }
+    if name == "before" { return ok(Relation::Before); }
+    if name == "at_most" { return ok(Relation::AtMost); }
+    err("unknown form rule")
+}
+
+// Require a complete row with its expected tag and exactly the requested width.
+fn _design_row(list<text> rows, int at, text tag, int count) -> result<list<text>> {
+    if at >= list_len(rows) { return err(f"missing {tag} row"); }
+    let row = text_split(rows[at],"\t");
+    if list_len(row) != count || row[0] != tag { return err(f"invalid {tag} row"); }
+    ok(row)
+}
+
+// Use the same unsigned decimal grammar as the form editor.
+fn _design_number(text value) -> result<int> {
+    let some(n) = _decimal(value) else { return err("expected a form design number"); };
+    ok(n)
+}
+
+// Bound a declared collection before iterating or reserving storage for it.
+fn _design_count(text value) -> result<int> {
+    let count = _design_number(value)?;
+    if count > 4096 { return err("form design count exceeds 4096"); }
+    ok(count)
+}
+
+// Parse a controlled sequence of choices immediately following the field.
+fn _design_field(list<text> rows, int at) -> result<(Field,int)> {
+    let row = _design_row(rows,at,"field",11)?;
+    let kind = _read_kind(row[1])?;
+    if row[5] != "0" && row[5] != "1" { return err("expected a required flag"); }
+    let count = _design_count(row[10])?;
+    let mut picks = list<(text,text)>();
+    for i in 0..count {
+        let entry = _design_row(rows,at + 1 + i,"choice",3)?;
+        push(picks,(literal.unquote(entry[1])?,literal.unquote(entry[2])?));
+    }
+    let item = Field(literal.unquote(row[2])?,literal.unquote(row[3])?,kind,
+        literal.unquote(row[4])?,row[5] == "1",_design_number(row[6])?,_design_number(row[7])?,
+        _design_number(row[8])?,picks,literal.unquote(row[9])?);
+    ok((item,at + 1 + count))
+}
+
+// Load at most 1 MiB of version-one text and revalidate the whole definition.
+// No draft values, interaction state or application code are read from it.
+fn decode_design(text raw) -> result<Design> {
+    _shape_limit(raw)?;
+    let rows = text.lines(raw);
+    if list_len(rows) > 65536 { return err("too many form design rows"); }
+    let header = _design_row(rows,0,"form",6)?;
+    if header[1] != "1" { return err("unsupported form design version"); }
+    let field_count = _design_count(header[2])?;
+    let rule_count = _design_count(header[3])?;
+    let title = literal.unquote(header[4])?;
+    let caption = literal.unquote(header[5])?;
+    let mut at = 1;
+    let mut controls = list<Field>();
+    for _ in 0..field_count {
+        let (item,next) = _design_field(rows,at)?;
+        push(controls,item);
+        at = next;
+    }
+    let mut rules = list<Rule>();
+    for _ in 0..rule_count {
+        let row = _design_row(rows,at,"rule",5)?;
+        push(rules,Rule(literal.unquote(row[2])?,_read_relation(row[1])?,
+            literal.unquote(row[3])?,literal.unquote(row[4])?));
+        at += 1;
+    }
+    if at != list_len(rows) { return err("trailing form design rows"); }
+    design(title,caption,controls,rules)
+}

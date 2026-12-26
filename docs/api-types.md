@@ -330,6 +330,10 @@ Compare two [fields](api/forms.md#validate-related-fields-and-ignore-late-replie
 
 The source `text first`, `forms.Relation relation`, destination `text second` and `text message` to show on the destination when the comparison fails.
 
+### `forms.Design`
+
+A [form definition](api/forms.md#design-a-reusable-form) with a title, submit label, ordered fields, defaults and validation rules. Use `forms.instantiate` for each new draft. Only defaults appear in a saved design.
+
 ### `forms.Review`
 
 An editor's form snapshot and current request state. Only use a ticket with its original review sequence. Start once with `forms.review` and advance with `forms.recheck`.

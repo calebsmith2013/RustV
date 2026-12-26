@@ -4,6 +4,67 @@ Use `std ui` to connect [forms](forms.md) to [layout rectangles](layout.md). The
 
 Try the [Print Studio application](../../examples/lantern/print_studio.rv) with the Lantern SDK. It renders a live print proof, changes ink sets, validates an edition and saves it locally. The [recorded session](../../examples/lantern/print_studio.json) submits an empty title, fixes it, drags a slider and saves the result in isolated replay storage.
 
+## Open a saved form
+
+Start with a [form design](forms.md#design-a-reusable-form) for both the
+controls and their validation rules. A fixed action row stays in reach
+even when the fields need to scroll. Press Enter on the arrival field in
+this example. The date check focuses the departure field.
+
+```rustv playground
+use std forms as f;
+use std layout as l;
+use std ui;
+
+fn main() -> result<unit> {
+    let plan = f.design("Room","Reserve",[
+        f.date("arrival","Arrival","2032-02-29"),
+        f.date("departure","Departure","2032-02-28")
+    ],[f.Rule("arrival",f.Relation::Before,"departure","Choose a later day")])?;
+    let view = ui.form_view(plan,l.Rect(12,56,420,264))?;
+    let ready = ui.view_focus(view,some("arrival"))?;
+    let tried = ui.view_step(ready,ui.key(ui.Key::Enter))?;
+    let panel = ui.view_panel(tried);
+    print(option_unwrap_or(ui.focused(panel),"No field"));
+    print(option_unwrap_or(f.message(ui.model(panel),"departure"),"Ready"));
+    let custom = ui.design_panel(plan,[
+        ui.control("arrival",l.Rect(8,8,204,76)),
+        ui.control("departure",l.Rect(220,8,204,76)),
+        ui.submit("go","Book",l.Rect(8,92,416,40))
+    ])?;
+    print(int_text(list_len(ui.controls(custom))));
+    ok(())
+}
+```
+
+```text
+departure
+Choose a later day
+3
+```
+
+### `ui.form_view`
+
+Create a [scrollable view](#scroll-a-form) with one field per row in design
+order. Use `ui.view_panel` to read its panel and `ui.viewport` with
+`"@fields"` to inspect the scroll area. Draw a title separately with
+`forms.headings`. The submit and reset buttons emit `"@submit"` and
+`"@reset"`. Invalid submissions instead reveal and focus the first issue.
+Check the action after each update before using `forms.pairs`.
+
+Give the view at least 240 by 168 logical pixels. Each dimension is limited
+to 8,192, and the right and bottom edges to 16,384. The field column reserves
+12 pixels for a scrollbar. Use [Lantern's view helpers](lantern.md#scroll-in-a-window)
+to connect pointer, keyboard and wheel input.
+
+### `ui.design_panel`
+
+Use your own controls for a fresh draft of the design. Each named field
+needs a control. The panel applies the stored rules whenever it processes
+a submit button. Replacing the model or changing positions with `ui.replace`
+preserves the rules. A replacement that would invalidate a rule fails.
+Create a fresh panel to use a different design.
+
 ## Validate before saving
 
 The order of the controls in `panel` determines tab order and paint order. Submitting an invalid form reveals the errors and focuses the first invalid field in schema order. A successful submit emits the name of the button. The application chooses when to persist and commit.

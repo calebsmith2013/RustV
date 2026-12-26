@@ -307,3 +307,119 @@ Read the form with any returned issues. Use `ui.replace` to refresh an existing 
 ### `forms.approved`
 
 Return true only for a successful completed review and the same form snapshot, including visited and enabled fields. Recheck after changing the form. Validate again in the transaction that writes the booking.
+
+## Design a reusable form
+
+Save the form definition separately from the values a visitor types. Start each
+request with the same design. A change to a label or the field order does not
+require editing the request handler.
+
+```rustv playground
+use std forms as f;
+
+fn main() -> result<unit> {
+    let rooms = f.choice("room","Room","hall",[("hall","Hall"),("deck","Deck")]);
+    let draft = f.design("Book a room","Reserve",[
+        rooms,f.required(f.date("from","Arrival","")),
+        f.required(f.date("to","Check out",""))
+    ],[])?;
+    let dates = f.Rule("from",f.Relation::Before,"to","Choose a later day");
+    let checked = f.with_rules(draft,[dates])?;
+    let first = f.move_field(checked,"room",2)?;
+    let more = f.insert_field(first,0,f.input("guest","Guest","",48))?;
+    let final_plan = f.replace_field(more,"to",f.required(f.date("until","Departure","")))?;
+    let stored = f.encode_design(final_plan)?;
+    let opened = f.decode_design(stored)?;
+    let (title,caption) = f.headings(opened);
+    print(title + " / " + caption);
+    print(f.rules(opened)[0].second);
+    let form = f.instantiate(f.remove_field(opened,"room")?);
+    print(f.fields(form)[0].name);
+    let attempt = f.bind_design(opened,[("guest","Mika"),("room","deck"),
+        ("from","2032-05-08"),("until","2032-05-07")])?;
+    print(option_unwrap_or(f.message(attempt,"until"),"Ready"));
+    ok(())
+}
+```
+
+```text
+Book a room / Reserve
+until
+guest
+Choose a later day
+```
+
+### `forms.design`
+
+Validate a title, submit label, ordered field definitions and cross-field rules.
+Each heading must fit on a single nonblank line of at most 4,096 UTF-8 bytes.
+The [design](../api-types.md#formsdesign) can start with no fields. A required
+control may have an empty initial value. Rules must refer to compatible fields
+even when the initial form already has an error.
+
+### `forms.headings`
+
+Return the title and submit label in a pair.
+
+### `forms.instantiate`
+
+Make a fresh form with the design's defaults. Use `forms.fields` to inspect the
+ordered schema. Edits, visits, rejected values and disabled controls stay in the
+draft. To change a default, replace its field in the design.
+
+### `forms.rules`
+
+Return the cross-field rules in evaluation order. If two fail for the same
+destination, the first applicable message takes precedence.
+
+### `forms.with_rules`
+
+Replace the complete rule list. Validate the field names, kinds and messages
+before returning the new design. To remove all rules, pass `[]`.
+
+### `forms.insert_field`
+
+Insert a field before the zero-based position. The field count appends a field.
+Reject a larger position, a duplicate name or more than 4,096 fields.
+
+### `forms.move_field`
+
+Move the named field to its final zero-based index. The destination must be
+smaller than the field count. Other fields keep their relative order.
+
+### `forms.replace_field`
+
+Change a definition in place in the order. A rename updates both source and
+destination names in all the rules. Changing a date to a checkbox, for example,
+fails if an ordering rule still refers to it. Update any application logic
+that refers to the old key separately.
+
+### `forms.remove_field`
+
+Return the design without the named field. Removing a field referenced by any
+rule fails. Remove or redirect those rules first with `forms.with_rules`.
+
+### `forms.bind_design`
+
+Bind a complete list of name-value pairs to a fresh form and apply the stored
+rules. Unknown or repeated names return errors. Missing values, invalid dates
+and rule violations stay on the returned draft. Check `forms.valid` or use
+`forms.pairs` before acting on the submission.
+
+### `forms.encode_design`
+
+Write the version-one definition as UTF-8 text. The header holds the version,
+field and rule counts, title and submit label. Each field row includes its
+choice count and precedes its choice rows. Rules come last. Rows use tabs
+between columns and LF after each row. String columns use [RustV string
+literals](source.md#read-and-generate-literals), so a newline inside a memo occupies two
+escaped characters. Keep defaults suitable for distribution. Anyone with
+the file can read them.
+
+### `forms.decode_design`
+
+Read a version-one definition with LF or CRLF line endings. Both directions
+limit the file to 1 MiB and 65,536 rows. A design can contain up to 4,096
+fields and 4,096 rules, with at most 4,096 choices per field. The reader
+checks all counts, rejects unknown kinds, relations and trailing rows, and
+checks the field defaults and rule references. It treats strings as data.

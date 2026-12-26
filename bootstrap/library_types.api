@@ -149,6 +149,7 @@ file_metadata	Entry	-
 firmware	Memory	-	eq
 firmware	Region	-	eq
 firmware	Uf2	-	eq
+forms	Design	-	eq
 forms	Field	-	eq
 forms	Form	-	eq
 forms	Issue	-	eq

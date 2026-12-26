@@ -794,34 +794,45 @@ args	forms.Rule	first	relation	second	message
 args	forms.apply_rules	form	rules
 args	forms.approved	current	draft
 args	forms.bind	form	values
+args	forms.bind_design	plan	values
 args	forms.changes	form
 args	forms.checked	form	name
 args	forms.choice	name	label	initial	choices
 args	forms.commit	form
 args	forms.create	fields
 args	forms.date	name	label	initial
+args	forms.decode_design	raw
+args	forms.design	title	caption	controls	rules
 args	forms.dirty	form
 args	forms.edit	form	name	value
 args	forms.enable	form	name	active
 args	forms.enabled	form	name
+args	forms.encode_design	plan
 args	forms.field	form	name
 args	forms.fields	form
+args	forms.headings	plan
 args	forms.hint	field	help
 args	forms.input	name	label	initial	limit
+args	forms.insert_field	plan	at	item
+args	forms.instantiate	plan
 args	forms.integer	name	label	initial	minimum	maximum
 args	forms.issues	form
 args	forms.local_issue	form	name
 args	forms.memo	name	label	initial	limit
 args	forms.message	form	name
+args	forms.move_field	plan	name	at
 args	forms.number	form	name
 args	forms.pairs	form
 args	forms.recheck	previous	form
 args	forms.reject	form	name	message
+args	forms.remove_field	plan	name
+args	forms.replace_field	plan	name	item
 args	forms.required	field
 args	forms.reset	form
 args	forms.resolve	current	token	problems
 args	forms.review	form
 args	forms.reviewed	current
+args	forms.rules	plan
 args	forms.slider	name	label	initial	minimum	maximum	step
 args	forms.submit	form
 args	forms.ticket	current
@@ -829,6 +840,7 @@ args	forms.toggle	name	label	initial
 args	forms.touch	form	name
 args	forms.valid	form
 args	forms.value	form	name
+args	forms.with_rules	plan	rules
 args	fs.append_os	value	suffix
 args	fs.application_dir
 args	fs.build_dir	path	build
@@ -3241,6 +3253,7 @@ args	ui.composition_line	state
 args	ui.composition_span	state
 args	ui.control	name	bounds
 args	ui.controls	p
+args	ui.design_panel	plan	items
 args	ui.desktop	root	screen	row
 args	ui.desktop_page	prev	horizontal	back
 args	ui.desktop_resize	prev	screen	row
@@ -3255,6 +3268,7 @@ args	ui.fit_canvas	window	source
 args	ui.focus	p	target
 args	ui.focus_issue	p
 args	ui.focused	p
+args	ui.form_view	plan	bounds
 args	ui.front	d
 args	ui.hit	p	x	y
 args	ui.hovered	p
