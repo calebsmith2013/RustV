@@ -41,6 +41,10 @@ CODEC_MODULES = {
     "snappy.rs": ("snappy",),
 }
 
+# Zstandard also includes the read and write loops without the SDK.
+# Measure these in io_read.rs and io_write.rs, not as slice kernels.
+STANDALONE_OUTPUTS = {*CODEC_MODULES, "block_io.rs"}
+
 
 def worker_environment(parent, *, timed=False):
     """Copy the environment without jobserver settings the child cannot use."""
@@ -186,8 +190,8 @@ def emit_modules(root, targets, sites=None, *, native=False):
     if sites is not None:
         # Even a codec with no requested sites embeds native helpers
         # such as cpio that also appear in measured SDK modules.
-        emit([target for target in targets if target.name in CODEC_MODULES])
-        targets = [target for target in targets if target.name not in CODEC_MODULES]
+        emit([target for target in targets if target.name in STANDALONE_OUTPUTS])
+        targets = [target for target in targets if target.name not in STANDALONE_OUTPUTS]
         env["RUSTV_CONTRACT_SDK"] = " ".join(sorted(sites.files))
     emit(targets)
 
@@ -365,7 +369,7 @@ class Measurement:
         inputs_text = [path for path, mod in public_sources.items() if mod == "text"]
         inputs_text.extend(["core/bytes/byte_search.rv", "core/text/decimal.rv", "core/text/decimal_shortest.rv"])
         if self.detailed:
-            files = {path for output, sources in modules if output.name not in CODEC_MODULES
+            files = {path for output, sources in modules if output.name not in STANDALONE_OUTPUTS
                      for path in sources if not path.startswith(NATIVE_ADAPTER)}
             files.update(inputs_text)
             files.update(path.relative_to(self.root).as_posix() for path in docs_api.lantern_sources(self.root))
@@ -374,7 +378,7 @@ class Measurement:
         emit_modules(self.root, [output for output, sources in modules if sources] + [lantern],
                      self.sites, native=native)
         for output, sources in modules:
-            names = {} if output.name in CODEC_MODULES else symbols(sources)
+            names = {} if output.name in STANDALONE_OUTPUTS else symbols(sources)
             dest = self.sdk / output.name
             if names:
                 raw = output.read_text(encoding="utf-8")

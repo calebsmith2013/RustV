@@ -107,6 +107,11 @@ for bad in (lowered.replace("Count", "Source"), lowered.replace("process", "othe
         pass
     else:
         raise AssertionError("accepted duplicate or stale native methods")
+# Zstandard includes a synchronous copy of the SDK's stream helpers.
+# Keep their probes in the measured SDK, separate from the slice tests.
+assert outputs["block_io.rs"] == ["core/io/io_prefix.rv", "core/io/io_send.rv"]
+assert "core/io/io_prefix.rv" in outputs["io_read.rs"]
+assert "core/io/io_send.rv" in outputs["io_write.rs"]
 for target, group in contract_coverage.CODEC_MODULES.items():
     assert outputs[target] == [contracts.CORE_PATHS[stem] for stem in group]
     suite, = contracts.select(report["suites"], ["kernel." + Path(target).stem])
@@ -1205,11 +1210,19 @@ fn test_fixed() -> bool { "trials(" != "" }
     path.write_text(code.replace("    length(value)\n}", "    424242\n}", 1), encoding="utf-8")
     output = first / "build/bytes.rs"
     codecs = [first / "build" / name for name in contract_coverage.CODEC_MODULES]
-    sites = contract_sites.SdkCoverage({"core/bytes/bytes.rv", "core/initrd/cpio.rv"})
-    contract_coverage.emit_modules(first, [output, *codecs], sites)
-    assert "contract_probes::site" in output.read_text(encoding="utf-8")
-    for codec in codecs:
-        assert "contract_probes::" not in codec.read_text(encoding="utf-8")
+    streams = [first / "build" / name for name in ("io_read.rs", "io_write.rs")]
+    blocks = first / "build/block_io.rs"
+    sites = contract_sites.SdkCoverage({"core/bytes/bytes.rv", "core/initrd/cpio.rv", *outputs[blocks.name]})
+    contract_coverage.emit_modules(first, [output, *streams, *codecs, blocks], sites)
+    for sdk_output in [output, *streams]:
+        assert "contract_probes::site" in sdk_output.read_text(encoding="utf-8"), sdk_output.name
+    for package_output in [*codecs, blocks]:
+        assert "contract_probes::" not in package_output.read_text(encoding="utf-8"), package_output.name
+    # Compile the actual package without linking rustv_std. A leaked
+    # probe would introduce a dependency on the SDK that uses the codec.
+    subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=metadata",
+                    "--crate-name=zstd", ROOT / "stdlib/zstd/lib.rs", "-o", first / "libzstd.rmeta"],
+                   env=dict(os.environ, RUSTV_CORE_DIR=str(first / "build")), check=True, timeout=60)
     body = output.read_text(encoding="utf-8").split("pub fn rv_len(", 1)[1].split("\n}", 1)[0]
     assert "424242" in body
     assert "424242" not in (frozen / "core/bytes/bytes.rv").read_text(encoding="utf-8")

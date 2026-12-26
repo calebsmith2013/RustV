@@ -1365,6 +1365,14 @@ of a required column. The tests exercise the declared page
 limits with compact headers only.
 
 Run `python3 tools/contracts.py kernel.snappy kernel.zstandard --stage 2 --cases 1024 --seed 917338 --sdk-coverage`.
+Zstandard also builds `block_io.rs` from `io_prefix.rv` and `io_send.rv`.
+It runs before the SDK can supply probes. Keep this output in
+`STANDALONE_OUTPUTS` in `tools/contract_coverage.py`. The measured copies
+are in `io_read.rs` and `io_write.rs`. Adding it to `CODEC_MODULES`
+would also pull the stream loops into the slice-only kernel tests.
+`python3 tests/contract_runner.py` checks both copies and compiles the
+standalone package to Rust metadata without the SDK.
+
 The standalone Parquet codec crates cannot call `rustv_std` probes.
 `tools/contract_coverage.py` emits their normal SDK files from the
 snapshot. `tools/contract_kernels.py` measures these sources in the

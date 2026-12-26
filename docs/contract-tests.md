@@ -3332,6 +3332,13 @@ missing or stale file checksums. The catalog is checked at 4,096 files
 and 128 MiB and one file or byte beyond. The writer needs room for one
 more file to hold the checksums.
 
+## Check the shared stream helpers
+
+Run `python3 tools/contracts.py stdlib.io kernel.zstandard --stage 2 --cases 48 --seed 1445137 --sdk-coverage`.
+The SDK records calls to the shared read and write loops. The standalone
+Zstandard build uses the same loops without recording a second copy.
+The Zstandard tests measure the compression code separately.
+
 ## Check compression kernels
 
 ```sh
