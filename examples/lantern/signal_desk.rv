@@ -23,9 +23,11 @@ const SLOT = "wind";
 const PAGE = 8;
 json struct SavedWind(list<int> speeds);
 struct Check(table.Batch batch, ui.Panel panel, int page, text error);
+struct Comparison(table.Merge plan, text snapshot, bool undo, ui.Panel panel, int page,
+    list<option<bool>> choices);
 struct Desk(ui.Panel search, table.Grid grid, list<int> order, option<int> pinned, text status,
     list<int> speeds, table.Edits pending, option<Check> review, option<table.Batch> history,
-    bool redo, option<text> loaded);
+    bool redo, option<text> loaded, option<Comparison> comparison);
 
 fn station(int id) -> text {
     let names = ["River Point", "Cloud Bank", "Pine Harbor", "West Pier", "Reed Cove", "South Hill"];
@@ -162,28 +164,41 @@ fn inspect_edits(mut Desk s) -> result<Desk> {
         return ok(s);
     };
     let panel = ui.panel(forms.create([])?,[
-        ui.button("previous","Previous",l.Rect(114,502,122,42)),
-        ui.button("next","Next",l.Rect(244,502,94,42)),
-        ui.button("back","Back",l.Rect(570,502,112,42)),
-        ui.button("apply","Apply all",l.Rect(694,502,168,42))
+        ui.button("previous","Previous",l.Rect(114,436,122,42)),
+        ui.button("next","Next",l.Rect(244,436,94,42)),
+        ui.button("back","Back",l.Rect(570,436,112,42)),
+        ui.button("apply","Apply all",l.Rect(694,436,168,42))
     ])?;
     s.review = some(Check(batch,ui.focus(panel,some("back"))?,0,""));
     ok(s)
 }
 
-// Prepare new values without touching persistent storage. A review includes
-// off-screen changes. Reapply a wind sort and keep the same reading active.
-fn prepare(mut Desk s, table.Batch batch, option<text> current, bool undo) -> result<Desk> {
-    if s.loaded != current { return err("Save changed. Reopen the desk."); }
-    let cells = [for id, speed in s.speeds { table.CellValue(int_text(id),4,int_text(speed)) }];
-    let (fresh, updated, inverse) = table.apply_batch(s.pending,batch,cells)?;
+// Present every row, including those currently hidden by the filter.
+fn wind_cells(list<int> speeds) -> list<table.CellValue> {
+    [for id, speed in speeds { table.CellValue(int_text(id),4,int_text(speed)) }]
+}
+
+// Distinguish an empty slot from a malformed or unsupported record.
+fn saved_data(option<storage.Save> slot) -> option<text> {
+    if let some(save) = slot { return some(save.data); }
+    none()
+}
+
+// Apply a complete decision set to a private copy of the most recent save.
+// Positions may move when wind is the sort key. Keep the same row active.
+fn finish_review(mut Desk s, table.Merge comparison, list<table.Resolution> answers,
+                 list<int> latest, option<text> current, bool undo) -> result<Desk> {
+    let (fresh,updated,inverse) = table.resolve_batch(s.pending,comparison,answers,wind_cells(latest))?;
     let mut speeds = list<int>();
-    for item in updated { push(speeds,parse_int(item.value)?); }
+    for item in updated {
+        let speed = parse_int(item.value)?;
+        if speed > 240 { return err("Wind must be 0 to 240"); }
+        push(speeds,speed);
+    }
     s.speeds = speeds;
     if let some(by) = table.sorting(s.grid) {
         if by.column == 4 {
             let prior = s.order;
-            // Break ties by source position, just like a fresh filter or sort.
             let data = ui.model(s.search);
             s.order = records(forms.value(data,"name")?,forms.checked(data,"warm")?,some(by),s.speeds);
             if let some(cell) = table.active(s.grid) {
@@ -197,36 +212,63 @@ fn prepare(mut Desk s, table.Batch batch, option<text> current, bool undo) -> re
         }
     }
     s.pending = fresh;
-    s.history = some(inverse);
-    s.redo = undo;
+    s.history = inverse;
+    s.redo = undo && is_some(inverse);
     s.review = none();
-    s.loaded = some(json.encode_record(SavedWind(s.speeds))?);
-    s.status = if undo { "Undone. Redo is available" } else { "Saved. Undo is available" };
+    s.comparison = none();
+    if is_none(inverse) {
+        s.loaded = current;
+        s.status = "Kept saved readings";
+    } else {
+        s.loaded = some(json.encode_record(SavedWind(s.speeds))?);
+        s.status = if undo { "Undone. Redo is available" } else { "Saved. Undo is available" };
+    }
     ok(s)
 }
 
-// Refuse changes since the initial load. Check the snapshot again under
-// the desktop write lock and retain drafts if publication fails.
-fn publish(mut Desk s, table.Batch batch, bool undo) -> Desk {
-    let mut message = "Could not save. Try again.";
-    if let ok(latest) = load_wind() {
-        let mut seen = none::<text>();
-        if let some(saved) = latest { seen = some(saved.data); }
-        match prepare(s,batch,seen,undo) {
-            ok(next) {
-                if let some(encoded) = next.loaded {
-                    match storage.replace_versioned(BOOK,SLOT,latest,1,encoded) {
-                        ok(written) {
-                            if written { return next; }
-                            message = "Save changed. Reopen the desk.";
-                        }
-                        err(_) { message = "Could not save. Try again."; }
-                    }
-                }
-            }
-            err(issue) { message = issue; }
-        }
+// Merge disjoint and equal changes automatically. Open a second dialog
+// only where another writer chose a third value for the same measurement.
+fn prepare(mut Desk s, table.Batch batch, option<text> current, bool undo) -> result<Desk> {
+    let mut latest = s.speeds;
+    if s.loaded != current {
+        let some(raw) = current else { return err("Save removed. Reopen the desk."); };
+        let ok(values) = decode_wind(raw) else { return err("Invalid save kept intact"); };
+        latest = values;
     }
+    let comparison = table.reconcile(s.pending,batch,wind_cells(latest))?;
+    let items = table.conflicts(comparison);
+    if list_len(items) == 0 {
+        return finish_review(s,comparison,[],latest,current,undo);
+    }
+    let some(raw) = current else { return err("Missing saved readings"); };
+    let panel = ui.panel(forms.create([])?,[
+        ui.button("mine","Keep mine",l.Rect(130,287,326,46)),
+        ui.button("saved","Use saved",l.Rect(520,287,326,46)),
+        ui.button("previous","Previous",l.Rect(114,436,122,42)),
+        ui.button("next","Next",l.Rect(244,436,94,42)),
+        ui.button("cancel","Cancel",l.Rect(510,436,112,42)),
+        ui.button("accept","Apply choices",l.Rect(636,436,226,42))
+    ])?;
+    let choices = [for item in items { none::<bool>() }];
+    s.comparison = some(Comparison(comparison,raw,undo,ui.focus(panel,some("cancel"))?,0,choices));
+    ok(s)
+}
+
+// Reject a change to any saved row while the choices were on screen.
+fn confirm_choices(Desk s, Comparison dialog, option<text> current) -> result<Desk> {
+    if current != some(dialog.snapshot) { return err("Save changed. Compare again."); }
+    let mut answers = list<table.Resolution>();
+    for i, item in table.conflicts(dialog.plan) {
+        let some(keep) = dialog.choices[i] else { return err("Choose a value for every row"); };
+        push(answers,table.Resolution(item,keep));
+    }
+    finish_review(s,dialog.plan,answers,decode_wind(dialog.snapshot)?,current,dialog.undo)
+}
+
+// A stale choice must be discarded. The regular review and local drafts
+// stay intact so the person can reload the new comparison or cancel.
+fn save_error(mut Desk s, text message) -> Desk {
+    s.comparison = none();
     if let some(dialog) = s.review {
         let mut panel = dialog;
         panel.error = message;
@@ -236,9 +278,52 @@ fn publish(mut Desk s, table.Batch batch, bool undo) -> Desk {
     s
 }
 
+// Publish the model only if the exact snapshot still matches under the
+// namespace lock. A comparison with questions has made no changes yet.
+fn persist(Desk s, result<Desk> candidate, option<storage.Save> latest) -> Desk {
+    match candidate {
+        err(issue) { return save_error(s,issue); }
+        ok(next) {
+            if is_some(next.comparison) { return next; }
+            if let some(encoded) = next.loaded {
+                match storage.replace_versioned(BOOK,SLOT,latest,1,encoded) {
+                    ok(written) {
+                        if written { return next; }
+                        return save_error(s,"Save changed. Compare again.");
+                    }
+                    err(_) { return save_error(s,"Could not save. Try again."); }
+                }
+            }
+        }
+    }
+    save_error(s,"Missing saved readings")
+}
+
+// Load a fresh record before applying a batch, undo or redo.
+fn publish(Desk s, table.Batch batch, bool undo) -> Desk {
+    let ok(latest) = load_wind() else { return save_error(s,"Could not read saved wind"); };
+    persist(s,prepare(s,batch,saved_data(latest),undo),latest)
+}
+
+// Count decisions separately from the current page so no cell is preselected.
+fn answered(Comparison dialog) -> int {
+    let mut count = 0;
+    for value in dialog.choices { if is_some(value) { count += 1; } }
+    count
+}
+
 // Update buttons with the same enabled state used for drawing, pointer
 // input, keyboard traversal and accessibility announcements.
 fn availability(mut Desk s) -> result<Desk> {
+    if let some(view) = s.comparison {
+        let mut dialog = view;
+        let count = list_len(view.choices);
+        dialog.panel = ui.enable(dialog.panel,"previous",view.page > 0)?;
+        dialog.panel = ui.enable(dialog.panel,"next",view.page+1 < count)?;
+        dialog.panel = ui.enable(dialog.panel,"accept",answered(view) == count)?;
+        s.comparison = some(dialog);
+        return ok(s);
+    }
     if let some(view) = s.review {
         let mut dialog = view;
         dialog.panel = ui.enable(dialog.panel,"previous",view.page > 0)?;
@@ -278,17 +363,17 @@ fn last_control(ui.Panel panel) -> text {
 fn initial() -> result<Desk> {
     let data = forms.create([forms.input("name","Station filter","",20),
         forms.toggle("warm","22 C or warmer",false)])?;
-    let mut items = ui.fields(data,[l.Rect(24,86,234,61),l.Rect(274,86,174,61)])?;
-    push(items,ui.reset("clear","Reset filters",l.Rect(464,96,138,40)));
-    push(items,ui.button("pin","Toggle pin",l.Rect(794,96,158,40)));
-    push(items,ui.button("less","-1",l.Rect(162,520,58,42)));
-    push(items,ui.button("more","+1",l.Rect(228,520,58,42)));
-    push(items,ui.button("discard","Discard",l.Rect(435,520,112,42)));
-    push(items,ui.button("review","Review",l.Rect(557,520,138,42)));
-    push(items,ui.button("undo","Undo",l.Rect(745,520,98,42)));
-    push(items,ui.button("redo","Redo",l.Rect(853,520,99,42)));
+    let mut items = ui.fields(data,[l.Rect(24,64,234,61),l.Rect(274,64,174,61)])?;
+    push(items,ui.reset("clear","Reset filters",l.Rect(464,74,138,40)));
+    push(items,ui.button("pin","Toggle pin",l.Rect(794,74,158,40)));
+    push(items,ui.button("less","-1",l.Rect(162,451,58,42)));
+    push(items,ui.button("more","+1",l.Rect(228,451,58,42)));
+    push(items,ui.button("discard","Discard",l.Rect(435,451,112,42)));
+    push(items,ui.button("review","Review",l.Rect(557,451,138,42)));
+    push(items,ui.button("undo","Undo",l.Rect(745,451,98,42)));
+    push(items,ui.button("redo","Redo",l.Rect(853,451,99,42)));
     let search = ui.panel(data,items)?;
-    let grid = table.create(l.Rect(24,166,578,310),31,[
+    let grid = table.create(l.Rect(24,136,578,280),28,[
         table.Column("Station",l.flex(145,1),true),
         table.Column("Time",l.fixed(84),true),
         table.Column("Temp C",l.fixed(92),true),
@@ -298,7 +383,7 @@ fn initial() -> result<Desk> {
     let start = table.focus(table.select(grid,table.Cell(3,0),false)?,true);
     let speeds = [for id in 0..144 { wind(id) }];
     availability(Desk(search,start,records("",false,none(),speeds),none(),"",speeds,
-        table.edits(grid,144)?,none(),none(),false,none()))
+        table.edits(grid,144)?,none(),none(),false,none(),none()))
 }
 
 fn toggle_pin(mut Desk s) -> Desk {
@@ -310,6 +395,44 @@ fn toggle_pin(mut Desk s) -> Desk {
         s.status = "Detail pinned";
     } else { s.status = "Choose a cell to pin"; }
     s
+}
+
+// Record one explicit decision. Move to the next unanswered cell without
+// advancing past the last answer or confirming anything automatically.
+fn choose_value(mut Comparison dialog, bool keep_local) -> Comparison {
+    let index = dialog.page;
+    dialog.choices[index] = some(keep_local);
+    let count = list_len(dialog.choices);
+    for step in 1..count {
+        let next = (index+step)%count;
+        if is_none(dialog.choices[next]) { dialog.page = next; break; }
+    }
+    dialog
+}
+
+// Give the choice dialog exclusive keyboard, pointer and touch input.
+fn comparison_input(mut Desk s, Comparison view, art.Input e) -> result<Desk> {
+    let mut next = view;
+    next.panel = art.panel_input(next.panel,e)?;
+    let action = ui.action(next.panel);
+    if action == some("cancel") || art.pressed(e,"Escape") {
+        s.comparison = none();
+        return ok(s);
+    }
+    if action == some("accept") {
+        let ok(latest) = load_wind() else { return ok(save_error(s,"Could not read saved wind")); };
+        return ok(persist(s,confirm_choices(s,next,saved_data(latest)),latest));
+    }
+    if action == some("mine") || action == some("saved") {
+        next = choose_value(next,action == some("mine"));
+    } else if (action == some("next") || art.pressed(e,"PageDown")) &&
+              next.page + 1 < list_len(next.choices) {
+        next.page += 1;
+    } else if (action == some("previous") || art.pressed(e,"PageUp")) && next.page > 0 {
+        next.page -= 1;
+    }
+    s.comparison = some(next);
+    ok(s)
 }
 
 // A review owns all input until confirmed or dismissed. Neither the
@@ -353,6 +476,7 @@ fn wind_action(mut Desk s, option<text> command) -> result<Desk> {
 // Traverse both widgets with the keyboard. Only the widget that had
 // focus at the start of the frame receives a Tab key.
 fn interact(mut Desk s, art.Input e) -> result<Desk> {
+    if let some(dialog) = s.comparison { return comparison_input(s,dialog,e); }
     if let some(dialog) = s.review { return review_input(s,dialog,e); }
     let old = ui.model(s.search);
     let sort = table.sorting(s.grid);
@@ -424,41 +548,41 @@ fn shore(art.Frame p, int id) -> result<unit> {
     let late = hour(id) < 6 || hour(id) >= 19;
     let sky = if late { 0x325267 } else { 0x90d4c6 };
     let sun = if late { 0xe9f6da } else { 0xffd087 };
-    art.rounded_rect(p,646.0,183.0,288,93,6,sky)?;
-    art.circle(p,874.0,213.0,22.0,sun)?;
+    art.rounded_rect(p,646.0,150.0,288,93,6,sky)?;
+    art.circle(p,874.0,180.0,22.0,sun)?;
     if late {
-        art.circle(p,881.0,206.0,20.0,sky)?;
+        art.circle(p,881.0,173.0,20.0,sky)?;
         for i in 0..19 {
-            art.rect(p,654.0 + math.from_int(i*79%268),190.0 + math.from_int(i*23%35),2,2,0xadd3d1)?;
+            art.rect(p,654.0 + math.from_int(i*79%268),157.0 + math.from_int(i*23%35),2,2,0xadd3d1)?;
         }
     }
     for i in 0..72 {
         let x = 646.0 + math.from_int(i*4);
         let hill = if i < 36 { 31 - i * 3 / 4 } else { i / 3 - 5 };
         let rise = hill + ((i/4 + id%6)*7)%6;
-        art.rect(p,x,253.0 - math.from_int(rise),4,rise,0x276267)?;
+        art.rect(p,x,220.0 - math.from_int(rise),4,rise,0x276267)?;
         let land = if i < 32 { 22 - i*2/3 } else { 1 + (i-32)/6 };
-        art.rect(p,x,253.0 - math.from_int(land),4,land,0x123e47)?;
+        art.rect(p,x,220.0 - math.from_int(land),4,land,0x123e47)?;
     }
-    art.rect(p,646.0,253.0,288,17,0x4b9291)?;
-    art.rect(p,652.0,270.0,276,6,0x4b9291)?;
+    art.rect(p,646.0,220.0,288,17,0x4b9291)?;
+    art.rect(p,652.0,237.0,276,6,0x4b9291)?;
     for i in 0..25 {
-        art.rect(p,652.0 + math.from_int(i*47%262),256.0 + math.from_int(i*31%15),
+        art.rect(p,652.0 + math.from_int(i*47%262),223.0 + math.from_int(i*31%15),
             4+i*11%14,1,0x9bd6c5)?;
     }
     for i in 0..4 {
-        art.rect(p,859.0 + math.from_int(i%2*5),254.0 + math.from_int(i*5),29 - i*4,2,sun)?;
+        art.rect(p,859.0 + math.from_int(i%2*5),221.0 + math.from_int(i*5),29 - i*4,2,sun)?;
     }
-    art.line_thick(p,705.0,247.0,716.0,194.0,2.3,INK)?;
-    art.line_thick(p,727.0,247.0,716.0,194.0,2.3,INK)?;
+    art.line_thick(p,705.0,214.0,716.0,161.0,2.3,INK)?;
+    art.line_thick(p,727.0,214.0,716.0,161.0,2.3,INK)?;
     for i in 0..4 {
-        let y = 210.0 + math.from_int(i*9);
+        let y = 177.0 + math.from_int(i*9);
         let side = 4.0 + math.from_int(i*2);
         art.line(p,716.0-side,y,716.0+side+1.0,y+9.0,INK)?;
         art.line(p,716.0+side,y,716.0-side-1.0,y+9.0,INK)?;
     }
-    art.rect(p,705.0,211.0,22,3,INK)?;
-    art.circle(p,716.0,195.0,4.0,0xff856a)?;
+    art.rect(p,705.0,178.0,22,3,INK)?;
+    art.circle(p,716.0,162.0,4.0,0xff856a)?;
     ok(())
 }
 
@@ -467,33 +591,76 @@ fn detail(art.Frame p, Desk s) -> result<unit> {
     if is_none(chosen) {
         if let some(cell) = table.active(s.grid) { chosen = some(s.order[cell.row]); }
     }
-    art.rounded_rect(p,628.0,166.0,324,310,12,INK)?;
+    art.rounded_rect(p,628.0,136.0,324,280,12,INK)?;
     if is_some(s.pinned) {
-        label(p,629.0,107.0,"PINNED READING",GREEN)?;
-        art.circle(p,755.0,115.0,5.0,AMBER)?;
-    } else { label(p,629.0,107.0,"LIVE SELECTION",MUTED)?; }
+        label(p,629.0,85.0,"PINNED READING",GREEN)?;
+        art.circle(p,755.0,93.0,5.0,AMBER)?;
+    } else { label(p,629.0,85.0,"LIVE SELECTION",MUTED)?; }
     shore(p,option_unwrap_or(chosen,10))?;
     let some(id) = chosen else {
-        art.text(p,649.0,314.0,2,"NO SELECTION",MINT)?;
-        label(p,650.0,354.0,"Choose a reading in the table.",0xf0f7f3)?;
-        label(p,650.0,384.0,"Pin it to compare other rows.",0xf0f7f3)?;
+        art.text(p,649.0,270.0,2,"NO SELECTION",MINT)?;
+        label(p,650.0,310.0,"Choose a reading in the table.",0xf0f7f3)?;
+        label(p,650.0,340.0,"Pin it to compare other rows.",0xf0f7f3)?;
         return ok(());
     };
     let cells = visible(s,id);
-    art.text(p,648.0,288.0,2,cells[0],0xffffff)?;
-    label(p,890.0,288.0,cells[1],MINT)?;
-    label(p,648.0,320.0,"TEMP C",MINT)?;
-    label(p,758.0,320.0,"RH %",MINT)?;
-    label(p,840.0,320.0,"WIND KM/H",MINT)?;
-    art.text(p,648.0,342.0,2,cells[2],0xffffff)?;
-    art.text(p,758.0,342.0,2,int_text(humidity(id)),0xffffff)?;
-    art.text(p,840.0,342.0,2,cells[4],0xffffff)?;
-    art.rect(p,648.0,374.0,282,1,0x466064)?;
-    label(p,648.0,383.0,"24 HOUR TEMPERATURE",MINT)?;
+    art.text(p,648.0,251.0,2,cells[0],0xffffff)?;
+    label(p,890.0,251.0,cells[1],MINT)?;
+    label(p,648.0,277.0,"TEMP C",MINT)?;
+    label(p,758.0,277.0,"RH %",MINT)?;
+    label(p,840.0,277.0,"WIND KM/H",MINT)?;
+    art.text(p,648.0,296.0,2,cells[2],0xffffff)?;
+    art.text(p,758.0,296.0,2,int_text(humidity(id)),0xffffff)?;
+    art.text(p,840.0,296.0,2,cells[4],0xffffff)?;
+    art.rect(p,648.0,323.0,282,1,0x466064)?;
+    label(p,648.0,329.0,"24 HOUR TEMPERATURE",MINT)?;
     for h in 0..24 {
         let bar = (temperature(id%6 + h*6) - 75) / 4;
         let color = if h == hour(id) { AMBER } else { 0x68bba8 };
-        art.rounded_rect(p,648.0 + math.from_int(h*12),459.0 - math.from_int(bar),7,bar,2,color)?;
+        art.rounded_rect(p,648.0 + math.from_int(h*12),404.0 - math.from_int(bar),7,bar,2,color)?;
+    }
+    ok(())
+}
+
+// Pair each value with a text label and a selection mark so the choice
+// stays visible independently of the button's hover and focus colors.
+fn wind_card(art.Frame p, f32 x, text caption, text value, bool selected) -> result<unit> {
+    art.rounded_rect(p,x,160.0,370,190,14,if selected { GREEN } else { 0xd5e3df })?;
+    art.rounded_rect(p,x+3.0,163.0,364,184,12,if selected { 0xe4f8ef } else { 0xffffff })?;
+    label(p,x+24.0,180.0,caption,MUTED)?;
+    if selected {
+        art.rounded_rect(p,x+239.0,171.0,108,34,14,GREEN)?;
+        label(p,x+253.0,180.0,"Selected",0xffffff)?;
+    }
+    art.text(p,x+24.0,223.0,3,value + " km/h",INK)?;
+    ok(())
+}
+
+// Show the common base and both proposed wind values for the same key.
+fn comparison_page(art.Frame p, Comparison dialog, art.PanelStyle style) -> result<unit> {
+    let items = table.conflicts(dialog.plan);
+    let item = items[dialog.page];
+    let id = parse_int(item.row)?;
+    let h = hour(id);
+    let total = list_len(items);
+    let count = answered(dialog);
+    let choice = dialog.choices[dialog.page];
+    art.clear(p,PAPER);
+    art.rect(p,0.0,0.0,976,56,INK)?;
+    art.text(p,108.0,19.0,2,"CHOOSE A WIND READING",0xffffff)?;
+    label(p,694.0,19.0,f"Row {dialog.page+1} of {total}",MINT)?;
+    art.text(p,108.0,81.0,2,station(id) + f"   /   {h:02}:00",INK)?;
+    label(p,108.0,119.0,"Both windows changed the original reading of " + item.original + " km/h.",MUTED)?;
+    wind_card(p,108.0,"YOUR CHANGE",item.proposed,choice == some(true))?;
+    wind_card(p,498.0,"SAVED VALUE",item.saved,choice == some(false))?;
+    label(p,112.0,383.0,f"{count} of {total} chosen",GREEN)?;
+    art.rounded_rect(p,330.0,388.0,532,8,4,0xd6e5df)?;
+    if count > 0 { art.rounded_rect(p,330.0,388.0,532*count/total,8,4,GREEN)?; }
+    art.draw_panel(p,dialog.panel,style)?;
+    if count == total {
+        label(p,114.0,497.0,"Review any choice before saving. Independent changes stay intact.",MUTED)?;
+    } else {
+        label(p,114.0,497.0,"Choose a value for each row. Cancel keeps all your drafts.",MUTED)?;
     }
     ok(())
 }
@@ -504,18 +671,18 @@ fn review_page(art.Frame p, Check dialog, art.PanelStyle style) -> result<unit> 
     let first = dialog.page * PAGE;
     let end = if first + PAGE < count { first + PAGE } else { count };
     art.clear(p,PAPER);
-    art.rect(p,0.0,0.0,976,72,INK)?;
-    art.text(p,112.0,27.0,2,"REVIEW WIND CORRECTIONS",0xffffff)?;
-    label(p,695.0,27.0,f"{first+1} - {end} of {count}",MINT)?;
-    art.rounded_rect(p,96.0,98.0,784,384,14,0xffffff)?;
-    label(p,120.0,118.0,"STATION",GREEN)?;
-    label(p,356.0,118.0,"TIME",GREEN)?;
-    label(p,500.0,118.0,"BEFORE",MUTED)?;
-    label(p,688.0,118.0,"AFTER",GREEN)?;
+    art.rect(p,0.0,0.0,976,56,INK)?;
+    art.text(p,112.0,19.0,2,"REVIEW WIND CORRECTIONS",0xffffff)?;
+    label(p,695.0,19.0,f"{first+1} - {end} of {count}",MINT)?;
+    art.rounded_rect(p,96.0,78.0,784,344,14,0xffffff)?;
+    label(p,120.0,97.0,"STATION",GREEN)?;
+    label(p,356.0,97.0,"TIME",GREEN)?;
+    label(p,500.0,97.0,"BEFORE",MUTED)?;
+    label(p,688.0,97.0,"AFTER",GREEN)?;
     for i in first..end {
         let item = items[i];
         let id = parse_int(item.row)?;
-        let y = 163.0 + math.from_int((i-first)*38);
+        let y = 138.0 + math.from_int((i-first)*34);
         let h = hour(id);
         art.rect(p,117.0,y-10.0,742,1,0xdbe6e2)?;
         label(p,120.0,y,station(id),INK)?;
@@ -525,20 +692,20 @@ fn review_page(art.Frame p, Check dialog, art.PanelStyle style) -> result<unit> 
     }
     art.draw_panel(p,dialog.panel,style)?;
     if dialog.error == "" {
-        label(p,114.0,563.0,"Apply all includes filtered rows and changes on other pages.",MUTED)?;
-    } else { label(p,114.0,563.0,dialog.error,0xa43227)?; }
+        label(p,114.0,497.0,"Apply all includes filtered rows and changes on other pages.",MUTED)?;
+    } else { label(p,114.0,497.0,dialog.error,0xa43227)?; }
     ok(())
 }
 
 fn toolbar(art.Frame p, Desk s) -> result<unit> {
     let count = list_len(table.drafts(s.pending));
-    label(p,24.0,519.0,"WIND   KM/H",GREEN)?;
+    label(p,24.0,450.0,"WIND   KM/H",GREEN)?;
     if let some(cell) = table.active(s.grid) {
-        art.text(p,28.0,542.0,2,preview(s,s.order[cell.row]),INK)?;
-    } else { label(p,24.0,543.0,"Select a row",MUTED)?; }
+        art.text(p,28.0,473.0,2,preview(s,s.order[cell.row]),INK)?;
+    } else { label(p,24.0,474.0,"Select a row",MUTED)?; }
     let state = if count == 0 { "No edits" } else { f"{count} pending" };
-    label(p,307.0,533.0,state,GREEN)?;
-    label(p,24.0,577.0,"Shift + arrows  Select     Ctrl + C  Copy saved CSV     Enter  Pin     Ctrl + Space  Sort     Ctrl + S  Review",MUTED)?;
+    label(p,307.0,464.0,state,GREEN)?;
+    label(p,24.0,506.0,"Shift + arrows  Select     Ctrl + C  Copy saved CSV     Enter  Pin     Ctrl + Space  Sort     Ctrl + S  Review",MUTED)?;
     ok(())
 }
 
@@ -546,16 +713,20 @@ fn frame(art.Frame p, art.Input event, Desk old) -> result<option<Desk>> {
     let s = availability(interact(old,event)?)?;
     let view = table.window(s.grid);
     art.clear(p,PAPER);
-    art.rect(p,0.0,0.0,976,66,INK)?;
+    art.rect(p,0.0,0.0,976,54,INK)?;
     for i in 0..3 {
-        art.rounded_rect(p,25.0 + math.from_int(i*10),36.0 - math.from_int(8*i),6,10 + 8*i,
+        art.rounded_rect(p,25.0 + math.from_int(i*10),30.0 - math.from_int(8*i),6,10 + 8*i,
             2,if i == 2 { AMBER } else { MINT })?;
     }
-    art.text(p,70.0,24.0,2,"SIGNAL DESK",0xffffff)?;
-    label(p,265.0,24.0,"COASTAL OBSERVATIONS",MINT)?;
-    label(p,727.0,24.0,"6 STATIONS    /    DEMO DATA",MINT)?;
+    art.text(p,70.0,18.0,2,"SIGNAL DESK",0xffffff)?;
+    label(p,265.0,18.0,"COASTAL OBSERVATIONS",MINT)?;
+    label(p,727.0,18.0,"6 STATIONS    /    DEMO DATA",MINT)?;
     let style = art.PanelStyle(0xffffff, INK, MUTED, 0xc4d3cf, 0xe2ede6,
         GREEN, 0xffffff, 0xa43227, 0xb6e7d5);
+    if let some(dialog) = s.comparison {
+        comparison_page(p,dialog,style)?;
+        return ok(some(s));
+    }
     if let some(dialog) = s.review {
         review_page(p,dialog,style)?;
         return ok(some(s));
@@ -570,18 +741,18 @@ fn frame(art.Frame p, art.Input event, Desk old) -> result<option<Desk>> {
             }
         }
     }
-    if view.count == 0 { label(p,60.0,244.0,"No matching stations. Try Reset filters.",MUTED)?; }
+    if view.count == 0 { label(p,60.0,214.0,"No matching stations. Try Reset filters.",MUTED)?; }
     detail(p,s)?;
     let count = view.count;
     let first = if count == 0 { 0 } else { view.first + 1 };
     let end = view.end;
-    label(p,24.0,485.0,f"Rows {first} - {end} of {count}",GREEN)?;
+    label(p,24.0,421.0,f"Rows {first} - {end} of {count}",GREEN)?;
     if let some(region) = table.selected(s.grid) {
         let size = (region.end_row - region.first_row) * (region.end_column - region.first_column);
-        label(p,255.0,485.0,f"Selected cells   {size}",MUTED)?;
+        label(p,255.0,421.0,f"Selected cells   {size}",MUTED)?;
     }
-    label(p,630.0,485.0,s.status,GREEN)?;
-    art.rect(p,24.0,506.0,928,1,0xc4d3cf)?;
+    label(p,630.0,421.0,s.status,GREEN)?;
+    art.rect(p,24.0,442.0,928,1,0xc4d3cf)?;
     toolbar(p,s)?;
     ok(some(s))
 }
@@ -606,131 +777,8 @@ fn test_signal_desk_orders() -> result<unit> {
     ok(())
 }
 
-// The pinned reading and the highlighted row have independent stable IDs.
-// Sort and filter before review, then undo and redo against the full data.
-fn test_signal_desk_corrections() -> result<unit> {
-    let base = initial()?;
-    let first = adjust(toggle_pin(base),true)?;
-    if export_rows(first) != "West Pier" || preview(first,3) != int_text(wind(3)+1) {
-        return err("draft did not follow the reading");
-    }
-    if list_len(table.drafts(adjust(first,false)?.pending)) != 0 {
-        return err("return to the original wind should cancel the draft");
-    }
-    let mut desk = first;
-    desk.grid = table.select(desk.grid,table.Cell(8,4),false)?;
-    desk = adjust(desk,false)?;
-    if export_rows(desk) != int_text(wind(8)) { return err("CSV leaked an uncommitted edit"); }
-    let by = table.Sort(4,false);
-    let query = forms.edit(ui.model(desk.search),"name","Pine")?;
-    desk.search = ui.replace(desk.search,query,ui.controls(desk.search))?;
-    desk.order = records("Pine",false,some(by),desk.speeds);
-    desk.grid = table.sort(desk.grid,some(by))?;
-    desk.grid = table.resize(desk.grid,l.Rect(24,166,578,310),31,list_len(desk.order))?;
-    for i,id in desk.order {
-        if id == 8 { desk.grid = table.select(desk.grid,table.Cell(i,4),false)?; }
-    }
-    desk = inspect_edits(desk)?;
-    let check = option_ok_or(desk.review,"missing review")?;
-    if list_len(table.changes(check.batch)) != 2 ||
-        is_ok(prepare(desk,check.batch,some("newer"),false)) ||
-        list_len(table.drafts(desk.pending)) != 2 { return err("save conflict or hidden row"); }
-    let saved = prepare(desk,check.batch,none(),false)?;
-    let cursor = option_ok_or(table.active(saved.grid),"lost row")?;
-    let encoded = option_ok_or(saved.loaded,"no saved wind")?;
-    if saved.speeds[3] != wind(3)+1 || saved.speeds[8] != wind(8)-1 ||
-        saved.order != records("Pine",false,some(by),saved.speeds) ||
-        saved.order[cursor.row] != 8 || saved.pinned != some(3) ||
-        saved.speeds != decode_wind(encoded)? || list_len(table.drafts(saved.pending)) != 0 {
-        return err("incorrect update");
-    }
-    let undo = option_ok_or(saved.history,"no inverse")?;
-    let prior = prepare(saved,undo,saved.loaded,true)?;
-    if prior.speeds != base.speeds || prior.order != desk.order || !prior.redo { return err("undo failed"); }
-    let redo = option_ok_or(prior.history,"no redo")?;
-    let again = prepare(prior,redo,prior.loaded,false)?;
-    if again.speeds != saved.speeds || again.redo { return err("redo failed"); }
-    ok(())
-}
-
-// The enabled flags drive both the painted controls and Tab traversal.
-// Run the model without persistence so the test leaves user saves alone.
-fn test_signal_desk_controls() -> result<unit> {
-    let mut base = initial()?;
-    for name in ["discard","review","undo","redo"] {
-        if ui.enabled(base.search,name) { return err("unexpected initial action " + name); }
-    }
-    if last_control(base.search) != "more" { return err("initial Tab stop"); }
-    base.speeds[3] = 0;
-    let low = availability(base)?;
-    if ui.enabled(low.search,"less") || !ui.enabled(low.search,"more") {
-        return err("lower wind bound");
-    }
-    base.speeds[3] = 240;
-    let high = availability(base)?;
-    if ui.enabled(high.search,"more") || last_control(high.search) != "less" {
-        return err("upper wind bound");
-    }
-    let mut desk = high;
-    for i in 0..9 {
-        desk.grid = table.select(desk.grid,table.Cell(i,4),false)?;
-        desk = adjust(desk,false)?;
-    }
-    desk = availability(desk)?;
-    if !ui.enabled(desk.search,"discard") || last_control(desk.search) != "review" {
-        return err("dirty toolbar");
-    }
-    let first = availability(inspect_edits(desk)?)?;
-    let mut review = option_ok_or(first.review,"missing review")?;
-    if ui.enabled(review.panel,"previous") || !ui.enabled(review.panel,"next") {
-        return err("first review page");
-    }
-    let mut second = first;
-    review.page = 1;
-    second.review = some(review);
-    let last = option_ok_or(availability(second)?.review,"missing final page")?;
-    if !ui.enabled(last.panel,"previous") || ui.enabled(last.panel,"next") {
-        return err("last review page");
-    }
-    let applied = availability(prepare(second,last.batch,none(),false)?)?;
-    if last_control(applied.search) != "undo" || ui.enabled(applied.search,"discard") ||
-       ui.enabled(applied.search,"review") { return err("after apply"); }
-    let inverse = option_ok_or(applied.history,"expected inverse")?;
-    let undone = availability(prepare(applied,inverse,applied.loaded,true)?)?;
-    if last_control(undone.search) != "redo" || ui.enabled(undone.search,"undo") {
-        return err("after undo");
-    }
-    let edited = availability(adjust(undone,true)?)?;
-    if ui.enabled(edited.search,"redo") || !ui.enabled(edited.search,"review") {
-        return err("new draft must clear redo");
-    }
-    ok(())
-}
-
-fn test_signal_desk_input_limits() -> result<unit> {
-    let mut desk = initial()?;
-    for speed in [0,240] {
-        desk.speeds[3] = speed;
-        let trial = adjust(desk,speed == 240)?;
-        if list_len(table.drafts(trial.pending)) != 0 { return err("out of range speed"); }
-    }
-    if is_ok(decode_wind("{}")) || is_ok(decode_wind("{\"speeds\":[2,3]}")) ||
-        is_ok(decode_wind(json.encode_record(SavedWind([241;144]))?)) {
-        return err("malformed save was accepted");
-    }
-    for i in 0..17 {
-        desk.grid = table.select(desk.grid,table.Cell(i,4),false)?;
-        desk = adjust(desk,false)?;
-    }
-    let group = table.changes(table.review(desk.pending)?);
-    if list_len(group) != 17 { return err("multi-page review"); }
-    desk = wind_action(desk,some("discard"))?;
-    if is_ok(table.review(desk.pending)) { return err("discard failed"); }
-    ok(())
-}
-
 fn main() -> result<unit> {
-    let mut window = art.window("Signal Desk",976,608);
+    let mut window = art.window("Signal Desk",976,536);
     window.fps = 30;
     window.scale = 1;
     window.text_input = true;

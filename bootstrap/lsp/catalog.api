@@ -458,6 +458,7 @@ args	datagrid.Cell	row	column
 args	datagrid.CellValue	row	column	value
 args	datagrid.Change	row	column	before	after
 args	datagrid.Column	title	size	sortable
+args	datagrid.Resolution	cell	keep_local
 args	datagrid.Sort	column	descending
 args	datagrid.active	g
 args	datagrid.apply_batch	state	batch	cells
@@ -468,6 +469,7 @@ args	datagrid.changes	batch
 args	datagrid.clear	g
 args	datagrid.columns	g
 args	datagrid.commit_edit	state	expected	row	current
+args	datagrid.conflicts	comparison
 args	datagrid.create	bounds	height	fields	count
 args	datagrid.draft	state	row	column
 args	datagrid.drafts	state
@@ -482,8 +484,10 @@ args	datagrid.offset	g	first
 args	datagrid.opened	g
 args	datagrid.order	keys	descending
 args	datagrid.page	g	forward	extend
+args	datagrid.reconcile	state	batch	cells
 args	datagrid.reject_edit	state	expected	message
 args	datagrid.resize	g	area	height	count
+args	datagrid.resolve_batch	state	comparison	answers	cells
 args	datagrid.resume_edit	g	state	expected	index	row
 args	datagrid.review	state
 args	datagrid.revise	state	row	column	original	value	issue

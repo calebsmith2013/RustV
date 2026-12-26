@@ -236,6 +236,9 @@ Integrity	stdlib.ui_view	test_ui_view_enable	ui.view_enable ui.view_captured ui.
 Integrity	stdlib.ui_input	test_ui_accessibility	ui.accessibility ui.access_changes ui.focus_issue	Report visible errors and changes in control order while keeping disabled fields outside focus
 Integrity	stdlib.datagrid_edits	test_grid_drafts	datagrid.draft datagrid.drafts datagrid.resume_edit datagrid.commit_edit datagrid.cancel_edit	Preserve row identity while sorting and apply a valid change only once
 Integrity	stdlib.datagrid_edits	test_grid_validation_order	datagrid.revise datagrid.reject_edit datagrid.commit_edit	Refuse stale replies, mismatched records and writes against a changed original
+Integrity	stdlib.datagrid_edits	test_grid_concurrent_writes	datagrid.reconcile datagrid.conflicts datagrid.resolve_batch datagrid.apply_batch	Preserve independent edits and undo only the selected writes across reordered rows
+Integrity	stdlib.datagrid_edits	test_grid_stale_comparison	datagrid.reconcile datagrid.resolve_batch	Reject duplicate or stale answers and changes made during a comparison
+Integrity	stdlib.datagrid_edits	test_grid_matching_edits	datagrid.reconcile datagrid.conflicts datagrid.resolve_batch	Recognize matching edits and compare undo against the newest saved value
 Integrity	stdlib.datagrid_edits	test_grid_review_batch	datagrid.review datagrid.changes datagrid.apply_batch	Review actual changes and reverse them after reordering the source rows
 Integrity	stdlib.datagrid_edits	test_grid_batch_conflicts	datagrid.review datagrid.apply_batch	Reject stale revisions, conflicting values and ambiguous or missing cells before applying a batch
 Limits	stdlib.datagrid_edits	test_grid_edit_limits	datagrid.edits datagrid.revise	Constrain editor capacity and UTF-8 sizes for keys, messages and values

@@ -233,7 +233,7 @@ Keep the source after `ui_view.rv` in compiler, portable, Playground and module 
 
 `native/lantern/table.rv` shares the event conversion and fixed character grid in `native/lantern/panel.rv`. It checks row and column counts before painting. [Signal Desk](../docs/lantern.md#inspect-rows-in-a-virtual-table) keeps the displayed row index separate from the pinned record ID. Give one widget at a time keyboard traversal.
 
-Run `python3 tools/contracts.py stdlib.datagrid stdlib.ui stdlib.layout`. On the [Lantern SDK](lantern.md), run `build/lantern-local/rustv1 test examples/lantern/signal_desk.rv`. Set `RUSTV_LANTERN_REPLAY=examples/lantern/signal_desk.json` and a fresh `RUSTV_LANTERN_PREVIEW_FILE`. The last frame shows six selected cells across rows 93 to 95 and Reed Cove at 04:00. Check the same recording in both web exports.
+Run `python3 tools/contracts.py stdlib.datagrid stdlib.ui stdlib.layout`. Run `make check-lantern` for the [Lantern SDK](lantern.md) checks. Keep the 976 × 536 surface in both replays under the Playground's 524,288 pixel limit. Set `RUSTV_LANTERN_REPLAY=examples/lantern/signal_desk.json` and a fresh `RUSTV_LANTERN_PREVIEW_FILE`. The last frame shows six selected cells across rows 93 to 95 and Reed Cove at 04:00. Check the same recording in both web exports.
 
 `core/datagrid/datagrid_edits.rv` keeps drafts in a separate bounded
 store keyed by the stable application row ID and column. Never use a
@@ -249,11 +249,17 @@ replacing any value. Always keep the returned state with the updated
 values and inverse. Reusing old inputs defeats revision checks.
 `test_grid_batch_conflicts` covers stale reviews, duplicates and stale
 undo. Signal Desk sorts saved speeds with the source index as the tie
-breaker, even after undo. The example checks the loaded slot before
-preparing the model, then uses `storage.replace_versioned` to verify the
-snapshot under the disk write lock. Browser tabs still hold separate
-snapshots. Replay `signal_desk_review.json` to exercise nine drafts, both
-review pages and the last batch's undo and redo.
+breaker, even after undo. Replay `signal_desk_review.json` to exercise
+nine drafts, both review pages and the last batch's undo and redo.
+
+`reconcile` keeps only the keys from the reviewed writes. `resolve_batch`
+rechecks all of them, including agreements, and ties each choice to the
+three compared values. The inverse restores the displaced saved values.
+Signal Desk checks the full slot again after comparison and uses
+`storage.replace_versioned` under the disk write lock before publishing.
+Browser tabs hold separate snapshots. `make check-lantern` runs the model
+and save-race tests in `tests/programs/lantern/signal_desk_save.rv` under
+a temporary storage root so the single-file app fits the Playground.
 
 ## Pen and pointer input
 

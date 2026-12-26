@@ -458,6 +458,7 @@ call	datagrid.Cell	FPSWB	-
 call	datagrid.CellValue	FPSWB	-
 call	datagrid.Change	FPSWB	-
 call	datagrid.Column	FPSWB	-
+call	datagrid.Resolution	FPSWB	-
 call	datagrid.Sort	FPSWB	-
 call	datagrid.active	FPSWB	-
 call	datagrid.apply_batch	FPSWB	-
@@ -468,6 +469,7 @@ call	datagrid.changes	FPSWB	-
 call	datagrid.clear	FPSWB	-
 call	datagrid.columns	FPSWB	-
 call	datagrid.commit_edit	FPSWB	-
+call	datagrid.conflicts	FPSWB	-
 call	datagrid.create	FPSWB	-
 call	datagrid.draft	FPSWB	-
 call	datagrid.drafts	FPSWB	-
@@ -482,8 +484,10 @@ call	datagrid.offset	FPSWB	-
 call	datagrid.opened	FPSWB	-
 call	datagrid.order	FPSWB	-
 call	datagrid.page	FPSWB	-
+call	datagrid.reconcile	FPSWB	-
 call	datagrid.reject_edit	FPSWB	-
 call	datagrid.resize	FPSWB	-
+call	datagrid.resolve_batch	FPSWB	-
 call	datagrid.resume_edit	FPSWB	-
 call	datagrid.review	FPSWB	-
 call	datagrid.revise	FPSWB	-

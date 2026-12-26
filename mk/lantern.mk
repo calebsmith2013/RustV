@@ -23,7 +23,6 @@ check-lantern: compiler-lantern
 	build/lantern-local/rustv1 test examples/lantern/tern_atlas.rv
 	build/lantern-local/rustv1 test examples/ai/flags.rv examples/ai/flag_lab.rv
 	build/lantern-local/rustv1 test examples/lantern/trace_scope.rv
-	build/lantern-local/rustv1 test examples/lantern/signal_desk.rv
 	build/lantern-local/rustv1 test examples/lantern/reef_roll.rv
 	build/lantern-local/rustv1 test examples/lantern/petal_post.rv
 	build/lantern-local/rustv1 test examples/ai/loupe.rv examples/ai/loupe_view.rv

@@ -4,11 +4,11 @@ These are open ideas from the 0.1.0 development cycle. The [development notes](P
 
 ## Where to start
 
-**Resolving conflicting changes** is a useful next project. [Signal Desk](examples/lantern/signal_desk.rv) already supports [batch reviews](docs/api/datagrid.md#review-a-batch-of-changes) and one level of undo. When a local save changes elsewhere, it currently stops the write.
+**Coordinating browser tabs** would extend the [concurrent editing example](docs/api/datagrid.md#compare-concurrent-edits) to web applications. [Signal Desk](examples/lantern/signal_desk.rv) can already compare values across desktop windows. Browser tabs still have independent snapshots.
 
 | Next project | First result someone can use | Build on |
 | --- | --- | --- |
-| [Resolve conflicting edits](#interfaces-and-forms) | Reload a changed file and compare local and saved values before choosing which ones to keep | Signal Desk and batch reviews |
+| [Coordinate browser tabs](#interfaces-and-forms) | Keep two tabs from silently overwriting one another’s saves | Signal Desk and versioned saves |
 | [Resume a browser upload](#http-and-web-applications) | Close a tab midway and finish the transfer after the receiver restarts | Waypoint and Carry |
 | [Design a game route](#lantern-and-game-tools) | Draw a path and immediately play it | Petal Post and the shared canvas |
 | [Restore an animation](#tensors-and-machine-learning) | Compare frames, correct one and export the sheet | Loupe Studio and sprite atlases |
@@ -24,7 +24,7 @@ Start with the [UI model](docs/api/ui.md), [form validation](docs/api/forms.md),
 
 | Proposed addition | First acceptance test |
 | --- | --- |
-| Merge concurrent edits | Reconcile two windows editing the same table. Preserve independent changes, flag competing edits and reject a save if the underlying version changes during the comparison. |
+| Coordinate browser tabs | Edit one save in two tabs, reconnect a suspended tab and resolve competing changes. Preserve drafts when a tab closes during confirmation or storage is unavailable. |
 | Platform input method events | Feed a native composition into `ui.preedit` and position the candidate window over a scrolled selection. Check cancellation on focus loss. |
 | Multiline editing with shaped text and bidirectional selection | Mix Arabic, Latin, emoji and combining marks. Select a wrapped range by pointer and keyboard and copy the same logical text. |
 | Platform accessibility bridges | Send `ui.access_changes` to a native bridge and complete a booking by keyboard and screen reader, including a modal dialog. |

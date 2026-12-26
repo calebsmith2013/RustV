@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compile with examples/lantern/signal_desk.rv under make check-lantern.
+use std datagrid as table;
+use std env;
+use std forms;
+use std json;
+use std layout as l;
+use std storage;
+use std ui;
+
+// The pinned reading and the highlighted row have independent stable IDs.
+// Sort and filter before review, then undo and redo against the full data.
+fn test_signal_desk_corrections() -> result<unit> {
+    let base = initial()?;
+    let first = adjust(toggle_pin(base),true)?;
+    if export_rows(first) != "West Pier" || preview(first,3) != int_text(wind(3)+1) {
+        return err("draft did not follow the reading");
+    }
+    if list_len(table.drafts(adjust(first,false)?.pending)) != 0 {
+        return err("return to the original wind should cancel the draft");
+    }
+    let mut desk = first;
+    desk.grid = table.select(desk.grid,table.Cell(8,4),false)?;
+    desk = adjust(desk,false)?;
+    if export_rows(desk) != int_text(wind(8)) { return err("CSV leaked an uncommitted edit"); }
+    let by = table.Sort(4,false);
+    let query = forms.edit(ui.model(desk.search),"name","Pine")?;
+    desk.search = ui.replace(desk.search,query,ui.controls(desk.search))?;
+    desk.order = records("Pine",false,some(by),desk.speeds);
+    desk.grid = table.sort(desk.grid,some(by))?;
+    desk.grid = table.resize(desk.grid,l.Rect(24,136,578,280),28,list_len(desk.order))?;
+    for i,id in desk.order {
+        if id == 8 { desk.grid = table.select(desk.grid,table.Cell(i,4),false)?; }
+    }
+    desk = inspect_edits(desk)?;
+    let check = option_ok_or(desk.review,"missing review")?;
+    if list_len(table.changes(check.batch)) != 2 ||
+        is_ok(prepare(desk,check.batch,some("newer"),false)) ||
+        list_len(table.drafts(desk.pending)) != 2 { return err("save conflict or hidden row"); }
+    let saved = prepare(desk,check.batch,none(),false)?;
+    let cursor = option_ok_or(table.active(saved.grid),"lost row")?;
+    let encoded = option_ok_or(saved.loaded,"no saved wind")?;
+    if saved.speeds[3] != wind(3)+1 || saved.speeds[8] != wind(8)-1 ||
+        saved.order != records("Pine",false,some(by),saved.speeds) ||
+        saved.order[cursor.row] != 8 || saved.pinned != some(3) ||
+        saved.speeds != decode_wind(encoded)? || list_len(table.drafts(saved.pending)) != 0 {
+        return err("incorrect update");
+    }
+    let undo = option_ok_or(saved.history,"no inverse")?;
+    let prior = prepare(saved,undo,saved.loaded,true)?;
+    if prior.speeds != base.speeds || prior.order != desk.order || !prior.redo { return err("undo failed"); }
+    let redo = option_ok_or(prior.history,"no redo")?;
+    let again = prepare(prior,redo,prior.loaded,false)?;
+    if again.speeds != saved.speeds || again.redo { return err("redo failed"); }
+    ok(())
+}
+
+// The enabled flags drive both the painted controls and Tab traversal.
+// Run the model without persistence so the test leaves user saves alone.
+fn test_signal_desk_controls() -> result<unit> {
+    let mut base = initial()?;
+    for name in ["discard","review","undo","redo"] {
+        if ui.enabled(base.search,name) { return err("unexpected initial action " + name); }
+    }
+    if last_control(base.search) != "more" { return err("initial Tab stop"); }
+    base.speeds[3] = 0;
+    let low = availability(base)?;
+    if ui.enabled(low.search,"less") || !ui.enabled(low.search,"more") {
+        return err("lower wind bound");
+    }
+    base.speeds[3] = 240;
+    let high = availability(base)?;
+    if ui.enabled(high.search,"more") || last_control(high.search) != "less" {
+        return err("upper wind bound");
+    }
+    let mut desk = high;
+    for i in 0..9 {
+        desk.grid = table.select(desk.grid,table.Cell(i,4),false)?;
+        desk = adjust(desk,false)?;
+    }
+    desk = availability(desk)?;
+    if !ui.enabled(desk.search,"discard") || last_control(desk.search) != "review" {
+        return err("dirty toolbar");
+    }
+    let first = availability(inspect_edits(desk)?)?;
+    let mut review = option_ok_or(first.review,"missing review")?;
+    if ui.enabled(review.panel,"previous") || !ui.enabled(review.panel,"next") {
+        return err("first review page");
+    }
+    let mut second = first;
+    review.page = 1;
+    second.review = some(review);
+    let last = option_ok_or(availability(second)?.review,"missing final page")?;
+    if !ui.enabled(last.panel,"previous") || ui.enabled(last.panel,"next") {
+        return err("last review page");
+    }
+    let applied = availability(prepare(second,last.batch,none(),false)?)?;
+    if last_control(applied.search) != "undo" || ui.enabled(applied.search,"discard") ||
+       ui.enabled(applied.search,"review") { return err("after apply"); }
+    let inverse = option_ok_or(applied.history,"expected inverse")?;
+    let undone = availability(prepare(applied,inverse,applied.loaded,true)?)?;
+    if last_control(undone.search) != "redo" || ui.enabled(undone.search,"undo") {
+        return err("after undo");
+    }
+    let edited = availability(adjust(undone,true)?)?;
+    if ui.enabled(edited.search,"redo") || !ui.enabled(edited.search,"review") {
+        return err("new draft must clear redo");
+    }
+    ok(())
+}
+
+fn test_signal_desk_input_limits() -> result<unit> {
+    let mut desk = initial()?;
+    for speed in [0,240] {
+        desk.speeds[3] = speed;
+        let trial = adjust(desk,speed == 240)?;
+        if list_len(table.drafts(trial.pending)) != 0 { return err("out of range speed"); }
+    }
+    if is_ok(decode_wind("{}")) || is_ok(decode_wind("{\"speeds\":[2,3]}")) ||
+        is_ok(decode_wind(json.encode_record(SavedWind([241;144]))?)) {
+        return err("malformed save was accepted");
+    }
+    for i in 0..17 {
+        desk.grid = table.select(desk.grid,table.Cell(i,4),false)?;
+        desk = adjust(desk,false)?;
+    }
+    let group = table.changes(table.review(desk.pending)?);
+    if list_len(group) != 17 { return err("multi-page review"); }
+    desk = wind_action(desk,some("discard"))?;
+    if is_ok(table.review(desk.pending)) { return err("discard failed"); }
+    ok(())
+}
+
+// Two windows disagree on the same readings. Keep one local correction
+// and one saved value, then undo only the value this window replaced.
+fn test_signal_desk_competing_rows() -> result<unit> {
+    let base = initial()?;
+    let mut desk = adjust(base,true)?;
+    desk.grid = table.select(desk.grid,table.Cell(8,4),false)?;
+    desk = inspect_edits(adjust(desk,false)?)?;
+    let check = option_ok_or(desk.review,"missing review")?;
+    let mut other = base.speeds;
+    other[3] += 2;
+    other[8] += 3;
+    other[42] += 10;
+    let raw = json.encode_record(SavedWind(other))?;
+    let mut shown = availability(prepare(desk,check.batch,some(raw),false)?)?;
+    let first = option_ok_or(shown.comparison,"no comparison")?;
+    let items = table.conflicts(first.plan);
+    if list_len(items) != 2 || items[0].row != "3" || items[1].row != "8" ||
+        ui.enabled(first.panel,"accept") || ui.enabled(first.panel,"previous") ||
+        !ui.enabled(first.panel,"next") || answered(first) != 0 || shown.speeds != base.speeds {
+        return err("initial comparison");
+    }
+    let half = choose_value(first,true);
+    if half.page != 1 || answered(half) != 1 || is_ok(confirm_choices(shown,half,some(raw))) {
+        return err("incomplete choices");
+    }
+    shown.comparison = some(choose_value(half,false));
+    let both = option_ok_or(availability(shown)?.comparison,"missing choices")?;
+    if !ui.enabled(both.panel,"accept") || ui.enabled(both.panel,"next") ||
+        !ui.enabled(both.panel,"previous") { return err("completed comparison"); }
+    let mut changed = other;
+    changed[52] += 1;
+    let newer = json.encode_record(SavedWind(changed))?;
+    let err(issue) = confirm_choices(shown,both,some(newer)) else { return err("stale save accepted"); };
+    let retry = save_error(shown,issue);
+    if is_some(retry.comparison) || is_none(retry.review) || retry.pending != desk.pending ||
+        retry.speeds != desk.speeds { return err("stale choice erased drafts"); }
+    let merged = confirm_choices(shown,both,some(raw))?;
+    let history = option_ok_or(merged.history,"missing undo")?;
+    if list_len(table.changes(history)) != 1 || merged.speeds[3] != wind(3)+1 ||
+        merged.speeds[8] != other[8] || merged.speeds[42] != other[42] ||
+        is_some(merged.comparison) || is_some(merged.review) || list_len(table.drafts(merged.pending)) != 0 {
+        return err("wrong merge");
+    }
+    let undone = prepare(merged,history,merged.loaded,true)?;
+    if undone.speeds != other || !undone.redo { return err("undo overwrote another edit"); }
+    let saved = confirm_choices(shown,choose_value(choose_value(first,false),false),some(raw))?;
+    if is_some(saved.history) || saved.loaded != some(raw) || saved.speeds != other {
+        return err("unexpected undo after keeping both saved values");
+    }
+    ok(())
+}
+
+// No prompt is needed if changes affect different cells or both windows
+// select the same value. A missing record requires an explicit reload.
+fn test_signal_desk_agreement_and_undo() -> result<unit> {
+    let base = initial()?;
+    let desk = inspect_edits(adjust(base,true)?)?;
+    let batch = option_ok_or(desk.review,"missing review")?.batch;
+    let mut other = base.speeds;
+    other[9] += 10;
+    let raw = json.encode_record(SavedWind(other))?;
+    let combined = prepare(desk,batch,some(raw),false)?;
+    let undo = option_ok_or(combined.history,"no undo for disjoint changes")?;
+    other[3] += 1;
+    let same = json.encode_record(SavedWind(other))?;
+    let agreed = prepare(desk,batch,some(same),false)?;
+    if combined.speeds != other || is_some(combined.comparison) || is_some(agreed.comparison) ||
+        agreed.speeds != other || is_some(agreed.history) || agreed.loaded != some(same) {
+        return err("independent or matching edit");
+    }
+    if is_ok(prepare(combined,undo,none(),true)) { return err("removed save recreated"); }
+    other[3] += 4;
+    let later = json.encode_record(SavedWind(other))?;
+    let blocked = prepare(combined,undo,some(later),true)?;
+    let question = option_ok_or(blocked.comparison,"undo skipped comparison")?;
+    let approved = confirm_choices(blocked,choose_value(question,true),some(later))?;
+    let redo = option_ok_or(approved.history,"no redo after competing undo")?;
+    if !approved.redo || approved.loaded != some(raw) ||
+        prepare(approved,redo,approved.loaded,false)?.speeds != other {
+        return err("redo lost the most recent saved reading");
+    }
+    ok(())
+}
+
+// Simulate two windows and a write that lands between preparing the next
+// model and taking the file lock. Only run against a fresh test directory.
+fn test_signal_desk_publication() -> result<unit> {
+    let some(work) = env.get("RUSTV_DESK_TEST") else { return err("run make check-lantern"); };
+    if work == "" || env.get("RUSTV_STORAGE_DIR") != some(work) ||
+        !storage.persistent() || is_some(storage.load(BOOK,SLOT)?) {
+        return err("expected a new isolated save directory");
+    }
+    let base = initial()?;
+    let desk = inspect_edits(adjust(base,true)?)?;
+    let check = option_ok_or(desk.review,"no review")?;
+    let candidate = prepare(desk,check.batch,none(),false)?;
+    let mut external = base.speeds;
+    external[3] += 5;
+    let raw = json.encode_record(SavedWind(external))?;
+    storage.save_versioned(BOOK,SLOT,1,raw)?;
+    let stale = persist(desk,ok(candidate),none());
+    if stale.pending != desk.pending || stale.speeds != base.speeds ||
+        saved_data(load_wind()?) != some(raw) { return err("new record overwritten"); }
+
+    let shown = publish(stale,check.batch,false);
+    let question = option_ok_or(shown.comparison,"missing conflict")?;
+    let choice = choose_value(question,true);
+    let prior = load_wind()?;
+    let selected = confirm_choices(shown,choice,saved_data(prior));
+    external[11] += 7;
+    let later = json.encode_record(SavedWind(external))?;
+    storage.save_versioned(BOOK,SLOT,1,later)?;
+    let missed = persist(shown,selected,prior);
+    if missed.pending != desk.pending || is_some(missed.comparison) || is_none(missed.review) ||
+        saved_data(load_wind()?) != some(later) { return err("concurrent record overwritten"); }
+
+    let again = publish(missed,check.batch,false);
+    let second = option_ok_or(again.comparison,"missing second comparison")?;
+    let newest = load_wind()?;
+    let next = confirm_choices(again,choose_value(second,true),saved_data(newest));
+    let merged = persist(again,next,newest);
+    let restored = restore(initial()?);
+    if restored.speeds != merged.speeds || restored.speeds[3] != wind(3)+1 ||
+        restored.speeds[11] != external[11] { return err("wrong merged save"); }
+    let back = publish(merged,option_ok_or(merged.history,"no undo")?,true);
+    if back.speeds != external || !back.redo || saved_data(load_wind()?) != some(later) {
+        return err("undo did not restore the latest external save");
+    }
+    storage.save_versioned(BOOK,SLOT,2,"{}")?;
+    let blocked = publish(back,option_ok_or(back.history,"no redo")?,false);
+    let kept = option_ok_or(storage.load_versioned(BOOK,SLOT,2)?,"lost newer version")?;
+    if blocked.speeds != external || kept.version != 2 || kept.data != "{}" {
+        return err("unsupported save overwritten");
+    }
+    ok(())
+}

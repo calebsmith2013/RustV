@@ -66,10 +66,13 @@ datagrid	Cell	-	eq
 datagrid	CellValue	-	eq
 datagrid	Change	-	eq
 datagrid	Column	-	eq
+datagrid	Conflict	-	eq
 datagrid	Draft	-	eq
 datagrid	Edits	-	eq
 datagrid	Grid	-	eq
+datagrid	Merge	-	eq
 datagrid	Region	-	eq
+datagrid	Resolution	-	eq
 datagrid	Sort	-	eq
 datagrid	Window	-	eq
 db	Config	-	eq

@@ -580,6 +580,7 @@ datagrid	Cell	datagrid.Cell	int	int
 datagrid	CellValue	datagrid.CellValue	text	int	text
 datagrid	Change	datagrid.Change	text	int	text	text
 datagrid	Column	datagrid.Column	text	layout.Track	bool
+datagrid	Resolution	datagrid.Resolution	datagrid.Conflict	bool
 datagrid	Sort	datagrid.Sort	int	bool
 datagrid	active	option<datagrid.Cell>	datagrid.Grid
 datagrid	apply_batch	result<(datagrid.Edits, list<datagrid.CellValue>, datagrid.Batch)>	datagrid.Edits	datagrid.Batch	list<datagrid.CellValue>
@@ -590,6 +591,7 @@ datagrid	changes	list<datagrid.Change>	datagrid.Batch
 datagrid	clear	datagrid.Grid	datagrid.Grid
 datagrid	columns	list<datagrid.Column>	datagrid.Grid
 datagrid	commit_edit	result<(datagrid.Edits, option<datagrid.Draft>)>	datagrid.Edits	datagrid.Draft	text	text
+datagrid	conflicts	list<datagrid.Conflict>	datagrid.Merge
 datagrid	create	result<datagrid.Grid>	layout.Rect	int	list<datagrid.Column>	int
 datagrid	draft	option<datagrid.Draft>	datagrid.Edits	text	int
 datagrid	drafts	list<datagrid.Draft>	datagrid.Edits
@@ -604,8 +606,10 @@ datagrid	offset	datagrid.Grid	datagrid.Grid	int
 datagrid	opened	option<datagrid.Cell>	datagrid.Grid
 datagrid	order	<T:ord>	list<int>	list<T>	bool
 datagrid	page	datagrid.Grid	datagrid.Grid	bool	bool
+datagrid	reconcile	result<datagrid.Merge>	datagrid.Edits	datagrid.Batch	list<datagrid.CellValue>
 datagrid	reject_edit	result<datagrid.Edits>	datagrid.Edits	datagrid.Draft	text
 datagrid	resize	result<datagrid.Grid>	datagrid.Grid	layout.Rect	int	int
+datagrid	resolve_batch	result<(datagrid.Edits, list<datagrid.CellValue>, option<datagrid.Batch>)>	datagrid.Edits	datagrid.Merge	list<datagrid.Resolution>	list<datagrid.CellValue>
 datagrid	resume_edit	result<datagrid.Grid>	datagrid.Grid	datagrid.Edits	datagrid.Draft	int	text
 datagrid	review	result<datagrid.Batch>	datagrid.Edits
 datagrid	revise	result<datagrid.Edits>	datagrid.Edits	text	int	text	text	option<text>

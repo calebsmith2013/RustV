@@ -12,6 +12,7 @@ Browse a virtual table. Import with `use std datagrid;`.
 | Apply an ordering | `datagrid.sort`, `datagrid.sorting`, `datagrid.order` |
 | Edit a row across a sort | `datagrid.edits`, `datagrid.revise`, `datagrid.commit_edit` |
 | Review, apply and undo several changes | `datagrid.review`, `datagrid.changes`, `datagrid.apply_batch` |
+| Compare two writers and undo only local changes | [`datagrid.reconcile`](../../docs/api/datagrid.md#compare-concurrent-edits), `datagrid.conflicts`, `datagrid.resolve_batch` |
 
 ## Source files
 

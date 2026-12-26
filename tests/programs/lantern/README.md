@@ -8,5 +8,6 @@ Programs and replays for rendering, camera movement, collision and controls. Som
 - [`collision.rv`](collision.rv)
 - [`contacts.rv`](contacts.rv)
 - [`ink_capture.rv`](ink_capture.rv) checks the dimensions and full contents of Lantern Ink’s initial software frame on standard input.
+- [`signal_desk_save.rv`](signal_desk_save.rv) runs the table example against fresh temporary saves under `make check-lantern`. It changes the saved file twice while one window reviews an edit.
 
 [Program index](../README.md) · [Test drivers](../../README.md)

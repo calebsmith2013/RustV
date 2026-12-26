@@ -661,7 +661,7 @@ This short timer resumes automatically. In Tea Break, `update` remembers a pause
 
 ## Inspect rows in a virtual table
 
-[Signal Desk](../examples/lantern/signal_desk.rv) generates 24 hourly samples for each of six fictional stations. Filter by station, toggle the temperature threshold or click a heading to sort. A second click reverses the order. A third restores the original sequence. The sidebar follows the active cell until you press Enter or click Toggle pin. The pinned reading keeps its station and hour when you filter or reorder the table.
+[Signal Desk](../examples/lantern/signal_desk.rv) generates 24 hourly samples for each of six fictional stations. Its 976 × 536 canvas fits the Playground and shows nine rows at a time. Filter by station, toggle the temperature threshold or click a heading to sort. A second click reverses the order. A third restores the original sequence. The sidebar follows the active cell until you press Enter or click Toggle pin. The pinned reading keeps its station and hour when you filter or reorder the table.
 
 ![Signal Desk showing six selected cells and an hourly chart for Reed Cove](assets/signal-desk.png)
 
@@ -703,10 +703,24 @@ rustv web --replay examples/lantern/signal_desk_review.json examples/lantern/sig
 ```
 
 The app stores one [versioned save](api/storage.md#save-only-if-the-record-is-current).
-On disk, if another writer changes the saved data, the editor keeps
-your drafts and declines to overwrite it. Note your changes before
-reopening the desk. Browser tabs keep independent snapshots. Use a
-single tab when editing.
+To try [competing edits](api/datagrid.md#compare-concurrent-edits),
+open two native windows before saving anything. Select the same row in
+both. Use **+1** in one window and **-1** in the other. Review and apply
+each correction. The second window shows the original reading, your
+change and the first window's saved value.
+
+![Comparing a local wind correction with a saved reading in Signal Desk](assets/signal-desk-conflict.png)
+
+Use **Keep mine** or **Use saved** for each disputed row. Go back with
+Previous or Page Up to revise a choice. **Apply choices** becomes
+available after the last answer. Cancel or Escape dismisses the
+comparison without discarding your drafts. If the save changes again
+before you confirm, review it again against the newer values.
+
+Matching edits and changes to different rows combine automatically.
+Undo restores just the values your window replaced. A removed, invalid
+or newer-format save stays untouched. Browser tabs keep independent
+snapshots. Use a single tab when editing in the browser.
 
 ## Inspect two sensor channels
 

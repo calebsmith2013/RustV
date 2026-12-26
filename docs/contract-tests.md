@@ -1600,6 +1600,15 @@ validation after a sort and consume a revision twice. Only one write can
 emerge. Batch tests also change a value after review, supply duplicate
 or missing cells and try undo after a later edit. A successful undo
 must restore every value even when the caller reorders the rows.
+
+Comparison tests mix competing, matching and independent changes and
+require a decision for each conflict. An undo must restore exactly the
+values displaced by the local edits. `make check-lantern` also runs
+[Signal Desk](../tests/programs/lantern/signal_desk_save.rv) against a
+temporary save directory. It writes a second version between reading and
+saving, then verifies that the stale write preserves both the newer file
+and the pending edits.
+
 [Panel checks](../tests/contracts/stdlib/ui_input.rv) vary both
 ends of the selection around multibyte text and check focus changes
 against the visible errors.

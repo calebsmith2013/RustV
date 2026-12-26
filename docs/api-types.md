@@ -378,6 +378,18 @@ A change to one cell. `text row` and `int column` identify the cell. `text befor
 
 An opaque review of one edit state. Call `datagrid.changes` to inspect it. After a successful application, retain the new state and inverse batch together for undo.
 
+### `datagrid.Merge`
+
+An opaque comparison of a reviewed batch and the latest values of its changed cells. Use [`datagrid.conflicts`](api/datagrid.md#compare-concurrent-edits) to find decisions that still need input.
+
+### `datagrid.Conflict`
+
+One competing edit. `text row` and `int column` identify the cell. `text original` is the value at the start of the edit, `text proposed` is the local change and `text saved` is the value read during comparison. Keep the whole record with its decision.
+
+### `datagrid.Resolution`
+
+A `datagrid.Conflict cell` and a `bool keep_local`. Choosing the local value allows undo to restore the displaced saved value. See [Compare concurrent edits](api/datagrid.md#compare-concurrent-edits).
+
 ### `datagrid.Grid`
 
 The state of a [virtual table](api/datagrid.md). Keeps column definitions and geometry, row count, scroll position, sort request, selection, focus and pointer state. The application owns the data.

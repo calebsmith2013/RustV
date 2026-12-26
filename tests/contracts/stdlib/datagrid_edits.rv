@@ -230,3 +230,121 @@ fn test_grid_batch_conflicts() -> result<unit> {
         ok(())
     })
 }
+
+// Compare simultaneous corrections with a per-cell model. An independent
+// row, an agreed change and a saved value chosen by the user survive undo.
+fn test_grid_concurrent_writes() -> result<unit> {
+    let grid = edit_fixture(5)?;
+    trials(|n| {
+        let key = "dock:雪" + int_text(n);
+        let local = "mine-" + int_text(n);
+        let saved = "saved-" + int_text(draw(n,1));
+        let mut state = d.edits(grid,4)?;
+        state = d.revise(state,key,0,"old",local,none())?;
+        state = d.revise(state,key,1,"10","11",none())?;
+        state = d.revise(state,"same",1,"20","30",none())?;
+        state = d.revise(state,"free",1,"40","45",none())?;
+        let batch = d.review(state)?;
+        let before = [d.CellValue("same",1,"30"),d.CellValue(key,1,"12"),
+            d.CellValue("remote",1,"33"),d.CellValue(key,0,saved),d.CellValue("free",1,"40")];
+        let merge = d.reconcile(state,batch,before)?;
+        let conflicts = d.conflicts(merge);
+        test.equal(list_len(conflicts),2);
+        let a = conflicts[0];
+        let b = conflicts[1];
+        test.expect(a.row == key && a.column == 0 && a.original == "old" &&
+            a.proposed == local && a.saved == saved,"first conflict");
+        test.expect(b.row == key && b.column == 1 && b.original == "10" &&
+            b.proposed == "11" && b.saved == "12","other column in the same row");
+        let use_name = n % 2 == 0;
+        let use_count = n % 4 < 2;
+        let answers = [d.Resolution(b,use_count),d.Resolution(a,use_name)];
+        let latest = [before[2],before[4],before[1],before[3],before[0]];
+        let (fresh,changed,undo) = d.resolve_batch(state,merge,answers,latest)?;
+        test.equal(list_len(d.drafts(fresh)),0);
+        test.equal(changed,[before[2],d.CellValue("free",1,"45"),
+            d.CellValue(key,1,if use_count { "11" } else { "12" }),
+            d.CellValue(key,0,if use_name { local } else { saved }),before[0]]);
+        let inverse = option_ok_or(undo,"missing inverse for independent edit")?;
+        let expected = 1 + (if use_name { 1 } else { 0 }) + (if use_count { 1 } else { 0 });
+        test.equal(list_len(d.changes(inverse)),expected);
+        let (restored,original,redo) = d.apply_batch(fresh,inverse,changed)?;
+        test.equal(original,latest);
+        let (_,again,_) = d.apply_batch(restored,redo,original)?;
+        test.equal(again,changed);
+        test.expect(is_err(d.resolve_batch(fresh,merge,answers,latest)),"reused resolution");
+        ok(())
+    })
+}
+
+// Recheck agreements as well as conflicts. Reject partial decisions,
+// duplicate cells and responses that belong to a different saved value.
+fn test_grid_stale_comparison() -> result<unit> {
+    let grid = edit_fixture(3)?;
+    let mut state = d.edits(grid,3)?;
+    for row in ["a","b","c"] { state = d.revise(state,row,1,"old","new",none())?; }
+    let first = state;
+    let retyped = d.revise(state,"b",1,"old","new",none())?;
+    trials(|n| {
+        let batch = d.review(first)?;
+        let a = d.CellValue("a",1,"new");
+        let b = d.CellValue("b",1,"other");
+        let c = d.CellValue("c",1,"saved " + int_text(n));
+        let values = [a,b,c];
+        let merge = d.reconcile(first,batch,values)?;
+        let items = d.conflicts(merge);
+        let left = d.Resolution(items[0],false);
+        let right = d.Resolution(items[1],false);
+        let remote = d.CellValue("c",1,"later");
+        let stale = d.reconcile(first,batch,[a,b,remote])?;
+        let foreign = d.Resolution(d.conflicts(stale)[1],true);
+        for choices in [[left],[left,left],[left,foreign],[right,left,right]] {
+            test.expect(is_err(d.resolve_batch(first,merge,choices,values)),"incomplete or stale answer");
+        }
+        let answers = [left,right];
+        for cells in [[a,c],[b,c,b,a],[a,b,remote],[d.CellValue("a",1,"later"),b,c]] {
+            test.expect(is_err(d.resolve_batch(first,merge,answers,cells)),"write after comparison");
+        }
+        for cells in [[a,c],[b,c,b,a],[a,b,d.CellValue("c",1,"line\nbreak")],
+                      [a,b,d.CellValue("c",1,text.repeat("x",16385))]] {
+            test.expect(is_err(d.reconcile(first,batch,cells)),"invalid saved data");
+        }
+        test.expect(is_err(d.reconcile(retyped,batch,values)),"stale edit before comparison");
+        test.expect(is_err(d.resolve_batch(retyped,merge,answers,values)),"stale edit during comparison");
+        let (fresh,unchanged,undo) = d.resolve_batch(first,merge,answers,values)?;
+        test.equal(unchanged,values);
+        test.expect(is_none(undo) && list_len(d.drafts(fresh)) == 0,"no local writes");
+        test.equal(list_len(d.drafts(first)),3);
+        ok(())
+    })
+}
+
+// A second writer can finish first or make unrelated changes. Reload the
+// latest unaffected cells without manufacturing a second undo record.
+fn test_grid_matching_edits() -> result<unit> {
+    let grid = edit_fixture(2)?;
+    trials(|n| {
+        let content = "same " + int_text(n);
+        let pending = d.revise(d.edits(grid,1)?,"a",0,"before",content,none())?;
+        let batch = d.review(pending)?;
+        let agreed = d.CellValue("a",0,content);
+        let latest = [d.CellValue("extra",0,"new"),agreed];
+        let comparison = d.reconcile(pending,batch,[agreed])?;
+        test.equal(list_len(d.conflicts(comparison)),0);
+        let (fresh,updated,agreed_undo) = d.resolve_batch(pending,comparison,[],latest)?;
+        test.equal(updated,latest);
+        test.expect(is_none(agreed_undo) && list_len(d.drafts(fresh)) == 0,"agreement");
+        let old = d.CellValue("a",0,"before");
+        let alone = d.reconcile(pending,batch,[old])?;
+        test.expect(is_err(d.resolve_batch(pending,alone,[],latest)),"agreement arrived after review");
+        let (done,values,undo) = d.resolve_batch(pending,alone,[],[latest[0],old])?;
+        test.equal(values,latest);
+        let inverse = option_ok_or(undo,"no inverse")?;
+        let restore = d.reconcile(done,inverse,[d.CellValue("a",0,"written after save")])?;
+        let disputed = d.conflicts(restore);
+        test.equal(list_len(disputed),1);
+        test.equal(disputed[0].original,content);
+        test.equal(disputed[0].proposed,"before");
+        ok(())
+    })
+}

@@ -81,6 +81,18 @@ else:
     assert (sdk.SOURCE / "src/sdl.rs").read_bytes().count(b"rustv_contacts::capture(") == 1
 assert sdk.engine_api("audio").count("pub fn stereo_frames(") == 1
 
+# Run the example and its save-race tests with a fresh desktop namespace.
+# A replay or preview would divert those writes to temporary memory.
+with TemporaryDirectory(prefix="signal-desk-") as work:
+    environment = dict(os.environ, RUSTV_STORAGE_DIR=work, RUSTV_DESK_TEST=work)
+    for name in ("RUSTV_LANTERN_REPLAY", "RUSTV_LANTERN_PREVIEW_FILE"):
+        environment.pop(name, None)
+    desk = ROOT / "examples/lantern/signal_desk.rv"
+    assert desk.stat().st_size <= 32768, "keep the app within the Playground file limit"
+    subprocess.run([sdk.LOCAL / "rustv1", "test", desk,
+                    ROOT / "tests/programs/lantern/signal_desk_save.rv"],
+                   env=environment, check=True, timeout=180)
+
 # Check that a build script or a cached library with the opposite feature
 # selection cannot stand in for a correctly configured engine library.
 def artifact(enabled, kind="lib", extra=()):

@@ -123,7 +123,7 @@ fn changes(Batch batch) -> list<Change> { batch.writes }
 // Match each changed cell exactly once, independent of the supplied row
 // order. Keep scratch space proportional to the number of changes. Ignore
 // keys longer than any allowed draft without constructing a second copy.
-fn _locate(list<Change> writes, list<CellValue> cells) -> result<list<int>> {
+fn _locate(list<Change> writes, list<CellValue> cells, bool exact) -> result<list<int>> {
     let mut index = map<text, int>();
     let mut positions = list<int>();
     for i, item in writes {
@@ -135,7 +135,7 @@ fn _locate(list<Change> writes, list<CellValue> cells) -> result<list<int>> {
         if text.byte_len(cell.row) > 1024 { continue; }
         if let some(j) = map_get(index, _slot(cell.row, cell.column)) {
             if positions[j] != ~0 { return err("duplicate cell in batch"); }
-            if cell.value != writes[j].before { return err("cell changed since review"); }
+            if exact && cell.value != writes[j].before { return err("cell changed since review"); }
             positions[j] = i;
             found = found + 1;
         }
@@ -144,20 +144,86 @@ fn _locate(list<Change> writes, list<CellValue> cells) -> result<list<int>> {
     ok(positions)
 }
 
-// Validate every write before changing any cell. Return a fresh state, the
-// updated list and a one-use inverse tied to that state. The caller owns
-// persistence and must publish the state and values together.
-fn apply_batch(mut Edits state, Batch batch, mut list<CellValue> cells)
+// Commit the selected writes only after the caller has checked every key
+// and original value. Undo records the latest value that was displaced.
+fn _publish(mut Edits state, list<Change> writes, list<int> positions,
+            mut list<CellValue> cells, map<text,bool> choices)
         -> result<(Edits, list<CellValue>, Batch)> {
-    if state != batch.expected { return err("edits changed since review"); }
     if state.serial == ~0 { return err("no more edit revisions"); }
-    let positions = _locate(batch.writes, cells)?;
     let mut inverse = list<Change>();
-    for j, item in batch.writes {
+    for j, item in writes {
+        if item.before == item.after { continue; }
+        if !option_unwrap_or(map_get(choices,_slot(item.row,item.column)),true) { continue; }
         cells[positions[j]] = CellValue(item.row, item.column, item.after);
         push(inverse, Change(item.row, item.column, item.after, item.before));
     }
     state.slots = map<text, Draft>();
     state.serial = state.serial + 1;
     ok((state, cells, Batch(state, inverse)))
+}
+
+// Validate every write before changing any cell. Return a fresh state, the
+// updated list and a one-use inverse tied to that state. The caller owns
+// persistence and must publish the state and values together.
+fn apply_batch(Edits state, Batch batch, list<CellValue> cells)
+        -> result<(Edits, list<CellValue>, Batch)> {
+    if state != batch.expected { return err("edits changed since review"); }
+    let positions = _locate(batch.writes, cells, true)?;
+    _publish(state,batch.writes,positions,cells,map<text,bool>())
+}
+
+eq struct Conflict(text row, int column, text original, text proposed, text saved);
+eq struct Resolution(Conflict cell, bool keep_local);
+eq struct Merge(private Edits expected, private list<Change> latest, private list<Conflict> disputed);
+
+// Compare the reviewed edits with the latest saved values. Both windows
+// can agree on a value. A conflict needs three distinct values. Retain the
+// complete set of watched cells, including the ones already in agreement.
+fn reconcile(Edits state, Batch batch, list<CellValue> cells) -> result<Merge> {
+    if state != batch.expected { return err("edits changed since review"); }
+    let positions = _locate(batch.writes,cells,false)?;
+    let mut latest = list<Change>();
+    let mut disputed = list<Conflict>();
+    for i,item in batch.writes {
+        let saved = cells[positions[i]].value;
+        if !_plain(saved,16384) { return err("invalid saved cell value"); }
+        push(latest,Change(item.row,item.column,saved,item.after));
+        if saved != item.before && saved != item.after {
+            push(disputed,Conflict(item.row,item.column,item.before,item.after,saved));
+        }
+    }
+    ok(Merge(state,latest,disputed))
+}
+
+// Return only competing changes, in the original batch's review order.
+fn conflicts(Merge comparison) -> list<Conflict> { comparison.disputed }
+
+// Link each answer to the full conflict it describes. This allows sorting
+// the dialog without accepting duplicate, stale or unrelated responses.
+fn _choices(list<Conflict> disputed, list<Resolution> answers) -> result<map<text,bool>> {
+    if list_len(answers) != list_len(disputed) { return err("answer every conflict once"); }
+    let mut pending = map<text,Conflict>();
+    let mut choices = map<text,bool>();
+    for item in disputed { put(pending,_slot(item.row,item.column),item); }
+    for answer in answers {
+        let cell = answer.cell;
+        if text.byte_len(cell.row) > 1024 { return err("invalid conflict row"); }
+        let key = _slot(cell.row,cell.column);
+        if map_take(pending,key) != some(cell) { return err("duplicate or stale conflict answer"); }
+        put(choices,key,answer.keep_local);
+    }
+    ok(choices)
+}
+
+// Check all revisions and watched cells again, then apply the decisions
+// together. The inverse covers only local writes. No writes means no undo.
+// Protect the final save with the application's own atomic version check.
+fn resolve_batch(Edits state, Merge comparison, list<Resolution> answers, list<CellValue> cells)
+        -> result<(Edits, list<CellValue>, option<Batch>)> {
+    if state != comparison.expected { return err("edits changed during comparison"); }
+    let choices = _choices(comparison.disputed,answers)?;
+    let positions = _locate(comparison.latest,cells,true)?;
+    let (fresh,updated,inverse) = _publish(state,comparison.latest,positions,cells,choices)?;
+    if list_len(inverse.writes) == 0 { return ok((fresh,updated,none())); }
+    ok((fresh,updated,some(inverse)))
 }

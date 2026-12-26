@@ -353,3 +353,75 @@ Pass the latest edit state, the reviewed batch and the current values. Every cha
 Keep the latest state and values together. A later edit invalidates the inverse. A batch cannot detect a caller restoring an old state or a concurrent write elsewhere. To persist to a database, compare every original and write the replacements in the same transaction. Publish the new state only after that transaction succeeds.
 
 [Signal Desk](../../examples/lantern/signal_desk.rv) shows how to keep drafts through a sort, review hidden rows and recover from a failed save.
+
+## Compare concurrent edits
+
+Two people open an inventory count of seven pears. One enters five
+while the other saves eight. Show all three numbers so the person
+reviewing the correction can decide. Another row can change without
+needing a decision. If both people enter the same count, there is
+nothing to resolve or undo.
+
+```rustv playground
+use std datagrid as d;
+use std layout as l;
+
+fn main() -> result<unit> {
+    let grid = d.create(l.Rect(0,0,180,100),20,[d.Column("Units",l.flex(32,1),true)],2)?;
+    let edits = d.revise(d.edits(grid,2)?,"pears",0,"7","5",none())?;
+    let latest = [d.CellValue("pears",0,"8"),d.CellValue("apples",0,"11")];
+    let comparison = d.reconcile(edits,d.review(edits)?,latest)?;
+    let pear = d.conflicts(comparison)[0];
+    print(pear.row + " began at " + pear.original);
+    print("My count " + pear.proposed + ", saved count " + pear.saved);
+    let answers = [d.Resolution(pear,true)];
+    let (clean,updated,undo) = d.resolve_batch(edits,comparison,answers,latest)?;
+    print("After approval " + updated[0].value);
+    let (unused,restored,redo) = d.apply_batch(clean,option_ok_or(undo,"missing undo")?,updated)?;
+    if restored != latest { return err("another change was lost"); }
+    print("After undo " + restored[0].value);
+    ok(())
+}
+```
+
+```text
+pears began at 7
+My count 5, saved count 8
+After approval 5
+After undo 8
+```
+
+### `datagrid.reconcile`
+
+Compare a reviewed batch with current values. The edit state must still
+match the review. Supply exactly one current value for each changed cell.
+A changed row can move or be hidden by a filter. Its stable key must still
+be present. The same call works for an inverse batch during undo or redo.
+
+### `datagrid.conflicts`
+
+Return cells where the saved text differs from both the original and
+the proposed text, in review order. The comparison also remembers changed
+cells that did not need a decision.
+
+### `datagrid.Resolution`
+
+Pair the exact conflict shown to the user with a choice. Pass `true`
+to keep the local proposal or `false` to retain the saved value.
+
+### `datagrid.resolve_batch`
+
+Supply one answer per conflict, in any order. An empty list works when
+there are no conflicts. Duplicate, missing or stale answers fail. The
+function also rechecks the edit state and every compared cell, including
+matching edits. Unrelated values pass through in the supplied order.
+
+Keep the returned edit state, values and optional inverse together. An
+undo restores the value displaced by each local write. Keeping every
+saved value can leave no writes, in which case the inverse is `none()`.
+
+For a file, read a versioned snapshot and use
+[`storage.replace_versioned`](storage.md#save-only-if-the-record-is-current) when
+saving. If someone changes the file after comparison, discard the
+candidate result, keep the drafts and compare again. See the
+[Signal Desk example](../lantern.md#inspect-rows-in-a-virtual-table).
