@@ -37,6 +37,7 @@ fn plan_operation(Opcode op, bool update, bool tag, bool scalar) -> OperationPla
 copy enum OperandBound { Equality, Comparison, Add, Append, Number, Integer, Signed }
 copy enum OperandAction {
     Fresh, Optional(int), ResultOf(int,int), Future(int),
+    Reserve(int,int), Propagate(int,int,int,bool), Failure(int,int), Payload(int,int),
     MarkEmpty(int,int,int), Infer(int,int,int),
     TakeEmpty(int,int), Boolean, Count, Expect(int,int,int), Require(int,int,OperandBound)
 }
@@ -125,4 +126,37 @@ fn constrain_constructor(text name, int pos, int start, int item,
         return output;
     }
     0
+}
+
+// Reserve the whole expression at its source position. A result block
+// also needs a type for failures, independently of its final value.
+fn constrain_try_block(int pos, bool fallible, mut fn(OperandAction) -> int graph)
+    -> (int,int) {
+    let item = graph(OperandAction::Fresh);
+    let output = if fallible {
+        let failure = graph(OperandAction::Fresh);
+        let value = graph(OperandAction::ResultOf(item,failure));
+        graph(OperandAction::Infer(pos,failure,value));
+        value
+    } else {
+        graph(OperandAction::Optional(item))
+    };
+    graph(OperandAction::Reserve(pos,output));
+    (item,output)
+}
+
+// Propagation can change the success type. Project only the error into
+// the destination, after recording the requirement on the operand.
+fn constrain_payload(int pos, int value, int destination, bool local,
+                     mut fn(OperandAction) -> int graph) -> int {
+    if value==0 { return 0; }
+    graph(OperandAction::Propagate(pos,value,destination,local));
+    if destination!=0 {
+        let expected = graph(OperandAction::Failure(pos,destination));
+        if expected!=0 {
+            let actual = graph(OperandAction::Failure(pos,value));
+            graph(OperandAction::Expect(pos,expected,actual));
+        }
+    }
+    graph(OperandAction::Payload(pos,value))
 }

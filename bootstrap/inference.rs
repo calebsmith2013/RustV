@@ -975,6 +975,14 @@ impl Graph {
         self.project(pos, id, Projection::Tuple(index))
     }
 
+    #[cfg(rv_scanner)]
+    pub fn try_block(&mut self, pos: usize, kind: &str) -> (Id, Id) {
+        super::scanner::rv_constrain_try_block(
+            pos as u64, kind == "result", |action| self.operand_action(action),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn try_block(&mut self, pos: usize, kind: &str) -> (Id, Id) {
         let payload = self.fresh();
         let mut parts = vec![payload];
@@ -989,6 +997,14 @@ impl Graph {
         (payload, output)
     }
 
+    #[cfg(rv_scanner)]
+    pub fn payload(&mut self, pos: usize, id: Id, exit: Id, local: bool) -> Id {
+        super::scanner::rv_constrain_payload(
+            pos as u64, id, exit, local, |action| self.operand_action(action),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn payload(&mut self, pos: usize, id: Id, exit: Id, local: bool) -> Id {
         // The operand can already be a valid option or result while the
         // destination is still a variable. Check both after inference.
@@ -1016,6 +1032,16 @@ impl Graph {
             v_Optional(item) => self.term("option", [item]),
             v_ResultOf(ok, error) => self.term("result", [ok, error]),
             v_Future(output) => self.term("sdk.Future", [output]),
+            v_Reserve(pos, value) => {
+                self.reserve(pos as usize, value);
+                value
+            }
+            v_Propagate(pos, id, exit, local) => {
+                self.requirements.push((pos as usize, id, Requirement::Payload { exit, local }));
+                id
+            }
+            v_Failure(pos, id) => self.project(pos as usize, id, Projection::Error),
+            v_Payload(pos, id) => self.project(pos as usize, id, Projection::Payload),
             v_MarkEmpty(at, slot, value) => {
                 if self.inferred.is_some() {
                     let pos = at as usize;

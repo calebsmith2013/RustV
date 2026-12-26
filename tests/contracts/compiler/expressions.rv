@@ -427,3 +427,65 @@ fn test_compiler_constructor_constraints() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_try_blocks() -> result<unit> {
+    trials(|n| {
+        let pos = draw(n,0)%100+3;
+        let base = draw(n,1)%500;
+        for fallible in [false,true] {
+            let mut actions = list<OperandAction>();
+            let (item,output) = constrain_try_block(pos,fallible,|action| {
+                push(actions,action);
+                base+list_len(actions)
+            });
+            test.equal(item,base+1);
+            if fallible {
+                test.equal(output,base+3);
+                test.equal(actions,[OperandAction::Fresh,OperandAction::Fresh,
+                    OperandAction::ResultOf(item,base+2),OperandAction::Infer(pos,base+2,output),
+                    OperandAction::Reserve(pos,output)]);
+            } else {
+                test.equal(output,base+2);
+                test.equal(actions,[OperandAction::Fresh,OperandAction::Optional(item),
+                                    OperandAction::Reserve(pos,output)]);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_payload_types() -> result<unit> {
+    trials(|n| {
+        let at = 1+draw(n,0)%100;
+        let source = draw(n,1)%100+1;
+        let exit = 110+draw(n,2)%40;
+        for local in [false,true] {
+            for destination in [0,exit] {
+                for failure in [0,171] {
+                    let mut actions = list<OperandAction>();
+                    let result = constrain_payload(at,source,destination,local,|action| {
+                        push(actions,action);
+                        if action==OperandAction::Failure(at,exit) { return failure; }
+                        if action==OperandAction::Failure(at,source) { return 223; }
+                        255
+                    });
+                    let mut expected = [OperandAction::Propagate(at,source,destination,local)];
+                    if destination!=0 {
+                        push(expected,OperandAction::Failure(at,destination));
+                        if failure!=0 {
+                            push(expected,OperandAction::Failure(at,source));
+                            push(expected,OperandAction::Expect(at,failure,223));
+                        }
+                    }
+                    push(expected,OperandAction::Payload(at,source));
+                    test.equal(result,255);
+                    test.equal(actions,expected);
+                }
+            }
+            let mut touched = false;
+            test.equal(constrain_payload(at,0,exit,local,|a| { touched=true; 1 }),0);
+            test.equal(touched,false);
+        }
+        ok(())
+    })
+}

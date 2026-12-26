@@ -1646,3 +1646,5 @@ Integrity	stdlib.regex	test_regex_property_spelling	regex.compile regex.find reg
 Input	stdlib.regex	test_regex_error_positions	regex.compile regex.compile_bytes	Report exact character positions for invalid escapes and unfinished word boundaries after multibyte text
 Integrity	compiler.expressions	test_compiler_operand_constraints	compiler.constrain_operation compiler.constrain_prefix	Check source positions, expected slots, operand bounds, both empty option markers and update snapshots
 Integrity	compiler.expressions	test_compiler_constructor_constraints	compiler.constrain_constructor	Track unsolved optional and result payloads and apply future expectations to the original input position
+Integrity	compiler.expressions	test_compiler_try_blocks	compiler.constrain_try_block	Reserve an option or result at the try keyword and infer missing result failures
+Integrity	compiler.expressions	test_compiler_payload_types	compiler.constrain_payload	Project propagated errors before the success slot and leave opaque host inputs alone
