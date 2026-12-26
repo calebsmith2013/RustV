@@ -6,6 +6,28 @@ RustV [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) is t
 
 Development builds use `0.1.0-dev`. Keep the public installers, downloads and published manual on 0.0.9 throughout development. [Verification](verification.md#language-and-offline-upgrade-checks) covers both the original upgrade fixture and the last stable SDK. Compare the 0.0.9 release using `python3 tools/check_compatibility.py --revision v0.0.9 --reference previous/rustv1 --lint`. Keep development commits separate from release publication.
 
+### Expression and match translation
+
+Compared with `2bf7b57e`, reading generic delimiters in place, emitting
+single operators and single-pattern arms directly, and moving a match
+level out while visiting it saved 3.2% of the instructions in a compiler
+translation. Restore the level order before following any child index.
+Keep nested checks ahead of the user guard, including when emitting a
+single pattern. See `tests/contracts/compiler/{match_arms,match_history,
+expressions,syntax}.rv` and `tests/stages/pattern_coverage.py`.
+
+On x86-64 Linux with identical stage-one flags (`-Copt-level=2
+-Cdebuginfo=1`), run `valgrind --tool=callgrind DRIVER emit-module
+OLD/compiler/*.rv -o build/output.rs` for both builds. The output matched
+byte for byte. Callgrind counted 330,617,172 and 319,984,927 instructions.
+For timing run `python3 tools/bench_frontend.py --repetitions 21 --links
+4000 --compiler-sources OLD/compiler --reference OLD_DRIVER NEW_DRIVER`.
+On one fixed logical CPU, median translation times in milliseconds were
+647.5 → 578.8 for the compiler, 93.9 → 84.8 for generic headers, 71.1 →
+65.4 for comparisons and 134.0 → 136.7 for linked variables. Shared-host
+load varied between runs. The `--startup` and `--embedded` totals changed
+by less than one percent in that run.
+
 ### Embedded compilation measurements
 
 With the same library sources and optimized stage-one builds on shared

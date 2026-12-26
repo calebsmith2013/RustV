@@ -388,6 +388,10 @@ fn test_compiler_field_projections() -> result<unit> {
         test.equal(explicit_type_arguments([".", name, ":", ":"], 0), false);
         test.equal(explicit_type_arguments([".", name, ":", ":", "("], 0), false);
         test.equal(explicit_type_arguments([], n), false);
+        test.equal(explicit_type_arguments(words, ~0), false);
+        test.equal(explicit_type_arguments([".",name,":",":","<"], 0), true);
+        test.equal(explicit_type_arguments([":",":","<"], 0), true);
+        test.equal(explicit_type_arguments(["::",":","<"], 0), false);
         ok(())
     })
 }

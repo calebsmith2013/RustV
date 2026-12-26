@@ -160,8 +160,8 @@ fn match_extract(MatchTree tree, list<text> names, text subject) -> text {
 // A conditional binding evaluates the subject exactly once. Alternatives
 // return the first complete tuple, including captures of whole values.
 fn match_binding(list<MatchTree> choices, list<text> names, text value, bool extract) -> text {
-    let tuple = match_bindings(names);
     if list_len(choices) != 1 {
+        let tuple = match_bindings(names);
         let mut code = "Option::Some(" + tuple + ") = ('rv_choice: { let subject = &(" + value + "); ";
         for tree in choices {
             let test = match_extract(tree,names,"subject");
@@ -173,7 +173,7 @@ fn match_binding(list<MatchTree> choices, list<text> names, text value, bool ext
     let tree = choices[0];
     if extract {
         let test = match_extract(tree,names,"pattern_subject");
-        return "Option::Some(" + tuple + ") = ({ let pattern_subject = &(" + value + "); " + test + " })";
+        return "Option::Some(" + match_bindings(names) + ") = ({ let pattern_subject = &(" + value + "); " + test + " })";
     }
     let (shape,checks) = match_checks(tree);
     if let MatchPart::Quoted(_) = tree.nodes[tree.root] {
@@ -181,6 +181,7 @@ fn match_binding(list<MatchTree> choices, list<text> names, text value, bool ext
     }
     if list_len(checks) == 0 { return shape + " = (" + value + ")"; }
     let guard = text_join(checks," && ");
+    let tuple = match_bindings(names);
     "Option::Some(" + tuple + ") = (match " + value + " { " + shape + " if " + guard +
         " => Option::Some(" + tuple + "), _ => Option::None })"
 }
@@ -188,6 +189,31 @@ fn match_binding(list<MatchTree> choices, list<text> names, text value, bool ext
 // Keep one flag per alternative that tests nested strings. A false guard
 // can then retry the next choice without duplicating the guard or body.
 fn match_direct(text value, list<MatchArm> arms) -> text {
+    // Without alternatives each arm can go straight into the output.
+    // Keep nested tests ahead of the user guard just as in the flag path.
+    let mut single = true;
+    for i in 0..list_len(arms) {
+        if list_len(arms[i].choices) != 1 { single = false; break; }
+    }
+    if single {
+        let mut code = "match " + value + " {\n";
+        for at in 0..list_len(arms) {
+            let (pattern,checks) = match_checks(arms[at].choices[0]);
+            text_append(code,pattern);
+            for i, test in checks {
+                if i == 0 { text_append(code," if "); } else { text_append(code," && "); }
+                text_append(code,test);
+            }
+            if let some(guard) = arms[at].guard {
+                if list_len(checks) == 0 { text_append(code," if "); } else { text_append(code," && "); }
+                text_append(code,guard);
+            }
+            text_append(code," => ");
+            text_append(code,arms[at].body);
+        }
+        text_append(code,"}\n");
+        return code;
+    }
     let mut tests = list<text>();
     let mut rows = list<(list<(text,option<text>)>,list<text>,text)>();
     for arm in arms {

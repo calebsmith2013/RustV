@@ -302,8 +302,13 @@ fn field_projection(list<text> tokens, int pos) -> result<(int,text),(int,text)>
 // Look ahead before consuming a member. A qualified call can start at
 // either the separating dot or the first colon after the member name.
 fn explicit_type_arguments(list<text> tokens, int pos) -> bool {
-    let mut i = pos;
-    if type_token(tokens, pos) == "." { i += 2; }
-    type_token(tokens, i) == ":" && type_token(tokens, i + 1) == ":" &&
-        type_token(tokens, i + 2) == "<"
+    // Compare borrowed spellings directly. An ordinary member or call
+    // should not allocate strings just to rule out a generic argument.
+    let count = list_len(tokens);
+    if pos >= count || count - pos < 3 { return false; }
+    let i = if tokens[pos] == "." {
+        if count - pos < 5 { return false; }
+        pos + 2
+    } else { pos };
+    tokens[i] == ":" && tokens[i + 1] == ":" && tokens[i + 2] == "<"
 }

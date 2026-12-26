@@ -105,9 +105,7 @@ fn history_branch(mut MatchLevel level, bool left, MatchTree child, bool guarded
 
 // Check family conflicts before reachability, including after a catch-all.
 // Captures are transparent to both tests.
-fn history_visit(mut MatchVisit cursor, MatchTree tree, bool guarded, int fresh) -> result<MatchVisit> {
-    let mut level = cursor.level;
-    cursor.level = history_empty();
+fn history_visit(mut MatchLevel level, MatchTree tree, bool guarded, int fresh) -> result<MatchVisit> {
     if let some(family) = coverage_family(tree) {
         if level.family != "" && level.family != family {
             return err("expected a matching literal or variant in this match");
@@ -167,22 +165,23 @@ fn history_visit(mut MatchVisit cursor, MatchTree tree, bool guarded, int fresh)
 // Only option and result completeness depends on both child states.
 fn history_observe(mut list<MatchLevel> levels, mut MatchTree tree, bool guarded)
     -> result<list<MatchLevel>> {
-    let empty = history_empty();
-    if list_len(levels) == 0 { push(levels,empty); }
+    if list_len(levels) == 0 { push(levels,history_empty()); }
     let mut parents = list<int>();
     let mut at = 0;
     while true {
-        let mut update = MatchVisit(levels[at],none());
-        levels[at] = empty;
+        // No child can inspect the table during a visit. Move the level
+        // out, then restore the old order before following any index.
+        // This also gives range and literal updates exclusive ownership.
         let fresh = list_len(levels);
-        update = history_visit(update,tree,guarded,fresh)?;
-        levels[at] = update.level;
-        let some(child) = update.next else { break; };
-        if update.level.family == "option" || update.level.family == "result" {
-            push(parents,at);
-        }
+        let update = history_visit(list_swap_remove(levels,at),tree,guarded,fresh)?;
+        let branch = update.level.family == "option" || update.level.family == "result";
+        let next = update.next;
+        push(levels,update.level);
+        if at + 1 != fresh { list_swap(levels,at,fresh - 1); }
+        let some(child) = next else { break; };
+        if branch { push(parents,at); }
         at = child.0;
-        if at == list_len(levels) { push(levels,empty); }
+        if at == fresh { push(levels,history_empty()); }
         tree = child.1;
     }
     while let some(parent) = list_pop(parents) {

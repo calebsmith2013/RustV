@@ -58,6 +58,14 @@ fn test_match_direct_arms() -> result<unit> {
         test.expect(text_contains(code,"test_1: matches!(&pattern_value, Some(pattern_text_0)"),"borrowed");
         test.expect(text_contains(code,"(Some(_), PatternTests { test_0: true, .. }) | " +
             "(Some(_), PatternTests { test_1: true, .. }) if retry() => {7}(_, _) => {0}"),"one guard");
+        let both = MatchTree([MatchPart::Quoted("\"ok\""),MatchPart::Tuple([0,0])],1);
+        let direct = [MatchArm([number],[],some("guard()"),"{1}"),
+            MatchArm([both],[],some("once()"),"{2}"),MatchArm([word],[],none(),"{3}"),no];
+        test.equal(match_direct("one()",direct),"match one() {\n" + pattern + " if guard() => {1}" +
+            "(pattern_text_0,pattern_text_1,) if String::as_str(&pattern_text_0) == \"ok\" && " +
+            "String::as_str(&pattern_text_1) == \"ok\" && once() => {2}" +
+            "Some(pattern_text_0) if String::as_str(&pattern_text_0) == \"ok\" => {3}_ => {0}}\n");
+        test.equal(match_direct("empty",[]),"match empty {\n}\n");
         let single = match_direct("p",[MatchArm([word],[],some("accept()"),"{0}")]);
         test.expect(text_contains(single," == \"ok\" && accept() => {0}"),"literal before guard");
         ok(())

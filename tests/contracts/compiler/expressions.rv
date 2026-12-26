@@ -89,6 +89,14 @@ fn test_compiler_expression_slots() -> result<unit> {
         test.equal(binary_expression([],[]),"");
         test.equal(binary_expression([],[add]),"");
         test.equal(binary_expression([name],[]),name);
+        test.equal(binary_expression(leaves,[]),"d");
+        let traced = if n == 0 { name } else {
+            "rustv_std::trace::located(&__RUSTV_SITES["+int_text(n-1)+"],"+name+")"
+        };
+        test.equal(binary_expression(leaves,[BinaryStep(Opcode::Subtract,3,0,n)]),"(d - "+traced+")");
+        for (x,y) in [(0,0),(2,2),(4,0),(1,4),(MAX_INT,1),(2,MAX_INT)] {
+            test.equal(binary_expression(leaves,[BinaryStep(Opcode::Add,x,y,n)]),"");
+        }
         test.equal(binary_expression(leaves,[add,mul,root]),"(RvAdd::rv_plus("+name+",b) - (c * d))");
         // A fold may leave unused leaves. Surviving instructions must
         // still form one tree rooted at the final operation.

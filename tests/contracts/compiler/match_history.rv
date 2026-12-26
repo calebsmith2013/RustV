@@ -9,23 +9,23 @@ fn test_match_history_literals() -> result<unit> {
         let positive = MatchTree([MatchPart::Truth(true)],0);
         let negative = MatchTree([MatchPart::Truth(false)],0);
         let empty = history_empty();
-        let skipped = history_visit(MatchVisit(empty,none()),literal,true,1)?;
+        let skipped = history_visit(empty,literal,true,1)?;
         test.expect(!set_contains(skipped.level.literals,word),"a guard can fail");
-        let first = history_visit(skipped,literal,false,1)?;
+        let first = history_visit(skipped.level,literal,false,1)?;
         test.expect(set_contains(first.level.literals,word),"remember a literal");
-        let err(duplicate) = history_visit(first,literal,true,1) else { return err("repeated literal"); };
+        let err(duplicate) = history_visit(first.level,literal,true,1) else { return err("repeated literal"); };
         test.equal(duplicate,"duplicate or unreachable match arm");
-        let caught = history_visit(first,any,false,1)?;
-        let err(mixed) = history_visit(caught,positive,false,1) else { return err("family before complete"); };
+        let caught = history_visit(first.level,any,false,1)?;
+        let err(mixed) = history_visit(caught.level,positive,false,1) else { return err("family before complete"); };
         test.equal(mixed,"expected a matching literal or variant in this match");
-        test.expect(is_err(history_visit(caught,any,false,1)),"second catch-all");
-        let yes = history_visit(MatchVisit(empty,none()),positive,false,1)?;
-        let no = history_visit(MatchVisit(empty,none()),negative,false,1)?;
-        test.expect(is_err(history_visit(yes,positive,true,1)),"duplicate true");
-        test.expect(is_err(history_visit(no,negative,true,1)),"duplicate false");
-        let both = history_visit(yes,negative,false,1)?;
+        test.expect(is_err(history_visit(caught.level,any,false,1)),"second catch-all");
+        let yes = history_visit(empty,positive,false,1)?;
+        let no = history_visit(empty,negative,false,1)?;
+        test.expect(is_err(history_visit(yes.level,positive,true,1)),"duplicate true");
+        test.expect(is_err(history_visit(no.level,negative,true,1)),"duplicate false");
+        let both = history_visit(yes.level,negative,false,1)?;
         test.expect(both.level.complete,"both Boolean values");
-        let guarded = history_visit(no,positive,true,1)?;
+        let guarded = history_visit(no.level,positive,true,1)?;
         test.expect(!guarded.level.complete,"guarded true");
         ok(())
     })
@@ -99,6 +99,17 @@ fn test_match_history_branches() -> result<unit> {
         test.expect(!partial[0].complete,"partial boolean");
         test.expect(is_err(history_check(partial,0)),"check child");
         history_projected(partial)?;
+        // Revisit a non-final level after both branches have children.
+        // A rejected update leaves both the parent and its sibling intact.
+        let opposite = MatchTree([MatchPart::Truth(n%2 != 0),MatchPart::Payload("Result::Ok",[0])],1);
+        let finished = history_observe(partial,opposite,false)?;
+        test.equal(list_len(finished),3);
+        test.equal(finished[0].left,partial[0].left);
+        test.equal(finished[0].right,partial[0].right);
+        test.expect(finished[0].complete && !partial[0].complete,"preserve earlier history");
+        test.equal(list_len(history_check(finished,0)?),0);
+        test.expect(is_err(history_observe(partial,err_case,false)),"sibling retained");
+        test.expect(is_err(history_observe(finished,opposite,true)),"revisited child retained");
         let name = "Case"+int_text(n);
         let tag = MatchPart::Tag("rv_"+name+"::v_Active");
         let variant = MatchTree([tag,MatchPart::Payload("Option::Some",[0])],1);

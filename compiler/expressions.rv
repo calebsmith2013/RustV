@@ -103,6 +103,14 @@ fn binary_pair(text lhs, Opcode op, text rhs, int site) -> text {
 fn binary_expression(list<text> values, list<BinaryStep> steps) -> text {
     let count = list_len(values);
     if count == 0 { return ""; }
+    // A folded leaf or a single operator needs no work stack. Check both
+    // operands before indexing, including when folding left unused leaves.
+    if list_len(steps) == 0 { return values[count - 1]; }
+    if list_len(steps) == 1 {
+        let step = steps[0];
+        if step.left >= count || step.right >= count || step.left == step.right { return ""; }
+        return binary_pair(values[step.left], step.op, values[step.right], step.site);
+    }
     let last = count + list_len(steps) - 1;
     // A surviving operation must belong to the result exactly once.
     // Leaves removed by folding may remain unused. Check the whole
