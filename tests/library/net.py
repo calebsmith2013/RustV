@@ -16,6 +16,42 @@ ROOT = Path(__file__).resolve().parents[2]
 stages = sys.argv[1:] or [ROOT / "build" / f"rustv{i}" for i in range(3)]
 
 
+def check_tls_server(work, app):
+    if not shutil.which("openssl"):
+        print("OpenSSL CLI unavailable, compiled the TLS server example without running it")
+        return
+    import runpy
+
+    folder = work / "identity"
+    folder.mkdir(mode=0o700)
+    create_identity = runpy.run_path(str(ROOT / "tests/sdk/http_component.py"))["tls_peer"]
+    _, ca = create_identity(folder)
+    cert, key = folder / "server.der", folder / "key.der"
+    cert.write_bytes(ssl.PEM_cert_to_DER_cert((folder / "server.pem").read_text(encoding="ascii")))
+    subprocess.run(["openssl", "pkcs8", "-topk8", "-nocrypt", "-in", "server.key",
+                    "-outform", "DER", "-out", key], cwd=folder, check=True,
+                   capture_output=True, timeout=60)
+    client = ssl.create_default_context(cafile=ca)
+    with ThreadPoolExecutor(1) as pool, subprocess.Popen(
+        [app, cert, key], stdout=subprocess.PIPE, text=True
+    ) as server:
+        try:
+            address = pool.submit(server.stdout.readline).result(timeout=15).strip()
+            host, port = address.rsplit(":", 1)
+            assert host == "127.0.0.1", address
+            for connection in range(2):
+                with socket.create_connection((host, int(port)), timeout=10) as peer:
+                    with client.wrap_socket(peer, server_hostname=host) as stream:
+                        with stream.makefile("rb") as messages:
+                            assert messages.readline() == b"Ready\n", connection
+                            assert messages.read(1) == b"", connection
+            assert server.wait(timeout=15) == 0
+        finally:
+            if server.poll() is None:
+                server.kill()
+    print("Two clients verified the TLS server before and after the identity reload")
+
+
 def untrusted_certificate(work, app):
     if not shutil.which("openssl"):
         print("OpenSSL CLI unavailable, skipped the self-signed certificate fixture")
@@ -55,10 +91,29 @@ with tempfile.TemporaryDirectory() as directory:
     untrusted_certificate(work, app)
     check_protocol(app)
 
-    examples = re.findall(r"^\x60{3}rustv\n(.*?)^\x60{3}$", (ROOT / "docs/api/net.md").read_text(), re.M | re.S)
-    for example, expected in zip(examples, ["Ready\n", "Hello\n", "Hello, Ari\n", "Ready\nOK\n", "peer closed\n"], strict=True):
-        source = work / "main.rv"
-        source.write_text(example)
-        subprocess.run([stages[-1], "build", source, "-o", app], check=True, timeout=150)
-        assert subprocess.check_output([app], text=True, timeout=25) == expected
-print("DNS, TCP, UDP, WebSocket text and binary messages, concurrent close, framed messages and five examples passed")
+    expected = {
+        "Send a byte over TCP": "Ready\n",
+        "Upgrade TCP to verified TLS": "closed\n",
+        "Start a SQL Server connection": "invalid timeout\n",
+        "Accept TLS connections": check_tls_server,
+        "Exchange datagrams": "Hello\n",
+        "Exchange WebSocket messages": "Hello, Ari\n",
+        "Exchange complete messages": "Ready\nOK\n",
+        "Recognize a socket failure": "peer closed\n",
+    }
+    guide = (ROOT / "docs/api/net.md").read_text(encoding="utf-8")
+    for section in re.split(r"^## ", guide, flags=re.M):
+        title, _, body = section.partition("\n")
+        for example in re.findall(r"^\x60{3}rustv\n(.*?)^\x60{3}$", body, re.M | re.S):
+            assert title in expected, f"unexpected or duplicate example in {title}"
+            check = expected.pop(title)
+            source = work / "main.rv"
+            source.write_text(example, encoding="utf-8")
+            subprocess.run([stages[-1], "build", source, "-o", app], check=True, timeout=150)
+            if callable(check):
+                check(work, app)
+            else:
+                actual = subprocess.check_output([app], text=True, timeout=25)
+                assert actual == check, (title, actual, check)
+    assert not expected, f"missing examples in {list(expected)}"
+print("DNS, TCP, UDP, WebSocket text and binary messages, concurrent close, framed messages and network guide examples passed")
