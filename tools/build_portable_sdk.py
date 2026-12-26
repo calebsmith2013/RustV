@@ -219,7 +219,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("unicode_text", unicode_sources, "emit-sync", "--export-runtime")
     translate("fs_read", [ROOT / "core/fs/fs_read.rv"], "emit-sync", "--use-runtime", "crate::fs_read")
     translate("io_read", [core_source("io_read"), core_source("io_prefix")], "emit-sync", "--use-runtime", "crate::io::read")
-    translate("io_write", [ROOT / "core/io/io_write.rv"], "emit-sync", "--use-runtime", "crate::io::publish")
+    translate("io_write", [core_source("io_write"), core_source("io_send")], "emit-sync", "--use-runtime", "crate::io::publish")
     translate("io_frame", [ROOT / "core/io/io_frame.rv"], "emit-sync", "--use-runtime", "crate::native_core::rustv")
     translate("error", [ROOT / "core/error/error.rv"], "emit-sync", "--use-runtime", "crate::error")
     urls = ("unicode_properties", "url_address", "url_parts", "url_number", "url_punycode",
@@ -272,7 +272,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("sqlite_policy", [core_source("sqlite_policy")], "emit-sync")
     translate("zip_writer", sdk_packages.ZIP_SOURCES, "emit-sync")
     zstd = ("tables", "write", "bits", "literals", "read", "checksum", "frame", "pages")
-    translate("block_io", [core_source("io_prefix")], "emit-sync")
+    translate("block_io", [core_source("io_prefix"), core_source("io_send")], "emit-sync")
     translate("zstandard", [ROOT / f"core/compression/zstd_{name}.rv" for name in zstd], "emit-sync", "--slices")
     translate("snappy", [ROOT / "core/compression/snappy.rv"], "emit-sync", "--slices")
     translate("native_core", [ROOT / "core/native/native_core.rv"], "emit-sync", "--export-runtime")

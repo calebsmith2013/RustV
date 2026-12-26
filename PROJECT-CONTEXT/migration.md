@@ -382,7 +382,9 @@ operation through directory sync. `stdlib/modules/io/io_writer.rs` takes the
 owner once and holds the temporary handle until the rename. Take it before
 the first cancellation check to invalidate every copy. Check again after
 file sync. Never report cancellation after publication. Native errors
-retain their causes. A byte range in `_Send::Part` refers to a borrowed
+retain their causes. `core/io/io_send.rv` supplies byte ranges and flush retries for
+normal writers and Zstandard. Both use `stdlib/output_blocks.rs` to preserve
+errors during a partial write. A byte range in `_Send::Part` refers to a borrowed
 buffer. Hold the same lock through short writes, retries and the final
 flush to standard output. Staged writes stay buffered until flush or commit.
 `stdlib.output_steps` injects each operation failure.

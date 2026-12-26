@@ -40,7 +40,7 @@ impl<W: Write> Encoder<W> {
         if head == 0 || !rustv::rv_zstd_encode_init(&mut work) {
             return Err(invalid(8));
         }
-        sink.write_all(&output[..head])?;
+        blocks::write_buffer(&mut sink, &output[..head])?;
         Ok(Self {
             sink,
             level,
@@ -61,7 +61,7 @@ impl<W: Write> Encoder<W> {
         if size == 0 {
             return Err(invalid(8));
         }
-        self.sink.write_all(&self.output[..size])?;
+        blocks::write_buffer(&mut self.sink, &self.output[..size])?;
         self.input.clear();
         Ok(())
     }
@@ -90,7 +90,7 @@ impl<W: Write> Write for Encoder<W> {
         if !self.input.is_empty() {
             self.block(false)?;
         }
-        self.sink.flush()
+        blocks::flush(&mut self.sink)
     }
 }
 
@@ -198,6 +198,39 @@ mod input_tests {
         let mut data = Vec::new();
         Decoder::new(Fragments(bytes, false), 27).read_to_end(&mut data)?;
         Ok(data)
+    }
+
+    #[test]
+    fn interrupted_output_preserves_each_byte_and_honors_flush() {
+        #[derive(Default)]
+        struct Parts {
+            sent: Vec<u8>,
+            interrupted: bool,
+            flushed: usize,
+        }
+        impl Write for Parts {
+            fn write(&mut self, part: &[u8]) -> io::Result<usize> {
+                self.interrupted = !self.interrupted;
+                if self.interrupted {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                let n = part.len().min(3);
+                self.sent.extend_from_slice(&part[..n]);
+                Ok(n)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.flushed += 1;
+                if self.flushed == 1 { return Err(io::ErrorKind::Interrupted.into()); }
+                Ok(())
+            }
+        }
+        let mut enc = Encoder::new(Parts::default(), 3).unwrap();
+        enc.write_all(b"contents").unwrap();
+        enc.flush().unwrap();
+        enc.write_all(b" after flush").unwrap();
+        let out = enc.finish().unwrap();
+        assert_eq!(out.flushed, 2);
+        assert_eq!(decode(&out.sent).unwrap(), b"contents after flush");
     }
 
     #[test]

@@ -176,7 +176,7 @@ COMPANIONS = {
     ),
     "stdlib.glob_collect": ("glob",),
     "stdlib.platform": ("archive", "glob_walk", "glob_cursor"),
-    "stdlib.output_steps": ("io_write",),
+    "stdlib.output_steps": ("io_write", "io_send"),
     "stdlib.io_frame": ("io_frame", "io"),
     "stdlib.qr_payload": ("qr_data", "qr_decode"),
     "stdlib.raster_svg_pixels": (

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The adapter holds one lock over the borrowed bytes and the final flush.
+// None represents an interrupted operation, never an empty write.
+enum _Send { Part(int, int), Flush }
+
+// Send successive spans until all requested bytes have been accepted, handling interrupted and
+// short writes.
+fn write(int size, mut fn(_Send) -> result<option<int>> send) -> result<unit> {
+    let mut at = 0;
+    while at < size {
+        let some(count) = send(_Send::Part(at, size))? else { continue; };
+        if count == 0 { return err("failed to write whole buffer"); }
+        if count > size - at { return err("write exceeds requested size"); }
+        at += count;
+    }
+    ok(())
+}
+
+// Retry an interrupted flush until the writer reports completion or an error.
+fn flush(mut fn(_Send) -> result<option<int>> send) -> result<unit> {
+    loop {
+        if is_some(send(_Send::Flush)?) { return ok(()); }
+    }
+}
+
+// Send the full byte sequence and flush the writer.
+fn write_bytes(int size, mut fn(_Send) -> result<option<int>> send) -> result<unit> {
+    write(size, |part| send(part))?;
+    flush(send)
+}
+
+// Send the encoded text bytes through the same complete write and flush path.
+fn write_text(int size, mut fn(_Send) -> result<option<int>> send) -> result<unit> {
+    // The byte count is for the original UTF-8 buffer. A short write may
+    // stop inside a code point and must resume at exactly that offset.
+    write_bytes(size, send)
+}

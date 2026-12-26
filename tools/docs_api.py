@@ -269,6 +269,7 @@ def rustv_sources():
     yield "fs", ROOT / "core/fs/fs_stream.rv"
     yield "io", ROOT / "core/io/io_read.rv"
     yield "io", ROOT / "core/io/io_write.rv"
+    yield "io", ROOT / "core/io/io_send.rv"
     yield "io", ROOT / "core/io/io_frame.rv"
     yield "glob", ROOT / "core/fs/glob_cursor.rv"
     yield "raster", ROOT / "core/raster/raster_resize.rv"

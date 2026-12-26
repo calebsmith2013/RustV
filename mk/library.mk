@@ -187,7 +187,8 @@ build/compression.rs: $(COMPRESSION_SOURCES) build/rustv0 $(GENERATOR_RULES)
 ZSTD_SOURCES := core/compression/zstd_tables.rv core/compression/zstd_write.rv core/compression/zstd_bits.rv \
     core/compression/zstd_literals.rv core/compression/zstd_read.rv core/compression/zstd_checksum.rv \
     core/compression/zstd_frame.rv core/compression/zstd_pages.rv
-BLOCK_IO_SOURCES := $(PREFIX_SOURCE)
+IO_WRITE_SOURCES := core/io/io_write.rv core/io/io_send.rv
+BLOCK_IO_SOURCES := $(PREFIX_SOURCE) core/io/io_send.rv
 build/block_io.rs: $(BLOCK_IO_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(BLOCK_IO_SOURCES))
 
@@ -255,8 +256,8 @@ build/fs_read.rs: core/fs/fs_read.rv build/rustv0 $(GENERATOR_RULES)
 build/io_read.rs: $(IO_READ_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::io::read $(IO_READ_SOURCES))
 
-build/io_write.rs: core/io/io_write.rv build/rustv0 $(GENERATOR_RULES)
-	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::io::publish $<)
+build/io_write.rs: $(IO_WRITE_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::io::publish $(IO_WRITE_SOURCES))
 
 build/io_frame.rs: core/io/io_frame.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $<)
