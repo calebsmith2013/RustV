@@ -1709,6 +1709,12 @@ in the pinned SDL sources. Reverse lookup prefers the plain hash key to
 Shift+3. In `stdlib/sdl/src/gamepad.rv` the fallback for a scaled value
 outside the validated endpoints remains unobserved.
 Run `python3 tools/contracts.py kernel.channels kernel.samples --stage 2 --seed 317582 --cases 1024`.
+When the SDL mixer changes, check its private calls in
+`test_kernel_channel_limits` as well as the two public wrappers. The
+separate SSE3 and ARM flags are both required by `convert_channels`.
+The combined kernel run emits every suite into one module, so an
+argument mismatch here also prevents unrelated kernel tests from running.
+
 `tests/contracts/kernel/channels.rv` records which speaker pairs should
 connect independently of the conversion code. It derives gain from
 isolated impulses, then predicts the generated mix. Keep the separate

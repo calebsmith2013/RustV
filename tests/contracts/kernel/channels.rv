@@ -141,11 +141,15 @@ export fn test_kernel_channel_limits(int n, native.View data, native.Buffer out,
         return violation(report,b"accepted out-of-bounds output lane");
     }
     // The inner mixer only handles changes between supported layouts.
-    // With no applicable rule it must leave the destination alone.
-    convert_channels(dst,src,frames,from,from,false);
-    convert_channels(dst,src,frames,from,9,false);
-    if !guard(out,0) || !guard(scratch,0) {
-        return violation(report,b"changed output or scratch after rejection");
+    // Neither arithmetic flag changes the set of supported layouts.
+    for mode in 0..4 {
+        let sse3 = mode & 1 != 0;
+        let arm = mode & 2 != 0;
+        convert_channels(dst,src,frames,from,from,sse3,arm);
+        convert_channels(dst,src,frames,from,9,sse3,arm);
+        if !guard(out,0) || !guard(scratch,0) {
+            return violation(report,b"changed output or scratch after rejection");
+        }
     }
     native.put_u32(mapping,at,0xffffffff);
     if !sdl_convert_audio(dst,src,scratch,incoming,outgoing,b"",native.view(mapping),0.5,n%3,false) ||

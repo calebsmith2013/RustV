@@ -3643,6 +3643,11 @@ impulse into each input channel of a memory buffer. They check which
 speakers receive the signal for all 64 pairs of layouts from mono to
 eight channels. They then predict the mixed samples of a generated frame
 and compare the result when source, destination and scratch share storage.
+The mixer must leave the output and scratch buffers untouched when
+the input and output layouts are identical or the requested layout
+has nine channels. The test tries all four settings of the two
+arithmetic flags.
+
 Separate checks cover exact output lengths, invalid maps, silent speakers
 and a scratch buffer one byte too short. Run
 `python3 tools/contracts.py kernel.channels kernel.samples --stage 2 --seed 317582 --cases 1024`.
