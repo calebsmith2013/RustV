@@ -22,7 +22,7 @@ pub struct RvSpace {
     pub p_files_available: u64,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod mount_table {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/mount_table.rs"));
 }
@@ -112,20 +112,16 @@ fn bounded_probe<T: Send + 'static>(
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
     static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-    if ms == 0 {
-        return Err("probe deadline expired".into());
-    }
-    let mut active = ACTIVE.load(Ordering::Acquire);
-    loop {
-        if active >= 8 {
-            return Err("all probe workers are busy".into());
-        }
-        match ACTIVE.compare_exchange_weak(active, active + 1, Ordering::AcqRel, Ordering::Acquire)
-        {
-            Ok(_) => break,
-            Err(current) => active = current,
-        }
-    }
+    mount_table::rustv::rv__reserve_probe(
+        ms,
+        || ACTIVE.load(Ordering::Acquire) as u64,
+        |old, new| {
+            ACTIVE
+                .compare_exchange_weak(old as usize, new as usize, Ordering::AcqRel, Ordering::Acquire)
+                .err()
+                .map(|current| current as u64)
+        },
+    )?;
     struct Slot;
     impl Drop for Slot {
         fn drop(&mut self) {

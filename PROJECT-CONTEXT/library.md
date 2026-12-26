@@ -1096,10 +1096,13 @@ counters distinct. `make check-system` links the SDK copy of `rustv_sys`
 using `build/sdk-deps.list` so the probe harness runs the installed binding.
 Linux shares the RustV parser in
 [`core/system/mount_table.rv`](../core/system/mount_table.rv) with `mounts()`.
-The reader in `bootstrap/system.rs` passes each line as bytes and converts
+`_reserve_probe` retries a failed compare and exchange and caps the
+number of active queries at eight. The thread owns the slot even after
+the caller times out. Linux, macOS and Windows need `build/mount_table.rs`
+to run this policy. The reader in `bootstrap/system.rs` passes each line as bytes and converts
 only the decoded path fields into native paths. Optional tags take constant
 extra space. Run `python3 tools/contracts.py stdlib.mount_table`. To compile
-`rustv_std` or one of its dependents with Cargo on Linux, generate
+`rustv_std` or one of its dependents with Cargo on these targets, generate
 `make build/mount_table.rs` first and set `RUSTV_CORE_DIR="$PWD/build"`.
 The SDK builders already do this, including the small native kit. Test the
 native path conversion with `cargo test --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p rustv_std mount_preserves_each_native_path` using that environment.

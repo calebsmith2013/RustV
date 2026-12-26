@@ -101,3 +101,17 @@ fn _mount_record(bytes line) -> result<_MountInfo> {
     }
     err("invalid filesystem type")
 }
+
+// A deadline releases the caller, while the worker keeps its slot until
+// the system call finishes. An unsuccessful exchange returns the latest
+// number of active workers, including a possible spurious retry.
+fn _reserve_probe(int milliseconds, fn() -> int current,
+                  mut fn(int,int) -> option<int> exchange) -> result<unit> {
+    if milliseconds==0 { return err("probe deadline expired"); }
+    let mut active = current();
+    loop {
+        if active >= 8 { return err("all probe workers are busy"); }
+        let some(next) = exchange(active,active+1) else { return ok(()); };
+        active = next;
+    }
+}

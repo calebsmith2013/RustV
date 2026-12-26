@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
-// Generated code normally runs in a consumer of this crate. The mount
-// reader runs here and uses the same absolute path for contract probes.
+// Generated code normally runs in a consumer of this crate. The volume
+// helpers run here and use the same absolute path for contract probes.
 #[cfg(feature = "contract-probes")]
 extern crate self as rustv_std;
 

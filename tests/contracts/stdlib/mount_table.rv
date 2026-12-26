@@ -52,3 +52,33 @@ fn test_mount_errors() -> result<unit> {
         ok(())
     })
 }
+
+fn test_space_admission() -> result<unit> {
+    trials(|n| {
+        let initial = draw(n,0)%8;
+        let retries = draw(n,1)%9;
+        let mut calls = 0;
+        let mut previous = initial;
+        let outcome = _reserve_probe(1+n%60000,|| initial,|old,new| {
+            test.equal(old,previous);
+            test.equal(new,old+1);
+            calls += 1;
+            if calls>retries { return none(); }
+            previous = if calls%2==1 { old } else { (old+1)%8 };
+            some(previous)
+        });
+        test.equal(outcome,ok(()));
+        test.equal(calls,retries+1);
+        for used in [8,9,32] {
+            test.equal(_reserve_probe(0,|| used,|a,b| { calls+=1; none() }),
+                       err("probe deadline expired"));
+            test.equal(_reserve_probe(5,|| used,|a,b| { calls+=1; none() }),
+                       err("all probe workers are busy"));
+        }
+        test.equal(calls,retries+1);
+        let occupied = _reserve_probe(5,|| 7,|a,b| { calls+=1; some(8) });
+        test.equal(occupied,err("all probe workers are busy"));
+        test.equal(calls,retries+2);
+        ok(())
+    })
+}
