@@ -36,6 +36,8 @@ fn plan_operation(Opcode op, bool update, bool tag, bool scalar) -> OperationPla
 // its marker only at the original token. An absent marker returns slot zero.
 copy enum OperandBound { Equality, Comparison, Add, Append, Number, Integer, Signed }
 copy enum OperandAction {
+    Fresh, Optional(int), ResultOf(int,int), Future(int),
+    MarkEmpty(int,int,int), Infer(int,int,int),
     TakeEmpty(int,int), Boolean, Count, Expect(int,int,int), Require(int,int,OperandBound)
 }
 
@@ -95,4 +97,32 @@ fn constrain_operation(Opcode op, bool update, bool scalar, int site,
     };
     if let some(needed) = bound { graph(OperandAction::Require(site,lhs,needed)); }
     (result,plan.snapshot)
+}
+
+// A partially known constructor keeps its supplied type slot. A fresh
+// slot for the other side of a result is checked at the constructor,
+// while the marker for none may be consumed later by an equality.
+fn constrain_constructor(text name, int pos, int start, int item,
+                         mut fn(OperandAction) -> int graph) -> int {
+    if name == "some" { return graph(OperandAction::Optional(item)); }
+    if name == "none" {
+        let slot = graph(OperandAction::Fresh);
+        let value = graph(OperandAction::Optional(slot));
+        graph(OperandAction::MarkEmpty(pos,slot,value));
+        return value;
+    }
+    if name == "ok" || name == "err" {
+        let slot = graph(OperandAction::Fresh);
+        let value = if name == "ok" { graph(OperandAction::ResultOf(item,slot)) }
+                    else { graph(OperandAction::ResultOf(slot,item)) };
+        graph(OperandAction::Infer(pos,slot,value));
+        return value;
+    }
+    if name == "await_rust" && item != 0 {
+        let output = graph(OperandAction::Fresh);
+        let future = graph(OperandAction::Future(output));
+        graph(OperandAction::Expect(start,future,item));
+        return output;
+    }
+    0
 }

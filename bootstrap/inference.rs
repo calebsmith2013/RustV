@@ -574,6 +574,7 @@ impl Graph {
         self.need_shape(pos, value, Need::Value(value));
     }
 
+    #[cfg(not(rv_scanner))]
     pub fn empty_option(&mut self, pos: usize) -> Id {
         let slot = self.fresh();
         let value = self.term("option", [slot]);
@@ -591,6 +592,7 @@ impl Graph {
         }
     }
 
+    #[cfg(not(rv_scanner))]
     pub fn result(&mut self, pos: usize, item: Id, success: bool) -> Id {
         let slot = self.fresh();
         let args = if success { vec![item, slot] } else { vec![slot, item] };
@@ -1010,6 +1012,21 @@ impl Graph {
     fn operand_action(&mut self, action: super::scanner::rv_OperandAction) -> Id {
         use super::scanner::{rv_OperandAction::*, rv_OperandBound as Bound};
         match action {
+            v_Fresh => self.fresh(),
+            v_Optional(item) => self.term("option", [item]),
+            v_ResultOf(ok, error) => self.term("result", [ok, error]),
+            v_Future(output) => self.term("sdk.Future", [output]),
+            v_MarkEmpty(at, slot, value) => {
+                if self.inferred.is_some() {
+                    let pos = at as usize;
+                    self.empty_options.insert(value, EmptyOption { pos, outer: pos, slot });
+                }
+                value
+            }
+            v_Infer(pos, slot, value) => {
+                self.need(pos as usize, slot, Need::Value(value));
+                value
+            }
             v_TakeEmpty(token, id) => {
                 if self.empty_options.get(&id).is_some_and(|lit| lit.outer == token as usize) {
                     self.empty_options.remove(&id);
@@ -1037,6 +1054,30 @@ impl Graph {
                 self.require(pos as usize, id, requirement);
                 id
             }
+        }
+    }
+
+    #[cfg(rv_scanner)]
+    pub fn wrapped_type(&mut self, name: &str, first: usize, start: usize, item: Id) -> Id {
+        super::scanner::rv_constrain_constructor(
+            name.into(), first as u64, start as u64, item, |action| self.operand_action(action),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
+    pub fn wrapped_type(&mut self, name: &str, first: usize, start: usize, item: Id) -> Id {
+        match name {
+            "none" => self.empty_option(first),
+            "some" => self.term("option", [item]),
+            "ok" => self.result(first, item, true),
+            "err" => self.result(first, item, false),
+            "await_rust" if item != UNKNOWN => {
+                let output = self.fresh();
+                let future = self.term("sdk.Future", [output]);
+                self.expect(start, future, item);
+                output
+            }
+            _ => UNKNOWN,
         }
     }
 

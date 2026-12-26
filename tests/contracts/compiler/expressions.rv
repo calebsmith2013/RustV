@@ -386,3 +386,44 @@ fn test_compiler_operand_constraints() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_constructor_constraints() -> result<unit> {
+    trials(|n| {
+        let at = 1+n%20;
+        let start = at+2;
+        let item = draw(n,0)%64;
+        let slot = 99+draw(n,1)%100;
+        let result = 250+n%40;
+        for name in ["some","none","ok","err","await_rust","borrow","owned","rust_result"] {
+            let mut actions = list<OperandAction>();
+            let value = constrain_constructor(name,at,start,item,|action| {
+                push(actions,action);
+                if action==OperandAction::Fresh { return slot; }
+                result
+            });
+            if name=="some" {
+                test.equal(value,result);
+                test.equal(actions,[OperandAction::Optional(item)]);
+            } else if name=="none" {
+                test.equal(value,result);
+                test.equal(actions,[OperandAction::Fresh,OperandAction::Optional(slot),
+                                    OperandAction::MarkEmpty(at,slot,result)]);
+            } else if name=="ok" || name=="err" {
+                test.equal(value,result);
+                let pair = if name=="ok" { OperandAction::ResultOf(item,slot) }
+                           else { OperandAction::ResultOf(slot,item) };
+                test.equal(actions,[OperandAction::Fresh,pair,OperandAction::Infer(at,slot,result)]);
+            } else if name=="await_rust" && item!=0 {
+                test.equal(value,slot);
+                test.equal(actions,[OperandAction::Fresh,OperandAction::Future(slot),
+                                    OperandAction::Expect(start,result,item)]);
+            } else {
+                test.equal(value,0);
+                test.equal(list_len(actions),0);
+            }
+        }
+        test.equal(constrain_constructor("await_rust",at,start,0,|action| 12),0);
+        test.equal(constrain_constructor("await_rust",at,start,1,|action| 12),12);
+        ok(())
+    })
+}

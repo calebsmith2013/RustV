@@ -2880,7 +2880,7 @@ impl Parser {
             v_Code(value) => {
                 if self.words.all[first] == "none" {
                     let graph = &mut self.declarations.typing.graph;
-                    let ty = graph.empty_option(first);
+                    let ty = graph.wrapped_type("none", first, first, 0);
                     graph.remember(first, self.words.pos, ty);
                 }
                 value
@@ -2903,18 +2903,7 @@ impl Parser {
                 } else {
                     self.end_arguments()?;
                     let graph = &mut self.declarations.typing.graph;
-                    let wrapped = match self.words.all[first].as_str() {
-                        "some" => graph.term("option", [item]),
-                        "ok" => graph.result(first, item, true),
-                        "err" => graph.result(first, item, false),
-                        "await_rust" if item != 0 => {
-                            let output = graph.fresh();
-                            let future = graph.term("sdk.Future", [output]);
-                            graph.expect(start, future, item);
-                            output
-                        }
-                        _ => 0,
-                    };
+                    let wrapped = graph.wrapped_type(&self.words.all[first], first, start, item);
                     graph.remember(first, self.words.pos, wrapped);
                 }
                 format!("{left}{value}{right}")
